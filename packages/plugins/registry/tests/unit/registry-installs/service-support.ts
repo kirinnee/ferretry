@@ -43,6 +43,11 @@ import {
   type RegistryInstallPrefsStore,
   EMPTY_REGISTRY_INSTALL_PREFS,
 } from '../../../daemon/lib/registry-installs/prefs.ts';
+import {
+  EMPTY_FIRST_SEEN,
+  type FirstSeenState,
+  type FirstSeenStore,
+} from '../../../daemon/lib/registry-installs/first-seen.ts';
 import { RegistryPreviews } from '../../../daemon/lib/registry-installs/previews.ts';
 import type { FreshStepUpContext } from '../../../daemon/lib/item-runtime.ts';
 import {
@@ -134,6 +139,17 @@ class MemoryPrefs implements RegistryInstallPrefsStore {
 
   async write(state: RegistryInstallPrefsState): Promise<void> {
     if (this.failWrite !== undefined) throw this.failWrite;
+    this.state = structuredClone(state);
+  }
+}
+
+class MemoryFirstSeen implements FirstSeenStore {
+  state: FirstSeenState = EMPTY_FIRST_SEEN;
+  async read(): Promise<FirstSeenState> {
+    return structuredClone(this.state);
+  }
+
+  async write(state: FirstSeenState): Promise<void> {
     this.state = structuredClone(state);
   }
 }
@@ -330,6 +346,7 @@ export interface Rig {
   as(caller: RegistryCaller): AsCaller;
   readonly store: MemoryStore;
   readonly prefs: MemoryPrefs;
+  readonly firstSeen: MemoryFirstSeen;
   readonly mcp: FakeMcpFiles;
   readonly folders: FakeFolders;
   readonly fleet: FakeFleet;
@@ -347,10 +364,14 @@ export function rig(
     fleet?: RegistryInstallServiceDeps['fleet'];
     parts?: RegistryInstallServiceDeps['parts'];
     publicReader?: RegistryInstallServiceDeps['publicReader'];
+    inventory?: RegistryInstallServiceDeps['inventory'];
+    pulls?: RegistryInstallServiceDeps['pulls'];
+    relisted?: RegistryInstallServiceDeps['relisted'];
   } = {},
 ): Rig {
   const store = new MemoryStore();
   const prefs = new MemoryPrefs();
+  const firstSeen = new MemoryFirstSeen();
   const mcp = new FakeMcpFiles();
   const folders = new FakeFolders();
   const fleet = new FakeFleet(folders);
@@ -361,6 +382,7 @@ export function rig(
   const state: Rig = {
     store,
     prefs,
+    firstSeen,
     mcp,
     folders,
     fleet,
@@ -378,6 +400,7 @@ export function rig(
       crypto,
       store,
       prefs,
+      firstSeen,
       projectRoots: async () => state.roots,
       mcpFiles: mcp,
       skillFiles: new FakeProjectSkills(folders),
@@ -385,6 +408,9 @@ export function rig(
       fleet: options.fleet ?? fleet.api,
       ...(options.parts === undefined ? {} : { parts: options.parts }),
       ...(options.publicReader === undefined ? {} : { publicReader: options.publicReader }),
+      ...(options.inventory === undefined ? {} : { inventory: options.inventory }),
+      ...(options.pulls === undefined ? {} : { pulls: options.pulls }),
+      ...(options.relisted === undefined ? {} : { relisted: options.relisted }),
       ...(options.parts === undefined
         ? {}
         : {

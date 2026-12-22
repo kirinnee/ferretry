@@ -46,7 +46,7 @@ describe('worktree routes and optional ports', () => {
         { worktrees: [reviewed('/synthetic')], overrides: ['discard_worktree_changes'] },
         { worktrees: [reviewed('/synthetic')], confirmations: ['delete_unpushed_branch'] },
       ])
-        expect((await h.request('POST', `${base}/clean-merged`, { body })).status).toBe(422);
+        expect((await h.request('POST', `${base}/clean-merged`, { body })).status).toBe(400);
     } finally {
       await h.stop();
     }
@@ -81,7 +81,9 @@ describe('worktree routes and optional ports', () => {
       const response = await h.request('GET', base);
       expect(response.status).toBe(200);
       expect(response.json<{ rows: { verdict: { removable: boolean } }[] }>().rows[0]?.verdict.removable).toBe(false);
-      const applied = await h.request('POST', `${base}/remove`, { body: { worktrees: [reviewed(unknown.path)] } });
+      const applied = await h.request('POST', `${base}/clean-merged`, {
+        body: { worktrees: [reviewed(unknown.path)] },
+      });
       expect(applied.status).toBe(200);
       expect(applied.json()).toMatchObject({ removed: [], skipped: [{ path: unknown.path }] });
     } finally {
@@ -116,13 +118,13 @@ describe('worktree routes and optional ports', () => {
     try {
       expect(
         (
-          await h.request('POST', `${base}/remove`, {
+          await h.request('POST', `${base}/clean-merged`, {
             body: { worktrees: [reviewed('/synthetic/own')], currentWorkingDirectory: '/elsewhere' },
           })
         ).status,
       ).toBe(200);
       // No Projects: apply keeps it. The handler above separately pins the effective folder.
-      await r['POST /v1/tidy/worktrees/:project/remove'](context);
+      await r['POST /v1/tidy/worktrees/:project/clean-merged'](context);
     } finally {
       await h.stop();
     }
@@ -135,7 +137,7 @@ describe('worktree routes and optional ports', () => {
       params: new Map([['project', project.id]]),
       request: { text: async () => '{' },
     } as unknown as CallContext;
-    await expect(r['POST /v1/tidy/worktrees/:project/remove'](context)).rejects.toMatchObject({ status: 400 });
+    await expect(r['POST /v1/tidy/worktrees/:project/clean-merged'](context)).rejects.toMatchObject({ status: 400 });
     await expect(
       r['GET /v1/tidy/worktrees/:project']({
         ...context,

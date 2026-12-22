@@ -16,7 +16,7 @@ describe('board manifest', () => {
     expect(keys.some(key => /import|\/sessions\//.test(key))).toBe(false);
     expect(manifest.actions.cli.some(verb => verb.verb.includes('import'))).toBe(false);
     const verbs = manifest.actions.cli.map(verb => verb.verb);
-    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(31);
+    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(28);
     expect(verbs.some(verb => /^card\b/u.test(verb))).toBe(false);
   });
   test('each task route is answered again under its former path, by the same descriptor (same guard, grant and audit)', () => {
@@ -55,11 +55,11 @@ describe('board manifest', () => {
       ['POST /v1/board/tasks/:taskId/supersede', 'task.acted'],
     ]);
   });
-  test('the progress tool is task_progress, and card_progress is its old name', () => {
+  test('the progress tool is task_progress', () => {
     const tools = new Map(manifest.actions.agentTools.map(tool => [tool.name, tool] as const));
     expect(tools.get('task_progress')?.summary).toBe('Rewrite one task’s progress (now, doneSoFar, next).');
-    expect(tools.get('card_progress')?.summary).toBe('old name of task_progress');
-    expect(tools.get('card_progress')?.audit).toEqual(tools.get('task_progress')?.audit);
+    expect([...tools.keys()]).toEqual(['task_progress']);
+    expect(tools.get('task_progress')?.audit as unknown).toEqual({ record: 'task.acted' });
   });
   test('the app has the task screen, and the card screen stays for the links made before the rename', () => {
     expect(manifest.ui.screens.map(screen => [screen.id, screen.path])).toEqual([
@@ -67,7 +67,7 @@ describe('board manifest', () => {
       ['task', 'task/:id'],
       ['card', 'card/:id'],
     ]);
-    expect(manifest.actions.app.map(action => action.id)).toEqual(['task.move', 'task.start']);
+    expect(manifest.actions.app.map(action => action.id)).toEqual(['task.start']);
   });
   test('the owner’s acts are person routes: the board switch and starting a ferret; plans are Accounts’, not Board’s', () => {
     const person = new Set<string>(
@@ -77,12 +77,13 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12), ferret.done (a ferret’s signal done) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
       'turn.ended',
       'ferret.started',
+      'ferret.done',
       'ferret.changed',
       'search.sources',
       'reference.catalog',

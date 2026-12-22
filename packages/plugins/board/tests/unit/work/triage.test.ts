@@ -269,6 +269,7 @@ describe('phaseContextOf: the one owner of the phase context', () => {
       splits: true,
       hasProvenCheck: true,
       resumeTo: 'work',
+      quick: false,
     });
   });
 

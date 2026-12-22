@@ -6,7 +6,7 @@
  *
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
-import { createHash } from 'node:crypto';
+import type { AccountsHealth } from '../../contract/routes/health.ts';
 import {
   CAPABILITIES,
   type CallerGovernance,
@@ -60,6 +60,7 @@ import {
   PutAccountRequestSchema,
   PutSignInRequestSchema,
   RemovedTwoFactorKeySchema,
+  GeneratePasswordRequestSchema,
   RenameAccountRequestSchema,
   type RecipeStep,
   type SignInId,
@@ -76,6 +77,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from '../../contract/routes/index.ts';
+import { type GitAccountsView, GitAccountsViewSchema } from '../../contract/git-view.ts';
 import { AccountDefaultsNotWritten } from '../adapters/kernel-defaults-writer.ts';
 import {
   AccountDefaultNotUsable,
@@ -85,7 +87,9 @@ import {
   AccountSwitchUnknown,
   AccountSwitchArchived,
 } from '../lib/account-defaults.ts';
-import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
+import { accountDefaultSubject } from '../lib/account-default-subject.ts';
+import type { AccountVault } from '../lib/account-vault.ts';
+import { type AccountDirectory, type AccountListing, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity, signInTrees } from '../lib/identity-graph.ts';
 import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';
@@ -124,6 +128,9 @@ export interface RecipeMasking {
 
 /** Everything these routes need, already built. */
 export interface AccountRoutesDeps {
+  /** What Git accounts answers through `accounts.git-view`, or `undefined` when it is off (W4-5). Public facts only. */
+  readonly gitAccounts?: () => Promise<unknown>;
+  readonly health?: { read(): Promise<AccountsHealth> };
   /** Management only: it seals and never opens. */
   readonly accounts: AccountDirectory;
   readonly recipes?: RecipeMasking & {
@@ -216,7 +223,7 @@ function ownerOnly(call: Call, act: string): void {
 }
 
 /** The account's handle in the path. */
-function pathAccountId(call: Call): AccountId {
+export function pathAccountId(call: Call): AccountId {
   const parsed = AccountIdSchema.safeParse(decodeParameter(call.params.get('id') ?? '') ?? '');
   if (!parsed.success) throw new ApiError(400, 'the account name in the path is not usable', 'invalid_account_id');
   return parsed.data;
@@ -373,18 +380,6 @@ function widenRefusal(governance: CallerGovernance | undefined): ApiResponse | u
 }
 
 /**
- * The subject an `approve-account-default` proof is bound to: `ad_` and 24 hex digits of the SHA-256 of THIS default
- * (scope, place, key, account), so a proof for one line puts that line into effect and no other.
- */
-function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}` {
-  return subjectOf([change.scope, change.within ?? null, change.key, change.account]);
-}
-
-function subjectOf(parts: readonly unknown[]): `ad_${string}` {
-  return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
-}
-
-/**
  * Adding or changing a default ("Use automatically") is a lasting act and asks a fresh passkey from EVERY caller
  * (owner ruling 2026-12-17), whatever the unlock or `stepUpOnActions` say: the proof is bound to this one default, the
  * machine's admin token included. Removing a line never gets here.
@@ -455,7 +450,7 @@ const seedProofDemand = (): ApiResponse =>
   });
 
 /** An owner-only handler: a ferret is refused before the body is read, and a domain refusal is its HTTP answer. */
-const owned =
+export const owned =
   (act: string, run: (call: Call) => Promise<unknown>, status = 200): Handler =>
   async call => {
     try {
@@ -503,6 +498,10 @@ export function accountRoutes(deps: AccountRoutesDeps) {
         q: call.request.query.get('q')?.[0] ?? '',
       });
     },
+    'GET /v1/accounts/health': owned('see account health', async () => {
+      if (deps.health === undefined) throw new ApiError(503, 'Account health is unavailable.', 'health_unavailable');
+      return await deps.health.read();
+    }),
     'GET /v1/accounts/hint': async (call: Call) =>
       jsonResponse(await accountHint(deps, call.request.query.get('site')?.[0] ?? '', callingSession(call))),
     // WHERE EACH ACCOUNT LIVES (W-124 U8): the graph's edges joined to their sign-ins. The owner's view, like the listing it
@@ -562,6 +561,13 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     ),
     // "THESE LOOK LIKE ONE ACCOUNT" is derived from passwords, so it is the owner's alone even though it only reads:
     // a ferret is refused, and the answer is handles only (S82).
+    // THE GIT ACCOUNTS (W4-5): what Git accounts says of each connected account, parsed here by a strict schema so nothing
+    // but public facts can pass. Git accounts off: `available: false`, which the screen never reads as "no accounts".
+    'GET /v1/accounts/git-accounts': owned('see the Git accounts', async () => {
+      const view = await deps.gitAccounts?.();
+      if (view === undefined) return { available: false, accounts: [] } satisfies GitAccountsView;
+      return GitAccountsViewSchema.parse(view);
+    }),
     'GET /v1/accounts/look-alike':
       lookAlike === undefined
         ? unavailable('cannot compare saved values yet')
@@ -663,6 +669,17 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       const id = pathAccountId(call);
       return await accounts.putAccount(id, await parseBody(call.request, PutAccountRequestSchema));
     }),
+    // A PASSWORD MADE IN THIS DAEMON (W4-1a): sealed as the account's current one, the old one kept in history. The answer is its
+    // length and whether a site rule shaped it: the value never leaves the vault. A ferret is refused before the body is read.
+    'POST /v1/accounts/:id/password/generate': owned('make a new password', async call => {
+      const id = pathAccountId(call);
+      return await accounts.generatePassword(id, await parseBody(call.request, GeneratePasswordRequestSchema));
+    }),
+    // WHEN EACH OLD PASSWORD WAS REPLACED and who used this one, where and when: names and times, never a value.
+    'GET /v1/accounts/:id/history': owned(
+      'see the history of an account',
+      async call => await accounts.historyOf(pathAccountId(call)),
+    ),
     // ARCHIVE (W3-1): hides the account from ferrets and the default list. Only ever narrows, so no passkey; the switch is
     // stepped down first so no path leaves it Use automatically. Unarchive returns it to Ask first and refuses if that
     // step-down cannot be written: it must never come back automatic.

@@ -413,7 +413,23 @@
 .fy-ferret-row {
   position: relative;
 }
+/* EXPANDED (a row of 720 or more): the side column takes the whole row; the chat and the grab strip stay mounted but are not drawn,
+   so a draft, a scroll position and a stream survive. Below 720 the row is already stacked and has no button (`data-side-expand`). */
+@container ferret-row (min-width: 720px) {
+  .fy-ferret-row[data-side-expanded] > :not(.fy-ferret-side) {
+    display: none;
+  }
+  .fy-ferret-row[data-side-expanded] > .fy-ferret-side {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+    border-left: 0;
+  }
+}
 @container ferret-row (max-width: 719.98px) {
+  [data-side-expand] {
+    display: none;
+  }
   .fy-ferret-row {
     flex-direction: column;
   }
@@ -855,15 +871,46 @@
   padding-inline: var(--chat-menu-w) var(--flow-1);
 }
 
-/* THE FERRET PAGE'S TAB ROW IS ONE SLIM LINE (owner, 19 Dec: "tabs row: much less height; the tab × much smaller"). Every control
-   in it (a tab, its ×, the tab grid, +) is the style's own small control height; on a phone the 28px control height, never the
-   44px floor (lifted for this row in design-system.css). The × is a 24px-wide slot, so a finger still has a box over 24px. */
+/* THE FERRET PAGE'S TAB BAR IS ONE THIN LINE (owner, 19 Dec: "tabs row: much less height; the tab × much smaller"; 20 Dec: "the bar can be
+   much thinner"). Every control in it (a tab, its ×, the tab grid, +) is exactly `--target-min` high (24px, the floor WCAG 2.5.8
+   sets and the one token every style honours), on a phone too, with no padding above or below: the bar IS its tabs. The × is a
+   `--target-min`-wide slot, so a finger still has a 24px box. */
 [data-side-tab-row] .kt-tab {
-  height: max(var(--control-h-sm-desktop), var(--target-min));
+  height: var(--target-min);
 }
-@media (pointer: coarse), (max-width: 767.98px) {
-  [data-side-tab-row] .kt-tab {
-    height: var(--control-h-desktop);
+/* THE VERTICAL RAIL (this device's choice, wide only): the aside becomes two columns, the rail spanning its full height and the
+   empty note over the panel in the second. Its tabs are icon + title + status; where the column is too narrow to spare the
+   titles (< 360px) the rail shrinks to icons and status marks, and the tab's tooltip still names it in full. */
+.fy-ferret-side[data-tab-orientation='vertical'] {
+  container-type: inline-size;
+  container-name: ferret-side;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.fy-ferret-side[data-tab-orientation='vertical'] > [data-side-tab-row] {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 8rem;
+}
+.fy-ferret-side[data-tab-orientation='vertical'] > [data-workspace-empty] {
+  grid-column: 2;
+  grid-row: 1;
+}
+.fy-ferret-side[data-tab-orientation='vertical'] > .fy-slot[data-slot='ferret.side'] {
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+}
+@container ferret-side (max-width: 359.98px) {
+  .fy-ferret-side[data-tab-orientation='vertical'] > [data-side-tab-row] {
+    width: auto;
+  }
+  .fy-ferret-side[data-tab-orientation='vertical']
+    [data-instance-pill]:not([data-instance-pill='chat'])
+    [data-tab-title],
+  .fy-ferret-side[data-tab-orientation='vertical'] [data-close-instance] {
+    display: none;
   }
 }
 
@@ -955,4 +1002,17 @@
 .fy-ferret-side {
   --pad-panel-want: var(--gap-sm);
   --pad-panel: max(var(--pad-panel-want), calc(var(--radius-panel-max) * 0.5));
+}
+
+/* Chat header controls stay compact on desktop and own a full thumb target on a phone. */
+@media (max-width: 640px) {
+  .fy-frame[data-chat-chrome] {
+    --chat-head-h: 44px;
+  }
+  :root .fy-frame .fy-slot[data-slot='ferret.toolbar'] button,
+  :root .fy-frame [data-ferret-header] button,
+  :root .fy-frame[data-chat-chrome] [data-side-tab-row] button {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }

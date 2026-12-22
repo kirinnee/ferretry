@@ -63,6 +63,7 @@
   flex: 0 0 auto;
   align-items: center;
   margin-inline-start: auto;
+  padding-inline-end: var(--gap-xs);
 }
 
 .kt-fs-icon-button {
@@ -667,31 +668,90 @@ button.kt-fs-row:active {
 }
 
 /* ---- code + diff ---------------------------------------------------------
-   The horizontal scroller is INSIDE the pane. Long lines scroll here; the page
-   never does. */
+   One rhythm for Raw, at-a-line and Diff: room on all four sides, a line height
+   of 1.65, tabs at 2. The horizontal scroller is INSIDE the pane: long lines
+   scroll here and the page never does. Line numbers are ONE gutter column beside
+   ONE <pre> (not a row per line), so a 20,000-line file stays two text nodes. */
 .kt-fs-code {
+  /* Whole pixels (about 1.65 times the size): the text and the selected band then agree to the pixel, on every code size and at line 20,000. */
+  --kt-code-leading: round(down, 1.65em, 1px);
+  --kt-code-pad-y: var(--gap-md);
+  --kt-code-pad-start: var(--gap-md);
+  --kt-code-pad-end: calc(var(--pad-cell-x) * 3);
+  --kt-code-num-gap: var(--gap-md);
   min-width: 0;
   overflow-x: auto;
   background: var(--code-bg);
   overscroll-behavior-x: contain;
+  /* No ligatures, in reading AND editing (so the two look the same): the font joins "//" into one shape, and Chrome repainted only part
+     of it in a freshly typed line, so the first slash vanished on screen (the text was right). */
+  font-variant-ligatures: none;
+}
+
+/* A phone keeps it modest, so the code is not squeezed. */
+@media (max-width: 767px) {
+  .kt-fs-code {
+    --kt-code-pad-y: calc(var(--gap-sm) + 2px);
+    --kt-code-pad-start: calc(var(--gap-sm) + 2px);
+    --kt-code-pad-end: var(--pad-cell-x);
+    --kt-code-num-gap: calc(var(--gap-sm) + 2px);
+  }
+}
+
+.kt-fs-grid {
+  position: relative;
+  display: flex;
+  min-width: max-content;
+  padding-block: var(--kt-code-pad-y);
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: var(--kt-code-leading);
+  tab-size: 2;
+}
+
+/* The numbers: quiet (the comment colour holds 4.5:1 on the code ground in every palette), right-aligned, wide enough
+   for the file's largest, and pinned to the left while a long line scrolls. Not selectable, so not copied. */
+.kt-fs-nums {
+  position: sticky;
+  z-index: 2;
+  inset-inline-start: 0;
+  box-sizing: content-box;
+  flex: 0 0 auto;
+  min-width: calc(var(--kt-fs-digits, 2) * 1ch);
+  padding-inline: var(--kt-code-pad-start) var(--kt-code-num-gap);
+  background: var(--code-bg);
+  color: var(--syn-comment);
+  text-align: end;
+  white-space: pre;
+  user-select: none;
+}
+
+.kt-fs-nums-mark {
+  color: var(--code-fg);
+  font-weight: var(--weight-strong);
 }
 
 .kt-fs-pre {
+  position: relative;
+  z-index: 1;
   margin: 0;
   min-width: max-content;
-  padding: var(--gap-sm) var(--pad-cell-x);
+  flex: 1 0 auto;
+  padding-inline: 0 var(--kt-code-pad-end);
   color: var(--code-fg);
-  font-family: var(--font-mono);
-  font-size: var(--code-font-size);
-  line-height: 1.5;
+  font: inherit;
   white-space: pre;
   tab-size: 2;
 }
 
+.kt-fs-pre .hljs {
+  background: transparent;
+}
+
 /* A programmatic code-reference landing is source-oriented even for Markdown:
    a prose renderer cannot honestly map source line 42 to a DOM paragraph.
-   The compact location rail states what landed, while line rows provide a
-   stable address and a persistent (not flashing) range treatment. */
+   The compact location rail states what landed, and one band behind the code
+   gives the range a stable address and a persistent (not flashing) treatment. */
 .kt-fs-location {
   flex: 0 0 auto;
   padding: var(--gap-xs) var(--pad-cell-x);
@@ -709,59 +769,24 @@ button.kt-fs-row:active {
   color: var(--warn);
 }
 
-.kt-fs-pre--lines {
-  padding: var(--gap-sm) 0;
-}
-
-.kt-fs-source-line {
-  display: flex;
-  min-width: 100%;
-  align-items: baseline;
-  background: var(--code-bg);
-  color: var(--code-fg);
-}
-
-.kt-fs-source-line[data-highlighted='true'] {
-  background: var(--accent-soft);
-  color: var(--fg);
+/* The selected range: first line and count times the whole-pixel line height. */
+.kt-fs-band {
+  position: absolute;
+  z-index: 0;
+  inset-inline: 0;
+  top: calc(var(--kt-code-pad-y) + (var(--kt-fs-first) - 1) * var(--kt-code-leading));
+  height: calc(var(--kt-fs-count) * var(--kt-code-leading));
+  background: var(--code-sel-bg);
   box-shadow: inset 0 0 0 var(--stroke) var(--accent-border);
-}
-
-.kt-fs-source-gutter {
-  width: 6ch;
-  flex: 0 0 auto;
-  padding-inline: 2px var(--gap-xs);
-  color: var(--muted);
-  text-align: end;
-  user-select: none;
-}
-
-.kt-fs-source-line[data-highlighted='true'] .kt-fs-source-gutter {
-  color: var(--accent);
-  font-weight: var(--weight-strong);
-}
-
-.kt-fs-source-text {
-  display: block;
-  min-width: max-content;
-  flex: 1 1 auto;
-  padding-inline: var(--gap-xs) var(--pad-cell-x);
-  color: inherit;
-  font: inherit;
-  white-space: pre;
-}
-
-/* highlight.css gives `.hljs` the ordinary code background. A line owns that
-   background here so the selected range tint remains visible behind tokens. */
-.kt-fs-source-text.hljs {
-  background: transparent;
+  pointer-events: none;
 }
 
 .kt-fs-diff {
   min-width: max-content;
+  padding-block: var(--kt-code-pad-y);
   font-family: var(--font-mono);
   font-size: var(--code-font-size);
-  line-height: 1.5;
+  line-height: var(--kt-code-leading);
 }
 
 .kt-fs-diff-line {
@@ -779,45 +804,60 @@ button.kt-fs-row:active {
    `faint` on `--ok-bg`/`--err-bg` bottoms out at 4.26:1 in the Studio family,
    `muted` at 4.93:1. */
 .kt-fs-gutter {
+  box-sizing: content-box;
   flex: 0 0 auto;
-  width: 4ch;
+  min-width: calc(var(--kt-fs-digits, 4) * 1ch);
   padding-inline: 2px;
-  color: var(--muted);
+  color: var(--diff-num);
   text-align: end;
   user-select: none;
+}
+
+.kt-fs-gutter:first-child {
+  padding-inline-start: var(--kt-code-pad-start);
+}
+
+/* Unchanged rows sit on the code ground: their numbers use the comment colour, which holds 4.5:1 there in every palette. */
+.kt-fs-diff-line[data-kind='ctx'] .kt-fs-gutter {
+  color: var(--syn-comment);
 }
 
 .kt-fs-sign {
   flex: 0 0 auto;
   width: 2ch;
-  padding-inline-start: 4px;
+  padding-inline-start: var(--gap-sm);
   text-align: center;
   user-select: none;
 }
 
 .kt-fs-diff-text {
   flex: 1 1 auto;
-  padding-inline-end: var(--pad-cell-x);
+  padding-inline: var(--gap-xs) var(--kt-code-pad-end);
   tab-size: 2;
 }
 
+/* A hunk header or a note has no gutters: its text starts where the numbers would. */
+.kt-fs-diff-text:first-child {
+  padding-inline-start: var(--kt-code-pad-start);
+}
+
 .kt-fs-diff-line[data-kind='add'] {
-  background: var(--ok-bg);
-  color: var(--fg);
+  background: var(--diff-add-bg);
+  color: var(--diff-fg);
 }
 
 .kt-fs-diff-line[data-kind='add'] .kt-fs-sign {
-  color: var(--ok);
+  color: var(--diff-add-sign);
   font-weight: var(--weight-strong);
 }
 
 .kt-fs-diff-line[data-kind='del'] {
-  background: var(--err-bg);
-  color: var(--fg);
+  background: var(--diff-del-bg);
+  color: var(--diff-fg);
 }
 
 .kt-fs-diff-line[data-kind='del'] .kt-fs-sign {
-  color: var(--err);
+  color: var(--diff-del-sign);
   font-weight: var(--weight-strong);
 }
 
@@ -952,4 +992,230 @@ button.kt-fs-row:active {
     height: var(--target-floor);
     transform: translate(-50%, -50%);
   }
+}
+
+/* ---- editing ---------------------------------------------------------------
+   The editor (file-editor-kit.ts) takes its font, line height, gutter and padding from the SAME `.kt-fs-code` variables the
+   reading view uses, so pressing Edit moves no line of text. The vertical scroll stays the pane's own (`.kt-fs-scroll`);
+   the editor grows to its text and only a long line scrolls sideways, inside it. */
+.kt-fs-code[data-edit-frame] {
+  overflow: visible;
+}
+
+.kt-fs-editor {
+  min-width: 0;
+}
+
+.kt-fs-edit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  padding-inline: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+/* Words AND weight, never colour alone: an unsaved draft is the loud one, a saved one is quiet. */
+.kt-fs-edit-status[data-phase='dirty'],
+.kt-fs-edit-status[data-phase='refused'],
+.kt-fs-edit-status[data-phase='offline'] {
+  color: var(--fg);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-edit-status[data-phase='conflict'] {
+  color: var(--warn);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-edit-status[data-phase='gone'] {
+  color: var(--err);
+  font-weight: var(--weight-strong);
+}
+
+/* A worded button on the bar keeps the 44px target, like Reload. */
+.kt-fs-actions .kt-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.kt-fs-conflict {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.kt-fs-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm);
+  border-block-end: var(--stroke) solid var(--border-soft);
+}
+
+.kt-fs-conflict-actions .kt-btn {
+  min-height: 44px;
+}
+
+/* Both versions: side by side (a phone gets one column, see file-merge.tsx). Each says which it is, above its text. */
+.kt-fs-merge .cm-mergeViewEditors {
+  flex-direction: row;
+}
+
+.kt-fs-merge .cm-mergeViewEditor::before {
+  content: attr(data-label);
+  display: block;
+  padding: var(--gap-xs) var(--gap-md);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+/* The plain-text fallbacks (the editor or the merge view could not be loaded): the same font and ground as the code. */
+.kt-fs-plain {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 40vh;
+  padding: var(--gap-md);
+  border: 0;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: 1.65;
+  tab-size: 2;
+  white-space: pre;
+  resize: none;
+}
+
+.kt-fs-plain-pair {
+  display: flex;
+  flex-direction: row;
+}
+
+.kt-fs-plain-pair > label {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.kt-fs-plain-pair > label > span {
+  display: block;
+  padding: var(--gap-xs) var(--gap-md);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+@media (max-width: 767px) {
+  .kt-fs-plain-pair {
+    flex-direction: column;
+  }
+}
+
+/* The conflict view's "N unchanged lines" bar, from our own tokens: CodeMirror's default is a light grey that glares in a dark theme,
+   and its two marks draw as empty boxes in some fonts. */
+.kt-fs-merge .cm-collapsedLines {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+}
+
+.kt-fs-merge .cm-collapsedLines::before,
+.kt-fs-merge .cm-collapsedLines::after {
+  content: none;
+}
+
+/* The phone's one-column conflict view: a line saying what the colours mean, and the accept / reject buttons of each changed block at a
+   thumb's size. */
+.kt-fs-merge-legend {
+  margin: 0;
+  padding: var(--gap-xs) var(--gap-md);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+/* Accept / Reject of a changed block, from our own tokens (CodeMirror's are saturated green and red with white text). The extra class
+   outranks the editor's own theme rule, which is scoped to the editor. */
+.kt-fs-merge .cm-editor .cm-chunkButtons button {
+  min-height: 44px;
+  padding-inline: var(--gap-md);
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-3);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-merge .cm-editor .cm-chunkButtons button[name='accept'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* On a phone the buttons are a row of their own above the red lines, not floated over them (a long line would run under them), and stay
+   at the left edge of the pane while a long line is scrolled sideways. */
+.kt-fs-merge[data-phone] .cm-chunkButtons {
+  position: sticky;
+  inset-inline-start: 0;
+  display: flex;
+  width: fit-content;
+  gap: var(--gap-xs);
+  padding: var(--gap-xs) var(--gap-sm);
+  background: var(--surface-2);
+}
+
+/* ---- a draft the device kept: "Unsaved changes from <time>" --------------- */
+.kt-fs-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--pad-panel);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--warn-bg);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-base);
+}
+
+.kt-fs-draft-words {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+
+.kt-fs-draft-path {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.kt-fs-draft-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--gap-sm);
+}
+
+.kt-fs-draft-actions .kt-btn {
+  min-height: 44px;
+}
+
+/* Edit while the machine is asked about a draft kept on the device: held, and said so. */
+.kt-fs-icon-button[data-busy='true'] {
+  opacity: 0.5;
+  cursor: progress;
 }

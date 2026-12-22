@@ -39,7 +39,7 @@ import type {
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
 import { pinnedHome } from './harness-pin.ts';
-import { rootQuarantine, rootRemoval } from './root-removal.ts';
+import { rootQuarantine, rootRemoval, quarantineMethods } from './root-removal.ts';
 import { finishFolderProof, rootTrash, workTrash } from './root-trash.ts';
 import {
   readBytesOf,
@@ -124,6 +124,8 @@ import {
   harnessFileRefusal,
   permittedMode,
   renameNamesRefusal,
+  narrowScratch,
+  scratchPathRefusal,
   spellingHolds,
   takesAnchor,
   takesLinks,
@@ -151,6 +153,7 @@ const ROOT_OWNERS: Partial<Record<RootName, string>> = {
   fleet: 'runtimes',
   'harness-home': 'runtimes',
   'plugin-sources': 'plugin-host',
+  scratch: 'ferrets',
 };
 
 /**
@@ -221,6 +224,8 @@ export interface RootLayout {
   readonly plugin: string;
   /** `<home>-worktrees`. */
   readonly worktrees: string;
+  /** Claude Code's scratch base (`/tmp/claude-<uid>`); absent, the `scratch` root names no folder. */
+  readonly scratch?: string;
 }
 
 export { RootError, type RootRefusal };
@@ -991,6 +996,9 @@ async function writeChecked(
     const created = await work.create(temp, data, mode).catch(() => refuse('changed'));
     if (created.kind !== 'file' || created.links !== 1) refuse('changed');
     try {
+      // The caller's last look (`RootWriteOptions.beforeReplace`): the new file is synced, the rename is next, and a throw
+      // drops the new file like a failed rename does.
+      if (options.replaceExisting === true) await options.beforeReplace?.();
       await work.replace(temp, leaf);
     } catch (error) {
       await work.drop(temp).catch(() => undefined);
@@ -1163,6 +1171,8 @@ const removeChecked = rootRemoval<Scope>({
   removed: async (scope, identity) => await scope.base.guard?.removed(identity),
 });
 const quarantineChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse });
+const restoreChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse, restore: true });
+
 const trashChecked = rootTrash<Scope>({ openCheckedFolder, heldMember, heldPlace, refuse });
 /** The names in a checked folder, each with its own (never followed) identity reached through that folder. */
 async function entriesChecked(
@@ -2091,6 +2101,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
   };
   const readOnly = READ_ONLY_ROOTS.has(name);
   const projectRoot = name === 'project-files';
+  const scratchRoot = name === 'scratch';
   /**
    * A `sessions` handle scoped to one ferret's `attachments` folder (a send's files): the folder itself is the descent
    * anchor, and every per-id folder below it is made and opened from its parent's descriptor without following a link
@@ -2104,12 +2115,13 @@ function rootHandle(setup: HandleSetup): RootHandle {
    * path is plain and inside it (and outside the fence by name), and the set reaches it. Any other root: no rule here.
    */
   const gate = (path: FencedPath, use: ProjectUse): void => {
-    if (!projectRoot) return;
+    if (!projectRoot && !scratchRoot) return;
     const root = base();
     if (root === undefined) throw new RootError('outside');
     const lexical = lexicalInRoot(home, root, ownerRoot, path);
     if (!lexical.ok) throw new RootError(lexical.error);
-    const refusal = projectPathRefusal(setup.projectFiles, relative(absolute(root, 'a root'), lexical.value), use);
+    const inside = relative(absolute(root, 'a root'), lexical.value);
+    const refusal = scratchRoot ? scratchPathRefusal(inside) : projectPathRefusal(setup.projectFiles, inside, use);
     if (refusal !== undefined) refuse(refusal);
   };
   /**
@@ -2263,6 +2275,20 @@ function rootHandle(setup: HandleSetup): RootHandle {
    * The leaf NOT followed: its parent resolved and checked, the leaf's own name appended and judged by name. What sits
    * at the name (a link included) is then judged by the call itself, reached through the checked folder.
    */
+  /**
+   * `scratch` only: the base, and for a unit itself the folder holding it and the unit, are the daemon's own (no link, no folder
+   * any user may write); what is deeper inside a unit is the unit's own business and judged by the removal walk.
+   */
+  const scratchOwned = async (scope: Scope, folders: readonly string[], unit?: string): Promise<void> => {
+    const own = async (at: string, shape: 'directory' | undefined) => {
+      const found = await scope.fs.identity(at);
+      if (found === undefined) return shape === undefined ? undefined : refuse('outside');
+      if (setup.daemonUid === undefined || found.owner !== setup.daemonUid) refuse('outside');
+      if (shape !== undefined && (found.kind !== shape || (found.mode & 0o002) !== 0)) refuse('outside');
+    };
+    for (const folder of folders) await own(folder, 'directory');
+    if (unit !== undefined) await own(unit, undefined);
+  };
   const realParent = async (path: FencedPath, create = false): Promise<Checked> => {
     // The lexical half FIRST (no NUL, no `..`, normalized, inside the root, outside the fence): the parent and the leaf
     // are then taken from the NORMALIZED name, so a forged spelling (`x/`, `x/.`, a single relative name) names the same
@@ -2279,10 +2305,22 @@ function rootHandle(setup: HandleSetup): RootHandle {
     const parent = await real(dirname(named) as FencedPath, create);
     const full = join(parent.full, leaf);
     if (!within(parent.scope.base.real, full)) refuse('link_escape');
+    if (scratchRoot) {
+      const shallow = relative(parent.scope.base.real, full).split('/').length <= 2;
+      await scratchOwned(
+        parent.scope,
+        shallow ? [parent.scope.base.real, parent.full] : [parent.scope.base.real],
+        shallow ? full : undefined,
+      );
+    }
     if (parent.scope.base.fence !== undefined && fencedByName(parent.scope.base.fence, full)) refuse('fenced');
     return { full, scope: parent.scope };
   };
+  /** `scratch` only removes and moves what it names: no other write, `remove` and the quarantine excepted. */
   const writable = (): void => {
+    if (readOnly || scratchRoot) refuse('read_only');
+  };
+  const removable = (): void => {
     if (readOnly) refuse('read_only');
   };
   /**
@@ -2931,7 +2969,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
       return await statChecked(scope, full);
     },
     remove: async (path, removeOptions) => {
-      writable();
+      removable();
       gate(path, 'remove');
       // The leaf is NOT followed: the parent is resolved and judged inside the root, then the entry goes by its own
       // name (a link leaf is removed as a link). The root's own folder has no parent inside the root, so it is judged
@@ -2949,20 +2987,14 @@ function rootHandle(setup: HandleSetup): RootHandle {
         removeOptions?.onlyIfEmpty === true,
         removeOptions?.expectedIdentity,
         removeOptions?.beforeDelete,
+        removeOptions?.resumed,
+        removeOptions?.permit,
+        removeOptions?.afterDelete,
       );
       PLACED_LINKS.forgetUnder(full);
       return removeOptions?.expectedIdentity === undefined ? undefined : result;
     },
-    quarantineRename: async (from, to, expected, beforeRename) => {
-      writable();
-      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
-      gate(from, 'remove');
-      gate(to, 'remove');
-      const source = await realParent(from);
-      const target = await realParent(to);
-      if (source.full !== from || target.full !== to) return refuse('link_escape');
-      await quarantineChecked(source.scope, source.full, target.full, expected, beforeRename);
-    },
+    ...quarantineMethods(name, removable, gate, realParent, refuse, quarantineChecked, restoreChecked),
     trashRename: workTrash(name, writable, gate, realParent, trashChecked),
     linkTo: async (at: FencedPath, target: RootLinkTarget) => {
       writable();
@@ -3346,6 +3378,8 @@ export function rootsPortFor(
     const internal = internalRootBase(home, layout.plugin, name);
     const anchor = ((): string | undefined => {
       if (internal !== undefined) return home;
+      if (name === 'scratch')
+        return layout.scratch === undefined ? undefined : dirname(absolute(layout.scratch, 'the scratch folder'));
       return name === 'worktrees' ? dirname(absolute(layout.worktrees, 'the worktrees folder')) : undefined;
     })();
     const within = scope?.within;
@@ -3376,6 +3410,8 @@ export function rootsPortFor(
           return internal;
         case 'worktrees':
           return absolute(layout.worktrees, 'the worktrees folder');
+        case 'scratch':
+          return layout.scratch === undefined ? undefined : absolute(layout.scratch, 'the scratch folder');
         case 'work':
           return scope?.ferret === undefined ? undefined : workFolders()?.folderOf(scope.ferret);
         case 'project-files':
@@ -3558,7 +3594,7 @@ export function rootsPortFor(
         life,
       );
     },
-    root: (name, scope) => rootOf(name, scope, false),
+    root: (name, scope) => narrowScratch(rootOf(name, scope, false)),
   };
   return Object.freeze(port);
 }

@@ -61,20 +61,20 @@ describe('what the board holds on the device', () => {
   test('B3 a page is answered with a tag over its body, and the same tag asked again is a 304 with no body', async () => {
     const handlers = stub(page);
     const first = await handlers['GET /v1/board/find'](
-      call({ project: '00000000-0000-4000-8000-000000000001', lane: 'plan' }),
+      call({ project: '00000000-0000-4000-8000-000000000001', lane: 'spec' }),
     );
     expect(first.status).toBe(200);
     const etag = first.headers.get('etag');
     expect(etag).toMatch(/^"/u);
     const again = await handlers['GET /v1/board/find'](
-      call({ project: '00000000-0000-4000-8000-000000000001', lane: 'plan' }, { 'if-none-match': etag ?? '' }),
+      call({ project: '00000000-0000-4000-8000-000000000001', lane: 'spec' }, { 'if-none-match': etag ?? '' }),
     );
     expect(again.status).toBe(304);
     expect(again.body).toBe('');
     // A body that moved is a new tag, so the held copy is replaced, never confirmed.
     const moved = stub({ ...page, version: 4 });
     const answer = await moved['GET /v1/board/find'](
-      call({ project: '00000000-0000-4000-8000-000000000001', lane: 'plan' }, { 'if-none-match': etag ?? '' }),
+      call({ project: '00000000-0000-4000-8000-000000000001', lane: 'spec' }, { 'if-none-match': etag ?? '' }),
     );
     expect(answer.status).toBe(200);
     expect(answer.headers.get('etag')).not.toBe(etag);

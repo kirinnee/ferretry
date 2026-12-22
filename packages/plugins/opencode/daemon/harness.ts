@@ -5,6 +5,7 @@ import {
   LaunchRefusal,
   whichHarness,
   type Harness,
+  type TailFileHarness,
   type HarnessInstallSource,
   type LaunchSpec,
   type Runner,
@@ -12,9 +13,9 @@ import {
   type RuntimeChannel,
   type HarnessRuntimeDescriptor,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
-import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
+import { HarnessConfigSchema, type HarnessConfig, OPENCODE_SESSIONS, OPENCODE_TAIL_FORMAT } from '../contract/index.ts';
 import {
   isolatedAcpCommand,
   isolatedCommand,
@@ -65,7 +66,7 @@ export function opencodeHarness(
   channel?: OpencodeChannelSource,
   /** The provider key variables the model catalog knows (models.dev's `env` lists), so a launch can strip the ones its login does not give. */
   providers: ProviderCatalog = providerCatalog(async () => []),
-): Harness {
+): Harness & TailFileHarness {
   const acp = () => acpOf?.();
   /**
    * The catalog's provider variables for THIS launch: the one snapshot its own start decision took (spent here), never a read of the
@@ -227,6 +228,23 @@ export function opencodeHarness(
       }
     },
     screenReader: opencodeScreen,
+    // What the Tail reads: over ACP the runner's record file (with the settle it asks when the ferret leaves it), else the database a
+    // pane ferret's session lives in, read read-only by the Tail host; one with no proved session names nothing. NOT
+    // `transcriptStamp`: today's live readout would then read a file it has no reader for.
+    tailFile: async ferret => {
+      try {
+        if (await runsOnAcp(ferret)) return await acpTailFile(acp(), ferret);
+        const bound = await kernel.state.read(OPENCODE_SESSIONS, ferret);
+        if (!bound.ok || bound.value === undefined) return undefined;
+        return {
+          file: `${await homes.homeFor(ferret)}/${OPENCODE_HOME_ENV.OPENCODE_DB}`,
+          format: OPENCODE_TAIL_FORMAT,
+          session: bound.value.session,
+        };
+      } catch {
+        return undefined;
+      }
+    },
     facts: OPENCODE_FACTS,
     // Both of OpenCode's launch rules: prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,

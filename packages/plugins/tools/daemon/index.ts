@@ -21,6 +21,7 @@ import { toolLaunchSource } from './lib/launch-parts.ts';
 import { PackageSearch } from './lib/package-search.ts';
 import { ToolsRefused } from './lib/ports.ts';
 import { ProgramReach } from './lib/program-reach.ts';
+import { toolRenewalSource } from './lib/renewal-source.ts';
 import { runToolCommand } from './lib/run-command.ts';
 import { ToolRunService } from './lib/run-service.ts';
 import { ToolsService } from './lib/service.ts';
@@ -42,10 +43,12 @@ export default implementDaemon(manifest, {
     const installs = new ConfigInstallFiles(kernel.config);
     const packages = new StatePackageFiles(kernel.state, kernel.roots, installs);
     const projects = async () => await uses.projects.current()?.list();
+    const projectOf = async (folder: string) => (await uses.projects.current()?.ownershipOfFolder(folder))?.project;
     const service = new ToolsService({
       packages,
       installs,
       projects,
+      projectOf,
       now: () => instantFromEpochMs(kernel.clock.nowMs()),
       lease: async () => await kept.lease(),
       // Late-bound: update and undo are written below, and only ever run after this build.
@@ -102,6 +105,7 @@ export default implementDaemon(manifest, {
       await ready;
       return await runToolCommand(
         {
+          clock: kernel.clock,
           packages,
           installs,
           programs,
@@ -132,7 +136,6 @@ export default implementDaemon(manifest, {
     });
     const api: ToolsApi = {
       list: async project => await service.list(project),
-      signInRows: async () => await service.signInRows(),
       runCommand,
       // read-scoped: none — public Nix package names and descriptions; no secret value is ever read or shown
       search: async query => await search.search(query),
@@ -151,6 +154,7 @@ export default implementDaemon(manifest, {
     const workFolder = async (ferret: string) => (await needs.ferrets.workFolder(ferret as FerretId))?.folder;
     const runs = new ToolRunService({
       projects,
+      projectOf,
       packages,
       installs,
       workFolder,
@@ -165,6 +169,7 @@ export default implementDaemon(manifest, {
     const approvals = new StateApprovals(kernel.state);
     const needService = new ToolNeedService({
       projects,
+      projectOf,
       packages,
       installs,
       workFolder,
@@ -197,6 +202,12 @@ export default implementDaemon(manifest, {
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
       hooks: {
+        // Logins' refresher: the installed tools and ONE time-left run through the shared runner; plain data comes back.
+        'logins.tool-renewals:tools': toolRenewalSource({
+          list: async () => await service.list(),
+          run: runCommand,
+          nowMs: () => kernel.clock.nowMs(),
+        }),
         'registry.parts:tool': createToolBundleProvider({
           lease: async () => await kept.lease(),
           change: async (project, work) => await service.change(project, work),
@@ -210,9 +221,7 @@ export default implementDaemon(manifest, {
           {
             id: 'tools',
             item: toolLaunchSource({
-              toolsFor: async folder => await service.toolsForFolder(folder),
-              tree: (tool, folder) => service.skillTree(tool, folder),
-              wrappersFor: async folder => await service.wrappersForFolder(folder),
+              launchFor: async folder => await service.launchFor(folder),
               publish: async (project, wrappers) => await shims.publish(project, wrappers),
               warn: sentence => kernel.log.warn(sentence),
             }),

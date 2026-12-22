@@ -9,9 +9,8 @@ opens one only for what the owner alone can give — information, a decision or 
 agenda passes the three-part test; otherwise it adds to the closest. It never opens one just to track or check its
 own work: no "please test X", "please verify Y" or "try it after the release". Testing a task goes through the task's own agenda — the board
 runs itself and a task never asks (the owner, 2026-11-04: _"TASK no longer have user interactivity anymore! agenda
-tracks all those and are the one request user to test so it can move it"_): a finished task reaches its Released or
-Ready to try lane, the daemon puts its task ask on the task's agenda, and the owner's **Done** or **Not good** there
-moves the task ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda)). The ferret's instruction says all of this (`AGENDA_INSTRUCTION`,
+tracks all those and are the one request user to test so it can move it"_): a spec waiting for the owner's yes is a task ask on the
+task's agenda, and the owner's answer there moves the task ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda)). The ferret's instruction says all of this (`AGENDA_INSTRUCTION`,
 [notifications.md](notifications.md#agenda-mode)).
 
 **A question the owner asks is answered on the agenda too.** The owner reads the agenda, not every reply, so an answer
@@ -191,7 +190,6 @@ the new ask there.
   questions or more, or its `-q` questions are wanted at different paces (one "now", one "next week"). The warning
   says both rules: independent decisions belong in two agendas, dependent ones share one. The heuristic is
   `twoDecisionSignals` in `packages/core/asks/cli/lib/two-decisions.ts`.
-- **A held configuration change** (`--confirms`) is its own item.
 
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
@@ -262,91 +260,12 @@ plain message to its ferret — nothing here is a second path).
 ## Task asks
 
 **Tasks show progress; their asks ride the task's agenda.** A task never asks the owner itself. When a task the owner
-asked for reaches a stage that needs them — a plan to approve (**OK to build**) or a release to try (**Done / Not
-good**) — the daemon puts a **task ask** on the agenda that carries the task, and the owner answers it there
-([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda) owns the rules: which agenda, who passes, what
-each answer does to the task).
+asked for reaches a stage that needs them (a spec's yes), the daemon puts the ask on the agenda that carries the task, and
+the owner answers it there ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda) owns the rules). The ask
+carries the task and the answer reaches the board through Asks, once, by its answer id.
 
-- **`cardAsks`** (`AgendaTaskAskSchema`, oldest first, at most 16): each one carries its `gate` (`cardId`, `laneId`,
-  `laneName`, `entry` — the task history's `seq` that put it there —, `projectId`, `projectName?`, `cardTitle?`, and
-  the lane's `options`: `id`, `label`, `outcome` of `next`, `lane`, `reopen-with-agenda` or `close`), `at` (when it
-  was put on this agenda), the task's **How to test** (`howToTest`, Markdown as written), and once answered its
-  `answer` (`at`, `response`, `note?`, `receipt` — a SHA-256 of everything the answer said —, `askVersion?`). A "Not
-  yet" leaves it open with `notYet`. Only the daemon writes one; an add or edit that carries one is refused. Its name is
-  its gate's reference, `gate:<task>:<lane>:<entry>`.
-- **Which agenda.** The open agenda that carries the task (it is about the task, or carries one of its asks), else the
-  one that carries its parent task, else ONE new agenda the daemon opens on the task's ferret's home, named after the
-  task, raised on that ferret's behalf (`sourceRef` `card-agenda:<task>`), stage `test` or `plan`. That agenda's own ask
-  is only a reply; the ferret works and closes it as its own.
-- **It needs you.** A new task ask puts its agenda in Needs you, fresh — even out of a snooze, because it is a blocker
-  of its task — and it stays one entry in the unique queue, blockers first. Its stage moves to `test` (its gate can send
-  the task back with words) or `plan`. While it is open, its ferret cannot rest the agenda, and nobody but the owner
-  closes it: their bare done is refused (answer the ask, or Not needed).
-- **Swipes and labels.** → the first option that moves the task on (Done), ← the reopen-with-agenda option (Not good),
-  ↑ a third (the owner's decision !A205). A gate with one option gets a second answer, **Not yet**: the task stays, and
-  the ask stays open (`gateAskOptions`, `gateAnswers`, `gateChoice` in `@ferretry/protocol`).
-- **Answering** is `resolve` with `{kind: 'multiple-choice', choice: <label>}`, `cardAsk: <its gate reference>` and
-  the owner's words as `note`; Not good needs words (the note, or `{kind: 'other', answer}`) and may carry files. The
-  task moves FIRST; a refusal leaves the ask open (`400 invalid`, `403 forbidden`, `409 gate_moved_on`,
-  `409 gate_not_moved`). An exact repeat comes back unchanged and moves nothing; the same choice with other words or
-  files is refused. **After the answer the agenda RESTS, waiting on its ferret**, which is told; the answer never closes
-  it, and the ferret marks it done once nothing more is expected.
-- **Who.** The owner at the machine, or a paired device the `fleet` grant lets use the board (the same grant guards
-  Not needed on an agenda with an open task ask). A ferret, its lead and the daemon's other producers are refused.
-- **Leaving.** A task that leaves the gate some other way has its open ask withdrawn quietly. When no open ask
-  still waits on the owner (the last one went, or only ones they said Not yet to are left), the agenda stops being a
-  blocker: it rests waiting on its ferret, or, if it is the daemon-opened task agenda (`card-agenda:`) and holds no
-  conversation, it closes. **One rule decides whether the daemon may move a thread when it withdraws an ask: only a
-  thread exactly as the daemon left it.** The daemon seals the thread (`cardAsksSeal`): a digest of everything on it
-  but the task asks and their mirror and the Warden's nudge clock (`resting.nudgedAt`, `nudges`, `nudgeSend`: a nudge
-  of a rest nobody touched does not make it a different thread), taken of the thread **as it is stored** (after the
-  history is cut to its bound, with the seal's own room counted, so a thread with a full history still matches). Anything else written on the thread afterwards — the owner's reply,
-  answer, Needs info or snooze, the ferret's edit (its revision), hand-back, rest or new question, and the daemon's own
-  other lines — makes the digest differ. The seal is renewed only by a task-ask write (put an ask on, restate it,
-  answer it, Not yet, withdraw another) that finds the thread still matching it. **A thread that no longer matches is
-  never sealed again by a restate, a second ask, an answer or a Not yet**: the mismatch lasts for as long as asks are
-  on it. The one fresh seal is for the FIRST ask put on a thread that has no open ask, which starts a turn of its own
-  (the ask remembers the turn it woke the thread out of, `woke`; a second ask joining it keeps that turn).
-  When the last ask that waits on the owner goes from a thread that matches, it rests, as any answer rests it, if the
-  owner answered or said Not yet to ANY ask on it since the withdrawn one was put on — in whichever order the answer
-  and the withdrawal came — and otherwise goes back to the turn the ask woke it out of (the owner's, with the question
-  it had, or the park, rest or wait it was in). A thread that does not match stays as it is, in Needs you — the
-  daemon-opened task agenda too, once it is sealed (an owner's reply already rested it; a ferret's answer is in front
-  of them): a
-  leftover question the owner can read costs nothing, a ferret's answer hidden behind a "waiting on ferret" costs the
-  answer. A thread from before the seal (none is stored) is never moved, and the daemon-opened task agenda from before
-  it keeps the older rule (a conversation line, or an owner's answer on it, is talk, and it rests). The stage the ask moved the
-  agenda to is not undone: the stage is a log of what changed.
-- **It buzzes once**, when the ask is put on. An agenda is left out of a stop's push only while its sole open items are
-  task asks; a question the ferret asks on the same agenda is counted ([notifications.md](notifications.md)).
-- **Not needed.** The owner's Not needed on the task's own agenda (`card-agenda:`, or a converted gate item) means they
-  have seen the ask and want it left: it counts as asked. On any other thread that carries the ask it means "drop this
-  thread", so the ask is put on the next carrier, or on a new task agenda.
-- **An older app** reads `gateAttached`: the daemon mirrors the FIRST open task ask's gate there on every write, so an
-  app that predates task asks still draws Done / Not good on the agenda, and answers it with `gate: true` and no
-  `cardAsk`. Such an answer is to the ask the mirror shows. The app sends `cardAsk` from this version on, naming the ask it
-  drew; one that does not is guarded by the daemon: while an ask on that agenda was answered with the same receipt (the
-  choice, words and files) in the last two minutes, a no-`cardAsk` answer is never applied to another ask, whenever
-  that ask was put on — it is refused `409 gate_moved_on`. The same goes for any no-`cardAsk` answer in the two minutes
-  after the shown ask took another one's place or went (answered or withdrawn elsewhere; the item's
-  `gateAttachedChangedAt`, kept when a new ask appears after it, never set on an agenda that was never mirrored): the
-  screen that sent it may still draw the first. The refusal says to
-  answer again in two minutes. When several asks were answered in that time, the repeat is read against the one whose
-  receipt it matches, else the latest. With no ask left to show, an exact repeat of that answer
-  comes back unchanged, on an open or a closed agenda, so a retry after a lost response succeeds. A
-  daemon that puts task asks lists `agenda.card-asks.1` on `GET /v1/health`; an older one raised standalone gate items
-  (`gate`, deprecated), which no daemon raises any more.
-- **The migration** is read-time, total and idempotent, like the channel's: a thread's bare `gateAttached` becomes its
-  open task ask (a "Not yet" in its history becomes `notYet`); an open gate item whose task has an open thread here puts
-  its ask on that thread and closes, its note naming the thread (the thread takes the gate item's place in Needs you if
-  only the gate item was there); a gate item whose task ask cannot be read stays as it is, and a plain answer to it is
-  refused (it would close the item without moving the task); any other open gate item BECOMES its task's agenda in place — the same id, history,
-  snooze and turn — its gate now its task ask, raised on its ferret's behalf. Closed items stay as they were, so an
-  answered gate keeps its receipt and a replay still finds it. A thread carries asks only when the engine would let it
-  (`canCarryCardAsk`, one predicate for both: not an input, confirm, plan, 2FA, phone-approval or sign-in item).
-
-  **GAP: one ledger.** The migration folds a gate item and a thread only inside one home's ledger. A task that changed
-  hands can keep two agendas, the converted gate item and a thread on another home, until one is closed.
+There is no gate ask any more: no `gate:<task>:<lane>:<entry>` reference, no Done / Not good answer, no lane-proposal ask and
+no `gateAttached` mirror. A machine whose board state still holds one wipes it ([board.md](board.md#gaps-and-work-in-flight)).
 
 ## One ask per thing
 
@@ -423,7 +342,7 @@ fields every item already carries, so an item from any daemon reads as exactly o
 says what that field cannot: the sub-state, what the ferret is doing, and the nudge clock. `parked` is what says
 the item rests; a `resting` with nothing parked is dropped on the next write.
 
-**Who is exempt.** An answer still CLOSES what the daemon acts on: a held configuration change (`--confirms`), an
+**Who is exempt.** An answer still CLOSES what the daemon acts on: an
 input, an old gate item read before the migration, and every item the daemon raised for itself
 (`restsOnAnswer`). A task ask is no exception to resting: its agenda rests on the answer ([Task asks](#task-asks)).
 
@@ -535,27 +454,13 @@ UTF-8 characters included), so history reads stop at the cursor and the next app
 writes: a retried command's records land once, and a different command never adopts another's. Before it writes,
 an append puts down a `agenda-history.jsonl.pending` mark saying where it began, and every successful ledger write
 lifts it, so a mark on disk means "this append was not committed". The cursor decides wherever there is one; the
-mark matters to a ledger with none (below). Existing in-ledger `ownerHistory` records move here on the next
-transaction, including an unchanged one, with the same rule: a migration whose ledger write fails is cut and
-written again, never twice.
+mark records an append that did not commit.
 
 **One writer, one reader rule per file.** This sidecar is the hot ledger's history and nothing else: only the
-ledger write appends to it, and every read (`readArchive`, the version-4 migration's seed of archived owner words,
-and the fallback that finds a pruned item's last snapshot) stops at the committed cursor. Full versions and full
+ledger write appends to it, and every read (`readArchive` and the fallback that finds a pruned item's last snapshot)
+stops at the committed cursor. Full versions and full
 conversations are not kept here; they live in the per-item version store ([versions](#versions)), which reads
 this file but never writes it.
-
-**A ledger with no cursor** reads as version 1 (no `version`, or 1): one a daemon before the cursor wrote, or one an
-older daemon rewrote after a downgrade. Its sidecar's complete lines are adopted as committed history (the cursor
-then covers them), stopping at the mark when one is down, so an append whose ledger write failed is never
-served or adopted, and a torn last line is left out and cut by the next append. The conversation migration seeds
-from exactly those adopted lines, in the same read. A ledger of version 2 or later with no cursor has no history
-yet and adopts nothing.
-
-**Older ledgers are decoded before today's wire budgets are applied.** An old-valid item whose escaped versions
-exceed the transport bound keeps its complete original snapshot as a sidecar `version`; its served view sheds
-the oldest versions to fit. Its current words stay readable and actionable. Read-time normalization is
-idempotent, and the sidecar is committed before the migrated view replaces the old file.
 
 **An item can always be closed, rested, edited shorter and answered.** What the item says (its fields; `MAX_AGENDA_CONTENT_LENGTH`,
 560,000) is bounded well under the transport bound. A response alone is at most 70,000 characters of JSON, and the
@@ -576,18 +481,6 @@ owner responses and notes remain durable.
 
 An owner's earlier answers are kept: each `replied` history entry carries the `response` (the choice or typed
 answer) next to its note, because `ownerAnswer` keeps only the latest.
-
-### The migration (ledger version 2)
-
-The board file says its shape (`version`; absent reads as 1). The channel migration introduced version 2;
-the conversation migration now brings it to version 4 as it is read
-(`toChannel`, pure, total and idempotent: a board already in the shape is the same object), and the next write
-persists it; nothing on an item is dropped.
-
-- An open item parked as `replied` rests as **waiting on the ferret**, its reply time the nudge clock. One from a
-  version-1 file is marked `migrated`: the Warden nudges it **once** after the upgrade and never again, and every
-  item of one ferret goes in one message, so a backlog of old replies is never a burst.
-- An item with no stage gets the one its kind says (`done` once closed), as the first of its stages.
 
 ## Turns
 
@@ -667,17 +560,6 @@ Every path that carries words writes the conversation in the same transaction as
 `[re ^A5 …]` reply, the Inbox composer, textual owner answers (including free text without a note), optional notes,
 `fy agenda answer`, gate notes and closing notes.
 
-**Migration.** Earlier ledgers read as version 4. A stored embedded conversation is moved intact into the full-thread
-map; otherwise the migration seeds both archived owner-history records and live history notes and textual responses,
-the owner's answer and note, the ferret's
-answer and the closing note. The resulting current item is bounded and validated before it is returned. Migration is
-pure, lossless and idempotent; the next atomic write persists both the thread and the item. If new metadata
-displaces bounded history or revisions at the transport limit, `carriedEntries` retains the original valid snapshot
-in the ledger, and it becomes the first carried version on the next change. History already dropped
-by an earlier daemon cannot be recovered. The existing PWA `item-conversation.ts` continues reading session transcripts;
-the item view draws the stored thread (see [The item view](#the-item-view)).
-`agenda.conversation.1` stays the health flag the CLI checks, and the new fields are optional.
-
 ### Versions
 
 Every change that writes an item keeps the **whole item** as it was left, numbered from 1, in a sidecar beside the
@@ -745,12 +627,6 @@ no archive text; changing versions releases that cached thread. Listing reads on
 the new snapshot and its ordered references in one SQLite transaction, with new words inserted once. Its work depends
 on the current thread, not the number or size of historical versions; unchanged words take no additional text storage.
 This avoids repeated full-archive scans while keeping independently readable complete snapshots and uncapped words.
-
-Earlier draft sidecars (`<id>.jsonl`), both bare snapshots and snapshot/conversation envelopes, import once inside
-the database's initialization transaction. The old file stays untouched. Complete records survive, including a final
-record without a newline; malformed records and torn tails are skipped. The next append numbers from the durable
-imported records, so it cannot join onto a torn tail or swallow the next version. Interrupted database writes roll
-back as a unit; a failed import is retried on the next open. These earlier files were never deployed.
 
 Pruning a closed item cold-archives its complete thread, final snapshot and any carried legacy snapshot before
 removing its `conversations` and `carriedEntries` keys from the hot ledger. Previously orphaned keys follow the same
@@ -822,7 +698,7 @@ ferret's turn. When a board is read, an item still waiting on the ferret only be
 parked as `replied` at the reply, and an item closed as `replied` is open again, parked as `replied` at its
 close — newest first, and only while the board has room (the per-session cap, and the agent cap for a ferret's
 item); the rest stay closed. It is pure and idempotent
-(`parkOwnerReplies`), and the next write persists it. Every item it parks then rests, as the [ledger version 2 migration](#the-migration-ledger-version-2) says.
+(`parkOwnerReplies`), and the next write persists it. Every item it parks then rests, waiting on the ferret.
 
 ## What an item blocks
 
@@ -970,63 +846,87 @@ answer moves a task. So the grammars the daemon writes `sourceRef` in — `lanes
 ## Confirming a configuration change
 
 An edit that loosens what the machine may spend or do is **held** until the owner confirms it
-([config-files.md](config-files.md#how-a-file-is-read)). A ferret must not confirm, so it raises an item whose
-**Allow is the confirmation** — the owner answers it and nothing else has to be run:
+([config-files.md](config-files.md#how-a-file-is-read)). In 5.0 **only the owner confirms it**, and only in two
+places, both by the held edit's etag so nobody confirms an edit they did not see:
+
+- in the app, **Settings › Files**, with a passkey proved for that act (`loosen-config`);
+- at the machine, `fy config confirm <file>` (not `accounts.yaml`: a default account takes effect only with the app's
+  passkey, and the refusal says so).
+
+Both are `POST /v1/config/confirm`, judged by Gate. The owner refuses one with `fy config discard <file>` or the
+**Discard** button beside Confirm in Settings › Files (`POST /v1/config/discard`, a person's only, no passkey of its own). A
+discard also drops everything else saved in that file since then; the button asks first, and `fy config discard`
+asks too or takes `--etag` naming the version that was read. **No agenda answer confirms anything.** The 4.x
+`fy agenda add --confirms <file>`, whose Allow was the confirmation, is gone: the CLI has no such flag, and the
+agenda route answers `410 gone` to a request that still names `confirms`.
+
+**A ferret's held edit.** `config.write` answers that the edit is held, names the owner's two places above, and
+says that nothing the ferret runs confirms it. A ferret that needs the change asks the owner to look with a
+plain to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):
 
 ```
-fy agenda add "Allow the Jev price correction?" --title "Jev price correction" \
-  --context "The Warden overcharges every run until it is on" --confirms warden.yaml
+fy agenda add "Please review the held change to warden.yaml" --kind todo --title "Held config change" \
+  --premise "I turned on the Jev price correction in warden.yaml; it is held for you" \
+  --context "It turns on the Jev price correction; the Warden overcharges every run until it is on"
 ```
 
-- **Raising.** `--confirms <file>` names the file; the daemon looks up its held edit and records on the item
-  (`confirms`) the edit's digest — its etag, the same one `fy config confirm` confirms by — and each loosening
-  in the daemon's words. The caller never supplies either. A file with no held change is refused and nothing
-  is raised. The daemon writes the item: a choice of **Allow** (swipe right), **Deny** (left) and **Discard
-  change** (up), and a premise that is the change itself followed by "Allow applies this change to
-  warden.yaml." (the raiser's own `--premise` follows, when it fits). `--kind`, `--option`, `--question` and
-  `--up` are refused beside `--confirms`.
-- **Allow** puts the held edit into effect **only if it still has the recorded digest**. If the file was edited
-  after the item was raised, nothing is confirmed: the item is restated with the change as it is now
-  (`confirms.restated`, the new premise kept as a daemon revision, the owner's turn again) and the answer is
-  refused `409 config_changed` so the owner reads it again. If no change waits any more (confirmed elsewhere,
-  reverted), the item is closed and the answer refused `409` saying so.
-- **Deny** closes the item and touches nothing: the held edit stays held, the tighter version in effect.
-- **Discard change** drops the held edit — the file goes back to the version in effect (a new file that was
-  never in effect is removed) — under the same digest rule.
-- The ferret reads the outcome with the owner's answer: `confirmed warden.yaml: the change is in effect`,
-  `denied: …`, `discarded …`, then the owner's own note.
+### The daemon asks the owner itself
 
-**Who may answer.** Only the owner, enforced in the daemon, never in the app:
+A held edit no longer waits for a ferret to tell the owner. The daemon raises ONE Request per held edit
+(`packages/core/kernel/host/config/held-requests.ts`) at boot and each time a file's state moves to held:
 
-| Caller                                                       | Allow / Discard change                                                                                                                                                     |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fy` at the machine (admin token, ungoverned)                | yes, as `fy config confirm` is                                                                                                                                             |
-| a paired device (the app), relayed or not                    | the file's grant on `configure`; Allow also a fresh passkey proof that already existed when the request was admitted (the app asks for one as `loosen-config` and resends) |
-| a ferret's own `fy agenda done --choice Allow` (its session) | refused `403`, before the file or the item is touched                                                                                                                      |
-| an agent token (a warden, any `peer:`/`warden:` caller)      | refused `403`                                                                                                                                                              |
-| a caller nothing can say the grants of                       | refused `403`                                                                                                                                                              |
+- **What the Request says.** "Held change to <file>", the daemon's own sentences for what it loosens ("raises the limit
+  from 5 to 50"), and who made it. Never file text. A sentence is bounded to one safe line and a sentence that looks like it
+  carries a credential is replaced by a line that names none; some sentences do carry a name a ferret chose (a proxy
+  address, a login or shell name), which is why the filter exists, not a promise that every word is fixed. Many sentences carry
+  no value at all ("agents now run changed Codex hooks"): the same words can stand for any text, so the words are never what
+  the owner's Allow rides on (see "A new etag is a new Request").
+- **Who made it** comes from what claimed the write, never from anything a ferret said. A ferret's `config_write` is claimed by
+  the agent door from its session credential; the person's own save (`PUT /v1/config/file`, `DELETE /v1/config/file`) claims
+  itself as the owner's. Every read of the author first waits for the writes in flight, because a file's state moves inside the
+  write, before the door reports the etag. **A ferret is named by its callsign** (`:callsign`, which proves and links:
+  [reference-standard.md](reference-standard.md)), from Ferrets' registry through the bound `AgentControlReader.callsignOf`;
+  one it cannot name is "a ferret (id …)" with no link. An edit nobody claimed (a hand edit on disk, a plugin's own write, one made before a
+  restart) says its author is not known, or, after a ferret's edit, "a later change nobody claimed": it is never called the
+  owner's own save.
+- **Where it lands.** The Requests (`place: request`), kind `loosened-limit`. It never expires and its only default is
+  `wait-for-reset`: it stays until the edit is gone. A Request never defaults to a yes. The choice is **Allow** or
+  **Refuse**, and Refuse is the recommended one.
+- **A new etag is a new Request.** The Request's key is a digest of the file and the edit's full etag. When the file's held
+  edit changes (a ferret rewrites it, a hand edit, another ferret overwrites it) the old Request ends `cleared` and a new one is
+  raised, so an Allow never rides from one text to another. **Nothing pushes these Requests** (the kernel never calls
+  `requestPush`, and `config-held:` is not a push prefix): the owner sees one only in the app, so the Requests entry below is the
+  warning of a swap. The one exception is the OWNER's own save over the waiting
+  edit: they wrote that text, so it stays the same Request, now naming the current edit, the ferret kept and "and your own
+  save" said.
+- **The Requests entry refuses a swap too.** In the Requests screen, if the etag OR the sentences shown for a path differ from the
+  ones it first showed, the entry says "This change was edited since you opened it", keeps Allow off until the owner has looked again
+  (an explicit press, or following its Review link to Settings › Files), and links the file. What it first showed is remembered **per
+  machine and path**, is never forgotten because a read does not list the path (a ferret can swap the text through a moment when
+  nothing is held, and another machine's read says nothing of this one), and goes only when the owner's own Allow or Refuse on that
+  entry succeeds; the memory holds at most 200 paths. A removal reads "The removal of <file>" (known by the held edit's `removal` flag, never by its etag). A held removal has an
+  etag of its own (`absent:<digest>`), which changes when what it would end changes, so two removals of one file are two edits.
+- **It ends by itself.** When the edit is confirmed, discarded, or saved so that it no longer loosens, the daemon ends the
+  Request as settled. A restart ends the ones whose edit is gone.
+- **Asked again.** A Request the daemon ended is never reused: the same edit made again (after a Refuse, after an Allow and a
+  change back, a file's second removal) raises a NEW Request under `<key>.<n>`. Only a
+  Request the OWNER closed while the edit stayed held is reused (they are not asked twice about what they dismissed), and the boot
+  sweep matches the key by its prefix and keeps the latest. The ferret is told "The owner has been asked" only when that is true.
+- **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
+  the held change: **Allow** calls `POST /v1/config/confirm` and **Refuse** calls `POST /v1/config/discard`, so Allow gets
+  exactly the Gate check and `loosen-config` passkey Settings › Files gets. A stale etag says the change moved and reads again.
+  An agent credential confirms and discards nothing, and no route takes an Asks answer to either.
+- **When Asks is off,** nothing is raised, and a ferret's `config_write` answer keeps telling it to ask the owner itself.
 
-The rule is the config files' own (`heldEditRefusal`, shared with `POST /v1/config/confirm`): the fleet's `use`
-grant, the file's grant on `configure`, and for Allow from a governed device the passkey. Allow and Discard
-change are written to the security log as `fleet.configured` (`config-confirm` / `config-discard`,
-`via: agenda`) naming the caller — a paired device by its id — and the file's `kind` (`warden`, `pack`, `accountDefaults` …; never its name or path), exactly as a confirmation in Settings is
-([audit.md](audit.md)); Deny changes nothing and is not recorded. The state
-machine refuses any non-owner answer to such an item a second time. A ferret may still close its own item
-unanswered (`fy agenda dismiss`). A ferret on its own session credential is always itself here, whatever
-header it sends. As for every admin-token caller WITHOUT one, telling the owner's shell from a ferret's
-rests on the session header the CLI sends ([grants.md](grants.md)): an honest-client boundary, not a
-cryptographic one — the same boundary `fy config confirm` has.
-
-**Declared gap: the agenda does not yet say "admin token".** The board and the lane sets record a call on the
-admin token with no session credential as `admin-token` ([agent-tools.md](agent-tools.md#who-a-ferret-may-be-every-route-says)).
-The agenda still records that caller as the person, so an item a ferret closed with `fy` and no session reads
-"done by you". Its authority is right (the token is the owner's at the machine); only the label is not. Since a
-ferret's `fy` and MCP server present its own credential ([secrets.md](secrets.md#what-a-ferrets-fy-presents)),
-a current ferret on this machine's loopback is recorded as itself. "Done by you" still appears for an admin-token
-act with no session header from: a pane whose credential is from before the `fys_` prefix; an MCP server
-started before that change, until its pane restarts; a daemon on a wildcard, LAN or tailscale bind, which does
-not take ferret credentials; `fy --as-owner`; `FY_TOKEN` set in a pane; and any process that reads
-`api-token` itself. It closes only with an `admin-token` label beside the agenda's own `resolvedBy`.
+Declared gaps: the Request's own text keeps the sentences and author it was raised with when the owner's own save keeps it (the
+Requests screen shows the change as it is now); several held edits by one ferret in a minute are several Requests (one line
+each is not built); a Request the owner answered or dismissed while the edit stayed held is not raised again for that edit, and
+one the owner answered that the daemon then ended before a restart is the one case a repeated edit is not asked about; a
+Request raised for an edit before a restart is not given its author again (the status says it is not known); the plugin switch
+(`POST /v1/plugins/switch`) does not claim itself as the owner's, so a held switch reads as made by nobody known; a ferret that
+is renamed after it made an edit still has the OLD callsign in the Request's stored text (the entry looks the name up fresh), so
+that text can later point at another ferret; an edit that has had 20 Requests is no longer raised: the daemon says so once in its log
+and the entry in the app is the only sign.
 
 ## Verbs
 
@@ -1110,7 +1010,7 @@ a standing escalation is never cleared as "recovered" for sitting on a board tha
 about a ferret whose own board could not be read is neither judged nor cleared.
 
 **Hands-on items stay on the sub-ferret** because only that session can consume the answer: a request with `input`,
-`phoneApproval`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item), `twoFactorSeed` or `confirms`, and any raise with
+`phoneApproval`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item) or `twoFactorSeed`, and any raise with
 the cause `harness-prompt`, `input-request`, `phone-approval`, `secure-copy` or `login-recipe`. A password, a code or an
 approval the daemon asks for is the only thing that reaches the owner from a sub-ferret.
 
@@ -1201,8 +1101,7 @@ the facts around it — so every NEW item a ferret raises must carry both:
   skips the CLI cannot skip the rule (`agendaBriefRequiredProblems` in `@ferretry/protocol`).
 - **Exempt:** a notice (`fy notify`, read rather than answered); an item the daemon or the Warden raises (a
   lane proposal, a harness prompt, a handover, a Warden escalation), which writes its own words; an item the
-  owner raises in the app, which is only warned about. A confirmation (`--confirms`) needs only
-  `--context`: its premise is the held change, in the daemon's words.
+  owner raises in the app, which is only warned about.
 - **Only new items.** It is checked when an item is raised, never when one is read or edited: an item already
   on a board keeps working without them.
 
@@ -1732,9 +1631,7 @@ restart is a replay and never "moved on".
 damage sentence every worker store gives, never deleted or rebuilt: the rows it holds may be the only record of an effect in
 flight. Every `via: 'kernel'` mutating call then answers `503` `receipts_unavailable` (nothing applied), the cause is logged
 once, and the doctor says a line naming `state/kernel/receipts.db`; stop the daemon, move the file (and its `-wal` and `-shm`)
-aside and start it again, and the requests that were in flight are unknown. The doctor also warns when the file passes 1 GiB. The
-file the previous model used, `state/kernel/receipts.sqlite`, is never opened or converted (there is no migration): the doctor and
-`fyd --check` say it is unused and may be deleted.
+aside and start it again, and the requests that were in flight are unknown. The doctor also warns when the file passes 1 GiB.
 
 **Send now.** The id is the call's own: a resend flushes nothing, whatever was queued since — a reply queued after the first Send
 now keeps its own settle window and the ferret's turn — because the repeat is answered from its receipt and never reaches the outbox.
@@ -1924,57 +1821,8 @@ know, and the handover counts are a strict object an older reader refuses an unk
 
 ### On disk
 
-A ferret's session directory holds the agenda as `agenda.json` and its held answers as `agenda-replies.json`; releases
-before the rename called them `attention.json` and `attention-replies.json`. The daemon **reads the new name, else the
-old one, and always writes the new one**, so a daemon upgraded or downgraded in between never loses an item.
-
-- **Once, at start**, the daemon moves each session's old file to the new name: it writes the new file whole, reads it
-  back and requires it equal, and only then renames the old file to `*.migrated`. A crash at any step leaves a file the
-  reader still understands; the next start finishes it.
-- **Both files present** (a crash between the two steps, or a downgrade and an upgrade): the newer document stays and the
-  other becomes `*.migrated`. A ledger is newer by its `updatedAt`, then its `nextId`; an outbox has no clock, so it is
-  dated by the latest instant of any answer in it. A tie keeps the new name.
-- **A damaged old file is left exactly where it is** and the session counts as failed: the reader still reads or sets it
-  aside as before, and the next start tries again. The marker `agenda-files-migration.json` in the daemon's home is
-  written only when every session succeeded, and the migration never stops the daemon starting.
-- **`*.migrated` files are kept for one release.** The release after the one that migrated may delete them.
-- **The ledger says its shape** (`version`, 4 since stored conversations): it is read as 1 when absent and brought to
-  4 as it is read ([the channel migration](#the-migration-ledger-version-2) and [the conversation
-  migration](#the-conversation)).
-- **Downgrading** goes to the previous release (the rollback target, "2a"). It reads a version-4 file as version 2
-  and keeps the `version` and the `archive` cursor, but drops everything it does not know on its next write: the
-  `conversations` map, `carriedEntries`, each item's `conversation`, `conversationCount` and `conversationLastAt`,
-  and `relatedTasks`. It also
-  ignores `agenda-versions/` and `agenda-versions.pending.json`. What it keeps writing — owner replies in each
-  item's history, owner-history lines in the sidecar under its cursor — is read back on the way up.
-- **Coming back up** loses no owner word and repeats none (the declared limits below say where this stops). Each item resumes from its **latest recorded version**
-  in the version store, which holds the whole tagged thread (verbatim, in order, chat tags included, and chat text
-  over the history bound too) and the links 2a stripped, so related tasks return. Only what the
-  item's history says was said after that version is added, once, after the thread; a word already in the thread
-  (same chat message, or same time, speaker and text) is never added again, and a second read finds nothing new.
-  The ferret's answer to the owner's question has no time of its own: it is dated by the latest edit that changed it
-  (2a keeps those edits), so an answer given on 2a comes after the owner words it answers, and never before the version's own time whenever that
-  version's thread holds any words, even when the edit that dated the answer has since left the revisions. An
-  item with no recorded version is seeded from its history and the sidecar only. Owner history that rejoining the
-  thread makes fit under the item bound is queued to the sidecar first, so 2a dropping its copy loses nothing.
-- **Declared limits.** An item with no versions is seeded from history only, so chat text over 64,000 characters is
-  verbatim only where a version exists. A set-aside intent's versions are voided as above, but only while they are the
-  item's latest; a version a later change recorded on top of one is kept. A set-aside intent whose changes did reach the
-  file 2a wrote is not voided at all (see Versions), judged from marks that are present in the file; if 2a rewrote the
-  item so that no mark survives, those versions are voided although the change committed, and the item reads from its
-  earlier version. The ferret's answer is dated by the edit that wrote it, which
-  lives among the 10 revisions an item keeps: once more than ten later edits push it out, the answer is dated by the
-  ferret's last update instead.
-  A `agenda-seen.json` that cannot be understood is set aside as `agenda-seen.json.corrupt-<id>` with a warning and the
-  marks start empty (they are display hints); one that cannot be read at all still refuses a mark. A ledger that reads as version 1 with no cursor (an older
-  rewrite) is upgraded by adopting the sidecar's complete lines as committed history up to any mark ([a ledger with
-  no cursor](#no-size-limit)). An uncommitted tail a later commit outlived (it lifted the mark, and its cursor went
-  with the downgrade) is adopted too, and a crash between a commit and the lifting of its mark, followed by a
-  downgrade before that session's next write, leaves that last append out.
-- Records already in `notifications.jsonl` keep their `attention:` keys, their `attention` origin and their
-  `attentionId` field; new ones are written `agenda:` with `agendaId`, a repeat check treats the two key spellings as
-  one key, and `attentionId` is read as `agendaId`. A daemon-written send id is read the same
-  way: `attention-…` and `agenda-…` name one send.
+The machine agenda lives in `state/asks/asks.sqlite`, owned by Asks. Its schema is declared in
+`packages/core/asks/daemon/lib/store/schema.ts`; 5.0 starts with an empty store and imports no v4 ledger.
 
 ### One bad entry
 

@@ -1,3 +1,4 @@
+import { AccountExportSheet } from './account-export.tsx';
 /**
  * SETTINGS › ACCOUNTS: the sign-ins and 2FA keys a machine holds, grouped by the site they sign in at.
  *
@@ -33,15 +34,27 @@ import { SettingGroup } from '@ferretry/app';
 import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { AccountDetail, type AccountTab } from './account-detail.tsx';
 import { type AccountOps, INPUT as FULL_INPUT, Refusal, SelectField, useSubmitAction } from './accounts-parts.tsx';
+import { ImportPanel } from './import-panel.tsx';
 import { SiteDetail, type SiteTab } from './site-detail.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
+
+import type { AccountsHealth, AccountHealth } from '../../../contract/routes/health.ts';
+import { HealthBadges, needsHealth } from './account-health.tsx';
+import type { GitAccountsView } from '../../../contract/git-view.ts';
+import { visibleGitAccounts } from '../../lib/git-accounts.ts';
+import { GitAccountDetail, GitAccountRow } from './git-accounts.tsx';
 
 type AccountsView =
   | { readonly kind: 'list' }
   | { readonly kind: 'account'; readonly id: AccountId; readonly tab: AccountTab }
-  | { readonly kind: 'site'; readonly id: SignInSummary['id']; readonly tab: SiteTab };
+  | { readonly kind: 'site'; readonly id: SignInSummary['id']; readonly tab: SiteTab }
+  /** A Git account (W4-5): read-only; its actions are Git accounts' own. */
+  | { readonly kind: 'git'; readonly id: string };
 
 export interface AccountsScreenProps {
+  /** The Git accounts' public facts, when Git accounts is on and answered (W4-5). */
+  readonly git?: GitAccountsView | undefined;
+  readonly health?: AccountsHealth | null;
   readonly list: AccountList;
   /** Handles the daemon thinks are one account; empty when it has no such route. */
   readonly lookAlike: readonly (readonly AccountId[])[];
@@ -75,11 +88,19 @@ export function AccountsScreen(props: AccountsScreenProps): ReactNode {
   const signIn = view.kind === 'site' ? list.signIns.find(each => each.id === view.id) : undefined;
   const siteAccount = signIn === undefined ? undefined : list.accounts.find(each => each.id === signIn.account);
 
+  const gitAccount = view.kind === 'git' ? props.git?.accounts.find(each => each.id === view.id) : undefined;
+  if (view.kind === 'git' && gitAccount !== undefined)
+    return (
+      <Frame back={back} backLabel="All accounts">
+        <GitAccountDetail account={gitAccount} />
+      </Frame>
+    );
   if (view.kind === 'account' && account !== undefined) {
     return (
       <Frame back={back} backLabel="All accounts">
         <AccountDetail
           account={account}
+          health={props.health}
           accounts={list.accounts}
           addKey={props.addKey}
           withKeys={props.withKeys}
@@ -147,22 +168,64 @@ function Frame({
 // ── The list ─────────────────────────────────────────────────────────────────────────────────────────
 
 function ListView({
+  client,
   list,
+  git,
   lookAlike,
+  health,
   ops,
   busy,
   error,
+  onRefresh,
   onOpen,
 }: AccountsScreenProps & { readonly onOpen: (view: AccountsView) => void }): ReactNode {
   const [filter, setFilter] = useState<ListFilter>({ view: 'all', query: '' });
+  const [healthOnly, setHealthOnly] = useState(false);
   const shown = visibleList(list, filter);
-  const { groups, unplaced } = accountsBySite(shown);
+  // The health filter only applies once THIS revision has a result: while health is pending or unavailable the whole
+  // (toolbar-filtered) list shows.
+  const filtering = healthOnly && health != null;
+  const visible = filtering
+    ? {
+        ...shown,
+        accounts: shown.accounts.filter(each => needsHealth(health, each.id)),
+        signIns: shown.signIns.filter(each => needsHealth(health, each.account)),
+      }
+    : shown;
+  const { groups, unplaced } = accountsBySite(visible);
+  const gitShown = filtering ? [] : visibleGitAccounts(git, filter);
+  const gitHeld = git?.accounts.length ?? 0;
   const similar = lookAlikeGroups(lookAlike, visibleList(list, { view: 'all', query: '' }));
   const damaged = list.health === 'damaged';
   const narrowed = filter.view !== 'all' || filter.tag !== undefined || filter.query.trim() !== '';
 
   return (
     <div className="flex min-w-0 max-w-[48rem] flex-col gap-3" data-accounts-screen="">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          aria-pressed={healthOnly}
+          className="kt-btn min-h-[44px]"
+          data-accounts-health-filter=""
+          onClick={() => setHealthOnly(value => !value)}
+          type="button"
+        >
+          Health
+        </button>
+        {health === undefined ? (
+          <span className="text-meta text-muted" role="status">
+            Checking health…
+          </span>
+        ) : health === null ? (
+          <span className="text-meta text-muted">Health could not be checked.</span>
+        ) : (
+          <span className="text-meta text-muted">{filtering ? 'Accounts needing attention' : 'All accounts'}</span>
+        )}
+      </div>
+      {filtering && visible.accounts.length === 0 ? (
+        <p className="m-0 text-meta text-muted" role="status">
+          No health flags in the checked accounts.
+        </p>
+      ) : null}
       {damaged ? (
         <p className="m-0 text-ui text-err" data-accounts-damaged="" role="alert">
           {list.diagnosis ?? 'The account store could not be read cleanly.'} What is listed here may not be everything
@@ -172,13 +235,16 @@ function ListView({
       {similar.map(group => (
         <LookAlikeBanner key={group.map(each => each.id).join('|')} accounts={group} busy={busy} ops={ops} />
       ))}
-      {list.accounts.length === 0 ? null : <AccountsToolbar filter={filter} list={list} onChange={setFilter} />}
-      {list.accounts.length === 0 && !damaged ? (
+      {list.accounts.length === 0 || damaged ? null : <AccountExportSheet accounts={list.accounts} client={client} />}
+      {list.accounts.length === 0 && gitHeld === 0 ? null : (
+        <AccountsToolbar filter={filter} list={list} onChange={setFilter} />
+      )}
+      {list.accounts.length === 0 && gitHeld === 0 && !damaged ? (
         <p className="m-0 text-ui text-faint" data-accounts-empty="">
           No accounts saved on this machine yet.
         </p>
       ) : null}
-      {list.accounts.length > 0 && shown.accounts.length === 0 && narrowed ? (
+      {(list.accounts.length > 0 || gitHeld > 0) && shown.accounts.length === 0 && gitShown.length === 0 && narrowed ? (
         <p className="m-0 text-ui text-faint" data-accounts-none-match="">
           {filter.view === 'archived' ? 'Nothing is archived.' : 'No account matches.'}
         </p>
@@ -187,33 +253,57 @@ function ListView({
         <div key={group.key} data-accounts-site-group={group.key}>
           <SettingGroup label={group.key}>
             {group.rows.map(({ signIn, account }) => (
-              <AccountRow key={signIn.id} account={account} method={signInMethodWords(signIn)} onOpen={onOpen} />
+              <AccountRow
+                key={signIn.id}
+                account={account}
+                health={health?.accounts[account.id]}
+                method={signInMethodWords(signIn)}
+                onOpen={onOpen}
+              />
             ))}
           </SettingGroup>
         </div>
       ))}
+      {gitShown.length === 0 ? null : (
+        <div data-accounts-git-group="">
+          <SettingGroup label="Git accounts">
+            {gitShown.map(each => (
+              <GitAccountRow key={each.id} account={each} onOpen={() => onOpen({ kind: 'git', id: each.id })} />
+            ))}
+          </SettingGroup>
+        </div>
+      )}
       {unplaced.length === 0 ? null : (
         <div data-accounts-unplaced="">
           <SettingGroup label="No site yet">
             {unplaced.map(account => (
-              <AccountRow key={account.id} account={account} method={undefined} onOpen={onOpen} />
+              <AccountRow
+                key={account.id}
+                account={account}
+                health={health?.accounts[account.id]}
+                method={undefined}
+                onOpen={onOpen}
+              />
             ))}
           </SettingGroup>
         </div>
       )}
       <Refusal error={error} />
       <AddAccountForm accounts={list.accounts} busy={busy} ops={ops} onOpen={onOpen} />
+      <ImportPanel client={client} onSaved={onRefresh} />
     </div>
   );
 }
 
 /** One saved account: a hairline row that opens it, its chevron beside the words, not at the far edge of the panel. */
 function AccountRow({
+  health,
   account,
   method,
   onOpen,
 }: {
   readonly account: AccountSummary;
+  readonly health: AccountHealth | undefined;
   readonly method: string | undefined;
   readonly onOpen: (view: AccountsView) => void;
 }): ReactNode {
@@ -225,7 +315,10 @@ function AccountRow({
         onClick={() => onOpen({ kind: 'account', id: account.id, tab: 'details' })}
         type="button"
       >
-        <AccountLine account={account} method={method} />
+        <span className="min-w-0 flex-1">
+          <AccountLine account={account} method={method} />
+          <HealthBadges health={health} />
+        </span>
         <ChevronRight aria-hidden="true" className="shrink-0 text-faint" size={16} />
       </button>
     </li>

@@ -9,6 +9,12 @@ export type RootName =
   | 'agent-homes'
   | 'harness-history'
   | 'worktrees'
+  /**
+   * Claude Code's scratch base (`/tmp/claude-<uid>`), narrowed to ONE shape: a conversation folder under a project slug
+   * (`<slug>/<uuid>`) or a session folder (`s/<12 digits>`), what is inside it, and the held name it is moved to. It looks and
+   * removes; every other call, and every other name (`briefs`, `heavy`, a lock, the base itself), is refused. Ferrets alone.
+   */
+  | 'scratch'
   | 'work'
   | 'imports'
   | 'downloads'
@@ -173,6 +179,18 @@ export interface RootWriteOptions {
    * under the name and keeps the old file's mode unless `mode` is given.
    */
   readonly replaceExisting?: boolean;
+  /**
+   * With `replaceExisting` only: the caller's LAST LOOK. Asked once the new file is written and synced, and RIGHT BEFORE it is
+   * renamed over the name; no check can sit closer to the rename.
+   *
+   * The terms, each tested (`tests/integration/host/roots.test.ts`):
+   * - Optional. A write without it behaves exactly as it did before it existed.
+   * - Sync or async: its result is awaited, so either works.
+   * - A throw, or a rejection, drops the new file and nothing is replaced; the caller's own error is raised as it is.
+   * - It takes NO arguments and is given no handle, so it cannot change the target path or the bytes: it can only say no.
+   * - Ignored without `replaceExisting` (`exclusive` never replaces anything).
+   */
+  readonly beforeReplace?: () => void | Promise<void>;
 }
 
 /** Which object a name reaches: the device and inode, so a caller can prove a path still names what it checked. */
@@ -482,8 +500,23 @@ export interface RootHandle {
     options?: {
       readonly onlyIfEmpty?: boolean;
       readonly expectedIdentity?: RootIdentity;
-      /** Veto before each unlink/rmdir, after any directory preflight. Throwing preserves remaining entries. */
-      readonly beforeDelete?: () => Promise<void>;
+      /** Veto before each unlink/rmdir. Name relative to the removed tree, '' for its root; omitted only by partial test doubles. Throwing preserves remaining entries. */
+      readonly beforeDelete?: (relativePath?: string) => Promise<void>;
+      /** Receipt after a successful unlink/rmdir, before the next entry. '' proves this exact root was removed. Throwing stops the walk. */
+      readonly afterDelete?: (relativePath: string) => Promise<void>;
+      /**
+       * Identity-bound removal that CONTINUES one whose whole tree was already inspected (a long purge that gave way to the
+       * queue and reopens from the root). The full inspection is replaced by a cheaper DEVICE-ONLY pass over the WHOLE
+       * remaining tree (every entry's device, folders fence-checked): anything on another device refuses the call with nothing
+       * unlinked. Every entry and its folder are proven on the tree's device again right before it goes, and `beforeDelete`
+       * vetoes every unlink. A mount of the same filesystem has the same device and is not seen.
+       */
+      readonly resumed?: true;
+      /**
+       * The caller's last word, SYNCHRONOUS: asked after every check and veto, with nothing awaited between it and each
+       * unlink/rmdir system call. Throwing stops the walk there; remaining entries are kept.
+       */
+      readonly permit?: () => void;
     },
   ): Promise<void | 'deleted' | 'already_missing'>;
   /**
@@ -492,9 +525,20 @@ export interface RootHandle {
    * with an exclusive move when possible, otherwise preserved at `to`, and refused `changed`; it is never deleted.
    * The caller durably records the identity and destination before calling, then removes with `expectedIdentity`.
    * `beforeRename` vetoes after asynchronous preflight, immediately before either rename syscall.
-   * Optional for test doubles; every production handle supplies it (other roots refuse `read_only`).
+   * Retained trash sets `requireExclusive`: without an atomic non-overwriting inverse, it must stay in place.
+   * Optional only for partial test doubles; every production handle supplies it. Other roots refuse `read_only`.
    */
   quarantineRename?(
+    from: FencedPath,
+    to: FencedPath,
+    expectedIdentity: RootIdentity,
+    beforeRename?: () => Promise<void>,
+    requireExclusive?: true,
+    /** As `remove`'s `permit`: synchronous, the last thing before the rename system call; throwing keeps the source. */
+    permit?: () => void,
+  ): Promise<void>;
+  /** Undo a quarantine into its original sibling, identity bound, exclusively (never overwrites). No copy fallback. */
+  quarantineRestore?(
     from: FencedPath,
     to: FencedPath,
     expectedIdentity: RootIdentity,

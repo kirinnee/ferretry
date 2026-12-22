@@ -3,13 +3,12 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { BoardProjectId } from '../../../contract/index.ts';
-import { BoardFiles, BoardSwitchFiles, LaneSetFiles } from '../../../daemon/adapters/lanes/index.ts';
+import { BoardFiles, BoardSwitchFiles } from '../../../daemon/adapters/projects/index.ts';
 import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
-import { SqliteRequestReceipts } from '../../../daemon/adapters/store/request-receipts.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
 import { BoardUnavailableError, EMPTY_SWEEP_MEMORY } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import manifest from '../../../manifest.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
@@ -150,88 +149,41 @@ describe('the per-project board files when the state under them misbehaves', () 
   const PROJECT = '0b1f6d1e-6c1b-4f0c-8f4e-2f6f2a3c9a10' as BoardProjectId;
   const over = (port: Partial<StatePort>) => {
     const files = new BoardFiles(port as StatePort, BOARDS as never);
-    return { lanes: new LaneSetFiles(files), switches: new BoardSwitchFiles(files) };
+    return { switches: new BoardSwitchFiles(files) };
   };
 
-  test('a failure that is not damage is passed on as it is, by the lane sets and the switches alike', async () => {
+  test('a failure that is not damage is passed on as it is, by the switches', async () => {
     const broken = over({
       read: async () => {
         throw new Error('the disk is gone');
       },
     });
 
-    await expect(broken.lanes.read(PROJECT)).rejects.toThrow('the disk is gone');
     await expect(broken.switches.read(PROJECT)).rejects.toThrow('the disk is gone');
-  });
-
-  test('a stored lane set that its own schema refuses is refused, even when the state port let it through', async () => {
-    const lying = over({
-      read: async () =>
-        ({
-          ok: true,
-          value: {
-            format: 1,
-            project: PROJECT,
-            switch: { projectId: PROJECT, on: false, setBy: 'default', setAt: null },
-            laneSet: { projectId: PROJECT, version: 1, confirmedBy: null, proposedBy: 'x', lanes: [{ id: 'Bad' }] },
-          },
-        }) as never,
-    });
-
-    await expect(lying.lanes.read(PROJECT)).rejects.toThrow('damaged');
   });
 });
 
 describe('the per-project board files over the state folder', () => {
   const PROJECT = '0b1f6d1e-6c1b-4f0c-8f4e-2f6f2a3c9a10' as BoardProjectId;
 
-  test('a switch and a lane set are written into one file per project and each reads what the other left', async () => {
+  test('a switch is written into one file per project and read back', async () => {
     const files = new BoardFiles(new MemoryStateFolder().port([BOARDS]), BOARDS as never);
     const switches = new BoardSwitchFiles(files);
-    const lanes = new LaneSetFiles(files);
 
     expect(await switches.read(PROJECT)).toBeNull();
-    expect(await lanes.read(PROJECT)).toBeNull();
     const stored = await switches.set(PROJECT, true, '2026-11-01T12:00:00.000Z');
 
     expect(stored).toEqual({ projectId: PROJECT, on: true, setBy: 'owner', setAt: '2026-11-01T12:00:00.000Z' });
     expect(await switches.read(PROJECT)).toEqual(stored);
-    expect(await lanes.read(PROJECT)).toBeNull();
   });
 
-  test('a damaged board file is refused by the switches and the lane sets with their own errors and is never overwritten', async () => {
+  test('a damaged board file is refused by the switches with their own error and is never overwritten', async () => {
     const folder = new MemoryStateFolder();
     const files = new BoardFiles(folder.port([BOARDS]), BOARDS as never);
     folder.plant(BOARDS as never, '{ not json', PROJECT);
 
     await expect(new BoardSwitchFiles(files).read(PROJECT)).rejects.toThrow();
     await expect(new BoardSwitchFiles(files).set(PROJECT, true, '2026-11-01T12:00:00.000Z')).rejects.toThrow();
-    await expect(new LaneSetFiles(files).read(PROJECT)).rejects.toThrow();
     expect(folder.raw(BOARDS as never, PROJECT)).toBe('{ not json');
-  });
-});
-
-describe('the request receipts of the board database', () => {
-  const rigs: BoardDbRig[] = [];
-  afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.dispose();
-  });
-
-  test('a stored receipt is found by its caller and request id, and another caller or id finds none', async () => {
-    const rig = await boardDbRig();
-    rigs.push(rig);
-    const receipts = new SqliteRequestReceipts(rig.db);
-    await rig.db.mutate({ request: { caller: 'c', requestId: 'r1', digest: 'd', result: 'null' }, statements: [] });
-
-    expect(await receipts.requested('c', 'r1')).toBe(true);
-    expect(await receipts.requested('c', 'r2')).toBe(false);
-    expect(await receipts.requested('other', 'r1')).toBe(false);
-  });
-
-  test('a database that cannot be read is refused, never read as no receipt', async () => {
-    const broken = { ok: false, error: { kind: 'failed', message: 'disk gone' } } as never;
-    const receipts = new SqliteRequestReceipts({ read: async () => broken } as never);
-
-    await expect(receipts.requested('c', 'r1')).rejects.toBeInstanceOf(BoardUnavailableError);
   });
 });

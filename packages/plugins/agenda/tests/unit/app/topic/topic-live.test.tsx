@@ -4,8 +4,8 @@
  * only the newest fifty), and the Log belongs to its topic. The daemon is scripted (`support/app/topic-world.ts`).
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, installManualClock, interact, type ManualClock, type Mounted, mount } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { useState } from 'react';
 import { BoardChanged } from '@ferretry/plugin-board/contract';
@@ -13,19 +13,33 @@ import { BoardMoved, RANKING_DEBOUNCE_MS } from '../../../../app/hooks/use-decis
 import { MAX_OPEN_PAGES } from '../../../../app/hooks/use-open-agendas.ts';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
-import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import {
+  closedServer,
+  ended,
+  openAgenda,
+  placeOf,
+  summary,
+  topicRead,
+  topicWorld,
+} from '../../../support/app/topic-world.ts';
 
 ensureDom();
 
 let mounted: Mounted | null = null;
+// The ranking waits a debounce after the last board event: the page's timers are a clock the test moves, so no real wait is spent.
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  clock.restore();
 });
 
 const NOW = Date.parse('2026-12-18T12:00:00.000Z');
 const LATER = '2026-12-18T11:00:00.000Z';
-const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const pause = (ms: number): void => clock.advance(ms);
 
 const draw = async (world: ReturnType<typeof topicWorld>, props: Partial<Parameters<typeof TopicPage>[0]> = {}) => {
   mounted = await mountShell(
@@ -381,30 +395,26 @@ describe('the Log belongs to its topic and follows the topic read', () => {
     expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
     world.topic = topicRead({
       agendas: [summary(2, { state: 'answered' })],
-      moreClosed: 'A2' as never,
+      moreClosed: placeOf(2),
       updatedAt: LATER,
     });
     await moved(world);
     expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(true);
   });
 
-  it('keeps the page’s own continuation once it began paging', async () => {
+  it('reads the loaded interval again on a new topic read, though the first page did not move', async () => {
     const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(5, { state: 'answered' })], moreClosed: 'A5' as never });
-    world.closed = { agendas: [summary(3, { state: 'answered', at: '2026-12-10T09:00:00.000Z' })], next: 'A3' };
+    const rows = [ended(5), ended(3)];
+    world.closedFn = closedServer(() => rows);
+    world.topic = topicRead({ agendas: [ended(5)], moreClosed: placeOf(5) });
     const root = await draw(world, { tab: 'log' });
     await click(root, { text: 'Earlier' });
-    world.closed = { agendas: [summary(1, { state: 'dismissed', at: '2026-12-01T09:00:00.000Z' })] };
-    world.topic = topicRead({
-      agendas: [summary(5, { state: 'answered' })],
-      moreClosed: 'A5' as never,
-      updatedAt: LATER,
-    });
+    rows.push(ended(1));
+    world.topic = topicRead({ agendas: [ended(5)], moreClosed: placeOf(5), updatedAt: LATER });
     await moved(world);
-    await click(root, { text: 'Earlier' });
     expect(world.asked.filter(each => each.route === 'GET /v1/agendas').map(each => each.init)).toEqual([
-      expect.objectContaining({ query: expect.objectContaining({ before: 'A5' }) }),
-      expect.objectContaining({ query: expect.objectContaining({ before: 'A3' }) }),
+      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(5), limit: '20' }) }),
+      expect.objectContaining({ query: expect.objectContaining({ before: placeOf(5), limit: '50' }) }),
     ]);
     expect(
       [...root.querySelectorAll('[data-log] [data-agenda]')].map(each => each.getAttribute('data-agenda')),
@@ -413,7 +423,7 @@ describe('the Log belongs to its topic and follows the topic read', () => {
 
   it('drops loaded pages when another topic opens in the same view', async () => {
     const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(11, { state: 'answered' })], moreClosed: 'A11' as never });
+    world.topic = topicRead({ agendas: [summary(11, { state: 'answered' })], moreClosed: placeOf(11) });
     world.closed = { agendas: [summary(8, { state: 'answered', at: '2026-12-10T09:00:00.000Z' })] };
     let setTopic: (id: string) => void = () => undefined;
     const Moving = () => {

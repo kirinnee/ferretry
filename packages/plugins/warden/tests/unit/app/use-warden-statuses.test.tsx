@@ -13,11 +13,20 @@ afterEach(async () => {
 const ec2 = daemonConnection({ daemonId: 'daemon-ec2' });
 const mbp = daemonConnection({ daemonId: 'daemon-mbp' });
 const DAEMONS = [ec2, mbp];
-const OPTIONS = { isHidden: () => false, pollMs: 15 } as const;
+/** The poll's repeat is hand-cranked: `wait(ms)` fires every registered poll once per `pollMs`, so no real time passes. */
+const polls = new Set<() => void>();
+const every = (run: () => void): (() => void) => {
+  polls.add(run);
+  return () => void polls.delete(run);
+};
+const OPTIONS = { isHidden: () => false, pollMs: 15, every } as const;
 
 const wait = async (ms: number): Promise<void> => {
   await interact(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
+    for (let round = 0; round < Math.max(1, Math.round(ms / 15)); round += 1) {
+      for (const run of [...polls]) run();
+      for (let turn = 0; turn < 5; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
   });
 };
 

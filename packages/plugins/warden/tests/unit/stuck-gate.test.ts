@@ -11,7 +11,7 @@ import {
 const NOW = Date.parse('2026-12-18T18:00:00.000Z');
 const AT = '2026-12-18T17:50:00.000Z';
 
-const episode: InterruptEpisode = { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT };
+const episode: InterruptEpisode = { episode: AT, at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT };
 
 /** A ferret that is working, autonomous, quiet, with nothing asked of anyone: every gate passes until a test changes one thing. */
 function world(
@@ -153,4 +153,26 @@ describe('the live gate lets an act through only when everything reads clear', (
         'a command is running under it',
       );
   });
+});
+
+it('ordinary nudges still refuse an idle turn; only the explicit pickup proof admits it', async () => {
+  const proof = { ...episode, pickup: { sendId: 'pickup-1', endedAt: Date.parse(AT) } };
+  const idle = { ferret: { state: 'idle' as const }, prompt: { turnState: 'your-turn' as const, turnStateAt: AT } };
+  should(await liveGate(world(idle), 'f1', 'nudge', episode)).equal('it is not in the middle of a turn');
+  should(await liveGate(world(idle), 'f1', 'nudge', proof)).be.undefined();
+  for (const patch of [
+    { hold: 'owner holds it' },
+    { launch: 'other-launch' },
+    { ferret: { state: 'working' as const } },
+    { ferret: { state: 'idle' as const, mode: 'interactive' as const } },
+    { prompt: { turnState: 'needs-input' as const } },
+    { prompt: { turnState: 'your-turn' as const, turnStateAt: 'bad' } },
+    { prompt: { turnState: 'your-turn' as const, turnStateAt: new Date(NOW).toISOString() } },
+    { prompt: { turnState: 'your-turn' as const, turnStateAt: AT, dialog: { kind: 'trust' } } },
+  ])
+    should(await liveGate(world({ ...idle, ...patch }), 'f1', 'nudge', proof)).not.be.undefined();
+  const ports = world(idle);
+  let reads = 0;
+  ports.ownerHold = async () => (++reads === 2 ? 'late hold' : undefined);
+  should(await liveGate(ports, 'f1', 'nudge', proof)).equal('late hold');
 });

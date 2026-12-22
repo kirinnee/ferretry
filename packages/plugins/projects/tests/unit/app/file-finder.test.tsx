@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import { FileFinder } from '../../../app/features/file-finder/file-finder.tsx';
-import { PROJECT, refusal, scripted, typeInto, clickEvent, type Call } from './support/client.ts';
+import { PROJECT, ferret, refusal, scripted, typeInto, clickEvent, type Call } from './support/client.ts';
 import { answerFor, CAPPED, FILES, PATHS, RESCAN, STATUS, statusOf, summaryOf } from './support/finder-fixtures.ts';
 
 const FAST = { debounceMs: 5, pollMs: 5 } as const;
@@ -290,7 +290,7 @@ describe('FileFinder', () => {
         project={PROJECT}
         timings={FAST}
         now={() => NOW}
-        opensIn={{ daemon: 'workstation', ferret: { id: 'f-1', name: 'hayden' } }}
+        opensIn={{ daemon: 'workstation', ferrets: [ferret('f-1', PROJECT.path, { name: 'hayden' })] }}
         onNavigate={to => void navigated.push(to)}
       />,
     );
@@ -303,6 +303,45 @@ describe('FileFinder', () => {
     await interact(() => row.dispatchEvent(clickEvent()));
     expect(navigated).toEqual(['/d/workstation/ferrets/f-1/chat?file=README.md']);
     expect(mounted.container.querySelector('[data-finder-copy="README.md"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a file no ferret’s folder contains copies its path, and a file under a nested ferret opens relative to that ferret’s folder', async () => {
+    const navigated: string[] = [];
+    const copied: string[] = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      value: { writeText: async (text: string) => void copied.push(text) },
+      configurable: true,
+    });
+    const nested = ferret('f-web', `${PROJECT.path}/packages`, { name: 'webby' });
+    const mounted = await mount(
+      <FileFinder
+        client={scripted({
+          ...reading(),
+          [FILES]: () => ({
+            ...answerFor(summaryOf(), '', 50),
+            files: [
+              { name: 'a.ts', path: 'packages/a.ts' },
+              { name: 'README.md', path: 'README.md' },
+            ],
+          }),
+        })}
+        project={PROJECT}
+        timings={FAST}
+        now={() => NOW}
+        opensIn={{ daemon: 'workstation', ferrets: [nested] }}
+        onNavigate={to => void navigated.push(to)}
+      />,
+    );
+    await until(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the rows');
+
+    const inside = must(mounted.container.querySelector('[data-finder-row="packages/a.ts"]'), 'the nested row');
+    expect(inside.getAttribute('href')).toBe('/d/workstation/ferrets/f-web/chat?file=a.ts');
+    const outside = must(mounted.container.querySelector('[data-finder-row="README.md"]'), 'the root row');
+    expect(outside.tagName).toBe('BUTTON');
+    await interact(() => outside.dispatchEvent(clickEvent()));
+    await until(mounted, c => (c.textContent ?? '').includes('Copied'), 'the confirmation');
+    expect(copied).toEqual(['/work/ferretry/README.md']);
     await mounted.unmount();
   });
 

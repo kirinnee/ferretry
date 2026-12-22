@@ -16,6 +16,7 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
     case 'rule-suspended':
       return `${NAMESPACE}${ref.kind}:${ref.rule}`;
     case 'phone-approval':
+    case 'copy-save':
     case 'device-code':
       return `${NAMESPACE}${ref.kind}:${ref.id}`;
     case 'recipe-proposal':
@@ -28,6 +29,8 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
       return `${NAMESPACE}${ref.kind}:${ref.ferret}:${ref.profile}:${ref.root}`;
     case 'sign-in-stop':
       return `${NAMESPACE}${ref.kind}:${ref.stop}`;
+    case 'password-change':
+      return `${NAMESPACE}${ref.kind}:${ref.change}`;
   }
 }
 
@@ -65,6 +68,7 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
       case 'rule-suspended':
         return { kind, rule: first };
       case 'phone-approval':
+      case 'copy-save':
       case 'device-code':
         return { kind, id: first };
       case 'recipe-proposal':
@@ -77,6 +81,8 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
         return { kind, ferret: first, profile: ids[1] ?? '', root: ids[2] ?? '' };
       case 'sign-in-stop':
         return { kind, stop: first };
+      case 'password-change':
+        return { kind, change: first };
       case 'identity-relink':
         return { kind, signIn: first, identity: ids[1] ?? '' };
       default:

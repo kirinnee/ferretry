@@ -69,7 +69,8 @@ import {
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
-import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
+import { stoppedWhen, tripAsk, tripKey, tripOutcome } from './breaker.ts';
+import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
@@ -331,7 +332,12 @@ export class RoundRunner {
     if (!(await ferrets.leadExists(run.lead)))
       return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
-      return await this.end(run, 'passed', `${run.task} is already ${facts.stage}`);
+      // Built by somebody else's hand (a lead's move, the watcher): the run is COMPLETED from outside. It is never a judged pass, and a merge proof reads only the judge's.
+      return await this.end(
+        run,
+        'completed',
+        `${run.task} was moved to ${facts.stage} outside the rounds (no judged pass)`,
+      );
     if (facts.stage !== 'work')
       return await this.end(run, 'stopped', `${run.task} is ${facts.stage ?? 'not on the Work model'}`);
     if (facts.deadlineMs !== undefined && this.deps.nowMs() >= facts.deadlineMs)
@@ -482,24 +488,27 @@ export class RoundRunner {
       text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if (message.type === 'trip') {
-      // The Board moves first and the owner's item is raised once (its key names the task, run and round); what the Board
-      // answered is kept so a retry tells the same words. A refusal throws and the row is tried again.
+      // The Board moves first, and what it answered is KEPT at once (its own part of the row, apart from the Inbox): a retry then
+      // never asks the Board again, so it can neither lose the hold nor put it back after the owner's disposition. The owner's item
+      // follows, raised once (its key names the task, run and round: the Inbox answers a repeat with the item it holds). A refusal
+      // throws and the row is tried again from where it stopped.
+      const key = tripKey(entry.task, entry.generation, entry.round);
       let built = entry.built;
       if (built === null) {
-        const moved = await board.stage(entry.task, message.stage, message.text);
-        await this.deps.inbox.raise(
-          tripAsk({
-            task: entry.task,
-            generation: entry.generation,
-            round: entry.round,
-            outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
-            choices: message.choices,
-          }),
-        );
-        built = JSON.stringify(moved);
+        // The hold the Board writes names this question (the trip's own key): the owner's disposition is the answer to it.
+        built = JSON.stringify(await board.stage(entry.task, { stage: message.stage, words: message.text, ask: key }));
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
+      const ask = tripAsk({
+        task: entry.task,
+        generation: entry.generation,
+        round: entry.round,
+        outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
+        choices: message.choices,
+        board: JSON.parse(built) as { moved: boolean; reason?: string },
+      });
+      await this.deps.inbox.raise(ask);
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if ((message.type !== 'text' || message.note) && !entry.noted) {
@@ -520,7 +529,7 @@ export class RoundRunner {
     message: Extract<PendingEntry['message'], { type: 'trip' }>,
   ): string {
     const board = moved.moved
-      ? `${entry.task} is now ${message.stage}.`
+      ? `${entry.task} is now ${message.stage}${message.stage === 'stalled' ? ', held for the owner: only the owner sends it back to work' : ''}.`
       : `${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself.`;
     return `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text} ${board} The owner has one Inbox item with the choices (${message.choices.join(' | ')}); do not start the rounds again until they answer.`;
   }
@@ -530,7 +539,12 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
   ): string {
-    const where = message.pr === null ? 'It has no pull request linked.' : `Pull request: ${message.pr}.`;
+    const where =
+      message.pr !== null
+        ? `Pull request: ${message.pr}.`
+        : (message.prLinks ?? 0) === 0
+          ? 'The task has no live pull request linked.'
+          : `The task has ${String(message.prLinks)} live pull request link(s) but none can be tied to this run (its repository, its branch and the head it checked): find the right one yourself.`;
     const board = moved.moved
       ? `${entry.task} is moved to built.`
       : `${entry.task} was NOT moved to built (${moved.reason ?? 'the Board said no'}): move it yourself.`;
@@ -1027,7 +1041,8 @@ export class RoundRunner {
       return;
     }
     // Another round: this one closes and the next opens in ONE transaction, so a crash leaves neither half.
-    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], judged);
+    // The judge's decision and its reasons go in the same transaction, so the detail can show them while the next round waits.
+    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], judged, { head, reasons: outcome.reasons });
   }
 
   /** The reviewer each seat has NOW (the latest started in it): the ones whose verdicts the judge waits for. */
@@ -1141,7 +1156,7 @@ export class RoundRunner {
           n: round.n,
           head,
           base: opened?.baseSha,
-          prUrl: facts.prUrl,
+          prUrl: runPullUrl(facts.prs, run.config, head),
           rounds: history,
           rulings: await rounds.rulings(run.task),
           newFiles: unseenFiles(marks, open),
@@ -1191,7 +1206,13 @@ export class RoundRunner {
           kind: 'pass',
           terminal: true,
           recipient: step.run.lead,
-          message: { type: 'pass', sha: head, spec: step.digest, unverified, pr: step.facts.prUrl ?? null },
+          message: {
+            type: 'pass',
+            sha: head,
+            spec: step.digest,
+            unverified,
+            ...passPull(step.facts.prs, step.run.config, head),
+          },
         },
       ],
     );
@@ -1267,7 +1288,7 @@ export class RoundRunner {
    */
   private async end(
     run: RoundRunRow,
-    state: 'passed' | 'stopped' | 'tripped',
+    state: 'completed' | 'stopped' | 'tripped',
     reason: string,
     trip?: BreakerTrip,
   ): Promise<void> {

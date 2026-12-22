@@ -29,6 +29,7 @@
  * Every load and every write runs one at a time, so two of them can never each decide against a record the other is
  * about to replace.
  */
+import { ConfigFileTurns } from './file-turn.ts';
 import { addedSecretReferenceSentences, secretReferencesIn } from '../secrets.ts';
 import { type Duration, milliseconds } from '@ferretry/std';
 import type {
@@ -73,11 +74,12 @@ import {
 } from './evaluate.ts';
 import { assertDistinctSchemaNames, schemaModeline, schemaPublications } from './schemas.ts';
 import { type ConfigTreeEvents, watchConfigFiles } from './watcher.ts';
-import { leftoverRelayIssues, readConfigDisk, V4_DAEMON_DOCUMENT } from './disk.ts';
+import { readConfigDisk } from './disk.ts';
 import { CONFIG_FILE_MAX_BYTES, editConfigText, readConfigTextToEdit, SCHEMA_FOLDER } from '@ferretry/std/yaml';
 import { isWithinList, patchedValue } from './patch.ts';
 import {
   ALREADY_HELD_ISSUE,
+  BROKEN_UNDER_SET_ISSUE,
   type DocumentVerdict,
   DUPLICATE_ISSUE,
   firstStop,
@@ -90,6 +92,7 @@ import {
 } from './write-all.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
+import { announceEffectiveChanges, ConfigPreparations, type PreparationRun } from './prepare.ts';
 
 /** The most a configuration file may hold; a larger one is not read, and keeps its last good version. */
 export { CONFIG_FILE_MAX_BYTES };
@@ -388,18 +391,15 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /** Said once per damaged record, not on every load. */
   let journalDamageSaid = false;
 
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = queue.then(work, work);
-    queue = run.catch(() => undefined);
-    return run;
-  };
+  const turns = new ConfigFileTurns();
+  const serial = turns.serial;
 
   let settled = new Map<string, Settled>();
   let loaded = false;
   let reported = new Set<string>();
   let issues: readonly ConfigIssue[] = [];
   const listeners = new Map<ConfigDef, Set<() => void>>();
+  const preparations = new ConfigPreparations(options.clock, log);
   /** `ConfigPort.watchState`'s listeners, by def: a file of that def moved on disk or in state. */
   const stateListeners = new Map<ConfigDef, Set<(change: ConfigStateChange) => void>>();
   /** The host's feed of every move, for the `kernel.config-changed` bus event. */
@@ -536,7 +536,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           fix: 'check its name, or move it out of the config folder',
         });
     }
-    return [...found, ...(await leftoverRelayIssues(fs, root))];
+    return found;
   };
 
   const report = (all: readonly ConfigIssue[], held: readonly HeldConfigEdit[]): void => {
@@ -545,7 +545,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const key = issueKey(issue);
       seen.add(key);
       if (!reported.has(key))
-        log[issue.severity === 'error' || issue.path === V4_DAEMON_DOCUMENT ? 'warn' : 'info'](
+        log[issue.severity === 'error' ? 'warn' : 'info'](
           `config ${issue.path}${issue.line === undefined ? '' : `:${issue.line}`}: ${issue.message}`,
         );
     }
@@ -569,7 +569,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
               path: slot.path,
               ...(slot.name === undefined ? {} : { name: slot.name }),
               etag: evaluated.held.etag,
-              removal: evaluated.held.etag === ABSENT_CONFIG_ETAG,
+              removal: evaluated.held.removal === true,
               sentences: evaluated.held.sentences,
             },
           ],
@@ -577,10 +577,15 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
 
   // ── load ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  const load = async (): Promise<void> => {
+  const load = async (withFingerprint = false): Promise<void> => {
+    const preparation = loaded ? preparations.begin() : undefined;
     try {
-      await loadAll();
+      // Fingerprinting is reload IO too, including the first explicit reload after a write established the baseline.
+      // An unreadable tree must still load each file on its own; the watcher reports its own fingerprint failures.
+      if (withFingerprint) bootFingerprint ??= await fingerprint().catch(() => UNKNOWN_BOOT_FINGERPRINT);
+      await loadAll(preparation);
     } finally {
+      preparation?.end();
       landing = [];
     }
   };
@@ -639,7 +644,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     );
   };
 
-  const loadAll = async (): Promise<void> => {
+  const loadAll = async (preparation?: PreparationRun): Promise<void> => {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
@@ -687,13 +692,18 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
     const previous = settled;
     const wasLoaded = loaded;
+    const prepared = preparation?.change(previous, next);
+    if (prepared !== undefined) await prepared;
     settled = next;
     loaded = true;
     // Only the files that are there keep their checks: one removed (or never written) is forgotten.
     checks.keepOnly(next);
+    // Policy revocation must share the effective snapshot's synchronous turn, before diagnostic IO can yield.
+    if (wasLoaded) announce(previous, next);
+    preparation?.end();
     const held = heldOf(next);
     // A folder that cannot be listed is a warning, not a failed load: the settled files above are already in effect, and
-    // the listeners (the Gate's `policyChanged` among them) must still hear what moved.
+    // the listeners (the Gate's `policyChanged` among them) have already heard what moved.
     const strays = await strayFiles().catch((error: unknown): readonly ConfigIssue[] => [
       {
         path: '.',
@@ -704,26 +714,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     ]);
     issues = [...[...next.values()].flatMap(item => item.evaluated.issues), ...extra, ...strays];
     report(issues, held);
-    if (wasLoaded) announce(previous, next);
   };
 
   const announce = (before: ReadonlyMap<string, Settled>, after: ReadonlyMap<string, Settled>): void => {
-    const moved = new Set<ConfigDef>();
-    for (const path of new Set([...before.keys(), ...after.keys()])) {
-      const left = before.get(path);
-      const right = after.get(path);
-      if (left?.evaluated.inEffect?.etag !== right?.evaluated.inEffect?.etag)
-        moved.add((right ?? left)?.slot.declaration.def as ConfigDef);
-    }
-    for (const def of moved) {
-      for (const listener of listeners.get(def) ?? []) {
-        try {
-          listener();
-        } catch (error) {
-          log.warn(`a config listener failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
-    }
+    announceEffectiveChanges(before, after, listeners, log);
     announceMoves(before, after);
   };
 
@@ -734,7 +728,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         path,
         {
           ...(slot.name === undefined ? {} : { name: slot.name }),
-          stamp: { state: statusOf(evaluated).state, etag: diskEtag },
+          stamp: {
+            state: statusOf(evaluated).state,
+            etag: diskEtag,
+            ...(evaluated.held?.removal === true ? { removal: evaluated.held.etag } : {}),
+          },
         },
       ]),
     );
@@ -765,6 +763,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         throw new Error(`${pluginId} did not declare that config file`);
     };
     return {
+      withFile: turns.reader(own, () => settled),
       file<Shape>(def: ConfigFileDef<Shape>): Shape | undefined {
         own(def);
         // The settled value is authority (including secret references), never a plugin's mutable object.
@@ -785,6 +784,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         listeners.set(def, set);
         set.add(listener);
         return () => void set.delete(listener);
+      },
+      prepare(def, hooks): Cancel {
+        own(def);
+        return preparations.subscribe(def, hooks);
       },
       watchState(def, listener): Cancel {
         own(def);
@@ -827,7 +830,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         ),
       // As `write`, except that the secret references the edit adds go into effect when the ambient call is the owner.
       // Nothing the plugin passes is read for that: the options carry `ifMatch` alone.
-      // A whole text is the caller's whole text. A patch of a file with an edit held is made to BOTH versions (the
+      // A whole text over a held edit that still loosens is held whole (`writeLocked`). A patch of a file with an edit held is made to BOTH versions (the
       // version in effect and the held one), so it never puts the held edit into effect nor discards it.
       writeAsCaller: async (def, name, edit, writeOptions = {}): Promise<ConfigWriteOutcome> => {
         const callerOptions: ConfigWriteOptions = {
@@ -908,7 +911,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const meaning = def.schema.safeParse(written);
     const current = (meaning.success ? meaning.data : written) as Record<string, unknown>;
     const target = patchedValue(current, patch, within, written as Record<string, unknown>);
-    return editConfigText(existing === undefined ? undefined : base, target, current, schemaModeline(def, slot.path));
+    try {
+      return editConfigText(existing === undefined ? undefined : base, target, current, schemaModeline(def, slot.path));
+    } catch {
+      // A text the editor cannot write (aliases nested past every bound): it cannot carry the patch, as a list cannot. The
+      // error is not repeated: it may quote the file.
+      log.warn(`config ${slot.path}: its text could not be edited, so it was left as it is`);
+      return undefined;
+    }
   };
 
   const askJudge = (writeOptions: ConfigWriteOptions, sentences: readonly string[], removal: boolean): boolean => {
@@ -1020,8 +1030,19 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const etag = digest(text);
     const before = settled.get(slot.path)?.evaluated.value;
     const unchanged = etag === settled.get(slot.path)?.evaluated.inEffect?.etag;
+    // Something WAITS in this file when its text on disk is not the version in effect (an edit HELD for the owner, or one
+    // that does not check yet, its loosening behind a bad key) or a REMOVAL of it is held. Looked at first, because a WHOLE
+    // text over a waiting file is asked about its secret references too, whoever writes it (below).
+    const diskHeld = existing !== undefined && found !== settled.get(slot.path)?.evaluated.inEffect?.etag;
+    const waiting = diskHeld || settled.get(slot.path)?.evaluated.held !== undefined;
+    // A reference a text adds is a loosening for the untrusted writers (a plugin, an agent), and for ANY whole text over a
+    // waiting file: a held edit whose only loosening is a new `${secret:NAME}` reference has no sentence of its own, so
+    // without this a save of that text would put it into effect unseen.
+    const wholeOverWaiting = typeof edit === 'string' && waiting;
     const added =
-      unchanged || !untrustedWrite(writeOptions) ? [] : addedSecretReferenceSentences(before, checked.value);
+      unchanged || !(untrustedWrite(writeOptions) || wholeOverWaiting)
+        ? []
+        : addedSecretReferenceSentences(before, checked.value);
     const other = unchanged ? [] : judgeLoosening(def, before, checked.value);
     const loosens = [...other, ...added];
     // The caller's own write only (`judgeSecretAdds`): a secret reference goes into effect when the ambient call is the
@@ -1029,13 +1050,23 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     // version in effect nor the caller's edit comes from an edit already HELD on the disk (a ferret's): the owner never
     // answered for it, so it keeps the whole write held as a plain write holds it. The disk text is looked at only when it
     // is not the version in effect, so a clean file asks exactly what it asked before.
-    const diskHeld = existing !== undefined && found !== settled.get(slot.path)?.evaluated.inEffect?.etag;
     const onDisk = diskHeld ? heldDiskReferences(def, slot, existing) : undefined;
     const known = [before, onDisk];
     const byCaller = added.length === 0 ? [] : addedSecretReferenceSentences(known, checked.value);
     const fromHeld = added.length > byCaller.length;
-    const ownerAdds = byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
+    // THE rule over a waiting change (docs/config-files.md rule 3): a WHOLE text over a file with something WAITING in it
+    // (`waiting`: an edit HELD for the owner, a held removal, or an edit that does not check yet) that still loosens
+    // against the version in effect — a sentence, or a new secret reference — is held whole, whoever saves: a passkey
+    // proof, the unlock or the host admin included. The text on disk is the ferret's edit with the saver's own line in
+    // it, so a "yes" to the text would be a "yes" to a sentence nobody read; a repair of the bad key is no different.
+    // Only `confirm`, by the etag that was reviewed, puts it into effect. Nobody is ASKED either: a proof is spent only
+    // by a save that can take effect. A text that no longer loosens takes effect. A PATCH is not this case: over a held
+    // edit or a broken file it goes to `patchBothVersions`, because a narrowing must not wait. The price: a person who repairs their own broken file and
+    // loosens in it confirms once more.
+    const overHeld = wholeOverWaiting && !unchanged && loosens.length > 0;
+    const ownerAdds = !overHeld && byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
     const confirmed =
+      !overHeld &&
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
@@ -1062,6 +1093,15 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       : { kind: 'applied', etag, text, loosened: confirmed ? loosens : [] };
   };
 
+  /**
+   * Whether the text on disk is not the version in effect because something waits in it: an edit HELD for the owner (a held
+   * removal included), or a text that does not check, whose loosening waits behind the mistake. A patch of such a file is
+   * made to both versions ({@link patchBothVersions}): made to the disk text alone, it could repair the mistake and put
+   * into effect a line nobody was shown. A file that cannot be read has no text, and every writer refuses it.
+   */
+  const waitsIn = (entry: Settled): boolean =>
+    entry.evaluated.held !== undefined || (entry.evaluated.state === 'invalid' && entry.diskText !== undefined);
+
   const write = async (
     plugin: string,
     def: ConfigDef,
@@ -1073,12 +1113,12 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (declaration === undefined) return { kind: 'refused', reason: 'not_declared', issues: [] };
     const slot = slotFor(declaration, name);
     if (slot === undefined) return { kind: 'refused', reason: 'bad_name', issues: [] };
-    // A PATCH of a file with an edit held is made to BOTH versions (as `writeAsOwner`), judged as the caller's change
-    // alone: a plain write patch applied to the held disk text would let a caller who may confirm a loosening confirm
-    // the held one too. A whole text is the caller's whole text and stays on `writeLocked`.
+    // A PATCH of a file something waits in (`waitsIn`) is made to BOTH versions (as `writeAsOwner`), judged as the
+    // caller's change alone: a plain write patch applied to that disk text would let a caller who may confirm a loosening
+    // confirm the waiting one too. A whole text stays on `writeLocked`, which holds it whole while it still loosens.
     return await serial(async () => {
       const entry = settled.get(slot.path);
-      if (typeof edit === 'string' || entry?.evaluated.held === undefined)
+      if (typeof edit === 'string' || entry === undefined || !waitsIn(entry))
         return await writeLocked(slot, def, edit, writeOptions);
       return await patchBothVersions(slot, def, entry, edit.patch, undefined, writeOptions, false);
     });
@@ -1118,8 +1158,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       };
     return await serial(async () => {
       const entry = settled.get(slot.path);
-      const heldNow = entry?.evaluated.held;
-      if (heldNow === undefined || entry === undefined)
+      if (entry === undefined || !waitsIn(entry))
         return await writeLocked(slot, def, { patch: edit.patch }, writeOptions, within);
       return await patchBothVersions(slot, def, entry, edit.patch, within, writeOptions, false);
     });
@@ -1129,7 +1168,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
    * The caller's own PATCH of one of its files (`ConfigPort.writeAsCaller`). With no edit held it is exactly the plain
    * write of that patch. With an edit of the same file held for the owner it is made to BOTH versions
    * ({@link patchBothVersions}), so a patch of one field can neither put another caller's held edit into effect nor
-   * discard it; a whole text is the caller's whole text, as for any write.
+   * discard it; a whole text goes to `writeLocked`, as for any write, and is held whole while it still loosens.
    */
   const writeAsCallerPatch = async (
     plugin: string,
@@ -1144,15 +1183,21 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (slot === undefined) return { kind: 'refused', reason: 'bad_name', issues: [] };
     return await serial(async () => {
       const entry = settled.get(slot.path);
-      if (entry?.evaluated.held === undefined) return await writeLocked(slot, def, edit, writeOptions);
+      if (entry === undefined || !waitsIn(entry)) return await writeLocked(slot, def, edit, writeOptions);
       return await patchBothVersions(slot, def, entry, edit.patch, undefined, writeOptions, true);
     });
   };
 
   /**
-   * One patch made to both versions of a file with an edit held, inside the queue (docs/config-files.md rule 3). The
-   * version in effect is patched and judged as the caller's own act; the held version (the file on disk) is patched
-   * and stays held. `asCaller` is `ConfigPort.writeAsCaller`: a `${secret:NAME}` reference the patch adds goes into
+   * One patch made to both versions of a file something waits in, inside the queue (docs/config-files.md rule 3). The
+   * version in effect is patched and judged as the caller's own act; the waiting version (the file on disk) is patched
+   * and stays held.
+   *
+   * A disk text that does NOT CHECK is the same case with three differences. A patch that repairs it leaves a text that
+   * checks, which the load then holds like any unseen edit. A patch that does not repair it still takes effect at once (a
+   * narrowed grant never waits for somebody else's typo): the broken text carries the patch too, so a later repair does not
+   * undo it, and a text that is not even a mapping is left byte for byte as it is. And a patch that would have to WAIT
+   * cannot wait in a text that does not check, so it is refused with the file's own problem, and nothing is written. `asCaller` is `ConfigPort.writeAsCaller`: a `${secret:NAME}` reference the patch adds goes into
    * effect when the ambient call is the owner, and only a reference the patch itself introduces — one that only the
    * held version names keeps the whole patch waiting with it, as a whole-text write holds it.
    */
@@ -1179,18 +1224,33 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const effectiveText = patched(slot, inEffect?.text, patch, within);
     if (effectiveText === undefined) return { kind: 'refused', reason: 'not_a_mapping', issues: [] };
     const effective = judgeWrite(def, slot.path, effectiveText, inEffect?.text);
-    if (!effective.ok) return { kind: 'refused', reason: effective.reason, issues: effective.issues };
-    // The held version (the file on disk), patched. A held REMOVAL has no text to carry the patch.
-    const heldText = existing === undefined ? undefined : patched(slot, existing, patch, within);
-    if (existing !== undefined && heldText === undefined)
+    const broken = entry.evaluated.state === 'invalid';
+    // The waiting version (the file on disk), patched. A held REMOVAL has no text to carry the patch, and a broken text
+    // that is no mapping cannot carry one: a patch of it would throw away everything it says.
+    const carried =
+      existing === undefined || (broken && !readConfigTextToEdit(existing).read.ok)
+        ? undefined
+        : patched(slot, existing, patch, within);
+    if (existing !== undefined && carried === undefined && !broken)
       return { kind: 'refused', reason: 'not_a_mapping', issues: [] };
-    const checkedHeld = heldText === undefined ? undefined : judgeWrite(def, slot.path, heldText, existing);
-    if (checkedHeld !== undefined && !checkedHeld.ok)
+    const checkedHeld = carried === undefined ? undefined : judgeWrite(def, slot.path, carried, existing);
+    if (checkedHeld !== undefined && !checkedHeld.ok && !broken)
       return { kind: 'refused', reason: checkedHeld.reason, issues: checkedHeld.issues };
+    if (!effective.ok) {
+      // Nothing was ever in effect and the patch alone is no whole file (a new item with a required key), but it repairs the
+      // one on disk: a repair is no yes to what that text loosens, so it is written and the load judges it as unseen.
+      if (broken && inEffect === undefined && carried !== undefined && checkedHeld?.ok === true)
+        return await writeWaiting(slot, carried);
+      return { kind: 'refused', reason: effective.reason, issues: effective.issues };
+    }
+    // What the disk holds afterwards: the patched text, unless it could not carry the patch (or the patch made it no YAML
+    // at all, over the size cap say); `undefined` for the file a held removal took away.
+    const heldText =
+      carried !== undefined && (checkedHeld?.ok === true || checkedHeld?.reason !== 'yaml') ? carried : existing;
     // Both passed: the load after the write is handed their checks.
     landing = [
       { path: slot.path, digest: digest(effectiveText), checked: effective },
-      ...(heldText === undefined || checkedHeld === undefined
+      ...(heldText === undefined || checkedHeld?.ok !== true
         ? []
         : [{ path: slot.path, digest: digest(heldText), checked: checkedHeld }]),
     ];
@@ -1213,7 +1273,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (loosens.length === 0 || confirmed) {
       // In effect at once; the held edit, changed, stays in the file and is judged against the new record.
       await writeAccepted(plugin, slot.path, { etag: digest(effectiveText), text: effectiveText });
-      if (heldText !== undefined) await fs.writeAtomic(absolute, heldText, PRIVATE_FILE_MODE);
+      if (heldText !== undefined && heldText !== existing) await fs.writeAtomic(absolute, heldText, PRIVATE_FILE_MODE);
       // Names only, once the version is in effect, crediting the owner for the references its own patch added.
       if (ownerAdds && confirmed) {
         const had = secretReferencesIn(known);
@@ -1230,11 +1290,22 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         ...(still === undefined ? {} : { stillHeld: { id: idOf(slot.path, still.etag), sentences: still.sentences } }),
       };
     }
+    // It would wait, in a text that still does not check: nothing there can be held or shown, so nothing is written.
+    if (broken && checkedHeld?.ok !== true) {
+      const problem = checkedHeld ?? check(def, slot.path, existing ?? '');
+      return problem.ok
+        ? { kind: 'refused', reason: 'not_a_mapping', issues: [] }
+        : { kind: 'refused', reason: problem.reason, issues: problem.issues };
+    }
     // The patch itself waits: the version in effect is untouched, and the patch rides with the held edit
     // (a held removal is superseded by the caller's newer act, said by the answer's sentences).
-    const waiting = heldText ?? effectiveText;
+    return await writeWaiting(slot, heldText ?? effectiveText);
+  };
+
+  /** Puts a text on disk that nobody said yes to: the load holds it while it loosens, else it is in effect. */
+  const writeWaiting = async (slot: Slot, waiting: string): Promise<ConfigWriteResult> => {
     const etag = digest(waiting);
-    await fs.writeAtomic(absolute, waiting, PRIVATE_FILE_MODE);
+    await fs.writeAtomic(`${root}/${slot.path}`, waiting, PRIVATE_FILE_MODE);
     await load();
     const held = settled.get(slot.path)?.evaluated.held;
     return held !== undefined && held.etag === etag
@@ -1273,7 +1344,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       await fs.remove(`${root}/${slot.path}`);
       await load();
       const held = settled.get(slot.path)?.evaluated.held;
-      return held !== undefined && held.etag === ABSENT_CONFIG_ETAG
+      return held?.removal === true
         ? { kind: 'held', id: idOf(slot.path, held.etag), sentences: held.sentences }
         : { kind: 'applied', loosened: confirmed ? sentences : [] };
     });
@@ -1334,8 +1405,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const found = prior === undefined ? ABSENT_CONFIG_ETAG : digest(prior);
     if (conflictOf(slot, found, document.ifMatch) !== undefined) return { verdict: { kind: 'conflict', ...ref } };
     // The intent record copies the file as it is; a file holding a raw secret is never copied into the kernel's state.
-    if (prior !== undefined) {
-      const was = check(def, slot.path, prior);
+    const was = prior === undefined ? undefined : check(def, slot.path, prior);
+    if (was !== undefined) {
       if (!was.ok && was.reason === 'raw_secret')
         return { verdict: refusedDocument('raw_secret', ref, writeIssues(was.issues)) };
     }
@@ -1350,13 +1421,22 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         planned: { slot, text: undefined, checked: undefined, prior, stored },
       };
     }
+    // A patch of a text that does not read has nothing to keep it in: it would replace the whole file with itself.
+    if (typeof edit !== 'string' && was?.ok === false && was.reason === 'yaml')
+      return { verdict: refusedDocument('yaml', ref, writeIssues(was.issues)) };
     const text = typeof edit === 'string' ? edit : patched(slot, prior, edit.patch);
     if (text === undefined) return { verdict: refusedDocument('not_a_mapping', ref) };
     const checked = judgeWrite(def, slot.path, text, prior);
     if (!checked.ok) return { verdict: refusedDocument(checked.reason, ref, writeIssues(checked.issues)) };
     const unchanged = digest(text) === entry?.evaluated.inEffect?.etag;
-    const added = unchanged || !untrusted ? [] : addedSecretReferenceSentences(before, checked.value);
-    const loosens = unchanged ? [] : [...judgeLoosening(def, before, checked.value), ...added];
+    const references = unchanged ? [] : addedSecretReferenceSentences(before, checked.value);
+    const added = untrusted ? references : [];
+    const widened = unchanged ? [] : judgeLoosening(def, before, checked.value);
+    // Made over a text that does not check: what still loosens may be a line of that text nobody was shown. A held set is
+    // written nowhere, so there would be nothing to confirm: it is refused until the file is settled, as over a held edit.
+    if (prior !== undefined && entry?.evaluated.state === 'invalid' && widened.length + references.length > 0)
+      return { verdict: refusedDocument('already_held', ref, [BROKEN_UNDER_SET_ISSUE(slot.path)]) };
+    const loosens = [...widened, ...added];
     return {
       verdict: { kind: 'ready', document: ref, removal: false, loosens, added },
       planned: { slot, text, checked, prior, stored },
@@ -1532,7 +1612,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       // change, not the baseline: without this the watcher's first read would absorb it and it would never load.
       ...(bootFingerprint === undefined ? {} : { initialFingerprint: bootFingerprint }),
       fingerprint,
-      onChange: async () => await serial(load),
+      onChange: async () => await serial(async () => await load()),
       onError: error =>
         log.warn(`the config watcher failed: ${error instanceof Error ? error.message : String(error)}`),
       timers: {
@@ -1585,14 +1665,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     held: () => heldOf(settled),
     confirm,
     discard,
-    reload: async () =>
-      await serial(async () => {
-        // A tree that cannot be fingerprinted must not fail the reload: `load` reads each file on its own and keeps the
-        // last good version of one it cannot read. The failure is not logged (nothing here names file contents); the
-        // watcher reports its own fingerprint failures.
-        bootFingerprint ??= await fingerprint().catch(() => UNKNOWN_BOOT_FINGERPRINT);
-        await load();
-      }),
+    reload: async () => await serial(async () => await load(true)),
     onStateChange: listener => {
       const entry = (plugin: string, move: ConfigFileMove): void => listener(plugin, move);
       moveListeners.add(entry);

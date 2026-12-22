@@ -5,16 +5,16 @@
  * filter chips carry the counts of what they would show. Projects past the first PROJECT_PAGE fold behind a button.
  */
 import { useOptionalRouter } from '@ferretry/app';
-import { Loading, useNow } from '@ferretry/app/ui';
+import { EmptyFerret, Loading, useNow } from '@ferretry/app/ui';
 import { useState } from 'react';
-import type { ListClient } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
 import { countsOf, FILTER_WORDS, FILTERS, type Filter, folded, orderProjects, PROJECT_PAGE } from './model.ts';
 import { currentAddress, readScope, withScope } from './list-url.ts';
 import { ProjectBlock } from './project-block.tsx';
 import { type Reading, useOverview } from './use-overview.ts';
 
 export interface PullsListProps {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   /** Where a tap on a PR goes (the shell's router in the app, anything in a harness). */
   readonly onNavigate: (to: string) => void;
@@ -65,7 +65,7 @@ export function PullsList({ client, daemon, onNavigate, nowMs }: PullsListProps)
 }
 
 interface BodyProps {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly daemon: string;
   readonly reading: Reading;
   readonly filter: Filter;
@@ -109,9 +109,12 @@ function Body({
   const nameOf = (project: string): string => projects.get(project)?.name ?? shortId(project);
   if (overview.projects.length === 0)
     return (
-      <p className="kt-panel m-0 p-panel text-ui text-muted" data-pulls-empty="no-projects">
-        No projects yet. Add a project, connect its GitHub account, and its pull requests show up here.
-      </p>
+      <div className="kt-panel grid justify-items-center gap-sm p-panel text-center" data-pulls-empty="no-projects">
+        <EmptyFerret pose="sit" />
+        <p className="m-0 text-ui text-muted">
+          No projects yet. Add a project, connect its GitHub account, and its pull requests show up here.
+        </p>
+      </div>
     );
   // A project the address named narrows the list to it; a name that matches none shows every project (never an empty page).
   const named = scope === undefined ? [] : overview.projects.filter(each => each.project === scope);

@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { SharedWithMe } from '../../../../app/features/shared/shared-with-me.tsx';
 import type { ChooseInstall } from '../../../../app/features/shared/shared-item-sheet.tsx';
 import {
@@ -18,8 +18,8 @@ import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { fingerprintHead, type MemberSubscription } from '../../../../app/lib/member-keys.ts';
 import { installRecord } from '../support/registry-views.ts';
 import { testSubscription } from '../support/member-keys.ts';
-import { click, settle, typeInto } from '../support/dom-form.ts';
-import { interact, mount } from '@ferretry/app/testing';
+import { byText, click, settle, typeInto } from '../support/dom-form.ts';
+import { installManualClock, interact, type ManualClock, mount } from '@ferretry/app/testing';
 import {
   deferred,
   failedAttempt,
@@ -30,6 +30,12 @@ import {
   type SharedItemFixture,
   sharedItemFixture,
 } from '../support/shared-screens.ts';
+
+let clock: ManualClock | undefined;
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
 beforeEach(() => {
@@ -246,6 +252,41 @@ describe('Access refused', () => {
     expect(text()).toContain(REFUSED_SENTENCE);
     expect(q('[data-publisher-leave]')).toBeNull();
     expect(calls).toEqual(['list']);
+    await view.unmount();
+  });
+
+  it('says the publisher ended access for what a paired machine installed from it, and offers Remove', async () => {
+    const record = installRecord('skill', 'pdf-tools');
+    const calls: string[] = [];
+    const client = {
+      request: async (_path: string, _schema: unknown, init?: { method?: string }) => {
+        calls.push(init?.method ?? 'GET');
+        return {
+          installs: [{ ...record, provenance: { ...record.provenance, publisher: studioId, itemId: 'item_one' } }],
+        };
+      },
+    };
+    const fake = fakeMembers({ list: refusedList });
+    const view = await mount(
+      <SharedWithMe
+        members={fake.members}
+        machines={[{ connection: alpha, name: 'Studio laptop' }]}
+        installHost={{ createClient: async () => client as never }}
+        onHome={() => undefined}
+      />,
+    );
+    await settle();
+    const row = q('[data-ended-access-install="item_one"]');
+    expect(row?.textContent).toContain('pdf-tools: The publisher ended your access. No more updates.');
+    expect(q('[data-withdrawn-remove]')).not.toBeNull();
+    // It keeps working until the person removes it, and nothing was removed by showing the line.
+    expect(calls).not.toContain('DELETE');
+    await view.unmount();
+  });
+
+  it('shows no ended-access line when nothing was installed from that publisher', async () => {
+    const { view } = await open({ list: refusedList }, { machines: true });
+    expect(q('[data-ended-access-install]')).toBeNull();
     await view.unmount();
   });
 
@@ -668,11 +709,12 @@ describe('the store page', () => {
 });
 
 describe('waiting actions show a spinner (B5-24)', () => {
+  beforeEach(() => {
+    clock = installManualClock();
+  });
   /** A spinner draws only after 150 ms, so an action that answers at once never flickers one. */
   const pastSpinnerDelay = async (): Promise<void> => {
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 200));
-    });
+    await interact(() => clock?.advance(200));
   };
   const opened = async () => {
     const entry = shared.entries.find(candidate => candidate.itemId === shared.skill.itemId);
@@ -783,6 +825,152 @@ describe('waiting actions show a spinner (B5-24)', () => {
     await settle();
     expect(q('[aria-busy="true"]')).toBeNull();
     expect(q('[data-access-refused] [data-registry-failure]')).not.toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('pulled items on a publisher card', () => {
+  const GONE = `item_${'w'.repeat(22)}`;
+  const withdrawnBrowse = (itemIds: readonly string[]) => {
+    const manifest = shared.view.manifest;
+    if (manifest === undefined) throw new Error('no manifest');
+    const view = {
+      ...shared.view,
+      manifest: { ...manifest, withdrawn: itemIds.map(itemId => ({ itemId, at: '2026-10-20T10:00:00.000Z' })) },
+    };
+    return async () => okAttempt({ ...shared.browse, registries: [view] });
+  };
+  const record = () => {
+    const base = installRecord('skill', 'pdf-tools');
+    return { ...base, provenance: { ...base.provenance, publisher: studioId, itemId: GONE } };
+  };
+  const show = async (
+    handlers: Record<string, (body: unknown) => unknown>,
+    browse: Parameters<typeof fakeMembers>[0]['browse'] = browseOk,
+  ) => {
+    const calls: string[] = [];
+    const client = {
+      request: async (path: string, _schema: unknown, init?: RequestInit) => {
+        const key = `${init?.method ?? 'GET'} ${path}`;
+        calls.push(key);
+        const handler = handlers[key];
+        if (handler === undefined) throw new Error(`unexpected request ${key}`);
+        return await handler(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined);
+      },
+    };
+    const fake = fakeMembers({ list: async () => [studio], browse });
+    const view = await mount(
+      <SharedWithMe
+        members={fake.members}
+        machines={[{ connection: alpha, name: 'Studio laptop' }]}
+        installHost={{ createClient: async () => client as never }}
+      />,
+    );
+    await settle();
+    return { calls, view };
+  };
+
+  it('hands each machine the list the publisher just signed, and reads the records again when one was withdrawn', async () => {
+    let reads = 0;
+    const { calls, view } = await show(
+      {
+        'GET /v1/registry-installs': () => {
+          reads += 1;
+          return { installs: [{ ...record(), withdrawn: true }] };
+        },
+        'GET /v1/registry-pulls': () => ({ blocked: [] }),
+        'POST /v1/registry-pulls/withdrawn': () => ({
+          withdrawn: [{ installId: record().installId, itemId: GONE }],
+          parked: 0,
+        }),
+      },
+      withdrawnBrowse([GONE]),
+    );
+    expect(calls.filter(call => call === 'POST /v1/registry-pulls/withdrawn')).toHaveLength(1);
+    expect(reads).toBeGreaterThan(1);
+    await view.unmount();
+  });
+
+  it('is quiet when a machine says nothing of the list', async () => {
+    const { calls, view } = await show({
+      'GET /v1/registry-installs': () => ({ installs: [] }),
+      'GET /v1/registry-pulls': () => ({ blocked: [] }),
+      'POST /v1/registry-pulls/withdrawn': () => {
+        throw new Error('offline');
+      },
+    });
+    expect(calls).toContain('POST /v1/registry-pulls/withdrawn');
+    expect(q('[data-publisher-pulls]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('puts Remove on a withdrawn item you installed, and removes it with one confirm', async () => {
+    const { calls, view } = await show(
+      {
+        'GET /v1/registry-installs': () => ({ installs: [record()] }),
+        'GET /v1/registry-pulls': () => ({ blocked: [] }),
+        'POST /v1/registry-pulls/withdrawn': () => ({ withdrawn: [], parked: 0 }),
+        [`DELETE /v1/registry-installs/runtime/${record().installId}`]: () => ({
+          installId: record().installId,
+          provenance: record().provenance,
+          destination: record().destination,
+        }),
+      },
+      withdrawnBrowse([GONE]),
+    );
+    expect(q(`[data-shared-withdrawn-installed="${GONE}"]`)?.textContent).toContain('was withdrawn by the publisher');
+    await click(q('[data-withdrawn-remove]'));
+    expect(text()).toContain('Uninstall pdf-tools from');
+    await click(q('[data-withdrawn-remove-yes]'));
+    await settle();
+    expect(calls.some(call => call.startsWith('DELETE /v1/registry-installs/runtime/'))).toBe(true);
+    await view.unmount();
+  });
+
+  it('keeps the item when the person says keep, and says why a removal failed', async () => {
+    const { view } = await show(
+      {
+        'GET /v1/registry-installs': () => ({ installs: [record()] }),
+        'GET /v1/registry-pulls': () => ({ blocked: [] }),
+        'POST /v1/registry-pulls/withdrawn': () => ({ withdrawn: [], parked: 0 }),
+        [`DELETE /v1/registry-installs/runtime/${record().installId}`]: () => {
+          throw new Error('offline');
+        },
+      },
+      withdrawnBrowse([GONE]),
+    );
+    await click(q('[data-withdrawn-remove]'));
+    await click(byText(document, 'button', 'Keep it'));
+    expect(q('[data-withdrawn-remove]')).not.toBeNull();
+    await click(q('[data-withdrawn-remove]'));
+    await click(q('[data-withdrawn-remove-yes]'));
+    await settle();
+    expect(q('[data-registry-failure]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('lists what the publisher gave you under Remove everything from it', async () => {
+    const { view } = await show({
+      'GET /v1/registry-installs': () => ({ installs: [record()] }),
+      'GET /v1/registry-pulls': () => ({ blocked: [] }),
+      'POST /v1/registry-pulls/withdrawn': () => ({ withdrawn: [], parked: 0 }),
+    });
+    await click(q('[data-publisher-remove-all]'));
+    expect(all('[data-publisher-remove-all-item]').map(node => node.textContent)).toEqual([
+      'pdf-tools · Skill on this machine',
+    ]);
+    await view.unmount();
+  });
+
+  it('says a publisher that stopped answering has not, and that your copies keep working', async () => {
+    const { view } = await show(
+      {
+        'GET /v1/registry-installs': () => ({ installs: [record()] }),
+        'GET /v1/registry-pulls': () => ({ blocked: [] }),
+      },
+      async () => failedAttempt('unreachable', 'Could not reach the publisher.'),
+    );
+    expect(q('[data-shared-stopped]')?.textContent).toBe('Studio is not answering. Your copies keep working.');
     await view.unmount();
   });
 });

@@ -1,3 +1,4 @@
+import { withGuardedRestart } from './sweep-harness.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { WardenRuntimeState } from '../../daemon/lib/index.ts';
@@ -34,6 +35,7 @@ const finished = (kind = 'unattended_question'): Partial<WardenRuntimeState> => 
       capability: 'c',
       kinds: [kind as 'unattended_question'],
       reportPath: '/r.md',
+      targetLaunch: 'L1',
     },
   },
   investigations: [
@@ -470,6 +472,7 @@ describe('what a verdict does', () => {
           failover: true,
           stop: true,
           closeLeftovers: true,
+          cleanUpWorktrees: false,
           kill: true,
         },
       }),
@@ -499,6 +502,7 @@ describe('what a verdict does', () => {
         failover: true,
         stop: true,
         closeLeftovers: true,
+        cleanUpWorktrees: false,
         kill: true,
       },
     });
@@ -516,6 +520,7 @@ describe('what a verdict does', () => {
         state: finished(),
       });
 
+      withGuardedRestart(subject);
       // Act
       await subject.service.run({ force: false });
 
@@ -549,6 +554,7 @@ describe('what a verdict does', () => {
           failover: true,
           stop: false,
           closeLeftovers: true,
+          cleanUpWorktrees: false,
           kill: true,
         },
       }),
@@ -557,6 +563,8 @@ describe('what a verdict does', () => {
       state: finished(),
     });
 
+    withGuardedRestart(allowed);
+    withGuardedRestart(held);
     // Act
     await allowed.service.run({ force: false });
     await held.service.run({ force: false });
@@ -635,6 +643,7 @@ describe('what a verdict does', () => {
           failover: true,
           stop: false,
           closeLeftovers: true,
+          cleanUpWorktrees: false,
           kill: true,
         },
       }),
@@ -665,6 +674,7 @@ describe('what a verdict does', () => {
           failover: true,
           stop: true,
           closeLeftovers: true,
+          cleanUpWorktrees: false,
           kill: true,
         },
       }),

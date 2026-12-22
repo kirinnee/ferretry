@@ -184,6 +184,7 @@ const SWEEP: readonly Entry[] = [
   ['access', 'push.json', false],
   ['access', 'pairing-redirects', true],
   ['mcp', 'oauth-secrets.json', false],
+  ['proxies', 'worker-approvals.json', false],
   ['conversation', 'message-token.key', false],
   ['create', 'spend-decisions.jsonl', false],
   ['create', 'ledger.jsonl', false],
@@ -260,6 +261,7 @@ describe('PF-real the real workspace', () => {
     expect(publics.map(entry => `${entry.plugin}/${entry.path}`)).toEqual([
       'chatgpt-signin/accounts.json',
       'git-accounts/project-keys.json',
+      'mcp/token-bindings.json',
       'mcp/oauth.json',
     ]);
     for (const entry of publics) expect(entry.reason.length).toBeGreaterThan(20);

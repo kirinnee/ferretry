@@ -2,8 +2,8 @@
  * Settings › Plugins over a scripted daemon: the rows read what the machine runs, a press sends the switch, a switch that
  * takes others asks first, a held one says it waits for the owner, and a restart is followed from "Restart now" to "Applied".
  */
-import { describe, expect, it } from 'bun:test';
-import { interact, mount, must, WithViewPlace } from '@ferretry/app/testing';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { installManualClock, interact, type ManualClock, mount, must, WithViewPlace } from '@ferretry/app/testing';
 import { DaemonCallError } from '@ferretry/app';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -16,10 +16,20 @@ const settle = async (turns = 40): Promise<void> => {
     for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
   });
 };
+/** The page's clock, moved by hand: a test that follows a restart installs it before it mounts (see `later`). */
+let clock: ManualClock | null = null;
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
+/** `ms` of the page's time passing, in steps of the poll (5 ms), each followed by the turns its answer needs. */
 const later = async (ms: number): Promise<void> => {
-  await interact(async () => {
-    await new Promise<void>(resolve => setTimeout(resolve, ms));
-  });
+  const held = clock;
+  if (held === null) throw new Error('install the manual clock before the view mounts');
+  for (let passed = 0; passed < ms; passed += 5) {
+    await interact(async () => held.advance(5));
+    await settle();
+  }
 };
 
 const inventory = (on: Record<string, boolean>) => ({
@@ -205,6 +215,7 @@ describe('Settings › General › Plugins', () => {
       }
       return new Error(`no route ${route}`);
     });
+    clock = installManualClock();
     const view = await mount(screen(client, { pollMs: 5 }));
     await settle();
     await press(switchFor(view.container, 'streaming'));
@@ -292,6 +303,7 @@ describe('Settings › General › Plugins', () => {
       return new Error(`no route ${route}`);
     });
     const machineId = 'restart-machine';
+    clock = installManualClock();
     const view = await mount(screen(client, { pollMs: 5, slowAfterMs: 1 }, machineId));
     await settle();
     await press(switchFor(view.container, 'streaming'));
@@ -318,6 +330,7 @@ describe('Settings › General › Plugins', () => {
       }
       return new Error(`no route ${route}`);
     });
+    clock = installManualClock();
     const view = await mount(screen(client, { pollMs: 5, slowAfterMs: 20 }));
     await settle();
     await press(switchFor(view.container, 'streaming'));

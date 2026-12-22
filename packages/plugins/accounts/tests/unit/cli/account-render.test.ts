@@ -5,6 +5,7 @@ import {
   renderAccountLine,
   renderAccountList,
   renderDefaults,
+  renderImportPreview,
   renderFactorLine,
   renderSignInLine,
   renderSignInList,
@@ -14,6 +15,7 @@ import {
   type AccountHintList,
   type AccountList,
   type AccountSummary,
+  type ImportPreview,
   LOGIN_HINT_PASSKEYS_OFF,
   type SignInSummary,
   type TwoFactorKeySummary,
@@ -356,5 +358,49 @@ describe('renderSignInRecipe', () => {
     should(lines).containEql('The ferret says: the button says Log in');
     should(lines).containEql('- Click Sign in.');
     should(lines).containEql('+ Click Log in.');
+  });
+});
+
+describe('renderImportPreview', () => {
+  const preview = (username: string, problem?: 'username_unusable'): ImportPreview => ({
+    v: 1,
+    id: 'ims_000000000000000000000001',
+    format: 'chrome',
+    expiresAt: AT,
+    rows: [
+      {
+        row: 0,
+        name: 'Mail',
+        host: 'mail.example',
+        username,
+        hasPassword: true,
+        hasNote: false,
+        hasSeed: false,
+        ...(problem === undefined ? {} : { problem }),
+      },
+    ],
+  });
+  it('should print a rejected username without a raw control or format character, keeping the unusable-row warning', () => {
+    const text = renderImportPreview(preview('\u001B[2J\u0007o\u202Ec\u200Bto\u2028', 'username_unusable'));
+    should(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text.replaceAll('\n', ''))).be.false();
+    should(text).containEql('cannot be saved (username unusable)');
+  });
+  it('should escape U+2028 and U+2029 between ordinary characters of a rejected username', () => {
+    for (const [separator, shown] of [
+      ['\u2028', '\\u{2028}'],
+      ['\u2029', '\\u{2029}'],
+    ] as const) {
+      const text = renderImportPreview(preview(`oc${separator}to`, 'username_unusable'));
+      should(/[\p{Zl}\p{Zp}]/u.test(text)).be.false();
+      should(text).containEql(`oc${shown}to`);
+    }
+  });
+  it('should print an unpaired surrogate in a username as a visible escape', () => {
+    const text = renderImportPreview(preview('oc\uD800to', 'username_unusable'));
+    should(/[\uD800-\uDFFF\uFFFD]/u.test(text)).be.false();
+    should(text).containEql('oc\\u{D800}to');
+  });
+  it('should print a clean username as it is', () => {
+    should(renderImportPreview(preview('octo'))).containEql('(mail.example · octo)');
   });
 });

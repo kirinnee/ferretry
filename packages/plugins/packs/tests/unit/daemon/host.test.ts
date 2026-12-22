@@ -139,13 +139,11 @@ describe('packs on the test host', () => {
     await h.stop();
   });
 
-  test('a finished ferret with no `signal done` message has a result with no summary; an unknown ferret is 404', async () => {
+  test('a finished ferret with no `signal done` message has a result with no summary; an unknown ferret has no result', async () => {
     const { host: h } = await host(ferrets => ferrets.add({ id: lead, state: 'stopped' }));
-    const response = await h.request('GET', '/v1/ferrets/lead/result');
-    expect(response.status).toBe(200);
-    const result = FerretResultSchema.parse(response.json());
+    const result = FerretResultSchema.parse(await h.provided(PacksPort).result(lead));
     expect([result.finished, result.summary]).toEqual([true, undefined]);
-    expect((await h.request('GET', '/v1/ferrets/nobody/result')).status).toBe(404);
+    expect(await h.provided(PacksPort).result(ferretId('nobody'))).toBeUndefined();
     await h.stop();
   });
 
@@ -212,7 +210,7 @@ describe('packs: no helper start, and what a finished ferret reported', () => {
     await h.stop();
   });
 
-  test('R-0170 GET /v1/ferrets/:ferretId/result reads the summary Ferrets keeps (`FerretsApi.summary`), masked', async () => {
+  test('R-0170 PacksApi.result reads the summary Ferrets keeps (`FerretsApi.summary`), masked', async () => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: lead, state: 'stopped' });
     ferrets.setSummary(lead, 'Fixed the bug; token sk-abc is rotated.\n');
@@ -223,9 +221,7 @@ describe('packs: no helper start, and what a finished ferret reported', () => {
       fakes: { ferrets },
       secrets: ['sk-abc'],
     });
-    const response = await h.request('GET', '/v1/ferrets/lead/result');
-    expect(response.status).toBe(200);
-    const result = FerretResultSchema.parse(response.json());
+    const result = FerretResultSchema.parse(await h.provided(PacksPort).result(lead));
     expect(result.finished).toBe(true);
     expect(result.summary).toBe('Fixed the bug; token ****** is rotated.');
     await h.stop();
@@ -284,7 +280,7 @@ describe('packs: no helper start, and what a finished ferret reported', () => {
     );
   });
 
-  test('R-0170 the result route withholds a summary it could not mask (503), never the text', async () => {
+  test('R-0170 the result port withholds a summary it could not mask, never the text', async () => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: lead, state: 'stopped' });
     ferrets.setSummary(lead, 'token sk-abc\n');
@@ -295,9 +291,13 @@ describe('packs: no helper start, and what a finished ferret reported', () => {
       fakes: { ferrets },
       redaction: failingRedaction(),
     });
-    const response = await h.request('GET', '/v1/ferrets/lead/result');
-    expect(response.status).not.toBe(200);
-    expect(response.body).not.toContain('sk-abc');
+    const refused = await h
+      .provided(PacksPort)
+      .result(lead)
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect((refused as Error).message).toBe(RESULT_UNCHECKED);
+    expect((refused as Error).message).not.toContain('sk-abc');
     await h.stop();
   });
 
@@ -384,10 +384,10 @@ function builtHalf(ferrets: FakeFerrets, files = new Map<string, string>(), reda
     manifest,
     needs: { ferrets },
     uses: {
-      runtimes: { current: () => undefined },
-      usage: { current: () => undefined },
-      logins: { current: () => undefined },
-      conversation: { current: () => undefined },
+      runtimes: { enabled: () => false, current: () => undefined },
+      usage: { enabled: () => false, current: () => undefined },
+      logins: { enabled: () => false, current: () => undefined },
+      conversation: { enabled: () => false, current: () => undefined },
     },
     hooks: {} as never,
     kernel: {

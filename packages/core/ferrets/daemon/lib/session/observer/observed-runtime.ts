@@ -28,11 +28,16 @@ export interface ObservedModel {
   readonly fast?: boolean;
   /** The timestamp of the newest record that carried any of these. */
   readonly at?: string;
+  /** The timestamp of the newest record that NAMED a model — the same one again included. */
+  readonly modelAt?: string;
 }
 
 /** The durable fields an observation is compared against. */
 export type ObservedFacts = Partial<
-  Pick<SessionState, 'observedModel' | 'observedModelAt' | 'observedReasoningEffort' | 'observedFast'>
+  Pick<
+    SessionState,
+    'observedModel' | 'observedModelAt' | 'observedModelEvidenceAt' | 'observedReasoningEffort' | 'observedFast'
+  >
 >;
 
 /** What the writer applies: an observation, decided against the document under the session's lock. */
@@ -72,6 +77,7 @@ export function projectObservedModel(events: readonly TranscriptEvent[]): Observ
   let reasoningEffort: string | undefined;
   let fast: boolean | undefined;
   let at: string | undefined;
+  let modelAt: string | undefined;
   for (const event of events) {
     let stateModel: string | undefined;
     let effort: string | undefined;
@@ -85,7 +91,10 @@ export function projectObservedModel(events: readonly TranscriptEvent[]): Observ
       if (stateModel === SYNTHETIC_MODEL) stateModel = undefined;
     } else continue;
     if (stateModel === undefined && effort === undefined && tier === undefined) continue;
-    if (stateModel !== undefined) model = stateModel;
+    if (stateModel !== undefined) {
+      model = stateModel;
+      modelAt = instant(event.timestamp) ?? modelAt;
+    }
     if (effort !== undefined) reasoningEffort = effort;
     if (tier !== undefined) fast = tier;
     at = instant(event.timestamp) ?? at;
@@ -95,23 +104,28 @@ export function projectObservedModel(events: readonly TranscriptEvent[]): Observ
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     ...(fast === undefined ? {} : { fast }),
     ...(at === undefined ? {} : { at }),
+    ...(modelAt === undefined ? {} : { modelAt }),
   };
 }
 
 /**
  * The state patch an observation implies, or nothing at all. Empty when nothing is new, so a look does not
- * rewrite the document every tick; `observedModelAt` moves with the newest evidence. Nothing is cleared.
+ * rewrite the document every tick; `observedModelAt` moves with the newest evidence of any field, and
+ * `observedModelEvidenceAt` only with the newest record that NAMED a model (so a surface can tell a fresh report of the
+ * same model from an old one, and from an effort-only record). Nothing is cleared.
  */
 export function observedModelStatePatch(current: ObservedFacts, observed: ObservedModel): Partial<SessionState> {
   const model = observed.model ?? current.observedModel;
   const reasoningEffort = observed.reasoningEffort ?? current.observedReasoningEffort;
   const fast = observed.fast ?? current.observedFast;
   const at = observed.at ?? current.observedModelAt;
+  const modelAt = observed.modelAt ?? current.observedModelEvidenceAt;
   if (
     model === current.observedModel &&
     reasoningEffort === current.observedReasoningEffort &&
     fast === current.observedFast &&
-    at === current.observedModelAt
+    at === current.observedModelAt &&
+    modelAt === current.observedModelEvidenceAt
   )
     return {};
   return {
@@ -119,5 +133,6 @@ export function observedModelStatePatch(current: ObservedFacts, observed: Observ
     ...(reasoningEffort === undefined ? {} : { observedReasoningEffort: reasoningEffort }),
     ...(fast === undefined ? {} : { observedFast: fast }),
     ...(at === undefined ? {} : { observedModelAt: at }),
+    ...(modelAt === undefined ? {} : { observedModelEvidenceAt: modelAt }),
   };
 }

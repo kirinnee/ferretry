@@ -1,5 +1,4 @@
 import { ApiError, type RouteHandler, type MemberRouteHandler } from '@ferretry/kernel/contract';
-import { buildGitHubRoutes } from './features/share/index.ts';
 import { RegistryPublicIntake } from './lib/registry-installs/public-intake.ts';
 import { PublicGitHubReader } from './adapters/public-github-reader.ts';
 import { GitHubIntake } from './lib/share/github.ts';
@@ -16,7 +15,14 @@ import {
   RegistryInstallSummarySchema,
   RegistryParts,
 } from '../contract/index.ts';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from '../contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistryPulls,
+  RegistrySites,
+} from '../contract/storage.ts';
 import { RegistryConfigFile, MEMBER_UNLOCK_DAYS } from '../contract/config.ts';
 import {
   documentStore,
@@ -27,6 +33,7 @@ import {
   registriesDamage,
   installsDamage,
   sitesDamage,
+  firstSeenDamage,
 } from './adapters/state.ts';
 import { itemProviders } from './adapters/items.ts';
 import { FIND_INDEX_WORKER_URL, findIndexClient } from './adapters/find/index-client.ts';
@@ -39,6 +46,10 @@ import { WebCryptoSessionCrypto } from './adapters/web-crypto.ts';
 import { StatePasskeyStore } from './adapters/member-passkey-store.ts';
 import { StateUnlockLedger } from './adapters/member-unlocks.ts';
 import { memberVerifier } from './adapters/access.ts';
+import { guestMode } from './adapters/guest-mode.ts';
+import { LiveGuestSessions } from './lib/registry-public/sessions.ts';
+import { GuestBudget } from './lib/registry-public/budget.ts';
+import { publicGuestRoutes } from './lib/registry-public/routes.ts';
 import { memberMode } from './adapters/member-mode.ts';
 import { HttpLinkStoreClient } from './adapters/http-link-store-client.ts';
 import { ConfiguredLinkStoreLocator } from './adapters/link-store-locator.ts';
@@ -63,14 +74,20 @@ import {
 } from './lib/registry-members/document.ts';
 import { ChallengeLedger } from './lib/member-passkeys/challenges.ts';
 import { RegistryInstallService } from './lib/registry-installs/service.ts';
+import { machineInventory } from './lib/registry-installs/safety.ts';
 import { RegistryPartInstalls } from './lib/registry-installs/parts.ts';
 import { RegistryApprovedReaders } from './lib/registry-installs/approved-readers.ts';
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
+import { EMPTY_FIRST_SEEN, FirstSeenStateSchema } from './lib/registry-installs/first-seen.ts';
 import { RegistryInstallPrefsStateSchema, EMPTY_REGISTRY_INSTALL_PREFS } from './lib/registry-installs/prefs.ts';
+import { registryPublicRoutes } from './lib/routes/registry-public.ts';
 import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
 import { registryMemberRoutes } from './lib/routes/registry-members.ts';
 import { registryLinkRoutes } from './lib/routes/registry-links.ts';
 import { registryInstallRoutes } from './lib/routes/registry-installs.ts';
+import { registryPullsRoutes } from './lib/routes/registry-pulls.ts';
+import { PulledItems } from './lib/pulls/service.ts';
+import { EMPTY_REGISTRY_PULLS, RegistryPullsStateSchema } from './lib/pulls/state.ts';
 import { registrySiteRoutes } from './lib/routes/registry-sites.ts';
 import { EMPTY_SITES_DOCUMENT, RegistrySiteService, RegistrySitesDocumentSchema } from './lib/sites/service.ts';
 import { makeSite } from './lib/sites/make.ts';
@@ -160,6 +177,8 @@ export default implementDaemon(manifest, {
       return { ...currentIdentity(), carriers, memberUnlockDays: unlockDays() };
     };
     const live = new LiveMemberSessions();
+    const guestLive = new LiveGuestSessions();
+    const guestBudget = new GuestBudget();
     const members = new RegistryMemberService({
       members: store('members', MembersDocumentSchema, EMPTY_MEMBERS_DOCUMENT, 'member', membersDamage),
       shares: store('shares', SharesDocumentSchema, EMPTY_SHARES_DOCUMENT, 'share', membersDamage),
@@ -229,6 +248,7 @@ export default implementDaemon(manifest, {
     const member = memberMode({ members, passkeys, join, live });
     const registries = new SharedRegistryService({
       membership: members,
+      guests: guestLive,
       linkUsage: linkUsageOf(linkDocuments),
       documents: registryDocuments,
       blobs: blobStore(kernel.state, file('blobs')),
@@ -243,6 +263,26 @@ export default implementDaemon(manifest, {
       crypto,
       now,
     });
+    // Which registries are public is known before the first guest handshake, not learnt by it.
+    void registries.initPublicVisibility();
+    const guest = guestMode({
+      registries,
+      live: guestLive,
+      audit,
+      now,
+      after: (run, ms) => {
+        kernel.clock.after(milliseconds(ms), run);
+      },
+    });
+    const guestCredentials = {
+      standing: (
+        holder: Parameters<typeof member.credentials.standing>[0],
+        at: Parameters<typeof member.credentials.standing>[1],
+      ) =>
+        holder.startsWith('guest:') ? guest.credentials.standing(holder, at) : member.credentials.standing(holder, at),
+      // Both counters only ever grow, so their sum changes whenever either does: a standing re-read is due.
+      generation: () => member.credentials.generation() + guest.credentials.generation(),
+    };
     const client = new HttpLinkStoreClient(crypto, identity, {
       fetcher: async (input, init) => await kernel.fetch.request(input, init),
     });
@@ -274,8 +314,25 @@ export default implementDaemon(manifest, {
       now,
       changed: () => sitesChanged(),
     });
+    const installStore = store(
+      'installs',
+      RegistryInstallStateSchema,
+      EMPTY_REGISTRY_INSTALL_STATE,
+      'install',
+      installsDamage('install', 'installs'),
+    );
+    const pullsStore = documentStore(
+      kernel.state,
+      RegistryPulls,
+      RegistryPullsStateSchema,
+      EMPTY_REGISTRY_PULLS,
+      installsDamage('pull', 'pulled items'),
+    );
+    const parts = new RegistryPartInstalls(kind => approvedReaders.provider(kind));
     const installs = new RegistryInstallService({
       crypto,
+      pulls: pullsStore,
+      relisted: async () => await pulls.relisted(),
       publicReader: new RegistryPublicIntake({
         crypto,
         web: kernel.publicWeb,
@@ -290,13 +347,7 @@ export default implementDaemon(manifest, {
             : { source, hosts: entry.networkHosts ?? [] };
         },
       }),
-      store: store(
-        'installs',
-        RegistryInstallStateSchema,
-        EMPTY_REGISTRY_INSTALL_STATE,
-        'install',
-        installsDamage('install', 'installs'),
-      ),
+      store: installStore,
       prefs: documentStore(
         kernel.state,
         RegistryInstallPrefs,
@@ -304,11 +355,19 @@ export default implementDaemon(manifest, {
         EMPTY_REGISTRY_INSTALL_PREFS,
         installsDamage('preference', 'preferences'),
       ),
+      firstSeen: documentStore(
+        kernel.state,
+        RegistryFirstSeen,
+        FirstSeenStateSchema,
+        EMPTY_FIRST_SEEN,
+        firstSeenDamage,
+      ),
       projectRoots: providers.projectRoots,
       mcpFiles: providers.mcpFiles,
       skillFiles: providers.skillFiles,
       runtimeSkills: providers.assets,
       fleet: providers.runtime,
+      inventory: async () => await machineInventory(providers.skills, providers.mcp),
       packageTargets: async () => ({
         projectRoots: ((await ctx.uses.projects.current()?.list()) ?? []).map(project => project.path),
         runtimes: ((await ctx.uses.runtimes.current()?.list()) ?? []).map(({ id, profile, harness }) => ({
@@ -318,10 +377,18 @@ export default implementDaemon(manifest, {
           harness,
         })),
       }),
-      parts: new RegistryPartInstalls(kind => approvedReaders.provider(kind)),
+      parts,
       secretNames: async () => new Set((await ctx.needs.vault.names()).map(secret => secret.name)),
       now,
       mint: prefix => `${prefix}_${toBase64Url(crypto.randomBytes(16))}`,
+    });
+    const pulls = new PulledItems({
+      crypto,
+      installs: installStore,
+      store: pullsStore,
+      parts,
+      exclusive: work => installs.exclusive(work),
+      now,
     });
     const approvedReaders = new RegistryApprovedReaders(
       () => ctx.hooks.providers(RegistryParts),
@@ -369,11 +436,11 @@ export default implementDaemon(manifest, {
       await findIndex.close();
     });
     const main = [
-      ...buildGitHubRoutes(kernel),
       ...publicInstallRoutes(installs),
       ...registrySiteRoutes({
         list: async () => await sites.list(),
         add: async address => await sites.add(address),
+        offers: async address => await sites.offers(address),
         remove: async id => {
           await sites.remove(id);
         },
@@ -383,9 +450,22 @@ export default implementDaemon(manifest, {
       ...linkOpenRoutes(installs),
       ...registryFindRoutes(find),
       ...sharedRegistryRoutes({ registries }),
+      ...registryPublicRoutes({
+        registries,
+        target: () => {
+          const connection = facts();
+          return shareLinkTarget(
+            connection?.advertisement,
+            kernel.identity.daemonId,
+            APP_ORIGIN,
+            connection?.discoveredRelayUrl,
+          );
+        },
+      }),
       ...registryMemberRoutes({ members }),
       ...registryLinkRoutes({ links }),
       ...registryInstallRoutes(installs),
+      ...registryPullsRoutes(pulls),
     ];
     const routes = Object.fromEntries(main.map(route => [`${route.method} ${route.path}`, route.handle])) as Record<
       string,
@@ -433,11 +513,35 @@ export default implementDaemon(manifest, {
         }) satisfies MemberRouteHandler,
       ]),
     ) as Record<string, MemberRouteHandler>;
+    for (const route of publicGuestRoutes({ registries, budget: guestBudget, now })) {
+      memberRoutes[`${route.method} ${route.path}`] = (async call => {
+        if (call.principal.kind !== 'guest')
+          throw new ApiError(403, 'This route is for public registry guests.', 'forbidden');
+        return await route.handle({
+          request: call.request,
+          params: call.params,
+          holder: call.principal.holder,
+          session: call.session,
+        });
+      }) satisfies MemberRouteHandler;
+    }
     for (const route of manifest.actions.routes)
       if (routes[route.key] === undefined) throw new TypeError(`Registries has no handler for ${route.key}.`);
     for (const route of manifest.actions.memberRoutes)
       if (memberRoutes[route.key] === undefined)
         throw new TypeError(`Registries has no member handler for ${route.key}.`);
+    // A withdrawal or a block that could not park every plugin is finished here at boot, and again by the next report or block.
+    kernel.jobs.add({
+      id: 'registries-pulls-settle',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        const settled = await pulls.settle();
+        if (settled.incomplete > 0)
+          kernel.log.warn(
+            `${settled.incomplete} code plugin(s) could not be parked or released; they will be tried again.`,
+          );
+      },
+    });
     kernel.jobs.add({
       id: 'registries-load-members',
       schedule: { onceAfterStart: true },
@@ -507,7 +611,8 @@ export default implementDaemon(manifest, {
       routes: routes as DaemonHalf<typeof manifest>['routes'],
       memberRoutes: memberRoutes as DaemonHalf<typeof manifest>['memberRoutes'],
       hooks: {
-        'credentials:member': member.credentials,
+        'credentials:member': guestCredentials,
+        'session.modes:guest': guest.mode,
         'session.modes:member': member.mode,
       },
       provides: {

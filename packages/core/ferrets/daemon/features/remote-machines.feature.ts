@@ -1,13 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import type { BusApi, BusRequestId } from '@ferretry/kernel/contract/bus';
+import type { TailHostId } from '../../contract/index.ts';
 import { createLinkState } from '../lib/link-state/index.ts';
 import {
   createHostBus,
+  createMachineFerrets,
   createRemoteFerrets,
   kindOfHost,
   linkMark,
   settleUnknownHosts,
   unbuiltNeighbours,
   type HostPeer,
+  type MachineFerrets,
 } from '../lib/remote/index.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -15,7 +19,8 @@ import type { FeatureContribution, FerretsContext, FerretsFeature } from './type
  * FERRETS ON ANOTHER MACHINE (FT-24 part a). A linked Tail host is the bus peer `tails@<hostId>`, registered by the kernel the first time
  * it links and kept for the daemon's life (a call answers `closed` while it is down). link-state holds a send while a host is down and releases it once on return; the neighbours it needs from the
  * attempt ledger, the approvals lane and the mirror are not built, so they say what they could not do instead of doing nothing.
- * The service is told where a remote ferret is stopped and restarted, and the ferret list carries the unreachable chip.
+ * The service is told how a remote ferret is started and stopped (and lends its writers), and the ferret list carries the
+ * unreachable chip.
  */
 function register(f: FerretsContext): FeatureContribution | undefined {
   const { kernel, registry, service, log, late } = f;
@@ -53,8 +58,32 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     clock: kernel.clock,
     say: line => log.warn(line),
   });
-  service.bindRemote(remote);
-  late.hostRevoked = remote.revoked;
+  let machines: MachineFerrets | undefined;
+  service.bindRemote(seat => {
+    const made = createMachineFerrets({
+      seat,
+      bus: hostBus,
+      stop: remote.stop,
+      ensure: remote.ensure,
+      up: host => linkState.reach(host).state === 'up',
+      records: {
+        get: ferret => registry.get(ferret),
+        linked: () =>
+          registry.list().flatMap(summary => (summary.machine === undefined ? [] : (registry.get(summary.id) ?? []))),
+        detailsOf: ferret => registry.detailsOf(ferret),
+      },
+      clock: kernel.clock,
+      conversationId: () => randomUUID(),
+      audit: draft => f.needs.gate.audit(draft),
+      say: line => log.warn(line),
+    });
+    machines = made;
+    return { ...remote, start: made.start, end: made.end };
+  });
+  late.hostRevoked = async host => {
+    await remote.revoked(host);
+    await machines?.removed(host as TailHostId);
+  };
   const linkMarks = linkMark({ chip: summary => remote.chip(summary.id) });
   late.linkMarks = linkMarks;
   late.linkMark = linkMarks.mark;
@@ -65,10 +94,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   void f.ready().then(
     async () => {
       remote.look();
+      machines?.watch();
       await settleUnknownHosts({
         machines: machinesNamed,
         known: () => f.needs.gate.knownHosts?.(),
-        revoked: remote.revoked,
+        revoked: async host => await late.hostRevoked?.(host),
         say: line => log.warn(line),
       });
     },
@@ -81,6 +111,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   });
   kernel.lifecycle.onStop(async () => {
     stopTelling();
+    machines?.close();
     remote.close();
   });
   return undefined;

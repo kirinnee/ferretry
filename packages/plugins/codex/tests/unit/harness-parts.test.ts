@@ -1,18 +1,20 @@
 import { describe, expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { harnessContext, type CodexHarnessOptions } from '../../daemon/harness/parts/context.ts';
 import { CODEX_HARNESS_PARTS } from '../../daemon/harness/parts/list.ts';
 
-/** Every member the harness has, from before it was split into parts: composing the parts must give exactly these. */
+/**
+ * The harness's declared members, including the admission read: composing the parts must give exactly these. The registry's
+ * merge through the real `git` is the integration file of this name (a unit test starts no program).
+ */
 const BASE_MEMBERS = [
   'accepts',
   'conversations',
   'credentials',
   'deliver',
+  'deliveryChannel',
   'discover',
   'fork',
   'facts',
@@ -53,7 +55,7 @@ const OWNERS: Record<string, string[]> = {
   historyPart: ['historySources'],
   homePart: ['homeFor', 'prepareHome'],
   identityPart: ['accepts', 'facts', 'key', 'turnStop'],
-  injectPart: ['inject', 'sendProtocol'],
+  injectPart: ['deliveryChannel', 'inject', 'sendProtocol'],
   launchSettingsPart: ['launchSettings'],
   lifecyclePart: ['resume', 'start', 'stop'],
   relocatePart: ['packConversation', 'unpackConversation'],
@@ -88,7 +90,7 @@ describe('the Codex harness parts', () => {
     expect(names).toEqual([...names].sort());
   });
 
-  test('the composed harness has exactly the members it had before the split', () => {
+  test('the composed harness has exactly the declared members', () => {
     expect(Object.keys(codexHarness(withoutSwitch)).sort()).toEqual(BASE_MEMBERS);
     expect(Object.keys(codexHarness(withSwitch)).sort()).toEqual([...BASE_MEMBERS, 'runtimeSwitch'].sort());
   });
@@ -102,34 +104,5 @@ describe('the Codex harness parts', () => {
     expect(code.every(row => /^export \* as [a-z][A-Za-z0-9]* from '\.\/[a-z-]+\.ts';$/u.test(row))).toBe(true);
     expect(code).toEqual([...code].sort());
     expect(code.length).toBe(CODEX_HARNESS_PARTS.length);
-  });
-
-  test('two independent one-line adds to the registry merge cleanly', async () => {
-    const registry = await readFile(join(import.meta.dir, '../../daemon/harness/parts/index.ts'), 'utf8');
-    const dir = await mkdtemp(join(tmpdir(), 'codex-parts-registry-'));
-    try {
-      // The first entry: its own line is added before it.
-      const ours = registry.replace(
-        "export * as conversation from './conversation.ts';\n",
-        "export * as audit from './audit.ts';\nexport * as conversation from './conversation.ts';\n",
-      );
-      // The last entry: its own line is added after it.
-      const theirs = registry.replace(
-        "export * as transcript from './transcript.ts';\n",
-        "export * as transcript from './transcript.ts';\nexport * as zoom from './zoom.ts';\n",
-      );
-      await writeFile(join(dir, 'base.ts'), registry);
-      await writeFile(join(dir, 'ours.ts'), ours);
-      await writeFile(join(dir, 'theirs.ts'), theirs);
-      const merged = spawnSync('git', ['merge-file', '-p', 'ours.ts', 'base.ts', 'theirs.ts'], {
-        cwd: dir,
-        encoding: 'utf8',
-      });
-      expect(merged.status).toBe(0);
-      expect(merged.stdout).toContain("export * as audit from './audit.ts';\nexport * as conversation");
-      expect(merged.stdout).toContain("export * as transcript from './transcript.ts';\nexport * as zoom");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 });

@@ -12,7 +12,7 @@ import {
   listRows,
   parseBoardView,
 } from '../../../app/lib/board-view.ts';
-import { COUNTS, boardTask, laneSetFor, laptop, OTHER_PROJECT, PROJECT } from './board-support.ts';
+import { COUNTS, boardTask, laptop, OTHER_PROJECT, PROJECT } from './board-support.ts';
 import { mergeBoardAt as mergeBoard } from './board-support.ts';
 
 const data = (tasks: ReturnType<typeof boardTask>[]): BoardMachineData => ({
@@ -20,10 +20,6 @@ const data = (tasks: ReturnType<typeof boardTask>[]): BoardMachineData => ({
   machine: 'laptop',
   version: '4.110.0',
   cards: tasks,
-  laneSets: new Map([
-    [PROJECT, laneSetFor()],
-    [OTHER_PROJECT, null],
-  ]),
   counts: COUNTS,
   quarantined: [],
   laneCounts: new Map(),
@@ -42,20 +38,16 @@ describe('parsing', () => {
 
 describe('the Table', () => {
   const tasks = [
-    boardTask('F1', { activity: 'active', laneId: 'review', lastTouchedAt: '2026-08-01T10:00:00.000Z' }),
-    boardTask('F2', { activity: 'stale', laneId: 'implement', lastTouchedAt: '2026-08-01T05:00:00.000Z' }),
-    boardTask('F3', { activity: 'stale', laneId: 'implement', lastTouchedAt: '2026-08-01T01:00:00.000Z' }),
-    boardTask('F4', { activity: 'orphaned', laneId: 'todo', lastTouchedAt: '2026-08-01T09:00:00.000Z' }),
-    boardTask('F5', { activity: 'idle', laneId: 'ghost-lane', lastTouchedAt: '2026-08-01T09:00:00.000Z' }),
+    boardTask('F1', { activity: 'active', laneId: 'built', lane: 'built', lastTouchedAt: '2026-08-01T10:00:00.000Z' }),
+    boardTask('F2', { activity: 'stale', laneId: 'doing', lane: 'doing', lastTouchedAt: '2026-08-01T05:00:00.000Z' }),
+    boardTask('F3', { activity: 'stale', laneId: 'doing', lane: 'doing', lastTouchedAt: '2026-08-01T01:00:00.000Z' }),
+    boardTask('F4', { activity: 'orphaned', laneId: 'new', lane: 'new', lastTouchedAt: '2026-08-01T09:00:00.000Z' }),
   ];
 
-  it('walks the board in lane order and keeps unplaced cards, named by their lane id', () => {
+  it('walks the board in lane order and names each card’s lane', () => {
     const rows = listRows(model(tasks));
-    expect(rows.map(row => row.card.task.id)).toEqual(['F4', 'F2', 'F3', 'F1', 'F5']);
-    expect(rows[0]?.laneName).toBe('Todo');
-    const unplaced = rows[4];
-    expect(unplaced?.laneName).toBe('ghost-lane');
-    expect(unplaced?.category).toBeNull();
+    expect(rows.map(row => row.card.task.id)).toEqual(['F4', 'F2', 'F3', 'F1']);
+    expect(rows[0]?.laneName).toBe('New');
   });
 });
 
@@ -151,28 +143,32 @@ describe('filters', () => {
 
   it('offers each lane name once, in the order first met', () => {
     expect(laneNames(model([boardTask('F1')]))).toEqual([
-      'Todo',
-      'Plan/Design',
-      'Implement',
-      'Review/CI',
-      'Merged',
-      'Released',
-      'To test',
-      'Closed',
+      'New',
+      'Discovery',
+      'Spec',
+      'Ready',
+      'Doing',
+      'Built',
+      'Proving',
+      'Done',
+      'Parked',
     ]);
     expect(
       laneNames(mergeBoard([data([boardTask('F1'), boardTask('F2', { projectId: OTHER_PROJECT })])], NO_BOARD_FILTERS)),
-    ).toHaveLength(8);
+    ).toHaveLength(9);
   });
 });
 
 describe('places', () => {
-  const placed = model([boardTask('F1', { laneId: 'review' }), boardTask('F2', { laneId: 'ghost' })]);
+  const placed = model([
+    boardTask('F1', { laneId: 'built', lane: 'built' }),
+    boardTask('F2', { laneId: 'doing', lane: 'doing' }),
+  ]);
 
-  it('finds the lane a card sits in, or none for an unplaced one', () => {
+  it('finds the lane a card sits in', () => {
     const places = taskPlaces(placed);
     const [first, second] = placed.cards;
-    expect(places.get(first?.key ?? '')).toMatchObject({ laneName: 'Review/CI', category: 'review' });
-    expect(places.get(second?.key ?? '')).toMatchObject({ laneName: 'ghost', category: null });
+    expect(places.get(first?.key ?? '')).toMatchObject({ laneName: 'Built', category: 'shipped' });
+    expect(places.get(second?.key ?? '')).toMatchObject({ laneName: 'Doing', category: 'active' });
   });
 });

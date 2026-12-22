@@ -9,11 +9,11 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: var(--gap-sm);
+  gap: var(--gap-xs);
   box-sizing: border-box;
   width: var(--fy-w-drawer, calc(var(--fy-text-scale, 1) * 280px));
   min-height: 0;
-  padding: var(--gap-sm) var(--drawer-pad-x);
+  padding: var(--gap-xs) var(--drawer-pad-x);
   overflow-y: auto;
   background: var(--bar-bg);
   color: var(--chrome-fg);

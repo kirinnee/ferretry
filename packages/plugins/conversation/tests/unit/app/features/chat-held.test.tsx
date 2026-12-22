@@ -1,7 +1,8 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { DaemonCallError } from '@ferretry/app';
-import { ensureDom, mount, type Mounted, runAsync } from '@ferretry/app/testing';
-import { QueueChanged } from '@ferretry/core-mailbox/contract';
+import { DaemonCallError, type DeviceSync, type ObjectView } from '@ferretry/app';
+import { JsonValueSchema } from '@ferretry/std';
+import { ensureDom, mount, type Mounted, WithAppHooks } from '@ferretry/app/testing';
 import { type HeldStore, memoryHeldStore, type PluginClient } from '@ferretry/kernel/manifest';
 import conversation from '../../../../app/index.ts';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
@@ -13,27 +14,40 @@ import { ferretSummary } from '../../../support/app/ferret-view.ts';
 ensureDom();
 
 /**
- * PERF PR 5 — the chat opens from what this device HELD (the device store's `log-page`, `sends` and `queue` bodies),
+ * PERF PR 5 — the chat opens from what this device HELD (Device Sync's stale log snapshot and the device's held `sends` and `queue` bodies),
  * says "As of" while only that is drawn, and a live read replaces it. The store itself (seal, wipe, bound) is the app
  * shell's (`packages/app/tests/unit/storage`); here it is the memory store behind the same port.
  */
 
 const ROUTES = {
   view: 'GET /v1/ferrets/:ferretId',
-  log: 'GET /v1/ferrets/:ferretId/log-page',
   sends: 'GET /v1/ferrets/:ferretId/sends',
   queue: 'GET /v1/ferrets/:ferretId/queue',
   question: 'GET /v1/ferrets/:ferretId/question',
 };
 
-const logBody = (log: string) => ({ v: 2, ferret: 'shared', log, start: 0, end: log.length, file: 'f1' });
-const keyOf = (route: string, params: Record<string, string> = { ferretId: 'shared' }) =>
-  JSON.stringify([route, Object.entries(params), [], []]);
+const heldRows = new WeakMap<HeldStore, ObjectView>();
+const synced = new WeakMap<FakeClient, { sync: DeviceSync; publish: () => void }>();
+const rowValue = (text: string) =>
+  JsonValueSchema.parse(
+    text === '' ? [] : [{ id: 'invented-reply', version: { epoch: 1, seq: 1 }, kind: 'assistant-text', text }],
+  );
 
 /** A device store whose clock reads a minute ago, so what it holds is old enough to be marked. */
 const store = (): HeldStore => memoryHeldStore({ now: () => Date.now() - 60_000 });
 
-const holdTail = (held: HeldStore, log: string) => held.put(keyOf(ROUTES.log), { etag: '"held"', body: logBody(log) });
+const holdTail = async (held: HeldStore, text: string) => {
+  heldRows.set(held, {
+    id: 'conversation:shared',
+    status: 'stale',
+    generation: 0,
+    value: rowValue(text),
+    version: { epoch: 1, seq: 1 },
+    asOf: Date.now() - 60_000,
+    more: false,
+    gaps: [],
+  });
+};
 
 /** A machine that answers, or fails every read with `failure`. */
 const machine = (state: { failure?: () => Error; log: string }, held: HeldStore): FakeClient => {
@@ -43,35 +57,59 @@ const machine = (state: { failure?: () => Error; log: string }, held: HeldStore)
   };
   const conditional: NonNullable<PluginClient['conditional']> = async (route, _params, init) => {
     if (state.failure !== undefined) throw state.failure();
-    const body =
-      route === ROUTES.log
-        ? logBody(state.log)
-        : route === ROUTES.sends
-          ? { sends: [] }
-          : { messages: [], nextCursor: null };
+    const body = route === ROUTES.sends ? { sends: [] } : { messages: [], nextCursor: null };
     const etag = `"${route}:${state.log}"`;
     return init?.ifNoneMatch === etag ? { status: 304, etag } : { status: 200, etag, body };
   };
-  return fakeClient(
+  const client = fakeClient(
     {
       [ROUTES.view]: answer(ferretId => ferretSummary(ferretId)),
       [ROUTES.question]: answer(() => ({ question: null })),
       'GET /v1/ferrets/:ferretId/prompt': answer(() => ({ turnState: 'your-turn' })),
-      // The forward read a return starts with (`?from=<end>&file=<token>`, the held tail's own end): this machine's
-      // transcript is another file than the held one, so the daemon says so (409) and the whole tail is read.
-      [ROUTES.log]: answer(() => {
-        throw new DaemonCallError(409, 'log_cursor_stale', 'The transcript is another file.');
-      }),
     },
     {
       daemon: 'alpha',
       more: {
         conditional,
         heldStore: held,
-        keeps: route => route === ROUTES.log || route === ROUTES.sends || route === ROUTES.queue,
+        keeps: route => route === ROUTES.sends || route === ROUTES.queue,
       },
     },
   );
+  let value: ObjectView = heldRows.get(held) ?? {
+    id: 'conversation:shared',
+    generation: 0,
+    status: 'loading',
+    value: undefined,
+    version: undefined,
+    asOf: 0,
+    more: false,
+    gaps: [],
+  };
+  const listeners = new Set<() => void>();
+  const publish = () => {
+    const failure = state.failure?.();
+    if (failure instanceof DaemonCallError && failure.code === 'grant_not_granted')
+      value = { ...value, generation: value.generation + 1, status: 'gone', value: undefined };
+    else if (failure !== undefined) return;
+    else value = { ...value, status: 'live', value: rowValue(state.log), asOf: Date.now() };
+    for (const listener of listeners) listener();
+  };
+  const sync = {
+    register: () => {},
+    acquire: () => () => {},
+    store: {
+      get: () => value,
+      follow: () => () => {},
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  } as unknown as DeviceSync;
+  synced.set(client, { sync, publish });
+  queueMicrotask(publish);
+  return client;
 };
 
 const waitFor = async (
@@ -81,7 +119,7 @@ const waitFor = async (
 ): Promise<void> => {
   for (let waited = 0; !(await ready()); waited += 10) {
     if (waited >= 2_000) throw new Error(`waited 2s for ${what}; the screen said: ${seen()}`);
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 10)));
+    await clock.wait(10);
   }
 };
 
@@ -94,7 +132,9 @@ afterEach(async () => {
 const open = async (client: FakeClient, ferret: string) => {
   const view = await mount(
     <ConversationClientProvider client={client}>
-      <ChatScreen params={{ ferret }} />
+      <WithAppHooks provided={{}} sync={() => synced.get(client)?.sync}>
+        <ChatScreen params={{ ferret }} />
+      </WithAppHooks>
     </ConversationClientProvider>,
   );
   views.push(view);
@@ -105,13 +145,15 @@ const text = (view: Mounted): string => view.container.textContent ?? '';
 const unavailable = () => new DaemonCallError(503, 'unavailable', 'The machine is busy.');
 const noSignal = () => new DaemonCallError(0, 'carrier_outage', 'no signal', undefined, true);
 
+const clock = pageClock();
+
 describe('the chat opens from what the device held', () => {
   test('with no signal the held tail is drawn with "As of", until a live read replaces it', async () => {
     const held = store();
-    await holdTail(held, '[10:11:12] assistant/message: The held tail says this.');
+    await holdTail(held, 'The held tail says this.');
     const state: { failure?: () => Error; log: string } = {
       failure: noSignal,
-      log: '[10:11:12] assistant/message: The live answer.',
+      log: 'The live answer.',
     };
     const client = machine(state, held);
     const view = await open(client, 'shared');
@@ -126,7 +168,7 @@ describe('the chat opens from what the device held', () => {
 
     // The machine answers again: the live transcript replaces the held one and the mark goes.
     delete state.failure;
-    client.emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+    synced.get(client)?.publish();
     await waitFor(
       () => text(view).includes('The live answer.'),
       'the live read',
@@ -138,8 +180,8 @@ describe('the chat opens from what the device held', () => {
 
   test('a held tail is drawn before the live read answers, and the live read is a conditional one', async () => {
     const held = store();
-    await holdTail(held, '[10:11:12] assistant/message: Held.');
-    const client = machine({ log: '[10:11:12] assistant/message: Held.' }, held);
+    await holdTail(held, 'Held.');
+    const client = machine({ log: 'Held.' }, held);
     const view = await open(client, 'shared');
     await waitFor(
       () => text(view).includes('Held.'),
@@ -151,7 +193,7 @@ describe('the chat opens from what the device held', () => {
   });
 
   test('a first visit with nothing held draws nothing held and no mark', async () => {
-    const client = machine({ log: '[10:11:12] assistant/message: Live only.' }, store());
+    const client = machine({ log: 'Live only.' }, store());
     const view = await open(client, 'shared');
     await waitFor(
       () => text(view).includes('Live only.'),
@@ -165,7 +207,7 @@ describe('the chat opens from what the device held', () => {
 describe('a refused device (4403)', () => {
   test('the outbox survives a refusal; the held tail is the shell’s to wipe', async () => {
     const held = store();
-    await holdTail(held, '[10:11:12] assistant/message: Held.');
+    await holdTail(held, 'Held.');
     const outbox = documentOutbox('alpha').outbox;
     await outbox.enqueue({ daemonId: 'alpha', ferretId: 'shared', message: 'typed, not yet sent' });
     const client = machine(
@@ -176,7 +218,7 @@ describe('a refused device (4403)', () => {
       held,
     );
     await open(client, 'shared');
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 100)));
+    await clock.wait(100);
     expect(outbox.snapshot().map(entry => entry.message)).toEqual(['typed, not yet sent']);
   });
 });
@@ -184,7 +226,7 @@ describe('a refused device (4403)', () => {
 describe('a grant refusal (403 grant_not_granted)', () => {
   test('the chat stops drawing the held tail, the held ledger and the held queue', async () => {
     const held = store();
-    await holdTail(held, '[10:11:12] assistant/message: Held words.');
+    await holdTail(held, 'Held words.');
     const state: { failure?: () => Error; log: string } = { log: '' };
     state.failure = () => new DaemonCallError(403, 'grant_not_granted', 'This device may not read this ferret.');
     const view = await open(machine(state, held), 'shared');
@@ -194,7 +236,7 @@ describe('a grant refusal (403 grant_not_granted)', () => {
       'the refusal to be said',
       () => text(view),
     );
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 100)));
+    await clock.wait(100);
     expect(text(view)).not.toContain('Held words.');
     expect(view.container.querySelector('[data-stale-mark]')).toBeNull();
   });
@@ -221,7 +263,7 @@ describe('the person’s own unpair', () => {
 describe('this device’s unsent words stay visible beside the held tail', () => {
   test('with a held tail showing, a queued message is still drawn', async () => {
     const held = store();
-    await holdTail(held, '[10:11:12] assistant/message: Held.');
+    await holdTail(held, 'Held.');
     const outbox = documentOutbox('alpha').outbox;
     await outbox.enqueue({ daemonId: 'alpha', ferretId: 'shared', message: 'QUEUED-WORDS' });
     const view = await open(machine({ failure: unavailable, log: '' }, held), 'shared');

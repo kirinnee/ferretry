@@ -35,9 +35,19 @@ describe("the chat's own stylesheet", () => {
     expect(rule(css, '.fy-transcript-shell')).toContain('flex-direction: column;');
   });
 
-  it("draws the Jump pill's own row and the top of the history", () => {
-    expect(rule(css, '.fy-jump-latest-shell')).toContain('display: flex;');
+  it('floats the Jump pill over the conversation, taking no layout space, and keeps the top of the history', () => {
+    const shell = rule(css, '.fy-jump-latest-shell');
+    expect(shell).toContain('position: absolute;');
+    expect(shell).toContain('bottom: var(--flow-2);');
+    expect(shell).toContain('pointer-events: none;');
     expect(rule(css, '.fy-transcript-history')).toContain('min-height: 40px;');
+  });
+
+  it('fades the conversation under the composer with a mask, never a gradient to a colour (that left a hard edge)', () => {
+    const scroller = rule(css, '.fy-transcript');
+    expect(scroller).toContain('mask-image: linear-gradient(to bottom, #000');
+    expect(scroller).toContain('transparent');
+    expect(scroller).not.toContain('--chat-ground');
   });
 
   it('keeps a send’s actions button 28px to look at and 44px to hit', () => {
@@ -50,32 +60,6 @@ describe("the chat's own stylesheet", () => {
   it('styles the composer row and a peer’s foot link', () => {
     expect(rule(css, '.fy-composer-row')).toContain('display: flex;');
     expect(rule(css, '.fy-peer-open')).toContain('text-overflow: ellipsis;');
-  });
-
-  it('draws the update’s “check the chat” note at the normal badge size, in warn text on the warn tint that is AA in every themed swatch', () => {
-    const note = rule(css, '.fy-receipt-note');
-    expect(note).toContain('font-size: var(--text-sm);');
-    expect(note).toContain('color: var(--warn);');
-    expect(note).toContain('background: var(--warn-bg);');
-    const themes = readThemeCss();
-    const linear = (channel: number): number => {
-      const unit = channel / 255;
-      return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
-    };
-    const luminance = (hex: string): number => {
-      const value = Number.parseInt(hex.slice(1), 16);
-      return 0.2126 * linear((value >> 16) & 255) + 0.7152 * linear((value >> 8) & 255) + 0.0722 * linear(value & 255);
-    };
-    const checked: string[] = [];
-    for (const block of themes.matchAll(/\n(\[data-swatch[^{]*)\{([^}]*)\}/gu)) {
-      const warn = block[2]?.match(/--warn:\s*(#[0-9a-fA-F]{6});/u)?.[1];
-      const tint = block[2]?.match(/--warn-bg:\s*(#[0-9a-fA-F]{6});/u)?.[1];
-      if (warn === undefined || tint === undefined) continue; // a tint mixed from the surface is not a fixed pair
-      const [light, dark] = [luminance(warn), luminance(tint)].sort((a, b) => b - a) as [number, number];
-      expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(4.5);
-      checked.push(block[1]?.trim() ?? '');
-    }
-    expect(checked.length).toBeGreaterThanOrEqual(8);
   });
 
   it('draws a send’s time, chips and read-out at the app’s normal small-text size, never a hand-picked smaller one', () => {

@@ -43,6 +43,7 @@ export {
 } from './connect/provides.ts';
 export { CONTROL_UNREACHABLE, type DirectDial, PairingOutcomeUnknownError } from './connect/connector.ts';
 export { daemonOfClient } from './connect/daemon-of.ts';
+export { type DraftDoor, type DraftRow, draftDoorOfClient, MAX_DRAFT_BYTES } from './storage/held-drafts.ts';
 export {
   isFenceRefusal,
   PAIRING_CLEARED_REASON,
@@ -154,6 +155,10 @@ export {
   whileVisible,
 } from './poll/feed-aware-poll.ts';
 
+// ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
+export { type Action, useAction } from './hooks/use-action.ts';
+export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
 export { LAYOUTS_PLUGIN } from './layout/daemon-layout.ts';
@@ -214,6 +219,13 @@ export {
   useDeviceSync,
   usePluginOffered,
 } from './shell/app-hooks.ts';
+/** @public docs/harness-dialogs.md: which harness prompt cards (permission, dialog) are shown in a ferret's chat: the card's plugin reports, the chat's ask surfaces read (`shell/harness-prompt-cards.ts`). */
+export {
+  harnessPromptCardsOf,
+  reportHarnessPromptCard,
+  useHarnessPromptCards,
+  useReportHarnessPromptCard,
+} from './shell/harness-prompt-cards.ts';
 /** @public §14: what a screen reads of Device Sync — the machine's sealed copy and stream, and where the screen reads from (`shell/device-sync.ts`). */
 export type { DeviceSync, SyncMode } from './shell/device-sync.ts';
 export type { Connection, ObjectView } from './sync/store.ts';
@@ -487,6 +499,8 @@ export * from './compose/composer-keybinding.ts';
 export * from './compose/controls.ts';
 export * from './compose/device-controls.ts';
 export * from './compose/setting-row.tsx';
+// A panel that holds text a person typed and no Save has written reports it, so leaving the page asks first ('unsaved-guard.tsx').
+export { useReportUnsaved } from './compose/unsaved-guard.tsx';
 export * from './compose/setting-form.tsx';
 export * from './compose/setting-preview.tsx';
 export * from './compose/choice-cards.tsx';

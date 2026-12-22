@@ -13,7 +13,15 @@ const CHANGED = '2026-08-05T10:00:00.000Z';
 
 const REFERENCE = { name: 'ANTHROPIC_KEY', origin: 'config/daemon.json → agentEnvironment.API_KEY', resolved: true };
 
-const list = (secrets: readonly { name: string; createdAt: string; updatedAt: string }[]) => ({
+const list = (
+  secrets: readonly {
+    name: string;
+    createdAt: string;
+    updatedAt: string;
+    everyTerminal?: true;
+    everyTerminalPaused?: true;
+  }[],
+) => ({
   v: 1,
   health: 'ready',
   secrets,
@@ -58,8 +66,8 @@ const removals = (calls: readonly { route: string; init?: unknown }[]) =>
   calls.filter(each => each.route === 'DELETE /v1/secrets/:name');
 
 describe('the Secrets page', () => {
-  it('S4 lists a secret by its name, a mask and when it changed, and never a value', async () => {
-    const { client } = daemon();
+  it('S4 keeps listings masked and offers the separate owner-confirmed reveal', async () => {
+    const { client, calls } = daemon();
     const mounted = await mount(<SecretsSurface client={client} />);
     await settle();
     try {
@@ -67,12 +75,29 @@ describe('the Secrets page', () => {
       expect(row.textContent).toContain('ANTHROPIC_KEY');
       expect(row.textContent).toContain('••••••••••••');
       expect(row.textContent).toContain('changed 2026-08-05');
-      // The only controls on a listed secret limit it, replace it or delete it: nothing reveals, copies or reads it back.
+      // A reveal is an explicit, separately passkeyed read; listing never reads a value on its own.
       expect([...row.querySelectorAll('button')].map(each => each.getAttribute('aria-label'))).toEqual([
+        'Reveal ANTHROPIC_KEY · Machine',
         'Limits for ANTHROPIC_KEY',
         'Replace ANTHROPIC_KEY',
         'Delete ANTHROPIC_KEY',
       ]);
+      expect(calls.some(call => call.route === 'POST /v1/secrets/reveal')).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('S4 says the list shows no values and names Reveal as the one owner-only exception, never a plain write-only promise', async () => {
+    const { client } = daemon();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const text = mounted.container.textContent ?? '';
+      expect(text).not.toContain('write-only');
+      expect(text).not.toContain('Values never reach this browser');
+      expect(text).toContain('never a value');
+      expect(q(mounted.container, '[data-testid="secrets-reveal-note"]').textContent).toContain('fresh passkey');
     } finally {
       await mounted.unmount();
     }
@@ -347,6 +372,135 @@ describe('the Secrets page', () => {
     try {
       expect(q(mounted.container, '[data-testid="secrets-damaged"]').textContent).toContain('It is not empty');
       expect(mounted.container.querySelector('[data-testid="secrets-empty"]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('says when the "In every terminal" marks could not be read, and still lists the secrets', async () => {
+    const stamp = '2026-01-01T00:00:00.000Z';
+    const { client } = recordingClient(async () => ({
+      v: 1,
+      health: 'ready',
+      marksProblem: 'The "In every terminal" marks could not be read, so none is shown.',
+      secrets: [{ name: 'GITHUB_TOKEN', createdAt: stamp, updatedAt: stamp }],
+      references: [],
+    }));
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      expect(mounted.container.textContent).toContain('marks could not be read');
+      expect(mounted.container.querySelector('[data-secret="GITHUB_TOKEN"]')).not.toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the Secrets page: In every terminal', () => {
+  const WARNING = 'Every ferret can read these. They share your user.';
+
+  /** A daemon with one secret that remembers its mark; `refuse` makes turning it on fail the way a cancelled passkey does. */
+  function marking(refuse = false) {
+    let marked = false;
+    return recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return list([
+          { name: 'GITHUB_TOKEN', createdAt: CREATED, updatedAt: CHANGED, ...(marked ? { everyTerminal: true } : {}) },
+        ]);
+      if (route === 'PUT /v1/secrets/:name/every-terminal') {
+        if (refuse)
+          throw Object.assign(new Error('to put a secret in every terminal from this device, confirm with a passkey'), {
+            status: 403,
+            code: 'grant_step_up_required',
+          });
+        marked = true;
+        return { name: init?.params?.name, everyTerminal: true };
+      }
+      if (route === 'DELETE /v1/secrets/:name/every-terminal') {
+        marked = false;
+        return { name: init?.params?.name, everyTerminal: false };
+      }
+      throw new Error(`unexpected ${route}`);
+    });
+  }
+
+  const box = (root: ParentNode) => q<HTMLInputElement>(root, 'input[data-every-terminal="GITHUB_TOKEN"]');
+
+  it('shows the plain warning beside the mark whether it is off or on, and the mark starts off', async () => {
+    const { client } = marking();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const row = q(mounted.container, '[data-secret="GITHUB_TOKEN"]');
+      expect(row.textContent).toContain('In every terminal');
+      expect(row.textContent).toContain(WARNING);
+      expect(box(row).checked).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('turning it on asks the daemon to mark that name and shows it on; turning it off unmarks it', async () => {
+    const { client, calls } = marking();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(box(mounted.container));
+      await settle();
+      expect(box(mounted.container).checked).toBe(true);
+      await click(box(mounted.container));
+      await settle();
+      expect(box(mounted.container).checked).toBe(false);
+      const marks = calls.filter(each => each.route.endsWith('/every-terminal'));
+      expect(marks.map(each => [each.route, each.init?.params])).toEqual([
+        ['PUT /v1/secrets/:name/every-terminal', { name: 'GITHUB_TOKEN' }],
+        ['DELETE /v1/secrets/:name/every-terminal', { name: 'GITHUB_TOKEN' }],
+      ]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('a mark the daemon paused because the secret has limits says so beside the switch, and the switch still turns it off', async () => {
+    const { client, calls } = recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return list([
+          {
+            name: 'GITHUB_TOKEN',
+            createdAt: CREATED,
+            updatedAt: CHANGED,
+            everyTerminal: true,
+            everyTerminalPaused: true,
+          },
+        ]);
+      if (route === 'DELETE /v1/secrets/:name/every-terminal')
+        return { name: init?.params?.name, everyTerminal: false };
+      throw new Error(`unexpected ${route}`);
+    });
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const row = q(mounted.container, '[data-secret="GITHUB_TOKEN"]');
+      expect(row.textContent).toContain('Paused: has limits');
+      expect(box(row).checked).toBe(true);
+      await click(box(mounted.container));
+      await settle();
+      expect(calls.some(each => each.route === 'DELETE /v1/secrets/:name/every-terminal')).toBe(true);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('a refused turn-on says why and leaves the mark off', async () => {
+    const { client } = marking(true);
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(box(mounted.container));
+      await settle();
+      expect(mounted.container.textContent).toContain('confirm with a passkey');
+      expect(box(mounted.container).checked).toBe(false);
     } finally {
       await mounted.unmount();
     }

@@ -12,6 +12,7 @@
  * Pure but for its ports.
  */
 
+import { OfflineRefusedError } from './offline-guard.ts';
 import {
   DONE_ASK_MESSAGE,
   DONE_MAX_ASKS_PER_LOOK,
@@ -54,6 +55,11 @@ export interface DoneCheckPorts {
   held(sessionId: string): Promise<string | undefined>;
   /** Since when it sits idle at its prompt, read right now; `undefined` when it does not, or it cannot be told (a refusal). */
   idleSince(sessionId: string): Promise<string | undefined>;
+  /**
+   * Whether its composer is PROVABLY empty right now: a fresh read of its pane at a ready prompt with nothing typed and nobody
+   * typing. Anything else, or a read that cannot be made, is `false` (a refusal).
+   */
+  composerEmpty(sessionId: string): Promise<boolean>;
   /** Types the question; says whether Mailbox DELIVERED it. Throws when it did not take. */
   ask(sessionId: string, message: string): Promise<NudgeReceipt>;
   /**
@@ -61,6 +67,8 @@ export interface DoneCheckPorts {
    * only when `confirm` says yes inside Ferrets' queue for it. Throws when Ferrets rejected the stop.
    */
   stopIf(sessionId: string, handle: string, reason: string, confirm: () => Promise<boolean>): Promise<StopIfOutcome>;
+  /** Whether the internet is DEFINITELY down right now: asked right before a question or a stop, which are then skipped with nothing changed. */
+  offlineNow?(): Promise<boolean>;
   readonly lead: TellLead;
   readonly memory: MachineMembersStore;
   /** Lists an act under Recent actions. May throw: the audit never decides anything. */
@@ -170,6 +178,7 @@ export class WardenDoneCheck {
       return;
     }
     if (this.paused(id)) return;
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
     if (step.do === 'ask') {
       if (budget.asks >= DONE_MAX_ASKS_PER_LOOK) return;
       budget.asks += 1;
@@ -195,6 +204,7 @@ export class WardenDoneCheck {
           reviewer: false,
           waiting: false,
           finished: false,
+          work: 'unproven',
           liveHelpers: 0,
           pending: 'unknown',
           held: undefined,
@@ -239,11 +249,12 @@ export class WardenDoneCheck {
       const verdict = doneVerdict(live, this.ports.nowMs());
       if (!('suspect' in verdict) || verdict.suspect.key !== episode.key) return false;
       // All of that took time. What can change under it is read once more, ONE AFTER THE OTHER, the slowest first: whether a person
-      // holds it, then the owner's settings, and the PROMPT LAST, alone, because the ferret's own next turn writes it at any
-      // moment, outside Ferrets' queue.
+      // holds it, then the owner's settings, then that its composer is empty (somebody's unsent words), and the PROMPT LAST,
+      // alone, because the ferret's own next turn writes it at any moment, outside Ferrets' queue.
       const held = await this.ports.held(id);
       const config = await this.ports.config();
       if (held !== undefined || !config.enabled || !config.mayKill || (act === 'ask' && !config.mayNudge)) return false;
+      if (!(await this.ports.composerEmpty(id))) return false;
       return instantMs((await this.ports.idleSince(id)) ?? '') === episode.idleAt;
     } catch {
       return false;
@@ -263,6 +274,11 @@ export class WardenDoneCheck {
     try {
       delivered = (await this.ports.ask(id, DONE_ASK_MESSAGE)).delivered;
     } catch (error) {
+      // Refused at the call because the internet went: nothing was asked, so the write-ahead is taken back and the question is asked online.
+      if (error instanceof OfflineRefusedError) {
+        await this.patch(id, undefined);
+        return;
+      }
       failure = reasonOf(error);
     }
     await this.patch(id, { ...episode, phase: delivered ? 'asked' : 'answered', at: this.ports.nowMs() });
@@ -288,6 +304,11 @@ export class WardenDoneCheck {
         async () => (confirmed = await this.holds(id, episode, 'stop')),
       );
     } catch (error) {
+      // Refused at the call because the internet went: nothing was stopped, so no attempt is spent and nothing is audited.
+      if (error instanceof OfflineRefusedError) {
+        await this.patch(id, { ...asked, attempts: episode.attempts });
+        return;
+      }
       // The ferret may have ended all the same (the error can come after it), so the row keeps saying a stop was being made.
       this.pausedAt.set(id, this.ports.nowMs());
       await this.audit(this.act(id, 'stop', 'failed', `The stop did not take: ${reasonOf(error)}.`));

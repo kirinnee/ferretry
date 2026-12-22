@@ -60,3 +60,5 @@ export const SKILLS_CONFIG = configDef(
     loosens: neverLoosens,
   }),
 );
+
+export * from './endpoints.ts';

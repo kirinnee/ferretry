@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider, useRouter } from '@ferretry/app';
 import { type ReactNode, useState } from 'react';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { ListClient } from '../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { EVENT_ORDER } from '../../../app/features/list/model.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
@@ -19,7 +19,7 @@ const fake = (
   current: () => WatchOverview,
   calls: Call[] = [],
   patchAnswer: unknown = { view: { project: PROJECT, watch: true, notify: {} } },
-): ListClient => ({
+): PullsClient => ({
   call: (async (route: string, init?: Call['init']) => {
     calls.push({ route, init });
     if (route === 'GET /v1/pulls/watch') return current();
@@ -29,7 +29,7 @@ const fake = (
       return patchAnswer;
     }
     throw new Error(`unexpected ${route}`);
-  }) as ListClient['call'],
+  }) as PullsClient['call'],
 });
 
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
@@ -42,12 +42,12 @@ function At({ url, children }: { readonly url: string; readonly children: ReactN
 }
 
 /** The PRs screen as the shell draws it: its navigation writes the address, and the address is what the list shows. */
-function Live({ client }: { readonly client: ListClient }) {
+function Live({ client }: { readonly client: PullsClient }) {
   const { navigate } = useRouter();
   return <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={navigate} />;
 }
 
-const screen = (client: ListClient, url = '/pulls') => (
+const screen = (client: PullsClient, url = '/pulls') => (
   <At url={url}>
     <RouterProvider>
       <ScreenHrefProvider href={href}>
@@ -204,6 +204,7 @@ describe('the PRs screen', () => {
 
     mounted = await mount(screen(fake(() => overview())));
     await shown(mounted, '[data-pulls-empty="no-projects"]');
+    expect(mounted.container.querySelector('[data-pulls-empty] [data-empty-ferret="sit"]')).not.toBeNull();
     await mounted.unmount();
   });
 
@@ -319,7 +320,7 @@ describe('the PRs screen', () => {
       screen({
         call: (async () => {
           throw new Error('daemon unreachable');
-        }) as ListClient['call'],
+        }) as PullsClient['call'],
       }),
     );
     await shown(mounted, '[role="alert"]');
@@ -331,7 +332,7 @@ describe('the PRs screen', () => {
 
 describe('the PRs section on a project page', () => {
   it('draws this project’s PRs with the same block, and says so when the daemon does not list it', async () => {
-    const section = (project: string, client: ListClient) => (
+    const section = (project: string, client: PullsClient) => (
       <At url={`/d/workstation/projects/${project}?tab=prs`}>
         <RouterProvider>
           <ScreenHrefProvider href={href}>
@@ -414,11 +415,11 @@ describe('the PRs tab keeps the last good rows', () => {
     let answer: WatchOverview | Error = mixed();
     let wake: (() => void) | undefined;
     const base = fake(() => (answer instanceof Error ? mixed() : answer));
-    const client: ListClient = {
+    const client: PullsClient = {
       call: (async (route: string, init?: Call['init']) => {
         if (route === 'GET /v1/pulls/watch' && answer instanceof Error) throw answer;
         return await base.call(route as never, init as never);
-      }) as ListClient['call'],
+      }) as PullsClient['call'],
       subscribe: ((_event: unknown, handler: () => void) => {
         wake = handler;
         return () => undefined;

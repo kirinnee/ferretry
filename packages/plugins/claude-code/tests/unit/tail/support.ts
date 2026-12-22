@@ -15,7 +15,7 @@ export const bytesOf = (...lines: readonly (string | Record<string, unknown>)[])
 
 export const translator = createClaudeTranslator();
 
-export const read = (
+export const readPlaced = (
   bytes: Uint8Array,
   options: { readonly from?: number; readonly file?: string; readonly cursor?: string } = {},
 ): TranslatorOutput =>
@@ -23,6 +23,12 @@ export const read = (
     input: { source: 'transcript', bytes, from: options.from ?? 0, file: options.file ?? '/demo/a.jsonl' },
     cursor: options.cursor,
   });
+
+/** The same read without the place of each line (`source`): the place has its own tests (row-contract.test.ts). */
+export const read = (...args: Parameters<typeof readPlaced>): TranslatorOutput => {
+  const out = readPlaced(...args);
+  return { ...out, records: out.records.map(({ source: _place, ...record }) => record) };
+};
 
 export const turnOf = (out: TranslatorOutput): string | undefined => {
   const op = out.registers.find(register => register.register === 'turn');

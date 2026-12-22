@@ -1,12 +1,18 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import {
+  claimEveryCallerProof,
   ferretOf,
   isFerretCall,
+  openLooseningAct,
+  ownerValueDevice,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
 } from '@ferretry/core-gate/contract';
 import {
+  everyTerminalLimitedSentence,
+  everyTerminalNameProblem,
+  type EveryTerminalAnswer,
   keyOfRow,
   MACHINE_TARGET,
   parseScopedKey,
@@ -17,9 +23,16 @@ import {
   type SecretSummary,
   SecretUseRequestSchema,
 } from '../../../../contract/index.ts';
+import {
+  cloneImportSubject,
+  cloneImportWords,
+  copyAccountsSubject,
+  copyAccountsWords,
+} from '../../secrets/copy-accounts-subject.ts';
 import type { SecretCaller } from '../../secrets/resolve.ts';
 import { parseBody } from '../../api/body.ts';
 import { SecretCloneError, type SecretExportService, type SecretImportService } from '../../secrets/clone.ts';
+import type { EveryTerminalMarks } from '../../secrets/every-terminal.ts';
 import type { SecretLimitsAdmin, SecretLimitsSource } from '../../secrets/limits.ts';
 import { SecretStoreError, type SecretReferenceSource, UnknownSecretError } from '../../secrets/types.ts';
 import { SecretUseError, type SecretUseService } from '../../secrets/use.ts';
@@ -36,6 +49,7 @@ import {
   type SecretImportId,
   SecretImportIdSchema,
   SecretImportOfferSchema,
+  SecretImportOpenRequestSchema,
   SecretImportResultSchema,
 } from '../../../../contract/index.ts';
 
@@ -90,13 +104,24 @@ const CLONE_STATUS: Readonly<Record<SecretCloneRefusal, number>> = {
   import_unknown: 404,
   import_spent: 409,
   bundle_invalid: 400,
+  accounts_unavailable: 409,
+  accounts_refused: 400,
+  unknown_account: 404,
+  copy_incomplete: 500,
 };
 
 /** Re-raises a domain failure as its HTTP answer, and anything else as itself so a genuine bug is still a 500. */
 function reraise(error: unknown): never {
   if (error instanceof UnknownSecretError)
     throw new ApiError(404, `this daemon holds no secret named ${error.names.join(', ')}`, 'unknown_secret');
-  if (error instanceof SecretCloneError) throw new ApiError(CLONE_STATUS[error.refusal], error.message, error.refusal);
+  if (error instanceof SecretCloneError)
+    throw new ApiError(
+      CLONE_STATUS[error.refusal],
+      error.message,
+      error.refusal,
+      undefined,
+      error.facts === undefined ? undefined : { incomplete: error.facts },
+    );
   if (error instanceof SecretUseError) throw new ApiError(USE_STATUS[error.refusal], error.message, error.refusal);
   if (error instanceof SecretStoreError) throw new ApiError(STORE_STATUS[error.failure], error.message, error.failure);
   throw error;
@@ -129,6 +154,14 @@ function pathSecretKey(call: CallContext): SecretName {
   return decoded;
 }
 
+/** A MACHINE secret's plain name in the path ("In every terminal" marks machine secrets only; a scoped key is refused). */
+function pathSecretName(call: CallContext): SecretName {
+  const decoded = decodeParameter(call.params.get('name') ?? '');
+  const parsed = SecretNameSchema.safeParse(decoded ?? '');
+  if (!parsed.success) throw new ApiError(400, 'the secret name in the path is not usable', 'invalid_secret_name');
+  return parsed.data;
+}
+
 /** The import id in the path, validated as one this daemon could ever have minted. */
 function pathImportId(call: CallContext): SecretImportId {
   const parsed = SecretImportIdSchema.safeParse(decodeParameter(call.params.get('importId') ?? '') ?? '');
@@ -148,6 +181,8 @@ export interface SecretSubsystem {
   readonly imports: SecretImportService;
   /** The SOURCE's half: holds the vault, answers only ciphertext sealed to another machine. */
   readonly exports: SecretExportService;
+  /** Which secrets are marked "In every terminal": names only, in their own file. */
+  readonly everyTerminal: EveryTerminalMarks;
   /** Each secret's own host and program limits: read for the listing, written only through the config service. */
   readonly limits: SecretLimitsSource & SecretLimitsAdmin;
   /** Called after a change to the set of names (the `vault.secrets-changed` wake-up). */
@@ -176,6 +211,49 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
     throw new ApiError(500, 'this daemon cannot say who is asking, so it is refusing', 'internal_error');
   const importId = pathImportId(call);
   const request = await parseBody(call.request, SecretExportRequestSchema);
+  // A COPY THAT CARRIES ACCOUNTS HANDS THE TARGET EVERY ACCOUNT VALUE, so it is the owner's value-returning act and not "copy
+  // secrets" (docs/grants.md, `copy-accounts`). The "target" is whoever signed the offer and any identity can mint one: no
+  // check here can tell the owner's machine from a made-up one, so the PASSKEY IS THE PROOF — bound to the machine's whole
+  // daemon id (read from the one offer that verified), the key, the names, the accounts and the seeds. Only a governed paired
+  // device holding BOTH secrets.configure and fleet.configure may ask; the admin token and every ferret are refused, and no
+  // build skips the passkey.
+  if (request.accounts !== undefined) {
+    ownerValueDevice(call, 'secrets');
+    ownerValueDevice(call, 'fleet');
+    try {
+      const verified = await exports.verifiedTarget(importId, request);
+      const copy = {
+        importId,
+        targetDaemonId: verified.daemonId,
+        publicKey: verified.publicKey,
+        names: request.names,
+        accounts: request.accounts.ids,
+        seeds: request.accounts.seeds,
+      };
+      const subject = copyAccountsSubject(copy);
+      // CLAIMED before anything is sealed: of two requests on one proof exactly one seals, and a seal that then fails has used it up.
+      if (call.claimFreshStepUp?.(STEP_UP_ACTS.copyAccounts, subject) !== true)
+        return jsonResponse(
+          {
+            error:
+              'copying these accounts to that machine needs a passkey confirmation for exactly this copy, from this device',
+            code: STEP_UP_REQUIRED_CODE,
+            demand: {
+              capability: 'secrets',
+              axis: 'configure',
+              act: 'copy-accounts',
+              subject,
+              summary: copyAccountsWords(copy),
+            },
+          } satisfies StepUpRequiredBody,
+          403,
+          { 'Cache-Control': 'no-store' },
+        );
+      return jsonResponse(SecretExportResponseSchema.parse(await exports.seal(importId, request)));
+    } catch (error) {
+      return reraise(error);
+    }
+  }
   // ONE PROOF, ONE ACT: a governed caller's proof is CLAIMED here, before anything is sealed, never read off the
   // admission snapshot and spent after — of two requests admitted on one proof exactly one seals. No restore: a seal
   // that then fails has used the proof up, and the person confirms again. The owner at the machine claims nothing.
@@ -201,12 +279,24 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
  * set, delete and the three copy routes on `configure`.
  */
 export function secretRouteHandlers(subsystem: SecretSubsystem) {
-  const { directory, references, uses, imports, exports, limits, changed, callerFor, projectOf, scopeNoted } =
-    subsystem;
+  const {
+    directory,
+    references,
+    uses,
+    imports,
+    exports,
+    everyTerminal,
+    limits,
+    changed,
+    callerFor,
+    projectOf,
+    scopeNoted,
+  } = subsystem;
   return {
     // Deliberately NOT wrapped in `reraise`: a damaged store is part of this answer (S141), reported as
     // `health: 'damaged'` with a diagnosis. A person shown an empty list would recreate every secret on top of it.
     // A ferret is listed only what it can reach (its own project's and ferret's scopes and the machine's); the owner sees all.
+    // The "In every terminal" marks are machine names: only a machine row carries one.
     'GET /v1/secrets': async (call?: CallContext): Promise<ApiResponse> =>
       jsonResponse(
         await secretListView(
@@ -215,6 +305,8 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
           projectOf,
           limits,
           call !== undefined && isFerretCall(call) ? await callerFor(ferretOf(call)) : undefined,
+          async () => await everyTerminal.names(),
+          name => everyTerminal.hasLimits(name),
         ),
       ),
 
@@ -271,12 +363,50 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       const key = pathSecretKey(call);
       const name = parseScopedKey(key)?.name ?? key;
       try {
+        // The mark goes first: a removal that then fails leaves a secret without its mark (tighter), never a mark without its
+        // secret. Marks name machine secrets only, so a project's or a ferret's same-named secret leaves the mark alone.
+        if (key === name) await everyTerminal.forget(name);
         if (!(await directory.remove(key))) throw new ApiError(404, `no secret named ${key}`, 'unknown_secret');
         changed();
         return jsonResponse({ name, removed: true });
       } catch (error) {
         return reraise(error);
       }
+    },
+
+    // "IN EVERY TERMINAL" (docs/secrets.md). Turning it ON loosens (every ferret can read it), so a governed device proves a
+    // passkey FOR THIS ACT, claimed before anything is written, and the owner at the machine is asked nothing; turning it OFF
+    // tightens and is free. Neither answers a value.
+    'PUT /v1/secrets/:name/every-terminal': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, 'put a secret in every terminal');
+      const name = pathSecretName(call);
+      const problem = everyTerminalNameProblem(name);
+      if (problem !== undefined) throw new ApiError(400, problem, 'every_terminal_name_refused');
+      try {
+        if (!(await directory.list()).some(secret => secret.name === name))
+          throw new ApiError(404, `no secret named ${name}`, 'unknown_secret');
+      } catch (error) {
+        return reraise(error);
+      }
+      // Before the passkey is asked for (and so before a proof is spent): a terminal is an unrestricted shell, so a secret
+      // with any host or program limit never goes in every terminal.
+      if (everyTerminal.hasLimits(name))
+        throw new ApiError(409, everyTerminalLimitedSentence(name), 'every_terminal_limited');
+      const act = openLooseningAct(call, 'put a secret in every terminal');
+      if ('refused' in act) return act.refused;
+      try {
+        if (await everyTerminal.mark(name, true)) changed();
+        return jsonResponse({ name, everyTerminal: true } satisfies EveryTerminalAnswer);
+      } finally {
+        act.end();
+      }
+    },
+
+    'DELETE /v1/secrets/:name/every-terminal': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, 'take a secret out of every terminal');
+      const name = pathSecretName(call);
+      if (await everyTerminal.unmark(name)) changed();
+      return jsonResponse({ name, everyTerminal: false } satisfies EveryTerminalAnswer);
     },
 
     // KEEP: a ferret's own secret ends with the ferret unless the owner says so. Nothing is opened, no value is read.
@@ -301,8 +431,9 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
     // answers a value — the export answers ciphertext only the target opens.
     'POST /v1/secrets/imports': async (call: CallContext): Promise<ApiResponse> => {
       ownerOnly(call, 'open a secret import');
+      const request = await parseBody(call.request, SecretImportOpenRequestSchema);
       try {
-        return jsonResponse(SecretImportOfferSchema.parse(await imports.open()), 201);
+        return jsonResponse(SecretImportOfferSchema.parse(await imports.open(request)), 201);
       } catch (error) {
         return reraise(error);
       }
@@ -312,6 +443,37 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       ownerOnly(call, 'file secrets into the store');
       const importId = pathImportId(call);
       const { bundle } = await parseBody(call.request, SecretImportCompleteRequestSchema);
+      // ACCOUNTS AND 2FA SEEDS ARE FILED ONLY WITH THIS MACHINE'S OWN PASSKEY (`import-accounts`, every caller, no exception):
+      // the source's passkey is not evidence here, since anyone can seal a bundle of their own to an offer's public key. It is
+      // claimed BEFORE the import is spent, bound to the import, the accounts the bundle names and the seeds flag, so a refused
+      // or cancelled passkey leaves the import usable until it expires. A copy of secrets alone is unchanged.
+      const pending = bundle.accounts === undefined ? undefined : imports.pending(importId);
+      if (bundle.accounts !== undefined && pending !== undefined) {
+        if (call.governance?.governed !== true)
+          throw new ApiError(
+            403,
+            'filing accounts needs a passkey, which this machine cannot prove: finish the copy from the app on a paired device, where you confirm it with your passkey',
+            'forbidden',
+          );
+        const filing = { accounts: bundle.accounts.ids, seeds: bundle.accounts.seeds };
+        const subject = cloneImportSubject({ importId, ...filing });
+        if (!claimEveryCallerProof(call, STEP_UP_ACTS.importAccounts, subject))
+          return jsonResponse(
+            {
+              error: 'filing these accounts needs a passkey confirmation for exactly this copy, from this device',
+              code: STEP_UP_REQUIRED_CODE,
+              demand: {
+                capability: 'secrets',
+                axis: 'configure',
+                act: 'import-accounts',
+                subject,
+                summary: cloneImportWords({ ...filing, sourceDaemonId: pending.sourceDaemonId }),
+              },
+            } satisfies StepUpRequiredBody,
+            403,
+            { 'Cache-Control': 'no-store' },
+          );
+      }
       try {
         const result = SecretImportResultSchema.parse(await imports.complete(importId, bundle));
         if (result.imported.length > 0) changed();

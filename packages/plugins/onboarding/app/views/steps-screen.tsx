@@ -4,15 +4,20 @@
  * which is the way back to it for a machine that still has steps to look at.
  */
 
-import { daemonOfClient, SettingGroup, SettingRow, useOptionalRouter } from '@ferretry/app';
-import { Button, Loading, type ReadPress, readPress } from '@ferretry/app/ui';
-import type { PluginClient, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type OnboardingView, sideOf, type StepState } from '../../contract/index.ts';
+import { daemonOfClient, SettingGroup, SettingRow, useOptionalRouter, useRead } from '@ferretry/app';
+import { Button, Loading } from '@ferretry/app/ui';
+import { endpointsClient, type PluginClient, type ScreenProps, type SettingsProps } from '@ferretry/kernel/manifest';
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef } from 'react';
+import {
+  OnboardingChanged,
+  OnboardingEndpoints,
+  type OnboardingView,
+  sideOf,
+  type StepState,
+} from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
 import { ONBOARDING_WAIT_MS } from '../features/setup-flow/page-frame.tsx';
 import { WaitLine } from '../features/setup-flow/wait-line.tsx';
-import { onboardingScreen } from '../onboarding-screen.ts';
 
 type Reading =
   | { readonly kind: 'loading' }
@@ -21,34 +26,17 @@ type Reading =
 
 /** Reads the steps now and again whenever any step changes anywhere; a failed read says so and can be tried again. */
 function useOnboardingView(client: PluginClient): { readonly reading: Reading; readonly retry: () => void } {
-  const screen = useMemo(() => onboardingScreen(client), [client]);
-  const [reading, setReading] = useState<Reading>({ kind: 'loading' });
-  const again = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    let live = true;
-    const load = (press: ReadPress = {}): void => {
-      screen.load(press).then(
-        view => {
-          if (live) setReading({ kind: 'ready', view });
-        },
-        () => {
-          // A failed refresh keeps the steps already drawn; only a first read that fails says so.
-          if (live) setReading(current => (current.kind === 'ready' ? current : { kind: 'failed' }));
-        },
-      );
-    };
-    again.current = () => {
-      setReading(current => (current.kind === 'failed' ? { kind: 'loading' } : current));
-      load(readPress(true));
-    };
-    load();
-    const stop = screen.subscribe(() => load());
-    return () => {
-      live = false;
-      stop();
-    };
-  }, [screen]);
-  return { reading, retry: useCallback(() => again.current?.(), []) };
+  const api = useMemo(() => endpointsClient(OnboardingEndpoints, client), [client]);
+  const { value, error, reload, refresh } = useRead(call => api.view(call), [api]);
+  useEffect(() => client.subscribe(OnboardingChanged, () => void refresh()), [client, refresh]);
+  // A failed refresh keeps the steps already drawn; only a first read that fails says so.
+  const reading: Reading =
+    value !== undefined
+      ? { kind: 'ready', view: value }
+      : error !== undefined
+        ? { kind: 'failed' }
+        : { kind: 'loading' };
+  return { reading, retry: () => void reload() };
 }
 
 /** A link that moves with the router (no page load) where there is one, and is a plain link elsewhere. */
@@ -56,12 +44,15 @@ export function RouterLink({
   href,
   children,
   button,
+  className,
   ...marks
 }: {
   readonly href: string;
   readonly children: ReactNode;
   /** Drawn as a real button (the app's bordered 44px one): a link that goes to a place, looking like what it is for. */
   readonly button?: true;
+  /** Replaces the link's own classes (a row that is itself the link). */
+  readonly className?: string;
   readonly [mark: `data-${string}` | `aria-${string}`]: string;
 }): ReactNode {
   const router = useOptionalRouter();
@@ -75,7 +66,10 @@ export function RouterLink({
     <a
       href={href}
       onClick={go}
-      className={button === true ? 'kt-btn min-h-11 px-4 no-underline' : 'inline-flex min-h-11 items-center text-cell'}
+      className={
+        className ??
+        (button === true ? 'kt-btn min-h-11 px-4 no-underline' : 'inline-flex min-h-11 items-center text-cell')
+      }
       {...marks}
     >
       {children}

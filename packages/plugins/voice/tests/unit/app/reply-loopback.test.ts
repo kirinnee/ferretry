@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
+import { advanceBy } from '../../support/app/clock-until.ts';
 import { loopbackRig } from '../../support/app/loopback-env.ts';
 import { NOMINAL_DELAY_S, browserPeerFactory, openLoopback } from '../../../app/lib/stream/reply-loopback.ts';
 
@@ -54,6 +56,7 @@ describe('openLoopback', () => {
   });
 
   test('the delay follows what the receiver reports: mean jitter-buffer time plus the fixed 40 ms the stats leave out', async () => {
+    const clock = installManualClock();
     const r = loopbackRig({
       stats: [
         { type: 'candidate-pair' },
@@ -61,7 +64,8 @@ describe('openLoopback', () => {
       ],
     });
     const loop = await openLoopback(r.stream, r.factory, 1000);
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    await advanceBy(clock, 1100);
+    clock.restore();
     expect(loop.delayS()).toBeCloseTo(0.06, 5);
     loop.close();
   });

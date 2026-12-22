@@ -49,16 +49,10 @@ export interface PhoneLane {
 
 /** The strip's lanes for one board: its lanes in order, the closed one left out while closed is hidden. */
 export const phoneLanes = (group: BoardGroupOf, hideClosed: boolean): readonly PhoneLane[] => {
-  const lanes = group.lanes
+  return group.lanes
     .filter(lane => !(hideClosed && lane.category === 'closed'))
     .map(lane => ({ id: lane.id, name: lane.name, count: lane.total }));
-  return group.unplaced.length === 0
-    ? lanes
-    : [...lanes, { id: UNPLACED_LANE, name: 'Unplaced', count: group.unplaced.length }];
 };
-
-/** The chip for cards whose lane the board does not know. */
-export const UNPLACED_LANE = '~unplaced';
 
 /**
  * The lane the strip shows. The one the URL names when the board still has it, else the first lane

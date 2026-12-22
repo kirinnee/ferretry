@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  CAPABILITIES,
   CAPABILITY_AXES,
   CAPABILITY_NAMES,
   GRANT_REFUSALS,
   type GrantRefusal,
+  STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
 } from '@ferretry/core-gate/contract';
 import type { CapabilityGrantView, GrantsView } from '../../../contract/index.ts';
@@ -90,6 +92,9 @@ describe('grant vocabulary', () => {
       CAPABILITY_NAMES.length,
     );
     expect(stepUpAct({ capability: 'terminal', axis: 'use' })).toBe('open a terminal');
+    expect(stepUpAct({ capability: CAPABILITIES.sharing, axis: 'use', act: STEP_UP_ACTS.publishRegistry })).toBe(
+      'make a registry public so anyone can read and install it',
+    );
     // An act that adds access is named as itself, never as the capability's general use.
     expect(stepUpAct({ capability: 'pairing', axis: 'use', act: 'add-device' })).toBe('add a device');
     expect(stepUpAct({ capability: 'pairing', axis: 'use', act: 'widen-device' })).toBe(
@@ -435,4 +440,21 @@ describe('the per-device grant', () => {
     expect(configureOnly).toContain('configure of the agent fleet');
     expect(configureOnly).toContain('--configure');
   });
+});
+
+it('names the complete worker and proxy in the exact-pair passkey prompt, with a safe fallback for unreadable data', async () => {
+  // Arrange
+  const { stepUpAct } = await import('../../../app/lib/grants.ts');
+  const { STEP_UP_ACTS } = await import('@ferretry/core-gate/contract');
+  const worker = 'W'.repeat(64);
+  const demand = {
+    capability: 'fleet' as const,
+    axis: 'configure' as const,
+    act: STEP_UP_ACTS.approveWorkerProxy,
+    subject: `wp_${'a'.repeat(64)}:${JSON.stringify([worker, 'home-proxy'])}`,
+  };
+  // Act + assert
+  expect(stepUpAct(demand)).toContain(worker);
+  expect(stepUpAct(demand)).toContain('home-proxy');
+  expect(stepUpAct({ ...demand, subject: 'unreadable' })).toBe('let a worker hold a proxy sign-in in memory');
 });

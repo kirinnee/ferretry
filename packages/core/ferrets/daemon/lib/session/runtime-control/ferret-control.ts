@@ -132,6 +132,13 @@ export function ferretRuntimePane(seam: FerretHarness, stop: () => Promise<void>
       const pressed = await press(key);
       if (!pressed.ok) throw new Error(`the key could not be pressed (${refusalSentence(pressed.error)})`);
     },
+    answerModelSwitch: async requested => {
+      const answer = form?.answerModelSwitch;
+      if (form === undefined || answer === undefined) return 'absent';
+      const answered = await answer(requested);
+      if (!answered.ok) throw new Error(`the confirm could not be answered (${refusalSentence(answered.error)})`);
+      return answered.value;
+    },
     stop,
   };
 }

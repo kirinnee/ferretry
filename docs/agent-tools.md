@@ -316,6 +316,20 @@ account switch (Use automatically / Ask first / Never) and the just-in-time gran
 chain root). See [input requests](input-requests.md#the-just-in-time-grant). **Task plans are gone**: there is no
 `signin_plan`, `task_plan` or `secure.preapprove` tool and no `fy plan`. A call to one of them is an unknown tool.
 
+## Change a password: `change_password`
+
+`change_password({ account, site? })` **asks the owner** to change an account's password on its site ([how it works](secrets.md#change-a-password-one-yes-proven-by-a-sign-in),
+[the request](input-requests.md#a-password-change-is-one-yes)). `account` is the account's label as `account_hint` shows it; `site` only when the account signs
+in at several. You can only ASK: nothing is made, typed or replaced until the owner says yes, and you never see the old or the new password (a
+field you were not given is refused). The answer is one of:
+
+- `waiting`: a request id. Wait with `input_wait`, then call `change_password` again with the same account to read how it ended (once);
+- `changed`: the account and the site. A fresh sign-in with the new password worked and it is now the current one;
+- `stopped`: why, in a fixed sentence. The old password is still the current one; when the new one was typed it is kept as pending and the owner
+  decides. **Do not retry on your own** after a stop or a "Not now".
+
+10 asks an hour per ferret. An account the owner set to Never, an archived one and one with no password are refused before anything is raised.
+
 ## Sign in: `sign_in`
 
 `sign_in({ site } | { tool }, words?)` signs a ferret in to a site or a tool by NAME ([the design](input-requests.md#the-sign_in-tool)).

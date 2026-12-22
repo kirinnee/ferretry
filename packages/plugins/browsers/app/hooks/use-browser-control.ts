@@ -20,7 +20,8 @@
 
 import { type FeedAwarePollEnvironment, startFeedAwarePoll } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SurfaceControlRequestSchema } from '../../contract/index.ts';
+import { BrowsersEndpoints } from '../../contract/index.ts';
+import { browsersApi } from '../lib/clients.ts';
 import {
   askedFor,
   drivingAgentName,
@@ -31,12 +32,7 @@ import {
 } from '../lib/browser-control.ts';
 import { PAGE_LIVE_POLL_MS, PAGE_POLL_MS, pageChangeFeed } from '../lib/page-feed.ts';
 import type { BrowserDaemon, BrowserSessionScope } from '../lib/scope.ts';
-import { type SurfaceControlView, SurfaceControlViewSchema } from '../../contract/wire/control.ts';
-
-const BROWSER_CONTROL_ROUTES = {
-  read: 'GET /v1/ferrets/:ferretId/surfaces/browser/control',
-  act: 'POST /v1/ferrets/:ferretId/surfaces/browser/control',
-} as const;
+import type { SurfaceControlView } from '../../contract/wire/control.ts';
 
 /** A one-shot timer, injectable so a suite drives the lapse without waiting for it. */
 export type ControlTimer = (callback: () => void, delayMs: number) => () => void;
@@ -96,11 +92,10 @@ export function useBrowserControl(
     setDismissed(new Set());
     // Returned, so the feed-aware poll skips a tick while this read is parked (behind a locked machine's unlock).
     const read = (): Promise<void> =>
-      daemon.client
-        .call(BROWSER_CONTROL_ROUTES.read, { params: { ferretId: scope.sessionId }, quiet: true })
+      browsersApi(daemon.client)
+        .controlView({ params: { ferretId: scope.sessionId }, quiet: true })
         .then(answer => {
-          const parsed = SurfaceControlViewSchema.parse(answer);
-          if (epoch.current === mine) setView(current => withControlView(current, scope.sessionId, parsed));
+          if (epoch.current === mine) setView(current => withControlView(current, scope.sessionId, answer));
         })
         .catch(() => {
           // Unread or refused (no grant) proves nothing, and stays unread: no marker, no control.
@@ -126,14 +121,14 @@ export function useBrowserControl(
     (action: 'takeover' | 'handback', key: string): void => {
       const mine = epoch.current;
       setFailure(null);
-      daemon.client
-        .call(BROWSER_CONTROL_ROUTES.act, {
+      browsersApi(daemon.client)
+        .control({
           params: { ferretId: scope.sessionId },
-          body: SurfaceControlRequestSchema.parse({ action, key }),
+          // Checked here, before it is sent: a key that names no page is refused without asking the daemon.
+          body: BrowsersEndpoints.control.request.parse({ action, key }),
         })
         .then(answer => {
-          const parsed = SurfaceControlViewSchema.parse(answer);
-          if (epoch.current === mine) setView(current => withControlView(current, scope.sessionId, parsed));
+          if (epoch.current === mine) setView(current => withControlView(current, scope.sessionId, answer));
         })
         .catch((reason: unknown) => {
           if (epoch.current === mine)

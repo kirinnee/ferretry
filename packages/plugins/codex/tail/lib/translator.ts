@@ -12,12 +12,14 @@ import type { Instant } from '@ferretry/std';
 import { decodeCursor, encodeCursor, fileFingerprint } from './cursor.ts';
 import { type TurnContext, type TurnDecision, interpretLine } from './entry.ts';
 import { splitLines } from './lines.ts';
-import { paneRegisters } from './pane.ts';
+import { paneAsking, paneRegisters } from './pane.ts';
 
 const CODEX_HARNESS = 'codex';
 
 /** What a pane look leaves as its cursor: a look is whole, so there is no position to keep. */
 const PANE_CURSOR = 'pane';
+/** What the cursor says after a look that showed an approval: the next look without it says the turn went on. */
+const PANE_ASKING = 'pane:asking';
 
 type Json = Record<string, unknown>;
 
@@ -32,13 +34,13 @@ function parseObject(text: string): Json | undefined {
 }
 
 function fromPane(look: string, at: Instant, cursor: string | undefined): TranslatorOutput {
-  const registers = paneRegisters(look, at);
+  const registers = paneRegisters(look, at, cursor === PANE_ASKING);
   return {
     records: [],
     registers,
     proofs: [],
     gaps: [],
-    cursor: cursor ?? PANE_CURSOR,
+    cursor: paneAsking(look) ? PANE_ASKING : cursor === PANE_ASKING ? PANE_CURSOR : (cursor ?? PANE_CURSOR),
     consumed: registers.length === 0 ? 0 : 1,
   };
 }
@@ -78,7 +80,9 @@ function fromRollout(
     const read = interpretLine(parsed, input.from + line.offset, context, file);
     if (read === undefined) continue;
     context = read.context;
-    records.push(...read.records);
+    // Every record of a line says where the line is: where it starts in the file and its own bytes.
+    const place = { via: 'transcript' as const, offset: input.from + line.offset, length: line.length };
+    records.push(...read.records.map(record => ({ ...record, source: place })));
     proofs.push(...read.proofs);
     if (read.at !== undefined) latest = read.at;
     if (read.turn !== undefined) turn = { ...read.turn, at: read.turn.at ?? latest };

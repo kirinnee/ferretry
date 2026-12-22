@@ -18,6 +18,7 @@ import { fixedClock } from '../../../testing/clock.ts';
 import { FakeDeviceMode, pairedDevice, settle, TestClient } from '../host-session/harness.ts';
 import { recordingAdmission, request, silentLog } from './fixtures.ts';
 import { relayCrypto, stubbedCrypto } from '../host-session/identities.ts';
+import { noWorkers } from './no-workers.ts';
 
 const roots: string[] = [];
 const hosts: RunningHost[] = [];
@@ -56,6 +57,7 @@ async function world() {
   const state = stateOpener(home, fs, clock, silentLog);
   const adapters: HostOptions['adapters'] = {
     ...real,
+    workers: noWorkers,
     clock,
     homeLock: async () => ({
       release: async () => {

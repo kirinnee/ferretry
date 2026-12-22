@@ -1,6 +1,6 @@
 /**
  * The configuration files over HTTP (docs/config-files.md): one file (`GET /v1/config/file`), an edit
- * (`PUT /v1/config/file`), a removal (`DELETE /v1/config/file`, kernel batch #11) and the owner's confirmation of an edit that loosens (`POST /v1/config/confirm`). Today's
+ * (`PUT /v1/config/file`), a removal (`DELETE /v1/config/file`, kernel batch #11) the owner's confirmation of an edit that loosens (`POST /v1/config/confirm`) and the owner's refusal of it (`POST /v1/config/discard`). Today's
  * `mounts/config-files.ts`, with the per-file knowledge taken out: the kernel resolves a path to the file a plugin
  * declared and runs the one config writer; WHO may read, write or confirm which file is Gate's answer
  * (`Admission.judgeConfigAccess`), asked per file before the act.
@@ -9,7 +9,7 @@
  * a device with a fresh passkey proof that already existed when the request was admitted); anyone else's is written and HELD, the tighter version in effect. No
  * raw secret is accepted: the writer refuses it like a file that does not parse, and no issue repeats the value.
  *
- * `noStore` on all four: every answer is a statement about now.
+ * `noStore` on all of them: every answer is a statement about now.
  */
 import { z } from 'zod';
 import type { Admission, ConfigAct, ConfigAccessVerdict } from '../../contract/bound.ts';
@@ -20,6 +20,7 @@ import type { RouteHandler } from '../../contract/route.ts';
 import { currentActor, currentStanding } from '../call-scope.ts';
 import { countProblems } from './check.ts';
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
+import type { HeldRequests } from './held-requests.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
 import { hiddenValueIssues, shownConfigText, withheldComment, withheldIssue } from './shown-text.ts';
 
@@ -44,6 +45,8 @@ export interface ConfigRouteSources {
   readonly home: string;
   /** The binary's name, for the sentences that name a command. */
   readonly binary: string;
+  /** The raiser of the owner's Requests for held edits: the person's own save claims itself, so it is never "nobody's". */
+  readonly held?: Pick<HeldRequests, 'writing'>;
 }
 
 const PathSchema = z.string().min(1);
@@ -108,12 +111,13 @@ export function configAccess(sources: ConfigRouteSources): {
   return { resolve, judge, writerOrFail };
 }
 
-/** The four handlers, keyed as the kernel's manifest declares them. */
+/** The handlers, keyed as the kernel's manifest declares them. */
 export function configRoutes(sources: ConfigRouteSources): Readonly<{
   'GET /v1/config/file': RouteHandler;
   'PUT /v1/config/file': RouteHandler;
   'DELETE /v1/config/file': RouteHandler;
   'POST /v1/config/confirm': RouteHandler;
+  'POST /v1/config/discard': RouteHandler;
 }> {
   const { resolve, judge, writerOrFail } = configAccess(sources);
 
@@ -181,12 +185,19 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       if (!verdict.allowed) return verdict.response;
       const ifMatch = headerValue(call.request, IF_MATCH) ?? request.etag;
       const claim = verdict.claimLoosening;
-      const outcome = await writerOrFail().write(target, request.text, {
-        confirmedLoosening: verdict.mayLoosen === true,
-        // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
-        ...(claim === undefined ? {} : { judge: () => claim() }),
-        ...(ifMatch === undefined ? {} : { ifMatch }),
-      });
+      // The person's own save: claimed before the write, because the file's state moves inside it.
+      const settle = sources.held?.writing({ owner: true }, request.path);
+      let outcome: Awaited<ReturnType<ConfigFilesWriter['write']>> | undefined;
+      try {
+        outcome = await writerOrFail().write(target, request.text, {
+          confirmedLoosening: verdict.mayLoosen === true,
+          // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
+          ...(claim === undefined ? {} : { judge: () => claim() }),
+          ...(ifMatch === undefined ? {} : { ifMatch }),
+        });
+      } finally {
+        settle?.(outcome?.kind === 'held' ? outcome.etag : undefined);
+      }
       switch (outcome.kind) {
         case 'written':
           return jsonResponse({ path: request.path, etag: outcome.etag, outcome: 'applied' });
@@ -243,7 +254,25 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
         );
       const verdict = judge(target, 'write');
       if (!verdict.allowed) return verdict.response;
-      const outcome = await writerOrFail().remove(target, { confirmedLoosening: verdict.mayLoosen === true, ifMatch });
+      const settle = sources.held?.writing({ owner: true }, path.data);
+      let outcome: Awaited<ReturnType<ConfigFilesWriter['remove']>> | undefined;
+      // The disk etag of a removal is `absent` (nothing is there); the held removal is named by its own etag, so the
+      // owner's claim and the answer both carry that one.
+      let heldEtag: string | undefined;
+      try {
+        const removed = await writerOrFail().remove(target, {
+          confirmedLoosening: verdict.mayLoosen === true,
+          ifMatch,
+        });
+        outcome = removed;
+        if (removed.kind === 'held')
+          heldEtag =
+            writerOrFail()
+              .held()
+              .find(item => item.id === removed.id)?.etag ?? removed.etag;
+      } finally {
+        settle?.(heldEtag);
+      }
       switch (outcome.kind) {
         case 'written':
           return jsonResponse({ path: path.data, etag: outcome.etag, outcome: 'removed' });
@@ -252,7 +281,12 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
             path: path.data,
             etag: outcome.etag,
             outcome: 'pending',
-            pending: { path: path.data, etag: outcome.etag, changes: [...outcome.sentences] },
+            // `etag` is the disk's (nothing is there); what is confirmed is named by the held removal's own etag.
+            pending: {
+              path: path.data,
+              etag: heldEtag ?? outcome.etag,
+              changes: [...outcome.sentences],
+            },
           });
         case 'conflict':
           throw new ApiError(
@@ -285,6 +319,22 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       const held = writer.held().find(item => item.path === request.path && item.etag === request.etag);
       const confirmed = held !== undefined && (await writer.confirm(held.id));
       return jsonResponse({ path: request.path, confirmed });
+    },
+
+    /**
+     * Drops ONE held edit: the file goes back to the version in effect. A person's only, judged like confirm (an agent
+     * credential is refused by Gate), but it needs no passkey of its own because it only tightens. Named by path AND the
+     * full etag, matched inside the writer's queue, so an edit nobody saw is never dropped.
+     */
+    'POST /v1/config/discard': async call => {
+      const request = await parseBody(call.request, ConfirmBodySchema);
+      const target = resolve(request.path) ?? unresolved(request.path, 'invalid_request');
+      const verdict = judge(target, 'discard');
+      if (!verdict.allowed) return verdict.response;
+      const writer = writerOrFail();
+      const held = writer.held().find(item => item.path === request.path && item.etag === request.etag);
+      const discarded = held !== undefined && (await writer.discard(held.id));
+      return jsonResponse({ path: request.path, discarded });
     },
   };
 }

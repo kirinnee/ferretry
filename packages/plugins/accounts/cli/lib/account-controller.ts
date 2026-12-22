@@ -3,9 +3,12 @@ import {
   type AccountDefaultScope,
   accountDefaultScopeWords,
   type AccountSummary,
+  GeneratePasswordRequestSchema,
   LOGIN_LABEL_MAX_LENGTH,
   LOGIN_USERNAME_MAX_LENGTH,
   LoginMatchSchema,
+  IMPORT_MAX_BYTES,
+  IMPORT_TOO_LARGE_WORDS,
   loginHintSite,
   type PutAccountDefaultRequest,
   type PutAccountRequest,
@@ -26,6 +29,7 @@ import {
   renderAccountLine,
   renderAccountList,
   renderDefaults,
+  renderImportPreview,
   renderSignInLine,
 } from './account-render.ts';
 
@@ -48,6 +52,22 @@ export interface AccountEditOptions {
   readonly username?: string | false | undefined;
   /** `--password`: prompt for a new one. */
   readonly password?: boolean | undefined;
+}
+
+/** `fy account password generate`. No flag: 24 random characters. */
+export interface AccountGenerateOptions extends AccountYesOptions {
+  readonly words?: boolean | undefined;
+  readonly pin?: boolean | undefined;
+  readonly length?: string | undefined;
+  readonly separator?: string | undefined;
+  readonly maxlength?: string | undefined;
+  readonly rules?: string | undefined;
+}
+
+/** `fy account password change`. */
+export interface AccountChangeOptions extends AccountYesOptions {
+  readonly ferret?: string | undefined;
+  readonly site?: string | undefined;
 }
 
 export interface AccountHintOptions {
@@ -129,6 +149,20 @@ export class AccountController {
     this.ports.out.success(`Sign-in ${renderSignInLine(signIn)}`);
   }
 
+  /**
+   * `fy account import <file>`: reads the export on this machine, stages it in the daemon's memory and shows what is in it.
+   * Saving needs a passkey bound to the selection, which this shell cannot prove: the owner ticks and confirms in the app.
+   */
+  async importFile(file: string): Promise<void> {
+    const text = await this.ports.readRecipe(file, IMPORT_MAX_BYTES + 1);
+    if (new TextEncoder().encode(text).length > IMPORT_MAX_BYTES) throw new Error(IMPORT_TOO_LARGE_WORDS);
+    const preview = await this.ports.gateway.stageImport(text);
+    this.ports.out.success(renderImportPreview(preview));
+    this.ports.out.success(
+      `Nothing is saved yet. Open Ferretry › Accounts › Import, tick the logins to keep and confirm with your passkey (import ${preview.id}; it is forgotten in 10 minutes).`,
+    );
+  }
+
   async edit(id: string, options: AccountEditOptions): Promise<void> {
     const handle = accountHandle(id);
     if (options.label === undefined && options.username === undefined && options.password !== true)
@@ -148,6 +182,100 @@ export class AccountController {
     const from = accountHandle(id);
     const saved = await this.ports.gateway.renameAccount(from, accountHandle(to));
     this.ports.out.success(`Renamed ${from} to ${saved.id}. Its sign-ins, 2FA keys and defaults follow it.`);
+  }
+
+  /** The daemon makes the password; this prints how long it is and nothing else. */
+  async generate(id: string, options: AccountGenerateOptions): Promise<void> {
+    const handle = accountHandle(id);
+    if (options.words === true && options.pin === true) throw new Error('pick one style: --words or --pin');
+    const account = await this.#account(handle);
+    const number = (flag: string, text: string | undefined): number | undefined => {
+      if (text === undefined) return undefined;
+      if (!/^\d{1,4}$/u.test(text)) throw new Error(`${flag} is a whole number`);
+      return Number(text);
+    };
+    const length = number('--length', options.length);
+    const maxlength = number('--maxlength', options.maxlength);
+    const body = GeneratePasswordRequestSchema.parse({
+      style: options.words === true ? 'words' : options.pin === true ? 'pin' : 'random',
+      ...(length === undefined ? {} : { length }),
+      ...(options.separator === undefined ? {} : { separator: options.separator }),
+      ...(maxlength === undefined ? {} : { maxlength }),
+      ...(options.rules === undefined ? {} : { rules: options.rules }),
+    });
+    if (
+      account.fields.password &&
+      !(await this.#confirmed(
+        options,
+        `Replace the current password of ${handle}? The old one stays in history. Type yes: `,
+      ))
+    )
+      return void this.ports.out.success(`Kept the password of ${handle}.`);
+    const made = await this.ports.gateway.generatePassword(handle, body);
+    this.ports.out.success(
+      `New password made and saved for ${handle} (${String(made.length)} ${made.style === 'pin' ? 'digits' : 'characters'}${made.ruleApplied ? ', shaped by the site rules' : ''}).${made.keptOld ? ' The old one is kept in history.' : ''}`,
+    );
+  }
+
+  /** `fy account password change`: the owner's call is the yes; the machine does the rest and this prints no value. */
+  async changePassword(id: string, options: AccountChangeOptions): Promise<void> {
+    const handle = accountHandle(id);
+    const account = await this.#account(handle);
+    if (options.ferret === undefined)
+      throw new Error('name the ferret whose browser session the window belongs to: --ferret <name>');
+    if (
+      !(await this.#confirmed(
+        options,
+        `Change the password of ${handle} (${account.label}) on its site now? The machine types a new one it makes and keeps the old one until a sign-in with the new works. Type yes: `,
+      ))
+    )
+      return void this.ports.out.success(`Kept the password of ${handle}.`);
+    const result = await this.ports.gateway.changePassword(handle, {
+      ferret: options.ferret,
+      ...(options.site === undefined ? {} : { host: options.site }),
+    });
+    if (result.status === 'stopped') throw new Error(result.why);
+    this.ports.out.success(
+      result.status === 'started'
+        ? `Started: the machine is changing ${handle} on ${result.host} in its own window. See the account for the result.`
+        : `Waiting: request ${result.status === 'waiting' ? result.request : ''} is open.`,
+    );
+  }
+
+  /** `fy account password change-url`: `-` forgets it. */
+  async changeUrl(id: string, url: string): Promise<void> {
+    const handle = accountHandle(id);
+    await this.ports.gateway.setChangeUrl(handle, url === '-' ? null : url);
+    this.ports.out.success(
+      url === '-' ? `Forgot the change page of ${handle}.` : `Recorded the change page of ${handle}.`,
+    );
+  }
+
+  /** `fy account password promote`: the owner checked the site accepts the new password. */
+  async promotePending(id: string, options: AccountYesOptions): Promise<void> {
+    const handle = accountHandle(id);
+    if (
+      !(await this.#confirmed(
+        options,
+        `Make the pending password of ${handle} the current one? Only do this after you checked the site accepts it. The old one goes to history. Type yes: `,
+      ))
+    )
+      return void this.ports.out.success(`Kept the password of ${handle}.`);
+    const done = await this.ports.gateway.actOnPending(handle, 'promote');
+    this.ports.out.success(
+      done.acted ? `The pending password of ${handle} is now the current one.` : `${handle} has no pending password.`,
+    );
+  }
+
+  /** `fy account password discard`. */
+  async discardPending(id: string, options: AccountYesOptions): Promise<void> {
+    const handle = accountHandle(id);
+    if (!(await this.#confirmed(options, `Forget the pending password of ${handle}? Type yes: `)))
+      return void this.ports.out.success(`Kept the pending password of ${handle}.`);
+    const done = await this.ports.gateway.actOnPending(handle, 'discard');
+    this.ports.out.success(
+      done.acted ? `Forgot the pending password of ${handle}.` : `${handle} has no pending password.`,
+    );
   }
 
   async remove(id: string, options: AccountYesOptions): Promise<void> {

@@ -27,12 +27,13 @@ const live = (ferret: FerretSummary): boolean => ferret.state !== 'stopped';
  */
 function recoveryScopeConflict(target: FerretSummary, candidates: readonly FerretSummary[]): FerretSummary | undefined {
   const label = target.label?.trim();
-  if (!label || !target.folder.trim()) return undefined;
+  if (!label || !target.folder?.trim()) return undefined;
   const folder = resolve(target.folder);
   return candidates.find(
     candidate =>
       candidate.id !== target.id &&
       candidate.label?.trim() === label &&
+      candidate.folder !== undefined &&
       candidate.folder.trim() !== '' &&
       resolve(candidate.folder) === folder &&
       live(candidate),

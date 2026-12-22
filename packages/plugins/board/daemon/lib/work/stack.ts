@@ -41,7 +41,7 @@ import {
   type Task,
   type TaskRef,
 } from '../../../contract/index.ts';
-import { type BoardIndex, dependencyStatus, type LaneSets } from '../board/graph.ts';
+import { type BoardIndex, dependencyStatus } from '../board/graph.ts';
 import { SHARED_BRANCHES } from '../github/plan.ts';
 
 /** The block kind of a stacked task's wait on the task below it. */
@@ -182,8 +182,6 @@ export interface StackChange {
 }
 
 /** Lane sets the board's dependency reads need only for a task with no Work facts; every task a stack names is Work. */
-const NO_LANES: LaneSets = new Map();
-
 /**
  * The rows to add and take out, from {@link stackedOn}'s answer. A target is added unless its lead waived it on purpose
  * (`undepend` leaves `released` in the task's facts, and a waiver is never undone by an edit) or the task already holds a stack
@@ -211,7 +209,7 @@ export const stackChange = (
     const standing = open.get(target.on.id);
     if (standing === undefined || claimTime.has(target.on.id)) add.push(target);
     else if (kindOfUntil(standing.until) === STACK_KIND) continue;
-    else if (dependencyStatus(standing, index, NO_LANES) === 'freed') {
+    else if (dependencyStatus(standing, index) === 'freed') {
       spent.push({ on: target.on, kind: kindOfUntil(standing.until) });
       add.push(target);
     } else shadowed.push({ target, kind: kindOfUntil(standing.until) });

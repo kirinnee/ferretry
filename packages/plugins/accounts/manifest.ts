@@ -1,11 +1,11 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountSwitchDifferences } from './contract/account-switch.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
-import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import {
@@ -16,6 +16,7 @@ import {
   InputSecureCopies,
   RedactionSources,
   SealedDocumentsPort,
+  SecretCloneParts,
   VaultPort,
 } from '@ferretry/core-vault/contract';
 import { LOGIN_SECRETS } from './contract/routes/sealed.ts';
@@ -24,11 +25,13 @@ import { definePlugin, panel, renderer, route, settingsTab, tool, verb } from '@
 import {
   ACCOUNTS_WORDS,
   AccountsConfigSchema,
+  AccountsGitView,
   ACCESS_DEVICE_NOTE_SLOT,
   BROWSER_IDENTITY_ACCOUNTS_SLOT,
   AccountsPort,
   AUDIT,
   CONFIGURE,
+  CONFIGURE_PROMPTS_AS_USE,
   GUARD_NONE,
   NARROW,
   NARROW_CONFIGURE,
@@ -89,6 +92,26 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('POST /v1/accounts/export', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+        noStore: true,
+        audit: { skip: 'the owner-value service records selected account names, included parts and outcome' },
+        guard: { none: 'only the governed paired owner receives CSV after the exact selection passkey' },
+        naturallyIdempotent: 'a single-use export proof admits one response; no response or receipt is retained',
+      }),
+      route('POST /v1/accounts/:id/reveal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+        noStore: true,
+        audit: { skip: 'the reveal service records names and outcome only' },
+        guard: {
+          none: 'the governed owner receives one value after its subject-bound passkey; every other caller is refused',
+        },
+        naturallyIdempotent: 'every reveal requires a fresh one-use passkey; no response or receipt is retained',
+      }),
       route('GET /v1/accounts', {
         minimum: 'operator',
         caller: 'person',
@@ -206,6 +229,24 @@ export default definePlugin({
         naturallyIdempotent:
           'the merged-away account is gone after the first call; a repeat finds it missing, is refused and changes nothing',
       }),
+      route('POST /v1/accounts/:id/password/generate', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE_PROMPTS_AS_USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'not repeatable: each call makes a new password and keeps the old one, so a repeat is a second change the owner asked for',
+      }),
+      route('GET /v1/accounts/:id/history', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       // Archive and unarchive only ever NARROW what ferrets may do (an archived account reads as Never; unarchive returns to
       // Ask first), so neither takes a passkey; both are the owner's own acts.
       route('POST /v1/accounts/:id/archive', {
@@ -225,6 +266,83 @@ export default definePlugin({
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
         naturallyIdempotent: 'unarchiving an account that is not archived changes nothing',
+      }),
+      // SSH KEY ACCOUNTS (W3-3b): every write is the owner's; a host key is pinned only by the owner confirming its fingerprint.
+      route('POST /v1/accounts/:id/ssh-key', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'not repeatable: pasting the same key again changes nothing, and Make one makes a new key each time the owner asks',
+      }),
+      route('POST /v1/accounts/:id/ssh-servers', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a server is added once; a repeat is refused as already there and adds nothing',
+      }),
+      route('DELETE /v1/accounts/:id/ssh-servers/:server', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
+      route('GET /v1/accounts/:id/ssh-servers/:server/host-key', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('PUT /v1/accounts/:id/ssh-servers/:server/pin', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
+      }),
+      route('GET /v1/ssh-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/ssh-grants/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
+      }),
+      // A plan is only a plan: the grant agent records its load and teardown separately, never an SSH-success claim.
+      route('POST /v1/ssh-plan', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.secrets,
+        noStore: true,
+        audit: {
+          skip: 'the service records accounts.ssh-plan-issued; the agent records started/ended and signature count',
+        },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'a repeated plan reads the current accounts and answers the same command; a second ask finds the standing request',
       }),
       route('POST /v1/accounts/:id/rename', {
         minimum: 'operator',
@@ -254,6 +372,40 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent:
           'an account signs in at a place once; a repeat is refused as already there and adds nothing',
+      }),
+      route('POST /v1/accounts/imports', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/imports', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('DELETE /v1/accounts/imports/:id', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
+      route('POST /v1/accounts/imports/:id/commit', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
       }),
       route('PUT /v1/accounts/defaults', {
         minimum: 'operator',
@@ -323,6 +475,24 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent:
           'links a forgotten edge back; a repeat finds it no longer forgotten, is refused as stale and changes nothing',
+      }),
+      route('GET /v1/accounts/health', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // The Git accounts Ferretry holds (token status, project keys, signing key): public facts read from Git accounts through
+      // `accounts.git-view`, never a token or a private key. The owner's view, like the list it joins.
+      route('GET /v1/accounts/git-accounts', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
       }),
       route('GET /v1/accounts/look-alike', {
         minimum: 'operator',
@@ -495,6 +665,49 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      route('GET /v1/copy-saves', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/copy-saves/:saveId', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/copy-saves/:saveId/save', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a save is spent by its first answer; a repeat finds it answered and writes nothing',
+      }),
+      route('POST /v1/copy-saves/:saveId/decline', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a declined save stays declined; a repeat answers the same final save',
+      }),
+      route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
       // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
       // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
       route('GET /v1/sign-in-grants', {
@@ -505,14 +718,15 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
+      // Constrained npm uses return only Vault-masked output; Docker is refused until its helper channel is attested.
+      route('POST /v1/account-run', {
         minimum: 'operator',
-        caller: 'person',
-        capability: USE.terminal,
+        caller: 'any',
+        consultsGrants: true,
+        capability: USE.secrets,
         noStore: true,
-        audit: SKIP_UNRECORDED,
+        audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
-        naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
       }),
       route('POST /v1/sign-in-grants/:ask/answer', {
         minimum: 'operator',
@@ -542,6 +756,62 @@ export default definePlugin({
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
         naturallyIdempotent: 'an answered request is closed: a repeat finds it gone and does nothing',
+      }),
+      // CHANGE A PASSWORD (W4-1b): the Requests modal's cards and the owner's ONE yes; the owner's own ask (their passkeyed call IS the
+      // yes); the owner's call on a new password that was typed but never proven; where a site changes a password. Never a value.
+      route('GET /v1/password-changes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/password-changes/:id/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'an answered request is closed: a repeat finds it gone and changes nothing',
+      }),
+      route('POST /v1/accounts/:id/password/change', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'a change of this account that is already running answers busy; a repeat starts no second one',
+      }),
+      route('POST /v1/accounts/:id/password/pending/promote', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'after the first call there is no pending password: a repeat changes nothing',
+      }),
+      route('POST /v1/accounts/:id/password/pending/discard', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'after the first call there is no pending password: a repeat changes nothing',
+      }),
+      route('PUT /v1/accounts/:id/change-url', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
       }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
@@ -640,6 +910,15 @@ export default definePlugin({
         naturallyIdempotent:
           'one stage per sign-in: a newer stage replaces the waiting one, so a repeat leaves one waiting stage of the same rule',
       }),
+      route('DELETE /v1/accounts/:id/switch/codes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
       route('POST /v1/sign-in-rules/stages/:stage/bind', {
         minimum: 'operator',
         caller: 'person',
@@ -686,6 +965,14 @@ export default definePlugin({
         guard: NO_VALUE,
         summary: 'sign in to a site or tool by name; you never name or see a username or password',
       }),
+      // CHANGE A PASSWORD (W4-1b): the ferret names an account; the machine raises the owner's ONE request and changes nothing until
+      // the owner says yes. The answer is a request id, "changed" or a stop: never a username or a value.
+      tool('change_password', {
+        ...TOOL,
+        capability: USE.secrets,
+        guard: NO_VALUE,
+        summary: "ask the owner to change an account's password (one yes); you never see the old or the new one",
+      }),
       tool('secure_copy', {
         ...TOOL,
         capability: USE.terminal,
@@ -703,7 +990,7 @@ export default definePlugin({
         ...TOOL,
         capability: USE.terminal,
         guard: NO_VALUE,
-        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field or a saved secret',
+        summary: 'ask the owner to paste sealed:<name> into a terminal, a page field, a saved secret or an account',
       }),
       // ASKING TOOL: raises one card for the owner and changes nothing the owner has not allowed. A ferret's own call
       // only (a person's route has no agenda to raise on); it parses its own call (the contract's
@@ -848,6 +1135,19 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
+      verb('account run', {
+        summary: 'use an API-key account for npm queries or publish /absolute/prepared.tgz (docker unavailable)',
+        args: [
+          { name: 'tool', help: 'npm or docker' },
+          { name: 'args', help: "the program's own arguments, after --", variadic: true },
+        ],
+        options: [
+          {
+            flag: '--registry <host>',
+            help: "the registry host, one of the account's sites (default: the tool's own)",
+          },
+        ],
+      }),
       verb('account ls', {
         default: true,
         summary: 'list the accounts, with their 2FA keys and sign-ins',
@@ -871,6 +1171,11 @@ export default definePlugin({
           { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_KIRIN" },
         ],
       }),
+      verb('account import', {
+        summary:
+          'read logins from a 1Password, Bitwarden, Chrome, Apple or KeePass CSV export and list them; you save them in the app',
+        args: [{ name: 'file', help: 'the CSV export; read on this machine' }],
+      }),
       verb('account edit', {
         summary: 'change the fields named; the rest are kept',
         args: [{ name: 'id', help: 'the account to change' }],
@@ -881,6 +1186,47 @@ export default definePlugin({
           { flag: '--password', help: 'replace the password (typed at a hidden prompt)' },
           { flag: '--totp', help: '(moved) a 2FA seed is saved with `account factor add <id> --totp`' },
         ],
+      }),
+      verb('account password generate', {
+        summary: 'make a new password inside the daemon and keep it as the current one (the old one is kept)',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [
+          { flag: '--words', help: 'four words with a separator instead of 24 characters' },
+          { flag: '--pin', help: '8 digits' },
+          { flag: '--length <n>', help: 'characters, words or digits' },
+          { flag: '--separator <s>', help: 'between words: - . _ a space, or empty' },
+          { flag: '--maxlength <n>', help: 'the field limit of the site' },
+          { flag: '--rules <text>', help: 'the passwordrules text of the site' },
+          { flag: '-y, --yes', help: 'do not ask before replacing the current password' },
+        ],
+      }),
+      verb('account password change', {
+        summary:
+          "change an account's password on its site: the machine types a new one it makes, the old stays current until a sign-in with the new works",
+        args: [{ name: 'id', help: 'the account' }],
+        options: [
+          { flag: '--ferret <name>', help: "the ferret whose browser session the machine\'s window belongs to" },
+          { flag: '--site <host>', help: 'the site, when the account signs in at several' },
+          { flag: '-y, --yes', help: 'do not ask first' },
+        ],
+      }),
+      verb('account password change-url', {
+        summary: 'record where a site changes a password, for a site with no /.well-known/change-password',
+        args: [
+          { name: 'id', help: 'the account' },
+          { name: 'url', help: "an https address on the account's own site, or - to forget it" },
+        ],
+      }),
+      verb('account password promote', {
+        summary:
+          'make a new password that was typed but never proven the current one (check the site accepts it first)',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [{ flag: '-y, --yes', help: 'do not ask first' }],
+      }),
+      verb('account password discard', {
+        summary: 'forget a new password that was typed but never proven; the current one is untouched',
+        args: [{ name: 'id', help: 'the account' }],
+        options: [{ flag: '-y, --yes', help: 'do not ask first' }],
       }),
       verb('account rename', {
         summary: 'change a handle; the values follow it',
@@ -1045,6 +1391,12 @@ export default definePlugin({
           { flag: '--i-understand-totp', help: 'with --totp: skip the typed "yes" after the 2FA warning' },
         ],
       }),
+      verb('ssh-plan', {
+        summary:
+          "what Ferretry's ssh shim runs: asks the daemon about this ssh command and prints the program to run (the `ssh` on a ferret's PATH calls it)",
+        args: [{ name: 'args', help: "ssh's own arguments, after --", variadic: true }],
+        options: [],
+      }),
       verb('account factor rm', {
         summary: 'remove a 2FA key; for one whose seed Ferretry holds, the seed goes with it',
         args: [
@@ -1078,6 +1430,19 @@ export default definePlugin({
     ],
   },
 
+  permissions: {
+    // `downloads`: the SSH key agents' sockets, public keys and one pinned `known_hosts` per server. `agent-homes`: the exact scope of the `ssh` shim. `imports`: the fenced read-only root tarballs are snapshotted through for the npm phase.
+    roots: ['downloads', 'agent-homes', 'imports'],
+    setMode: true,
+    // `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin), `ssh-keygen -y` (a pasted key's public half, on stdin), `ssh-keyscan` (the host keys a server shows, for the owner to confirm); `ps` lists processes once at boot (macOS). `npm` and `node`: only the constrained npm phase runs.
+    spawn: ['ssh-agent', 'ssh-add', 'ssh-keygen', 'ssh-keyscan', 'ps', 'npm', 'node'],
+    // The real programs are found outside the state home (never a shim of a ferret's).
+    hostFacts: true,
+    which: true,
+    checkDirectory: true,
+    cliEnvReads: ['PWD'],
+  },
+
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
   privacy: {
     private: ['login-secrets.json', 'accounts.json', 'identity-links.json'],
@@ -1090,10 +1455,6 @@ export default definePlugin({
       LOGIN_SECRETS.state,
       /** The account → browser-identity graph (W-124): keys, ids and times, never a value. */
       defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
-      /** Whether the one-time account-switch upgrade ran (W1-10): a marker only, kept out of `accounts.yaml`. */
-      defineState({ name: 'switch-upgrade', path: 'switch-upgrade.json', store: 'json', format: 1 }),
-      /** Whether the one-time account-kinds upgrade ran (W3-1): a marker only. */
-      defineState({ name: 'kinds-upgrade', path: 'kinds-upgrade.json', store: 'json', format: 1 }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
     ],
@@ -1117,6 +1478,8 @@ export default definePlugin({
   },
 
   hooks: {
+    /** Git accounts answers what the list shows of a connected Git account: public facts only (W4-5). */
+    offers: [{ hook: AccountsGitView }],
     takes: [
       { hook: RedactionSources, key: 'source' },
       /** The Vault's `push: true` raise and `input_wait` on a `pa_` id are answered here: an approval is a sign-in's. */
@@ -1125,10 +1488,14 @@ export default definePlugin({
       { hook: InputSecureCopies, key: 'copy' },
       /** The Vault's input card offers saved logins, Save-as, the card order and sign-in facts from the account store. */
       { hook: InputSavedLogins, key: 'saved' },
+      /** The Vault's copy to another machine carries the accounts part: Accounts opens, seals and files it (W4-4b). */
+      { hook: SecretCloneParts, key: 'accounts' },
       /** Access issues a passkey challenge for a staged act only through the plugin that staged it (G83): each act is Accounts'. */
       { hook: StepUpStages, key: 'add-2fa-key' },
       { hook: StepUpStages, key: 'approve-sign-in-rule' },
       { hook: StepUpStages, key: 'approve-paste-rule' },
+      /** Every ferret's PATH starts with Ferretry's `ssh` (W3-3b). */
+      { hook: LaunchParts },
     ],
   },
 });

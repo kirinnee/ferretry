@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { bunWorkers } from '../host/adapters/process.ts';
+import { inThreadDatabases } from './in-thread-db.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { missingFakeSentence } from './missing-fake.ts';
-import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT } from '../contract/ports.ts';
+import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT, type PathsPort } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
 import { insideFence } from '../contract/home.ts';
@@ -253,8 +254,12 @@ export interface TestHostOptions {
   readonly redaction?: Redaction;
   readonly workFolders?: WorkFolders;
   readonly clock?: DrivenClock;
+  /** Database workers on real threads. Default: in this thread, the same code over the same file (`in-thread-db.ts`). */
+  readonly workerThreads?: boolean;
   /** Config values by `file` or `collection` (a collection is `{ name: value }`). Parsed with the declared schema. */
   readonly config?: Readonly<Record<string, unknown>>;
+  /** A real config service for tests of reload preparation and durable publication boundaries. */
+  readonly configPorts?: (plugin: string) => ConfigPort;
   /**
    * Hears a DETACHED `kernel.spawn.start` the real host's rule allowed (`host/detached.ts`), and answers its pid.
    * Without it an allowed detached start throws, as any `start` here does. A refused one never reaches it.
@@ -655,6 +660,7 @@ async function start(world: World): Promise<TestHost> {
   const stopHandlers: (() => void | Promise<void>)[] = [];
   const stopController = new AbortController();
   /** The worker threads plugins started and the temp folder their files live in (ended by `host.stop()`). */
+  const threads = options.workerThreads === true ? bunWorkers() : inThreadDatabases(bunWorkers());
   const workerThreads = {
     live: new Set<{ terminate(): Promise<void> }>(),
     add<Handle extends { terminate(): Promise<void> }>(handle: Handle): Handle {
@@ -717,11 +723,14 @@ async function start(world: World): Promise<TestHost> {
     if (subject !== undefined)
       for (const [path, stamped] of before)
         if (path !== subject.path && stamped.stamp.state === 'held') after.set(path, stamped);
-    if (subject?.held !== undefined)
+    if (subject?.held !== undefined) {
+      // As the real service: a held removal is marked by what it would end, the value still in effect.
+      const ends = subject.held === ABSENT_STAMP.etag ? after.get(subject.path)?.stamp.etag : undefined;
       after.set(subject.path, {
         ...(subject.name === undefined ? {} : { name: subject.name }),
-        stamp: { state: 'held', etag: subject.held },
+        stamp: { state: 'held', etag: subject.held, ...(ends === undefined ? {} : { removal: ends }) },
       });
+    }
     configStamps.set(key, after);
     for (const move of configFileMoves(before, after)) {
       configChanges.push(configChangedPayload(owner.plugin, move));
@@ -990,6 +999,7 @@ async function start(world: World): Promise<TestHost> {
     }
   };
   const configPort = (manifest: Manifest): ConfigPort => {
+    if (options.configPorts !== undefined) return options.configPorts(manifest.id);
     const declared = manifest.data?.config ?? [];
     const keyOf = (def: ConfigFileDef<any> | ConfigCollectionDef<any>): string =>
       def.shape === 'file' ? def.file : def.collection;
@@ -1177,13 +1187,17 @@ async function start(world: World): Promise<TestHost> {
       // ones the caller's edit introduces. One that only an edit already held on the disk names keeps the write held.
       const byCaller =
         added.length === 0 ? [] : addedSecretReferenceSentences([priorValue, onDisk.value], checked.data);
+      // As the real writer (docs/config-files.md rule 3): a whole text over a file with an edit WAITING that still loosens is
+      // held whole, whoever the judge would say yes for, and nobody is asked.
+      const overWaiting = typeof edit === 'string' && onDisk.held && sentences.length > 0;
       const ownerAdds =
+        !overWaiting &&
         asCaller === true &&
         byCaller.length > 0 &&
         byCaller.length === added.length &&
         judged(manifest.id, path, false, byCaller, true);
       const heldAdds = added.length > 0 && !ownerAdds;
-      if (heldAdds || (other.length > 0 && !judged(manifest.id, path, false, other))) {
+      if (overWaiting || heldAdds || (other.length > 0 && !judged(manifest.id, path, false, other))) {
         heldValues.set(path, { etag, value: next });
         restamp(key, { ...subject, held: etag });
         return { kind: 'held', etag, id: `${path}@held`, sentences };
@@ -1194,6 +1208,11 @@ async function start(world: World): Promise<TestHost> {
       return { kind: 'written', etag, loosened: sentences };
     };
     return {
+      withFile: async (def, work) => {
+        assertDeclared(def);
+        const raw = world.config.get(def.file);
+        return await work(raw === undefined ? undefined : def.schema.parse(raw), etagOfValue(raw));
+      },
       file(def) {
         assertDeclared(def);
         const raw = world.config.get(def.file);
@@ -1207,6 +1226,7 @@ async function start(world: World): Promise<TestHost> {
           if (def.name.test(name)) out.set(name, def.schema.parse(value));
         return out;
       },
+      prepare: () => () => undefined,
       watch(def, listener) {
         assertDeclared(def);
         const key = keyOf(def);
@@ -1890,6 +1910,7 @@ async function start(world: World): Promise<TestHost> {
             pool?.checked(path);
             if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new Error(`${path} already exists`);
             if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new Error(`no such file ${path}`);
+            if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
             writingFile(path);
             rootFiles.set(path, text);
           },
@@ -1898,12 +1919,14 @@ async function start(world: World): Promise<TestHost> {
               pool.checked(path);
               if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new RootError('outside');
               if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new RootError('outside');
+              if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
               writingFile(path);
               pool.write(path, bytes);
               return;
             }
             if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new Error(`${path} already exists`);
             if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new Error(`no such file ${path}`);
+            if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
             writingFile(path);
             rootFiles.set(path, new TextDecoder().decode(bytes));
           },
@@ -2643,10 +2666,10 @@ async function start(world: World): Promise<TestHost> {
           if (run !== undefined) track(run(stopController.signal));
         },
       },
-      // A REAL worker thread over a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
+      // A real file in a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
       // Granted only what the manifest declares (`workersFor`); every thread and the folder end with `host.stop()`.
       workers: workersFor(
-        { start: (url, workerOptions) => workerThreads.add(bunWorkers().start(url, workerOptions)) },
+        { start: (url, workerOptions) => workerThreads.add(threads.start(url, workerOptions)) },
         () => (def, name) => {
           world.workerHome ??= mkdtempSync(join(tmpdir(), 'fy-test-workers-'));
           const path = join(world.workerHome, manifest.id, name ?? def.path);
@@ -2786,10 +2809,12 @@ async function start(world: World): Promise<TestHost> {
               home: () => options.ownerHome ?? '/home/owner',
               bindProgram:
                 options.bindProgram ??
-                (async (path: string) =>
+                (async (path: string, bindingOptions?: Parameters<PathsPort['bindProgram']>[1]) =>
                   await bindProgram(
                     nodeFs(() => 'x'),
                     path,
+                    undefined,
+                    bindingOptions,
                   )),
               // The real lookup (`host/which.ts`) over the test world: an executable is one the test named in
               // `options.executables`, and `PATH` is `options.searchPath`.
@@ -3009,9 +3034,14 @@ async function start(world: World): Promise<TestHost> {
       if (value === undefined) throw new Error(missingFakeSentence(manifest.id, field, token.name));
       needs[field] = value;
     }
-    const uses: Record<string, { current(): unknown }> = {};
+    const uses: Record<string, { current(): unknown; enabled(): boolean }> = {};
     for (const [field, token] of Object.entries(manifest.uses ?? {}))
       uses[field] = {
+        enabled: () =>
+          lookup(options.uses ?? {}, field, token) !== undefined ||
+          options.plugins.some(one =>
+            Object.values((one.manifest as Manifest).provides ?? {}).some(port => port.name === token.name),
+          ),
         current: () => {
           if (!usesBound.done) throw new Error(`${manifest.id}: uses.${field}.current() during build`);
           const supplied = lookup(options.uses ?? {}, field, token);
@@ -3172,7 +3202,8 @@ async function start(world: World): Promise<TestHost> {
     async request(method, path, init = {}) {
       const request = makeRequest(method, path, init);
       const found = routeTable.lookup(request.method, path);
-      if (found.kind === 'not-found') {
+      const memberSession = request.principal?.kind === 'member' || request.principal?.kind === 'guest';
+      if (memberSession || found.kind === 'not-found') {
         const member = memberTable.lookup(request.method, path);
         if (member.kind === 'matched') {
           const decision = admission.admitMember({
@@ -3193,7 +3224,11 @@ async function start(world: World): Promise<TestHost> {
             ),
           );
         }
-        return toTestResponse(errorResponse(404, `There is no ${request.method} ${path}.`, 'not_found'));
+        return toTestResponse(
+          memberSession
+            ? errorResponse(403, 'A member session reaches only the shared catalog routes.', 'member_only')
+            : errorResponse(404, `There is no ${request.method} ${path}.`, 'not_found'),
+        );
       }
       if (found.kind === 'method-not-allowed')
         return toTestResponse({

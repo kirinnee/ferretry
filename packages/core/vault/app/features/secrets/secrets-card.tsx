@@ -1,10 +1,9 @@
+import { OwnerReveal } from '@ferretry/app/ui';
 /**
  * Managing this daemon's secrets from a browser.
  *
- * WRITE-ONLY. A person can create a secret, replace one, and delete one. They cannot read one back, and neither can
- * this browser: the daemon serves no route that returns a value, so there is nothing here to hide behind a "reveal"
- * affordance. The mask is not a UI decision that could be undone by a button — it is the only thing that exists. A
- * listed secret shows its name, that it exists, and when it last changed (S4).
+ * Rows show names and instants only. The governed owner may reveal one scoped value with a fresh passkey,
+ * through its own no-store route and 30-second sheet. Ordinary reads and all ferret reads remain masked.
  *
  * THE VALUE IS HELD ONLY IN THE UNCONTROLLED FIELD, read through a ref when Save is pressed. It is never a `value` prop:
  * React copies a controlled value into the input's `value` attribute, where outerHTML and DOM snapshots show it. React
@@ -31,16 +30,27 @@ import {
 } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from '../../shell.tsx';
 import { limitsSummary, SecretLimitsDialog } from './secret-limits.tsx';
-import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
+import {
+  EVERY_TERMINAL_LABEL,
+  EVERY_TERMINAL_PAUSED,
+  EVERY_TERMINAL_WARNING,
+  SECRET_LIMIT,
+  SECRET_MASK,
+  SECRET_PROMISE,
+  SECRET_REVEAL_NOTE,
+} from './secrets-api.ts';
 
 export interface SecretsCardProps {
   readonly list: SecretList;
+  readonly onReveal?: (secret: SecretSummary) => Promise<string>;
   readonly busy?: string | null;
   readonly error?: string | null;
   readonly onPut: (name: string, value: string) => void | Promise<void>;
   /** `key` is the machine name or a scoped key: the row's own, so a project's value is never mistaken for the machine's. */
   readonly onRemove: (key: string) => void | Promise<void>;
   readonly onKeep: (key: string) => void | Promise<void>;
+  /** Marks or unmarks one MACHINE secret "In every terminal" (a project's or a ferret's row offers no switch). */
+  readonly onEveryTerminal: (name: string, on: boolean) => void | Promise<void>;
   /** Saves the limits of the ONE secret a row is, by its stored key; absent where there is nothing to edit them with. */
   readonly onLimits?: (key: string, body: PutSecretLimitsBody) => Promise<void>;
 }
@@ -88,7 +98,17 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onKeep, onLimits }: SecretsCardProps) {
+export function SecretsCard({
+  list,
+  busy = null,
+  error = null,
+  onPut,
+  onRemove,
+  onKeep,
+  onEveryTerminal,
+  onLimits,
+  onReveal,
+}: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
@@ -155,11 +175,24 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
       <div className="flex flex-wrap items-center gap-2">
         {/* The tab's title ("Secrets") is the Settings shell's one heading for this panel; the card draws none of its own. */}
         <KeyRound size={16} className="text-accent" aria-hidden="true" />
-        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">write-only</span>
+        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">
+          list shows no values
+        </span>
       </div>
 
       <p className="m-0 text-cell leading-base text-muted">{SECRET_PROMISE}</p>
+      {onReveal === undefined ? null : (
+        <p className="m-0 text-cell leading-base text-muted" data-testid="secrets-reveal-note">
+          {SECRET_REVEAL_NOTE}
+        </p>
+      )}
       <p className="m-0 text-meta leading-base text-faint">{SECRET_LIMIT}</p>
+
+      {list.marksProblem !== undefined && (
+        <p role="alert" className="m-0 rounded-control bg-warn-bg px-3 py-2 text-cell leading-base text-fg">
+          {list.marksProblem}
+        </p>
+      )}
 
       {list.health === 'damaged' ? (
         <div role="alert" className="flex gap-2 rounded-control bg-warn-bg px-3 py-2" data-testid="secrets-damaged">
@@ -194,7 +227,7 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
               {/* Not a placeholder for a value this browser holds — it holds none. */}
               <span
                 data-secret-mask=""
-                title="the value is never shown"
+                title="the list never shows the value"
                 className="mono text-ui tracking-widest text-faint"
               >
                 {SECRET_MASK}
@@ -208,7 +241,15 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
                   {(limitsOf(secret)?.held ?? []).length > 0 && ' (a widening waits for the owner)'}
                 </span>
               )}
-              <span className="ml-auto flex flex-wrap gap-2">
+              <span className="ml-auto flex max-w-full flex-wrap gap-2">
+                {onReveal === undefined ? null : (
+                  <OwnerReveal
+                    key={rowKey(secret)}
+                    title={secret.name}
+                    context={secret.scope === undefined ? 'Machine' : `${secret.scope} ${secret.scopeId}`}
+                    reveal={() => onReveal(secret)}
+                  />
+                )}
                 {onLimits !== undefined && (
                   <button
                     type="button"
@@ -254,6 +295,35 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
                   <Trash2 size={14} aria-hidden="true" /> Delete
                 </button>
               </span>
+              {/* The warning is beside the switch whether it is on or off: the owner reads it BEFORE turning one on. */}
+              {/* It marks a MACHINE secret only: a project's or a ferret's row has no switch. */}
+              {secret.scope === undefined && (
+                <label className="flex min-h-[44px] basis-full cursor-pointer items-start gap-2 text-cell text-fg">
+                  <input
+                    type="checkbox"
+                    className="mt-3 size-4 shrink-0 accent-[var(--color-accent)]"
+                    checked={secret.everyTerminal === true}
+                    disabled={busy !== null}
+                    data-every-terminal={secret.name}
+                    onChange={event => void onEveryTerminal(secret.name, event.target.checked)}
+                  />
+                  <span className="flex min-w-0 flex-col py-2.5">
+                    <span className="font-medium">
+                      {EVERY_TERMINAL_LABEL}
+                      {secret.everyTerminalPaused === true && (
+                        <span className="ml-2 text-meta font-normal text-warn" data-every-terminal-paused={secret.name}>
+                          {EVERY_TERMINAL_PAUSED}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`text-meta leading-base ${secret.everyTerminal === true ? 'text-warn' : 'text-faint'}`}
+                    >
+                      {EVERY_TERMINAL_WARNING}
+                    </span>
+                  </span>
+                </label>
+              )}
               {hidesNote(secret) !== undefined && (
                 <span className="basis-full text-meta text-muted" data-secret-hides="">
                   {hidesNote(secret)}

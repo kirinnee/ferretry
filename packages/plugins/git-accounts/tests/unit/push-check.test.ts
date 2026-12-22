@@ -1,7 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
 import { remoteRepository } from '../../contract/repository.ts';
@@ -17,48 +14,10 @@ import { accountLaunchParts } from '../../daemon/features/launch/parts.ts';
 import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { gitSshVerb } from '../../cli/git-ssh.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
+import { account, gitSshCheck as check, kit, other, project, refused } from '../support/push-check-world.ts';
 
-const account: GitAccount = {
-  id: 'github-1' as GitAccount['id'],
-  provider: 'github',
-  host: 'github.com',
-  hostUserId: '1',
-  login: 'octo',
-  scopes: [],
-  keys: {},
-  createdAt: '2026-11-19T00:00:00.000Z',
-};
-const other: GitAccount = { ...account, id: 'github-2' as GitAccount['id'], login: 'right' };
-const project = {
-  id: '00000000-0000-4000-8000-000000000001',
-  name: 'app',
-  path: '/work',
-  source: 'existing-folder',
-  createdAt: account.createdAt,
-  accounts: [account.id],
-  repos: [{ path: '.', remote: 'https://github.com/acme/app' }],
-} as ProjectInfo;
-const kit = {
-  socket: '/run/project.sock',
-  publicKeyFile: '/run/project.pub',
-  knownHosts: '/run/known_hosts',
-  auth: true,
-  signing: false,
-};
-const refused =
-  'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.';
-const check = (projects: readonly ProjectInfo[] = [project]) =>
-  new GitSshCheck({
-    commonDirectory: fakeCheckouts(projects),
-    accounts: { list: async () => [account, other] },
-    projects: async () => projects,
-    workFolder: async id => (id === 'mine' ? '/work' : undefined),
-    kit: async () => kit,
-    ssh: async () => '/usr/bin/ssh',
-    decidePush: async () => ({ allowed: false, sentence: 'no' }),
-    audit: async () => {},
-    defaultBranch: async () => 'main',
-  });
+// The cases over real git (a nickname remote reaching the helper as GitHub) are
+// tests/integration/daemon/push-check-real.test.ts.
 
 describe('whole Git remote commands', () => {
   test('dot-prefixed repository names are valid, while dot path components are refused', () => {
@@ -192,12 +151,76 @@ test('the check takes the project’s key from the one launchKit(account, projec
   });
 });
 
-test('repo account pins refuse the wrong identity, and a missing pin never chooses a default', () => {
+test('repo account pins refuse the wrong identity', () => {
   const pinned = { ...project, repos: [{ ...project.repos?.[0], path: '.', account: other.id }] };
   expect(projectWriteRefusal('acme/app', pinned, account, [account, other])).toBe(
-    'Refused: acme/app pushes as @right; this project is @octo.',
+    'Refused: acme/app writes as @right, not as @octo.',
   );
   expect(projectWriteRefusal('acme/app', pinned, account, [account])).toContain('pinned Git account is unavailable');
+  expect(projectWriteRefusal('acme/app', pinned, other, [account, other])).toBeUndefined();
+});
+
+describe('a write goes out as the TARGET repository’s account (pin, else the project default)', () => {
+  // The default account is @octo. A sibling checkout is pinned to @right, so a ferret there resolves to @right.
+  const sibling = {
+    ...project,
+    repos: [
+      { path: '.', remote: 'https://github.com/acme/app' },
+      { path: 'sib', remote: 'https://github.com/acme/sib', account: other.id },
+    ],
+    extraRepos: [
+      {
+        path: '/srv/zinc',
+        commonDirectory: '/srv/zinc/.git',
+        addedAt: account.createdAt,
+        remote: 'https://github.com/acme/zinc',
+      },
+    ],
+  } as ProjectInfo;
+  const expected = (repository: string) => `Refused: ${repository} writes as @octo, not as @right.`;
+  test('an unpinned scanned repository refuses a ferret that resolved to the sibling’s pinned account', () => {
+    expect(projectWriteRefusal('acme/app', sibling, other, [account, other])).toBe(expected('acme/app'));
+    expect(projectWriteRefusal('acme/app', sibling, account, [account, other])).toBeUndefined();
+  });
+  test('an unpinned attached repository refuses it too', () => {
+    expect(projectWriteRefusal('acme/zinc', sibling, other, [account, other])).toBe(expected('acme/zinc'));
+    expect(projectWriteRefusal('acme/zinc', sibling, account, [account, other])).toBeUndefined();
+  });
+  test('the sibling’s own pinned repository takes its own account, and refuses the default one', () => {
+    expect(projectWriteRefusal('acme/sib', sibling, other, [account, other])).toBeUndefined();
+    expect(projectWriteRefusal('acme/sib', sibling, account, [account, other])).toBe(
+      'Refused: acme/sib writes as @right, not as @octo.',
+    );
+  });
+  test('a gh write follows the same rule', () => {
+    const write = ['api', 'repos/acme/app/issues', '-X', 'POST'];
+    expect(ghWriteRefusal(write, undefined, sibling, other, [account, other])).toBe(expected('acme/app'));
+    expect(ghWriteRefusal(write, undefined, sibling, account, [account, other])).toBeUndefined();
+    expect(
+      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, sibling, other, [account, other]),
+    ).toBe(expected('acme/zinc'));
+  });
+  test('a managed push as the wrong account is refused before any key is asked for', async () => {
+    const asked: string[] = [];
+    const guarded = new GitSshCheck({
+      commonDirectory: fakeCheckouts([sibling], {}),
+      accounts: { list: async () => [account, other] },
+      projects: async () => [sibling],
+      workFolder: async () => '/work/sib',
+      kit: async (id: GitAccount['id']) => {
+        asked.push(id);
+        return kit;
+      },
+      ssh: async () => '/usr/bin/ssh',
+      decidePush: async () => ({ allowed: false, sentence: 'no' }),
+      audit: async () => {},
+      defaultBranch: async () => 'main',
+    });
+    expect(await guarded.check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/app'"] })).toEqual({
+      refused: expected('acme/app'),
+    });
+    expect(asked).toEqual([]);
+  });
 });
 
 test('the scan’s canonical .git repo name is not stripped twice or confused with another repo', async () => {
@@ -272,61 +295,6 @@ test('a nickname is rewritten as written: its letter case and its explicit port'
     expect(entries).toContainEqual(['url.git@github.com:.insteadOf', prefix]);
   for (const prefix of ['ssh://GitHub-Work/', 'ssh://github-work:22/', 'ssh://git@github-work:22/'])
     expect(entries).toContainEqual(['url.ssh://git@github.com/.insteadOf', prefix]);
-});
-
-describe('real git with the managed environment sends a nickname remote to the helper as GitHub', () => {
-  const root = mkdtempSync(`${tmpdir()}/p8-nickname-`);
-  const recorder = `${root}/git-ssh`;
-  const log = `${root}/argv`;
-  writeFileSync(recorder, `#!/bin/sh\nfor word in "$@"; do printf '%s\\n' "$word"; done > ${log}\nexit 1\n`);
-  chmodSync(recorder, 0o755);
-  const nicknamed = {
-    ...project,
-    repos: [
-      { path: 'a', remote: 'https://github.com/acme/app', via: 'GitHub-Work' },
-      { path: 'b', remote: 'https://github.com/acme/web', via: 'github-work', viaPort: 22 },
-    ],
-  } as ProjectInfo;
-  const nicknames = nicknamed.repos?.flatMap(repo =>
-    repo.via === undefined ? [] : [{ name: repo.via, ...(repo.viaPort === undefined ? {} : { port: repo.viaPort }) }],
-  );
-  const own = {
-    PATH: process.env.PATH ?? '',
-    HOME: `${root}/home`,
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_AUTHOR_NAME: 'x',
-    GIT_AUTHOR_EMAIL: 'x@example.com',
-    GIT_COMMITTER_NAME: 'x',
-    GIT_COMMITTER_EMAIL: 'x@example.com',
-  };
-  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: root, env: own });
-  spawnSync('git', ['commit', '--allow-empty', '-q', '-m', 'x'], { cwd: root, env: own });
-  const git = (args: string[]) => {
-    const env = gitEnvironment(account, kit, undefined, recorder, nicknames);
-    rmSync(log, { force: true });
-    spawnSync('git', args, { cwd: root, env: { ...own, ...env } });
-    return readFileSync(log, 'utf8').trimEnd().split('\n');
-  };
-  for (const [remote, repository] of [
-    ['GitHub-Work:acme/app.git', 'acme/app'],
-    ['git@GitHub-Work:acme/app.git', 'acme/app'],
-    ['ssh://GitHub-Work/acme/app.git', 'acme/app'],
-    ['ssh://github-work:22/acme/web.git', 'acme/web'],
-    ['ssh://git@github-work:22/acme/web.git', 'acme/web'],
-    ['github-work:acme/web.git', 'acme/web'],
-  ] as const)
-    test(`${remote}`, async () => {
-      const argv = git(['ls-remote', remote]);
-      expect(argv.at(-2)).toBe('git@github.com');
-      expect(argv.at(-1)).toMatch(new RegExp(`^git-upload-pack '/?${repository}\\.git'$`, 'u'));
-      expect(await check([nicknamed]).check('mine', { argv })).toHaveProperty('argv');
-      const push = git(['push', remote, 'HEAD:refs/heads/x']);
-      expect(push.at(-2)).toBe('git@github.com');
-      expect(push.at(-1)).toMatch(new RegExp(`^git-receive-pack '/?${repository}\\.git'$`, 'u'));
-      expect(await check([nicknamed]).check('mine', { argv: push })).toHaveProperty('argv');
-    });
-  test('cleanup', () => rmSync(root, { recursive: true, force: true }));
 });
 
 test('managed LFS disables multiplexing and accepts git-lfs’s default argv after that setting', async () => {
@@ -853,6 +821,7 @@ describe('the helper’s ask, from the pushed ref to the daemon and back', () =>
     expect(seen).toEqual([[undefined, { ...PUSH, ...change }]]);
     expect((await routes['POST /v1/git-accounts/ssh/check'](call(JSON.stringify(PUSH)))).status).toBe(200);
     expect((await routes['POST /v1/git-accounts/ssh/pushed'](call(JSON.stringify(PUSH)))).status).toBe(200);
-    for (const bad of ['{', JSON.stringify(PUSH)]) await expect(ask(call(bad))).rejects.toThrow('the SSH check needs');
+    await expect(ask(call('{'))).rejects.toThrow('not valid JSON');
+    await expect(ask(call(JSON.stringify(PUSH)))).rejects.toThrow('is invalid');
   });
 });

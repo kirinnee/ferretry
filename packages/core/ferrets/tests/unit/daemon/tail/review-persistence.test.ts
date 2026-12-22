@@ -129,7 +129,7 @@ describe('review fixes through the real writer transaction', () => {
       const page = await subject.reader.page(ferret('oak'), 1, 0);
       expect(page.ok && page.value.rows.map(row => row.recordId)).toEqual(['wide', 'after']);
       const first = page.ok && JSON.parse(page.value.rows[0]!.body);
-      expect(first.source?.length).toBe(text.length);
+      expect(first.clipped).toBe(text.length);
       expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(64 * 1024);
       subject.db.raw.close();
     }
@@ -139,7 +139,18 @@ describe('review fixes through the real writer transaction', () => {
     const subject = rig();
     const runtime = createTailRuntime({
       ...subject.deps,
-      translator: { harness: 'fake', translate: () => out(['first', 'x'.repeat(130 * 1024)]) },
+      // The over-size metadata is a tool name: an over-long record id is no longer the vehicle, because the id boundary
+      // gives every id a short form (see record-id.ts) instead of letting it stick a chat.
+      translator: {
+        harness: 'fake',
+        translate: () => ({
+          ...out(['first']),
+          records: [
+            ...out(['first']).records,
+            { recordId: 'second', kind: 'tool-call', tool: { name: 'x'.repeat(130 * 1024), id: 't1' } },
+          ],
+        }),
+      },
     });
     expect(await runtime.ingest(input('transcript'))).toMatchObject({ ok: false, error: { kind: 'translator' } });
     expect(subject.db.posted).toHaveLength(0);

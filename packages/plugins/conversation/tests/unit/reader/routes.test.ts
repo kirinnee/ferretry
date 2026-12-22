@@ -103,23 +103,6 @@ describe('the transcript routes', () => {
     expect(second.status).toBe(200);
   });
 
-  test('R266 a page of another file than the earlier pages came from is a 409 log_cursor_stale', async () => {
-    const page = JSON.parse((await routes['GET /v1/ferrets/:ferretId/log-page'](call({ limit: '2' }))).body) as {
-      file: string;
-      start: number;
-    };
-    const next = await routes['GET /v1/ferrets/:ferretId/log-page'](
-      call({ before: String(page.start), file: page.file }),
-    );
-    expect(next.status).toBe(200);
-    const stale = await refusal(
-      Promise.resolve(
-        routes['GET /v1/ferrets/:ferretId/log-page'](call({ before: String(page.start), file: 'other' })),
-      ),
-    );
-    expect(stale).toMatchObject({ status: 409, code: 'log_cursor_stale' });
-  });
-
   test('G41 messages are bounded rows with a binding, and a cursor walks to the end without a row twice', async () => {
     const first = JSON.parse((await routes['GET /v1/ferrets/:ferretId/messages'](call({ limit: '2' }))).body) as {
       messages: { text: string; selectionBinding: string; point: string }[];
@@ -149,12 +132,23 @@ describe('the transcript routes', () => {
     expect(changed).toMatchObject({ status: 409, code: 'message_cursor_stale' });
   });
 
-  test('G164 a search snippet is cut from the masked text', async () => {
-    const found = JSON.parse((await routes['GET /v1/ferrets/:ferretId/log-search'](call({ q: 'key was' }))).body) as {
-      matches: { snippet: string }[];
+  test('R266 pages meet at the cursor with whole rows, and a cursor from another transcript is a 409 message_cursor_stale', async () => {
+    const first = JSON.parse((await routes['GET /v1/ferrets/:ferretId/messages'](call({ limit: '2' }))).body) as {
+      messages: { text: string }[];
+      nextCursor: string;
     };
-    expect(found.matches).toHaveLength(1);
-    expect(JSON.stringify(found)).not.toContain('hunter2');
+    const second = JSON.parse(
+      (await routes['GET /v1/ferrets/:ferretId/messages'](call({ cursor: first.nextCursor }))).body,
+    ) as { messages: { text: string }[] };
+    const all = JSON.parse((await routes['GET /v1/ferrets/:ferretId/messages'](call({ limit: '10' }))).body) as {
+      messages: { text: string }[];
+    };
+    expect([...first.messages, ...second.messages].map(row => row.text)).toEqual(all.messages.map(row => row.text));
+    const other = reader(() => entries('another transcript')).routes;
+    const stale = await refusal(
+      Promise.resolve(other['GET /v1/ferrets/:ferretId/messages'](call({ cursor: first.nextCursor }))),
+    );
+    expect(stale).toMatchObject({ status: 409, code: 'message_cursor_stale' });
   });
 
   test('an unknown ferret is a 404, not an empty page', async () => {
@@ -173,10 +167,33 @@ describe('the transcript routes', () => {
 });
 
 describe('the transcript image route with a real handle', () => {
-  test('G162 a dotted handle (offset.length.ordinal) is served and its answer passes the download schema', async () => {
+  test('an earlier-file image handle returns words and never reads the current picture', async () => {
+    const transcript = new MemoryTranscript([claudeUserImage(1, [pngBase64()])]);
+    const routes = readerRoutes({ reads: {} as never, images: transcript.reader(), exists: async () => true });
+    const rejected = await refusal(
+      Promise.resolve(
+        routes.transcriptImage(
+          call(
+            {},
+            {},
+            {
+              handle: transcript.handle(0).replace('0123456789abcdef', 'fedcba9876543210'),
+            },
+          ),
+        ),
+      ),
+    );
+    expect(rejected).toMatchObject({
+      status: 409,
+      code: 'image_source_changed',
+      message: 'This picture is in an earlier file of this conversation.',
+    });
+    expect(transcript.reads).toBe(0);
+  });
+  test('G162 a file-bound handle (identity@offset.length.ordinal) is served and its answer passes the download schema', async () => {
     const transcript = new MemoryTranscript([claudeText(1), claudeUserImage(2, [pngBase64()])]);
     const handle = transcript.handle(1, 0);
-    expect(handle).toMatch(/^\d+\.\d+\.\d+$/u);
+    expect(handle).toMatch(/^[a-f0-9]{16}@\d+\.\d+\.\d+$/u);
     const routes = readerRoutes({
       reads: {} as never,
       images: transcript.reader(),

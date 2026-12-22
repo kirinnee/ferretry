@@ -11,6 +11,8 @@ export interface MicUnit {
   readonly local?: Int16Array;
   /** The page's reply was heard when this unit was CAPTURED (before any encoding), by the {@link MicSource.markHeard} probe. */
   readonly heard?: boolean;
+  /** A kept unit `release` sends now, on top of real time: the machine does not count it against its real-time budget. */
+  readonly preRoll?: boolean;
   /** Where the page's reply was in its sound when this unit was CAPTURED, by the {@link MicSource.markPlace} probe; never read again after the encode. */
   readonly place?: SampleCut;
   /** Echo RMS expected left in `samples` (voice mode's canceller, never `Infinity`); 0 with no reply playing or no canceller. */

@@ -191,10 +191,10 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
       try {
         // Then the ferret and the owner's switch, still before the body (today's order: credential, switch, body).
         const door = agentConfig(sources.agentConfig);
-        await door.authorize(decision.standing);
+        const ferret = await door.authorize(decision.standing);
         const body = await parseBody(call.request, AgentConfigCallSchema, { maxBytes: 2 * 256 * 1024 });
         tool = AGENT_CONFIG_TOOL_OF[body.tool];
-        return jsonResponse(await door.act(body));
+        return jsonResponse(await door.act(body, ferret));
       } catch (error) {
         status = error instanceof ApiError ? error.status : 500;
         throw error;

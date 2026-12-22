@@ -50,7 +50,7 @@ beforeAll(async () => {
         summary: `summary ${pick(2)}`,
         brief: `the brief ${pick(3)} ${pick(4)} and more words to make a real body `.repeat(8),
       });
-      db.run(INSERT_TASK_SQL, cardParams(cardRow(task, n % 3 === 0 ? 'closed' : 'active', () => true)) as never);
+      db.run(INSERT_TASK_SQL, cardParams(cardRow(task, () => true)) as never);
     }
   })();
   db.close();

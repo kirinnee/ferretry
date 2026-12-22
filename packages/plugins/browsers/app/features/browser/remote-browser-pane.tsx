@@ -16,7 +16,6 @@
  */
 
 import type { BrowserAction, BrowserStatus } from '../../../contract/wire/browser.ts';
-import { Monitor } from 'lucide-react';
 import type {
   FormEvent,
   ClipboardEvent as ReactClipboardEvent,
@@ -36,9 +35,11 @@ import {
   isLocalPasteChord,
   isRemoteCompositionKey,
   type RemoteViewportMode,
+  remoteScaleForDevice,
   remoteViewportForContainer,
 } from '../../lib/remote-browser.ts';
 import { BrowserChallengeBanner, shownChallenge } from './browser-challenge-banner.tsx';
+import { REMOTE_BROWSER_COVER_BUTTON, RemoteBrowserCover } from './remote-browser-cover.tsx';
 import {
   type RemoteBrowserConnection,
   RemoteBrowserControls,
@@ -76,6 +77,8 @@ const REMOTE_BROWSER_RESIZE_DEBOUNCE_MS = 250;
 /** The hosted pane's phone text field: focusable and in the page, but no row of the bar's (the display's own sink is the same). */
 const HIDDEN_TYPE_FIELD = 'pointer-events-none absolute size-px resize-none overflow-hidden border-0 p-0 opacity-0';
 
+const defaultDevicePixelRatio = (): number => (typeof window === 'undefined' ? 1 : window.devicePixelRatio);
+
 const defaultObserveSize: RemoteBrowserSizeObserver = (element, onResize) => {
   // A runtime without ResizeObserver cannot report a container box at all. The
   // daemon then keeps its last negotiated viewport, which is a worse fit but a
@@ -107,8 +110,8 @@ const displayConnection = (state: RemoteBrowserDisplayState): RemoteBrowserConne
     ? 'connecting'
     : state === 'live' || state === 'stalled'
       ? 'connected'
-      : state === 'disconnected'
-        ? 'disconnected'
+      : state === 'disconnected' || state === 'stopped'
+        ? state
         : 'detached';
 
 /** True for a key a virtual keyboard commits as text rather than as a keystroke. */
@@ -170,6 +173,8 @@ export interface RemoteBrowserPaneProps {
   readonly onStateChange?: (state: RemoteBrowserPaneState) => void;
   readonly onHumanActivity?: (kind: RemoteHumanActivity) => void;
   readonly resizeDebounceMs?: number;
+  /** This screen's device pixel ratio (a phone's is 2 or 3); read again whenever the box is judged. */
+  readonly devicePixelRatio?: () => number;
   readonly pollIntervalMs?: number;
   readonly transport?: RemoteBrowserTransport;
   readonly schedule?: RemoteBrowserScheduler;
@@ -191,6 +196,7 @@ export function RemoteBrowserPane({
   onStateChange,
   onHumanActivity,
   resizeDebounceMs = REMOTE_BROWSER_RESIZE_DEBOUNCE_MS,
+  devicePixelRatio = defaultDevicePixelRatio,
   pollIntervalMs,
   transport,
   schedule,
@@ -209,7 +215,7 @@ export function RemoteBrowserPane({
   // The app's one keyboard signal (`<html data-keyboard>`, written from the visual viewport on a phone-like screen only), so
   // a shorter desktop window is never mistaken for a keyboard, and a keyboard already open when this pane mounts is one.
   const keyboardOpen = useKeyboardOpen();
-  const { status, error, busy, needsPasskey, runAction, reportError, clearError } = useRemoteBrowser({
+  const { status, error, busy, needsPasskey, runAction, reloadPicture, reportError, clearError } = useRemoteBrowser({
     daemon,
     scope,
     isActive,
@@ -280,7 +286,10 @@ export function RemoteBrowserPane({
     const consider = (size: RemoteContainerSize): void => {
       const viewport = remoteViewportForContainer(size.width, size.height, viewportMode);
       if (viewport === null) return;
-      const key = `${viewport.width}x${viewport.height}`;
+      // THE SCREEN IN CONTROL DECIDES: only the active pane sizes the page, and it sends its own size and sharpness together, so the page is
+      // drawn for whoever is using it. A change of either (a rotation, a window moved to another display, browser zoom) is one resize; no change is none.
+      const scale = remoteScaleForDevice(devicePixelRatio());
+      const key = `${viewport.width}x${viewport.height}@${String(scale)}`;
       // A box that is back to the size the page already has (the keyboard went down again) drops a resize still waiting for the shrunken one.
       cancelPending?.();
       cancelPending = null;
@@ -292,7 +301,12 @@ export function RemoteBrowserPane({
         // keyboard press made the page jump and flicker. The next box after the keyboard is down is judged as usual.
         if (keyboardOpenRef.current) return;
         lastViewportRef.current = key;
-        runAction({ action: 'resize', width: viewport.width, height: viewport.height });
+        runAction({
+          action: 'resize',
+          width: viewport.width,
+          height: viewport.height,
+          ...(scale > 1 ? { scale } : {}),
+        });
       }, resizeDebounceMs);
     };
     considerRef.current = consider;
@@ -307,7 +321,7 @@ export function RemoteBrowserPane({
       cancelPending?.();
       considerRef.current = null;
     };
-  }, [delay, isActive, observeSize, resizeDebounceMs, runAction, running, viewportMode]);
+  }, [delay, devicePixelRatio, isActive, observeSize, resizeDebounceMs, runAction, running, viewportMode]);
 
   // The hold ended (the keyboard went down): judge the newest box, which a dropped resize or a tab switch may have left unsent.
   useEffect(() => {
@@ -523,6 +537,7 @@ export function RemoteBrowserPane({
           fit={fit}
           showHeader={false}
           onDisplayStateChange={setDisplayState}
+          onReloadPicture={reloadPicture}
           onHumanActivity={onHumanActivity}
           onTouchInputFocus={() => textInputRef.current?.focus({ preventScroll: true })}
           socketFactory={socketFactory}
@@ -539,52 +554,46 @@ export function RemoteBrowserPane({
           </div>
         )}
         {!running && (
-          <div
-            className={`absolute inset-0 flex items-center justify-center bg-code-bg px-panel text-center ${waitingForPasskey ? '' : 'pointer-events-none'}`}
+          <RemoteBrowserCover
+            failed={unavailableReason !== null}
+            pressable={waitingForPasskey}
             data-browser-unavailable={
               waitingForPasskey ? 'passkey' : unheard ? 'checking' : unavailableReason === null ? 'stopped' : 'error'
             }
           >
-            <div className="max-w-xs">
-              <Monitor
-                size={30}
-                aria-hidden="true"
-                className={`mx-auto ${unavailableReason === null ? 'text-muted' : 'text-err'}`}
-              />
-              {waitingForPasskey ? (
-                <>
-                  <p className="mb-0 mt-3 text-ui font-medium text-fg">Confirm it’s you to use the browser</p>
-                  <p className="mb-0 mt-1 text-meta leading-base text-muted">
-                    This machine asks for your passkey before this device can show or drive its browser. Nothing is
-                    stopped.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => runAction({ action: 'start' })}
-                    className="mt-3 min-h-[44px] rounded-control border border-border bg-surface px-3 text-ui font-medium text-fg hover:bg-accent-soft disabled:opacity-60"
-                  >
-                    Confirm with passkey
-                  </button>
-                </>
-              ) : unheard ? (
-                <p className="mb-0 mt-3 text-ui font-medium text-muted">Checking the browser…</p>
-              ) : unavailableReason === null ? (
-                <>
-                  <p className="mb-0 mt-3 text-ui font-medium text-fg">Browser is stopped</p>
-                  <p className="mb-0 mt-1 text-meta leading-base text-muted">
-                    Start it here or run <code>fy browser start --session {scope.sessionId}</code>. Login state remains
-                    in the persistent profile.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="mb-0 mt-3 text-ui font-medium text-err">Browser unavailable</p>
-                  <p className="mb-0 mt-1 break-words text-meta leading-base text-err">{unavailableReason}</p>
-                </>
-              )}
-            </div>
-          </div>
+            {waitingForPasskey ? (
+              <>
+                <p className="mb-0 mt-3 text-ui font-medium text-fg">Confirm it’s you to use the browser</p>
+                <p className="mb-0 mt-1 text-meta leading-base text-muted">
+                  This machine asks for your passkey before this device can show or drive its browser. Nothing is
+                  stopped.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runAction({ action: 'start' })}
+                  className={REMOTE_BROWSER_COVER_BUTTON}
+                >
+                  Confirm with passkey
+                </button>
+              </>
+            ) : unheard ? (
+              <p className="mb-0 mt-3 text-ui font-medium text-muted">Checking the browser…</p>
+            ) : unavailableReason === null ? (
+              <>
+                <p className="mb-0 mt-3 text-ui font-medium text-fg">Browser is stopped</p>
+                <p className="mb-0 mt-1 text-meta leading-base text-muted">
+                  Start it here or run <code>fy browser start --session {scope.sessionId}</code>. Login state remains in
+                  the persistent profile.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mb-0 mt-3 text-ui font-medium text-err">Browser unavailable</p>
+                <p className="mb-0 mt-1 break-words text-meta leading-base text-err">{unavailableReason}</p>
+              </>
+            )}
+          </RemoteBrowserCover>
         )}
       </div>
       {!hosted && <RemoteBrowserGovernor status={status} />}

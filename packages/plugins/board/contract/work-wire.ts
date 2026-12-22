@@ -12,8 +12,9 @@ import { z } from 'zod';
 import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
-import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
+import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
+import { RoundTripKeySchema, TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
@@ -204,25 +205,53 @@ export const WorkBlockSchema = z
      */
     topic: AskRefSchema.optional(),
     milestones: WorkMilestonesSchema.optional(),
+    /**
+     * When a quick task's helper signalled done while a pull request of it was still open. The Board records it so that done is
+     * not lost: the merge (or the close) of the LAST open PR then finishes the task (work/quick-path `quickDoneOwed`). Written only
+     * by the Board's own signal-done on a quick task; never by a person or a ferret.
+     */
+    doneSignalledAt: BoardInstantSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
     /** Successful hand-outs of the task to a ferret the scheduler chose (a helper launch or a lead taking it), the one count behind the replacement cap (a continuation, a refused or cancelled start adds none). */
     launches: NonNegativeIntegerSchema.optional(),
     /**
-     * The helpers the scheduler launched for this task that may still be live, recorded in the write that committed each start and dropped once the
-     * ferret is gone. It is the board's own durable proof of what it launched, so the orphan sweep never depends on a reservation Ferrets has kept
-     * only seven days.
+     * The helpers the scheduler launched for this task that may still be live, as `{key, ferret}` pairs (the start key that launched the ferret),
+     * recorded in the step that launched each one and dropped once the ferret is gone. It is the board's own durable proof of what it launched,
+     * so the orphan sweep never depends on a reservation Ferrets has kept only seven days, and an open start owns only the ferret of ITS key.
      */
-    helpers: z.array(z.string().min(1)).max(16).optional(),
+    helpers: z
+      .array(z.object({ key: z.string().min(1), ferret: z.string().min(1) }).strict())
+      .max(16)
+      .optional(),
     /**
      * The dispatcher's ONE durable intent for this task: the latest it wrote. Open while it has no `outcome`. Written only by the
      * planner (in its revision-guarded chain) and the deadline sweep, and closed only by the reconciler; see {@link WorkIntentSchema}.
      */
+    /**
+     * Set by a breaker trip: the rounds stopped this task and only the OWNER's disposition lets it go back to work. A stage move out of
+     * `stalled` or `parked` into a phase is refused while it stands (unless the owner moves it), the
+     * scheduler never resumes it and a new round start cannot release it. A drop or a supersede closes the task, which the scheduler and the rounds ignore.
+     */
+    ownerHold: WorkOwnerHoldSchema.optional(),
+    /**
+     * The round trips the board has already applied (each trip's own key, the last {@link TRIPS_KEPT}): a replay of one is answered and
+     * writes nothing, also after the owner's disposition lifted its hold. The newest key rejects any earlier generation/round,
+     * including evicted keys. Written only by the round outcome.
+     */
+    roundTrips: z.array(RoundTripKeySchema).max(TRIPS_KEPT).optional(),
     intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')
       context.addIssue({ code: 'custom', message: 'a proof is live only on a built task', path: ['proof'] });
+    // A hold is the owner's to lift before the task goes back to a phase; a task that ENDED (dropped, superseded, failed) may carry it.
+    if (work.ownerHold !== undefined && (CARD_PHASES as readonly string[]).includes(work.stage))
+      context.addIssue({
+        code: 'custom',
+        message: 'an owner hold does not stand on a task at a phase: only the owner sends a held task back',
+        path: ['ownerHold'],
+      });
   });
 export type WorkBlock = z.infer<typeof WorkBlockSchema>;
 

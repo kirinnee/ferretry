@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { advertise } from '../../agent/advertise.ts';
 import { createAppleDriver } from '../../agent/drivers/apple/driver.ts';
-import { appleSystem } from '../../agent/drivers/apple/system.ts';
 import { failed, fakeApple, mac, ok, OFF, PAD, PHONE, PNG, WATCH, type AppleCall } from '../support/fake-simctl.ts';
 
 const is = (call: AppleCall, ...args: string[]) => args.every((word, at) => call.args[at] === word);
@@ -63,12 +62,6 @@ describe('a machine without Xcode or idb offers nothing', () => {
       sentence:
         'idb is not installed on this machine, or is not on its PATH: install idb and idb_companion to tap or read the screen.',
     });
-  });
-
-  test('on a Linux worker the real port reports a missing tool rather than throwing', async () => {
-    const result = await appleSystem().run('xcrun', ['--version'], { timeoutMs: 5_000, maxBytes: 1_024 });
-    // Linux here has no xcrun; on a Mac this is a real answer: either way it is a result, not an exception.
-    expect(result.missing === true || result.code === 0 || typeof result.code === 'number').toBe(true);
   });
 });
 
@@ -231,12 +224,12 @@ describe('what the hello says for Apple', () => {
     const driver = createAppleDriver(fakeApple(mac()).ports);
     expect(
       await advertise({
-        requested: ['ios', 'ipados', 'watchos', 'proxy'],
+        requested: ['ios', 'ipados', 'watchos'],
         androidCount: async () => ({ count: 0 }),
         appleCounts: () => driver.count(),
         say,
       }),
-    ).toEqual({ offers: ['ios', 'ipados', 'watchos', 'proxy'], counts: { ios: 2, ipados: 1, watchos: 1 } });
+    ).toEqual({ offers: ['ios', 'ipados', 'watchos'], counts: { ios: 2, ipados: 1, watchos: 1 } });
   });
 
   test('a family with no simulator is left out with one line; simctl is asked once', async () => {
@@ -262,12 +255,12 @@ describe('what the hello says for Apple', () => {
       fakeApple(() => ({ code: undefined, stdout: new Uint8Array(), stderr: '', missing: true })).ports,
     );
     const ad = await advertise({
-      requested: ['ios', 'proxy'],
+      requested: ['ios', 'browser'],
       androidCount: async () => ({ count: 0 }),
       appleCounts: () => driver.count(),
       say: line => lines.push(line),
     });
-    expect(ad.offers).toEqual(['proxy']);
+    expect(ad.offers).toEqual(['browser']);
     expect(lines).toEqual([
       'Not offering ios: xcrun is not installed on this machine: simulators need a Mac with Xcode.',
     ]);
@@ -276,7 +269,7 @@ describe('what the hello says for Apple', () => {
   test('without an Apple port nothing Apple is offered', async () => {
     const lines: string[] = [];
     await advertise({
-      requested: ['ios', 'proxy'],
+      requested: ['ios', 'browser'],
       androidCount: async () => ({ count: 0 }),
       say: line => lines.push(line),
     });

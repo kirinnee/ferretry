@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { TestHost } from '@ferretry/kernel/testing';
 import {
   FerretHistoryFiles,
-  FerretLaunchSectionsFiles,
+  FerretLaunchBasisFiles,
   type FerretSummary,
   type RestartResult,
   type RestartStatus,
@@ -147,20 +147,20 @@ describe('restarting ferrets', () => {
   });
 
   describe('R-0323 R-0128 scope outdated (U6)', () => {
-    /** Plants what a launch recorded of the sections it told: a fingerprint the snapshot of this host does not hold. */
+    /** Plants what a launch recorded it ran on: an OLDER harness version than the one this host has now (an upgrade since). */
     const stale = (h: TestHost, id: string) =>
-      h
-        .state('ferrets')
-        .plant(FerretLaunchSectionsFiles, JSON.stringify({ format: 1, sections: { board: 'aaaa1111' } }), id);
+      h.state('ferrets').plant(FerretLaunchBasisFiles, JSON.stringify({ format: 1, harnessVersion: '0.9.0' }), id);
+    /** The reason an upgraded harness gives, in words (the display name is the harness's own). */
+    const upgraded = { kind: 'harness' as const, words: expect.stringContaining('was upgraded (0.9.0 → 1.0.0)') };
     const waiting = async (h: TestHost, id: string) =>
       await h.request('POST', `/v1/ferrets/${id}/signal`, { body: { kind: 'waiting', condition: 'CI' } });
 
-    test('restart scope outdated restarts only ferrets whose launch sections differ', async () => {
+    test('restart scope outdated restarts only ferrets whose harness was upgraded since their launch', async () => {
       const { h, runner, start } = await running();
       const old = await start('aniya');
       const current = await start('bodhi');
-      // Both launched under this snapshot; only aniya's record says it was told a section the snapshot no longer holds.
-      expect(h.state('ferrets').raw(FerretLaunchSectionsFiles, old)).toBeDefined();
+      // Both launched on this harness; only aniya's record says it ran on an older version of it.
+      expect(h.state('ferrets').raw(FerretLaunchBasisFiles, old)).toBeDefined();
       stale(h, old);
       await waiting(h, old);
       await waiting(h, current);
@@ -183,7 +183,7 @@ describe('restarting ferrets', () => {
       await h.stop();
     });
 
-    test('R-0128 GET /v1/restarts lists the outdated ferrets with the sections that differ, and no ferret it cannot prove', async () => {
+    test('R-0128 GET /v1/restarts lists the ferrets that truly need a restart, with the reason in words, and no ferret it cannot prove', async () => {
       const { h, start } = await running();
       const old = await start('aniya');
       const current = await start('bodhi');
@@ -191,18 +191,53 @@ describe('restarting ferrets', () => {
       const damaged = await start('dara');
       const stopped = await start('emre');
       stale(h, old);
-      h.state('ferrets').plant(FerretLaunchSectionsFiles, '{ not json', damaged);
-      h.state('ferrets').plant(
-        FerretLaunchSectionsFiles,
-        JSON.stringify({ format: 1, sections: { board: 'bbbb2222' } }),
-        stopped,
-      );
+      h.state('ferrets').plant(FerretLaunchBasisFiles, '{ not json', damaged);
+      h.state('ferrets').plant(FerretLaunchBasisFiles, JSON.stringify({ format: 1, harnessVersion: '0.9.0' }), stopped);
       await h.request('POST', `/v1/ferrets/${stopped}/stop`, { body: {} });
       // A ferret that never recorded what it was told (launched before records were kept) is not outdated.
-      expect(h.state('ferrets').files.delete(`${unrecorded}/launch-sections.json`)).toBe(true);
+      expect(h.state('ferrets').files.delete(`${unrecorded}/launch-basis.json`)).toBe(true);
       const status = (await h.request('GET', '/v1/restarts')).json<RestartStatus>();
-      expect(status.outdated).toEqual([{ id: old, name: 'aniya', sections: ['board'] }]);
+      expect(status.outdated).toEqual([{ id: old, name: 'aniya', reasons: [upgraded] }]);
       expect(status.outdated.map(entry => entry.id)).not.toContain(current);
+      await h.stop();
+    });
+
+    // OWNER: "what's the restart for? restart should only be if we truly need to, like the underlying harness upgrade".
+    test('a Ferretry build rewording its instructions never marks a ferret: the old launch-sections record is not read at all', async () => {
+      const { h, runner, start } = await running();
+      const id = await start('aniya');
+      // What an older build kept: a section fingerprint the words of THIS build do not match.
+      h.state('ferrets').files.set(
+        `${id}/launch-sections.json`,
+        JSON.stringify({ format: 1, sections: { board: 'aaaa1111' } }),
+      );
+      const marks = async () =>
+        Object.fromEntries(
+          (await h.request('GET', '/v1/ferrets'))
+            .json<FerretSummary[]>()
+            .map(summary => [summary.id, summary.outdated]),
+        );
+      expect(await marks()).toEqual({ [id]: undefined });
+      expect((await h.request('GET', '/v1/restarts')).json<RestartStatus>().outdated).toEqual([]);
+      const answer = await ask(h, { scope: 'outdated' });
+      expect(answer.json<RestartResult>()).toMatchObject({ restarted: [], queued: [], failed: [] });
+      expect(runner.starts).toBe(1);
+      await h.stop();
+    });
+
+    test('a launch records what the CLI ran on, and a ferret on the harness it launched with is not marked', async () => {
+      const { h, start } = await running();
+      const id = await start('aniya');
+      const kept = JSON.parse(h.state('ferrets').raw(FerretLaunchBasisFiles, id) as string) as Record<string, unknown>;
+      expect(kept).toMatchObject({ format: 1, harnessVersion: '1.0.0' });
+      // Nothing about the words Ferretry told it is kept.
+      expect(JSON.stringify(kept)).not.toContain('sections');
+      expect((await h.request('GET', `/v1/ferrets/${id}`)).json<FerretSummary>().outdated).toBeUndefined();
+      stale(h, id);
+      await h.clock.advance(6_000);
+      expect((await h.request('GET', `/v1/ferrets/${id}`)).json<FerretSummary>().outdated).toEqual({
+        reasons: [upgraded],
+      });
       await h.stop();
     });
 
@@ -213,7 +248,7 @@ describe('restarting ferrets', () => {
       const answer = await ask(h, { scope: 'outdated' });
       expect(answer.json<RestartResult>().queued).toEqual([{ id: old, name: 'aniya', reason: 'mid-turn' }]);
       // It becomes current by some other path before it idles: the drain drops the entry and restarts nothing.
-      h.state('ferrets').plant(FerretLaunchSectionsFiles, JSON.stringify({ format: 1, sections: {} }), old);
+      h.state('ferrets').plant(FerretLaunchBasisFiles, JSON.stringify({ format: 1, harnessVersion: '1.0.0' }), old);
       await waiting(h, old);
       await h.runJob('restart-drain');
       expect(runner.starts).toBe(1);
@@ -221,31 +256,27 @@ describe('restarting ferrets', () => {
       await h.stop();
     });
 
-    test('R-0128 GET /v1/ferrets marks a running outdated ferret with { sections }, and no ferret it cannot prove', async () => {
+    test('R-0128 GET /v1/ferrets marks a running outdated ferret with { reasons }, and no ferret it cannot prove', async () => {
       const { h, start } = await running();
       const old = await start('aniya');
       const current = await start('bodhi');
       const damaged = await start('dara');
       const stopped = await start('emre');
       stale(h, old);
-      h.state('ferrets').plant(FerretLaunchSectionsFiles, '{ not json', damaged);
-      h.state('ferrets').plant(
-        FerretLaunchSectionsFiles,
-        JSON.stringify({ format: 1, sections: { board: 'bbbb2222' } }),
-        stopped,
-      );
+      h.state('ferrets').plant(FerretLaunchBasisFiles, '{ not json', damaged);
+      h.state('ferrets').plant(FerretLaunchBasisFiles, JSON.stringify({ format: 1, harnessVersion: '0.9.0' }), stopped);
       await h.request('POST', `/v1/ferrets/${stopped}/stop`, { body: {} });
       const list = (await h.request('GET', '/v1/ferrets')).json<FerretSummary[]>();
       const marks = Object.fromEntries(list.map(summary => [summary.id, summary.outdated]));
       expect(marks).toEqual({
-        [old]: { sections: ['board'] },
+        [old]: { reasons: [upgraded] },
         [current]: undefined,
         [damaged]: undefined,
         [stopped]: undefined,
       });
       // The one view says the same.
       expect((await h.request('GET', `/v1/ferrets/${old}`)).json<FerretSummary>().outdated).toEqual({
-        sections: ['board'],
+        reasons: [upgraded],
       });
       expect((await h.request('GET', `/v1/ferrets/${current}`)).json<FerretSummary>().outdated).toBeUndefined();
       await h.stop();
@@ -256,15 +287,15 @@ describe('restarting ferrets', () => {
       const old = await start('aniya');
       stale(h, old);
       const first = await h.request('GET', '/v1/ferrets');
-      expect(first.json<FerretSummary[]>()[0]?.outdated).toEqual({ sections: ['board'] });
+      expect(first.json<FerretSummary[]>()[0]?.outdated).toEqual({ reasons: [upgraded] });
       const etag = first.headers.get('etag');
       expect(etag).toBeDefined();
       expect((await h.request('GET', '/v1/ferrets', { headers: { 'if-none-match': etag ?? '' } })).status).toBe(304);
       // It becomes current: inside the window the mark stays, after it the mark is gone and the tag moves.
-      h.state('ferrets').plant(FerretLaunchSectionsFiles, JSON.stringify({ format: 1, sections: {} }), old);
+      h.state('ferrets').plant(FerretLaunchBasisFiles, JSON.stringify({ format: 1, harnessVersion: '1.0.0' }), old);
       await h.clock.advance(4_000);
       expect((await h.request('GET', '/v1/ferrets')).json<FerretSummary[]>()[0]?.outdated).toEqual({
-        sections: ['board'],
+        reasons: [upgraded],
       });
       await h.clock.advance(1_000);
       const after = await h.request('GET', '/v1/ferrets', { headers: { 'if-none-match': etag ?? '' } });

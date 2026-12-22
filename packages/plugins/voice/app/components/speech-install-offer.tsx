@@ -25,11 +25,21 @@ export interface SpeechInstallNoticeProps {
   readonly onDismiss: () => void;
   /** Speech is ready on the machine: start listening (called once). */
   readonly onReady?: () => void;
+  /** Whether ready speech will start voice mode here (not when the person has moved on); absent, it will. */
+  readonly startsItself?: () => boolean;
   /** A control beside Install and Dismiss (the jump to Settings, when nothing can run voice mode as it is). */
   readonly extra?: ReactNode;
 }
 
-export function SpeechInstallNotice({ client, offer, sentence, onDismiss, onReady, extra }: SpeechInstallNoticeProps) {
+export function SpeechInstallNotice({
+  client,
+  offer,
+  sentence,
+  onDismiss,
+  onReady,
+  startsItself,
+  extra,
+}: SpeechInstallNoticeProps) {
   const api = useMemo(() => apiClientOver(client), [client]);
   const [phase, setPhase] = useState<Phase>(offer.installing ? 'installing' : 'offer');
   const [bytes, setBytes] = useState({ done: 0, size: offer.sizeBytes });
@@ -95,7 +105,7 @@ export function SpeechInstallNotice({ client, offer, sentence, onDismiss, onRead
     <div className="fy-voice-mode-notice fy-voice-mode-notice--offer" data-voice-mode-notice="" role="alert">
       <span>
         {phase === 'ready'
-          ? `Speech is ready on ${offer.machine}. Starting voice mode…`
+          ? `Speech is ready on ${offer.machine}. ${startsItself?.() === false ? 'Press Talk to start.' : 'Starting voice mode…'}`
           : phase === 'installing'
             ? `Installing speech on ${offer.machine}: ${megabytes(bytes.done)} of ${megabytes(bytes.size)}.`
             : sentence}

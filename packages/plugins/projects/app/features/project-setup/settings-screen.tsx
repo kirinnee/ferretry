@@ -18,6 +18,7 @@ import {
   type ProjectReposAnswer,
   PROJECTS_CONNECT_ACCOUNT_HOOK,
   type RemoveProjectRequest,
+  projectSettingsPath,
 } from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -36,7 +37,9 @@ import { DefaultsSection } from './sections/defaults-section.tsx';
 import { HomeProfileSection } from './sections/home-profile-section.tsx';
 import { homeProfileSummary, profileProblem } from './home-profile-model.ts';
 import { MergingSection } from './sections/merging-section.tsx';
-import { HELD_WORDS, mergeSummary } from './merging-model.ts';
+import { heldWords, mergeSummary } from './merging-model.ts';
+import { inForceOf, useMergeConsent, waitingOf } from './use-merge-consent.ts';
+import { useConfigFileChanges } from '../../lib/use-config-file-changes.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
 import { ArchiveSection } from '../archive/archive-section.tsx';
@@ -75,6 +78,18 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const saved = useProjectSettings(client, project.id);
+  // Bumped when copied settings were applied: the domain panels read their files again without being remounted.
+  const [appliedCopies, setAppliedCopies] = useState(0);
+  const reloadSaved = saved.reload;
+  // What is in FORCE for merging, read by this screen (not by the section, which is not mounted while it is folded).
+  const consent = useMergeConsent(client, project.id);
+  const reloadConsent = consent.reload;
+  const onCopiedApplied = useCallback(() => {
+    reloadSaved();
+    // Copied settings applied here may have changed the consent too: what is in force is read again, the old answer forgotten.
+    reloadConsent(true);
+    setAppliedCopies(known => known + 1);
+  }, [reloadSaved, reloadConsent]);
   const toggle = (id: string) => () => setOpenId(known => (known === id ? null : id));
   const loopsOffered = usePluginOffered(daemon, DOMAIN_FILES.loops.plugin);
   const toolsOffered = usePluginOffered(daemon, DOMAIN_FILES.tools.plugin);
@@ -135,6 +150,8 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   // DEFAULTS. The runtime picked ('' is the machine's) against the one the file names.
   const [runtime, setRuntime] = useState('');
   const [savedRuntime, setSavedRuntime] = useState('');
+  // The pick the daemon holds for the owner's confirm: picking the one in effect again is then a change (it withdraws the waiting one).
+  const [waitingRuntime, setWaitingRuntime] = useState<string | null>(null);
   const [adopting, setAdopting] = useState(false);
   const defaultsSave = useSave();
   const whose = useMemo(
@@ -143,9 +160,11 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   );
   const saveRuntime = (): void =>
     defaultsSave.run(async () => {
-      await saveDefaultRuntime(client, project.id, runtime);
-      setSavedRuntime(runtime);
+      const written = await saveDefaultRuntime(client, project.id, runtime);
+      if (written !== 'held') setSavedRuntime(runtime);
+      setWaitingRuntime(written === 'held' ? runtime : null);
       saved.reload();
+      return written;
     });
 
   // HOME PROFILE. The browser profile picked ('' is the machine's) against the one the file names; saved by this section alone.
@@ -159,28 +178,54 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const profileFault = profileProblem(profile);
   const saveProfile = (): void => {
     profileSave.run(async () => {
-      await saveHomeProfile(client, project.id, profile);
+      const written = await saveHomeProfile(client, project.id, profile);
       saved.reload();
+      return written;
     });
   };
 
-  // MERGING (owner, Q4). The choice is the screen's own; `always` is held for the owner's confirm, and the screen says so.
-  const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
-  const [merge, setMerge] = useState<MergeConsentSetting>('ask');
-  const [mergeHeld, setMergeHeld] = useState(false);
-  const [mergeTick, setMergeTick] = useState(0);
-  const mergeSave = useSave();
-  // The file's own value is the starting point once it has been read, and again after a save lands.
+  // MERGING (owner, Q4). What is in force and what the file says are read as ONE round (use-merge-consent.ts), so "waiting" only ever
+  // compares two answers of the same round. The radios start from what is IN FORCE and choose nothing while that is unknown; a choice
+  // that waits for the owner's confirm stands BESIDE them as "Waiting for you". `choice` is only what the person clicked or just
+  // saved: a read never sets it back.
+  const inForce = inForceOf(consent.round);
+  const waitingMerge = waitingOf(consent.round);
+  const [choice, setChoice] = useState<MergeConsentSetting | null>(null);
+  const merge: MergeConsentSetting | null = choice ?? inForce ?? null;
+  // A choice that is what is in force, with nothing waiting, is not a click any more (a save landed, or it was clicked back).
   useEffect(() => {
-    if (fileMerge !== undefined && !mergeHeld) setMerge(fileMerge);
-  }, [fileMerge, mergeHeld]);
-  const saveMerge = (): void =>
+    if (choice !== null && choice === inForce && waitingMerge === null) setChoice(null);
+  }, [choice, inForce, waitingMerge]);
+  // The choice a held save was made with, for the words under the bar.
+  const [heldChoice, setHeldChoice] = useState<MergeConsentSetting | null>(null);
+  // The round that was on screen when that save was held: the "no second save" guard counts only until a round READ AFTER the save is
+  // there; from then on `waitingMerge` decides (a held Always dropped elsewhere can be saved again).
+  const [heldAtRound, setHeldAtRound] = useState<typeof consent.round | null>(null);
+  // The choice an APPLIED save sent: while what is in force is unknown (slow, or its read failed) it is the one thing known, so
+  // saving it again is no change, and any other choice can still be saved.
+  const [appliedChoice, setAppliedChoice] = useState<MergeConsentSetting | null>(null);
+  const mergeSave = useSave();
+  const resetMergeSave = mergeSave.reset;
+  const mergeSaveState = mergeSave.state;
+  const saveMerge = (pick: MergeConsentSetting): void =>
     mergeSave.run(async () => {
-      const written = await saveMergeSetting(client, project.id, merge);
-      setMergeHeld(written === 'held');
-      setMergeTick(known => known + 1);
+      const written = await saveMergeSetting(client, project.id, pick);
+      setHeldChoice(written === 'held' ? pick : null);
+      setHeldAtRound(written === 'held' ? consent.round : null);
+      setAppliedChoice(written === 'held' ? null : pick);
+      // Held: not in force, so the radios go back to what is. Applied: the choice is what the PUT said, and "In force now" says
+      // "Checking…" (never the old value) until the round has been read again.
+      setChoice(written === 'held' ? null : pick);
+      reloadConsent(written !== 'held');
       saved.reload();
+      return written;
     });
+  // The file moved (a confirm made elsewhere, `fy`, a ferret, another device): the round is read again. The words of this page's own
+  // save ("Saved", the held words) stay until the next click or save, whenever the frame arrives.
+  useConfigFileChanges(client, projectSettingsPath(project.id), () => {
+    reloadConsent(false);
+    saved.reload();
+  });
 
   // ARCHIVE. Cleaning merged worktrees first is Tidy's act on the rows it listed; a failed cleanup stops before anything is archived.
   const archiving = useSave();
@@ -234,7 +279,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           className="m-0 text-ui text-muted"
         />
       </div>
-      <ProposalCard client={client} projectId={project.id} onApplied={saved.reload} />
+      <ProposalCard client={client} projectId={project.id} onApplied={onCopiedApplied} />
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
         <div className="grid min-w-0 content-start gap-panel">
           {panel(
@@ -314,7 +359,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               <SaveBar
                 section="defaults"
                 state={defaultsSave.state}
-                changed={runtime !== savedRuntime}
+                changed={runtime !== (waitingRuntime ?? savedRuntime)}
                 blocked={adopting}
                 onSave={saveRuntime}
               />
@@ -342,29 +387,35 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           {panel(
             'merging',
             SECTION_TITLES.merging,
-            mergeSummary(fileMerge),
+            mergeSummary(inForce),
             <>
               <MergingSection
-                client={client}
-                projectId={project.id}
                 value={merge}
-                onChange={choice => {
-                  setMerge(choice);
-                  setMergeHeld(false);
+                onChange={pick => {
+                  setChoice(pick);
+                  if (pick !== heldChoice) setHeldChoice(null);
+                  if (mergeSaveState.phase !== 'saving') resetMergeSave();
                 }}
-                savedTick={mergeTick}
-                disabled={mergeSave.state.phase === 'saving'}
+                round={consent.round}
+                waiting={waitingMerge}
+                inForce={inForce}
+                onKeep={() => {
+                  if (inForce !== undefined) saveMerge(inForce);
+                }}
+                disabled={mergeSaveState.phase === 'saving'}
               />
-              {mergeHeld ? (
-                <p className="m-0 text-meta text-warn" role="status" data-merging-held="">
-                  {HELD_WORDS}
-                </p>
-              ) : null}
               <SaveBar
                 section="merging"
-                state={mergeSave.state}
-                changed={fileMerge !== undefined && merge !== fileMerge && !mergeHeld}
-                onSave={saveMerge}
+                state={mergeSaveState}
+                heldNote={heldWords(heldChoice ?? merge ?? 'ask')}
+                changed={
+                  choice !== null &&
+                  choice !== waitingMerge &&
+                  !(heldChoice !== null && consent.round === heldAtRound && choice === heldChoice) &&
+                  !(inForce === undefined && choice === appliedChoice) &&
+                  (inForce === undefined || choice !== inForce || waitingMerge !== null)
+                }
+                onSave={() => (merge === null ? undefined : saveMerge(merge))}
               />
             </>,
           )}
@@ -373,21 +424,27 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               'loops',
               DOMAIN_FILES.loops.title,
               DOMAIN_FILES.loops.blurb,
-              <LoopsFilePanel client={client} projectId={project.id} />,
+              <LoopsFilePanel client={client} projectId={project.id} reloadKey={appliedCopies} />,
             )}
           {toolsOffered &&
             panel(
               'tools',
               DOMAIN_FILES.tools.title,
               DOMAIN_FILES.tools.blurb,
-              <ToolsFilePanel client={client} projectId={project.id} />,
+              <ToolsFilePanel client={client} projectId={project.id} reloadKey={appliedCopies} />,
             )}
           {pullsOffered &&
             panel(
               'pulls',
               DOMAIN_FILES.pulls.title,
               DOMAIN_FILES.pulls.blurb,
-              <PullsFilePanel client={client} daemon={daemon} projectId={project.id} onNavigate={onNavigate} />,
+              <PullsFilePanel
+                client={client}
+                daemon={daemon}
+                projectId={project.id}
+                onNavigate={onNavigate}
+                reloadKey={appliedCopies}
+              />,
             )}
           {boardOffered &&
             panel(

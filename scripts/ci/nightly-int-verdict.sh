@@ -70,14 +70,17 @@ emit_output() {
 # What a run's integration part is, from GitHub: the integration set is a matrix of `Integration Shards (<part>)` jobs and one judge
 # job named `${job_name}` that needs them. Prints `success` when the judge ended green, `active` while any of it is not over (a shard
 # going, the judge not listed or not started yet), the conclusion of the first part or judge that ended NOT green (a shard that failed
-# or timed out is red at once, even while the judge still runs), and `none` when the run has none of these jobs (never reached them,
+# or timed out is red at once, even while the judge still runs; so is a nightly `Performance Tests` job that did not end green, which a green judge
+# does not cover), and `none` when the run has none of these jobs (never reached them,
 # or the gate skipped them: a skipped judge also prints `skipped`).
 int_state() {
   gh api "repos/${GITHUB_REPOSITORY:-}/actions/runs/$1/jobs" --jq "
     ([.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first) as \$judge
     | [.jobs[] | select(.name | startswith(\"Integration Shards\")) | (.conclusion // \"active\")] as \$shards
     | ([\$shards[] | select(. != \"active\" and . != \"success\")] | first) as \$bad
+    | ([.jobs[] | select(.name == \"Performance Tests\") | (.conclusion // \"active\")] | first) as \$perf
     | if \$bad != null then \$bad
+      elif \$judge == \"success\" and \$perf != null and \$perf != \"success\" and \$perf != \"skipped\" then \$perf
       elif \$judge != null and \$judge != \"active\" then \$judge
       elif \$judge == null and (\$shards | length) == 0 then \"none\"
       else \"active\" end"
@@ -280,6 +283,21 @@ verdict() {
     echo "| --- | --- | --- | --- | --- | --- | --- |"
   } >"${report}"
   [[ ${int_result} == "success" ]] || red=1
+  # The performance tier runs beside the integration set in the nightly (int-after.yaml's `perf` job) and a red one makes the night red:
+  # FY_NIGHTLY_PERF_RESULT is that job's result; empty or skipped is no verdict, so the checks that never set it are unchanged.
+  local perf_result="${FY_NIGHTLY_PERF_RESULT:-}"
+  if [[ -n ${perf_result} && ${perf_result} != "success" && ${perf_result} != "skipped" ]]; then
+    red=1
+    echo "❌ performance tests: ${perf_result}" >&2
+    echo "Performance tests: **${perf_result}** (the \`perf-results\` artifact of ${run_url}).  " >>"${report}"
+  fi
+  # The FULL COUNTS (int-after.yaml's `full-counts` job: the tests that run FY_TEST_FULL=1 versions, config/full-tests.txt) are judged the same way.
+  local full_result="${FY_NIGHTLY_FULL_RESULT:-}"
+  if [[ -n ${full_result} && ${full_result} != "success" && ${full_result} != "skipped" ]]; then
+    red=1
+    echo "❌ full-count tests: ${full_result}" >&2
+    echo "Full-count tests (FY_TEST_FULL=1): **${full_result}** (the log of the \`full-counts\` job of ${run_url}).  " >>"${report}"
+  fi
   local detail="${work}/detail.md"
   : >"${detail}"
   local shard
@@ -393,11 +411,15 @@ settle_issue() {
   } >"${body}"
   if [[ -n ${number} ]]; then
     gh issue comment "${number}" --body-file "${body}"
+    [[ -z ${FY_NIGHTLY_OWNER:-} ]] || gh issue edit "${number}" --add-assignee "${FY_NIGHTLY_OWNER}" || true
     echo "📝 commented on issue #${number}"
     return 0
   fi
   gh label create "${issue_label}" --color B60205 --description "The nightly full integration set is red" 2>/dev/null || true
-  gh issue create --title "${issue_title}" --label "${issue_label}" --body-file "${body}"
+  # The named owner (FY_NIGHTLY_OWNER, set once in int-after.yaml) is assigned, so a red night reaches a person, not a channel.
+  local assignee=()
+  [[ -z ${FY_NIGHTLY_OWNER:-} ]] || assignee=(--assignee "${FY_NIGHTLY_OWNER}")
+  gh issue create --title "${issue_title}" --label "${issue_label}" "${assignee[@]}" --body-file "${body}"
 }
 
 case "${1:-}" in

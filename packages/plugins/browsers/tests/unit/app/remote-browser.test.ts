@@ -17,6 +17,7 @@ import {
   remoteKeyText,
   remotePageLabel,
   remotePointerButton,
+  remoteScaleForDevice,
   remoteViewportForContainer,
   runRemoteBrowserAction,
   streamWantsConfirmation,
@@ -86,6 +87,70 @@ describe('remote browser transport', () => {
     ).rejects.toThrow();
   });
 
+  it('resizes without a scale a daemon refuses, once, and asks it for none until the connection is made afresh', async () => {
+    // Arrange: a daemon older than this app, whose strict action schema refuses a field it does not know
+    const asks: unknown[] = [];
+    const older = recordingClient((route, init) => {
+      if (route !== ACT) return status;
+      asks.push(init?.body);
+      if ((init?.body as { scale?: number } | undefined)?.scale !== undefined)
+        throw refusal(400, 'the request body is invalid', 'invalid_request');
+      return { status };
+    });
+    const daemon = browserDaemon(older.client);
+    const scope = daemonSessionScope(daemon, 'same/session');
+
+    // Act
+    const first = await runRemoteBrowserAction(daemon, scope, { action: 'resize', width: 390, height: 700, scale: 2 });
+    const second = await runRemoteBrowserAction(daemon, scope, { action: 'resize', width: 390, height: 640, scale: 2 });
+
+    // Assert: refused once, retried without it at once, and never asked again on this connection
+    expect(first).toEqual({ status });
+    expect(second).toEqual({ status });
+    expect(asks).toEqual([
+      { action: 'resize', width: 390, height: 700, scale: 2 },
+      { action: 'resize', width: 390, height: 700 },
+      { action: 'resize', width: 390, height: 640 },
+    ]);
+
+    // A newer daemon on a new connection is asked with it again, and any other refusal is still a failure.
+    const newer = recordingClient(() => ({ status }));
+    const fresh = browserDaemon(newer.client);
+    await runRemoteBrowserAction(fresh, daemonSessionScope(fresh, 'same/session'), {
+      action: 'resize',
+      width: 390,
+      height: 700,
+      scale: 2,
+    });
+    expect(newer.calls[0]?.init?.body).toEqual({ action: 'resize', width: 390, height: 700, scale: 2 });
+    const forbidden = browserDaemon(
+      recordingClient(() => {
+        throw refusal(403, 'no', 'forbidden');
+      }).client,
+    );
+    await expect(
+      runRemoteBrowserAction(forbidden, daemonSessionScope(forbidden, 'same/session'), {
+        action: 'resize',
+        width: 390,
+        height: 700,
+        scale: 2,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    const dead = browserDaemon(
+      recordingClient(() => {
+        throw new Error('gone');
+      }).client,
+    );
+    await expect(
+      runRemoteBrowserAction(dead, daemonSessionScope(dead, 'same/session'), {
+        action: 'resize',
+        width: 390,
+        height: 700,
+        scale: 2,
+      }),
+    ).rejects.toThrow('gone');
+  });
+
   it('stamps the request id on the action mutation only', async () => {
     const { client, calls } = scripted();
     const daemon = browserDaemon(client);
@@ -132,6 +197,24 @@ describe('remote browser transport', () => {
     expect(calls[2]?.init?.query).toEqual({ viewer: 'minted-by-the-daemon' });
     expect(calls[3]?.init).not.toHaveProperty('query');
     expect(slot.current()).toBeUndefined();
+  });
+
+  it('hands on the word that a picture stopped, and no other text', () => {
+    const sockets = socketClient();
+    const daemon = browserDaemon(sockets.client);
+    const slot = browserViewerSlot();
+    const socket = remoteBrowserSocketFactory(daemon, daemonSessionScope(daemon, 's1', slot));
+    const heard: unknown[] = [];
+    socket.addEventListener('message', event => heard.push((event as MessageEvent).data));
+    sockets.daemon.open();
+    for (const text of ['{"viewer":"first"}', '{"pictureStopped":""}', '{"pictureStopped":"p1","x":1}', 'not json'])
+      sockets.daemon.frame(text);
+    expect(heard).toEqual([]);
+
+    sockets.daemon.frame('{"pictureStopped":"p1"}');
+
+    expect(heard).toEqual(['{"pictureStopped":"p1"}']);
+    expect(slot.current()).toBe('first');
   });
 
   it('B1 ignores a hello that is not the daemon’s shape, and an ended stream never clears a newer stream’s id', () => {
@@ -390,10 +473,38 @@ describe('remote browser frame and geometry helpers', () => {
       kind: 'tagged',
       pageId: 'page-a',
       jpegBytes: message.slice(13),
+      scale: 1,
     });
     // A multi-byte page id is measured in BYTES, not code units, on both sides.
     const wide = daemonFrameEnvelope('päge', [9]);
-    expect(decodeRemoteBrowserFrame(wide)).toEqual({ kind: 'tagged', pageId: 'päge', jpegBytes: wide.slice(12) });
+    expect(decodeRemoteBrowserFrame(wide)).toEqual({
+      kind: 'tagged',
+      pageId: 'päge',
+      jpegBytes: wide.slice(12),
+      scale: 1,
+    });
+  });
+
+  it('reads the scale a version-2 frame was drawn at, and refuses one it cannot trust', () => {
+    const id = new TextEncoder().encode('page-a');
+    const scaled = (quarters: number, version = 2): ArrayBuffer => {
+      const bytes = new Uint8Array(8 + id.length + 2);
+      bytes.set([0x46, 0x59, 0x42, 0x46, version]);
+      new DataView(bytes.buffer).setUint16(5, id.length, false);
+      bytes[7] = quarters;
+      bytes.set(id, 8);
+      bytes.set([7, 8], 8 + id.length);
+      return bytes.buffer;
+    };
+    const frame = decodeRemoteBrowserFrame(scaled(8));
+    expect(frame).toMatchObject({ pageId: 'page-a', scale: 2 });
+    expect([...new Uint8Array(frame?.jpegBytes ?? new ArrayBuffer(0))]).toEqual([7, 8]);
+    expect(decodeRemoteBrowserFrame(scaled(10))?.scale).toBe(2.5);
+    expect(decodeRemoteBrowserFrame(scaled(12))?.scale).toBe(3);
+    // A scale outside 1..3, or a version nobody wrote, is no frame at all rather than a picture shown at a wrong size.
+    for (const quarters of [0, 3, 13, 255]) expect(decodeRemoteBrowserFrame(scaled(quarters))).toBeNull();
+    expect(decodeRemoteBrowserFrame(scaled(8, 3))).toBeNull();
+    expect(decodeRemoteBrowserFrame(new Uint8Array([0x46, 0x59, 0x42, 0x46, 2, 0, 1]).buffer)).toBeNull();
   });
 
   it('rejects the pre-Ferretry magic instead of serving its header as pixels', () => {
@@ -440,6 +551,7 @@ describe('remote browser frame and geometry helpers', () => {
       kind: 'tagged',
       pageId: 'a'.repeat(128),
       jpegBytes: new Uint8Array([1]).buffer,
+      scale: 1,
     });
   });
 
@@ -447,6 +559,10 @@ describe('remote browser frame and geometry helpers', () => {
     expect(remoteViewportForContainer(12.4, 900.7, 'responsive')).toEqual({ width: 320, height: 901 });
     expect(remoteViewportForContainer(3000, 3000, 'responsive')).toEqual({ width: 1920, height: 1200 });
     expect(remoteViewportForContainer(10, 10, 'desktop')).toEqual({ width: 1280, height: 800 });
+    // A screen asks for its device pixel ratio in quarters, from 1 to 2 (a 3x phone asks for 2); a ratio it cannot read asks for 1.
+    expect([1, 1.5, 2, 2.625, 3.4, 0.5, Number.NaN, Number.POSITIVE_INFINITY].map(remoteScaleForDevice)).toEqual([
+      1, 1.5, 2, 2, 2, 1, 1, 1,
+    ]);
     expect(remoteViewportForContainer(Number.NaN, 1, 'responsive')).toBeNull();
     expect(remoteCanvasPoint({ left: 10, top: 10, width: 100, height: 50 }, 200, 100, 200, -2)).toEqual({
       x: 199,

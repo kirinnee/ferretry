@@ -29,13 +29,13 @@ const ids = (rows: readonly { readonly card: { readonly task: { readonly id: str
 
 const board = () =>
   boardModelOf([
-    boardTask('F18', { owner: SELF, laneId: 'plan', title: 'Board system' }),
-    boardTask('F20', { owner: SELF, laneId: 'review' }),
-    boardTask('F21', { owner: 'someone', assignee: SELF, laneId: 'todo' }),
-    boardTask('F30', { owner: KID, laneId: 'implement' }),
-    boardTask('F31', { owner: 'nobody', laneId: 'implement', parent: { id: 'F30' } }),
-    boardTask('F32', { owner: GRANDKID, laneId: 'todo' }),
-    boardTask('F99', { owner: 'other', laneId: 'implement' }),
+    boardTask('F18', { owner: SELF, laneId: 'spec', lane: 'spec', title: 'Board system' }),
+    boardTask('F20', { owner: SELF, laneId: 'built', lane: 'built' }),
+    boardTask('F21', { owner: 'someone', assignee: SELF, laneId: 'new', lane: 'new' }),
+    boardTask('F30', { owner: KID, laneId: 'doing', lane: 'doing' }),
+    boardTask('F31', { owner: 'nobody', laneId: 'doing', lane: 'doing', parent: { id: 'F30' } }),
+    boardTask('F32', { owner: GRANDKID, laneId: 'new', lane: 'new' }),
+    boardTask('F99', { owner: 'other', laneId: 'doing', lane: 'doing' }),
   ]);
 
 describe('descendantSessionIds', () => {
@@ -56,8 +56,8 @@ describe('chatCards', () => {
     const tasks = chatTasks(await board(), who());
     expect(tasks.focus?.task.id).toBe('F18');
     expect(tasks.owned.map(group => [group.laneName, ids(group.cards.map(c => ({ card: c })))])).toEqual([
-      ['Todo', ['F21']],
-      ['Review/CI', ['F20']],
+      ['New', ['F21']],
+      ['Built', ['F20']],
     ]);
     expect(ids(tasks.children)).toEqual(['F30', 'F31', 'F32']);
   });
@@ -116,10 +116,10 @@ describe('chatCards lanes (the Kanban)', () => {
   it('has one column per lane that holds a drawn card, in lane order, each card once', async () => {
     const tasks = chatTasks(await board(), who());
     expect(lanesOf(tasks)).toEqual([
-      ['Todo', 'backlog', ['F21', 'F32']],
-      ['Plan/Design', 'active', ['F18']],
-      ['Implement', 'active', ['F30', 'F31']],
-      ['Review/CI', 'review', ['F20']],
+      ['New', 'backlog', ['F21', 'F32']],
+      ['Spec', 'active', ['F18']],
+      ['Doing', 'active', ['F30', 'F31']],
+      ['Built', 'shipped', ['F20']],
     ]);
     expect(tasks.lanes.reduce((sum, lane) => sum + lane.cards.length, 0)).toBe(tasks.total);
   });
@@ -128,12 +128,6 @@ describe('chatCards lanes (the Kanban)', () => {
     const tasks = chatTasks(await board(), who());
     expect(tasks.lanes.every(lane => lane.cards.length > 0)).toBe(true);
     expect(tasks.lanes.flatMap(lane => lane.cards.map(c => c.task.id))).not.toContain('F99');
-  });
-
-  it('keeps a card the project has no lanes for in an Unplaced column', async () => {
-    const model = await boardModelOf([boardTask('F40', { owner: SELF, laneId: 'gone-lane' })]);
-    const tasks = chatTasks(model, who({ focus: null }));
-    expect(lanesOf(tasks)).toEqual([['Unplaced', null, ['F40']]]);
   });
 
   it('is empty when the ferret has nothing', async () => {
@@ -152,12 +146,12 @@ describe('chatDrawn and chatSiblings', () => {
     const tasks = chatTasks(await board(), who());
     const siblings = chatSiblings(tasks);
     expect(siblings.map(s => [s.task.id, s.laneName])).toEqual([
-      ['F18', 'Plan/Design'],
-      ['F21', 'Todo'],
-      ['F20', 'Review/CI'],
-      ['F30', 'Implement'],
-      ['F31', 'Implement'],
-      ['F32', 'Todo'],
+      ['F18', 'Spec'],
+      ['F21', 'New'],
+      ['F20', 'Built'],
+      ['F30', 'Doing'],
+      ['F31', 'Doing'],
+      ['F32', 'New'],
     ]);
   });
 });
@@ -171,7 +165,9 @@ describe('chatChip', () => {
   });
 
   it('names the card, its lane and how it is doing', async () => {
-    const model = await boardModelOf([boardTask('F18', { owner: SELF, laneId: 'plan', title: 'Board system' })]);
+    const model = await boardModelOf([
+      boardTask('F18', { owner: SELF, laneId: 'spec', lane: 'spec', title: 'Board system' }),
+    ]);
     const tasks = chatTasks(model, who());
     const found = tasks.focus;
     const chip = chatChip(focus, found, found === null ? undefined : tasks.places.get(found.key), 'ready');
@@ -179,12 +175,12 @@ describe('chatChip', () => {
       kind: 'card',
       ref: formatTaskRef(focus),
       title: 'Board system',
-      lane: 'Plan/Design',
+      lane: 'Spec',
       activity: 'active',
       tone: 'ok',
     });
     if (chip.kind !== 'card') throw new Error('expected a card chip');
-    expect(chatTaskLabel(chip)).toBe('&F18 (Plan/Design)');
+    expect(chatTaskLabel(chip)).toBe('&F18 (Spec)');
   });
 
   it.each([
@@ -219,11 +215,11 @@ describe('chatCards and "Internal"', () => {
     boardModelOf(tasks, { ...NO_BOARD_FILTERS, agents: true });
   const mixed = () =>
     everyTask([
-      originTask('F18', 'human', null, { owner: SELF, laneId: 'plan' }),
-      originTask('F20', 'agent', { id: 'F18' }, { owner: SELF, laneId: 'plan', parent: { id: 'F18' } }),
-      originTask('F21', 'human', null, { owner: SELF, laneId: 'plan' }),
-      originTask('F30', 'agent', null, { owner: KID, laneId: 'implement' }),
-      originTask('F31', 'human', null, { owner: KID, laneId: 'implement' }),
+      originTask('F18', 'human', null, { owner: SELF, laneId: 'spec', lane: 'spec' }),
+      originTask('F20', 'agent', { id: 'F18' }, { owner: SELF, laneId: 'spec', lane: 'spec', parent: { id: 'F18' } }),
+      originTask('F21', 'human', null, { owner: SELF, laneId: 'spec', lane: 'spec' }),
+      originTask('F30', 'agent', null, { owner: KID, laneId: 'doing', lane: 'doing' }),
+      originTask('F31', 'human', null, { owner: KID, laneId: 'doing', lane: 'doing' }),
     ]);
   const drawn = (tasks: ReturnType<typeof chatTasks>) => chatDrawn(tasks).map(c => c.task.id);
 
@@ -239,11 +235,7 @@ describe('chatCards and "Internal"', () => {
     const tasks = chatTasks(await mixed(), who({ agents: true }));
     expect(tasks.total).toBe(5);
     expect(tasks.hiddenAgents).toBe(0);
-    expect(tasks.lanes.find(lane => lane.name === 'Plan/Design')?.cards.map(c => c.task.id)).toEqual([
-      'F18',
-      'F20',
-      'F21',
-    ]);
+    expect(tasks.lanes.find(lane => lane.name === 'Spec')?.cards.map(c => c.task.id)).toEqual(['F18', 'F20', 'F21']);
     expect([...tasks.under]).toEqual([tasks.lanes[0]?.cards[1]?.key ?? '']);
     expect(drawn(tasks)).toContain('F30');
   });
@@ -265,34 +257,33 @@ describe('chatCards and "Internal"', () => {
     // Shaped like the owner's report: a top-level lead's tasks are `origin: human` (only the owner talks in its
     // chat), but the daemon stored `askedBy: agent` where the ask's words did not match an owner message.
     const filed = (id: string, laneId: string, extra: Record<string, unknown> = {}) =>
-      boardTask(id, { owner: SELF, laneId, origin: 'human', askedBy: 'agent', ...extra });
+      boardTask(id, { owner: SELF, laneId, lane: laneId, origin: 'human', askedBy: 'agent', ...extra });
     const model = await everyTask([
-      filed('F137', 'todo', { askedBy: 'person' }),
-      filed('F246', 'todo', { askedBy: 'person', parent: { id: 'F240' } }),
-      filed('I7', 'todo', { kind: 'infra' }),
-      filed('F240', 'implement'),
-      filed('F568', 'implement'),
-      filed('F559', 'implement', { askedBy: 'person' }),
-      filed('F304', 'merged'),
-      filed('F283', 'released'),
-      filed('F291', 'released', { askedBy: 'person' }),
-      originTask('F144', 'agent', null, { owner: SELF, laneId: 'released' }),
+      filed('F137', 'new', { askedBy: 'person' }),
+      filed('F246', 'new', { askedBy: 'person', parent: { id: 'F240' } }),
+      filed('I7', 'new', { kind: 'infra' }),
+      filed('F240', 'doing'),
+      filed('F568', 'doing'),
+      filed('F559', 'doing', { askedBy: 'person' }),
+      filed('F304', 'built'),
+      filed('F283', 'built'),
+      filed('F291', 'built', { askedBy: 'person' }),
+      originTask('F144', 'agent', null, { owner: SELF, laneId: 'built', lane: 'built' }),
     ]);
     const tasks = chatTasks(model, who({ focus: null }));
     expect(drawn(tasks).sort()).toEqual(['F137', 'F240', 'F246', 'F283', 'F291', 'F304', 'F559', 'F568', 'I7']);
     expect(tasks.total).toBe(9);
     expect(tasks.hiddenAgents).toBe(1);
     expect(tasks.lanes.map(lane => [lane.name, lane.cards.map(c => c.task.id).sort()])).toEqual([
-      ['Todo', ['F137', 'F246', 'I7']],
-      ['Implement', ['F240', 'F559', 'F568']],
-      ['Merged', ['F304']],
-      ['Released', ['F283', 'F291']],
+      ['New', ['F137', 'F246', 'I7']],
+      ['Doing', ['F240', 'F559', 'F568']],
+      ['Built', ['F283', 'F291', 'F304']],
     ]);
   });
 
   it('hides a sub-card the owner’s lead made for itself (origin human, askedBy agent) like the Board does, and keeps its top-level sibling', async () => {
     const both = (id: string, extra: Record<string, unknown> = {}) =>
-      boardTask(id, { owner: SELF, laneId: 'todo', origin: 'human', askedBy: 'agent', ...extra });
+      boardTask(id, { owner: SELF, laneId: 'new', lane: 'new', origin: 'human', askedBy: 'agent', ...extra });
     const model = await everyTask([both('F1'), both('F2', { parent: { id: 'F1' } }), both('F3')]);
     const off = chatTasks(model, who({ focus: null }));
     expect(drawn(off).sort()).toEqual(['F1', 'F3']);
@@ -312,7 +303,5 @@ describe('chatCards and "Internal"', () => {
   it('carries each column’s board and lane id so a drop can be placed', async () => {
     const tasks = chatTasks(await mixed(), who());
     expect(tasks.lanes.every(lane => lane.laneId !== null && lane.groupKey !== '')).toBe(true);
-    const model = await boardModelOf([boardTask('F40', { owner: SELF, laneId: 'gone-lane' })]);
-    expect(chatTasks(model, who({ focus: null })).lanes[0]).toMatchObject({ laneId: null });
   });
 });

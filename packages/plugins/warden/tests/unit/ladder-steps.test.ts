@@ -3,13 +3,24 @@ import should from 'should';
 import { type LadderLook, ladderRows, type WardenRuntimeState } from '../../daemon/lib/index.ts';
 
 const at = '2026-12-19T10:00:00.000Z';
-const state = (interrupted: WardenRuntimeState['interrupted']): WardenRuntimeState => ({ interrupted });
+const state = (episodes: WardenRuntimeState['recoveryEpisodes']): WardenRuntimeState => ({
+  recoveryEpisodes: episodes,
+});
 const allow = () => true;
 
 describe('the ladder rows the status route reads', () => {
+  it.each(['login_waiting', 'login_lapsed', 'login_ended', 'login_renewed'] as const)(
+    'should show current %s ahead of an old interrupt',
+    step => {
+      const held = state({ a: { episode: at, at, launch: 'L1', phase: 'pressed' } });
+      should(ladderRows(held, ['a'], () => ({ step }), allow)).deepEqual([{ ferret: 'a', step }]);
+    },
+  );
   it('should say "interrupted" for an episode whose Escape was confirmed, with the time it was pressed', () => {
     // Arrange
-    const held = state({ a: { at, launch: 'L1', phase: 'pressed', pressedAt: '2026-12-19T10:01:00.000Z' } });
+    const held = state({
+      a: { episode: at, at, launch: 'L1', phase: 'pressed', pressedAt: '2026-12-19T10:01:00.000Z' },
+    });
 
     // Act
     const rows = ladderRows(held, [], () => undefined, allow);
@@ -21,7 +32,9 @@ describe('the ladder rows the status route reads', () => {
   it.each(['intended', 'stop-requested', 'stopped'] as const)(
     'should say no step for an episode in the %s phase: Escape was not confirmed, or the ferret is being stopped',
     phase => {
-      should(ladderRows(state({ a: { at, launch: 'L1', phase } }), ['a'], () => undefined, allow)).deepEqual([]);
+      should(
+        ladderRows(state({ a: { episode: at, at, launch: 'L1', phase } }), ['a'], () => undefined, allow),
+      ).deepEqual([]);
     },
   );
 
@@ -44,7 +57,7 @@ describe('the ladder rows the status route reads', () => {
 
   it('should let the higher, durable step win over the monitor’s', () => {
     // Arrange
-    const held = state({ a: { at, launch: 'L1', phase: 'pressed' } });
+    const held = state({ a: { episode: at, at, launch: 'L1', phase: 'pressed' } });
 
     // Act
     const rows = ladderRows(held, ['a'], () => ({ step: 'nudged', since: at }), allow);
@@ -56,8 +69,8 @@ describe('the ladder rows the status route reads', () => {
   it('should show a reader only the ferrets it may read', () => {
     // Arrange
     const held = state({
-      mine: { at, launch: 'L1', phase: 'pressed' },
-      theirs: { at, launch: 'L1', phase: 'pressed' },
+      mine: { episode: at, at, launch: 'L1', phase: 'pressed' },
+      theirs: { episode: at, at, launch: 'L1', phase: 'pressed' },
     });
     const mayRead = (id: string) => id === 'mine' || id === 'mine-too';
 

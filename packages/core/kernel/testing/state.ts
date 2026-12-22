@@ -287,6 +287,14 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     folder.landed();
   };
   return {
+    async makeDurable(file, name) {
+      guard(file);
+      const path = pathOf(file, name);
+      await serial(path, async () => {
+        guard(file);
+        if (folder.symlinks.has(path) || directory(path)) throw new Error('not a regular file');
+      });
+    },
     read,
     write,
     async stat(file, name) {
@@ -467,7 +475,11 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     },
     pathOf(file, name) {
       guard(file);
-      if (file.store !== 'opaque') throw new TypeError(`state ${file.name}: only an opaque file's path is handed out`);
+      const followed = file.store === 'jsonl' && known.get(file.name)?.outsideReader !== undefined;
+      if (file.store !== 'opaque' && !followed)
+        throw new TypeError(
+          `state ${file.name}: only an opaque file's path, or a followed record file's, is handed out`,
+        );
       return `${folder.realFolder()}/${pathOf(file, name)}`;
     },
     async pinMade(file, name) {

@@ -20,6 +20,11 @@ export interface SessionSignalPorts {
   /** Serializes every mutation of one session, so a completion and a park cannot interleave. */
   readonly serial: SerialExecutor;
   readonly clock: ClockPort;
+  /**
+   * Told once per launch, under the same lock, when a `done` newly retired the session: never for a replay of a done the
+   * record already holds. It never fails the signal, which is already recorded.
+   */
+  readonly completed?: (id: SessionId, message: string | undefined) => void;
 }
 
 /** What the session said about itself. `until`, `condition` and `peer` only mean anything on a wait. */
@@ -163,13 +168,23 @@ export class SessionSignalService {
     return await this.park(target, request);
   }
 
-  /** Retires a finished session: evidence first, then the pane, then the verdict. */
+  /**
+   * Retires a finished session: evidence first, then the pane, then the verdict.
+   *
+   * A durable completion is a replay. A stopped launch may finish an interrupted write only when its durable end cause
+   * is `completed`: an owner's stop or another verdict must never be certified by a late done.
+   */
   private async complete(target: SignalTarget, message: string | undefined): Promise<SignalTarget> {
+    if (target.finishedAt !== undefined) return target;
+    if (PROTECTED_SIGNAL_STATUSES.has(target.status) && target.endCause !== 'completed') return target;
     await this.ports.artifacts.writeSummary(target.id, message);
     await this.ports.artifacts.markDone(target.id, target.turn);
     await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'completion');
-    return await this.ports.repository.transition(target.id, {
+    await this.ports.terminal.stop(target.id, 'completion', 'completed');
+    // The owner may have stopped it after the first read. Ferrets preserves that independent end cause.
+    const stopped = await this.require(target.id);
+    if (PROTECTED_SIGNAL_STATUSES.has(stopped.status) && stopped.endCause !== 'completed') return stopped;
+    const done = await this.ports.repository.transition(target.id, {
       event: 'session.completed',
       status: 'completed',
       health: 'idle',
@@ -177,6 +192,8 @@ export class SessionSignalService {
       finishedAt: this.ports.clock.now(),
       promptReady: false,
     });
+    this.ports.completed?.(target.id, message);
+    return done;
   }
 
   /** Records a question, and in automode fails the session for having had to ask one. */
@@ -192,7 +209,7 @@ export class SessionSignalService {
         promptReady: true,
       });
     await this.ports.terminal.snapshot(target.id);
-    await this.ports.terminal.stop(target.id, 'automode help protocol violation');
+    await this.ports.terminal.stop(target.id, 'automode help protocol violation', 'stopped');
     return await this.ports.repository.transition(target.id, {
       event: 'session.protocol_violation',
       status: 'failed',

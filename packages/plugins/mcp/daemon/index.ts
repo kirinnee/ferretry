@@ -1,6 +1,6 @@
 import { ScreenLaunchBindings } from './features/screens/launch.ts';
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
-import { isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
+import { hasLocalFolder, isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
+  MCP_WRAPPER_CONFIG,
   MCP_EVENING_STATE,
   mcpOAuthSecretNames,
   parseMcpProjectSubject,
@@ -38,6 +39,7 @@ import { harnessFacts } from './features/harness-facts/index.ts';
 import { neutralMachine } from './features/neutral-launch/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
+import { launchNames } from './features/launch-names/index.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
 import { McpCheckService, mcpCheckBaseEnvironment } from './lib/inventory/check.ts';
 import {
@@ -59,8 +61,12 @@ import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
+import { signInAsksFeature } from './features/sign-in-asks/index.ts';
+import { signInAskNeeds } from './features/sign-in-asks/desired.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
+import { runningWrapperLaunches } from './adapters/wrapper-launches.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
+import { tokenBindingsFeature } from './features/token/launch.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
 import { mcpComponentSource } from './lib/profile-component-source.ts';
@@ -133,7 +139,8 @@ export default implementDaemon(manifest, {
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
     const owners = new Map<string, FerretId>();
     const refreshOwners = async (): Promise<readonly string[]> => {
-      const all = await ferrets.list();
+      // A ferret on a linked machine has no folder here.
+      const all = (await ferrets.list()).filter(hasLocalFolder);
       owners.clear();
       for (const ferret of all) owners.set(ferret.folder, ferret.id);
       return all.map(ferret => ferret.folder);
@@ -210,10 +217,25 @@ export default implementDaemon(manifest, {
     const servers = reach.observeServers(
       combinedMcpOAuthServers(new ConfigMcpServers(items), new ProjectMcpOAuthServers(folders, documents)),
     );
+    const signInAsks = signInAsksFeature({
+      kernel,
+      asks: () => asks,
+      desired: signInAskNeeds({
+        items,
+        runtimes: () => runtimes.current(),
+        ferrets,
+        catalog: () => catalog,
+        oauth: () => oauth,
+        log: kernel.log,
+      }),
+      nameOf: component => parseMcpProjectSubject(component)?.name ?? component,
+    });
     // Late-bound: the wrappers are built after the service that renews the tokens they hold.
     let wrappersOf: McpWrappers | undefined;
     const oauth = new McpOAuthService({
       onRefreshed: component => void wrappersOf?.signInChanged(component).catch(() => undefined),
+      onNeedsSignIn: component => signInAsks.refused(component),
+      onSignedIn: component => signInAsks.signedIn(component),
       servers,
       http: new FetchMcpOAuthHttp(kernel.fetch),
       crypto: webCryptoMcpOAuth,
@@ -226,13 +248,17 @@ export default implementDaemon(manifest, {
       reach,
     });
 
+    // The gateway's off switch (`enabled` in config/mcp-wrappers.yaml, default on), read at each launch and sweep.
+    const gatewayOn = (): boolean => kernel.config.file(MCP_WRAPPER_CONFIG)?.enabled !== false;
     // ── the wrappers (features/wrappers): one child per signed-in remote server, holding its token ─────────────────────
+    const tokenBindings = tokenBindingsFeature(kernel.state, ferrets, kernel.log, kernel.clock);
     const wrapping = wrappersFeature({
       kernel,
       oauth,
       vault,
       execPath: process.execPath,
       credential: () => randomBytes(32).toString('base64url'),
+      enabled: gatewayOn,
     });
     const { wrappers } = wrapping;
     wrappersOf = wrappers;
@@ -277,7 +303,7 @@ export default implementDaemon(manifest, {
       ferrets: {
         get: async id => {
           const ferret = await ferrets.get(id as FerretId);
-          return ferret === undefined
+          return ferret?.folder === undefined
             ? undefined
             : {
                 id: ferret.id,
@@ -297,7 +323,9 @@ export default implementDaemon(manifest, {
           { ferret },
         ),
     });
+    const names = launchNames(ctx.hooks, screenBindings);
     const launch = new McpLaunchParts({
+      tokenBindings,
       bindScreens: (ferret, bindings) => screenBindings.record(ferret, bindings),
       catalog: {
         live: async subject => {
@@ -312,11 +340,28 @@ export default implementDaemon(manifest, {
       mcpFormat: harness => ferrets.harnessFacts(harness)?.mcp.format,
       mcpEnvVariables: harness => ferrets.harnessFacts(harness)?.mcp.envVariables === true,
       mcpAcp: harness => ferrets.harnessFacts(harness)?.mcp.acp === true,
+      reservedNames: names.reserved,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
-      wrappers,
+      wrappers: wrapping.launch,
+      wrappersEnabled: gatewayOn,
+      signIn: signInAsks,
       log: kernel.log,
+    });
+
+    // What the grants are checked against: who runs, what a launch would carry now, and what each server is configured as.
+    wrapping.keep({
+      running: async () => await runningWrapperLaunches(ferrets),
+      wrappedBy: async subject => await launch.wrappedServers(subject),
+      resolve: async server => {
+        const found = (await servers.list()).find(
+          candidate => candidate.component === server && candidate.url !== undefined && candidate.auth === 'oauth',
+        );
+        return found?.url === undefined
+          ? undefined
+          : { url: found.url, access: mcpOAuthSecretNames(server, found.url).access };
+      },
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
@@ -325,7 +370,7 @@ export default implementDaemon(manifest, {
         claudeCode,
         harnessTrust: () => ctx.hooks.contributions(McpHarnessTrust).map(contribution => contribution.item),
       }),
-      catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
+      catalog: names.inventoryOver(catalog),
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),
       folders,
@@ -435,7 +480,7 @@ export default implementDaemon(manifest, {
         get: async id => await inventoryFerret(id),
         list: async () => {
           const all = await ferrets.list();
-          return all.flatMap(ferret =>
+          return all.filter(hasLocalFolder).flatMap(ferret =>
             isRecordedHarnessKey(ferret.harness)
               ? [
                   {
@@ -457,7 +502,7 @@ export default implementDaemon(manifest, {
         })),
       files: new RootMcpProjectFiles(async ferret => {
         const summary = await ferrets.get(ferret as FerretId);
-        if (summary === undefined) throw new McpDocumentUnreadable(`no ferret ${ferret}`);
+        if (summary?.folder === undefined) throw new McpDocumentUnreadable(`no ferret ${ferret}`);
         return { root: kernel.roots.root('work', { ferret: summary.id }), base: summary.folder };
       }),
       probe: new HttpChallengeProbe({
@@ -489,7 +534,7 @@ export default implementDaemon(manifest, {
     async function inventoryFerret(id: string) {
       const ferret = await ferrets.get(id as FerretId);
       // A ferret on a harness MCP writes no config for is not one of its ferrets.
-      return ferret === undefined || !isRecordedHarnessKey(ferret.harness)
+      return ferret?.folder === undefined || !isRecordedHarnessKey(ferret.harness)
         ? undefined
         : {
             id: ferret.id,
@@ -508,7 +553,9 @@ export default implementDaemon(manifest, {
       bindings: async subject => await launch.bindings(subject),
       signInRequired: async name => await oauth.signInRequired(name),
       value: async name => await mintedValueOf(vault)?.mintedValue(name),
-      renew: async name => await oauth.refreshForLaunch([name]),
+      renew: async name => {
+        await oauth.refreshForLaunch([name]);
+      },
       now: () => kernel.clock.nowMs(),
     });
 
@@ -543,6 +590,13 @@ export default implementDaemon(manifest, {
       asks,
     });
     kernel.jobs.add({
+      id: 'mcp-sign-in-requests',
+      schedule: { every: milliseconds(60_000) },
+      run: async () => {
+        await signInAsks.retry();
+      },
+    });
+    kernel.jobs.add({
       id: 'evening-sign-ins',
       schedule: { every: milliseconds(60_000) },
       run: async () => evening.tick(),
@@ -574,7 +628,7 @@ export default implementDaemon(manifest, {
           start: (component, request) => oauth.start(component, request),
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
-            wrapping.signInChanged(done.component);
+            wrapping.signInFinished(done.component);
             return done;
           },
           cancel: async flow => oauth.cancel(flow),
@@ -612,18 +666,20 @@ export default implementDaemon(manifest, {
         }),
       },
       provides: { mcp: api },
-      beforeListen: async () =>
-        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id)))),
+      beforeListen: async () => {
+        void signInAsks.retry();
+        // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
+        await wrapping.boot();
+        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));
+      },
       subscribers: {
         // A ferret that ended holds no wrapper credential any more (a stopped one is given a new one when it starts again).
-        'ferrets.changed': payload => {
-          const { ferret, state, gone } = payload as { ferret: string; state?: string; gone?: true };
-          if (gone === true || state === 'stopped') wrappers.revokeFerret(ferret);
-        },
+        'ferrets.changed': wrapping.ferretChanged,
       },
       hooks: {
         'ferret.changed': async ({ ferret, change }) => {
           if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
+          else await wrapping.committed(ferret);
         },
         // Registry shares and installs MCP servers through this one provider (its `registry.items` hook, key `mcp`).
         'registry.items:mcp': catalogItems,

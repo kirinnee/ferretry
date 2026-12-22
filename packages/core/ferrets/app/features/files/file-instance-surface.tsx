@@ -11,16 +11,30 @@
  */
 
 import { ArrowLeft, Code2, GitCompareArrows, X } from 'lucide-react';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef } from 'react';
-import { formatCodeReference } from '@ferretry/app';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { formatCodeReference, useViewPlace } from '@ferretry/app';
 import { useInputModality } from '@ferretry/app/ui';
+import type { DraftRegistry } from './file-drafts.ts';
+import { editOffer, GRANT_WORDS } from './file-edit-model.ts';
+import { type DiscardAsk, EditActions, EditBody, EditButton, useDraft } from './file-edit-panel.tsx';
 import { fsApi } from './files-api.ts';
 import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
 import { useFsResource } from './files-resource.ts';
 import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files-tab-model.ts';
+import { FileDraftOffer } from './file-draft-notice.tsx';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
 import type { FilesScope } from './scope.ts';
+import { langFromPath } from './seams.tsx';
 import { scopeKey } from './scope.ts';
 import type { FsFile } from './wire.ts';
 
@@ -43,6 +57,10 @@ export interface FileInstanceSurfaceOptions {
   focusRequest: number;
   /** The newest request already acted on: remounting for an EXISTING tab carries the same number and pulls no focus. */
   focusedRequest: { current: number };
+  /** What this ferret's files hold unsaved: the editor reads and writes its drafts here, and they outlive this pane. */
+  drafts: DraftRegistry;
+  /** The question before typed text is thrown away. */
+  discardAsk: DiscardAsk;
 }
 
 /**
@@ -69,6 +87,8 @@ export const useFileInstanceSurface = ({
   onClearSelection,
   focusRequest,
   focusedRequest,
+  drafts,
+  discardAsk,
 }: FileInstanceSurfaceOptions): FileInstanceParts | null => {
   const key = scopeKey(scope);
   const { touchAffected } = useInputModality();
@@ -89,13 +109,23 @@ export const useFileInstanceSurface = ({
   const diffActive = tab !== null && tab.view === 'diff' && tab.selection === undefined;
   const rawActive = tab?.view === 'raw';
   const diffPath = tab !== null && diffActive ? tab.path : null;
+  const diffGeneration = useSyncExternalStore(
+    drafts.subscribe,
+    () => drafts.snapshot().generations.get(diffPath ?? '') ?? 0,
+  );
   const diff = useFsResource<string>(
-    diffPath ? `diff:${key}:${diffPath}` : null,
+    diffPath ? `diff:${key}:${diffPath}:${String(diffGeneration)}` : null,
     useCallback((signal, press) => fsApi.diff(scope, diffPath ?? '', signal, press), [scope, diffPath]),
   );
   const filePath = tab === null || diffActive ? null : tab.path;
+  // A save that landed, or a draft that ended, changes what is on disk: the reading view reads the file again instead of showing
+  // the text from before.
+  const generation = useSyncExternalStore(
+    drafts.subscribe,
+    () => drafts.snapshot().generations.get(filePath ?? '') ?? 0,
+  );
   const file = useFsResource<FsFile>(
-    filePath ? `file:${key}:${filePath}` : null,
+    filePath ? `file:${key}:${filePath}:${String(generation)}` : null,
     useCallback((signal, press) => fsApi.file(scope, filePath ?? '', undefined, signal, press), [scope, filePath]),
   );
 
@@ -112,6 +142,22 @@ export const useFileInstanceSurface = ({
   // DiffBody actually renders.
   const diffHasBody = useMemo(() => (parsedDiff ? renderableDiffLines(parsedDiff).length > 0 : false), [parsedDiff]);
 
+  const draft = useDraft(drafts, tab?.path ?? '');
+  const [whyOpen, setWhyOpen] = useState(false);
+  // Why Edit did not begin: a draft the device kept for this file has not been checked with the machine yet.
+  // Kept with the PATH it was said about, so it never shows on another file; and the Edit press is busy while the machine is asked.
+  const [editHeld, setEditHeld] = useState<string | null>(null);
+  const [editWait, setEditWait] = useState<string | null>(null);
+  // The file on screen now: an Edit press that was waiting on the machine does nothing once the person has gone to another file.
+  const shownPath = useRef<string | undefined>(undefined);
+  shownPath.current = tab?.path;
+  // A device that may read but not change files is told so BEFORE it types, not after: the grant is read the way every other change control reads it.
+  const authority = useViewPlace()?.authority('filesystem', 'configure');
+  const grantWhy =
+    authority?.kind === 'refused' && authority.refusal !== 'undetermined' ? GRANT_WORDS[authority.refusal] : undefined;
+  const fileOffer = editOffer(file.data);
+  const offer =
+    fileOffer.kind === 'edit' && grantWhy !== undefined ? ({ kind: 'read-only', why: grantWhy } as const) : fileOffer;
   const resource = diffActive ? diff : file;
   const reload = () => {
     onReloadProbe();
@@ -120,6 +166,30 @@ export const useFileInstanceSurface = ({
 
   if (tab === null) return null;
   const title = formatCodeReference({ path: tab.path, ...tab.selection });
+
+  const startEdit = (): void => {
+    if (offer.kind !== 'edit') return;
+    const { path } = tab;
+    const { content, version } = offer;
+    if (editWait === path) return;
+    setEditHeld(null);
+    setEditWait(path);
+    // A draft the device kept for this file comes first, and a kept draft the machine has not answered for is asked about again
+    // before anything begins: Edit never starts a new draft over text this device holds.
+    void drafts.prepareEdit(path).then(
+      next => {
+        setEditWait(current => (current === path ? null : current));
+        if (shownPath.current !== path) return;
+        if (next === 'offered') drafts.continueEditing(path);
+        else if (next === 'clear') drafts.begin(scope, path, content, version);
+        else setEditHeld(path);
+      },
+      () => {
+        setEditWait(current => (current === path ? null : current));
+        setEditHeld(path);
+      },
+    );
+  };
 
   const bar = (
     <div className="kt-fs-bar">
@@ -136,7 +206,15 @@ export const useFileInstanceSurface = ({
         <span className="kt-fs-title-path">{title}</span>
       </span>
       <span className="kt-fs-actions">
-        {tab.selection && (
+        {draft !== undefined && <EditActions registry={drafts} path={tab.path} state={draft} discardAsk={discardAsk} />}
+        {draft === undefined && !diffActive && offer.kind !== 'none' && (
+          <EditButton
+            onPress={() => (offer.kind === 'edit' ? startEdit() : setWhyOpen(open => !open))}
+            why={offer.kind === 'read-only' ? offer.why : undefined}
+            busy={editWait === tab.path}
+          />
+        )}
+        {draft === undefined && tab.selection && (
           <button
             type="button"
             className="kt-fs-icon-button"
@@ -147,18 +225,20 @@ export const useFileInstanceSurface = ({
             <X size={16} aria-hidden="true" />
           </button>
         )}
-        <button
-          type="button"
-          className="kt-fs-icon-button"
-          data-active={rawActive || undefined}
-          aria-pressed={rawActive}
-          onClick={() => onViewChange(rawActive ? 'normal' : 'raw')}
-          aria-label={rawActive ? `Show ${tab.path} normally` : `Show raw bytes for ${tab.path}`}
-          title={rawActive ? 'Show normally' : 'Show raw'}
-        >
-          <Code2 size={17} aria-hidden="true" />
-        </button>
-        {repo && (
+        {draft === undefined && (
+          <button
+            type="button"
+            className="kt-fs-icon-button"
+            data-active={rawActive || undefined}
+            aria-pressed={rawActive}
+            onClick={() => onViewChange(rawActive ? 'normal' : 'raw')}
+            aria-label={rawActive ? `Show ${tab.path} normally` : `Show raw bytes for ${tab.path}`}
+            title={rawActive ? 'Show normally' : 'Show raw'}
+          >
+            <Code2 size={17} aria-hidden="true" />
+          </button>
+        )}
+        {draft === undefined && repo && (
           <button
             type="button"
             className="kt-fs-icon-button"
@@ -171,22 +251,51 @@ export const useFileInstanceSurface = ({
             <GitCompareArrows size={17} aria-hidden="true" />
           </button>
         )}
-        <ReloadAction what={tab.path} busy={resource.refreshing || probeRefreshing} onReload={reload} />
+        {draft === undefined && (
+          <ReloadAction what={tab.path} busy={resource.refreshing || probeRefreshing} onReload={reload} />
+        )}
       </span>
     </div>
   );
 
   // Directly above the content it is about, and OUTSIDE the scroller: the reading position is part of what a reload
   // preserves.
-  const notice = (
-    <StaleNotice dismissible what={diffActive ? 'the diff' : baseName(tab.path)} status={resource} onRetry={reload} />
-  );
+  const notice =
+    draft !== undefined ? null : (
+      <>
+        <FileDraftOffer registry={drafts} path={tab.path} discardAsk={discardAsk} />
+        {editHeld === tab.path && (
+          <Note tone="warn" role="status">
+            A draft kept on this device for this file could not be checked with the machine just now, so Edit did not
+            start a new one over it. Try Edit again in a moment.
+          </Note>
+        )}
+        {whyOpen && offer.kind === 'read-only' && <Note role="status">{offer.why}</Note>}
+        <StaleNotice
+          dismissible
+          what={diffActive ? 'the diff' : baseName(tab.path)}
+          status={resource}
+          onRetry={reload}
+        />
+      </>
+    );
 
   const body = (
     <>
+      {draft !== undefined ? (
+        // Keyed by the file: two files in edit must never share one editor (its text is read once, when it mounts).
+        <EditBody
+          key={tab.path}
+          registry={drafts}
+          path={tab.path}
+          state={draft}
+          autoFocus={!touchAffected}
+          discardAsk={discardAsk}
+        />
+      ) : null}
       {/* Retained content is checked FIRST: the reader keeps the bytes and the scroll offset while a reload runs
               or after it fails. */}
-      {diffActive ? (
+      {draft !== undefined ? null : diffActive ? (
         // Two answers, not three: a settled successful diff read is never null (`fsApi.diff` resolves a string),
         // so there is no fourth state to describe.
         parsedDiff === null ? (
@@ -201,7 +310,7 @@ export const useFileInstanceSurface = ({
           </Note>
         ) : diffHasBody ? (
           <>
-            <DiffBody parsed={parsedDiff} />
+            <DiffBody parsed={parsedDiff} lang={langFromPath(tab.path)} />
             {parsedDiff.truncated && (
               <div className="kt-fs-note" role="status">
                 Showing the first {parsedDiff.lines.length.toLocaleString()} of {parsedDiff.total.toLocaleString()} diff

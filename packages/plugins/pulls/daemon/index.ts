@@ -1,5 +1,4 @@
 import { milliseconds } from '@ferretry/std';
-import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import { PullsChanged, PullsConfigDef } from '../contract/index.ts';
@@ -8,7 +7,7 @@ import { GithubClient } from './adapters/github/client.ts';
 import { configDoorOf } from './features/watch/config-door.ts';
 import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
-import { readMergeOrder } from './features/merge/order.ts';
+import { readMergeHold } from './features/merge/order.ts';
 import { checksPort } from './features/ci/port.ts';
 import { ciRunsPort } from './features/ci/runs-port.ts';
 import { prFlowLaunchParts } from './features/ferret/index.ts';
@@ -64,20 +63,6 @@ export default implementDaemon(manifest, {
       random: () => Math.random(),
       log: kernel.log,
       jobs: kernel.jobs,
-      ferretProjects: async ferret => {
-        // Absent while Ferrets is not bound (or throws while the kernel is still building): then no ferret is placed.
-        const folder = await (async () => {
-          try {
-            return (await uses.ferrets.current()?.get(ferret as FerretId))?.folder;
-          } catch {
-            return undefined;
-          }
-        })();
-        if (folder === undefined) return [];
-        return (await needs.projects.list())
-          .filter(project => folder === project.path || folder.startsWith(`${project.path.replace(/\/+$/u, '')}/`))
-          .map(project => project.id);
-      },
       door: configDoorOf(kernel.config),
     });
 
@@ -134,9 +119,9 @@ export default implementDaemon(manifest, {
           // PJ-7: the timing of every check on a head, for Warden's CI-wait watch.
           ...ciRunsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           poke: async request => await watch.service.poke(request),
-          // The project's repo order: a ferret's `gh pr merge` asks it before any merge goes out (rejects when Board cannot be read).
-          mergeOrder: async (repo, number) =>
-            (await readMergeOrder(uses.board.current(), repo, number, { refuseUnreadable: true }))?.words,
+          // What the board's merge gate holds a PR for (task waits and the repo order): a ferret's `gh pr merge` asks it before any
+          // merge goes out and again right before it runs (rejects when Board cannot be read).
+          mergeOrder: async (repo, number) => await readMergeHold(uses.board.current(), repo, number),
         },
       },
       routes: {

@@ -1,3 +1,4 @@
+import { withGuardedRestart } from './sweep-harness.ts';
 import { describe, it } from 'bun:test';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
 import should from 'should';
@@ -393,6 +394,7 @@ describe('Jev’s one try at a situation', () => {
           return { recentTurns: ['turn one'], paneTail: 'screen' };
         },
       });
+      if (act === 'restart') withGuardedRestart(subject);
       await subject.service.run({ force: false });
       return subject;
     };

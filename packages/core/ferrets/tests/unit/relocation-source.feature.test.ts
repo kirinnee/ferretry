@@ -86,6 +86,7 @@ function build(options: {
   readonly names?: readonly string[];
   readonly namesUnreadable?: boolean;
   readonly peers?: readonly { id: string; folder: string }[];
+  readonly linked?: boolean;
 }) {
   const harness = { packConversation: options.packConversation };
   const folder = sessionFolder(options.files ?? SESSION);
@@ -114,7 +115,9 @@ function build(options: {
       get: (id: string) =>
         options.known === false || id !== ID
           ? undefined
-          : { state: options.state ?? 'idle', harness: 'claude-code', folder: '/work' },
+          : options.linked
+            ? { state: 'idle', harness: 'claude-code', machine: 'h1', machineFolder: 'work' }
+            : { state: options.state ?? 'idle', harness: 'claude-code', folder: '/work' },
     },
     sessionFiles: { root: () => folder },
     sessionStore: {
@@ -196,6 +199,11 @@ describe('relocationSource lists a closed set', () => {
 });
 
 describe('busy says why a ferret cannot move right now', () => {
+  test('a ferret on a linked machine is never moved: it has no folder here', async () => {
+    expect(await (await build({ linked: true })(ID))?.busy()).toEqual([
+      'this ferret lives on a linked machine, so it cannot be moved to another machine',
+    ]);
+  });
   for (const otherFirst of [true, false])
     test(`shared-folder preflight refuses before snapshot in either list order (${String(otherFirst)})`, async () => {
       const peers = [
@@ -459,7 +467,6 @@ test('in-process launch and mutation families cannot bypass the fence through th
       'resume',
       'rename',
       'stop',
-      'launchHeld',
       'move',
       'attach',
       'revokeToken',
@@ -474,7 +481,7 @@ test('in-process launch and mutation families cannot bypass the fence through th
     ]),
   );
   const service = fence.guard(fake as unknown as FerretsService);
-  for (const key of ['resume', 'rename', 'stop', 'launchHeld', 'move', 'attach', 'revokeToken'])
+  for (const key of ['resume', 'rename', 'stop', 'move', 'attach', 'revokeToken'])
     await expect(
       (service as unknown as Record<string, (id: FerretId) => Promise<unknown>>)[key]!(id),
     ).rejects.toMatchObject({

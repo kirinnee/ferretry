@@ -1,4 +1,10 @@
-import { type DaemonlessPorts, type DaemonlessScreenProps, type DaemonlessViews, provideToShell } from '@ferretry/app';
+import {
+  type DaemonlessPorts,
+  type DaemonlessScreenProps,
+  type DaemonlessViews,
+  type BackgroundViewProps,
+  provideToShell,
+} from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
@@ -7,6 +13,10 @@ import { lazyComponent } from './lazy.ts';
 import type { DeviceViewProps } from '@ferretry/app';
 
 const loadDownload = (): Promise<Record<string, unknown>> => import('./views/download-link-view.tsx');
+const publicRegistryScreen = (ports: DaemonlessPorts): DaemonlessViews[string] =>
+  lazyComponent<DaemonlessScreenProps>(async () =>
+    (await import('./views/public-registry-view.tsx')).createPublicRegistryScreen(ports),
+  ) as DaemonlessViews[string];
 const downloadScreen = (ports: DaemonlessPorts): DaemonlessViews[string] =>
   lazyComponent<DaemonlessScreenProps>(async () =>
     (
@@ -82,6 +92,16 @@ const daemonlessScreen = (
 /** The views module's screen factories, as this module calls them. */
 type DaemonlessFactory = () => AppComponent<DaemonlessScreenProps>;
 
+/**
+ * The withdrawal forwarder (`views/withdrawal-forwarder.tsx`) is a shell BACKGROUND view: mounted once per allowed paired
+ * daemon at the frame root, so the app hands every joined registry's signed list to every paired machine whatever page is
+ * open, instead of waiting for a machine's lazily built half. Loaded on use, like every view.
+ */
+const withdrawalForwarder = lazyComponent<BackgroundViewProps>(
+  async () =>
+    (await import('./views/withdrawal-forwarder.tsx')).WithdrawalForwarderView as AppComponent<BackgroundViewProps>,
+) as NonNullable<import('@ferretry/app').ShellProvides['background']>[string];
+
 /** `/shared` reads the paired list (and nothing else of the ports) to know whether there is a machine to install on. */
 type SharedFactory = (ports: DaemonlessPorts) => AppComponent<DaemonlessScreenProps>;
 
@@ -98,36 +118,41 @@ const daemonlessPlaceholder = (): null => null;
  */
 export default provideToShell(
   implementApp(manifest, {
-    build: ({ client }) => ({
-      screens: {
-        sharing: sharingScreen(client),
-        find: findScreen(client),
-        'add-skills': addSkillsScreen(client),
-        // `join` and `shared` are daemon-less: the shell draws them from `shell.daemonless`, never from a machine's half.
-        join: daemonlessPlaceholder,
-        shared: daemonlessPlaceholder,
-        get: daemonlessPlaceholder,
-      },
-      panels: {
-        'add-skills': addSkillsPanel(client),
-        'add-skills-row': addSkillsRowPanel(client),
-        'skills-row': skillsRowPanel(client),
-        'mcp-row': mcpRowPanel(client),
-        'plugin-row': pluginRowPanel(client),
-        'mcp-install': mcpInstallPanel(client),
-      },
-      settings: {},
-      renderers: {},
-    }),
+    build: ({ client }) => {
+      return {
+        screens: {
+          sharing: sharingScreen(client),
+          find: findScreen(client),
+          'add-skills': addSkillsScreen(client),
+          // `join` and `shared` are daemon-less: the shell draws them from `shell.daemonless`, never from a machine's half.
+          join: daemonlessPlaceholder,
+          shared: daemonlessPlaceholder,
+          get: daemonlessPlaceholder,
+          registry: daemonlessPlaceholder,
+        },
+        panels: {
+          'add-skills': addSkillsPanel(client),
+          'add-skills-row': addSkillsRowPanel(client),
+          'skills-row': skillsRowPanel(client),
+          'mcp-row': mcpRowPanel(client),
+          'plugin-row': pluginRowPanel(client),
+          'mcp-install': mcpInstallPanel(client),
+        },
+        settings: {},
+        renderers: {},
+      };
+    },
   }),
   {
     commands: registriesCommands,
+    background: { 'withdrawal-forwarder': withdrawalForwarder },
     // A share link's whole fragment on `/join` is the shell's to take (shell contract S3): it leaves the address bar
     // and the history entry before the first render and before the views chunk is asked for, and is held in memory
     // until the join screen takes it. Beneath `/join` it is stripped and dropped.
     fragments: [
       { form: 'path', screen: 'join' },
       { form: 'path', screen: 'get' },
+      { form: 'path', screen: 'registry' },
     ],
     device: {
       'download-pair-return': downloadPairReturn as NonNullable<
@@ -136,6 +161,7 @@ export default provideToShell(
     },
     daemonless: ports => ({
       get: downloadScreen(ports),
+      registry: publicRegistryScreen(ports),
       join: daemonlessScreen(views => (views.createJoinScreen as DaemonlessFactory)()),
       shared: daemonlessScreen(views => (views.createSharedScreen as SharedFactory)(ports)),
     }),

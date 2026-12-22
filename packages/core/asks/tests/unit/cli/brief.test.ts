@@ -567,13 +567,6 @@ describe('agenda brief card kinds and answers', () => {
     should(add(['x'], {}).kind).equal('reply');
   });
 
-  it('should still accept the older kind names', () => {
-    // Act + Assert
-    should(add(['x'], { kind: 'open' }).kind).equal('reply');
-    should(add(['x'], { kind: 'answer-review' }).kind).equal('review');
-    should(add(['x'], { kind: 'multiple-choice', option: ['A', 'B'] }).kind).equal('choice');
-  });
-
   it('should refuse a kind it does not know, listing the ones it does', () => {
     // Act + Assert
     should(() => add(['x'], { kind: 'maybe' })).throw(/unknown --kind "maybe" — use todo, yesno, permission/u);
@@ -674,55 +667,6 @@ describe('agenda brief answer limit', () => {
     should(() => add(['x'], { kind: 'yesno' }, parseBriefFile(JSON.stringify({ options: ['Yes', 'No'] })))).throw(
       /--kind yesno brings its own Yes and No/u,
     );
-  });
-});
-
-describe('a confirmation of a held configuration change (--confirms)', () => {
-  it('should name the file and leave the card’s kind, ask and answers to the daemon', () => {
-    // Arrange / Act
-    const request = add(['Allow the Jev price correction?'], {
-      confirms: 'warden.yaml',
-      premise: ['the cap counted with $2 per million tokens'],
-      step: ['Read the diff'],
-    });
-
-    // Assert
-    should(request).deepEqual({
-      action: 'add',
-      source: 'agent-raised',
-      sourceRef: null,
-      subject: 'Allow the Jev price correction?',
-      title: 'Plan approval',
-      why: 'Allow the Jev price correction?',
-      context: null,
-      premise: 'the cap counted with $2 per million tokens',
-      howToResolve: 'Answer this item on the agenda (it records who answered).',
-      steps: ['Read the diff'],
-      confirms: 'warden.yaml',
-    });
-  });
-
-  it('should read the file from the JSON body too', () => {
-    // Arrange
-    const file = parseBriefFile(JSON.stringify({ confirms: 'pack.yaml' }));
-
-    // Act
-    const request = add(['Allow Pack mode?'], {}, file);
-
-    // Assert
-    should(request).containDeep({ confirms: 'pack.yaml' });
-    should(request).not.have.property('ask');
-  });
-
-  it('should refuse the flags that would choose the card’s own answers', () => {
-    // Arrange / Act / Assert
-    should(() => add(['Allow it?'], { confirms: 'warden.yaml', kind: 'yesno' })).throw(
-      "--confirms writes the item's answers itself (Allow, Deny, Discard change): drop --kind",
-    );
-    should(() =>
-      add(['Allow it?'], { confirms: 'warden.yaml', option: ['a', 'b'], question: ['which?'], up: 'Skip' }),
-    ).throw(/drop --option, --question, --up$/u);
-    should(() => add(['Allow it?'], { confirms: 'warden.yaml' }, { up: { label: 'Skip' } })).throw(/drop --up$/u);
   });
 });
 

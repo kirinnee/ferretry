@@ -1,12 +1,14 @@
 import {
+  ACTIONS_ROW_SLOT,
   COMPACTION_HISTORY_KEY,
   CompactionHistoryHook,
   FerretsPort,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { cap } from '@ferretry/core-gate/contract';
+import { audit, cap } from '@ferretry/core-gate/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { LessonsPort } from '@ferretry/plugin-lessons/contract';
 import {
   LOGIN_METER_SLOT,
   LoginChanged,
@@ -62,6 +64,8 @@ export default definePlugin({
   words: USAGE_WORDS,
 
   needs: { ferrets: FerretsPort, conversation: ConversationPort, logins: LoginsPort },
+  // The Context view's "Suggest lesson" files a suggestion through Lessons' own route; without Lessons the call is refused.
+  uses: { lessons: LessonsPort },
   provides: { usage: UsagePort },
 
   actions: {
@@ -114,6 +118,53 @@ export default definePlugin({
         audit: { skip: 'a read of the index' },
         guard: none('rows carry labels and working directories of ferrets, never pane or page text'),
       }),
+      route('GET /v1/usage/insights/commands', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of the index' },
+        guard: none(
+          'counts, milliseconds, dollar estimates and fixed group words per period; no command, path or tool name, and a ferret reads its own lineage only',
+        ),
+      }),
+      route('GET /v1/ferrets/:ferretId/context', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a ferret's own token numbers" },
+        guard: none(
+          "token counts, sizes, prices and short item names; every name was cut and masked by Conversation's reader before it left",
+        ),
+      }),
+      route('GET /v1/ferrets/:ferretId/time', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a ferret's own times and token cost" },
+        guard: none(
+          "milliseconds, fixed kind words and the short names Context already shows; no command line, message text or path ever left Conversation's reader",
+        ),
+      }),
+      route('GET /v1/ferrets/:ferretId/time/pack', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a lead's and its helpers' times and token cost" },
+        guard: none(
+          'milliseconds, fixed kind words and the names Ferrets already shows; a ferret reads its own lineage only, no command line, message text or path',
+        ),
+      }),
+      route('GET /v1/usage/cost', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read of token counts and estimated prices, from figures already held in memory' },
+        guard: none('ferret names, login names and dollar estimates; no transcript text'),
+      }),
       route('GET /v1/usage/pricing', {
         minimum: 'operator',
         caller: 'any',
@@ -127,6 +178,18 @@ export default definePlugin({
         noStore: true,
         audit: { record: PRICING_CHANGED_AUDIT },
         guard: none('rates only'),
+      }),
+      route('PATCH /v1/usage/budget', {
+        naturallyIdempotent:
+          "it sets the named login's budget (or the time zone) to the value given, so the same save again leaves it as it is",
+        minimum: 'operator',
+        // A person's: a ferret and a warden are refused `owner_only` by Gate before the body is read, and the writer holds
+        // anything that loosens. The same grant `PUT /v1/config/file` asks of `usage.yaml` (`fleet.configure`).
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit('fleet.configured'),
+        guard: none('the answer names logins, dollar limits, an etag and sentences about what waits; never a secret'),
       }),
       route('POST /v1/usage/pricing/sync/preview', {
         minimum: 'operator',
@@ -169,6 +232,14 @@ export default definePlugin({
           },
         ],
         options: [{ flag: '--json', help: 'print the protocol response instead of the terminal table' }],
+      }),
+      verb('usage spend', {
+        summary:
+          'what live sessions spent over the last hour, day and week, per session, lead (with its helpers), sign-in and model: an API-equivalent estimate at list prices',
+        options: [
+          { flag: '--under <ferret>', help: 'only this ferret and everything below it' },
+          { flag: '--json', help: 'print the protocol response instead of the terminal table' },
+        ],
       }),
       verb('login budget', {
         summary:
@@ -216,6 +287,12 @@ export default definePlugin({
       panel('ferret.side', { id: 'insights', order: 70 }),
       // Info › Usage (context, turns, tokens, cost and the login's quota), and the machine home's "Spend today" tile.
       panel('ferret.side', { id: 'usage', order: 65 }),
+      // Context: where a ferret's, or its pack's, tokens went, turn by turn; an instance tab from "+" and the ferret menu's "Open Context".
+      panel('ferret.side', { id: 'context', order: 66 }),
+      panel(ACTIONS_ROW_SLOT, { id: 'context-row', order: 66 }),
+      // Time: where one ferret's time and token cost went, as a timeline; opened like Context (from "+" and the ferret menu's "Open Time").
+      panel('ferret.side', { id: 'time', order: 67 }),
+      panel(ACTIONS_ROW_SLOT, { id: 'time-row', order: 67 }),
       panel('daemon.status', { id: 'spend-today', order: 70 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),

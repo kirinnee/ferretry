@@ -1,0 +1,38 @@
+import { type TimeAnalysis, TimeAnalysisSchema, type TimePack, TimePackSchema } from '../../../contract/index.ts';
+import type { UsageClient } from '../../shell.ts';
+
+/** The part of a ferret's timeline to read finely: offsets in ms from its start. Absent means all of it. */
+export interface TimeWindowQuery {
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * One read of `GET /v1/ferrets/:ferretId/time`. The answer is parsed against the contract, so a daemon that sends another
+ * shape is an error the page can say, never a half-drawn picture.
+ */
+export const fetchTime = async (
+  client: UsageClient,
+  ferret: string,
+  window: TimeWindowQuery | undefined,
+  signal?: AbortSignal,
+): Promise<TimeAnalysis> =>
+  TimeAnalysisSchema.parse(
+    await client.call('GET /v1/ferrets/:ferretId/time', {
+      params: { ferretId: ferret },
+      query: window === undefined ? {} : { from: String(Math.floor(window.from)), to: String(Math.ceil(window.to)) },
+      // The page reads on its own when it opens: an unlock prompt waits for something the person does.
+      quiet: true,
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );
+
+/** One read of `GET /v1/ferrets/:ferretId/time/pack`, parsed against the contract like Time's. */
+export const fetchPack = async (client: UsageClient, ferret: string, signal?: AbortSignal): Promise<TimePack> =>
+  TimePackSchema.parse(
+    await client.call('GET /v1/ferrets/:ferretId/time/pack', {
+      params: { ferretId: ferret },
+      quiet: true,
+      ...(signal === undefined ? {} : { signal }),
+    }),
+  );

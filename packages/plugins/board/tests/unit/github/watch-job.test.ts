@@ -13,17 +13,7 @@ import {
   WATCH_TICK_MS,
   type WatchSleep,
 } from '../../../daemon/lib/github/index.ts';
-import {
-  boardTask,
-  FakeLanes,
-  lanes,
-  liveSession,
-  MemoryBoardStore,
-  NOW,
-  OTHER_PROJECT,
-  PROJECT,
-  world,
-} from '../board/support.ts';
+import { boardTask, liveSession, MemoryBoardStore, NOW, PROJECT, world } from '../board/support.ts';
 import { answer, prNode, prUrl, REPO } from './support.ts';
 
 const merged: PrLink = {
@@ -63,14 +53,7 @@ interface RigOptions {
 const rig = (options: RigOptions = {}) => {
   const clock = fixedClock(NOW);
   const store = new MemoryBoardStore(options.cards ?? []);
-  const sets = new FakeLanes(
-    new Map([
-      [PROJECT, lanes(PROJECT)],
-      [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
-      [UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')],
-    ]),
-  );
-  const service = new BoardService(world({ store, lanes: sets }));
+  const service = new BoardService(world({ store }));
   const ticks: number[] = [];
   const hold: { until?: Promise<void> } = {};
   const warnings: string[] = [];
@@ -89,6 +72,10 @@ const rig = (options: RigOptions = {}) => {
       send: async (ferret, message) => {
         sent.push({ ferret, message });
       },
+      remind: async (ferret, message) => {
+        sent.push({ ferret, message });
+      },
+      withdraw: async () => undefined,
       withheld: async (ferret, message) => {
         withheld.push(`${ferret}: ${message}`);
       },
@@ -106,7 +93,6 @@ const rig = (options: RigOptions = {}) => {
     refiler: {
       board: service,
       sessions: { boardOf: async () => null },
-      lanes: { laneSet: async project => await sets.laneSet(project), propose: async () => null },
       projects,
       copies,
       clock: { now },
@@ -128,7 +114,6 @@ const rig = (options: RigOptions = {}) => {
       sessions: { cwdOf: async () => null },
       projects,
       transcripts: { tail: async () => ({ kind: 'unresolved' }) },
-      version: '5.0.0',
     },
     clock: { now, random: options.random ?? (() => 0.5) },
     diagnostics,
@@ -261,7 +246,6 @@ describe('the GitHub watch job: the Unfiled refile at start', () => {
         boardTask({
           projectId: UNFILED_PROJECT_ID,
           laneId: 'doing',
-          workflow: 'quick',
           links: { prs: [merged], branch: null, commits: [], docs: [] },
         }),
       ],
@@ -283,7 +267,6 @@ describe('the GitHub watch job: where an alert goes', () => {
   const closedUnmerged = (): Task =>
     boardTask({
       laneId: 'review',
-      workflow: 'quick',
       owner: 'lead',
       assignee: 'worker',
       links: {

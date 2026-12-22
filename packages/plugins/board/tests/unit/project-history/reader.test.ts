@@ -78,7 +78,7 @@ describe('a page of the history', () => {
       ['at', 'event', 'task', 'text', 'title'],
     ]);
     // The words are the one wording of events, a lane read by its id.
-    expect(page.entries.map(each => each.text)).toEqual(['created in todo', 'created in todo']);
+    expect(page.entries.map(each => each.text)).toEqual(['created in new', 'created in new']);
     await reader.page(query({ topic: 'A3', before: cursor }));
     expect(seen[1]?.after).toEqual(KEY);
     expect(seen[1]?.scope).toEqual({ topic: 'A3' });

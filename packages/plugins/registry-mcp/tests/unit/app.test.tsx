@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, panelsInSlot } from '@ferretry/app/testing';
 import { REGISTRY_ADD_LIST_SLOT } from '@ferretry/plugin-registry/contract';
-import type { McpRegistryStatus } from '../../contract/index.ts';
+import type { McpRegistryOffers, McpRegistryStatus } from '../../contract/index.ts';
 import app from '../../app/index.ts';
 import { McpRegistryRow } from '../../app/views/mcp-registry-row.tsx';
 import { BEFORE_ADDING, lineOf, serversOf } from '../../app/lib/words.ts';
@@ -24,12 +24,26 @@ const status = (over: Partial<McpRegistryStatus>): McpRegistryStatus => ({
 /** A client that answers GET with the current status and PUT by moving it as the daemon would. */
 function client(first: McpRegistryStatus) {
   const calls: string[] = [];
-  const box = { status: first, failWrites: false, failReads: false };
+  const box = {
+    status: first,
+    failWrites: false,
+    failReads: false,
+    failOffers: false,
+    offers: {
+      state: 'read',
+      offers: [{ name: 'io.github.acme/weather', version: '1.2.0' }, { name: 'com.example/pdf' }],
+      more: true,
+    } as McpRegistryOffers,
+  };
   return {
     calls,
     box,
     call: async <Answer,>(route: string, init?: { body?: unknown }): Promise<Answer> => {
       calls.push(route);
+      if (route === 'POST /v1/registry-mcp/offers') {
+        if (box.failOffers) throw new Error('offline');
+        return box.offers as Answer;
+      }
       if (route.startsWith('PUT')) {
         if (box.failWrites) throw new Error('refused');
         const { added } = (init as { body: { added: boolean } }).body;
@@ -70,8 +84,110 @@ describe('the MCP Registry row in "Add a registry"', () => {
     expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('off');
     expect(document.body.textContent).toContain('MCP Registry');
     expect(q('[data-add-list-line]')?.textContent).toBe(BEFORE_ADDING);
+    // The will-install list is on the row before the person says yes, with the honest line.
+    expect(q('[data-will-install]')?.textContent).toContain('MCP servers');
+    // It names real servers and their kind, not just the category, and says it is a sample.
+    expect(q('[data-will-install-item="io.github.acme/weather"]')?.textContent).toContain('MCP server');
+    expect(q('[data-will-install-item="io.github.acme/weather"]')?.textContent).toContain('1.2.0');
+    expect(q('[data-will-install-item="com.example/pdf"]')).not.toBeNull();
+    expect(q('[data-will-install-more]')?.textContent).toContain('And more');
+    expect(q('[data-will-install-note]')?.textContent).toBe(
+      'A first look at what this list offers today; it can change.',
+    );
+    expect(q('[data-will-install-line]')?.textContent).toBe('This lists what it installs, not what it does.');
+    expect(q('[data-will-install-unavailable]')).toBeNull();
+    expect(c.calls.filter(call => call === 'POST /v1/registry-mcp/offers')).toHaveLength(1);
     expect(q('[data-add-list-add]')).not.toBeNull();
     expect(q('[data-add-list-remove]')).toBeNull();
+    await view.unmount();
+  });
+
+  test('when the list cannot be read it says so, keeps the kind and the disclosure, and still offers Add', async () => {
+    for (const failed of ['network', 'unavailable'] as const) {
+      // Arrange
+      const c = client({ added: false, state: 'off', rows: 0 });
+      if (failed === 'network') c.box.failOffers = true;
+      else c.box.offers = { state: 'unavailable', sentence: 'The MCP Registry answered 500.' };
+
+      // Act
+      const view = await mount(<McpRegistryRow client={c} />);
+      await settle();
+
+      // Assert
+      expect(q('[data-will-install-unavailable]')?.textContent).toContain('could not be read just now');
+      expect(q('[data-will-install-item]')).toBeNull();
+      expect(q('[data-will-install]')?.textContent).toContain('MCP servers');
+      expect(q('[data-will-install-line]')?.textContent).toBe('This lists what it installs, not what it does.');
+      expect(q('[data-add-list-add]')).not.toBeNull();
+      await view.unmount();
+      document.body.replaceChildren();
+    }
+  });
+
+  test.each([
+    ['an empty page that goes on', { state: 'read', offers: [], more: true }],
+    ['an empty page that ends', { state: 'read', offers: [], more: false }],
+  ] as const)(
+    'a first look with no names to show (%s) says the preview is unavailable, then Add works',
+    async (_name, offers) => {
+      const c = client({ added: false, state: 'off', rows: 0 });
+      c.box.offers = { ...offers, offers: [] }; // a fresh mutable array: the `as const` table holds a readonly one
+      const view = await mount(<McpRegistryRow client={c} />);
+      await settle();
+      expect(q('[data-will-install-unavailable]')?.textContent).toContain('could not be read just now');
+      expect(q('[data-will-install-item]')).toBeNull();
+      expect(q('[data-will-install-loading]')).toBeNull();
+      expect(q('[data-will-install-kind="MCP server"]')).not.toBeNull();
+      // Add is open only because the unavailable message is on screen
+      expect((q('[data-add-list-add]') as HTMLButtonElement).disabled).toBe(false);
+      await click('[data-add-list-add]');
+      expect(c.calls).toContain('PUT /v1/registry-mcp/added');
+      await view.unmount();
+    },
+  );
+
+  test('says it is reading what the list offers until the first look answers', async () => {
+    const c = client({ added: false, state: 'off', rows: 0 });
+    const slow = new Promise<never>(() => undefined);
+    const call = c.call;
+    c.call = async <Answer,>(route: string, init?: { body?: unknown }): Promise<Answer> =>
+      route === 'POST /v1/registry-mcp/offers' ? await slow : await call<Answer>(route, init);
+    const view = await mount(<McpRegistryRow client={c} />);
+    await settle();
+    expect(q('[data-will-install-loading]')?.textContent).toContain('Reading what it offers');
+    expect(q('[data-will-install-kind="MCP server"]')).not.toBeNull();
+    // Add waits for the first look: a person never adds a list whose names they have not been shown
+    expect(q('[data-add-list-add]')).not.toBeNull();
+    expect((q('[data-add-list-add]') as HTMLButtonElement).disabled).toBe(true);
+    await click('[data-add-list-add]');
+    expect(c.calls).not.toContain('PUT /v1/registry-mcp/added');
+    await view.unmount();
+  });
+
+  test('Add opens once the first look shows names, and also once it shows it is unavailable', async () => {
+    for (const unavailable of [false, true]) {
+      const c = client({ added: false, state: 'off', rows: 0 });
+      if (unavailable) c.box.failOffers = true;
+      const view = await mount(<McpRegistryRow client={c} />);
+      await settle();
+      expect((q('[data-add-list-add]') as HTMLButtonElement).disabled).toBe(false);
+      await view.unmount();
+      document.body.replaceChildren();
+    }
+  });
+
+  test('asks what it offers only while it is off, and only once', async () => {
+    const c = client(status({}));
+    const view = await mount(<McpRegistryRow client={c} />);
+    await settle();
+    expect(c.calls).not.toContain('POST /v1/registry-mcp/offers');
+    await click('[data-add-list-remove]');
+    await settle();
+    expect(c.calls.filter(call => call === 'POST /v1/registry-mcp/offers')).toHaveLength(1);
+    await click('[data-add-list-add]');
+    await click('[data-add-list-remove]');
+    await settle();
+    expect(c.calls.filter(call => call === 'POST /v1/registry-mcp/offers')).toHaveLength(1);
     await view.unmount();
   });
 
@@ -109,6 +225,7 @@ describe('the MCP Registry row in "Add a registry"', () => {
     expect(line).toContain('97,961 servers · last read ');
     expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('off');
     expect(q('[data-add-list-add]')).not.toBeNull();
+    expect(q('[data-will-install]')).not.toBeNull();
     await view.unmount();
   });
 

@@ -23,9 +23,17 @@ export interface CapabilityDemand {
   /**
    * Asked as a `configure` grant, but a PASSKEY only where a plain `use` would be: with the per-act confirmation off the
    * grant (daemon-wide and the device's own) still has to hold and nothing else is asked. Only the doors that START a
-   * ferret say so; it never takes the grant away.
+   * ferret say so, and the one door that makes a password the owner has just confirmed (accounts: make a password); it
+   * never takes the grant away.
    */
   readonly promptsAsUse?: true;
+  /**
+   * THE HANDLER ASKS THE PASSKEY ITSELF, bound to one staged subject (the owner's value reveal): admission asks and spends
+   * NO generic step-up for it, so the browser's first and only prompt is the subject-bound one. The grants (daemon-wide and
+   * the device's own), the device and the unlock are still asked, and a caller with no device is still refused. It never
+   * removes a proof: the handler's `claimFreshStepUp(act, subject)` is mandatory and no build skips it.
+   */
+  readonly boundProof?: true;
   /**
    * The act the passkey this route asks for is proved FOR (`STEP_UP_ACTS`): the first `403 grant_step_up_required` names it, so
    * the carrier proves the passkey stamped with it and the route can claim exactly that proof (an import's `loosen-config`).
@@ -163,8 +171,8 @@ export interface ApiRoute<Standing extends object = CallStanding> extends RouteD
  * standing on a member session, never to a device.
  */
 export interface MemberRouteDescriptor extends RoutePattern {
-  /** `key`: the member's key alone (join, unlock, passkeys in the 10-minute window, R606); `unlocked`: an unlocked member session. */
-  readonly member: 'key' | 'unlocked';
+  /** `key`: the member's key alone (join, unlock, passkeys in the 10-minute window, R606); `unlocked`: an unlocked member session; `guest`: a public-registry guest only. */
+  readonly member: 'key' | 'unlocked' | 'guest';
   /** Re-reads the member's grant for the registry named in the path on every request (R617). */
   readonly registry?: 'path';
   /** Member answers are no-store (R619). */

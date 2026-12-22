@@ -22,7 +22,7 @@ import { APPROVED_SPEC, workTask } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
 const NOW = '2026-12-16T12:00:00.000Z';
-const FREE: TriageFacts = { closedLane: false, hasChildren: false };
+const FREE: TriageFacts = { hasChildren: false };
 
 /** A partly clear record: discovery names one inquiry, and one assumption blocks. */
 const partly = (overrides: Partial<TriageRecord> = {}): TriageRecord =>
@@ -54,7 +54,41 @@ const waitingOn = (id: string): Waiting => ({ ref: { id } });
 const holding = (holds: Partial<Holds>): Holds => ({ ...NO_HOLDS, ...holds });
 const refs = (...ids: string[]) => ids.map(id => ({ id }));
 
+describe("a task made for an agenda of a topic (E3' declared gap)", () => {
+  const topic = { ferret: 'lead', id: 'A12' };
+  it('should put the first Work block of a top task on the topic its agenda was on, and leave a topic it already has', () => {
+    const made = triagedWork(boardTask({ topic }), partly(), FREE);
+    should(made.ok && made.value.work.topic).deepEqual(topic);
+    const kept = triagedWork(
+      boardTask({ topic, work: { kind: 'make', stage: 'triage', topic: { ferret: 'board', id: 'A99' } } }),
+      partly(),
+      FREE,
+    );
+    should(kept.ok && kept.value.work.topic).deepEqual({ ferret: 'board', id: 'A99' });
+  });
+
+  it('should leave a child without it (a child reads its top task’s topic) and a task with none without one', () => {
+    const child = triagedWork(boardTask({ topic, parent: { id: 'F9' } }), partly(), FREE);
+    should(child.ok && child.value.work.topic).equal(undefined);
+    const plain = triagedWork(boardTask(), partly(), FREE);
+    should(plain.ok && plain.value.work.topic).equal(undefined);
+  });
+});
+
 describe('triagedWork', () => {
+  it('should refuse a dropped task: a finished task is not triaged', () => {
+    // Arrange
+    const dropped = boardTask({ dropped: { reason: 'superseded', at: NOW } });
+
+    // Act
+    const result = triagedWork(dropped, partly(), FREE);
+
+    // Assert
+    should(result.ok).equal(false);
+    if (result.ok) return;
+    should(result.error.message).match(/is dropped: a finished task is not triaged/u);
+  });
+
   it('should give a task with no work block its first one: kind, stage triage, the record and the tracked list', () => {
     // Arrange
     const record = partly();
@@ -155,31 +189,6 @@ describe('triagedWork', () => {
     should(result.ok && result.value.work.discovery).deepEqual({ outcome: null, assumptions: [] });
   });
 
-  it('should refuse a task that is not a feature: a bug, infra or chore keeps its lanes', () => {
-    // Arrange
-    const bug = boardTask({ id: 'B1', kind: 'bug' });
-
-    // Act
-    const result = triagedWork(bug, triage(), FREE);
-
-    // Assert
-    should(result.ok).equal(false);
-    should(!result.ok && result.error.message).containEql('only an F task');
-  });
-
-  it('should refuse a dropped task and a task in a closed lane: a finished task is not triaged', () => {
-    // Arrange
-    const dropped = boardTask({ dropped: { reason: 'no', at: NOW } as never });
-
-    // Act
-    const one = triagedWork(dropped, triage(), FREE);
-    const two = triagedWork(boardTask(), triage(), { ...FREE, closedLane: true });
-
-    // Assert
-    should(one.ok).equal(false);
-    should(two.ok).equal(false);
-  });
-
   it('should refuse a task past triage: a change of mind is a new spec version', () => {
     // Arrange
     const task = triaged(triage(), 'spec');
@@ -241,16 +250,6 @@ describe('stagedWork: the moves go through part A', () => {
     // Assert
     should(!refused.ok && refused.error.message).containEql('discovery-required');
     should(allowed.ok && allowed.value.to).equal('discovery');
-  });
-
-  it('should refuse a task with no triage: no work block, or a block with no record', () => {
-    // Arrange / Act
-    const legacy = staged(boardTask(), 'spec');
-    const bare = staged(workTask({ stage: 'triage' }), 'spec');
-
-    // Assert
-    should(!legacy.ok && legacy.error.message).containEql('has not been triaged');
-    should(!bare.ok && bare.error.message).containEql('no triage record');
   });
 
   it('should refuse the stages that have their own owner: failed, superseded, dropped', () => {

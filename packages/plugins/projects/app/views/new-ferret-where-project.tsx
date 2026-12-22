@@ -1,142 +1,125 @@
 /**
- * "PROJECT" ON THE WHERE-IT-WORKS FIELD: the project the ferret will start in, drawn as a CHIP (name, its repository line,
- * a chevron). Tapping the chip opens the searchable list of the registered projects (a bottom sheet on a phone) to
- * switch it. A row picks the project's folder; its "Link GitHub" opens the same account-links editor project pages use, with the
- * same passkey step-up, and picks nothing.
+ * "PROJECT" ON THE WORKS IN FIELD: the project the ferret will start in, drawn as a picker like the ones beside it (the name,
+ * muted on the same line its repository, a chevron). Pressing it opens the SAME switch sheet the project pages use (search,
+ * then Pinned, Recent and All; a bottom sheet on a phone, a dialog elsewhere), so New ferret picks a project the way every
+ * other screen does and a pin made here is the pin made there. A row picks the project's folder. Under the picker the chosen
+ * project offers "Link GitHub" (or "GitHub accounts" once linked): the same account-links editor the project pages use, with
+ * the same passkey step-up, opened in a dialog (a sheet on a phone) so a person starting a ferret never leaves the draft
+ * and the form does not move.
  */
-import { Check, ChevronDown, FolderOpen } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutMode } from '@ferretry/app/ui';
+import { type ReactNode, useState, useSyncExternalStore } from 'react';
 import type { ProjectInfo, ProjectsConnectAccount } from '../../contract/index.ts';
 import { ProjectAccountLinks } from '../features/create-project/account-links.tsx';
 import type { ProjectsClient } from '../lib/client.ts';
+import { deviceOpened } from '../features/project-switch/opened-store.ts';
+import { useProjectPins } from '../features/project-switch/pins-store.ts';
+import { ProjectSwitchSheet } from '../features/project-switch/project-switch-sheet.tsx';
 import { projectLine } from '../lib/project-line.ts';
 import type { ProjectsStore } from '../lib/projects-store.ts';
+import { WHERE_LINK, WhereControl } from './new-ferret-where-control.tsx';
 import { WhereSurface } from './new-ferret-where-surface.tsx';
-
-const matches = (project: ProjectInfo, words: readonly string[]): boolean => {
-  const text = `${project.name}\n${project.path}\n${projectLine(project)}`.toLowerCase();
-  return words.every(word => text.includes(word));
-};
 
 export interface WhereProjectProps {
   readonly client: ProjectsClient;
   readonly store: ProjectsStore;
-  readonly projects: readonly ProjectInfo[];
   /** Git accounts' connect card on this machine, when it has one (the same one the create flow mounts). */
   readonly connectAccount: ProjectsConnectAccount | undefined;
+  /** The daemon these projects are on: a pin names one project on one machine. */
+  readonly daemon: string;
+  readonly projects: readonly ProjectInfo[];
   readonly id: string;
   readonly value: string;
   readonly onPick: (folder: string) => void;
+  /** The way to the other way of choosing, first in the line under the control. */
+  readonly other: ReactNode;
 }
 
-export function WhereProject({ client, store, projects, connectAccount, id, value, onPick }: WhereProjectProps) {
+export function WhereProject({
+  client,
+  store,
+  connectAccount,
+  daemon,
+  projects,
+  id,
+  value,
+  onPick,
+  other,
+}: WhereProjectProps) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [linking, setLinking] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
+  const { pins, toggle } = useProjectPins();
+  // Read only: starting a ferret is not opening a project, so the composer never marks one as opened.
+  const opened = useSyncExternalStore(deviceOpened.subscribe, deviceOpened.snapshot);
+  const phone = useLayoutMode() === 'drawer';
   const selected = projects.find(project => project.path === value);
-  const words = query.toLowerCase().split(/\s+/u).filter(Boolean);
-  const shown = projects.filter(project => matches(project, words));
-  const close = (): void => {
-    setOpen(false);
-    setQuery('');
-    setLinking(null);
-  };
+  const linked = (selected?.accounts ?? []).length > 0;
   return (
     <div data-new-ferret-where-project="">
-      <button
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        className="kt-btn !h-14 min-h-[44px] max-w-full justify-start gap-sm py-1 text-left align-top"
-        data-where-project-chip={selected === undefined ? 'empty' : 'set'}
-        data-where-project-trigger=""
+      <WhereControl
+        detail={selected === undefined ? undefined : projectLine(selected)}
         id={id}
-        onClick={() => (open ? close() : setOpen(true))}
-        type="button"
+        links={
+          <>
+            {other}
+            {selected === undefined ? null : (
+              <button
+                aria-expanded={linking}
+                aria-haspopup="dialog"
+                className={WHERE_LINK}
+                data-where-link-github={selected.id}
+                onClick={() => setLinking(true)}
+                type="button"
+              >
+                {linked ? 'GitHub accounts' : 'Link GitHub'}
+              </button>
+            )}
+          </>
+        }
+        marks={{
+          'data-where-project-chip': selected === undefined ? 'empty' : 'set',
+          'data-where-project-trigger': '',
+        }}
+        name={selected?.name}
+        onPress={() => setOpen(current => !current)}
+        open={open}
+        path={selected?.path ?? ''}
+        placeholder="Choose a project"
+      />
+      <ProjectSwitchSheet
+        open={open}
+        onClose={() => setOpen(false)}
+        presentation={phone ? 'sheet' : 'dialog'}
+        projects={projects}
+        pins={pins}
+        opened={opened}
+        daemon={daemon}
+        currentId={selected?.id ?? ''}
+        onTogglePin={toggle}
+        onPick={projectId => {
+          const picked = projects.find(project => project.id === projectId);
+          setOpen(false);
+          // Another project's account panel is not this one's.
+          if (picked?.id !== selected?.id) setLinking(false);
+          if (picked !== undefined) onPick(picked.path);
+        }}
+      />
+      <WhereSurface
+        onClose={() => setLinking(false)}
+        open={selected !== undefined && linking}
+        title={`GitHub accounts: ${selected?.name ?? ''}`}
       >
-        <FolderOpen aria-hidden="true" className="shrink-0 text-muted" size={16} />
-        <span className="grid min-w-0">
-          <span className={selected === undefined ? 'truncate text-muted' : 'truncate font-medium text-fg'}>
-            {selected?.name ?? 'Choose a project'}
-          </span>
-          {selected === undefined ? null : (
-            <span className="truncate text-meta font-normal text-muted" title={selected.path}>
-              {projectLine(selected)}
-            </span>
-          )}
-        </span>
-        <ChevronDown aria-hidden="true" className="shrink-0 text-faint" size={16} />
-      </button>
-      <WhereSurface onClose={close} open={open} title="Switch project">
-        <div className="grid gap-2">
-          <input
-            aria-label="Search projects"
-            className="kt-input w-full"
-            data-where-initial-focus=""
-            data-where-project-search=""
-            onChange={event => setQuery(event.target.value)}
-            placeholder="Search projects"
-            type="search"
-            value={query}
-          />
-          {shown.length === 0 ? (
-            <p className="m-0 text-ui text-muted" data-where-project-none="" role="status">
-              {projects.length === 0 ? 'No projects yet. Use Folder, or add a project first.' : 'No project matches.'}
-            </p>
-          ) : (
-            <ul className="m-0 grid list-none gap-1.5 p-0">
-              {shown.map(project => {
-                const linked = (project.accounts ?? []).length > 0;
-                return (
-                  <li className="m-0" data-where-project-row={project.id} key={project.id}>
-                    <div className="grid gap-1.5 rounded-control border border-border-strong bg-surface p-1">
-                      <button
-                        aria-pressed={project.path === value}
-                        className="flex min-h-[44px] w-full min-w-0 items-center gap-sm rounded-control px-2 text-left hover:bg-surface-2"
-                        onClick={() => {
-                          onPick(project.path);
-                          close();
-                        }}
-                        title={project.path}
-                        type="button"
-                      >
-                        <FolderOpen aria-hidden="true" className="shrink-0 text-muted" size={16} />
-                        <span className="grid min-w-0 flex-1">
-                          <span className="truncate text-ui font-medium text-fg">{project.name}</span>
-                          <span className="truncate text-meta text-muted">{projectLine(project)}</span>
-                        </span>
-                        {project.path === value ? (
-                          <Check aria-hidden="true" className="shrink-0 text-fg" size={16} />
-                        ) : null}
-                      </button>
-                      <div className="px-2">
-                        <button
-                          aria-expanded={linking === project.id}
-                          className="min-h-[36px] text-meta font-medium text-muted underline hover:text-fg sm:min-h-[28px]"
-                          data-where-link-github={project.id}
-                          onClick={() => setLinking(current => (current === project.id ? null : project.id))}
-                          type="button"
-                        >
-                          {linked ? 'GitHub accounts' : 'Link GitHub'}
-                        </button>
-                        {linking === project.id ? (
-                          <div className="mt-1" data-where-link-panel={project.id}>
-                            <ProjectAccountLinks
-                              client={client}
-                              connect={{ provided: connectAccount }}
-                              edit={{ projectId: project.id, onSaved: () => void store.refresh().catch(() => {}) }}
-                              project={project}
-                              startEditing={!linked}
-                            />
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+        {selected === undefined ? null : (
+          <div data-where-link-panel={selected.id}>
+            <ProjectAccountLinks
+              client={client}
+              connect={{ provided: connectAccount }}
+              edit={{ projectId: selected.id, onSaved: () => void store.refresh().catch(() => {}) }}
+              project={selected}
+              startEditing={!linked}
+            />
+          </div>
+        )}
       </WhereSurface>
     </div>
   );

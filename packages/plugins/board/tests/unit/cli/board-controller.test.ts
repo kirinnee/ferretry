@@ -9,18 +9,11 @@ import type {
   TaskCreateRequestInput,
   TaskResponse,
   TaskView,
-  LaneSet,
 } from '../../../contract/index.ts';
 import { taskWire } from '../../../contract/index.ts';
 import type { RelatedResponse } from '../../../cli/lib/related.ts';
 import should from 'should';
-import {
-  ALL_PROJECTS,
-  BoardController,
-  resolveLaneRef,
-  resolveFerretRef,
-  ferretNames,
-} from '../../../cli/lib/board-controller.ts';
+import { ALL_PROJECTS, BoardController, resolveFerretRef, ferretNames } from '../../../cli/lib/board-controller.ts';
 import type { BoardGateway, BoardOutput, FerretDirectoryEntry, TextFiles } from '../../../cli/lib/ports.ts';
 import { RelatedCheck } from '../../../cli/lib/related.ts';
 import { filesOf } from '../../../cli/lib/context.ts';
@@ -31,7 +24,6 @@ import {
   directory,
   FERRETRY_ID,
   KIRIN,
-  laneSet,
   listing,
   OTHER_ID,
   otherProject,
@@ -65,15 +57,10 @@ class FakeGateway implements BoardGateway {
 
   boardResponse: BoardResponse = response();
   listingResponse: BoardProjectsResponse = listing({
-    projects: [
-      project({ id: 'unfiled' as never, name: 'Unfiled', path: null, laneSet: null }),
-      project(),
-      otherProject(),
-    ],
+    projects: [project({ id: 'unfiled' as never, name: 'Unfiled', path: null }), project(), otherProject()],
     current: FERRETRY_ID as never,
   });
   cardView: TaskView | undefined;
-  cardLaneSet: LaneSet | null = laneSet();
   ferretList: readonly FerretDirectoryEntry[] = directory;
   createError: unknown;
   actError: unknown;
@@ -86,13 +73,13 @@ class FakeGateway implements BoardGateway {
 
   card(id: string): Promise<TaskResponse> {
     this.cardCalls.push(id);
-    return Promise.resolve(taskResponse(this.cardView ?? boardTask({ id }), this.cardLaneSet));
+    return Promise.resolve(taskResponse(this.cardView ?? boardTask({ id })));
   }
 
   create(request: TaskCreateRequestInput): Promise<TaskResponse> {
     this.createCalls.push({ request });
     if (this.createError !== undefined) return Promise.reject(this.createError);
-    return Promise.resolve(taskResponse(boardTask({ id: 'F2' }), laneSet()));
+    return Promise.resolve(taskResponse(boardTask({ id: 'F2' })));
   }
 
   act(id: string, request: TaskActionRequestInput): Promise<TaskResponse> {
@@ -111,7 +98,6 @@ class FakeGateway implements BoardGateway {
             docs: [],
           },
         }),
-        laneSet(),
       ),
     );
   }
@@ -128,7 +114,7 @@ class FakeGateway implements BoardGateway {
   }
 
   mergeGate() {
-    return Promise.resolve({ pr: PR_ONE, unit: [], waits: [], repoWaits: [], unreadable: [] });
+    return Promise.resolve({ pr: PR_ONE, unit: [], linking: [], waits: [], repoWaits: [], unreadable: [] });
   }
 
   related() {
@@ -205,27 +191,6 @@ describe('resolveFerretRef', () => {
   });
 });
 
-describe('resolveLaneRef', () => {
-  it('should resolve a lane by id or by name in any case', () => {
-    // Act + Assert
-    should(resolveLaneRef(laneSet(), 'review')).equal('review');
-    should(resolveLaneRef(laneSet(), 'Review/CI')).equal('review');
-    should(resolveLaneRef(laneSet(), ' plan/design ')).equal('plan');
-  });
-
-  it('should pass the word through when the project has no lane set', () => {
-    // Act + Assert
-    should(resolveLaneRef(null, ' doing ')).equal('doing');
-  });
-
-  it('should refuse an unknown lane and list the lanes there are', async () => {
-    // Act + Assert
-    should(await refusal(() => resolveLaneRef(laneSet(), 'nowhere'))).equal(
-      'no lane "nowhere" on this board; lanes: todo (Todo), plan (Plan/Design), implement (Implement), review (Review/CI), merged (Merged)',
-    );
-  });
-});
-
 describe('fy board', () => {
   it('should show the calling session’s project by default, asking for a whole page', async () => {
     // Arrange
@@ -243,7 +208,7 @@ describe('fy board', () => {
   it('should show every project for --project all, in any case', async () => {
     // Arrange
     const { controller, gateway, log } = harness();
-    gateway.boardResponse = response({ projectId: null, laneSet: null });
+    gateway.boardResponse = response({ projectId: null });
 
     // Act
     await controller.board({ project: 'ALL' });
@@ -426,7 +391,7 @@ describe('fy task show', () => {
       id: 'F5',
       rollup: {
         children: 1,
-        byCategory: { backlog: 1, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+        byCategory: { backlog: 1, active: 0, shipped: 0, verify: 0, closed: 0 },
         active: 0,
         lastTouchedAt: null,
       },
@@ -446,7 +411,7 @@ describe('fy task show', () => {
     should(log[0]).containEql('&F6  Child one').and.not.containEql('Stranger');
   });
 
-  it('should print the task, its lanes and its children as JSON on request', async () => {
+  it('should print the task and its children as JSON on request', async () => {
     // Arrange
     const { controller, log } = harness();
 
@@ -456,11 +421,9 @@ describe('fy task show', () => {
     // Assert
     const printed = JSON.parse(log[0]?.slice(4) ?? '') as {
       task: { id: string };
-      laneSet: { version: number };
       children: unknown[];
     };
     should(printed.task.id).equal('F1');
-    should(printed.laneSet.version).equal(3);
     should(printed.children).eql([]);
   });
 
@@ -493,7 +456,7 @@ describe('fy task new', () => {
       assignee: null,
       brief: '',
     });
-    should(log).eql(['ok: &F2 created — Todo, denisha, idle']);
+    should(log).eql(['ok: &F2 created — New, denisha, idle']);
   });
 
   it("should warn once that a task with the owner's words under a --parent will be private", async () => {
@@ -531,7 +494,7 @@ describe('fy task new', () => {
 
     // Assert
     should(gateway.createCalls[0]?.request).containEql({ approval: 'A12' });
-    should(log).eql(['ok: &F2 created — Todo, denisha, idle']);
+    should(log).eql(['ok: &F2 created — New, denisha, idle']);
   });
 
   it('should send the thread a task carries out, and refuse one that is not an agenda item', async () => {
@@ -689,7 +652,7 @@ describe('fy task new', () => {
       { id: 'F2', request: { action: 'link', pr: PR_ONE } },
       { id: 'F2', request: { action: 'link', pr: PR_TWO } },
     ]);
-    should(log).eql(['ok: &F2 created — Todo, denisha, idle']);
+    should(log).eql(['ok: &F2 created — New, denisha, idle']);
   });
 
   it('should print the task, then say which PR link failed and how to retry, and refuse', async () => {
@@ -724,46 +687,6 @@ describe('fy task new', () => {
     should(JSON.parse(log[0]?.slice(4) ?? '').task.id).equal('F2');
   });
 
-  it('should explain a project with no lanes and print the exact command that fixes it', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-    gateway.createError = new DaemonRefusal('Other has no lanes', 409, 'no-lane-set');
-
-    // Act
-    const message = await refusal(() => controller.create([], { ...base, project: 'Other' }));
-
-    // Assert
-    should(message).containEql('Other has no lanes (no-lane-set)');
-    should(message).containEql(
-      'fy board lanes propose --template <pr-release-verify|pr-release|pr|ops|writing|quick> --project Other',
-    );
-  });
-
-  it('should name the session’s own board in that command when no --project was given', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-    gateway.createError = new DaemonRefusal('no lanes', 409, 'no-lane-set');
-
-    // Act
-    const message = await refusal(() => controller.create([], base));
-
-    // Assert
-    should(message).containEql('--project Ferretry');
-  });
-
-  it('should leave the placeholder in that command when the session has no board', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-    gateway.listingResponse = listing({ current: null });
-    gateway.createError = new DaemonRefusal('no lanes', 409, 'no-lane-set');
-
-    // Act
-    const message = await refusal(() => controller.create([], base));
-
-    // Assert
-    should(message).containEql('--project <project>');
-  });
-
   it('should let a failure that is not a board refusal through', async () => {
     // Arrange
     const { controller, gateway } = harness();
@@ -779,71 +702,6 @@ describe('fy task new', () => {
 });
 
 describe('the action verbs', () => {
-  it('should move to a lane by id or by name, and say where the task stands', async () => {
-    // Arrange
-    const { controller, gateway, log } = harness(new FakeGateway(), DENISHA);
-
-    // Act
-    await controller.move('&F1', 'implement', { reason: ' go ' });
-    await controller.move('&F1', 'Review/CI', {});
-
-    // Assert
-    should(sent(gateway)).eql([
-      { action: 'move', to: 'implement', reason: 'go' },
-      { action: 'move', to: 'review' },
-    ]);
-    should(gateway.actCalls[0]).containEql({ id: 'F1' });
-    should(log[0]).equal('ok: &F1 moved — Todo, denisha, idle');
-  });
-
-  it('should refuse a move to a lane the board does not have, listing the lanes', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-
-    // Act
-    const message = await refusal(() => controller.move('F1', 'nowhere', {}));
-
-    // Assert
-    should(message).match(/^no lane "nowhere" on this board; lanes: todo \(Todo\), plan \(Plan\/Design\)/u);
-    should(gateway.actCalls).eql([]);
-  });
-
-  it('should teach which lane a task belongs in when the move names a lane the board does not have', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-
-    // Act
-    const message = await refusal(() => controller.move('F1', 'nowhere', {}));
-
-    // Assert
-    should(message).containEql('Pick the lane by what the work is, not by its name; `fy board lanes show` lists');
-    should(message).containEql('Blocked is not a lane: `fy task block` or `fy task depend`.');
-    should(gateway.actCalls).eql([]);
-  });
-
-  it('should teach the same lane guide when the move names no lane at all', async () => {
-    // Arrange
-    const { controller } = harness();
-
-    // Act
-    const message = await refusal(() => controller.move('F1', '', {}));
-
-    // Assert
-    should(message).containEql('Pick the lane by what the work is');
-  });
-
-  it('should send a move on as typed when the project has no lane set', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-    gateway.cardLaneSet = null;
-
-    // Act
-    await controller.move('F1', 'doing', {});
-
-    // Assert
-    should(sent(gateway)).eql([{ action: 'move', to: 'doing' }]);
-  });
-
   it('should send a focus, a block, an unblock, a drop and a note', async () => {
     // Arrange
     const { controller, gateway, log } = harness();
@@ -870,34 +728,6 @@ describe('the action verbs', () => {
       'ok: &F1 dropped',
       'ok: &F1 noted',
     ]);
-  });
-
-  it('should report an external event, with the reason trimmed and left out when absent', async () => {
-    // Arrange
-    const { controller, gateway, log } = harness();
-
-    // Act
-    await controller.trigger('&F1', ' deploy.done ', { reason: ' prod is up ' });
-    await controller.trigger('F1', 'pr.review_approved', {});
-
-    // Assert
-    should(sent(gateway)).eql([
-      { action: 'trigger', event: 'deploy.done', reason: 'prod is up' },
-      { action: 'trigger', event: 'pr.review_approved' },
-    ]);
-    should(log[0]?.split(' — ')[0]).equal('ok: &F1 event reported');
-  });
-
-  it('should refuse an event that is not an external one before sending anything', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-
-    // Act
-    const message = await refusal(() => controller.trigger('F1', 'pr.merged', {}));
-
-    // Assert
-    should(message).match(/^"pr\.merged" is not an event you can report; one of pr\.review_approved \| deploy\.done/u);
-    should(gateway.actCalls).eql([]);
   });
 
   it('should record a skip with the words as one reason', async () => {
@@ -946,34 +776,6 @@ describe('the action verbs', () => {
       { action: 'depend', task: { id: 'F2' }, until: 'released' },
       { action: 'undepend', task: { id: 'F2' }, reason: 'moot' },
     ]);
-  });
-
-  it('should reopen into a lane named by its name, with the owner’s words', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-
-    // Act
-    await controller.reopen('F1', { to: 'Plan/Design', ask: 'actually do more', source: 'chat://9' });
-
-    // Assert
-    should(sent(gateway)).eql([
-      {
-        action: 'reopen',
-        to: 'plan',
-        reason: 'reopened with a new ask',
-        ask: { text: 'actually do more', source: 'chat://9' },
-      },
-    ]);
-  });
-
-  it('should refuse a reopen with no lane, or into a lane the board does not have', async () => {
-    // Arrange
-    const { controller, gateway } = harness();
-
-    // Act + Assert
-    should(await refusal(() => controller.reopen('F1', { ask: 'more' }))).match(/reopen needs --to <lane>/u);
-    should(await refusal(() => controller.reopen('F1', { to: 'nowhere', ask: 'more' }))).match(/no lane "nowhere"/u);
-    should(gateway.actCalls).eql([]);
   });
 
   it('should send a clarify and a link', async () => {
@@ -1177,32 +979,29 @@ describe('the action verbs', () => {
     should(gateway.actCalls).eql([]);
   });
 
-  it('should refile to another project, resolving the lane against that project’s own lanes', async () => {
+  it('should refile to another project', async () => {
     // Arrange
     const { controller, gateway } = harness(new FakeGateway(), DENISHA);
 
     // Act
-    await controller.refile('F1', { project: 'Other', lane: 'Investigate', reason: ' wrong board ' });
+    await controller.refile('F1', { project: 'Other', reason: ' wrong board ' });
     await controller.refile('F1', { project: OTHER_ID });
 
     // Assert
     should(sent(gateway)).eql([
-      { action: 'refile', projectId: OTHER_ID, laneId: 'investigate', reason: 'wrong board' },
+      { action: 'refile', projectId: OTHER_ID, reason: 'wrong board' },
       { action: 'refile', projectId: OTHER_ID },
     ]);
     should(gateway.projectCalls).be.aboveOrEqual(1);
   });
 
-  it('should refuse a refile with no project, an unknown project, or a lane the target lacks', async () => {
+  it('should refuse a refile with no project, an unknown project, ', async () => {
     // Arrange
     const { controller, gateway } = harness();
 
     // Act + Assert
     should(await refusal(() => controller.refile('F1', {}))).match(/refile needs --project <name>/u);
     should(await refusal(() => controller.refile('F1', { project: 'nope' }))).match(/no project "nope"/u);
-    should(await refusal(() => controller.refile('F1', { project: 'Other', lane: 'review' }))).match(
-      /no lane "review" on this board; lanes: todo \(Todo\), investigate \(Investigate\)/u,
-    );
     should(gateway.actCalls).eql([]);
   });
 
@@ -1234,7 +1033,6 @@ describe('the action verbs', () => {
 
     // Act + Assert
     should(await refusal(() => controller.focus('junk', {}))).match(/expected a task id/u);
-    should(await refusal(() => controller.move('junk', 'todo', {}))).match(/expected a task id/u);
     should(await refusal(() => controller.refile('junk', { project: 'Other' }))).match(/expected a task id/u);
     should(gateway.actCalls).eql([]);
   });

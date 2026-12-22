@@ -1,3 +1,10 @@
+import { LoopNoteSchema } from './loop-state.ts';
+import {
+  LadderNudgeSchema,
+  LadderRetrySchema,
+  LadderRestartCountsSchema,
+  InterruptedRowsSchema,
+} from './ladder-state.ts';
 /**
  * Warden's wire schemas, copied from today's `protocol/src/lib/warden.ts` and `config-files.ts` (warden section) with the
  * words renamed (session -> ferret, task -> card, `FleetAgendaItem` -> `WardenAgendaItem`) and every compatibility path
@@ -64,6 +71,8 @@ export const WardenMayActAloneSchema = z.strictObject({
   failover: z.boolean(),
   stop: z.boolean(),
   closeLeftovers: z.boolean(),
+  /** The hourly cleanup of ended, merged worktrees (seven-day trash, then purge). A rule, never a verdict; off by default. */
+  cleanUpWorktrees: z.boolean(),
   /** The stuck ladder's last step (S3): stop a ferret that answered neither a nudge nor an interrupt. A rule, never a verdict. */
   kill: z.boolean(),
 });
@@ -76,7 +85,6 @@ export const WardenInvestigationConfigSchema = z.strictObject({ effort: z.enum([
 export const WardenReviveConfigSchema = z.strictObject({
   enabled: z.boolean(),
   windowMinutes: Positive,
-  cooldownMinutes: Positive,
   waveSize: z.number().int().min(1).max(3),
   waveGapSeconds: z.number().int().min(10),
   breakerMinutes: Positive,
@@ -84,7 +92,6 @@ export const WardenReviveConfigSchema = z.strictObject({
 export const DEFAULT_WARDEN_REVIVE = {
   enabled: true,
   windowMinutes: 15,
-  cooldownMinutes: 30,
   waveSize: 3,
   waveGapSeconds: 10,
   breakerMinutes: 30,
@@ -219,6 +226,7 @@ export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
     failover: true,
     stop: false,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
   jevActs: DEFAULT_WARDEN_JEV_ACTS,
@@ -409,8 +417,6 @@ export const WardenFlagSchema = z.strictObject({
   subject: z.string().min(1).optional(),
   /** The board task an orphaned-task flag is about. */
   task: z.strictObject({ id: z.string().min(1) }).optional(),
-  /** The key this flag carried one release ago; read, never written (`task` is the one the daemon sends). */
-  card: z.strictObject({ id: z.string().min(1) }).optional(),
 });
 export type WardenFlag = z.infer<typeof WardenFlagSchema>;
 
@@ -451,6 +457,7 @@ export const WardenActionKindSchema = z.enum([
   'approve_command',
   'refuse_command',
   'interrupt',
+  'dismiss_dialog',
 ]);
 export const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
 export const WardenActionSchema = z.looseObject({
@@ -578,6 +585,7 @@ export const WardenJevCheckSchema = z.object({
     'approve_command',
     'refuse_command',
     'interrupt',
+    'dismiss_dialog',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
@@ -610,9 +618,20 @@ export const WardenDayStatsSchema = z.object({
 });
 
 /** The stuck ladder steps a ferret can be on while it runs, in the order it climbs them (Surfaces S4). */
-export const WARDEN_LADDER_STEPS = ['checking', 'nudged', 'interrupted'] as const;
+export const WARDEN_LADDER_STEPS = [
+  'checking',
+  'nudged',
+  'interrupted',
+  'login_renewed',
+  'login_waiting',
+  'login_lapsed',
+  'login_ended',
+] as const;
 export const WardenLadderStepNameSchema = z.enum(WARDEN_LADDER_STEPS);
-/** Where one running ferret stands on the ladder: checking (a model is unsure), nudged, or interrupted. Read-only; a ferret on no step has no row. */
+/**
+ * Where one running ferret stands: checking (a model is unsure), nudged or interrupted on the ladder, or on a login that was
+ * not renewed (waiting on its sign-in request, lapsed, or ended). Read-only; a ferret on no step has no row.
+ */
 export const WardenLadderStepSchema = z.strictObject({
   ferret: z.string().min(1),
   step: WardenLadderStepNameSchema,
@@ -621,9 +640,24 @@ export const WardenLadderStepSchema = z.strictObject({
 });
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 
+/** The states of Warden watching its own sweep: `quiet` is a running sweep with no progress, `overloaded` is a daemon that is late, not Warden. */
+export const WARDEN_SELF_WATCH_STATES = ['ok', 'quiet', 'silent', 'failing', 'overloaded'] as const;
+export const WardenSelfWatchStateSchema = z.enum(WARDEN_SELF_WATCH_STATES);
+/** Whether Warden's own sweep is healthy, in one plain sentence (no pane text, path or secret). Absent from an older daemon. */
+export const WardenSelfWatchSchema = z.strictObject({
+  state: WardenSelfWatchStateSchema,
+  since: InstantSchema.optional(),
+  sentence: z.string().min(1).optional(),
+});
+export type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
+
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
+  /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
+  mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
+  /** Recorded outage history, never a probe triggered by reading status. Absent means unknown. */
+  network: z.strictObject({ offline: z.boolean(), since: InstantSchema.optional() }).optional(),
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
   flags: z.array(WardenFlagSchema),
@@ -645,6 +679,8 @@ export const WardenStatusViewSchema = z.looseObject({
   /** The live ladder step of each ferret that is on one. Absent from an older daemon: no step is shown, never a guess. */
   ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
+  /** Whether Warden's own sweep is running as it should. Absent from an older daemon: nothing is said, as before. */
+  selfWatch: WardenSelfWatchSchema.optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */
 export const WardenRunRequestSchema = z.strictObject({ spawn: z.boolean().default(false) });
@@ -713,7 +749,14 @@ export const WardenAgendaViewSchema = z.strictObject({
 
 // ─── stored files ────────────────────────────────────────────────────────────────────────────────────────────────
 /** `state/warden/state.json`: sweep memory (fingerprint, last spawn, liveness ledgers). Condensed. */
-export const WardenStateFileSchema = z.looseObject({ format: z.literal(1) });
+export const WardenStateFileSchema = z.looseObject({
+  format: z.literal(1),
+  recoveryEpisodes: InterruptedRowsSchema.optional(),
+  recoveryNotes: z.record(z.string(), LadderNudgeSchema).optional(),
+  recoveryDelays: z.record(z.string(), LadderRetrySchema).optional(),
+  recoveryRestarts: LadderRestartCountsSchema.optional(),
+  loopNotes: z.record(z.string(), LoopNoteSchema).optional(),
+});
 /**
  * `state/warden/episode-key.json` (`0600`): the random secret the command prompts' episodes are keyed with (HMAC-SHA256), so
  * the memory kept of a prompt is never a bare hash of its command. Never logged, never in a route or an Activity line.

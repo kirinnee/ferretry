@@ -38,6 +38,14 @@ export interface ConfigWriteIssue {
   readonly fix?: string;
 }
 
+/** The sentence that stands for every problem a check did not list (`moreIssues`, host/config/check.ts): a count and nothing else. */
+const MORE_ISSUES = /^and (\d{1,9}) more problems? not listed here$/u;
+
+/** How many problems `issues` stand for: one each, and a "N more not listed here" item for the count it carries. */
+export function countConfigProblems(issues: readonly { readonly message: string }[]): number {
+  return issues.reduce((count, issue) => count + Number(MORE_ISSUES.exec(issue.message)?.[1] ?? 1), 0);
+}
+
 /**
  * What a config write did (today's config-files contract), never thrown: `written` (in effect), `held` (written, but
  * a loosening waits for the owner — the tighter version stays in effect), `conflict` (the file moved since `ifMatch`
@@ -75,11 +83,41 @@ export type ConfigWriteOutcome =
       readonly sentences: readonly string[];
     };
 
+/** A bounded transition of one declared file. Callbacks receive copies, never the kernel's staged value. */
+export interface ConfigPreparation<Shape> {
+  /** Synchronous, before a reload's first IO, including reloads which do not change this file. */
+  begin(): void;
+  /** Only when the effective value changes: stage it and retire resources before it becomes readable. */
+  change(next: Shape | undefined): void | Promise<void>;
+  /** Synchronous, after publication or a failed reload. Release any start barrier under the value still in effect. */
+  end(): void;
+  /** The change failed or exceeded 2 seconds. Publication still proceeds; report names only. Never awaited. */
+  unconfirmed(next: Shape | undefined, reason: 'timeout' | 'failed'): void;
+}
+
 /** Its declared config files and collections, parsed, live (§7.2). */
 export interface ConfigPort {
   file<Shape>(def: ConfigFileDef<Shape>): Shape | undefined;
+  /**
+   * Reads one OWN file and its effective revision while activation is paused through the awaited callback.
+   * No write authority is granted. The snapshot is a copy; no value means no effective revision (`absent`).
+   * Queue-taking config calls from the callback (including another withFile) throw rather than deadlock.
+   * Optional for hosts without this coordination: callers needing it must refuse the operation when absent.
+   */
+  withFile?<Shape, T>(
+    def: ConfigFileDef<Shape>,
+    work: (snapshot: Shape | undefined, effectiveRevision: string) => Promise<T>,
+  ): Promise<T>;
   collection<Shape>(def: ConfigCollectionDef<Shape>): ReadonlyMap<string, Shape>;
   watch(def: ConfigFileDef<any> | ConfigCollectionDef<any>, listener: () => void): Cancel;
+  /**
+   * Subscribe to reload preparation for an own file. The first load is a baseline. Each later reload calls begin
+   * before IO; changes are prepared concurrently within a shared 2-second bound before any snapshot is published.
+   * Failure or timeout calls unconfirmed and publishes anyway. end always runs, including after a failed reload.
+   * Reloads stay serialized; watch retains its synchronous, after-publication timing. Do not await a config write
+   * inside change: it would queue behind this reload. Cancel affects subsequent reloads only.
+   */
+  prepare<Shape>(def: ConfigFileDef<Shape>, hooks: ConfigPreparation<Shape>): Cancel;
   /**
    * Fires when one of THIS def's files moves on DISK or in state, which {@link watch} does not hear unless the version
    * in effect moved too: an edit written or held for the owner, a held edit confirmed or discarded, a file that broke
@@ -113,7 +151,8 @@ export interface ConfigPort {
    * A PATCH of a file with an edit held for the owner is made to BOTH versions, as {@link writeAsOwner} makes one: the
    * caller's change is judged against the version in effect alone, and the held edit, changed, stays held (answered as
    * `stillHeld`), so a caller who may confirm a loosening never confirms the held one with it. A WHOLE text is the
-   * caller's whole text and replaces the held edit.
+   * caller's whole text: it replaces the held edit when it no longer loosens against the version in effect, and is HELD
+   * WHOLE when it still does (Gate's yes included, and the judge is not asked): only `confirm` by etag releases it.
    */
   write(
     def: ConfigFileDef<any> | ConfigCollectionDef<any>,
@@ -138,7 +177,8 @@ export interface ConfigPort {
    * owner for its own references alone. A PATCH of a file with an edit held for the owner is made to BOTH versions, as
    * {@link writeAsOwner} makes one (the version in effect, patched and judged as the caller's own act; the held version,
    * patched, stays held and is answered as `stillHeld`), so a patch of one field never puts the held edit into effect;
-   * a WHOLE text is the caller's whole text, and replaces the held edit. The question
+   * a WHOLE text is the caller's whole text: it replaces the held edit when it no longer loosens, and is held whole when it
+   * still does (docs/config-files.md rule 3). The question
    * is SYNCHRONOUS (nothing can time out; a missing judge, a throw or no answer holds) and is asked of the standing as
    * it is WHEN THE WRITE HAPPENS, not as it was when the call was admitted: the ambient scope also covers work the call
    * spawns (a timer, a listener) long after it ended, so a device revoked, locked or narrowed since holds. A route that

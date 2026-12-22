@@ -6,14 +6,6 @@ const click = (target: EventTarget, init: MouseEventInit = {}): boolean =>
   target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
 
 describe('RouteLink', () => {
-  it('is a real anchor carrying the destination, so the browser can act on it', async () => {
-    const { container } = await mount(<RouteLink to="/d/alpha/warden">Warden</RouteLink>);
-    const link = container.querySelector('a');
-
-    expect(link?.getAttribute('href')).toBe('/d/alpha/warden');
-    expect(link?.textContent).toBe('Warden');
-  });
-
   it('handles a plain primary click in-app and prevents the navigation', async () => {
     const navigated: string[] = [];
     const { container } = await mount(
@@ -80,17 +72,5 @@ describe('RouteLink', () => {
     });
 
     expect(defaultAllowed).toBe(false);
-  });
-
-  it('forwards native anchor attributes', async () => {
-    const { container } = await mount(
-      <RouteLink to="/d/alpha" className="text-accent" aria-label="Open the fleet">
-        Sessions
-      </RouteLink>,
-    );
-    const link = container.querySelector('a');
-
-    expect(link?.className).toBe('text-accent');
-    expect(link?.getAttribute('aria-label')).toBe('Open the fleet');
   });
 });

@@ -34,16 +34,14 @@ export const CASES: readonly ProofCase[] = [
     group: 'screens',
     title: 'Command prompt',
     test: 'a fake prompt for each of the 5 kinds seen, safe and unsafe. Answered within 15 s, zero cards.',
-    status: 'pending',
-    slice: 'slice 2 (Yes if safe)',
+    status: 'scenario',
   },
   {
     id: 'screens-2',
     group: 'screens',
     title: 'One prompt, sixty cards',
     test: 'a prompt whose countdown ticks for 2 minutes. Exactly one episode recorded.',
-    status: 'pending',
-    slice: 'slice 2 (countdown-free episode id)',
+    status: 'scenario',
   },
   {
     id: 'screens-3',
@@ -121,8 +119,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'screens',
     title: "Prompt we can't read",
     test: 'two unreadable prompts in one session. Both refused; both nudged.',
-    status: 'pending',
-    slice: 'slice 11 (read the prompt)',
+    status: 'scenario',
   },
   {
     id: 'screens-13',
@@ -145,8 +142,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'screens',
     title: 'Retries look like progress',
     test: 'a stuck ferret while the daemon retries a send every minute. Still found as stuck.',
-    status: 'pending',
-    slice: 'slice 8 (three checks)',
+    status: 'scenario',
   },
   {
     id: 'limits-1',
@@ -185,8 +181,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'Could not be moved',
     test: 'a move fails once. Retried on another login; no card.',
-    status: 'pending',
-    slice: 'slice 12 (revive backoff and move)',
+    status: 'scenario',
   },
   {
     id: 'limits-6',
@@ -225,8 +220,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'MCP token breaks starts',
     test: 'an MCP server with no token. The ferret starts; one request.',
-    status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    status: 'scenario',
   },
   {
     id: 'limits-11',
@@ -234,7 +228,7 @@ export const CASES: readonly ProofCase[] = [
     title: 'MCP token expires',
     test: 'a token expires mid-session. Calls keep working.',
     status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    slice: 'integration tier: tests/integration/mcp-token-expiry-real.test.ts (a real wrapper child and real servers)',
   },
   {
     id: 'limits-12',
@@ -242,7 +236,7 @@ export const CASES: readonly ProofCase[] = [
     title: 'Older ferrets miss sign-in',
     test: 'sign in while a ferret runs. It can call the server within one quiet moment.',
     status: 'pending',
-    slice: 'slice 36 (MCP switch-over)',
+    slice: 'MCP catch-up restart (later piece)',
   },
   {
     id: 'limits-13',
@@ -273,8 +267,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'Refresher missed one',
     test: 'a tool login expires with no declared expiry. Renewed or one request; the ferret carries on.',
-    status: 'pending',
-    slice: 'the Secrets site refresher (not started)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-1',
@@ -368,8 +361,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Silent after a nudge',
     test: 'a ferret that ignores nudges. Restarted, then the lead is told once.',
-    status: 'pending',
-    slice: 'slice 9 (fix ladder)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-13',
@@ -392,8 +384,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Start or stop, no cause',
     test: 'kill a ferret outside Ferretry. Marked unwanted; one alert; revived once.',
-    status: 'pending',
-    slice: 'slice 1 (cause record)',
+    status: 'scenario',
   },
   {
     id: 'messages-1',
@@ -512,8 +503,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'people',
     title: 'Waits on your decision',
     test: 'a ferret waits on an open request. No nudge; no second message.',
-    status: 'pending',
-    slice: 'unplaced: the Warden lead names the slice',
+    status: 'scenario',
   },
   {
     id: 'people-7',
@@ -723,8 +713,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'machine',
     title: 'Endless page read',
     test: 'a list whose next page repeats. Stopped at the limit.',
-    status: 'pending',
-    slice: 'unplaced: the Warden lead names the slice',
+    status: 'scenario',
   },
   {
     id: 'machine-5',

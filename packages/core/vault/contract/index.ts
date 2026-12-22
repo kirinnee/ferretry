@@ -61,10 +61,15 @@ export * from './sealed.ts';
 export * from './secret-scopes.ts';
 export * from './secret-wire.ts';
 export * from './echo-mask.ts';
+export * from './every-terminal.ts';
 export * from './limits.ts';
 export * from './secrets.ts';
 export * from './saved-logins.ts';
+export * from './clone-parts.ts';
 export * from './secure-copy.ts';
 export * from './store.ts';
 export * from './code-box.ts';
 export * from './targets.ts';
+
+export * from './owner-reveal.ts';
+export * from './app-hooks.ts';

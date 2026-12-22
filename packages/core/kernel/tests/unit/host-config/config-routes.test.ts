@@ -123,6 +123,15 @@ describe('the kernel declares today’s three config routes, descriptor for desc
       noStore: true,
     });
   });
+
+  test('POST /v1/config/discard is declared like confirm: operator, person only, fleet.use, noStore', () => {
+    expect(declared('POST /v1/config/discard')).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: { capability: 'fleet', axis: 'use' },
+      noStore: true,
+    });
+  });
 });
 
 describe('GET /v1/config/file', () => {
@@ -363,6 +372,50 @@ describe('PUT /v1/config/file', () => {
   });
 });
 
+describe('the person’s own save claims itself for the held-edit raiser', () => {
+  test('PUT and DELETE tell the raiser the owner is writing the path, and settle with the etag only when it was held', async () => {
+    const w = world();
+    await w.files.reload();
+    await w.files.write('updates', updatesDef, undefined, 'limit: 5\n');
+    const told: string[] = [];
+    const handlers = configRoutes({
+      writer: () => w.files.writer(),
+      admission: () => ({ judgeConfigAccess: () => ({ allowed: true, mayLoosen: false }) }) as unknown as Admission,
+      home: HOME,
+      binary: 'fy',
+      held: {
+        writing: (by, path) => {
+          told.push(`writing ${'owner' in by ? 'owner' : by.ferret} ${path}`);
+          return etag => void told.push(`settled ${etag === undefined ? 'none' : 'etag'}`);
+        },
+      },
+    });
+    // Held (it loosens): settled with its etag.
+    const held = json(
+      await handlers['PUT /v1/config/file'](call(request('PUT', [], { path: 'updates.yaml', text: 'limit: 50\n' }))),
+    );
+    expect(held.outcome).toBe('pending');
+    // A write that is refused still settles, with nothing.
+    await handlers['PUT /v1/config/file'](call(request('PUT', [], { path: 'updates.yaml', text: 'limit: [\n' })));
+    // A removal is claimed too.
+    await handlers['DELETE /v1/config/file'](
+      call(
+        request('DELETE', [
+          ['path', 'updates.yaml'],
+          ['etag', String(held.etag)],
+        ]),
+      ),
+    ).catch(() => undefined);
+    expect(told.slice(0, 4)).toEqual([
+      'writing owner updates.yaml',
+      'settled etag',
+      'writing owner updates.yaml',
+      'settled none',
+    ]);
+    expect(told.slice(4)).toEqual(['writing owner updates.yaml', 'settled etag']);
+  });
+});
+
 describe('POST /v1/config/confirm', () => {
   async function heldRaise(w: World): Promise<{ etag: string }> {
     await w.files.reload();
@@ -446,6 +499,120 @@ describe('POST /v1/config/confirm', () => {
     expect(unknown.status).toBe(400);
     const bare = await refusal(() =>
       w.handlers['POST /v1/config/confirm'](call(request('POST', [], { path: 'updates.yaml' }))),
+    );
+    expect(bare.status).toBe(400);
+    expect(w.asked).toEqual([]);
+  });
+});
+
+describe('POST /v1/config/discard', () => {
+  async function heldRaise(w: World): Promise<{ etag: string }> {
+    await w.files.reload();
+    await w.files.write('updates', updatesDef, undefined, 'limit: 5\n');
+    w.fs.seed(UPDATES, 'limit: 50\n');
+    await w.files.reload();
+    const held = w.files.held()[0];
+    if (held === undefined) throw new Error('expected a held edit');
+    return { etag: held.etag };
+  }
+
+  test('drops the reviewed edit: the version in effect stays, nothing is held, and Gate was asked the act discard', async () => {
+    const w = world();
+    const { etag } = await heldRaise(w);
+    const response = await w.handlers['POST /v1/config/discard'](
+      call(request('POST', [], { path: 'updates.yaml', etag })),
+    );
+    expect(json(response)).toEqual({ path: 'updates.yaml', discarded: true });
+    expect(w.files.port('updates').file(updatesDef)).toMatchObject({ limit: 5 });
+    expect(w.files.held()).toHaveLength(0);
+    expect(w.asked.at(-1)).toMatchObject({ plugin: 'updates', path: 'updates.yaml', act: 'discard' });
+    // It tightens, so no passkey proof is claimed for it.
+    expect(w.spent.count).toBe(0);
+  });
+
+  test('a stale etag drops nothing: `discarded: false`, still held', async () => {
+    const w = world();
+    await heldRaise(w);
+    const response = await w.handlers['POST /v1/config/discard'](
+      call(request('POST', [], { path: 'updates.yaml', etag: 'not-the-edit-that-waits' })),
+    );
+    expect(json(response)).toEqual({ path: 'updates.yaml', discarded: false });
+    expect(w.files.held()).toHaveLength(1);
+  });
+
+  test('an edit that moved after the review is not dropped either (the id carries the full etag)', async () => {
+    const w = world();
+    const { etag } = await heldRaise(w);
+    w.fs.seed(UPDATES, 'limit: 90\n');
+    await w.files.reload();
+    const response = await w.handlers['POST /v1/config/discard'](
+      call(request('POST', [], { path: 'updates.yaml', etag })),
+    );
+    expect(json(response)).toEqual({ path: 'updates.yaml', discarded: false });
+    expect(w.files.held().map(held => held.sentences)).toEqual([['raises the limit from 5 to 90']]);
+  });
+
+  test('a held removal that ends the same version, with the same sentences, has the same etag: a discard by it puts that version back; the bare absent drops nothing', async () => {
+    const w = world();
+    await w.files.reload();
+    await w.files.write('updates', updatesDef, undefined, 'limit: 5\n');
+    // A removal loosens (back to the default 10), so it is held, at an etag made of what it would end...
+    expect((await w.files.remove('updates', updatesDef, undefined)).kind).toBe('held');
+    const shown = w.files.held()[0];
+    expect(shown).toMatchObject({ removal: true });
+    expect(shown?.etag).toStartWith('absent:');
+    // ...then the file comes back with a text that only waits and is removed again: it would end the same version.
+    w.fs.seed(UPDATES, 'limit: 50\n');
+    await w.files.reload();
+    expect((await w.files.remove('updates', updatesDef, undefined)).kind).toBe('held');
+    expect(w.files.held()[0]).toMatchObject({ etag: shown?.etag, removal: true, sentences: shown?.sentences });
+    const discard = async (etag: string | undefined) =>
+      await w.handlers['POST /v1/config/discard'](call(request('POST', [], { path: 'updates.yaml', etag })));
+    expect(json(await discard('absent'))).toEqual({ path: 'updates.yaml', discarded: false });
+    const response = await discard(shown?.etag);
+    // The same act against the same version in effect: nothing the person did not see is lost.
+    expect(json(response)).toEqual({ path: 'updates.yaml', discarded: true });
+    expect(w.files.held()).toHaveLength(0);
+    expect(w.files.port('updates').file(updatesDef)).toMatchObject({ limit: 5 });
+  });
+
+  test('a ferret or an agent credential is refused by Gate: nothing is dropped', async () => {
+    const w = world(() => ({
+      allowed: false,
+      response: errorResponse(
+        403,
+        'an agent cannot discard a held configuration change; the owner decides',
+        'forbidden',
+      ),
+    }));
+    const { etag } = await heldRaise(w);
+    const response = await w.handlers['POST /v1/config/discard'](
+      call(request('POST', [], { path: 'updates.yaml', etag })),
+    );
+    expect(response.status).toBe(403);
+    expect(w.files.held()).toHaveLength(1);
+  });
+
+  test('no Gate, or a Gate that throws, refuses and drops nothing', async () => {
+    for (const admission of ['absent', 'throws'] as const) {
+      const w = world(undefined, admission);
+      const { etag } = await heldRaise(w);
+      const response = await w.handlers['POST /v1/config/discard'](
+        call(request('POST', [], { path: 'updates.yaml', etag })),
+      );
+      expect(response.status).toBe(403);
+      expect(w.files.held()).toHaveLength(1);
+    }
+  });
+
+  test('a path no plugin reads is 400; the body names a path and an etag and nothing else', async () => {
+    const w = world();
+    const unknown = await refusal(() =>
+      w.handlers['POST /v1/config/discard'](call(request('POST', [], { path: 'nope.yaml', etag: 'x' }))),
+    );
+    expect(unknown.status).toBe(400);
+    const bare = await refusal(() =>
+      w.handlers['POST /v1/config/discard'](call(request('POST', [], { path: 'updates.yaml' }))),
     );
     expect(bare.status).toBe(400);
     expect(w.asked).toEqual([]);

@@ -179,6 +179,45 @@ describe('structured questions: the runner’s form seam', () => {
     expect(world.acts.map(act => act.op)).toEqual(['keys']);
   });
 
+  it('formKey runs the caller’s last look after the pane is bound and sends nothing when it says no', async () => {
+    const world = subject();
+    let looks = 0;
+    await expect(
+      world.runner.formKey(world.handle, 'Enter', undefined, {
+        last: () => {
+          looks += 1;
+          return false;
+        },
+      }),
+    ).rejects.toThrow();
+    expect(looks).toBe(1);
+    expect(keys(world)).toEqual([]);
+    await world.runner.formKey(world.handle, 'Enter', undefined, { last: () => true });
+    expect(keys(world)).toEqual(['Enter']);
+  });
+
+  it('formKey runs the last look after the SECOND pane metadata read of the write too, so a disarm landing in it sends nothing', async () => {
+    const world = subject();
+    let armed = true;
+    const start = world.factsReads();
+    // The first read binds the pane; the write's own binding check reads the metadata a SECOND time: the disarm lands there.
+    world.afterFacts(read => {
+      if (read === start + 2) armed = false;
+    });
+    await expect(world.runner.formKey(world.handle, 'Enter', undefined, { last: () => armed })).rejects.toThrow();
+    expect(world.factsReads()).toBeGreaterThanOrEqual(start + 2);
+    expect(keys(world)).toEqual([]);
+    expect(world.guards).toEqual([]);
+  });
+
+  it('formKey refuses a last look beside the unattended stop, whose own final refusal it cannot join', async () => {
+    const world = subject();
+    await expect(
+      world.runner.formKey(world.handle, 'Escape', undefined, { refuseOverPrompt: true, last: () => true }),
+    ).rejects.toThrow();
+    expect(keys(world)).toEqual([]);
+  });
+
   it('formKey refuses a key outside the closed set before anything is typed', async () => {
     const world = subject();
     await expect(world.runner.formKey(world.handle, 'C-c' as never)).rejects.toThrow();
@@ -352,5 +391,58 @@ describe('reply streaming: the runner’s pane draft capture', () => {
     expect(await held.runner.replyPane('not-a-pane' as never)).toBeUndefined();
     const unlooked = subject({ now: clock(1_000) });
     expect(await unlooked.runner.replyPane(unlooked.handle)).toBeUndefined();
+  });
+});
+
+describe('R5: a flagged form Escape uses the existing unattended stop guard', () => {
+  it('presses one Escape at active work without a prompt', async () => {
+    const world = subject();
+    world.server.working = true;
+    await world.runner.formKey(world.handle, 'Escape', undefined, { refuseOverPrompt: true });
+    expect(keys(world)).toEqual(['Escape']);
+  });
+  it.each(['permission', 'question', 'startup', 'idle', 'other-key'] as const)(
+    'refuses %s without pressing a key',
+    async kind => {
+      const world = subject();
+      world.server.working = kind !== 'idle';
+      if (kind === 'permission')
+        world.server.modal = 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit';
+      if (kind === 'startup') world.server.startupWaitUntilMs = Number.MAX_SAFE_INTEGER;
+      if (kind === 'question') {
+        world.server.working = false;
+        world.server.transcript = '✻ Lollygagging… (34s · ⚒ 2.1k tokens · esc to interrupt)';
+        world.server.modal = readFileSync(
+          join(import.meta.dir, '../../../fixtures/composer/claude-2.1.327-question-form-queued.txt'),
+          'utf8',
+        );
+        world.server.modalReplacesComposer = true;
+      }
+      expect(
+        await failureOf(
+          world.runner.formKey(world.handle, kind === 'other-key' ? 'Enter' : 'Escape', undefined, {
+            refuseOverPrompt: true,
+          }),
+        ),
+      ).toMatchObject({ kind: 'not_ready' });
+      expect(keys(world)).toEqual([]);
+    },
+  );
+  it('refuses a dialog drawn after the last observation of the caller: the stop reads its own frame, and types nothing', async () => {
+    const world = subject();
+    world.server.working = true;
+    world.server.transcript = 'line one\nline two\nline three\nthe last frame';
+    const dialog = 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit';
+    // The caller's own observation judges a quiet, working pane ...
+    expect(await world.runner.observe(world.handle)).toMatchObject({ alive: true, dead: false, activeWork: true });
+    // ... then a dialog is drawn (the cursor row unchanged, so a cursor-move refusal cannot hide a prompt bug) ...
+    world.server.transcript = 'the last frame';
+    world.server.modal = dialog;
+    // ... and the Escape asked for on that judgement is withheld by the runner's own frame read.
+    expect(
+      await failureOf(world.runner.formKey(world.handle, 'Escape', undefined, { refuseOverPrompt: true })),
+    ).toMatchObject({ kind: 'not_ready' });
+    expect(keys(world)).toEqual([]);
+    expect(world.server.modal).toBe(dialog);
   });
 });

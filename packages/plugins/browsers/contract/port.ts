@@ -5,7 +5,13 @@
 import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { BrowserPageIdSchema, type BrowserStateView, type SurfaceNameSchema } from './wire.ts';
-import type { BrowserStepField, BrowserStepKind, BrowserStepReading } from './step.ts';
+import type {
+  BrowserChangeReading,
+  BrowserPasswordLimits,
+  BrowserStepField,
+  BrowserStepKind,
+  BrowserStepReading,
+} from './step.ts';
 import type { BrowserElementTarget } from './wire/target.ts';
 
 export interface BrowserPageRef {
@@ -152,6 +158,10 @@ export interface BrowserLoginFacts {
   readonly chooser: boolean;
   /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
   readonly step?: BrowserStepReading;
+  /** W4-1b: the page is a change-password form, read by the stated purpose of its boxes. Absent on any other page. */
+  readonly change?: BrowserChangeReading;
+  /** Exact visible account names (positions in the reader's names); no raw page text. */
+  readonly accounts?: readonly number[];
 }
 
 /** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
@@ -297,6 +307,7 @@ export interface BrowserSeenStep {
   readonly origin: string;
   readonly kind: BrowserStepKind;
   readonly asks?: readonly string[];
+  readonly limits?: import('./step.ts').BrowserPasswordLimits;
 }
 
 /**
@@ -334,6 +345,41 @@ export interface BrowserClearedSignIn {
   readonly hosts: Readonly<Record<string, readonly string[]>>;
 }
 
+/**
+ * THE VALUES THE MACHINE'S OWN CHANGE WINDOW TYPES (W4-1b). They are closures so a value exists only at the moment of the one
+ * write and only inside the daemon: Accounts makes, opens and seals them, Browsers types them into the page it opened itself,
+ * and none of them is ever returned, logged or shown to a ferret or the app.
+ */
+export interface BrowserChangeValues {
+  /** The approved account name, kept inside the daemon for account-specific evidence. */
+  readonly username: () => Promise<string | undefined>;
+  /** The password in force now, or `undefined` when the account holds none. */
+  readonly current: () => Promise<string | undefined>;
+  /**
+   * Makes the NEW password for the form just read and seals it as pending, then hands it for the one write. `limits` are what the
+   * site's own box allows. `undefined`: refused (rules that cannot be read or met), and nothing is typed.
+   */
+  readonly next: (limits: BrowserPasswordLimits | undefined) => Promise<string | undefined>;
+}
+
+/** Where and why the machine stopped, in a fixed sentence, with its masked picture of the window (W1-17). Never page text, never a value. */
+export interface BrowserChangeStop {
+  readonly status: 'stopped';
+  readonly step: string;
+  readonly why: string;
+  readonly picture?: string;
+  /** The new password was typed into the site before it stopped: the site may already hold it. */
+  readonly typed: boolean;
+  /** A safely read same-origin page showed no change form: another approved page may be tried. Never set for an unreadable or off-origin page. */
+  readonly noForm?: true;
+}
+
+/** `submitted`: the new password was typed and the form pressed; whether the site took it is for the verify to say. */
+export type BrowserChangeAnswer = { readonly status: 'submitted' } | BrowserChangeStop;
+
+/** `verified`: a fresh sign-in with the pending password worked. Anything else is a stop and the pending stays pending. */
+export type BrowserVerifyAnswer = { readonly status: 'verified' } | BrowserChangeStop;
+
 /** Accounts' one door to the machine's own window; present for Accounts only. */
 export interface BrowsersMachineSignIn {
   run(ask: {
@@ -343,6 +389,31 @@ export interface BrowsersMachineSignIn {
     /** What the owner cleared, by id only: the sign-in to run and the sign-ins (it and its providers) the run may raise. Anything else stops. */
     readonly cleared: BrowserClearedSignIn;
   }): Promise<BrowserMachineSignInAnswer>;
+  /**
+   * W4-1b: the machine's own window opens `url` (a host-bound https page of `host`; the site's `/.well-known/change-password`, which a browser follows to the real page) in `profile`, reads it as a change-password form and
+   * types the current and the new password. The page the machine opens is never one a ferret holds.
+   */
+  change?(ask: {
+    readonly ferret: FerretId;
+    readonly profile: string;
+    readonly host: string;
+    readonly url: string;
+    /** Tried only when `url` shows no change form: the owner's recorded change page (the same rules: https, this host). */
+    readonly fallback?: string;
+    readonly values: BrowserChangeValues;
+  }): Promise<BrowserChangeAnswer>;
+  /**
+   * W4-1b: a FRESH sign-in with the pending password, in a window that holds none of the change window's session (an incognito
+   * page). `verified` requires submitting the pending password and positive evidence of the approved signed-in account.
+   */
+  verify?(ask: {
+    readonly ferret: FerretId;
+    readonly profile: string;
+    readonly host: string;
+    readonly url: string;
+    readonly username: () => Promise<string | undefined>;
+    readonly password: () => Promise<string | undefined>;
+  }): Promise<BrowserVerifyAnswer>;
 }
 
 /** Where Accounts hands Browsers its guide. */

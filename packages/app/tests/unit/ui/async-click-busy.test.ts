@@ -15,7 +15,6 @@ const REPO = resolve(import.meta.dir, '../../../../..');
 const MOVED: readonly string[] = [
   'packages/core/ferrets/app/features/info/info-about.tsx',
   'packages/core/ferrets/app/features/move/change-account.tsx',
-  'packages/core/ferrets/app/features/move/convert-harness.tsx',
   'packages/core/ferrets/app/features/new-ferret/new-ferret-page.tsx',
   'packages/core/vault/app/features/input/input-card.tsx',
   'packages/core/vault/app/features/secrets/secrets-card.tsx',
@@ -32,7 +31,6 @@ const MOVED: readonly string[] = [
   'packages/plugins/accounts/app/features/sign-in-approval/recipe-proposal-card.tsx',
   'packages/plugins/accounts/app/features/two-factor/automatic-codes.tsx',
   'packages/plugins/agenda/app/features/agenda/ask-page.tsx',
-  'packages/plugins/board/app/views/lane-editor.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
   'packages/plugins/browsers/app/features/browser/unified-browser-surface.tsx',
   'packages/plugins/browsers/app/features/settings/browser-state-line.tsx',

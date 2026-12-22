@@ -187,6 +187,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'ferrets',
+      folder: 'daemon/adapters/tail-rows-sqlite.ts',
+      reason:
+        "the Tail host's database reader thread (a worker of the Tail host, outside any kernel): it opens a harness's database read-only through bun:sqlite and, after SQLite's own open, looks at the path once (lstat, a link not followed) to compare the object with the one the host's descriptor walk proved; it writes nothing",
+    },
+    {
+      pkg: 'ferrets',
       folder: 'tail/hosted.ts',
       reason:
         "the Tail host's program: it makes its own private state folder (0700) in the process that is the Tail host, outside any kernel state port",
@@ -300,6 +306,18 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       folder: 'daemon/adapters/agent-processes.ts',
       reason:
         "the boot sweep reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; it reads nothing but those two files and `stat`s the system ps candidates, and signals only a pid it matched and re-read (E6 security round; kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path)",
+    },
+    {
+      pkg: 'accounts',
+      folder: 'daemon/adapters/ssh-grant-agent.ts',
+      reason:
+        'the daemon creates 0700 per-grant agent folders and authenticates its own spawned agent with Linux SO_PEERCRED or Darwin LOCAL_PEERPID on the same descriptor used to load a destination-constrained key; no kernel port exposes peer credentials (W3-3b security round, lead decision)',
+    },
+    {
+      pkg: 'accounts',
+      folder: 'daemon/adapters/agent-processes.ts',
+      reason:
+        "the boot sweep of the SSH key agents reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; it matches legacy `ak-` agents and destination-constrained agents in `sg-` grant folders; kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path",
     },
     {
       pkg: 'git-accounts',

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { link, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err, ok } from '@ferretry/std';
@@ -6,7 +6,6 @@ import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
 import type { FerretId } from '../../../contract/ids.ts';
 import type { RootHandle, RootName } from '../../../contract/ports.ts';
 import { type FileIdentity, type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
-import type { Fence } from '../../../host/fence-guard.ts';
 import { DEFAULT_RECHECK_MS, identityKey } from '../../../host/fence-index.ts';
 import { composePrivateFiles } from '../../../manifest/privacy.ts';
 
@@ -249,8 +248,11 @@ mock.module('../../../host/fence-guard.ts', () => ({
     if (tap.on) tap.consults.push({ asked: 'scoped guard', real, base, has: key => guard.keys.has(key), verdict });
     return verdict;
   },
-  fencedReal: async (fs: HostFs, fence: Fence, real: string) => {
-    const verdict = await original.fencedReal(fs, fence, real);
+  // Every argument is passed on (`base` too: left out, it defaults to `real` and the unpinnable-device check of an ancestor stops
+  // applying). This mock outlives the file in a process that shares its modules, so it must change nothing for a later file.
+  fencedReal: async (...args: Parameters<typeof original.fencedReal>) => {
+    const [, fence, real] = args;
+    const verdict = await original.fencedReal(...args);
     if (tap.on)
       tap.consults.push({ asked: 'global fence', real, base: undefined, has: key => fence.keys.has(key), verdict });
     return verdict;
@@ -327,15 +329,21 @@ function servedLooks(l: Layout, decisions: readonly Decision[]): readonly string
  * only ever fall behind), and a look happens when the test says it does, never because a loaded machine let a timer run
  * early or late, nor because one read took longer than the interval and looked a second time.
  */
+// The clocks are driven only while a test runs: installed before each test and put back after it. A swap at load time with the
+// restore in `afterAll` leaks into every file that runs in the same process (a bun test run that shares one process runs a
+// file-level `afterAll` late, or once for the whole run), and the fence-overlay tests read a clock that stood still.
 const clock = {
   skewMs: 0,
-  mono: performance.now(), // not-a-budget: the origin of the clock this file drives, nothing is bounded
-  wall: Date.now.bind(Date),
+  mono: 0,
+  wall: Date.now, // the very function, so putting it back leaves the real clock and no copy of it
   now: performance.now.bind(performance), // not-a-budget: kept to restore the real clock, nothing is bounded
 };
-performance.now = () => clock.mono + clock.skewMs; // not-a-budget: replaces the clock, nothing is bounded
-Date.now = () => clock.wall() + clock.skewMs;
-afterAll(() => {
+beforeEach(() => {
+  clock.mono = clock.now(); // not-a-budget: the origin of the clock this file drives, nothing is bounded
+  performance.now = () => clock.mono + clock.skewMs; // not-a-budget: replaces the clock, nothing is bounded
+  Date.now = () => clock.wall() + clock.skewMs;
+});
+afterEach(() => {
   performance.now = clock.now;
   Date.now = clock.wall;
 });

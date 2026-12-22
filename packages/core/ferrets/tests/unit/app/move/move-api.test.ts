@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  askToStopJobs,
-  moveFerret,
-  moveToOtherHarness,
-  readConversionPreview,
-  readFerret,
-  UnreadableAnswerError,
-} from '../../../../app/features/move/move-api.ts';
+import { moveFerret, readFerret, UnreadableAnswerError } from '../../../../app/features/move/move-api.ts';
 import type { FerretsClient } from '../../../../app/lib/client.ts';
 import { type Call, scripted } from '../support/client.ts';
-import { readyPreview, summaryOf } from './support.ts';
+import { summaryOf } from './support.ts';
 
 type Init = { params?: Record<string, string>; body?: unknown; headers?: unknown };
 
@@ -65,73 +58,5 @@ describe('moveFerret', () => {
     const client = scripted({ 'POST /v1/ferrets/:ferretId/move': summaryOf() }, calls);
     await moveFerret(client, 'f-1', { agent: 'claude-b', allowContextDowngrade: true }, 'r');
     expect(calls[0]?.body).toEqual({ agent: 'claude-b', allowContextDowngrade: true, forceInflight: false });
-  });
-});
-
-describe('readConversionPreview', () => {
-  it('posts the agent to the ferret’s preview route and parses the answer', async () => {
-    const calls: Call[] = [];
-    const client = scripted({ 'POST /v1/ferrets/:ferretId/conversion-preview': readyPreview }, calls);
-    expect(await readConversionPreview(client, 'f/1', 'codex-a')).toEqual(readyPreview);
-    expect(calls[0]).toMatchObject({
-      route: 'POST /v1/ferrets/:ferretId/conversion-preview',
-      params: { ferretId: 'f/1' },
-      body: { agent: 'codex-a' },
-    });
-  });
-
-  it('passes a daemon refusal through as it came', async () => {
-    const refusal = Object.assign(new Error('no such agent'), { status: 404, code: 'unknown_agent' });
-    const client = scripted({ 'POST /v1/ferrets/:ferretId/conversion-preview': refusal });
-    await expect(readConversionPreview(client, 'f-1', 'x')).rejects.toMatchObject({
-      status: 404,
-      message: 'no such agent',
-      code: 'unknown_agent',
-    });
-  });
-
-  it('fails a body it cannot read', async () => {
-    const client = scripted({ 'POST /v1/ferrets/:ferretId/conversion-preview': { kind: 'maybe' } });
-    await expect(readConversionPreview(client, 'f-1', 'x')).rejects.toBeInstanceOf(UnreadableAnswerError);
-  });
-});
-
-describe('moveToOtherHarness', () => {
-  it('moves with conversation convert and the request id, forcing only when told to', async () => {
-    const log: { route: string; init: Init | undefined }[] = [];
-    const client = recording(summaryOf({ harness: 'codex' }), log);
-    await moveToOtherHarness(client, 'f-1', 'codex-a', 'req-1', false);
-    await moveToOtherHarness(client, 'f-1', 'codex-a', 'req-2', true);
-    expect(log.map(entry => ({ body: entry.init?.body, headers: entry.init?.headers }))).toEqual([
-      {
-        body: { agent: 'codex-a', allowContextDowngrade: false, forceInflight: false, conversation: 'convert' },
-        headers: { 'x-fy-request-id': 'req-1' },
-      },
-      {
-        body: { agent: 'codex-a', allowContextDowngrade: false, forceInflight: true, conversation: 'convert' },
-        headers: { 'x-fy-request-id': 'req-2' },
-      },
-    ]);
-  });
-});
-
-describe('askToStopJobs', () => {
-  it('asks the ferret and parses the queued message', async () => {
-    const calls: Call[] = [];
-    const client = scripted(
-      {
-        'POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs': {
-          messageId: 'm-1',
-          jobs: [{ pid: 5100, command: 'bash /tmp/job.sh' }],
-          alreadyAsked: false,
-        },
-      },
-      calls,
-    );
-    expect((await askToStopJobs(client, 'f-1')).messageId).toBe('m-1');
-    expect(calls[0]).toMatchObject({
-      route: 'POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs',
-      params: { ferretId: 'f-1' },
-    });
   });
 });

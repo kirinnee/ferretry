@@ -29,16 +29,14 @@ export type HomeDecision =
       readonly sentence: string;
     };
 
-/** The carry-over prompt a refused home points at (§9.5). The one place the path is spelled; `no-compat` allowlists it. */
-export const CARRY_OVER_PROMPT = 'docs/migration/v4-to-v5-prompt.md';
+/** What a refused home from an older Ferretry is told: 5.0 reads no older home and converts nothing (owner rule, 2026-12-20). */
+export const OLDER_HOME_REMEDY =
+  "Ferretry 5 does not read an older Ferretry's home: move this folder aside or delete it, or point FY_HOME at another folder, and Ferretry starts empty.";
 
-const CARRY_OVER_SENTENCE = (home: string): string =>
+const NOT_A_HOME_SENTENCE = (home: string): string =>
   `${home} is not empty and has no home.json, so Ferretry will not use or change it.\n` +
-  `If it is a home from an older Ferretry, follow ${CARRY_OVER_PROMPT}: it moves the folder aside ` +
-  'with your yes, and Ferretry then starts empty.\n' +
-  'If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.\n' +
-  'To go back to Ferretry 4, reinstall 4.291.10 or later (see section 9 of that prompt); this folder is unchanged.\n' +
-  'Or point FY_HOME at another folder.';
+  `${OLDER_HOME_REMEDY}\n` +
+  'If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.';
 
 /**
  * The one question the kernel asks on start (§9.3); `fy` calls the same function. The product never decides that a
@@ -57,7 +55,7 @@ export function decideHome(home: string, probe: HomeProbe): HomeDecision {
         sentence: `Ferretry could not read ${home} (${probe.message}), so it will not use or change it.`,
       };
     case 'no-home-json':
-      return { kind: 'refuse', found: 'not-empty-no-home-json', sentence: CARRY_OVER_SENTENCE(home) };
+      return { kind: 'refuse', found: 'not-empty-no-home-json', sentence: NOT_A_HOME_SENTENCE(home) };
     case 'home-json': {
       let decoded: unknown;
       try {
@@ -73,7 +71,7 @@ export function decideHome(home: string, probe: HomeProbe): HomeDecision {
           kind: 'refuse',
           found: lower ? 'lower-format' : 'higher-format',
           sentence: lower
-            ? `${home} is a home from an older Ferretry (format ${format}); follow the carry-over prompt to move it aside.`
+            ? `${home} is a home from an older Ferretry (format ${format}). ${OLDER_HOME_REMEDY}`
             : `${home} was written by a newer Ferretry (format ${format}); update Ferretry to use it.`,
         };
       }

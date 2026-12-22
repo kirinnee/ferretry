@@ -1,14 +1,26 @@
-import type {
-  RegisterOp,
-  SendProof,
-  Translator,
-  TranslatorOutput,
-  UnifiedRecord,
-  UsageValue,
+import {
+  type RegisterOp,
+  type SendProof,
+  type TailGap,
+  type Translator,
+  type TranslatorOutput,
+  type UnifiedRecord,
+  type UsageValue,
 } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { assistantOf, isIgnoredPart, partRecords, userRecords, type Assistant } from './entry.ts';
-import { decodeCursor, EMPTY_CURSOR, encodeCursor, MAX_DONE, MAX_OPEN, MAX_SEEN, type RowsCursor } from './cursor.ts';
+import {
+  decodeCursor,
+  digestOf,
+  EMPTY_CURSOR,
+  encodeCursor,
+  isPlainId,
+  MAX_DONE,
+  MAX_LOST,
+  MAX_OPEN,
+  MAX_SEEN,
+  type RowsCursor,
+} from './cursor.ts';
 import type { MessageRow, OpenCodeRow, PartRow, SessionRow } from './rows.ts';
 
 const OPENCODE_HARNESS = 'opencode';
@@ -47,25 +59,31 @@ function turnOf(
 
 function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): TranslatorOutput {
   const held: RowsCursor = decodeCursor(cursor) ?? EMPTY_CURSOR;
-  const seen = new Map(held.seen);
+  /** What a row is remembered by: its key AND its time, so a row rewritten later is another row. */
+  const rowDigest = (row: OpenCodeRow): string => digestOf(`${keyOf(row)}\0${row.timeUpdated}`);
+  const seen = new Set(held.seen);
   const open = new Set(held.open);
-  const done = new Set(held.done);
-  const doneOrder = [...held.done];
+  /** The digests of the record ids written, in order. */
+  const doneOrder: string[] = [...held.done];
+  const done = new Set(doneOrder);
+  /** The digests of the open messages given up, in order: a row read again never reopens one, and never says it twice. */
+  const lostOrder: string[] = [...held.lost];
+  const lost = new Set(lostOrder);
   let skipped = held.skipped;
 
   // A row already read at the newest time is dropped, unless its message is open: those are read again whole, because a part can
   // become final through its message's row without its own `time_updated` moving.
   const belongsToOpen = (row: OpenCodeRow): boolean =>
     row.table === 'message' ? open.has(row.id) : row.table === 'part' ? open.has(row.messageId) : false;
-  const isNew = (row: OpenCodeRow): boolean => seen.get(keyOf(row)) !== row.timeUpdated && row.timeUpdated >= held.mark;
-  const fresh = rows.filter(row => belongsToOpen(row) || seen.get(keyOf(row)) !== row.timeUpdated);
+  const isNew = (row: OpenCodeRow): boolean => !seen.has(rowDigest(row)) && row.timeUpdated >= held.mark;
+  const fresh = rows.filter(row => belongsToOpen(row) || !seen.has(rowDigest(row)));
 
   const mark = rows.reduce((top, row) => Math.max(top, row.timeUpdated), held.mark);
-  const atMark: [string, number][] = [
-    ...(mark === held.mark ? held.seen.map(([key, time]) => [key, time] as [string, number]) : []),
-    ...rows.filter(row => row.timeUpdated === mark).map(row => [keyOf(row), row.timeUpdated] as [string, number]),
+  const atMark: string[] = [
+    ...(mark === held.mark ? held.seen : []),
+    ...rows.filter(row => row.timeUpdated === mark).map(rowDigest),
   ];
-  const nextSeen = [...new Map(atMark).entries()].slice(-MAX_SEEN);
+  const nextSeen = [...new Set(atMark)].slice(-MAX_SEEN);
 
   const groups = new Map<string, Group>();
   const groupOf = (id: string): Group => {
@@ -86,12 +104,18 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
   const records: UnifiedRecord[] = [];
   const proofs: SendProof[] = [];
   const nextOpen: string[] = held.open.filter(id => !groups.has(id));
+  /** Open messages seen this look that are still open, with the time each was created (oldest first, by (created, id)). */
+  const stillOpen: { readonly id: string; readonly created: number }[] = [];
   let usage: UsageValue | undefined;
-  const write = (record: UnifiedRecord): void => {
-    if (done.has(record.recordId)) return;
-    done.add(record.recordId);
-    doneOrder.push(record.recordId);
+  let usageAt = held.usageAt;
+  /** True when this look wrote the record (it was not in `done`). */
+  const write = (record: UnifiedRecord): boolean => {
+    const key = digestOf(record.recordId);
+    if (done.has(key)) return false;
+    done.add(key);
+    doneOrder.push(key);
     records.push(record);
+    return true;
   };
 
   // Oldest first: a message by its own creation time, a part-only group (its row ended earlier) by its first part's time.
@@ -111,8 +135,9 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
         if (isNew(row)) skipped += 1;
         continue;
       }
-      if (!done.has(read.record.recordId)) proofs.push({ key: row.id, recordId: row.id, via: 'transcript' });
-      write(read.record);
+      // Every user record written gets its proof. A row read again is written again under its own id and the log answers `duplicate`,
+      // and the runtime tells the proof only for a record the log appended: the log knows the answer, this cursor does not.
+      if (write(read.record)) proofs.push({ key: row.id, recordId: row.id, via: 'transcript' });
       continue;
     }
     // A turn's end (`idle`) carries the outcome the session row says too; an error has no record kind yet (a declared gap).
@@ -131,6 +156,9 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
     }
     // A message whose row did not come and is not open ended earlier: its parts are final.
     const ended = assistant === undefined ? true : assistant.ended;
+    // A message given up is not followed any more: only its ENDED row is read (its parts are final then). Its parts alone say nothing
+    // of whether it ended, and a row that has not ended does not reopen it and says nothing (the gap was said when it was given up).
+    if (lost.has(digestOf(group.id)) && !(row !== undefined && ended)) continue;
     const at = instantFromEpochMs(
       assistant?.created ?? Math.min(...[...group.parts.values()].map(part => part.timeUpdated)),
     );
@@ -144,21 +172,55 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
       }
       for (const record of made) write(record);
     }
-    if (!ended) nextOpen.push(group.id);
-    else if (assistant?.tokens !== undefined && !done.has(`${group.id}:usage`)) {
-      done.add(`${group.id}:usage`);
-      doneOrder.push(`${group.id}:usage`);
-      usage = {
-        inputTokens: assistant.tokens.input,
-        outputTokens: assistant.tokens.output,
-        at: instantFromEpochMs(assistant.completed ?? assistant.created),
-      };
+    if (!ended) stillOpen.push({ id: group.id, created: created(group) });
+    else if (assistant?.tokens !== undefined && row !== undefined) {
+      const usageKey = digestOf(`${group.id}:usage`);
+      if (!done.has(usageKey)) {
+        done.add(usageKey);
+        doneOrder.push(usageKey);
+        const finished = assistant.completed ?? assistant.created;
+        // The usage register never moves back: a finished message older than the one it last told is not news.
+        if (finished >= usageAt) {
+          usageAt = finished;
+          usage = {
+            inputTokens: assistant.tokens.input,
+            outputTokens: assistant.tokens.output,
+            at: instantFromEpochMs(finished),
+          };
+        }
+      }
     }
   }
+  nextOpen.push(
+    ...stillOpen
+      .sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map(message => message.id),
+  );
+
+  // THE OPEN LIST IS FIXED IN SIZE: at most {@link MAX_OPEN} messages, each by a plain id. A message that cannot be kept (its id is not
+  // plain, or it is the oldest of more than {@link MAX_OPEN}) is given up, and that is ONE gap, said with this batch only: its digest is
+  // kept, so reading its row again neither reopens it nor says it again.
+  let gaveUp = false;
+  const giveUp = (id: string): void => {
+    const key = digestOf(id);
+    if (!lost.has(key)) {
+      lost.add(key);
+      lostOrder.push(key);
+    }
+    gaveUp = true;
+  };
+  const kept = nextOpen.filter(id => {
+    if (isPlainId(id)) return true;
+    giveUp(id);
+    return false;
+  });
+  for (const id of kept.splice(0, Math.max(0, kept.length - MAX_OPEN))) giveUp(id);
 
   const registers: RegisterOp[] = [];
   let turn = held.turn;
-  const now = session === undefined ? undefined : turnOf(session);
+  // The turn never goes back either: a session row older than the one last applied says nothing new.
+  const newer = session !== undefined && session.timeUpdated >= held.sessionAt ? session : undefined;
+  const now = newer === undefined ? undefined : turnOf(newer);
   if (now !== undefined && now.key !== held.turn) {
     turn = now.key;
     registers.push({
@@ -172,21 +234,19 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
   }
   if (usage !== undefined) registers.push({ register: 'usage', value: usage });
 
-  return {
-    records,
-    registers,
-    proofs,
-    gaps: [],
-    cursor: encodeCursor({
-      mark,
-      seen: nextSeen,
-      open: nextOpen.slice(-MAX_OPEN),
-      done: doneOrder.slice(-MAX_DONE),
-      ...(turn === undefined ? {} : { turn }),
-      skipped,
-    }),
-    consumed: rows.length,
+  const next: RowsCursor = {
+    mark,
+    seen: nextSeen,
+    open: kept,
+    done: doneOrder.slice(-MAX_DONE),
+    lost: lostOrder.slice(-MAX_LOST),
+    usageAt,
+    sessionAt: newer === undefined ? held.sessionAt : newer.timeUpdated,
+    ...(turn === undefined ? {} : { turn }),
+    skipped,
   };
+  const gaps: readonly TailGap[] = gaveUp ? [{ reason: 'too-large' }] : [];
+  return { records, registers, proofs, gaps, cursor: encodeCursor(next), consumed: rows.length };
 }
 
 /**

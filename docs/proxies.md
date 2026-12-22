@@ -9,8 +9,8 @@ owns the file and resolves it; other plugins read the pool through its port. Des
 pool:
   us1:
     url: socks5://proxy.example:1080 # http:// or socks5://, host and port only
-    username: ${secret:PROXY_US1_USER} # both or neither
-    password: ${secret:PROXY_US1_PASS}
+    username: ${secret:PROXY_POOL_US1_USER} # both or neither
+    password: ${secret:PROXY_POOL_US1_PASS}
   eu1:
     url: http://eu.example:3128 # no sign-in
 machine:
@@ -22,8 +22,8 @@ machine:
 ## Rules
 
 - **The address never carries a user name or password.** `fy config check` refuses `http://user:pass@host`.
-- **Credentials are `${secret:PROXY_…}` references**, as a pair. A reference to any other secret is refused by the file's
-  own check, not only at run time. Store the value with `fy secret set PROXY_US1_PASS`.
+- **Credentials are `${secret:PROXY_POOL_…}` references**, as a pair. A reference to any other secret is refused by the file's
+  own check, not only at run time. Store the value with `fy secret set PROXY_POOL_US1_PASS`.
 - **`via` must name a proxy of the pool, or `off`.** A typo is refused; it never silently means "off".
 - **`onDown: stop`** is the default: with the proxy down, nothing leaves the machine by its own address. `direct` lets it.
 - **`scope`** lists what the switch covers. v1 covers what ferrets start (`ferrets`) and accepts nothing else. The
@@ -141,6 +141,26 @@ enforcement; with TLS verified a hostile proxy sees `CONNECT host:443`, not the 
 
 A launch that needs the forwarder and cannot start it is **refused** ("required" launch part), never started around the proxy.
 
+## A proxy's sign-in
+
+The Proxy tab never writes a secret itself. Adding a proxy writes `proxies.yaml` first (the entry names `${secret:PROXY_POOL_<NAME>_USER}` and
+`…_PASS`), then hands the username and password to `POST /v1/proxies/:name/sign-in` (`secrets.configure`, a person's route, audited as
+`proxy.sign-in-filed` by proxy name only). The daemon files them with the Vault's **create-only** write, and only when:
+
+- **the exact approved revision and entry are in effect.** A held add files nothing. The tab binds its draft to the returned revision,
+  address and secret references, checks that approval put that version into effect, and clears the boxes on replacement or decline.
+  Backgrounding or leaving clears the typed values too. The approved row's **Finish sign-in** accepts fresh input without removing
+  the proxy or approving it again. The daemon pins the same revision and entry through its writes.
+- **the names are free.** A secret the Vault already holds is never replaced. A conflict has one generic response, independent of whether
+  the submitted values match anything stored. Only a retry carrying the original filing request id can reuse its success receipt;
+  the daemon never asks the Vault to compare supplied and stored values.
+
+**Removing a proxy leaves its sign-in in Secrets.** The app asks before removing a pool entry and offers an **Also delete its sign-in** tick, off by default. The confirmation names the entry's actual `PROXY_POOL_` references; names every other pool proxy that uses one of them (read from the `proxies.yaml` text the page already holds); and uses the existing owner Secrets listing to warn about an **In every terminal** mark or a `vault.yaml` recipe that names one. That listing shows only `vault.yaml` recipes, so the dialog says that Runtimes and MCP servers are not checked. If that listing cannot be checked, remove just the proxy and manage the credentials in Secrets later.
+
+The tick is the owner's explicit act: after the pool removal applies, the app calls the existing person-only secret DELETE route for each named field, with its existing `secrets.configure` and passkey checks. Deletion removes a mark too; it can break another proxy or recipe that uses the same name, which the confirmation says before the owner proceeds. A refusal says why; that field stays stored. There is no plugin delete grant, cross-config scan, automatic sweep or retention list. Removing a proxy without the tick leaves its credentials in Secrets until the owner deletes them there. Adding a proxy again under that name finds them still stored and never replaces them, and the page says so: change the sign-in in Secrets.
+
+**A filing can be retried without comparing values.** The Vault records a value-free request UUID together with ownership before committing each value. The same request can acknowledge only its exact current owned write, checked inside the Vault write turn; an owner rotation or a different request is a conflict. A second-field failure leaves the first field stored. Retrying that same filing can complete it without replacing or deleting either field. Bounded successful request receipts contain ids and revisions, never values. A receipt-store failure is a refusal. Gate alone records the route's declared `proxy.sign-in-filed` audit.
+
 ## Seeing it
 
 `fy proxies` (`GET /v1/proxies`, a person's read, `fleet.configure`) prints the switch and each proxy's address, whether it
@@ -180,15 +200,45 @@ ignores the variables still exits through the proxy.
 
 ## Secret names: the prefix
 
-The manifest declares `permissions.secretPrefixes: ['PROXY_']` instead of a fixed list, because each proxy names its own
+The manifest declares `permissions.secretPrefixes: ['PROXY_POOL_']` instead of a fixed list, because each proxy names its own
 pair. This is a narrow kernel widening of `kernel.secrets.resolve` and `send` only
 (`packages/core/kernel/host/secrets.ts`, see [secrets.md](secrets.md)):
 
-- A name must be longer than the prefix, upper-case, and under it (`PROXY_US1_PASS` yes; `GITHUB_TOKEN`, `PROXY_` and
-  `XPROXY_A` no).
+- A name must be longer than the prefix, upper-case, and under it (`PROXY_POOL_US1_PASS` yes; `GITHUB_TOKEN`, `PROXY_` and
+  `XPROXY_POOL_A` no).
 - The plugin's own configuration in effect must still name the secret, and the owner must have confirmed that reference.
 - A malformed prefix (not `A-Z0-9_`, not ending in `_`, shorter than 3) widens nothing.
 - The Vault's reach for a plugin (`allowedSecretNames`) does not read it.
 
+The separate `permissions.createSecretPrefixes: ['PROXY_POOL_']` limits the Vault's create-only calls at their
+own boundary. A route cannot grant another name. Ownership is durably recorded before its value commits in the same Vault
+write turn. If that record fails, no value is committed; if only the value fails, the same filing can create it on retry.
+
 [browser-proxy.md](browser-proxy.md) keeps the fixed `PROXY_USER` / `PROXY_PASSWORD` of the one browser proxy; both
-sets of names start with `PROXY_`, so they never need the other's declaration.
+names are outside the pool's `PROXY_POOL_` namespace. Vault enforces that namespace on create, and the plugin has no authority to delete a secret or compare a stored value.
+
+## Worker browsers
+
+Each worker browser launch carries its decided route: its own proxy, `proxyDirect: true`, or the machine switch.
+An inheriting browser goes direct while the switch is off. While it is on, the daemon resolves that pool entry for this
+launch. A missing secret, missing consent or failed audit refuses the launch; none means direct fallback. `onDown`
+applies to a proxy connection or sign-in failure, including a final HTTP 407, after the launch was admitted.
+
+Settings › Proxies lists each registered worker and its approved pool entries. **Approve sign-in** requires an owner
+passkey for that exact worker device id, entry name, address and sign-in references. The confirmation names the worker
+and proxy without truncating long names. The host admin token, agents and YAML edits cannot create consent. Consent is
+kept in Vault’s authenticated, per-plugin sealed `state/proxies/worker-approvals.json`, with an approval id, timestamp and worker pairing lifetime. A missing or unreadable record grants nothing and explains why in Settings; the machine proxy route remains available. It is not a YAML setting. Editing, renaming or deleting an entry,
+or removing its worker, destroys the consent; restoring the same values does not restore approval. Entries without a
+sign-in need no approval. **Remove approval** invalidates launches immediately and reports success only after its withdrawal is saved. A failed save of any approval clears every approval in memory and invalidates every launch already resolved from one, so a sign-in waiting for its audit or transport handoff is not sent.
+
+A switch, pool entry or approval change closes affected inherited worker browsers. Replacement launches of the same
+identity wait at most twelve seconds for the previous browser program to confirm exit, with its relay closed and Chrome reaped; otherwise they refuse. A lost link is distinct from confirmed exit: after reconnect the worker refuses an identity while its earlier program is still stopping. Launch admission is
+checked again after its own successfully appended audit entry, synchronously with admission to an empty authenticated worker link. A link that stays busy for three seconds refuses the launch; withdrawal with credential bytes still buffered ends the link. Proxies enabled but unavailable always refuses an inheriting browser; only an owner-disabled provider permits direct. A change while an
+open is pending retires that process too. The worker never stores a current proxy policy: no proxy channel, generation,
+guard version or acknowledgment protocol exists. A launch it cannot read says to update the worker.
+
+The browser relay forwards plain HTTP in absolute form through an HTTP proxy and uses CONNECT for HTTPS and WebSockets.
+Plain HTTP has one framed request per connection (`Connection: close`); informational responses such as 100 Continue do
+not hide the final response. A permitted direct fallback strips proxy authorization and replays only a complete bounded
+request. Extra bytes, ambiguous lengths and unframed bodies end the connection. Chunked plain HTTP bodies are refused;
+use Content-Length. A non-idempotent request whose outcome is unknown is never replayed directly.

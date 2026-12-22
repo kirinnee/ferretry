@@ -72,6 +72,16 @@ export interface WorktreeListEntry {
  * branch you already had", and it would have to refuse both or destroy both.
  */
 export interface ManagedWorktree {
+  readonly trash?: {
+    /**
+     * `purge-pending`: deletion was prepared but its outcome may be unknown (a receipt write may have failed).
+     * Restore must freshly prove integrity. A durable receipt for the first successful delete flips it to `purging`.
+     */
+    readonly phase: 'moving' | 'held' | 'restoring' | 'purge-pending' | 'purging';
+    readonly trashedAt: string;
+    readonly head: string;
+    readonly identity: WorktreeRemovalIdentity;
+  };
   readonly origin?: 'managed' | 'adopted';
   readonly adoptionIdentity?: WorktreeAdoptionIdentity;
   readonly pendingMove?: { readonly destination: string; readonly identity: WorktreeAdoptionIdentity };
@@ -154,10 +164,13 @@ export interface WorktreeAdoptionIdentity {
 
 /** Durable proofs of completed checkout deletion and entry into metadata cleanup. */
 export interface WorktreeRemovalIdentity extends WorktreeAdoptionIdentity {
+  /** Successful deletion receipt bound to the checkout root's claimed device/inode, never merely permission to delete. */
+  readonly firstUnlinkDone?: string;
   readonly checkoutRemoved?: true;
   readonly metadataCleanupStarted?: true;
 }
-export type RecordRemovalIdentity = (identity: WorktreeRemovalIdentity) => Promise<void>;
+/** `phase` is only given by a purge journalling its identity before the first delete (`purge-pending`); it defaults to the caller's own phase. */
+export type RecordRemovalIdentity = (identity: WorktreeRemovalIdentity, phase?: 'purge-pending') => Promise<void>;
 
 /**
  * What currently occupies the path of a recorded checkout.
@@ -266,6 +279,8 @@ export interface WorktreeRemovalEvidence {
 }
 
 export interface CheckManagedWorktreeRemovalInput {
+  /** Only the automatic trash check may accept the fixed rebuildable ignored directories. */
+  readonly automaticTrash?: boolean;
   readonly reviewIdentity?: boolean;
   readonly managed: ManagedWorktree;
   readonly managedRoot: string;
@@ -292,6 +307,10 @@ export interface ManagedWorktreeInspection {
 }
 
 export interface RemoveManagedWorktreeInput extends CheckManagedWorktreeRemovalInput {
+  /** Quarantine and lock, then stop: never delete the checkout or its branch. */
+  readonly retainQuarantine?: boolean;
+  /** Automatic trash only: the last thing before the lock and the rename, synchronous; it throws to stop. */
+  readonly permit?: () => void;
   readonly recordRemovalIdentity?: RecordRemovalIdentity;
   readonly expectedHead?: string;
   readonly expectedIdentity?: import('../../../contract/worktrees.ts').ReviewedWorktreeIdentity;

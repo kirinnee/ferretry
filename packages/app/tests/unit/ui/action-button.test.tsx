@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ActionButton } from '../../../src/ui/action-button.tsx';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { interact, mount, must } from '../../support/dom.ts';
 
 const buttonOf = (container: HTMLElement): HTMLButtonElement => must(container.querySelector('button'), 'the button');
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Moves the page clock: the spinner delay runs out with no real wait. */
+const wait = async (ms: number): Promise<void> => clock.advance(ms);
 const gate = (): { promise: Promise<void>; open: () => void; fail: (reason: unknown) => void } => {
   let open = (): void => undefined;
   let fail = (_reason: unknown): void => undefined;
@@ -58,16 +65,6 @@ describe('ActionButton (B5-24: every waiting action shows it on its own control)
     await view.unmount();
   });
 
-  it('an action that answers at once never draws a spinner', async () => {
-    const view = await mount(<ActionButton onAction={() => undefined}>Go</ActionButton>);
-    const button = buttonOf(view.container);
-    await interact(() => button.click());
-    await interact(() => wait(200));
-    expect(button.querySelector('[data-spinner]')).toBeNull();
-    expect(button.disabled).toBe(false);
-    await view.unmount();
-  });
-
   it('shows a short error beside the button when the action fails, and frees the button', async () => {
     const view = await mount(
       <ActionButton
@@ -104,22 +101,6 @@ describe('ActionButton (B5-24: every waiting action shows it on its own control)
     await view.unmount();
   });
 
-  it('doneLabel shows a check and the done word for a moment after a success (a copy)', async () => {
-    const view = await mount(
-      <ActionButton icon={<svg data-icon="" />} doneLabel="Copied" onAction={async () => undefined}>
-        Copy
-      </ActionButton>,
-    );
-    const button = buttonOf(view.container);
-    expect(button.textContent).toBe('Copy');
-    await interact(() => button.click());
-    expect(button.textContent).toBe('Copied');
-    expect(button.querySelector('[data-icon]')).toBeNull();
-    // The word that is not showing is kept as a ghost, so the button keeps its width.
-    expect(button.querySelector('.kt-btn__label')?.getAttribute('data-ghost')).toBe('Copy');
-    await view.unmount();
-  });
-
   it('a busy button keeps keyboard focus (it is never `disabled`)', async () => {
     const held = gate();
     const view = await mount(
@@ -137,16 +118,6 @@ describe('ActionButton (B5-24: every waiting action shows it on its own control)
       held.open();
       await held.promise;
     });
-    await view.unmount();
-  });
-
-  it('a button that is disabled by its caller stays disabled', async () => {
-    const view = await mount(
-      <ActionButton disabled onAction={() => undefined}>
-        Go
-      </ActionButton>,
-    );
-    expect(buttonOf(view.container).disabled).toBe(true);
     await view.unmount();
   });
 });

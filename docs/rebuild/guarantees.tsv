@@ -81,7 +81,7 @@ G79	kept	gate	access	`asksStepUpPerAction` (`stepUpOnActions` only)	grants	G79
 G80	kept	gate	access	act `registry-install`	grants	G80
 G81	kept	gate	access	behaviour as written	grants	G81
 G82	kept	gate	access	behaviour as written	grants	G82
-G83	kept	gate	access	`add-2fa-key`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`, `approve-account-default`	grants	G83
+G83	kept	gate	access	`add-2fa-key`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`, `approve-account-default`, `import-accounts`	grants	G83
 G84	kept	gate	access	`st_…`, `tps_…`, `srs_…`, `prs_…`, `<id>@<hash>`	grants	G84
 G85	kept	gate	access	`STEP_UP_ACTS_STORED_PROOF`, `ClaimStoredProof`	grants	G85
 G86	kept	access	gate	behaviour as written	grants	G86
@@ -168,7 +168,7 @@ G159	kept	gate	-	behaviour as written	grants	G159
 G160	kept	gate	-	`GET /v1/grants/audit`, `fy daemon config history`	grants	G160
 G161	kept	ferrets	gate	`GET /v1/events` socket descriptor (`operator` minimum) + `FleetEventStreamService` live sampling and frame schema	grants	G161
 G162	kept	conversation	claude-code,codex	behaviour as written	grants	G162
-G163	kept	conversation	kernel,vault	`readerRoutes.logPage` (`plugins/conversation/daemon/reader/routes.ts`)	grants	G163
+G163	kept	conversation	kernel,vault	`olderRoutes` (`plugins/conversation/daemon/lib/tail/older-routes.ts`), masked current log-row, forward, around and whole-record reads	grants	G163
 G164	kept	conversation	kernel,vault	behaviour as written	grants	G164
 G165	kept	access	gate	behaviour as written	grants	G165
 G166	kept	access	-	behaviour as written	grants	G166

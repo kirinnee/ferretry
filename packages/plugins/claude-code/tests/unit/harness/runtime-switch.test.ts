@@ -4,6 +4,7 @@ import type { FerretView, RuntimeModelCatalog, RuntimeSwitchAccount } from '@fer
 import { ClaudeHarness } from '../../../daemon/adapters/claude-harness.ts';
 import {
   CLAUDE_RUNTIME_SWITCH,
+  claudeRuntimeSwitchFor,
   claudeFastModeFacts,
   claudeRuntimeCatalog,
   planClaudeSwitch,
@@ -185,5 +186,58 @@ describe('what a Claude Code ferret offers', () => {
     // The member is served by a part composed per instance now, so the harness is built (its parts touch no dependency here).
     const harness = new ClaudeHarness({} as never);
     should(harness.runtimeSwitch()).equal(CLAUDE_RUNTIME_SWITCH);
+    // Handed a ferret's pane, it is the same switch plus the answer to the confirm after a typed model change.
+    const bound = harness.runtimeSwitch({ answerModelSwitch: async () => 'absent' } as never);
+    should(bound).not.equal(CLAUDE_RUNTIME_SWITCH);
+    should(bound.quirks).have.property('afterInject');
+  });
+});
+
+describe('the confirm Claude Code asks after a typed /model', () => {
+  const inject = (extra: Record<string, unknown>) =>
+    ({ kind: 'inject', command: '/x', claimsOutcome: true, ...extra }) as Parameters<
+      NonNullable<ReturnType<typeof claudeRuntimeSwitchFor>['quirks']['afterInject']>
+    >[0];
+
+  it('should answer it for the model that was typed, and for no other', async () => {
+    const asked: string[] = [];
+    const switched = claudeRuntimeSwitchFor({
+      answerModelSwitch: async requested => {
+        asked.push(requested);
+        return 'answered';
+      },
+    });
+
+    await switched.quirks.afterInject!(
+      inject({ command: '/model claude-sonnet-5-5', requestedModel: 'claude-sonnet-5-5' }),
+    );
+    await switched.quirks.afterInject!(inject({ command: '/effort high', requestedEffort: 'high' }));
+    await switched.quirks.afterInject!(inject({ command: '/fast on', requestedFast: true }));
+
+    should(asked).eql(['claude-sonnet-5-5']);
+  });
+
+  it('should say a confirm is still waiting when the pane found it but could not answer it, and nothing otherwise', async () => {
+    const outcomes: ('answered' | 'absent' | 'awaiting')[] = ['awaiting', 'answered', 'absent'];
+    const switched = claudeRuntimeSwitchFor({ answerModelSwitch: async () => outcomes.shift()! });
+    const plan = inject({ command: '/model claude-sonnet-5-5', requestedModel: 'claude-sonnet-5-5' });
+
+    const waiting = await switched.quirks.afterInject!(plan);
+    const answered = await switched.quirks.afterInject!(plan);
+    const none = await switched.quirks.afterInject!(plan);
+
+    should(waiting).match({ awaiting: /a Switch model\? confirm is waiting on the screen/u });
+    should(answered).equal(undefined);
+    should(none).equal(undefined);
+  });
+
+  it('should do nothing when the pane offers no such answer, and keep everything else of the switch', async () => {
+    const switched = claudeRuntimeSwitchFor({});
+
+    await switched.quirks.afterInject!(inject({ requestedModel: 'claude-sonnet-5-5' }));
+
+    should(switched.catalogs).equal(CLAUDE_RUNTIME_SWITCH.catalogs);
+    should(switched.quirks.planSwitch).equal(CLAUDE_RUNTIME_SWITCH.quirks.planSwitch);
+    should(CLAUDE_RUNTIME_SWITCH.quirks).not.have.property('afterInject');
   });
 });

@@ -6,8 +6,23 @@
  * Nothing is cached at module scope, because an account belongs to a machine. Every answer is parsed by its schema, as
  * today's `request(path, schema)` did.
  */
+import { type GitAccountsView, GitAccountsViewSchema } from '../../../contract/git-view.ts';
+import { AccountsHealthSchema, type AccountsHealth } from '../../../contract/routes/health.ts';
 import { z } from 'zod';
+
+const DroppedCodesSchema = z.strictObject({ account: z.string(), codes: z.literal(false) });
 import {
+  type AccountHistoryView,
+  AccountHistoryViewSchema,
+  CommitImportRequestSchema,
+  type CommitImportRequest,
+  type ImportId,
+  type ImportPreview,
+  ImportPreviewSchema,
+  ImportListSchema,
+  type ImportResult,
+  ImportResultSchema,
+  StageImportRequestSchema,
   type AccountId,
   type AccountList,
   AccountListSchema,
@@ -16,13 +31,32 @@ import {
   AccountPairRequestSchema,
   type AccountSummary,
   AccountSummarySchema,
+  AddSshServerRequestSchema,
+  AnswerSshGrantRequestSchema,
+  PinHostKeyRequestSchema,
+  type PutSshKeyRequest,
+  PutSshKeyRequestSchema,
+  type SshGrantAnswerView,
+  SshGrantAnswerSchema,
+  type SshGrantList,
+  SshGrantListSchema,
+  type SshHostKeysSeen,
+  SshHostKeysSeenSchema,
   type AddSignInRequest,
   AddSignInRequestSchema,
+  type GeneratedPassword,
+  GeneratedPasswordSchema,
+  type GeneratePasswordRequest,
+  GeneratePasswordRequestSchema,
   ForgottenIdentityLinkSchema,
   type IdentityLinksView,
   IdentityLinksViewSchema,
   LinkedAgainIdentitySchema,
   type AddTwoFactorKeyRequest,
+  type CopySaveView,
+  CopySaveViewSchema,
+  type SaveCopyRequest,
+  SaveCopyRequestSchema,
   type DeviceCode,
   type DeviceCodeList,
   DeviceCodeListSchema,
@@ -69,6 +103,10 @@ import type { AccountsClient } from '../../shell.tsx';
 export type { AccountsClient };
 
 type Init = Parameters<AccountsClient['call']>[1];
+
+export async function readHealth(client: AccountsClient): Promise<AccountsHealth> {
+  return await ask(client, 'GET /v1/accounts/health', AccountsHealthSchema);
+}
 
 /** One route by its manifest key, the answer parsed (today's `client.request(path, schema, init)`). */
 async function ask<Schema extends z.ZodType>(
@@ -247,6 +285,11 @@ export async function readAccountSwitches(client: AccountsClient): Promise<Accou
   return await ask(client, 'GET /v1/accounts/switches', AccountSwitchesViewSchema);
 }
 
+/** Turns "codes made here" off for an account on Use automatically: it only takes away, so no passkey (W1-19). */
+export async function dropAccountCodes(client: AccountsClient, id: AccountId): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/:id/switch/codes', DroppedCodesSchema, { params: { id } });
+}
+
 /** Sets what ferrets may do with one account. Use automatically takes the owner's passkey; the others never do. */
 export async function putAccountSwitch(
   client: AccountsClient,
@@ -256,6 +299,53 @@ export async function putAccountSwitch(
   return await ask(client, 'PUT /v1/accounts/:id/switch', AccountSwitchesViewSchema, {
     params: { id },
     body: PutAccountSwitchRequestSchema.parse({ switch: value }),
+  });
+}
+
+/** The daemon makes a password and keeps it as the current one; the answer is its length, never the value. */
+export async function generatePassword(
+  client: AccountsClient,
+  id: AccountId,
+  body: GeneratePasswordRequest,
+): Promise<GeneratedPassword> {
+  return await ask(client, 'POST /v1/accounts/:id/password/generate', GeneratedPasswordSchema, {
+    params: { id },
+    body: GeneratePasswordRequestSchema.parse(body),
+  });
+}
+
+/** When each old password was replaced and who used the account: names and times. */
+export async function readAccountHistory(client: AccountsClient, id: AccountId): Promise<AccountHistoryView> {
+  return await ask(client, 'GET /v1/accounts/:id/history', AccountHistoryViewSchema, { params: { id } });
+}
+
+/** Sends the export file's text to the daemon (held in its memory only) and reads the preview: names, hosts and flags. */
+export async function stageImport(client: AccountsClient, text: string): Promise<ImportPreview> {
+  return await ask(client, 'POST /v1/accounts/imports', ImportPreviewSchema, {
+    body: StageImportRequestSchema.parse({ text }),
+  });
+}
+
+/** Waiting imports include files staged on the host by fy; a paired phone needs no second copy of the file. */
+export async function listImports(client: AccountsClient): Promise<readonly ImportPreview[]> {
+  return (await ask(client, 'GET /v1/accounts/imports', ImportListSchema)).imports;
+}
+
+export async function cancelImport(client: AccountsClient, id: ImportId): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/imports/:id', z.object({ cancelled: z.boolean() }).passthrough(), {
+    params: { id },
+  });
+}
+
+/** Saves the picked rows. The daemon asks for the passkey bound to exactly this selection; the client runs it and sends this again. */
+export async function commitImport(
+  client: AccountsClient,
+  id: ImportId,
+  body: CommitImportRequest,
+): Promise<ImportResult> {
+  return await ask(client, 'POST /v1/accounts/imports/:id/commit', ImportResultSchema, {
+    params: { id },
+    body: CommitImportRequestSchema.parse(body),
   });
 }
 
@@ -338,5 +428,104 @@ export async function refusePhoneApproval(
   await ask(client, 'POST /v1/ferrets/:ferretId/phone-approvals/:approvalId/refuse', z.unknown(), {
     params: { ferretId: approval.sessionId, approvalId: approval.id },
     body: {},
+  });
+}
+
+// ─── a copy saved onto an account (W2-4b) ───────────────────────────────────────────────────────────────────────────
+
+/** The save a card draws, read by its id: the daemon's facts only (where from, how long, which account and field). */
+export async function readCopySave(client: AccountsClient, id: string, read: ReadMode = {}): Promise<CopySaveView> {
+  return await ask(client, 'GET /v1/copy-saves/:saveId', CopySaveViewSchema, {
+    params: { saveId: id },
+    ...quietInit(read),
+  });
+}
+
+/** The owner's Save. The daemon writes the value itself; nothing but the owner's tap travels from here. */
+export async function saveCopy(
+  client: AccountsClient,
+  id: string,
+  choice: SaveCopyRequest = {},
+): Promise<CopySaveView> {
+  return await ask(client, 'POST /v1/copy-saves/:saveId/save', CopySaveViewSchema, {
+    params: { saveId: id },
+    body: SaveCopyRequestSchema.parse(choice),
+  });
+}
+
+/** The owner's Decline: nothing is written. */
+export async function declineCopySave(client: AccountsClient, id: string): Promise<CopySaveView> {
+  return await ask(client, 'POST /v1/copy-saves/:saveId/decline', CopySaveViewSchema, {
+    params: { saveId: id },
+    body: {},
+  });
+}
+
+/** The Git accounts Ferretry holds, as public facts (W4-5): `available: false` when Git accounts is off. */
+export async function readGitAccounts(client: AccountsClient, read: ReadMode = {}): Promise<GitAccountsView> {
+  return await ask(client, 'GET /v1/accounts/git-accounts', GitAccountsViewSchema, quietInit(read));
+}
+
+// ── SSH key accounts (W3-3b): the private key goes in only; the owner reads the public half and pins a host key ──────────
+
+/** Pastes a private key, or has the daemon make one. Nothing answers the private half. */
+export async function putSshKey(
+  client: AccountsClient,
+  id: AccountId,
+  body: PutSshKeyRequest,
+): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/ssh-key', AccountSummarySchema, {
+    params: { id },
+    body: PutSshKeyRequestSchema.parse(body),
+  });
+}
+
+/** `user@host[:port]`: the server is added with no host key pinned. */
+export async function addSshServer(client: AccountsClient, id: AccountId, target: string): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/ssh-servers', AccountSummarySchema, {
+    params: { id },
+    body: AddSshServerRequestSchema.parse({ target }),
+  });
+}
+
+export async function removeSshServer(client: AccountsClient, id: AccountId, server: string): Promise<AccountSummary> {
+  return await ask(client, 'DELETE /v1/accounts/:id/ssh-servers/:server', AccountSummarySchema, {
+    params: { id, server },
+  });
+}
+
+/** The host keys the server shows now, to compare. Pins nothing. */
+export async function lookAtHostKeys(client: AccountsClient, id: AccountId, server: string): Promise<SshHostKeysSeen> {
+  return await ask(client, 'GET /v1/accounts/:id/ssh-servers/:server/host-key', SshHostKeysSeenSchema, {
+    params: { id, server },
+  });
+}
+
+/** The owner pins the host key whose fingerprint they confirmed. */
+export async function pinHostKey(
+  client: AccountsClient,
+  id: AccountId,
+  server: string,
+  fingerprint: string,
+): Promise<AccountSummary> {
+  return await ask(client, 'PUT /v1/accounts/:id/ssh-servers/:server/pin', AccountSummarySchema, {
+    params: { id, server },
+    body: PinHostKeyRequestSchema.parse({ fingerprint }),
+  });
+}
+
+/** The open requests of ferrets that want to use an SSH key (Ask first), and the owner's answer to one. */
+export async function listSshGrants(client: AccountsClient, mode: ReadMode = {}): Promise<SshGrantList> {
+  return await ask(client, 'GET /v1/ssh-grants', SshGrantListSchema, quietInit(mode));
+}
+
+export async function answerSshGrant(
+  client: AccountsClient,
+  body: { readonly ask: string; readonly revision: number; readonly yes: boolean },
+): Promise<SshGrantAnswerView> {
+  const request = AnswerSshGrantRequestSchema.parse(body);
+  return await ask(client, 'POST /v1/ssh-grants/:ask/answer', SshGrantAnswerSchema, {
+    params: { ask: request.ask },
+    body: request,
   });
 }

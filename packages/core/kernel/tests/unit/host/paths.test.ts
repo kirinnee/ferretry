@@ -54,6 +54,47 @@ describe('bindProgram installed-client trust', () => {
     return { fs, files, writable };
   }
 
+  test('binds the standard npm script and its sibling Node, and rechecks both identities', async () => {
+    const { fs, files, writable } = installed();
+    const prefix = '/nix/store/fixed-nodejs';
+    const script = `${prefix}/lib/node_modules/npm/bin/npm-cli.js`;
+    const node = `${prefix}/bin/node`;
+    const model = files.get('/installed/fy')!;
+    for (const name of [
+      '/nix',
+      '/nix/store',
+      prefix,
+      `${prefix}/bin`,
+      `${prefix}/lib`,
+      `${prefix}/lib/node_modules`,
+      `${prefix}/lib/node_modules/npm`,
+      `${prefix}/lib/node_modules/npm/bin`,
+    ])
+      files.set(name, { ...model, kind: 'directory' });
+    files.set(script, { ...model, inode: 40n });
+    files.set(node, { ...model, inode: 41n });
+    const ports = {
+      ...fs,
+      realpath: async (p: string) => (p === '/profile/bin/npm' ? script : p === '/profile/bin/node' ? node : p),
+    };
+    expect(await bindProgram(ports, '/profile/bin/npm')).toBeUndefined();
+    const bound = await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true });
+    expect(bound).toMatchObject({ program: node, args: [script] });
+    expect(await bound?.verify()).toBe(true);
+    expect(bound?.check.expected).toContain('\n');
+    for (const target of [script, node]) {
+      const file = files.get(target)!;
+      file.inode++;
+      expect(await bound?.verify()).toBe(false);
+      file.inode--;
+      writable.add(target);
+      expect(await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true })).toBeUndefined();
+      writable.delete(target);
+    }
+    files.delete(node);
+    expect(await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true })).toBeUndefined();
+  });
+
   test('pins the canonical installed client and a runtime identity verifier without executing either', async () => {
     const { fs } = installed();
     expect(await bindProgram(fs, '/alias/fy')).toMatchObject({
@@ -142,6 +183,83 @@ describe('bindProgram installed-client trust', () => {
     const parent = await folder();
     await writeFile(`${parent}/fy`, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     expect(await bindProgram(disk, `${parent}/fy`)).toBeUndefined();
+  });
+
+  test('requireProof distinguishes absence, failed trust, and filesystem errors at the real binding boundary', async () => {
+    const { fs, writable } = installed();
+    const strict = { requireProof: true };
+    expect((await bindProgram(fs, '/installed/fy', undefined, strict))?.program).toBe('/installed/fy');
+    const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
+    const absentFs = {
+      ...fs,
+      realpath: async () => {
+        throw missing;
+      },
+    };
+    expect(await bindProgram(absentFs, '/missing/gjs', undefined, strict)).toBeUndefined();
+    // A dangling symlink is present even though realpath answers ENOENT.
+    await expect(bindProgram(absentFs, '/installed/fy', undefined, strict)).rejects.toBe(missing);
+    writable.add('/installed/fy');
+    await expect(bindProgram(fs, '/installed/fy', undefined, strict)).rejects.toThrow('Cannot prove');
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
+    for (const code of ['EACCES', 'EIO', 'ELOOP', 'ENOTDIR']) {
+      const error = Object.assign(new Error(code), { code });
+      await expect(
+        bindProgram(
+          {
+            ...fs,
+            realpath: async () => {
+              throw error;
+            },
+          },
+          '/installed/fy',
+          undefined,
+          strict,
+        ),
+      ).rejects.toBe(error);
+    }
+    await expect(
+      bindProgram(
+        {
+          ...absentFs,
+          identity: async () => {
+            throw denied;
+          },
+        },
+        '/missing/gjs',
+        undefined,
+        strict,
+      ),
+    ).rejects.toBe(denied);
+    writable.clear();
+    await expect(
+      bindProgram(
+        {
+          ...fs,
+          writable: async () => {
+            throw denied;
+          },
+        },
+        '/installed/fy',
+        undefined,
+        strict,
+      ),
+    ).rejects.toBe(denied);
+    let looks = 0;
+    await expect(
+      bindProgram(
+        {
+          ...fs,
+          realpath: async path => {
+            if (++looks > 1) throw missing;
+            return path;
+          },
+        },
+        '/installed/fy',
+        undefined,
+        strict,
+      ),
+    ).rejects.toBe(missing);
   });
 
   test('R1: the running daemon trusts its own user-owned ~/.local/bin sibling, bound to identity', async () => {

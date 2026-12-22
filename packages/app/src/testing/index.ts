@@ -11,6 +11,7 @@ export {
   WebCryptoRelayCrypto,
 } from '../connect/testing.ts';
 export { noteClientDaemon } from '../connect/daemon-of.ts';
+export { noteClientDrafts } from '../storage/held-drafts.ts';
 export { DaemonClient } from '../client/daemon-client.ts';
 export { ensureDom, interact, type Mounted, mount, must, pressKey, unregisterDom } from './dom.ts';
 export { render, run, runAsync, runUntil } from './react.ts';
@@ -24,6 +25,7 @@ export { WithViewPlace } from '../shell/view-place.tsx';
 /** A plugin's device view drawn as the shell draws it, over the real fragment taker (shell contract S3). */
 export { type DeviceViewHarness, deviceViewHarness, fakeReachRow } from './device-view.tsx';
 export { manualScheduler } from './live-scheduler.ts';
+export { installManualClock, type ManualClock } from './manual-clock.ts';
 /** The real compiled manifests' slot wiring and dependency graph, read-only, for a plugin's own slot suite. */
 export {
   consumesOf,

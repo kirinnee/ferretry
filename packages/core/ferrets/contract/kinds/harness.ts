@@ -16,6 +16,7 @@ import type {
   StartRefusal,
 } from './runner.ts';
 import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
+import type { ChannelKind } from '../tail/send.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -603,6 +604,8 @@ export interface Harness {
    * client id, so a queued message can be proved when its own UserMessage appears in the rollout. Never types.
    */
   sendProtocol?(ferret: FerretId, text: string): Promise<HarnessProtocolSendResult>;
+  /** The running launch's channel, for Mailbox admission only. Reads no current configuration and dispatches nothing. */
+  deliveryChannel?(ferret: FerretId): Promise<ChannelKind | undefined>;
   /**
    * Additive (U3, today's `RuntimeSupervisedLauncher` explanation): the sentence a person can act on for a start whose
    * first turn could not be typed or whose pane died while starting, read off what the pane last showed
@@ -629,6 +632,12 @@ export interface Harness {
    * harness offers no transcript tail, and the ferret's turn is decided from its pane alone.
    */
   transcriptStamp?(ferret: FerretId): Promise<HarnessTranscriptStamp | undefined>;
+  /**
+   * Additive (scratch cleanup): the scratch folder this harness's own transcript names for the ferret's CURRENT conversation,
+   * with that conversation's id, or `undefined` when none is proved. Read-only and bounded; a line copied from a parent
+   * conversation (a fork) is never taken. The caller validates the path's shape and what is at it; this only reports the text.
+   */
+  scratchFolder?(ferret: FerretId): Promise<{ readonly conversation: string; readonly path: string } | undefined>;
   /**
    * Additive (U5): the newest `limit` records of that transcript as {@link HarnessTailRecord}s: kinds, roles and
    * instants, never message text. Ferrets asks only when the stamp moved. Absent: see {@link transcriptStamp}.

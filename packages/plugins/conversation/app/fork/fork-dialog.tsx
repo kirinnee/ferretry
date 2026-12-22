@@ -19,11 +19,13 @@ const NOT_UNLOCKED = 'Nothing was forked: this machine wants your passkey first.
 export function ForkDialog({
   ferret,
   at,
+  identity,
   onClose,
 }: {
   readonly ferret: string;
   /** The byte offsets of the chat row the form opens on; absent, the latest message. */
   readonly at?: readonly number[] | undefined;
+  readonly identity?: string | undefined;
   readonly onClose: () => void;
 }) {
   const client = useConversationClient();
@@ -39,7 +41,7 @@ export function ForkDialog({
 
   useEffect(() => {
     let live = true;
-    readForkChoices(client, ferret, at).then(
+    readForkChoices(client, ferret, at, identity).then(
       choices => live && setRead(choices),
       (reason: unknown) =>
         live &&
@@ -52,7 +54,7 @@ export function ForkDialog({
     return () => {
       live = false;
     };
-  }, [client, ferret, at]);
+  }, [client, ferret, at, identity]);
 
   const open = (): void => {
     if (made === null || daemon === undefined) return;

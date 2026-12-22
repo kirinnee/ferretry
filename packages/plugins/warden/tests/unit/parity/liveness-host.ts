@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import { fakeAsks } from '../../support/asks.ts';
 import type { FerretState, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -30,7 +31,10 @@ export interface LivenessHostOptions {
   readonly ferret?: Partial<FerretSummary>;
 }
 
-const settle = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 15));
+/** Lets queued work run: a few turns of the event loop, not a timer. */
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+};
 
 /**
  * The Warden's real subsystem over one auto ferret, a Terminals whose pane looks the test scripts, a Browsers that
@@ -40,6 +44,7 @@ const settle = async (): Promise<void> => await new Promise(resolve => setTimeou
 export function livenessHost(options: LivenessHostOptions = {}) {
   const fake = fakeKernel({ start: START, config: wardenConfig(options.config) });
   const ferrets = new FakeFerrets();
+  ferrets.handle = async id => ferrets.launchOf(id) as never;
   ferrets.add({
     id: FERRET,
     state: options.state ?? 'working',
@@ -48,7 +53,9 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     stateAt: START,
     ...options.ferret,
   } as never);
+  ferrets.setPrompt(FERRET, { turnState: options.state === 'idle' ? 'your-turn' : 'working' });
   const base = fakeConversation();
+  base.setEvents(FERRET, [{ kind: 'message', role: 'assistant', text: 'working', timestamp: START as Instant }]);
   const conversation =
     options.transcript === 'unreadable'
       ? {

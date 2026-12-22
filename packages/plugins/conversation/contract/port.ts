@@ -15,10 +15,6 @@ import type {
 import type { DraftEdit, DraftEditResult, DraftSlot, DraftSnapshot } from './wire-draft.ts';
 import type { KeepRequest, KeepResult, LinkListing, LinkPreview, LinkQuery } from './wire-link.ts';
 import type {
-  LogPage,
-  LogPageOptions,
-  LogSearch,
-  LogSearchOptions,
   MessagesTailOptions,
   PendingToolUse,
   OwnerWords,
@@ -29,6 +25,7 @@ import type {
   TranscriptPage,
 } from './wire-read.ts';
 import type { WorkRelatedRequest, WorkRelatedResponse, WorkSearchQuery, WorkSearchResponse } from './wire-search.ts';
+import type { ContextEventPage, ContextEventsOptions } from './wire-context-events.ts';
 import type { CompactAtPatch, CompactAtPatchResult, FerretCompactAt } from './wire-compact.ts';
 
 /** Why Conversation refused (the code is the route's `code`; `status` is its HTTP status). */
@@ -78,7 +75,8 @@ export interface ConversationApi extends MailboxApi {
    * The ONE shell tool call the ferret is waiting on (its Claude permission prompt), read from the tail of its own
    * transcript: id, tool and `command`, masked. `undefined` when none is waiting, when it cannot be told which one (two
    * waiting, or the waiting one is not the newest call) or when the transcript cannot be read. The Warden's alone
-   * (`conversationFor`); the only way Warden reads a tool call's input, and never a whole tail. Optional (additive).
+   * (`conversationFor`); the only way Warden reads a tool call's input, and never a whole tail. Optional (additive). A Codex PANE
+   * ferret is answered too (by turn, for an `exec_command` call; `pendingToolUseIn`); a protocol ferret is not read from here.
    */
   pendingToolUse?(ferret: FerretId): Promise<PendingToolUse | undefined>;
   /**
@@ -86,12 +84,12 @@ export interface ConversationApi extends MailboxApi {
    * record cannot be read (`unreadable`), where the default answers with what it could.
    */
   ownerWords(ferret: FerretId, options?: OwnerWordsOptions): Promise<Result<OwnerWords, ConversationRefusal>>;
-  logPage(ferret: FerretId, options?: LogPageOptions): Promise<Result<LogPage, ConversationRefusal>>;
-  logSearch(
-    ferret: FerretId,
-    query: string,
-    options?: LogSearchOptions,
-  ): Promise<Result<LogSearch, ConversationRefusal>>;
+  /**
+   * A transcript's events as numbers and short masked names, read forward from a byte a bounded page at a time: what Usage
+   * folds into a ferret's per-turn context numbers. Optional (additive); refuses as `transcriptEvents` does, and with
+   * `unsupported` when the harness offers no transcript bytes.
+   */
+  events?(ferret: FerretId, options?: ContextEventsOptions): Promise<Result<ContextEventPage, ConversationRefusal>>;
 
   // questions
   /** The question the ferret is waiting on, as the harness asked it; none when it asks nothing. */

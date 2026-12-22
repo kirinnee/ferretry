@@ -73,7 +73,7 @@ const readAgenda = async (id: string) => jsonBody(await send('GET', `/v1/agendas
 const choose = (id: string, etag: string, choice: string, requestId?: string) =>
   send('POST', `/v1/agendas/${id}/answer`, human, { etag, reply: { type: 'choice', choice } }, requestId);
 const until = async (done: () => Promise<boolean>): Promise<void> => {
-  for (let tries = 0; tries < 200 && !(await done()); tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
+  for (let tries = 0; tries < 5000 && !(await done()); tries += 1) await new Promise(resolve => setImmediate(resolve));
 };
 test('a queued reply cannot start a second apply between late completion and its commit', async () => {
   const topic = await makeTopic();

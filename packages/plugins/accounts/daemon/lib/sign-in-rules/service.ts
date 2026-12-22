@@ -245,6 +245,8 @@ interface Suspending {
 
 export class SignInRuleService {
   #records: readonly SignInRuleRecord[] = [];
+  /** Rules (id and revision) whose owner turned the codes off: durable, so the off decision never rests on the unsigned overlay alone. */
+  #codesOff: NonNullable<SignInRulesDocument['codesOff']> = [];
   #health: 'loading' | 'ok' | 'damaged' = 'loading';
   readonly #stages = new Map<SignInRuleStageId, Stage>();
   /** Records whose proof checked out against the registry as it stood at the last look, by `id:revision`. */
@@ -309,7 +311,19 @@ export class SignInRuleService {
       // even for the moment its removal is being written.
       const all = document?.rules ?? [];
       const handMade = all.filter(isHandMadePageRule);
-      this.#records = all.filter(each => !isHandMadePageRule(each));
+      const kept = all.filter(each => !isHandMadePageRule(each));
+      this.#codesOff = document?.codesOff ?? [];
+      // An off decision the rule's own file no longer shows was edited away: codes stay off and the rule is held until the
+      // owner approves it again (a fresh revision), never quietly resumed.
+      const edited = kept.filter(
+        each => this.#isCodesOff(each) && each.narrowed?.dropTotp !== true && each.body.fields.includes('totp'),
+      );
+      this.#records = kept.map(each =>
+        edited.includes(each) ? { ...each, narrowed: { ...each.narrowed, dropTotp: true as const } } : each,
+      );
+      await this.#suspendAll(
+        edited.map(each => ({ id: each.body.id, because: 'proof-invalid' as const, revision: each.body.revision })),
+      );
       await this.#settle();
       this.#health = 'ok';
       if (handMade.length > 0) await this.#retireHandMade(handMade);
@@ -334,6 +348,10 @@ export class SignInRuleService {
         `a standing rule for ${auditText(record.body.pins.account)} was removed; turn on Use automatically to keep signing in`,
       );
     }
+  }
+
+  #isCodesOff(record: Pick<SignInRuleRecord, 'body'>): boolean {
+    return this.#codesOff.some(each => each.id === record.body.id && each.revision === record.body.revision);
   }
 
   /** The surface of one rule the file holds, or nothing: the routes refuse a page rule's edit (the switch owns it). */
@@ -456,7 +474,7 @@ export class SignInRuleService {
     const rule = this.#records.find(record => record.body.signIn === signIn)?.body.id;
     const because =
       (ruleSurfaceOf(found) === 'terminal' && !this.#terminalRules() ? 'terminal-off' : undefined) ??
-      ineligibleBecause(found) ??
+      ineligibleBecause(found, listing.accounts.find(each => each.id === found.account)?.kind) ??
       ((await this.#passkeyFor(owner)) ? undefined : 'no-passkey');
     return because === undefined
       ? { signIn, eligible: true, history: tappedCount(found), ...(rule === undefined ? {} : { rule }) }
@@ -536,6 +554,8 @@ export class SignInRuleService {
       signIn: ask.signIn,
       surface,
       fields,
+      // The owner's explicit choice to make the code here is signed with the rule: without it the code never fills.
+      ...(totp ? { codes: true as const } : {}),
       pins: snap.pins,
       scope: ask.scope ?? { kind: 'any' },
       createdAt: new Date(now).toISOString(),
@@ -584,7 +604,7 @@ export class SignInRuleService {
   /**
    * STAGES THE ACCOUNT SWITCH'S RULE (W1-12): "Use automatically" for one account is one standing rule on its ONE page
    * sign-in, built by the daemon from the account (never from a caller's ticks): its username and password, its code
-   * only when Ferretry already makes that account's codes, every ferret, no fixed end ({@link SIGN_IN_SWITCH_LIFETIME_SECONDS}
+   * only when the owner chose "codes made here" for this stage (and a seed exists), every ferret, no fixed end ({@link SIGN_IN_SWITCH_LIFETIME_SECONDS}
    * with the 60-day pause). Everything else is {@link stage}: the same pins, the same passkey bound to the same bytes,
    * the same commit. An account with no page sign-in, or with several, has no switch to turn on (it fails closed), and a
    * rule already in force is answered as it is (a paused one is approved again as a new revision).
@@ -593,6 +613,8 @@ export class SignInRuleService {
     caller: PasteRuleCaller,
     account: AccountId,
     scope?: SignInRuleDraft['scope'],
+    /** W1-19: the owner's choice that the rule also types the seed's codes. Part of the staged bytes, so the one passkey covers it. */
+    codes?: boolean,
   ): Promise<SignInRuleStaged> {
     requireOwner(caller);
     this.#ready();
@@ -614,7 +636,15 @@ export class SignInRuleService {
           ? 'this account has no website sign-in to use automatically'
           : 'this account signs in on more than one website entry: use automatically needs exactly one',
       );
-    const held = listing.accounts.find(each => each.id === account)?.factors.some(key => key.automatic) === true;
+    const seeded = listing.accounts.find(each => each.id === account)?.factors.some(key => key.automatic) === true;
+    // Codes are in the rule ONLY when the owner chose them here AND a seed exists: never by default, never without a seed.
+    if (codes === true && !seeded)
+      throw new SignInRuleError(
+        409,
+        'no-seed',
+        'this account has no saved 2FA seed, so there are no codes to make here',
+      );
+    const held = codes === true;
     const existing = this.#records.find(record => record.body.signIn === only.id);
     if (existing !== undefined && signInRuleEffective(existing, this.ports.clock.now()).status === 'active')
       throw refusal(SIGN_IN_RULE_ERROR_CODES.ruleExists);
@@ -637,7 +667,10 @@ export class SignInRuleService {
    */
   switchState(
     account: AccountId,
-  ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined {
+  ):
+    | { readonly kind: 'auto'; readonly codes: boolean }
+    | { readonly kind: 'paused'; readonly because: SignInRuleSuspension }
+    | undefined {
     if (this.#health !== 'ok') return undefined;
     const now = this.ports.clock.now();
     const pages = this.#records.filter(each => each.body.surface === 'page' && each.body.pins.account === account);
@@ -649,7 +682,35 @@ export class SignInRuleService {
     // An ended rule is no switch: it reads as none, with nothing to say.
     const active = pages.filter(each => signInRuleEffective(each, now).status === 'active');
     if (active.some(each => this.#idle(each))) return { kind: 'paused', because: 'unused' };
-    return active.some(isSwitchRule) ? { kind: 'auto' } : undefined;
+    const own = active.filter(isSwitchRule);
+    // "Codes made here" is read from the rule alone: the signed body minus any narrowing that dropped the code.
+    return own.length === 0
+      ? undefined
+      : { kind: 'auto', codes: own.some(each => signInRuleEffective(each, now).fields.includes('totp')) };
+  }
+
+  /**
+   * "CODES MADE HERE" TURNED OFF (W1-19): the account's switch rule stops typing the code, by the ordinary narrowing, so no
+   * passkey (it only takes away). Turning it back on is a new stage with the code chosen, and the one passkey.
+   */
+  async dropSwitchCodes(caller: PasteRuleCaller, account: AccountId): Promise<SignInRuleView> {
+    requireOwner(caller);
+    this.#ready();
+    const now = this.ports.clock.now();
+    const rule = this.#records.find(
+      each =>
+        each.body.surface === 'page' &&
+        each.body.pins.account === account &&
+        isSwitchRule(each) &&
+        signInRuleEffective(each, now).status === 'active',
+    );
+    if (rule === undefined)
+      throw new SignInRuleError(
+        409,
+        'no-rule',
+        'Use automatically is not on for this account, so there is nothing to narrow',
+      );
+    return await this.narrow(caller, rule.body.id, { dropTotp: true });
   }
 
   /** Whether terminal rules are offered (`terminalRulesOffered`). Off unless the composition root says so. */
@@ -890,6 +951,9 @@ export class SignInRuleService {
       const narrowed = signInRuleNarrowed(record, checked.data, this.ports.clock.now());
       if (!narrowed.ok) throw new SignInRuleError(400, 'bad_request', narrowed.reason);
       const next = SignInRuleRecordSchema.parse({ ...record, narrowed: narrowed.narrowed });
+      // Dropping the code is recorded apart from the record too, so editing the overlay away cannot resume it.
+      if (checked.data.dropTotp === true && !this.#isCodesOff(record))
+        this.#codesOff = [...this.#codesOff, { id: record.body.id, revision: record.body.revision }];
       await this.#write(this.#records.map(each => (each.body.id === id ? next : each))).catch(this.#unsaved);
       await this.#auditRule(
         next,
@@ -1291,7 +1355,15 @@ export class SignInRuleService {
   async #write(records: readonly SignInRuleRecord[]): Promise<void> {
     if (this.#health === 'damaged')
       await this.ports.store.setAside(new Date(this.ports.clock.now()).toISOString().replaceAll(/[:.]/gu, '-'));
-    await this.ports.store.write({ v: 1, rules: [...records] });
+    const codesOff = this.#codesOff.filter(each =>
+      records.some(record => record.body.id === each.id && record.body.revision === each.revision),
+    );
+    await this.ports.store.write({
+      v: 1,
+      rules: [...records],
+      ...(codesOff.length === 0 ? {} : { codesOff }),
+    });
+    this.#codesOff = codesOff;
     this.#records = records;
     this.#dirty = false;
     if (this.#health === 'damaged') this.#health = 'ok';

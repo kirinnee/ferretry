@@ -26,7 +26,7 @@ export type InteractionMode = 'auto' | 'interactive';
 /** A daemon notice to an interactive ferret is never typed into it: it belongs on the board, not in the queue. */
 const boardOnly = (mode: InteractionMode): boolean => mode === 'interactive';
 
-import { BoardIndex, taskCategory, type LaneSets } from './graph.ts';
+import { BoardIndex, taskCategory } from './graph.ts';
 import { isOpenOnBoard } from './query.ts';
 import { taskVisibility } from './visibility.ts';
 
@@ -35,6 +35,13 @@ export interface BoardAlertPorts {
   mode(ferret: string): Promise<InteractionMode | undefined>;
   /** Sends the alert to the session through the ordinary send path, as the board's. */
   send(ferret: string, message: string): Promise<void>;
+  /**
+   * Sends a task's REMINDER: as {@link send}, but one key per task, so it replaces the one still waiting in the same
+   * queue instead of piling up behind it.
+   */
+  remind(ferret: string, message: string, task: TaskId): Promise<void>;
+  /** Takes back a task's reminder still waiting in the ferret's queue; never a delivered one, never another message. */
+  withdraw(ferret: string, task: TaskId): Promise<void>;
   /** Journals an alert that was held back on the session it was for. */
   withheld(ferret: string, message: string): Promise<void>;
   /** Puts a held-back alert about a task where the board shows it, without typing it anywhere. */
@@ -62,11 +69,26 @@ export class BoardAlerts {
     await this.ports.send(ferret, message);
     return 'sent';
   }
+
+  /** {@link send} for a task's reminder (replacing the one still waiting); held back from an interactive session the same way. */
+  async remind(ferret: string, message: string, task: TaskId): Promise<BoardAlertOutcome> {
+    const mode = await this.ports.mode(ferret).catch(() => undefined);
+    if (mode !== undefined && boardOnly(mode)) {
+      await this.ports.withheld(ferret, message);
+      return 'withheld';
+    }
+    await this.ports.remind(ferret, message, task);
+    return 'sent';
+  }
+
+  async withdraw(ferret: string, task: TaskId): Promise<void> {
+    await this.ports.withdraw(ferret, task);
+  }
 }
 
 export interface AlertSurfacePorts {
-  /** A task with its ancestors and the rest of its neighbourhood, with their boards' lanes: never the whole board. */
-  around(id: TaskId): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
+  /** A task with its ancestors and the rest of its neighbourhood: never the whole board. */
+  around(id: TaskId): Promise<{ readonly cards: readonly Task[] }>;
   /** Writes a note on a task's history as the daemon. */
   note(task: TaskId, text: string): Promise<void>;
   machineId(): string | undefined;
@@ -77,11 +99,11 @@ export interface AlertSurfacePorts {
  * the board's own `isOpenOnBoard`), never the task itself; `undefined` when there is none. An archived ancestor is
  * walked past: a note on it would sit where the default board does not list it.
  */
-const visibleAncestor = (task: Task, index: BoardIndex, laneSets: LaneSets): Task | undefined => {
+const visibleAncestor = (task: Task, index: BoardIndex): Task | undefined => {
   const seen = new Set<TaskId>([task.id]);
   let parent = task.parent === null ? undefined : index.get(task.parent);
   while (parent !== undefined && !seen.has(parent.id)) {
-    if (taskVisibility(parent) === 'public' && isOpenOnBoard(taskCategory(parent, laneSets), parent.dropped !== null))
+    if (taskVisibility(parent) === 'public' && isOpenOnBoard(taskCategory(parent), parent.dropped !== null))
       return parent;
     seen.add(parent.id);
     parent = parent.parent === null ? undefined : index.get(parent.parent);
@@ -98,10 +120,10 @@ export class AlertSurface {
   constructor(private readonly ports: AlertSurfacePorts) {}
 
   async surface(id: TaskId, message: string): Promise<void> {
-    const { cards: tasks, laneSets } = await this.ports.around(id);
+    const { cards: tasks } = await this.ports.around(id);
     const task = tasks.find(entry => entry.id === id);
     if (task === undefined || taskVisibility(task) === 'public') return;
-    const ancestor = visibleAncestor(task, new BoardIndex(tasks, this.ports.machineId() ?? ''), laneSets);
+    const ancestor = visibleAncestor(task, new BoardIndex(tasks, this.ports.machineId() ?? ''));
     if (ancestor !== undefined)
       await this.ports.note(ancestor.id, `sub-task alert, not typed to the interactive lead: ${message}`);
   }

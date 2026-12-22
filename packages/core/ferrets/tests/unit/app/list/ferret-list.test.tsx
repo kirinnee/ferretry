@@ -106,13 +106,14 @@ describe('the ferret list as a column', () => {
     expect(open.querySelector('.fy-sbar__name')?.textContent).toBe('Fix the stuck sign-in');
     expect(open.querySelector('[data-sbar-ferret]')).toBeNull();
     expect(open.textContent).not.toContain('Hadi');
-    expect(open.querySelector('[data-sbar-dir]')?.textContent).toBe('/work/ferretry');
+    // The group heading already says the project: a row in the group's own folder repeats nothing.
+    expect(open.querySelector('[data-sbar-dir]')).toBeNull();
     // A ferret with no task of its own is titled by its folder.
     const nameless = must(root.querySelector('[data-sbar-session="nameless"]'), 'the task-less ferret');
     expect(nameless.querySelector('.fy-sbar__name')?.textContent).toBe('home-manager');
     expect(nameless.querySelector('[data-sbar-ferret]')).toBeNull();
     expect(nameless.textContent).not.toContain('Nem');
-    expect(nameless.querySelector('[data-sbar-dir]')?.textContent).toBe('/work/home-manager');
+    expect(nameless.querySelector('[data-sbar-dir]')).toBeNull();
   });
 
   it('S-0405 titles a row by its task, else its folder, with no callsign line', async () => {
@@ -220,6 +221,7 @@ describe('the ferret list as a column', () => {
     expect(away.querySelector('.fy-sbar__empty')?.textContent).toBe(
       'No live ferrets — 1 stopped. Switch on Show stopped in the ⋯ menu.',
     );
+    expect(away.querySelector('.fy-sbar__empty [data-empty-ferret="sleep"]')).not.toBeNull();
   });
 
   it('S-0405 narrows by kind with live counts, and says plainly when a kind has nothing', async () => {
@@ -250,6 +252,8 @@ describe('the ferret list as a column', () => {
     // A device that CHOSE Mine and has none of its own says so, and offers the way out.
     const lonely = await draw(listDaemon([FERRETS[0] as FerretSummary]), undefined, 'interactive');
     expect(lonely.textContent).toContain('No ferrets of yours.');
+    // An agent is running, so no ferret sleeps above the line.
+    expect(lonely.querySelector('[data-empty-ferret]')).toBeNull();
     // The door to a new ferret is the list's foot, whatever the list holds (v4's sessions bar ended in "New session").
     expect(lonely.querySelector('[data-ferret-new]')?.getAttribute('href')).toBe('/d/alpha/new');
   });

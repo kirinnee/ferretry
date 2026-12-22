@@ -12,6 +12,7 @@ const MESSAGES = 'GET /v1/ferrets/:ferretId/messages';
 const page = {
   v: 1,
   ferret: 'f1',
+  identity: '0123456789abcdef',
   messages: [
     { point: '10.0', role: 'user', text: 'first question', selectionBinding: 's2.one' },
     { point: '20.0', role: 'assistant', text: 'first answer', selectionBinding: 's2.a1' },
@@ -36,7 +37,7 @@ const settle = async (): Promise<void> => {
 const inChat = (offsets: readonly number[], text = 'first question') => (
   <RowSlotProvider daemon="d1" ferret="f1">
     <article>
-      <MessageMenu offsets={offsets} text={text} />
+      <MessageMenu offsets={offsets} text={text} sourceIdentity="0123456789abcdef" />
     </article>
   </RowSlotProvider>
 );

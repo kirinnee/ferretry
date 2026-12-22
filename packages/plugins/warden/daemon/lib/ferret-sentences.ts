@@ -60,6 +60,7 @@ const ACTION_DID: Readonly<Record<ActionKind, string>> = {
   close_leftover: 'closed what this ferret left running',
   approve_command: 'pressed Yes on a command prompt it judged safe',
   refuse_command: 'declined a command prompt it did not judge safe',
+  dismiss_dialog: 'dismissed a harness screen that was waiting on this ferret',
   revive: 'started this ferret again',
   interrupt: 'interrupted this ferret',
 };
@@ -74,6 +75,7 @@ const ACTION_ASKS: Readonly<Record<ActionKind, string>> = {
   close_leftover: 'close what this ferret left running',
   approve_command: 'press Yes on a command prompt',
   refuse_command: 'decline a command prompt',
+  dismiss_dialog: 'dismiss a harness screen',
   revive: 'start this ferret again',
   interrupt: 'interrupt this ferret',
 };

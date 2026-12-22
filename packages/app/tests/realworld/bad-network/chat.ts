@@ -82,7 +82,7 @@ export const padTail = async (
   transcript.append([...filler, `${marker} the ferret is waiting for you`]);
   const deadline = performance.now() + TAIL_PROOF_MS;
   for (;;) {
-    const page = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/log-page`);
+    const page = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/conversation-rows`);
     if (page.status === 200 && page.text.includes(marker)) return { marker, tailBytes: Buffer.byteLength(page.text) };
     if (performance.now() > deadline) throw new Error('the daemon did not serve the padded tail in time');
     await sleep(250);
@@ -436,9 +436,10 @@ const REOPEN_KEYS = [
   ['reopenRoutes', 'text'],
 ] as const;
 
-/** The routes the chat itself reads (its tail, its ledger and its queue): what a reopened chat costs, apart from every other surface. */
+/** Companion/history HTTP reads. Live log bytes ride the shared sync socket, counted by the socket probes. */
 const CHAT_ROUTES: ReadonlySet<string> = new Set([
-  'GET /v1/ferrets/:ferretId/log-page',
+  'GET /v1/ferrets/:ferretId/conversation-rows',
+  'GET /v1/ferrets/:ferretId/conversation-rows/:recordId',
   'GET /v1/ferrets/:ferretId/sends',
   'GET /v1/ferrets/:ferretId/queue',
 ]);

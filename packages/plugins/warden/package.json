@@ -17,6 +17,7 @@
     "./cli": "./cli/index.ts"
   },
   "dependencies": {
+    "@ferretry/plugin-mcp": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
@@ -27,11 +28,15 @@
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "@ferretry/core-gate": "workspace:*",
+    "@ferretry/core-vault": "workspace:*",
     "@ferretry/plugin-board": "workspace:*",
+    "@ferretry/plugin-tidy": "workspace:*",
+    "@ferretry/plugin-pulls": "workspace:*",
     "@ferretry/plugin-terminals": "workspace:*",
     "@ferretry/plugin-browsers": "workspace:*",
     "@ferretry/plugin-runtimes": "workspace:*",
-    "@ferretry/plugin-voice": "workspace:*"
+    "@ferretry/plugin-voice": "workspace:*",
+    "@ferretry/plugin-projects": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {

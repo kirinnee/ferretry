@@ -21,6 +21,16 @@ export const CONFIGURE = {
   terminal: { capability: CAPABILITY.terminal, axis: 'configure' },
 } as const satisfies Readonly<Record<string, CapabilityDemand>>;
 
+/**
+ * A `secrets.configure` door that asks a passkey only where a plain `use` would (`promptsAsUse`): the grant (the
+ * daemon-wide one and the device's own) still has to hold, and a ferret is still refused by the owner gate. Making a
+ * password is such a door: the owner has just said yes on the amber "Replace the current password?" and the old one is
+ * kept in history, so it is not a lasting act; a device with per-act confirmation off is not refused after that yes.
+ */
+export const CONFIGURE_PROMPTS_AS_USE = {
+  secrets: { capability: CAPABILITY.secrets, axis: 'configure', promptsAsUse: true },
+} as const satisfies Readonly<Record<string, CapabilityDemand>>;
+
 export const NARROW = {
   secrets: { capability: CAPABILITY.secrets, axis: 'use', narrowing: true },
   terminal: { capability: CAPABILITY.terminal, axis: 'use', narrowing: true },
@@ -37,6 +47,12 @@ export const AUDIT = {
   securityChanged: auditKind('security.changed'),
   /** A sign-in recovery pressed a provider's button or an account on its chooser (W-124 U7): ids and hosts, never a value. */
   signInRecovered: auditKind('accounts.sign-in-recovered'),
+  /** Plan issuance and grant-agent lifecycle are distinct; neither claims that a ferret's SSH command succeeded. */
+  sshPlanIssued: auditKind('accounts.ssh-plan-issued'),
+  sshAgentStarted: auditKind('accounts.ssh-agent-started'),
+  sshAgentEnded: auditKind('accounts.ssh-agent-ended'),
+  sshAgentRefused: auditKind('accounts.ssh-agent-refused'),
+  sshAgentExitUnconfirmed: auditKind('accounts.ssh-agent-exit-unconfirmed'),
 } as const;
 
 export const SKIP_READ = { skip: 'a read: it changes nothing' } as const satisfies AuditDeclaration;

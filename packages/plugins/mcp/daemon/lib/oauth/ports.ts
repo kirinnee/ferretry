@@ -155,6 +155,7 @@ export interface McpOAuthRecord extends McpOAuthClientAuth {
   readonly resource: string;
   readonly scope?: string;
   readonly signedInAt: string;
+  readonly generation?: string;
   readonly expiresAt?: string;
   readonly renewable: boolean;
   /** The provider rejected the refresh token: only a new sign-in helps. */
@@ -168,6 +169,7 @@ export interface McpOAuthStateDocument {
   readonly format: 1;
   readonly registrations: Readonly<Record<string, readonly McpOAuthRegistration[]>>;
   readonly connections: Readonly<Record<string, McpOAuthRecord>>;
+  readonly generations?: Readonly<Record<string, string>>;
 }
 
 /** The durable document. `read` answers an empty document only for one that was never written. */

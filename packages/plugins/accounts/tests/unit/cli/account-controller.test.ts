@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { AccountController } from '../../../cli/lib/account-controller.ts';
 import { FyHttpError } from '../../../cli/shell.ts';
+import { IMPORT_MAX_BYTES, IMPORT_TOO_LARGE_WORDS } from '../../../contract/routes/index.ts';
 import { DAMAGED, LIST, accountPorts, rejection, type RigOptions } from './accounts-rig.ts';
 
 const PASSWORD = 'correct horse battery';
@@ -395,5 +396,150 @@ describe('AccountController and a damaged store', () => {
     should(await rejection(() => noDiagnosis.controller.remove('A_B', { yes: true }))).containEql(
       'no diagnosis was given',
     );
+  });
+});
+
+describe('AccountController generate (W4-1a)', () => {
+  it('should ask before replacing a password, send the style, and print only a length', async () => {
+    const { controller, gateway, said, asked } = rig({ typed: ['yes'] });
+    await controller.generate('GITHUB_WORK', { words: true, separator: '.', length: '5' });
+    should(asked).eql(['Replace the current password of GITHUB_WORK? The old one stays in history. Type yes: ']);
+    should(gateway.calls.at(-1)).eql([
+      'generatePassword',
+      'GITHUB_WORK',
+      { style: 'words', length: 5, separator: '.' },
+    ]);
+    should(said[0]).equal(
+      'New password made and saved for GITHUB_WORK (24 characters). The old one is kept in history.',
+    );
+  });
+
+  it('should keep the password when the answer is not yes, and ask nothing with --yes', async () => {
+    const no = rig({ typed: ['no'] });
+    await no.controller.generate('GITHUB_WORK', {});
+    should(no.gateway.calls.map(call => call[0])).eql(['list']);
+    should(no.said).eql(['Kept the password of GITHUB_WORK.']);
+    const yes = rig();
+    await yes.controller.generate('GITHUB_WORK', { pin: true, yes: true, maxlength: '8', rules: 'required: digit' });
+    should(yes.asked).eql([]);
+    should(yes.gateway.calls.at(-1)).eql([
+      'generatePassword',
+      'GITHUB_WORK',
+      { style: 'pin', maxlength: 8, rules: 'required: digit' },
+    ]);
+    should(yes.said[0]).containEql('6 digits, shaped by the site rules');
+  });
+
+  it('should not ask when the account has no password yet, and refuse two styles or a bad number', async () => {
+    const list = { ...LIST, accounts: [{ ...LIST.accounts[0], fields: { password: false } }] } as typeof LIST;
+    const bare = rig({ list });
+    await bare.controller.generate('GITHUB_WORK', {});
+    should(bare.asked).eql([]);
+    await should(rig().controller.generate('GITHUB_WORK', { words: true, pin: true })).be.rejectedWith(
+      /pick one style/u,
+    );
+    await should(rig().controller.generate('GITHUB_WORK', { length: 'many', yes: true })).be.rejectedWith(
+      /--length is a whole number/u,
+    );
+    await should(rig().controller.generate('NOPE', { yes: true })).be.rejectedWith(/no account NOPE/u);
+  });
+});
+
+describe('AccountController change password (W4-1b)', () => {
+  it('should ask first, name the ferret, send the change and print no value', async () => {
+    const { controller, gateway, said, asked } = rig({ typed: ['yes'] });
+    await controller.changePassword('GITHUB_WORK', { ferret: 'lizzette', site: 'github.com' });
+    should(asked[0]).match(/Change the password of GITHUB_WORK/u);
+    should(gateway.calls.at(-1)).eql(['changePassword', 'GITHUB_WORK', { ferret: 'lizzette', host: 'github.com' }]);
+    should(said[0]).equal(
+      'Started: the machine is changing GITHUB_WORK on github.com in its own window. See the account for the result.',
+    );
+  });
+
+  it('should keep the password on a no, ask nothing with --yes, and need a ferret', async () => {
+    const no = rig({ typed: ['no'] });
+    await no.controller.changePassword('GITHUB_WORK', { ferret: 'lizzette' });
+    should(no.gateway.calls.map(call => call[0])).eql(['list']);
+    should(no.said).eql(['Kept the password of GITHUB_WORK.']);
+    const yes = rig();
+    await yes.controller.changePassword('GITHUB_WORK', { ferret: 'lizzette', yes: true });
+    should(yes.asked).eql([]);
+    await should(rig().controller.changePassword('GITHUB_WORK', { yes: true })).be.rejectedWith(/--ferret/u);
+    await should(rig().controller.changePassword('NOPE', { ferret: 'x', yes: true })).be.rejectedWith(
+      /no account NOPE/u,
+    );
+  });
+
+  it('should say why when the daemon refuses', async () => {
+    const stopped = rig({ fail: { changePassword: new Error('The owner set this account to Never for ferrets.') } });
+    await should(stopped.controller.changePassword('GITHUB_WORK', { ferret: 'x', yes: true })).be.rejectedWith(
+      /Never/u,
+    );
+  });
+
+  it('should record, forget, promote and discard, asking before the two that change a password', async () => {
+    const r = rig({ typed: ['yes', 'yes'] });
+    await r.controller.changeUrl('GITHUB_WORK', 'https://github.com/settings/security');
+    await r.controller.changeUrl('GITHUB_WORK', '-');
+    await r.controller.promotePending('GITHUB_WORK', {});
+    await r.controller.discardPending('GITHUB_WORK', {});
+    should(r.gateway.calls.map(call => call.slice(0, 3))).eql([
+      ['setChangeUrl', 'GITHUB_WORK', 'https://github.com/settings/security'],
+      ['setChangeUrl', 'GITHUB_WORK', null],
+      ['actOnPending', 'GITHUB_WORK', 'promote'],
+      ['actOnPending', 'GITHUB_WORK', 'discard'],
+    ]);
+    should(r.asked[0]).match(/Only do this after you checked the site accepts it/u);
+    const declined = rig({ typed: ['no'] });
+    await declined.controller.promotePending('GITHUB_WORK', {});
+    should(declined.gateway.calls).eql([]);
+  });
+});
+
+describe('AccountController change password, the other answers (W4-1b)', () => {
+  it('should say a request is waiting for the owner, naming it', async () => {
+    const r = rig();
+    r.gateway.changePassword = (async () => ({ status: 'waiting', request: 'A7' })) as never;
+    await r.controller.changePassword('GITHUB_WORK', { ferret: 'lizzette', yes: true });
+    should(r.said).eql(['Waiting: request A7 is open.']);
+  });
+
+  it('should keep the pending password when the forget is declined', async () => {
+    const r = rig({ typed: ['no'] });
+    await r.controller.discardPending('GITHUB_WORK', {});
+    should(r.said).eql(['Kept the pending password of GITHUB_WORK.']);
+    should(r.gateway.calls).eql([]);
+  });
+});
+
+describe('AccountController importFile', () => {
+  it('should request a bounded read and refuse an oversized file before staging it', async () => {
+    const { ports, gateway } = rig();
+    const reads: unknown[] = [];
+    const controller = new AccountController({
+      ...ports,
+      readRecipe: async (path, limit) => {
+        reads.push([path, limit]);
+        return 'x'.repeat(IMPORT_MAX_BYTES + 1);
+      },
+    });
+    await should(controller.importFile('export.csv')).be.rejectedWith(IMPORT_TOO_LARGE_WORDS);
+    should(reads).eql([['export.csv', IMPORT_MAX_BYTES + 1]]);
+    should(gateway.calls).eql([]);
+  });
+  it('should read the file here, stage its text, and list the logins without any value, pointing at the app to save', async () => {
+    const { controller, gateway, said, reads } = rig({
+      recipeFiles: { 'export.csv': 'name,url,username,password\nGitHub,github.com,octo,pw-github-1234' },
+    });
+    await controller.importFile('export.csv');
+    should(reads).eql(['export.csv']);
+    should(gateway.calls.at(-1)?.[0]).equal('stageImport');
+    const shown = said.join('\n');
+    should(shown).startWith('Chrome passwords CSV: 2 logins');
+    should(shown).containEql('GitHub  (github.com · octo)  [password, code seed]');
+    should(shown).containEql('already saved as GITHUB_WORK');
+    should(shown).containEql('Nothing is saved yet');
+    should(shown).containEql('ims_000000000000000000000001');
+    should(shown).not.containEql('pw-github-1234');
   });
 });

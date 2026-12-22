@@ -87,6 +87,8 @@ function changeRecord(w: Awaited<ReturnType<typeof fixture>>, change: (record: M
 }
 
 describe('ask-first project worktree move through the daemon handlers and real Git', () => {
+  // Sequential: these two start a real ferret service and hold Git paused with a preloaded library; beside the other
+  // worlds the service cannot make its private session folder private.
   for (const kind of ['start', 'resume'] as const)
     test(`destination ${kind} is refused after Git renames and until reconciliation settles`, async () => {
       const fleet = await ferretWorld();
@@ -233,7 +235,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       expect(await Bun.file(path.join(destination, 'README.md')).text()).toBe('# fixture\n');
     });
 
-  test('the terminal exclusion stays held through the mutating Git process', async () => {
+  test.concurrent('the terminal exclusion stays held through the mutating Git process', async () => {
     let held = false;
     const w = await fixture('project-move-terminal-exclusion', undefined, async (_folder, move) => {
       held = true;
@@ -258,7 +260,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(held).toBe(false);
   });
 
-  test('a newly committed HEAD between the two inspections invalidates confirmation', async () => {
+  test.concurrent('a newly committed HEAD between the two inspections invalidates confirmation', async () => {
     const w = await fixture('project-move-mid-commit');
     const reviewed = await w.offer();
     const run = w.io.git.runBytes;
@@ -275,7 +277,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
   });
 
-  test('a destination parent identity change immediately before Git refuses the move', async () => {
+  test.concurrent('a destination parent identity change immediately before Git refuses the move', async () => {
     const w = await fixture('project-move-parent-change');
     const reviewed = await w.offer();
     const realPath = w.io.fileSystem.realPath;
@@ -290,7 +292,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
   });
 
-  test('even a tracked record incorrectly naming the main checkout cannot move it', async () => {
+  test.concurrent('even a tracked record incorrectly naming the main checkout cannot move it', async () => {
     const w = await fixture('project-move-tracked-main');
     const reviewed = await w.offer();
     changeRecord(w, record => ({ ...record, path: w.root }));
@@ -298,7 +300,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.root, 'README.md')).text()).toBe('# fixture\n');
   });
 
-  test('an interrupted intent with a replaced source keeps listing every other checkout', async () => {
+  test.concurrent('an interrupted intent with a replaced source keeps listing every other checkout', async () => {
     const w = await fixture('project-move-interrupted-replaced');
     const reviewed = await w.offer();
     w.state.armCrash();
@@ -319,7 +321,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
   });
 
   for (const changed of ['identity', 'owner', 'original', 'late-identity', 'late-owner'] as const)
-    test(`recovery preserves both checkouts when the ${changed} changes`, async () => {
+    test.concurrent(`recovery preserves both checkouts when the ${changed} changes`, async () => {
       const w = await fixture(`project-move-repair-${changed}`);
       const reviewed = await w.offer();
       const gitDir = (await setupGit(w.target, 'rev-parse', '--absolute-git-dir')).trim();
@@ -369,7 +371,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     });
 
   for (const changed of ['adoption', 'marker', 'removal', 'detached', 'group'] as const)
-    test(`refuses changed ${changed} evidence in both the offer and apply`, async () => {
+    test.concurrent(`refuses changed ${changed} evidence in both the offer and apply`, async () => {
       const w = await fixture(`project-move-evidence-${changed}`);
       const reviewed = await w.offer();
       if (changed === 'adoption')
@@ -390,8 +392,10 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
     });
 
+  // Alone, never beside another case: `ferretWorld`'s own afterEach removes EVERY service home it made, so a case that ended
+  // would delete the home of the one still running.
   for (const kind of ['start', 'resume'] as const)
-    test(`a ferret ${kind} racing the Git move is refused before it can launch`, async () => {
+    test.serial(`a ferret ${kind} racing the Git move is refused before it can launch`, async () => {
       const fleet = await ferretWorld();
       const w = await fixture(`project-move-${kind}-race`, fleet.service);
       let id: string | undefined;
@@ -427,7 +431,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       expect((await moving).status).toBe(200);
       expect(await Bun.file(path.join(reviewed.destination!, 'README.md')).text()).toBe('# fixture\n');
     });
-  test('an actual Git metadata write failure keeps listing available and retries repair without losing data', async () => {
+  test.concurrent('an actual Git metadata write failure keeps listing available and retries repair without losing data', async () => {
     const w = await fixture('project-move-half-renamed');
     const reviewed = await w.offer();
     const gitDir = (await setupGit(w.target, 'rev-parse', '--absolute-git-dir')).trim();
@@ -456,7 +460,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect((await w.listing()).worktrees.find(row => row.path === reviewed.destination)?.tracked).toBe('adopted');
   });
 
-  test('read-only project imports never authorize moving a tracked checkout or its Git metadata', async () => {
+  test.concurrent('read-only project imports never authorize moving a tracked checkout or its Git metadata', async () => {
     const w = await fixture('project-move-read-only-authority');
     const reviewed = await w.offer();
     w.revokeWriteRoot();
@@ -468,7 +472,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(reviewed.destination!, 'README.md')).exists()).toBe(false);
   });
   for (const active of ['ferret', 'terminal'] as const)
-    test(`refuses a live ${active} that arrives during the last status inspection`, async () => {
+    test.concurrent(`refuses a live ${active} that arrives during the last status inspection`, async () => {
       const w = await fixture(`project-move-last-${active}`);
       const reviewed = await w.offer();
       const run = w.io.git.runBytes;
@@ -484,7 +488,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       expect((await w.apply(reviewed)).status).toBe(409);
       expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
     });
-  test('a managed checkout retains its managed record when moved under the same U2 project group', async () => {
+  test.concurrent('a managed checkout retains its managed record when moved under the same U2 project group', async () => {
     const w = await fixture('project-move-managed');
     const created = await w.call('POST /v1/worktrees', {
       body: { sourcePath: w.root, branch: 'managed/move', sessionId: 'managed-session' },
@@ -500,7 +504,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect((await w.apply(move)).status).toBe(200);
     expect((await w.listing()).worktrees.find(row => row.path === move.destination)?.tracked).toBe('managed');
   });
-  test('refuses the registered project folder itself, including at apply after registration changes', async () => {
+  test.concurrent('refuses the registered project folder itself, including at apply after registration changes', async () => {
     const w = await fixture('project-move-registered-folder');
     const reviewed = await w.offer();
     w.projects.set('project-1', {
@@ -513,7 +517,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
   });
 
-  test('untracked and prunable rows have reasons and can never apply', async () => {
+  test.concurrent('untracked and prunable rows have reasons and can never apply', async () => {
     const w = await fixture('project-move-prunable');
     const reviewed = await w.offer();
     const stray = path.join(w.root, 'stray');
@@ -526,7 +530,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect((await w.apply(reviewed)).status).toBe(409);
   });
 
-  test('a checkout whose Git link is gone (Git calls it prunable) is refused at apply, never moved', async () => {
+  test.concurrent('a checkout whose Git link is gone (Git calls it prunable) is refused at apply, never moved', async () => {
     const w = await fixture('project-move-unlisted');
     const reviewed = await w.offer();
     await rm(path.join(w.target, '.git'));
@@ -536,7 +540,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
   });
 
-  test('a replacement folder with identical Git metadata and HEAD cannot use the reviewed offer', async () => {
+  test.concurrent('a replacement folder with identical Git metadata and HEAD cannot use the reviewed offer', async () => {
     const w = await fixture('project-move-replacement');
     const reviewed = await w.offer();
     await rename(w.target, `${w.target}-original`);
@@ -548,7 +552,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(`${w.target}-original`, 'README.md')).text()).toBe('# fixture\n');
   });
 
-  test('a configure-authorized full read reconciles a crash after the move intent without moving any files', async () => {
+  test.concurrent('a configure-authorized full read reconciles a crash after the move intent without moving any files', async () => {
     const w = await fixture('project-move-intent-crash');
     const reviewed = await w.offer();
     w.state.armCrash();
@@ -559,7 +563,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect((await w.apply(await w.offer())).status).toBe(200);
   });
 
-  test('a configure-authorized full read recovers the registry after Git moved the checkout without moving it again', async () => {
+  test.concurrent('a configure-authorized full read recovers the registry after Git moved the checkout without moving it again', async () => {
     const w = await fixture('project-move-registry-crash');
     const reviewed = await w.offer();
     const run = w.io.git.runBytes;
@@ -573,7 +577,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(listing.worktrees.find(row => row.path === reviewed.destination)?.tracked).toBe('adopted');
     expect(await Bun.file(path.join(reviewed.destination!, 'README.md')).text()).toBe('# fixture\n');
   });
-  test('a listing changes nothing; a confirmed clean adopted checkout moves with byte-identical Git state', async () => {
+  test.concurrent('a listing changes nothing; a confirmed clean adopted checkout moves with byte-identical Git state', async () => {
     const w = await fixture('project-move-clean');
     const before = await Promise.all([
       setupGit(w.target, 'status', '--porcelain=v1', '-z'),
@@ -611,7 +615,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     'unknown-ferrets',
     'unknown-terminals',
   ] as const)
-    test(`rechecks ${kind} at apply, keeps the original checkout and explains the absent offer`, async () => {
+    test.concurrent(`rechecks ${kind} at apply, keeps the original checkout and explains the absent offer`, async () => {
       const w = await fixture(`project-move-${kind}`);
       const reviewed = await w.offer();
       if (kind === 'dirty') await Bun.write(path.join(w.target, 'README.md'), 'uncommitted work\n');
@@ -628,7 +632,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
     });
 
-  test('says what the live ferret is doing: working, starting, idle, or not proven', async () => {
+  test.concurrent('says what the live ferret is doing: working, starting, idle, or not proven', async () => {
     const w = await fixture('project-move-ferret-words');
     const reviewed = await w.offer();
     const says = async (activity: 'working' | 'starting' | 'idle' | undefined) => {
@@ -646,7 +650,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(JSON.stringify((await w.apply(reviewed)).json)).toContain('a ferret is starting in this checkout');
   });
 
-  test('ignored files and stopped ferrets survive a move', async () => {
+  test.concurrent('ignored files and stopped ferrets survive a move', async () => {
     const w = await fixture('project-move-ignored');
     await Bun.write(path.join(w.root, '.git/info/exclude'), 'cache/\n');
     await Bun.write(path.join(w.target, 'cache/keep.txt'), 'ignored data kept\n');
@@ -656,7 +660,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(move.destination!, 'cache/keep.txt')).text()).toBe('ignored data kept\n');
   });
 
-  test('refuses an occupied destination without overwriting it', async () => {
+  test.concurrent('refuses an occupied destination without overwriting it', async () => {
     const w = await fixture('project-move-occupied');
     const move = await w.offer();
     await mkdir(move.destination!, { recursive: true });
@@ -666,7 +670,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
   });
 
-  test('refuses main, unknown ids and any client-supplied path', async () => {
+  test.concurrent('refuses main, unknown ids and any client-supplied path', async () => {
     const w = await fixture('project-move-input');
     const main = (await w.listing()).worktrees.find(row => row.main)!;
     expect(main.move?.reason).toContain('main checkout');
@@ -677,7 +681,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.root, '.git/HEAD')).exists()).toBe(true);
   });
 
-  test('refuses a stale reviewed checkout after a new commit', async () => {
+  test.concurrent('refuses a stale reviewed checkout after a new commit', async () => {
     const w = await fixture('project-move-stale');
     const reviewed = await w.offer();
     await Bun.write(path.join(w.target, 'README.md'), 'new work\n');
@@ -686,7 +690,7 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('new work\n');
   });
 
-  test('a failing git worktree move leaves the original tree and registry untouched', async () => {
+  test.concurrent('a failing git worktree move leaves the original tree and registry untouched', async () => {
     const w = await fixture('project-move-failure');
     const move = await w.offer();
     const run = w.io.git.runBytes;
@@ -707,4 +711,21 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
     expect((await w.listing()).worktrees.find(row => row.path === w.target)?.tracked).toBe('adopted');
   });
+});
+
+test.concurrent('a retained-trash row cannot be offered or confirmed as a linked-checkout move', async () => {
+  const w = await fixture('project-move-retained-trash');
+  const offer = await w.offer();
+  changeRecord(w, row => ({
+    ...row,
+    trash: {
+      phase: 'held',
+      trashedAt: T0,
+      head: row.initialHead,
+      identity: { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' },
+    },
+  }));
+  expect((await w.offer()).reason).toMatch(/trash/i);
+  expect((await w.apply(offer)).status).toBe(409);
+  expect(await w.io!.fileSystem.type(w.target)).toBe('directory');
 });

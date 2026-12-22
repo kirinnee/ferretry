@@ -14,17 +14,17 @@ import manifest from '../../../manifest.ts';
 import app from '../../../app/index.ts';
 import { NO_BOARD_FILTERS, boardFiltersToSearch, parseBoardFilters } from '../../../app/lib/board-model.ts';
 import { parseWorkName } from '../../../app/lib/task-name.ts';
-import { boardTaskPath, boardPath, taskPagePath, projectLanesPath } from '../../../app/lib/paths.ts';
+import { boardTaskPath, boardPath, taskPagePath } from '../../../app/lib/paths.ts';
 import { BoardFilterSheet } from '../../../app/views/board-filters.tsx';
 import { TaskName } from '../../../app/views/task-name.tsx';
-import { boardTask, COUNTS, laneSetFor, PROJECT } from '../app/board-support.ts';
+import { boardTask, COUNTS, PROJECT } from '../app/board-support.ts';
 
 const LEAD = 'mvuc7tsf-0c3d50df';
 
 const TASKS = [
-  boardTask('F1', { laneId: 'todo', title: 'Fix the scroller' }),
-  boardTask('F2', { laneId: 'implement', title: 'Draw the lanes', parent: { id: 'F1' }, dependsOn: [] }),
-  boardTask('F3', { laneId: 'review', title: 'Wait on the lanes', blockedBy: [{ id: 'F2' }] }),
+  boardTask('F1', { laneId: 'new', title: 'Fix the scroller' }),
+  boardTask('F2', { laneId: 'doing', title: 'Draw the lanes', parent: { id: 'F1' }, dependsOn: [] }),
+  boardTask('F3', { laneId: 'built', title: 'Wait on the lanes', blockedBy: [{ id: 'F2' }] }),
 ];
 
 /** A daemon that answers Board's reads from the tasks above; a route it does not know fails like an old daemon. */
@@ -47,13 +47,13 @@ const daemon: PluginClient = {
               ? entry.parent?.id === asked.parent
               : (asked.ferrets ?? '').split(',').includes(entry.owner),
         );
-        return { v: 1, tasks, next: null, version: 1, category: null, laneSet: laneSetFor() };
+        return { v: 1, tasks, next: null, version: 1, category: null };
       }
       case 'GET /v1/board/counts':
         return { counts: COUNTS, lanes: {}, version: 1, quarantined: [] };
       case 'GET /v1/board/projects':
         return {
-          projects: [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }],
+          projects: [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }],
           current: null,
         };
       case 'GET /v1/board/ids':
@@ -61,7 +61,7 @@ const daemon: PluginClient = {
       case 'GET /v1/board/tasks/:taskId': {
         const found = TASKS.find(entry => entry.id === init?.params?.taskId);
         if (found === undefined) throw Object.assign(new Error('no such card'), { status: 404 });
-        return { card: found, laneSet: laneSetFor() };
+        return { card: found };
       }
       case 'GET /v1/ferrets':
         return [{ id: LEAD, name: 'denisha' }];
@@ -205,14 +205,16 @@ describe('the app half the shell builds', () => {
       );
       root.querySelector<HTMLElement>('[role="switch"]')?.click();
       await new Promise(resolve => setTimeout(resolve, 50));
-      expect(root.textContent).toContain('Saved, but not in effect until you confirm it.');
+      expect(root.textContent).toContain(
+        'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+      );
     } finally {
       putOutcome = 'applied';
     }
   });
 
   it('S-0298 feature board: a &F12 reference links the card by its title, and the card ask names it with no button', async () => {
-    expect(Object.keys(half?.renderers ?? {}).sort()).toEqual(['ask:card', 'reference:&', 'reference:&board']);
+    expect(Object.keys(half?.renderers ?? {}).sort()).toEqual(['reference:&', 'reference:&board']);
     const reference = await draw<RendererProps>(
       half?.renderers['reference:&'],
       { value: '&F1' },
@@ -229,15 +231,6 @@ describe('the app half the shell builds', () => {
     expect(globalThis.location.pathname).toBe(taskPagePath('F1'));
     globalThis.history.replaceState(null, '', before);
     await view?.unmount();
-
-    const ask = await draw<RendererProps>(
-      half?.renderers['ask:card'],
-      { value: { card: 'F1' } },
-      node => (node.textContent ?? '').includes('Fix the scroller'),
-      'the card ask with its title',
-    );
-    expect(ask.querySelector('[data-ask-card="F1"] a')?.textContent).toBe('&F1');
-    expect(ask.querySelector('button')).toBeNull();
   });
 
   it('S-0298 feature board: a card or board block of a chat draws the real card and its lane, named by the ferret', async () => {
@@ -248,7 +241,7 @@ describe('the app half the shell builds', () => {
       'the children of F1 as a mini board',
     );
     expect(children.textContent).toContain('Draw the lanes');
-    expect(children.textContent).toContain('Implement');
+    expect(children.textContent).toContain('Doing');
     expect(children.querySelector('[data-task="F3"]')).toBeNull();
     await view?.unmount();
 
@@ -278,7 +271,7 @@ describe('the app half the shell builds', () => {
         if (route === 'GET /v1/board/tasks/:taskId') {
           const found = TASKS.find(entry => entry.id === init?.params?.taskId);
           if (found === undefined) throw Object.assign(new Error('refused'), { status: 403 });
-          return { card: found, laneSet: laneSetFor() };
+          return { card: found };
         }
         throw new Error(`no route ${route}`);
       },
@@ -363,7 +356,7 @@ describe('the board page and its views', () => {
 
   it('S-0124 KanbanView: the default view is lanes of cards', async () => {
     const root = await drawBoard();
-    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('Todo');
+    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('New');
   });
 
   it('S-0266 TableView S-0263 SummaryRowView: ?view=list draws the summary rows', async () => {
@@ -470,21 +463,6 @@ describe('the board page and its views', () => {
 });
 
 describe('the lane editor and the board switch', () => {
-  it('S-0128 LaneEditorPage: the board app owns the editor, reached at the project’s board with ?lanes=1', async () => {
-    await at('/d/studio');
-    expect(projectLanesPath('abc')).toBe('/d/studio/board/abc?lanes=1');
-    await at(`/d/studio/board/${PROJECT}?lanes=1`);
-    const root = await draw<ScreenProps>(
-      half?.screens.board,
-      { params: { project: PROJECT } },
-      node =>
-        node.querySelector(`[data-lane-page="${PROJECT}"] [data-lane-editor], [data-lane-page="${PROJECT}"] h1`) !==
-          null && (node.querySelector('h1')?.textContent ?? '').includes('ferretry'),
-      'the lane editor page',
-    );
-    expect(root.querySelector('h1')?.textContent).toBe('Lanes · ferretry');
-  });
-
   it('S-0041 BoardSwitchView: whether a project uses the board is Board’s route, read and put by the Projects app', () => {
     const routes = (manifest.actions?.routes ?? []).map(route => route.key);
     expect(routes).toContain('GET /v1/board/projects/:projectId/switch');

@@ -28,6 +28,8 @@ export interface RegistryInstallDeps {
   readonly interactive: boolean;
   readonly cwd: string;
   readonly binaryName: string;
+  /** The host clock, for the review's age and wait lines. */
+  readonly nowMs?: () => number | undefined;
 }
 
 export interface RegistryInstallOptions {
@@ -78,7 +80,7 @@ export class RegistryInstallController {
         ...(options.older === true ? { allowOlder: true as const } : {}),
       });
       if (options.json === true) this.deps.out.diagnostic(JSON.stringify({ phase: 'preview', preview }));
-      else this.deps.out.report(renderPreview(preview));
+      else this.deps.out.report(renderPreview(preview, this.deps.nowMs?.()));
       const secretBindings = await this.#bindings(preview, bindFlags);
       if (
         !(await this.#confirm(

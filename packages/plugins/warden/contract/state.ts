@@ -1,4 +1,5 @@
 import { defineConfig, defineState } from '@ferretry/kernel/contract';
+export { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema, type LadderNudge } from './ladder-state.ts';
 import {
   EpisodeKeyFileSchema,
   JevChecksFileSchema,

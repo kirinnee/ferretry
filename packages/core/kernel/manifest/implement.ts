@@ -92,6 +92,8 @@ export type ProvidedOf<T> = { readonly [K in keyof T]: ApiOf<T[K]> | PerNeeder<A
  * the provider's port, or `undefined` when that plugin is off.
  */
 export interface UsesHandle<Api> {
+  /** Whether the provider is configured on, independently of boot/failure/damage. Read-only. */
+  enabled(): boolean;
   current(): Api | undefined;
 }
 export type UsesOf<T> = { readonly [K in keyof T]: UsesHandle<ApiOf<T[K]>> };
@@ -493,6 +495,14 @@ export interface PanelIntent {
 /** Whether a thing a panel opened is still going (`running`) or has finished and only waits to be cleared (`ended`). */
 export type PanelInstanceState = 'running' | 'ended';
 /**
+ * WHAT A RUNNING INSTANCE IS DOING, as its own panel reads it (never a guess of the shell's): `working` (a ferret or a job is
+ * driving it), `idle`, `needs-you` (it waits for the person: a question, a check to pass), `error`, or `unsaved` (the person typed text no Save has written: closing it asks first). The tab draws each as
+ * its own SHAPE as well as a colour, so the word never rests on colour alone.
+ */
+export type PanelInstanceStatus = 'working' | 'idle' | 'needs-you' | 'error' | 'unsaved';
+/** The kind of thing an instance is, for the glyph its tab draws before the title when it has no icon of its own. */
+export type PanelInstanceGlyph = 'terminal' | 'browser' | 'file' | 'job';
+/**
  * ONE OPEN THING A PANEL OWNS (a terminal, a browser page, a file, a job view), registered with the host shell so the
  * shell draws it as a tab. The host never lists terminals or pages itself: it draws what panels register, and a panel
  * that stops registering an id removes that tab.
@@ -508,6 +518,21 @@ export interface PanelInstance {
   readonly state?: PanelInstanceState;
   /** True while a ferret or a job is using it: the tab says so, and the panel's `close` asks before ending it. */
   readonly inUse?: boolean;
+  /** What it is doing now. Absent: the panel reports nothing, and the tab reads `idle`. */
+  readonly status?: PanelInstanceStatus;
+  /** What kind of thing it is. Absent: the glyph of the panel that registered it. */
+  readonly glyph?: PanelInstanceGlyph;
+  /**
+   * The page's own icon as a `data:image/…;base64,` URL the daemon read for it (a remote icon would be blocked by the app's
+   * content policy and would tell that site who looks). Absent: the tab draws a neutral globe.
+   */
+  readonly favicon?: string;
+  /** Why the tab draws a stand-in icon and not the page's own, as one short sentence for its tooltip. Absent: nothing to say. */
+  readonly iconNote?: string;
+}
+/** What the host tells a close: `asked` means the person already answered the host's one shared question for this tab, so the panel skips ITS OWN ask (and nothing else). */
+export interface PanelInstanceCloseOptions {
+  readonly asked?: boolean;
 }
 /**
  * What the shell calls on a registered instance. `close` is the panel's own close, ask included (the shell has no ask of
@@ -515,7 +540,7 @@ export interface PanelInstance {
  */
 export interface PanelInstanceActions {
   select(id: string): void;
-  close(id: string): unknown;
+  close(id: string, options?: PanelInstanceCloseOptions): unknown;
 }
 export interface PanelProps {
   readonly subject?: string;
@@ -564,6 +589,8 @@ export interface TerminalIo {
   readonly isTty: boolean;
   /** stdin alone is a terminal (stdout may be redirected): a verb that would otherwise read a piped message must not wait on it. Absent: `isTty` decides. */
   readonly stdinIsTty?: boolean;
+  /** stdout alone is a terminal (stdin may be a pipe): what a verb prints is only made safe for a person's eyes when this is true. Absent: `isTty` decides (a world that cannot say which is a terminal is judged safe-side). */
+  readonly stdoutIsTty?: boolean;
   /**
    * Asks one question and returns the typed line. Present ONLY when stdin and stdout are both a terminal, so a script
    * is never asked anything. The answer is echoed as it is typed: NEVER use it for a password or any secret.

@@ -1,3 +1,5 @@
+import { NETWORKS, offlineGate } from '../support/offline.ts';
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -68,6 +70,8 @@ function harness(
   fleet: readonly WardenSessionView[],
   options: {
     readonly nudgeFails?: boolean;
+    /** The send is refused at the call because the internet went (an OfflineRefusedError). */
+    readonly nudgeRefusedOffline?: boolean;
     readonly ownerWrite?: 'created' | 'unchanged' | 'rejected';
     readonly readFails?: boolean;
     readonly writeFails?: boolean;
@@ -89,6 +93,7 @@ function harness(
       return live;
     },
     nudge: async (lead, message) => {
+      if (options.nudgeRefusedOffline === true) throw new OfflineRefusedError();
       if (options.nudgeFails === true) throw new Error('typing refused');
       nudges.push({ lead, message });
     },
@@ -259,23 +264,169 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
-  it('should tell a survivor of a stop as a plain notice that is not tracked to resolution, and carry no sender', async () => {
-    // Arrange
-    const h = harness([view({ id: 'child', status: 'running' })]);
+  describe('a survivor of a stop is for the lead only', () => {
+    const survivor = (why: Extract<LeadCause, { kind: 'stop_unfinished' }>['why']): LeadCause => ({
+      kind: 'stop_unfinished',
+      why,
+    });
+    const failed = survivor({ code: 'failed', reason: 'the harness is unavailable' });
+
+    it('should never reach the owner when nobody leads the ferret: it stays pending, not tracked to resolution, with no sender', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', status: 'running' })]);
+
+      // Act
+      const outcome = await h.tell(request({ cause: failed, causeKey: 'child@survivor' }));
+
+      // Assert
+      should(outcome).equal('unsent');
+      should(h.notes).have.length(0);
+      const record = Object.values(h.stored())[0];
+      should(record?.pending).equal(true);
+      should(record?.payload?.anomalyKind).equal('lead_stop_unfinished');
+      should(record?.payload?.unresolved).equal(false);
+      should(record?.payload).not.have.property('from');
+    });
+
+    it('should never reach the owner when the live lead refuses the notice', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss' })], {
+        nudgeFails: true,
+      });
+
+      // Act
+      const outcome = await h.tell(request({ cause: failed, causeKey: 'child@survivor' }));
+
+      // Assert
+      should(outcome).equal('unsent');
+      should(h.notes).have.length(0);
+      should(Object.values(h.stored())[0]?.pending).equal(true);
+    });
+
+    for (const why of [
+      { code: 'held', reason: 'someone is on it' },
+      { code: 'survived', reason: 'its pane is still open', ended: false },
+    ] as const)
+      it(`should keep a ${why.code} stop for the lead alone, never the owner's agenda`, async () => {
+        // Arrange
+        const h = harness([view({ id: 'child', status: 'running' })]);
+
+        // Act
+        await h.teller.tell(request({ cause: survivor(why), causeKey: `child@${why.code}` }));
+
+        // Assert
+        should(h.notes).have.length(0);
+      });
+  });
+
+  describe('a survivor of a stop goes only while the Warden is on, read as the last step before the mailbox call', () => {
     const survivor: LeadCause = {
       kind: 'stop_unfinished',
       why: { code: 'failed', reason: 'the harness is unavailable' },
     };
+    const withLead = () => [view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss' })];
+
+    it('should deliver it when the Warden is on', async () => {
+      // Arrange
+      const h = harness(withLead());
+      h.ports.wardenOn = async () => true;
+
+      // Act
+      const outcome = await h.tell(request({ cause: survivor, causeKey: 'child@s' }));
+
+      // Assert
+      should(outcome).equal('lead');
+      should(h.nudges).have.length(1);
+    });
+
+    it('should leave the row pending and send nothing while the Warden is off at planning', async () => {
+      // Arrange
+      const h = harness(withLead());
+      h.ports.wardenOn = async () => false;
+
+      // Act
+      await h.teller.tell(request({ cause: survivor, causeKey: 'child@s' }));
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.nudges).have.length(0);
+      should(h.notes).have.length(0);
+      should(Object.values(h.stored())[0]?.pending).equal(true);
+    });
+
+    it('should send nothing when the Warden is switched off while the notice is being masked, and keep the row pending with no try spent', async () => {
+      // Arrange
+      let on = true;
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>(resolve => (release = resolve));
+      let paused = false;
+      let seen = 0;
+      let hold: () => void = () => undefined;
+      const reached = new Promise<void>(resolve => (hold = resolve));
+      const h = harness(withLead(), {
+        // The notice text itself is masked inside the delivery, after the row was persisted and before the mailbox call.
+        mask: async text => {
+          if (text.includes('Warden notice')) seen += 1;
+          if (!paused && seen === 2) {
+            paused = true;
+            hold();
+            await gate;
+          }
+          return text;
+        },
+      });
+      h.ports.wardenOn = async () => on;
+
+      // Act
+      const told = h.tell(request({ cause: survivor, causeKey: 'child@s' }));
+      await reached;
+      on = false;
+      release();
+      await told;
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.nudges).have.length(0);
+      should(h.notes).have.length(0);
+      const record = Object.values(h.stored())[0];
+      should(record?.pending).equal(true);
+      should(record).not.have.property('tries');
+    });
+
+    it('should deliver the waiting row once the Warden is on again', async () => {
+      // Arrange
+      let on = false;
+      const h = harness(withLead());
+      h.ports.wardenOn = async () => on;
+      await h.teller.tell(request({ cause: survivor, causeKey: 'child@s' }));
+
+      // Act
+      on = true;
+      h.advance(10 * 60_000);
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.nudges).have.length(1);
+    });
+  });
+
+  it('should tell a slow start to the lead as a plain notice, and never reach the owner when nobody leads', async () => {
+    // Arrange
+    const led = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    const alone = harness([view({ id: 'child' })]);
+    const slow: LeadCause = { kind: 'slow_start', startingMin: 8, asOf: '2026-12-22T08:08:00.000Z' };
 
     // Act
-    const outcome = await h.tell(request({ cause: survivor, causeKey: 'child@survivor' }));
+    const outcome = await led.tell(request({ cause: slow, causeKey: 'starting:child@2026-12-22T08:00:00.000Z' }));
+    await alone.teller.tell(request({ cause: slow, causeKey: 'starting:child@2026-12-22T08:00:00.000Z' }));
 
     // Assert
-    should(outcome).equal('owner');
-    const record = Object.values(h.stored())[0]?.payload;
-    should(record?.anomalyKind).equal('lead_stop_unfinished');
+    should(outcome).equal('lead');
+    should(led.nudges.map(sent => sent.lead)).eql(['boss']);
+    const record = Object.values(led.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_slow_start');
     should(record?.unresolved).equal(false);
-    should(record).not.have.property('from');
+    should(alone.notes).have.length(0);
   });
 
   describe('a standing prompt is for the lead only', () => {
@@ -852,6 +1003,32 @@ describe('a message that cannot be typed', () => {
     }
   });
 
+  it('should keep a lead-only report for the lead when nobody leads, and never write an owner note for it', async () => {
+    // Arrange: no live lead, and the caller says the owner is told elsewhere (the mover's own notice).
+    const h = harness([view({ id: 'child', status: 'failed' })]);
+
+    // Act
+    const outcome = await h.tell(request({ ownerFallback: false, leadOnly: true }));
+    h.advance(6 * 60_000);
+    await h.teller.reconcile();
+
+    // Assert
+    should(outcome).equal('unsent');
+    should(h.notes).have.length(0);
+    should(h.nudges).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+  });
+
+  it('should never fall back to the owner when the lead send was refused at the call because the internet went, and tell the lead online', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
+      nudgeRefusedOffline: true,
+    });
+    should(await h.tell(request())).equal('unsent');
+    should(h.notes).have.length(0);
+    should(journalled(h, 'fleet.warden_lead_unreached')).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+  });
+
   it('should quietly fall back after a failed lead send even if the caller claimed owner coverage', async () => {
     const h = harness([view({ id: 'child', parent: 'boss', status: 'failed' }), view({ id: 'boss' })], {
       nudgeFails: true,
@@ -1312,4 +1489,183 @@ describe('a lead that never reads its notice', () => {
     should(reads).equal(1);
     should(h.nudges).have.length(3);
   });
+});
+
+describe('N: transcript-loop words through the durable outbox', () => {
+  it.each(['lead', 'owner'] as const)(
+    'delivers one truthful word to %s while the child is still running, including after rearm',
+    async destination => {
+      const h = harness([
+        view({ id: 'child', status: 'running', ...(destination === 'lead' ? { parent: 'boss' } : {}) }),
+        view({ id: 'boss' }),
+      ]);
+      const loop = request({
+        causeKey: 'tool-loop:stable-first-record',
+        cause: {
+          kind: 'tool_loop',
+          episode: 'stable-first-record',
+          step: 'Bash [MASKED]',
+          count: 5,
+          since: '2026-12-18T18:00:00.000Z',
+        },
+      });
+      should(await h.tell(loop)).equal(destination);
+      const sentence =
+        'child seems to repeat the same failing step: Bash [MASKED], 5 times since 10:00; Warden did nothing.';
+      if (destination === 'lead') should(h.nudges[0]?.message).equal(sentence);
+      else should(h.notes[0]?.why).containEql(sentence);
+      const replacement = new WardenLeadTeller(h.ports);
+      should(await replacement.tell(loop)).equal('already');
+      await replacement.reconcile();
+      should(h.nudges.length + h.notes.length).equal(1);
+      should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
+    },
+  );
+});
+
+for (const network of NETWORKS)
+  for (const recipient of ['lead', 'owner'])
+    it('offline teller ' + recipient + ': ' + network, async () => {
+      const h = harness(
+        recipient === 'lead' ? [view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })] : [view({ id: 'child' })],
+      );
+      Object.assign(h.ports, { offlineNow: offlineGate(network) });
+      await h.tell(request());
+      should(h.nudges.length + h.notes.length).equal(network === 'refused' ? 0 : 1);
+      if (network === 'refused') should(h.stored()).be.undefined();
+    });
+it('holds a pending lead delivery without spending a retry, then resumes it', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  await h.teller.tell(request({ cause: { kind: 'prompt_stuck', why: { code: 'standing' } } }));
+  const before = structuredClone(h.stored());
+  Object.assign(h.ports, { offlineNow: offlineGate('refused') });
+  await h.teller.reconcile();
+  should(h.stored()).eql(before);
+  should(h.nudges).eql([]);
+  Object.assign(h.ports, { offlineNow: offlineGate('one-answer') });
+  await h.teller.reconcile();
+  should(h.nudges).have.length(1);
+});
+
+it('does not spend a lead-only attempt if the link fails while masking the delivery', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  await h.teller.tell(request({ cause: { kind: 'prompt_stuck', why: { code: 'standing' } } }));
+  const before = structuredClone(h.stored());
+  let down = false;
+  Object.assign(h.ports, {
+    offlineNow: async () => down,
+    mask: async (text: string) => {
+      down = true;
+      return text;
+    },
+  });
+  await h.teller.reconcile();
+  should(h.nudges).eql([]);
+  should(h.stored()).eql(before);
+});
+it('does not raise or spend an owner fallback if the link fails during redaction', async () => {
+  const h = harness([view({ id: 'child' })]);
+  await h.teller.tell(request());
+  const before = structuredClone(h.stored());
+  let down = false;
+  Object.assign(h.ports, {
+    offlineNow: async () => down,
+    mask: async (text: string) => {
+      down = true;
+      return text;
+    },
+  });
+  await h.teller.reconcile();
+  should(h.notes).eql([]);
+  should(h.stored()).eql(before);
+});
+it('holds CI judgement when a pending lead report is offline', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  const still = { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'a', check: 'test' };
+  await h.teller.tell(request({ still }));
+  let looked = 0;
+  Object.assign(h.ports, {
+    offlineNow: offlineGate('refused'),
+    stillTrue: async () => {
+      looked++;
+      return false;
+    },
+  });
+  const before = structuredClone(h.stored());
+  await h.teller.reconcile();
+  should(looked).equal(0);
+  should(h.stored()).eql(before);
+});
+
+it('returns an owner fallback claim when connectivity fails during its write', async () => {
+  const h = harness([view({ id: 'child' })]);
+  await h.teller.tell(request());
+  const before = structuredClone(h.stored());
+  let down = false;
+  Object.assign(h.ports, { offlineNow: async () => down });
+  const write = h.ports.memory.write;
+  h.ports.memory.write = async memory => {
+    await write(memory);
+    if (Object.values(memory).some(row => row.to === 'owner' && row.pending === true)) down = true;
+  };
+  await h.teller.reconcile();
+  should(h.notes).eql([]);
+  should(h.stored()).eql(before);
+});
+
+it('drops a pending base report with a receipt when a fresh judgement proves it false', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  const still = { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'a', check: 'test' };
+  await h.teller.tell(request({ still }));
+  Object.assign(h.ports, { stillTrue: async () => false });
+  await h.teller.reconcile();
+  should(h.nudges).eql([]);
+  should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
+});
+it('reads the report again after the mask and sends nothing when it stopped being true meanwhile', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  const still = { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'a', check: 'test' };
+  await h.teller.tell(request({ still }));
+  let looks = 0;
+  Object.assign(h.ports, {
+    stillTrue: async () => {
+      looks++;
+      return looks === 1;
+    },
+  });
+  await h.teller.reconcile();
+  should(looks).equal(2);
+  should(h.nudges).eql([]);
+  should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
+});
+
+it('an explicit offline send refusal returns the teller claim without a failed-send journal', async () => {
+  const { OfflineRefusedError } = await import('../../daemon/lib/offline-guard.ts');
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  await h.teller.tell(request({ cause: { kind: 'prompt_stuck', why: { code: 'standing' } } }));
+  const before = structuredClone(h.stored());
+  const events: string[] = [];
+  h.ports.journal.record = type => {
+    events.push(type);
+  };
+  h.ports.nudge = async () => {
+    throw new OfflineRefusedError();
+  };
+  await h.teller.reconcile();
+  should(h.stored()).eql(before);
+  should(events).eql([]);
+});
+
+it('an owner fallback refused offline at its final Warden boundary returns its claim silently', async () => {
+  const h = harness([view({ id: 'child' })]);
+  await h.teller.tell(request());
+  const before = structuredClone(h.stored());
+  const events: string[] = [];
+  h.ports.journal.record = type => {
+    events.push(type);
+  };
+  Object.assign(h.ports, { noteOwner: async () => 'offline' });
+  await h.teller.reconcile();
+  should(h.stored()).eql(before);
+  should(events).eql([]);
 });

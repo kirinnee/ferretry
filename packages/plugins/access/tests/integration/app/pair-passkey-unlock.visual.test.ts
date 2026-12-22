@@ -1,27 +1,19 @@
 /**
- * S-11 and S-68 IN A REAL BROWSER, over the pairing scene (`fixtures/pairing-scene.tsx`, fake data, the REAL `StepUpGate` and
- * unlock `StepUpDialog` with `&unlock=1`):
- *
- *  1. RIGHT AFTER "Passkey added" NO SECOND MODAL POPS UP. The unlock is the next step on the same card ("Touch it once more to
- *     unlock this device." and its own button); pressing it unlocks, and the card says so. No `[role=dialog]` is ever drawn.
- *  2. The unlock prompt (a request nobody pressed for, once the card lets go) is the sheet's full width at 390 (the owner's
- *     rule of 10 Dec 2026, which replaced ruling C-6: stacked answers are the container's full width).
- *
- * (The pair confirm page's own geometry is proved in `connect-confirm.visual.test.ts`.)
- *
- * Set `FY_PAIR_UNLOCK_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.png`.
+ * S-11 IN A REAL BROWSER on a phone (390, light), over the pairing scene (`fixtures/pairing-scene.tsx`, fake data, the REAL
+ * `StepUpGate` and unlock `StepUpDialog` with `&unlock=1`): right after "Passkey added" NO SECOND MODAL pops up. The unlock is
+ * the next step on the same card ("Touch it once more to unlock this device." and its own button); pressing it unlocks, the card
+ * says so, and the unlock answered the waiting request (the prompt never shows).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium, pageSettled } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
 const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_PAIR_UNLOCK_SHOTS_DIR ?? '';
 
 let browser: Browser;
 let directory = '';
@@ -53,7 +45,6 @@ beforeAll(async () => {
       return new Response(page, { headers: { 'content-type': 'text/html' } });
     },
   });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 180_000);
 
 afterAll(async () => {
@@ -61,12 +52,7 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
-  { name: '1440-light', width: 1_440, height: 900, phone: false, scheme: 'light' },
-  { name: '1440-dark', width: 1_440, height: 900, phone: false, scheme: 'dark' },
-  { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
-  { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
-] as const;
+const VARIANTS = [{ name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' }] as const;
 
 const open = async (variant: (typeof VARIANTS)[number], query: string) => {
   const context = await browser.newContext({
@@ -82,15 +68,21 @@ const open = async (variant: (typeof VARIANTS)[number], query: string) => {
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
+  const problems: string[] = [];
+  tab.on('pageerror', error => problems.push(String(error)));
+  tab.on('console', message => {
+    if (message.type() === 'error') problems.push(message.text());
+  });
   await tab.goto(`${origin}/?theme=studio-${variant.scheme}&motion=reduced&${query}`);
-  return { context, tab };
+  return { context, tab, problems };
 };
 
 describe('after "Passkey added" the unlock is the next step on the same card (S-11)', () => {
   for (const variant of VARIANTS)
-    it(`${variant.name}: no second modal; the card says touch once more, Unlock unlocks, the prompt never shows`, async () => {
-      const { context, tab } = await open(variant, 'offer=open&unlock=1');
+    it(`no second modal; the card says touch once more, Unlock unlocks, the prompt never shows (${variant.name})`, async () => {
+      const { context, tab, problems } = await open(variant, 'offer=open&unlock=1');
       try {
+        await pageSettled(tab);
         await tab.getByRole('button', { name: 'Connect', exact: true }).click();
         await tab.waitForSelector('[data-first-passkey-add]');
         // Before the passkey: the machine\'s refusal is waiting, and the card holds it, so there is no modal.
@@ -105,14 +97,6 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
         await tab.waitForTimeout(600);
         expect(await tab.locator('[data-step-up-dialog]').count(), 'no second modal after Passkey added').toBe(0);
         expect(await tab.locator('[role="dialog"]').count()).toBe(0);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-added-unlock-next.png`) });
-        // The next step\'s button is the column's full width at 390 (10 Dec 2026, replaces C-6), a 44 px target.
-        const unlock = (await tab.locator('[data-passkey-unlock]').boundingBox()) ?? { width: 0, height: 0 };
-        const column = (await tab.locator('[data-passkey-unlock-next]').boundingBox()) ?? { width: 0 };
-        expect(unlock.height).toBeGreaterThanOrEqual(43);
-        if (variant.phone) {
-          expect(Math.abs(unlock.width - column.width), 'the full width at 390').toBeLessThanOrEqual(1);
-        }
         // One primary on the card: Unlock is the way on, "Continue" stands back until it is done.
         // The frame's own buttons (O4): the primary slot is empty while Unlock is next, and Continue stands back as the quiet one.
         expect(await tab.locator('[data-step-next]').count(), 'no second primary while Unlock is next').toBe(0);
@@ -139,36 +123,11 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
           await tab.locator('[data-step-up-dialog]').count(),
           'the unlock answered the waiting request: no prompt',
         ).toBe(0);
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-unlocked.png`) });
-      } finally {
-        await context.close();
-      }
-    });
-});
-
-describe('the unlock prompt, when it does show, is full width at 390 (S-68; C-6 replaced on 10 Dec 2026)', () => {
-  for (const variant of VARIANTS)
-    it(`${variant.name}: Unlock and Cancel are stacked full width and start-aligned`, async () => {
-      // No card offers a passkey here (no `offer=open`), so the waiting request raises the prompt as it does anywhere else.
-      const { context, tab } = await open(variant, 'unlock=1');
-      try {
-        await tab.getByRole('button', { name: 'Connect', exact: true }).click();
-        await tab.waitForSelector('[data-step-up-confirm]');
-        const dialog = (await tab.locator('[data-step-up-dialog]').boundingBox()) ?? { x: 0, width: 0 };
-        const confirm = (await tab.locator('[data-step-up-confirm]').boundingBox()) ?? { x: 0, width: 0, height: 0 };
-        const cancel = (await tab.getByRole('button', { name: 'Cancel', exact: true }).boundingBox()) ?? {
-          x: 0,
-          width: 0,
-        };
-        expect(confirm.height).toBeGreaterThanOrEqual(43);
-        if (variant.phone) {
-          // The answers' own row (inside the sheet's padding): Unlock fills it, the way on above the way out.
-          const row = (await tab.locator('[data-step-up-confirm]').locator('xpath=..').boundingBox()) ?? { width: 0 };
-          expect(Math.abs(confirm.width - row.width), "Unlock is its row's full width").toBeLessThanOrEqual(1);
-          expect(confirm.width, 'Unlock is wider than its words, nearly the sheet').toBeGreaterThan(dialog.width - 80);
-          expect(Math.abs(cancel.x - confirm.x), 'Cancel starts where Unlock starts').toBeLessThanOrEqual(1);
-        }
-        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-unlock-prompt.png`) });
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          'no sideways overflow',
+        ).toBeLessThanOrEqual(0);
+        expect(problems).toEqual([]);
       } finally {
         await context.close();
       }

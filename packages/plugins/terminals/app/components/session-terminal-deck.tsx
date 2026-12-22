@@ -119,12 +119,6 @@ export interface TerminalDeckDependencies {
     id: string,
     handlers: TerminalStreamHandlers,
   ): Promise<TerminalStream>;
-  /**
-   * SEAM, NOT WIRED YET: told after the owner closed a terminal that a ferret or a job was using, so the ferret can be
-   * told "closed by you" (a mailbox notice). The notice is a daemon piece of its own; until it lands this is absent and
-   * the deck simply does not call it.
-   */
-  closedByYou?(daemon: DaemonConnection, scope: DaemonSessionScope, terminal: TerminalView): void | Promise<void>;
   loadXterm(): Promise<XtermModules>;
   /** Subscribes to the document theme attributes and returns its cleanup. */
   watchTheme(repaint: () => void): () => void;
@@ -255,7 +249,7 @@ const rgbaOf = (value: string | undefined): string | undefined => {
 };
 
 /** The theme, read from the live tokens so a theme switch repaints the pane. */
-export function terminalTheme(): import('@xterm/xterm').ITheme {
+function terminalTheme(): import('@xterm/xterm').ITheme {
   const style = getComputedStyle(document.documentElement);
   // An unset token yields `undefined`, which leaves xterm's own default in place rather than a literal here.
   const token = (name: string): string | undefined => style.getPropertyValue(name).trim() || undefined;
@@ -766,15 +760,15 @@ export function SessionTerminalDeck({
   const linkOf = (id: string): TerminalLinkState => (id in endedTerminals ? 'ended' : (link[id] ?? 'idle'));
   const workspace = useWorkspaceInstanceList(
     'terminals.terminals',
-    listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended')),
+    listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended', linkOf(item.id))),
     {
       select: setActiveId,
       // The tab's × goes through the SAME close as the toolbar: one ask, only when a ferret or a job is using the shell.
       // A declined ask (or a refused DELETE) returns false, so the tab and the shell both stay.
-      close: async id => {
+      close: async (id, options) => {
         const target = listed.find(item => item.id === id);
         if (target === undefined) return;
-        return await closeOne(target);
+        return await closeOne(target, options?.asked === true);
       },
     },
     list !== null,
@@ -860,7 +854,8 @@ export function SessionTerminalDeck({
    * same function), both go through it. It asks ONCE and only when a ferret or a job is using the shell; an idle prompt
    * or an ended shell closes at once.
    */
-  const requestClose = async (terminal: TerminalView): Promise<boolean> => {
+  const requestClose = async (terminal: TerminalView, asked = false): Promise<boolean> => {
+    if (asked) return true;
     const request = terminalCloseAsk(terminal, isEnded(terminal.id));
     return request === undefined ? true : await closeAsk.ask(request);
   };
@@ -876,13 +871,12 @@ export function SessionTerminalDeck({
   };
 
   /** Closes one terminal (toolbar or workspace tab). Resolves false when it stayed open: declined ask or refused DELETE. */
-  const closeOne = async (target: TerminalView): Promise<boolean> => {
+  const closeOne = async (target: TerminalView, asked = false): Promise<boolean> => {
     if (isEnded(target.id)) {
       clearEnded(target.id);
       return true;
     }
-    if (!(await requestClose(target))) return false;
-    const wasInUse = target.inUse !== undefined;
+    if (!(await requestClose(target, asked))) return false;
     const index = listed.findIndex(item => item.id === target.id);
     const fallbackId = listed[index + 1]?.id ?? listed[index - 1]?.id ?? null;
     setBusy(true);
@@ -891,8 +885,6 @@ export function SessionTerminalDeck({
       await dependencies.close(connection, scope, target.id);
       setEndedTerminals(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== target.id)));
       setLink(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== target.id)));
-      // Best effort: the shell is already closed, so a notice that fails changes nothing the person did.
-      if (wasInUse) void Promise.resolve(dependencies.closedByYou?.(connection, scope, target)).catch(() => undefined);
       setList(
         current =>
           current && {

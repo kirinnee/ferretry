@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { ContextFeed, recentMessages } from '../../../daemon/lib/stream/context-feed.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await nextTurn();
 };
 
 const feedOver = (read: (ferretId: string) => Promise<readonly string[] | undefined>, enabled = () => true) => {
@@ -157,7 +158,7 @@ describe('how the daemon reads a ferret’s last messages', () => {
     value: { v: 1 as const, ferret: 'fer-1', messages, nextCursor: null },
   });
 
-  test('asks for the newest 8 and keeps what the owner and the ferret said, oldest first', async () => {
+  test('asks for the newest 40 rows and keeps what the owner and the ferret said, oldest first', async () => {
     const asked: unknown[] = [];
     const read = recentMessages({
       transcript: async (ferret: string, options: unknown) => {
@@ -171,7 +172,7 @@ describe('how the daemon reads a ferret’s last messages', () => {
       },
     });
     expect(await read('fer-1')).toEqual(['one', 'two']);
-    expect(asked).toEqual([['fer-1', { limit: 8 }]]);
+    expect(asked).toEqual([['fer-1', { limit: 40 }]]);
   });
 
   test('a refusal is nothing, not an error', async () => {
@@ -187,6 +188,18 @@ describe('how the daemon reads a ferret’s last messages', () => {
 });
 
 describe('a read that never answers', () => {
+  test('a run of helper messages after the talk leaves the last eight said ones, newest last', async () => {
+    const said = Array.from({ length: 10 }, (_, n) => ({
+      role: n % 2 === 0 ? 'user' : 'assistant',
+      text: `said ${n}`,
+    }));
+    const helpers = Array.from({ length: 12 }, (_, n) => ({ role: 'developer', text: `helper ${n}` }));
+    const read = recentMessages({
+      transcript: async () => ({ ok: true, value: { messages: [...said, ...helpers] } }) as never,
+    });
+    expect(await read('fer-1')).toEqual(said.slice(2).map(message => message.text));
+  });
+
   test('is given up on, frees its slot, and the ferret is read again after the wait', async () => {
     let reads = 0;
     const clock = fixedClock();

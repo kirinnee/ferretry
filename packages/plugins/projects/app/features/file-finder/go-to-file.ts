@@ -20,7 +20,7 @@ import type { PluginCommandContext } from '@ferretry/app';
 import type { CommandBarEntry, CommandBarSource } from '@ferretry/app/ui';
 import { fetchProjects } from '../../lib/projects-api.ts';
 import { reasonOf } from '../../lib/client.ts';
-import { projectFerrets, readFerrets } from '../../lib/ferrets.ts';
+import { ferretOpening, projectFerrets, readFerrets } from '../../lib/ferrets.ts';
 import { ferretFilePath, isProjectId, projectPath } from '../../lib/paths.ts';
 import { findFiles, isRefusal, statusOf } from './finder-api.ts';
 import { filesHref, tabHref } from '../project-page/tabs-model.ts';
@@ -128,10 +128,15 @@ export const goToFileSource =
     const destinationOf = async (projectId: string, path: string): Promise<string> => {
       const seeded = filesHref(projectPath(context.daemon, projectId), path);
       try {
-        const project = (await fetchProjects(context.client)).find(row => row.id === projectId);
+        const projects = await fetchProjects(context.client);
+        const project = projects.find(row => row.id === projectId);
         if (project === undefined) return seeded;
-        const ferret = projectFerrets(project.path, await readFerrets(context.client))[0];
-        return ferret === undefined ? seeded : ferretFilePath(context.daemon, ferret.id, path);
+        const opening = ferretOpening(
+          project.path,
+          path,
+          projectFerrets(project, projects, await readFerrets(context.client)),
+        );
+        return opening === undefined ? seeded : ferretFilePath(context.daemon, opening.ferret.id, opening.path);
       } catch {
         return seeded;
       }

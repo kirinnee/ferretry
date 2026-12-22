@@ -148,6 +148,17 @@ describe('LL the test host state port: opaque bytes and sqlite collections, as t
 });
 
 describe('SS the test host state port hands out an opaque file path only', () => {
+  test('a jsonl only when its declaration marks it for an outside reader', () => {
+    const plain = { name: 'log', path: 'log/*.jsonl', store: 'jsonl', format: 1, schema: z.strictObject({}) } as const;
+    const Log = defineState(plain);
+    const Followed = defineState({ ...plain, outsideReader: 'tail' });
+    const Marked = defineState({ name: 'm', path: 'm.json', store: 'json', format: 1, outsideReader: 'tail' });
+    expect(new MemoryStateFolder().port([Followed]).pathOf(Followed, 'x')).toEndWith('/log/x.jsonl');
+    expect(() => new MemoryStateFolder().port([Log]).pathOf(Log, 'x')).toThrow(TypeError);
+    expect(() => new MemoryStateFolder().port([Log]).pathOf(Followed, 'x')).toThrow(TypeError);
+    expect(() => new MemoryStateFolder().port([Marked]).pathOf(Marked)).toThrow(TypeError);
+  });
+
   test('opaque yes, json no', () => {
     const port = new MemoryStateFolder().port([Blob]);
     expect(port.pathOf(Blob, 'x')).toContain('x');

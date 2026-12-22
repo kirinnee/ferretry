@@ -15,6 +15,7 @@ import { signInRequestKind, SignInRequestSource } from '../../../app/features/si
 import { signInApprovalCard } from '../../../app/surfaces.tsx';
 import { headerLine, phoneFacts, requestCardOf } from '../../../app/lib/sign-in-request.ts';
 import { list } from '../../support/app/accounts-fixtures.ts';
+import { ACCOUNT_REQUEST_KINDS, registeredRequestKinds } from '../../support/app/request-kinds.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { DAEMON, installShellAsk, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 import { mount, must } from '../../support/app/dom.ts';
@@ -46,6 +47,7 @@ const accounts = AccountListSchema.parse({
   health: 'ready',
   accounts: [
     {
+      kind: 'login',
       id: 'GITHUB',
       label: 'GitHub',
       username: 'octo-fixture',
@@ -85,6 +87,7 @@ const keys = {
   phone: signInApprovalKey({ kind: 'phone-approval', id: PA }),
   recipe: signInApprovalKey({ kind: 'recipe-proposal', signIn: SI, proposal: RP }),
   seed: signInApprovalKey({ kind: 'two-factor-seed', stage: STAGE }),
+  save: signInApprovalKey({ kind: 'copy-save', id: 'cs_000000000000000000000001' }),
 };
 const row = (id: string, patch: Record<string, unknown> = {}) => ({
   id,
@@ -186,12 +189,27 @@ describe('the header line', () => {
     expect(requestCardOf(keys.phone)?.kind).toBe('phone-approval');
     expect(requestCardOf(keys.recipe)?.kind).toBe('recipe-proposal');
     expect(requestCardOf(keys.seed)?.kind).toBe('two-factor-seed');
+    expect(requestCardOf(keys.save)).toEqual({ kind: 'copy-save', id: 'cs_000000000000000000000001' });
     expect(requestCardOf('vault.input:abc')).toBeUndefined();
     expect(requestCardOf(undefined)).toBeUndefined();
   });
 });
 
 describe('Accounts’ request kind', () => {
+  it('draws a copy save as a request that can wait, headed by the ferret, with its own card inside', async () => {
+    const world = rig([row('A1')], { A1: keys.save });
+    const [card] = await signInRequestKind(world.client).list();
+    expect([card?.rank, card?.title]).toEqual([1, 'Save a copy on an account']);
+    const view = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    try {
+      expect(view.container.querySelector('[data-request-card="copy-save"] [data-request-header]')?.textContent).toBe(
+        'Lizzette',
+      );
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('lists only Accounts’ phone, recipe and key asks, quietly, a phone approval first, each with its header line', async () => {
     const world = rig([row('A1'), row('A2'), row('A3'), row('A5', { raiser: 'vault' }), row('A6')], {
       A1: keys.recipe,
@@ -283,7 +301,7 @@ describe('Accounts’ shell hooks', () => {
     try {
       await settle();
       const registered = seen.at(-1) ?? [];
-      expect(registered).toHaveLength(3);
+      expect(registered).toHaveLength(ACCOUNT_REQUEST_KINDS.length);
       expect((await registered[0]?.list())?.map(each => each.ask)).toEqual(['A2']);
     } finally {
       await mounted.unmount();
@@ -374,4 +392,8 @@ describe('Accounts’ 2FA key card in the modal', () => {
       await source.unmount();
     }
   });
+});
+
+it('registers exactly the request kinds the tests count, so a new kind says which one is new', () => {
+  expect(registeredRequestKinds()).toEqual([...ACCOUNT_REQUEST_KINDS]);
 });

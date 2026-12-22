@@ -62,10 +62,14 @@ own transcript lives outside every folder named here and is never touched.
 
 ### Declared gaps
 
-- Mailbox removes its per-ferret `state/mailbox/<ferret>/attempts.jsonl` only at the next daemon start: a one-shot pass after listen asks Ferrets for positive completed-purge evidence, eight files per loop turn, and closes each writer before deleting. An unavailable answer keeps the file until a later start. Immediate purge notification belongs to the live Tail wiring follow-up. Prepared and handed-unanswered attempts block purge; acked, unknown and unconfirmed attempts do not. The attempt file keeps ids, times and unresolved-word fingerprints. A word claim also keeps the actual outbound text and its masked fingerprint, including after an unconfirmed fate, so a later positive own-words probe can resolve queue inheritance. Ending that claim drops the text in the same write.
+- Mailbox removes its per-ferret `state/mailbox/<ferret>/attempts.jsonl` after listen and every ten minutes: one nonoverlapping pass asks Ferrets for positive completed-purge evidence, eight files per loop turn, and closes each writer before deleting. An unavailable answer keeps the file until a later pass. Immediate purge notification is deferred. Only Tail-owned prepared and handed-unanswered attempts block purge; acked, unknown and unconfirmed attempts do not. The attempt file keeps ids, times and unresolved-word fingerprints. A word claim also keeps the actual outbound text and its masked fingerprint, including after an unconfirmed fate, so a later positive own-words probe can resolve queue inheritance. Ending that claim drops the text in the same write.
 - "Unfinished" (`in_use`) reads the ferret's effect ledger, its moves, and a pending or unknown receipt of the kernel's
   exactly-once store (CORE-6d) whose caller is that ferret (`ferret:<id>`). The Mailbox's own outbox rows and the
   auto-resume record are still not read: they do not answer by ferret yet.
 - Per-ferret entries in global documents (`tokens.json`, `names.json`, `worktrees.json`, `restarts.json`,
   `auto-resume.json`) are not yet removed: CORE-72 turns them into per-ferret collections.
 - A deletion **by the setting** (not `fy purge`) writes a log line, not an audit line: a job has no caller for Gate to record.
+
+Usage keeps no context fold files. Context and sessionSpend share a memory-only LRU: at most 2,000 folds and 64 MiB estimated heap (four times JSON character count), with a 4 MiB per-fold share. Active readers are pinned. Eviction or restart rebuilds from the transcript; giant reads show progress. A fold that cannot advance within its share stays partial and its worker goes idle. A purged or unreadable transcript drops its fold when next read.
+
+Context validates file identity (the harness token includes inode), size, mtime and a bounded tail checkpoint before serving a warm fold. Replacement, truncation, same-size edits or checkpoint mismatches restart the read. Declared limit: an edit far back combined with an append during the same read can escape the tail check; supported harnesses only append.

@@ -1,17 +1,20 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import type { RouteHandler } from '@ferretry/kernel/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
 import { WARDEN_CONFIG } from '../contract/state.ts';
 import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
-import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
+import { mergeWardenRoutes } from './lib/feature-routes.ts';
 import { kernelSecretSender } from './adapters/index.ts';
+import type { BehindEvent } from './lib/mcp-behind.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenSubsystem, stopwatch } from './subsystem.ts';
+import { selfWatchFinding } from './lib/self-watch-finding.ts';
 
 /**
  * Warden (§2.3): the sweep that watches ferrets, flags trouble and applies the remedies the owner allowed.
@@ -69,7 +72,13 @@ export default implementDaemon(manifest, {
       budget: new CallBudget(() => kernel.clock.nowMs()),
       warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
     });
+    const featureRoutes: Record<string, RouteHandler> = {};
+    const launchListeners: ((ferret: string, left: boolean) => void)[] = [];
+    const behindListeners: ((event: BehindEvent) => Promise<void>)[] = [];
     const subsystem = createWardenSubsystem({
+      routes: featureRoutes,
+      launchListeners,
+      behindListeners,
       kernel,
       decisions,
       ferrets,
@@ -80,7 +89,11 @@ export default implementDaemon(manifest, {
       accounts: () => ctx.uses.accounts.current(),
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
+      tidy: () => ctx.uses.tidy?.current(),
+      projects: () => ctx.uses.projects.current(),
+      pulls: () => ctx.uses.pulls.current(),
       terminals: () => ctx.uses.terminals.current(),
+      mcp: () => ctx.uses.mcp.current(),
       browsers: () => ctx.uses.browsers.current(),
       // The built-in dialog rules live in the harness plugins; read live, so one that starts late is heard from the next look.
       dialogRules: () => [
@@ -90,7 +103,7 @@ export default implementDaemon(manifest, {
     });
 
     // Arming reads the interval from `warden.yaml` and starts the timer: after `build`, in a job (§7.6 step 4).
-    let disarm: (() => void) | undefined;
+    let disarm: (() => void | Promise<void>) | undefined;
     kernel.lifecycle.onStop(() => disarm?.());
     kernel.jobs.add({
       id: 'warden-arm',
@@ -102,11 +115,18 @@ export default implementDaemon(manifest, {
     });
 
     return {
-      routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
+      doctor: {
+        // Warden watching its own sweep: nothing before the sweep loop is armed, then one row.
+        'warden-self-watch': async () => selfWatchFinding(await subsystem.selfWatch()),
+      },
+      routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), featureRoutes, [
+        'GET /v1/warden/command-refusals',
+        'POST /v1/warden/command-overrule',
+      ]),
       provides: {
         decisions,
         warden: {
-          flags: async () => wardenFlags(await subsystem.status()).map(toWireFlag),
+          flags: async () => (await subsystem.status()).anomalies.map(toWireFlag),
           config: async () => (await subsystem.config()).config,
           configure: async patch => (await subsystem.updateConfig(patch)).config,
           sweep: async options => toWireRun(await subsystem.run(options.spawn)),
@@ -121,6 +141,11 @@ export default implementDaemon(manifest, {
           },
         },
       },
+      subscribers: {
+        'mcp.ferrets-behind': async payload => {
+          for (const listener of behindListeners) await listener(payload);
+        },
+      },
       hooks: {
         'auto-resume.decide': input => subsystem.takeBootRecovery(input),
         // A stop of a ferret was attempted (anyone's, a whole tree's one by one): the stop check looks again after its grace. It reads
@@ -130,7 +155,13 @@ export default implementDaemon(manifest, {
           if (payload.state === 'stopped') subsystem.nudgeSweep('paneDied');
           // A launch writes the ferret `starting` (a fresh start says `started`, an attach comes back `working` from
           // `stopped`): the quiet clock starts there.
-          if (isLaunchChange(payload)) subsystem.launched(payload.ferret);
+          if (isLaunchChange(payload)) {
+            subsystem.launched(payload.ferret);
+            for (const listener of launchListeners) listener(payload.ferret, false);
+          }
+          // Left the live roster: what is held for it, and its launch count, go.
+          if (payload.change === 'archived' || payload.change === 'removed')
+            for (const listener of launchListeners) listener(payload.ferret, true);
         },
         // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
         'ferret.signal': payload => {

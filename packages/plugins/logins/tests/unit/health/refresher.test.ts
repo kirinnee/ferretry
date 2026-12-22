@@ -107,6 +107,10 @@ function build(
       return readings.get(id);
     },
     liveFerrets: async id => (live.has(id) ? live.get(id) : 0),
+    find: async id => {
+      const login = logins.find(candidate => candidate.id === id);
+      return login === undefined ? undefined : { ...login, owned: true };
+    },
     refresh:
       options.refresh === undefined
         ? id =>
@@ -467,5 +471,63 @@ describe('Claude needs you once for each expiry, not once for the daemon’s lif
     await h.pass();
     await h.pass();
     should(h.changed.length).equal(again);
+  });
+});
+
+describe('needsYouSoon: the logins asking ahead reads (W1-21)', () => {
+  const alive = (h: ReturnType<typeof build>, left: number): HealthReading => ({
+    observation: { kind: 'alive' },
+    expiresAt: h.clock.nowMs() + left,
+  });
+
+  it('a Claude login is listed with its expiry well before its renewal is due; a Codex login (it renews quietly) never is', async () => {
+    const h = build([...CLAUDE, ...CODEX]);
+    h.readings.set('cl', alive(h, 5 * HOUR));
+    h.readings.set('cx', alive(h, 5 * HOUR));
+    await h.pass();
+    should(await h.health.needsYouSoon()).eql([{ id: 'cl', harness: 'claude', expiresAt: h.clock.nowMs() + 5 * HOUR }]);
+  });
+
+  it('a live ferret on it renews it itself, and a roster that cannot be read is a maybe: neither is listed', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', alive(h, 5 * HOUR));
+    await h.pass();
+    h.live.set('cl', 2);
+    should(await h.health.needsYouSoon()).eql([]);
+    h.live.set('cl', undefined);
+    should(await h.health.needsYouSoon()).eql([]);
+  });
+
+  it('a login that ended, was removed, or has no readable expiry is not listed; a failed read keeps what was known', async () => {
+    const h = build(CLAUDE);
+    h.readings.set('cl', alive(h, 5 * HOUR));
+    await h.pass();
+    h.readings.set('cl', undefined);
+    await h.pass();
+    should((await h.health.needsYouSoon()).map(login => login.id)).eql(['cl']);
+    h.readings.set('cl', { observation: { kind: 'alive' } });
+    await h.pass();
+    should(await h.health.needsYouSoon()).eql([]);
+    h.readings.set('cl', alive(h, 5 * HOUR));
+    await h.pass();
+    should((await h.health.needsYouSoon()).map(login => login.id)).eql(['cl']);
+    h.readings.set('cl', { observation: { kind: 'ended', reason: 'revoked' } });
+    await h.pass();
+    should(await h.health.needsYouSoon()).eql([]);
+    h.readings.set('cl', alive(h, 5 * HOUR));
+    await h.pass();
+    await h.health.onRemoved('cl');
+    should(await h.health.needsYouSoon()).eql([]);
+  });
+
+  it('soonest expiry first', async () => {
+    const h = build([
+      { id: 'a', harness: 'claude' },
+      { id: 'b', harness: 'claude' },
+    ]);
+    h.readings.set('a', alive(h, 9 * HOUR));
+    h.readings.set('b', alive(h, 2 * HOUR));
+    await h.pass();
+    should((await h.health.needsYouSoon()).map(login => login.id)).eql(['b', 'a']);
   });
 });

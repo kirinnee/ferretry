@@ -1,4 +1,5 @@
-import type { ForkPlan, ForkTarget, TurnRef } from '@ferretry/core-ferrets/contract';
+import { namesScratch } from '../../lib/harness/scratch-folder.ts';
+import type { AccountingForkPlan as ForkPlan, ForkTarget, TurnRef } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES, type FencedPath, type FerretId, type RootHandle } from '@ferretry/kernel/contract';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import type { ClaudeCore, Serves } from './core.ts';
@@ -169,7 +170,11 @@ export function includesSubagent(lines: readonly Line[]): boolean {
 function renamed(lines: readonly Line[], from: string, to: string): Uint8Array {
   const encoder = new TextEncoder();
   const parts = lines.map(({ bytes, record }) =>
-    record?.sessionId === from ? encoder.encode(`${JSON.stringify({ ...record, sessionId: to })}\n`) : bytes,
+    record?.sessionId === from
+      ? encoder.encode(
+          `${JSON.stringify({ ...record, sessionId: to, ...(namesScratch(record) ? { forkedFrom: { sessionId: from } } : {}) })}\n`,
+        )
+      : bytes,
   );
   const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let at = 0;
@@ -211,12 +216,14 @@ export const forkPart = (core: ClaudeCore): Serves<'fork'> => ({
     const folder = pool.resolve(relative.slice(0, relative.lastIndexOf('/')));
     if (!file.ok || !folder.ok) throw new Error('the new conversation would be outside the folders Ferretry may use');
     await pool.makeDirectory(folder.value, { mode: 0o700 });
-    await pool.writeBytes(file.value, renamed(kept, source.conversation, id), { exclusive: true });
+    const copied = renamed(kept, source.conversation, id);
+    await pool.writeBytes(file.value, copied, { exclusive: true });
 
     return {
       from,
       ...(at === undefined ? {} : { at }),
       harnessConversation: id,
+      spendFromOffset: copied.byteLength,
     };
   },
 });

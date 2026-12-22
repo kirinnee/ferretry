@@ -39,7 +39,6 @@ const world = (environment: Record<string, string> = { FY_SESSION_ID: 'f1' }) =>
   const transport = new RoutedTransport({
     'GET /v1/ferrets/f1/agenda': { status: 200, body: EMPTY },
     'POST /v1/ferrets/f1/agenda': { status: 200, body: EMPTY },
-    'POST /v1/ferrets/f1/agenda/replies': { status: 200, body: EMPTY },
     'GET /v1/agenda/open': { status: 200, body: { sessions: [] } },
   });
   const made = fakeWorld({
@@ -189,15 +188,15 @@ describe('an unknown sub-verb under a known verb', () => {
     should(transport.sent).deepEqual([]);
   });
 
-  it('V-0086 holds for board import (removed by design: the converter’s job), which fell through to the board the same way, and board lanes, which needs one of its own', async () => {
+  it('V-0086 holds for board import (removed by design: the converter’s job), which fell through to the board the same way, and board lanes (retired with lane sets, E18)', async () => {
     const imported = world();
     should(await runFy(['board', 'import'], imported.world)).equal(2);
     should(imported.io.stderr()).containEql('"import" is not a sub-verb of board');
     should(imported.io.stderr()).containEql('fy board status');
     const lanes = world();
     should(await runFy(['board', 'lanes'], lanes.world)).equal(2);
-    should(lanes.io.stderr()).containEql('board lanes needs a sub-verb');
-    should(lanes.io.stderr()).containEql('fy board lanes propose');
+    should(lanes.io.stderr()).containEql('"lanes" is not a sub-verb of board');
+    should(lanes.io.stderr()).containEql('fy board status');
   });
 
   it('still runs a parent bare, with only options, and the parents that take their own first word', async () => {

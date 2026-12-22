@@ -5,8 +5,8 @@
  * - `POST /v1/mcp/servers` writes ONE item (`everywhere: true`, `auth: oauth` because the address answered 401) and no
  *   profile, no project file, no token anywhere in what it wrote;
  * - before anybody signs in, no ferret holds the server (it is left out of the launch, so no harness starts its own login);
- * - after the sign-in through the real routes, a ferret whose profile never named the server gets its token; a launch with no
- *   runtime still does not;
+ * - signing in does not authorize an older launch's helper for a server it never received; its next committed launch gets it,
+ *   even when its profile never named this everywhere server, while a launch with no runtime gets none;
  * - the route is a person's: a ferret's own credential is refused.
  *
  * Fake tokens only, minted by the fake provider.
@@ -43,16 +43,16 @@ beforeAll(async () => {
     ],
     {
       'config/logins/claude-you.yaml': 'harness: claude-code\nstore: ferretry\n',
-      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\nagent: true\n',
+      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\n',
       'config/profiles/default.yaml': PROFILE,
     },
   );
-});
+}, 30_000);
 
 afterAll(async () => {
   await daemon?.dispose();
   server?.stop(true);
-});
+}, 30_000);
 
 const body = () => ({ name: 'mobbin', server: { transport: 'url', url: provider.serverUrl, oauth: false } });
 
@@ -89,7 +89,7 @@ describe('adding one remote OAuth server for every ferret', () => {
     expect(ran.out).toBe('');
   });
 
-  test('after the sign-in a ferret whose profile never named it gets its token; a launch with no runtime does not', async () => {
+  test('only a new committed launch gets the newly signed-in server; a launch with no runtime does not', async () => {
     const start = await daemon.call('POST', '/v1/mcp/auth/mobbin', { redirectUri: PWA_REDIRECT });
     expect(start.status).toBe(200);
     const flow = JSON.parse(start.text) as { flowId: string; authorizeUrl: string };
@@ -98,14 +98,19 @@ describe('adding one remote OAuth server for every ferret', () => {
     });
     expect(done.status).toBe(200);
 
+    const older = await daemon.fy('f1', ['mcp', 'token', variable]);
+    expect(older.code).toBe(1);
+    expect(older.out).toBe('');
+    await daemon.commitLaunch('f1', { [variable]: mcpOAuthSecretNames('mobbin', provider.serverUrl).access });
     const mine = await daemon.fy('f1', ['mcp', 'token', variable]);
     const bare = await daemon.fy('f3', ['mcp', 'token', variable]);
 
+    expect(mine.err).toBe('');
     expect(mine.code).toBe(0);
-    // `fy mcp token` prints the headers a harness sends: the Bearer is a token this provider issued.
     const bearer = (JSON.parse(mine.out) as { Authorization: string }).Authorization.replace(/^Bearer /u, '');
     expect(provider.issued).toContain(bearer);
     expect(bare.code).toBe(1);
-    expect(await readFile(join(daemon.home, 'config/mcp/mobbin.yaml'), 'utf8')).not.toContain(bearer);
-  });
+    const item = await readFile(join(daemon.home, 'config/mcp/mobbin.yaml'), 'utf8');
+    for (const issued of provider.issued) expect(item).not.toContain(issued);
+  }, 30_000);
 });

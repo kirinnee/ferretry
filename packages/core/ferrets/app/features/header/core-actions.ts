@@ -10,16 +10,12 @@
  *     {@link FerretActionContribution} these use.
  *   - Move to another worktree: the daemon has no route that moves a live ferret's folder, and a row whose form can
  *     only fail is worse than no row.
+ *   - Go back to the earlier conversation: the daemon refuses it every time (not built), so it has no row either.
  */
 
-import { ArrowLeftRight, Copy, History, KeyRound, Pencil, Pin, PinOff, Play, RotateCw, Square } from 'lucide-react';
+import { Copy, KeyRound, Pencil, Pin, PinOff, Play, RotateCw, Square } from 'lucide-react';
 import type { ReactNode } from 'react';
-import {
-  conversionTargetOf,
-  type FerretSummary,
-  harnessShortName,
-  isConvertibleHarness,
-} from '../../../contract/index.ts';
+import type { FerretSummary } from '../../../contract/index.ts';
 import type { FerretActionContribution, FerretActionFormHost } from './registry.ts';
 import { reviveOffer } from './revive-offer.ts';
 
@@ -32,17 +28,7 @@ export interface CoreActionContext {
   readonly copyId: () => void;
   /** Opens the move page: "Move to another login…". */
   readonly openMove: () => void;
-  /**
-   * Opens "Move to Codex… / Move to Claude…". Absent where this host cannot offer it, or when the machine has no
-   * account of the other harness to move onto; the menu then has no such row.
-   */
-  readonly openConvert?: () => void;
   readonly restart: () => Promise<void>;
-  /**
-   * Restart on the conversation an earlier Restart left behind. Absent where a host offers no repair; the menu then
-   * has no such row.
-   */
-  readonly restartOnEarlierConversation?: () => Promise<void>;
   /** Pins or unpins the ferret to the top of the sidebar. Absent where a host cannot reach the route. */
   readonly setPinned?: (pinned: boolean) => Promise<void>;
   readonly stop: () => Promise<void>;
@@ -56,9 +42,7 @@ export const FERRET_ACTION_IDS = {
   copyId: 'copy-id',
   pin: 'pin',
   move: 'move-login',
-  convert: 'move-harness',
   restart: 'restart',
-  earlierConversation: 'earlier-conversation',
   resume: 'resume',
   stop: 'stop',
 } as const;
@@ -124,20 +108,6 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
         : null,
   },
   {
-    group: 'move',
-    order: 20,
-    build: context =>
-      context.canControl && context.openConvert !== undefined && isConvertibleHarness(context.ferret.harness)
-        ? {
-            kind: 'run',
-            id: FERRET_ACTION_IDS.convert,
-            label: `Move to ${harnessShortName(conversionTargetOf(context.ferret.harness))}…`,
-            icon: ArrowLeftRight,
-            run: context.openConvert,
-          }
-        : null,
-  },
-  {
     group: 'danger',
     order: 10,
     build: context =>
@@ -151,24 +121,6 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
             consequence: 'It relaunches on the same login and resumes the conversation.',
             confirmLabel: 'Restart',
             run: context.restart,
-          }
-        : null,
-  },
-  {
-    group: 'danger',
-    order: 15,
-    build: context =>
-      context.canControl && !over(context.ferret) && context.restartOnEarlierConversation !== undefined
-        ? {
-            kind: 'confirm',
-            id: FERRET_ACTION_IDS.earlierConversation,
-            label: 'Go back to the earlier conversation…',
-            icon: History,
-            question: `Restart ${context.name} on its earlier conversation?`,
-            consequence:
-              'For a ferret that came back from a Restart with no memory: it relaunches on the conversation it had before.',
-            confirmLabel: 'Go back',
-            run: context.restartOnEarlierConversation,
           }
         : null,
   },

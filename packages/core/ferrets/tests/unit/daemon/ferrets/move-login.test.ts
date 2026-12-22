@@ -10,7 +10,7 @@
  * Every refusal is held to the same bar as the v4 ones: it leaves `ferret.json`, `config.json` and `state.json`
  * byte-identical, and the live pane untouched.
  */
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import type { TestHost } from '@ferretry/kernel/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { err, ok } from '@ferretry/std';
@@ -30,6 +30,8 @@ import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-cont
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../../daemon/modules/interrupted-launches.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
+import { loginTimeline } from '../../../../daemon/lib/ferrets/launch-evidence.ts';
+import type { FerretRecord } from '../../../../contract/ids.ts';
 import { fakeLogins, host, portConsumer } from './route-fixture.ts';
 
 const MAIN = 'claude-main';
@@ -61,10 +63,16 @@ const CATALOGS: Record<string, RuntimeModelCatalog> = {
   [MAIN]: catalog('claude', [choice(OPUS, 1_000_000), choice(SONNET, 200_000, true)]),
   [TWO]: catalog('claude', [choice(OPUS, 200_000), choice(SONNET, 200_000, true)]),
   'claude-big': catalog('claude', [choice(OPUS, 1_000_000, true), choice(SONNET, 1_000_000)]),
+  'claude-twin': catalog('claude', [choice(OPUS, 1_000_000), choice(SONNET, 200_000, true)]),
   'claude-bare': { harness: 'claude', source: 'wrapper-inventory', choices: [] },
   [CODEX]: catalog('codex', [choice('gpt-9', 400_000, true)]),
 };
-const LOGINS: Record<string, string> = { [MAIN]: 'login-main', [TWO]: 'login-two', 'claude-big': 'login-big' };
+const LOGINS: Record<string, string> = {
+  [MAIN]: 'login-main',
+  [TWO]: 'login-two',
+  'claude-big': 'login-big',
+  'claude-twin': 'login-main',
+};
 
 interface Source extends RuntimeStartSource {
   resolved: string[];
@@ -113,17 +121,19 @@ function atPrompt(h: TestHost, id: string): void {
   );
 }
 
-/** A ferret STARTED on `MAIN` (so its record, its session documents and its pane are the ones a start makes), at its prompt. */
-async function boot(
-  options: {
-    readonly runner?: FakeRunner;
-    readonly harness?: FakeHarness;
-    readonly source?: Source;
-    readonly start?: Record<string, unknown>;
-    /** Also load a `warden` plugin, so a test can reach the composed Ferrets port with its own move options. */
-    readonly warden?: boolean;
-  } = {},
-) {
+interface Base {
+  readonly h: TestHost;
+  readonly runner: FakeRunner;
+  readonly harness: FakeHarness;
+  readonly source: Source;
+}
+
+async function build(options: {
+  readonly runner?: FakeRunner;
+  readonly harness?: FakeHarness;
+  readonly source?: Source;
+  readonly warden?: boolean;
+}): Promise<Base> {
   const runner = options.runner ?? new FakeRunner();
   const harness = options.harness ?? new FakeHarness();
   const source = options.source ?? runtimeSource();
@@ -135,16 +145,53 @@ async function boot(
     spawn,
     plugins: [runtimesPlugin(source), fakeLogins(), ...(options.warden === true ? [portConsumer('warden')] : [])],
   });
+  return { h, runner, harness, source };
+}
+
+/**
+ * One booted host that several tests start their own ferret on: a host costs a boot and its first start, a later start
+ * on it almost nothing, and a test that only reads and moves ITS ferret leaves the others as they were. A test that
+ * changes the runner, the harness or the source gets a host of its own instead.
+ */
+function shared(options: { readonly warden?: boolean } = {}) {
+  let base: Promise<Base> | undefined;
+  afterAll(async () => await (await base)?.h.stop());
+  return {
+    get: async () => {
+      base ??= build(options);
+      return await base;
+    },
+  };
+}
+const lane = shared();
+const warden = shared({ warden: true });
+let ferrets = 0;
+
+/** A ferret STARTED on `MAIN` (so its record, its session documents and its pane are the ones a start makes), at its prompt. */
+async function boot(
+  options: {
+    readonly runner?: FakeRunner;
+    readonly harness?: FakeHarness;
+    readonly source?: Source;
+    readonly start?: Record<string, unknown>;
+    /** Also load a `warden` plugin, so a test can reach the composed Ferrets port with its own move options. */
+    readonly warden?: boolean;
+  } = {},
+  on?: ReturnType<typeof shared>,
+) {
+  const { h, runner, harness, source } = await (on?.get() ?? build(options));
+  ferrets += 1;
   const started = await h.request('POST', '/v1/ferrets', {
-    headers: { 'x-fy-request-id': 'start-one' },
-    body: { folder: '/work/lead', name: 'lead', runtime: MAIN, ...options.start },
+    headers: { 'x-fy-request-id': `start-${ferrets}` },
+    body: { folder: '/work/lead', name: `lead${ferrets}`, runtime: MAIN, ...options.start },
   });
   expect(started.status).toBe(201);
   const id = started.json<{ id: FerretId }>().id;
   await h.settle();
   atPrompt(h, id);
   runner.starts = 0;
-  return { h, runner, harness, source, id, handle: '%1', launches: harness.launched.length };
+  const handle = await runner.paneOf(ferretId(id));
+  return { h, runner, harness, source, id, handle: handle as string, launches: harness.launched.length };
 }
 
 const move = async (h: TestHost, id: string, body: Record<string, unknown>) =>
@@ -166,7 +213,7 @@ const recordOf = (h: TestHost, id: string) =>
 
 describe('moving a ferret onto another login of its harness', () => {
   test('a clean pane moves: the old pane is replaced by one on the other runtime and login, resuming the SAME conversation', async () => {
-    const { h, runner, harness, id, handle, launches } = await boot();
+    const { h, runner, harness, id, handle, launches } = await boot({}, lane);
     const conversation = recordOf(h, id).harnessConversation;
     expect(conversation).toBe(`conv-${id}`);
 
@@ -184,56 +231,50 @@ describe('moving a ferret onto another login of its harness', () => {
     expect(recordOf(h, id)).toMatchObject({ runtime: TWO, login: 'login-two', harnessConversation: conversation });
     expect(configOf(h, id)).toMatchObject({ agent: TWO, harness: 'claude', runtimeGeneration: 2 });
     expect(configOf(h, id).moves).toMatchObject([{ from: MAIN, to: TWO }]);
-    await h.stop();
   });
 
   test('the model it is on goes with it when the target serves it, and the window it runs in is the target’s', async () => {
-    const { h, harness, id } = await boot({ start: { model: SONNET } });
+    const { h, harness, id } = await boot({ start: { model: SONNET } }, lane);
 
     const answer = await move(h, id, {});
 
     expect(answer.status).toBe(200);
     expect(harness.launched.at(-1)?.model).toBe(SONNET);
     expect(configOf(h, id)).toMatchObject({ model: SONNET, launchModelSource: 'requested' });
-    await h.stop();
   });
 
   test('a ferret on the source runtime’s DEFAULT lands on the target’s own default (the default does not follow it)', async () => {
-    const { h, harness, id } = await boot();
+    const { h, harness, id } = await boot({}, lane);
 
     const answer = await move(h, id, { agent: 'claude-big' });
 
     expect(answer.status).toBe(200);
     expect(harness.launched.at(-1)?.model).toBe(OPUS);
     expect(configOf(h, id)).toMatchObject({ model: OPUS, launchModelSource: 'account-default' });
-    await h.stop();
   });
 
   test('a model the request names is the one the target runs, and the person picked it', async () => {
-    const { h, harness, id } = await boot();
+    const { h, harness, id } = await boot({}, lane);
 
     const answer = await move(h, id, { model: OPUS, allowContextDowngrade: true });
 
     expect(answer.status).toBe(200);
     expect(harness.launched.at(-1)?.model).toBe(OPUS);
     expect(configOf(h, id)).toMatchObject({ model: OPUS, launchModelSource: 'requested' });
-    await h.stop();
   });
 
   test('the effort carries over when the target model takes it, and is dropped (the login’s own) when it does not', async () => {
-    const kept = await boot({ start: { model: SONNET, effort: 'high' } });
+    const kept = await boot({ start: { model: SONNET, effort: 'high' } }, lane);
     expect((await move(kept.h, kept.id, {})).status).toBe(200);
     expect(kept.harness.launched.at(-1)?.effort).toBe('high');
-    await kept.h.stop();
 
-    const dropped = await boot({ start: { model: SONNET, effort: 'xhigh' } });
+    const dropped = await boot({ start: { model: SONNET, effort: 'xhigh' } }, lane);
     expect((await move(dropped.h, dropped.id, {})).status).toBe(200);
     expect(dropped.harness.launched.at(-1)?.effort).toBeUndefined();
-    await dropped.h.stop();
   });
 
   test('a ferret can move onward and back: the conversation is still the one it started with', async () => {
-    const { h, harness, id } = await boot();
+    const { h, harness, id } = await boot({}, lane);
     const conversation = recordOf(h, id).harnessConversation;
 
     expect((await move(h, id, {})).status).toBe(200);
@@ -247,7 +288,74 @@ describe('moving a ferret onto another login of its harness', () => {
       { from: MAIN, to: TWO },
       { from: TWO, to: MAIN },
     ]);
-    await h.stop();
+  });
+});
+
+describe('the launch records every launch leaves for the spend meter', () => {
+  const record = (h: TestHost, id: string) => recordOf(h, id) as unknown as FerretRecord;
+  const launchesOf = (h: TestHost, id: string) => record(h, id).launches ?? [];
+
+  test('a start records one launch: the login it spends, opening a new conversation', async () => {
+    const { h, id } = await boot({}, lane);
+
+    expect(launchesOf(h, id)).toMatchObject([{ login: 'login-main', fresh: true }]);
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1, launches: 1 });
+  });
+
+  test('the evidence is part of the ferret record itself, never a second document: config.json carries none', async () => {
+    const { h, id } = await boot({}, lane);
+    expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
+
+    expect(configOf(h, id)).not.toHaveProperty('launches');
+    expect(record(h, id).earlierConversation).toBe(true);
+  });
+
+  test('two runtimes on one login are one sign-in: a move and a Restart onto it change nothing', async () => {
+    const { h, id } = await boot({}, lane);
+
+    expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
+    atPrompt(h, id);
+    expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
+
+    // Neither launch says anything the first did not (same login, same conversation), so neither is kept.
+    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }]);
+    // ...but every successful launch advances the launch count the cost cache is checked against
+    expect(record(h, id).launchCount).toBe(3);
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1, launches: 3 });
+  });
+
+  test('a Restart after the runtime was repointed to another login records the login the LAUNCH used, so calls on both sides split', async () => {
+    const { h, harness, id } = await boot({}, lane);
+    LOGINS[MAIN] = 'login-main-b';
+    try {
+      expect((await move(h, id, { agent: MAIN })).status).toBe(200);
+    } finally {
+      LOGINS[MAIN] = 'login-main';
+    }
+
+    expect(harness.launched.at(-1)?.login).toBe('login-main-b');
+    const timeline = loginTimeline(record(h, id));
+    expect(timeline?.first).toBe('login-main');
+    expect(timeline?.changes.map(change => change.login)).toEqual(['login-main-b']);
+  });
+
+  test('a move onto a runtime of another login is one change, at the move, to that login (never to the runtime)', async () => {
+    const { h, id } = await boot({}, lane);
+
+    expect((await move(h, id, {})).status).toBe(200);
+
+    const timeline = loginTimeline(record(h, id));
+    expect(timeline?.first).toBe('login-main');
+    expect(timeline?.changes.map(change => change.login)).toEqual(['login-two']);
+  });
+
+  test('a fresh conversation in place opens a second transcript, which the timeline says', async () => {
+    const { h, id } = await boot({}, lane);
+
+    expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
+
+    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }, { fresh: true }]);
+    expect(loginTimeline(record(h, id)).transcripts).toBe(2);
   });
 });
 
@@ -257,7 +365,7 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
     body: Record<string, unknown>,
     expected: { readonly status: number; readonly code: string; readonly says?: string },
   ) => {
-    const { h, runner, harness, id, handle, launches } = await boot(shape);
+    const { h, runner, harness, id, handle, launches } = await boot(shape, shape === undefined ? lane : undefined);
     const before = documents(h, id);
     const answer = await move(h, id, body);
     expect(answer.status).toBe(expected.status);
@@ -267,7 +375,7 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
     expect(await runner.alive(handle as never)).toBe(true);
     expect(runner.starts).toBe(0);
     expect(harness.launched).toHaveLength(launches);
-    await h.stop();
+    if (shape !== undefined) await h.stop();
   };
 
   test('a runtime of ANOTHER harness is not built yet', async () => {
@@ -295,7 +403,7 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
   });
 
   test('a smaller window is refused unless it is accepted (context_downgrade), with both windows as data', async () => {
-    const { h, runner, harness, id, handle } = await boot({ start: { model: OPUS } });
+    const { h, runner, harness, id, handle } = await boot({ start: { model: OPUS } }, lane);
     const before = documents(h, id);
 
     const answer = await move(h, id, {});
@@ -314,7 +422,6 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
     // The same request, once accepted, is the move.
     expect((await move(h, id, { allowContextDowngrade: true })).status).toBe(200);
     expect(harness.launched.at(-1)?.model).toBe(OPUS);
-    await h.stop();
   });
 
   test('converting the conversation onto another harness is not built yet', async () => {
@@ -454,7 +561,7 @@ describe('a failure after the pane was released leaves both documents on the tar
 
 describe('the conversion preview', () => {
   test('answers refused, in a sentence: conversion is not built yet', async () => {
-    const { h, id } = await boot();
+    const { h, id } = await boot({}, lane);
 
     const answer = await h.request('POST', `/v1/ferrets/${id}/conversion-preview`, { body: { agent: CODEX } });
 
@@ -463,7 +570,6 @@ describe('the conversion preview', () => {
       kind: 'refused',
       reason: expect.stringContaining('not built yet'),
     });
-    await h.stop();
   });
 });
 
@@ -575,15 +681,14 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
     });
 
   test('moves, on exactly that model and effort, when the plan lands on them', async () => {
-    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } }, warden);
     const result = await via(ctx, { model: SONNET, effort: 'high' });
     expect(result?.ok).toBe(true);
     expect(ctx.harness.launched.at(-1)).toMatchObject({ runtime: TWO, model: SONNET, effort: 'high' });
-    await ctx.h.stop();
   });
 
   test('refuses before anything is stopped when the plan would land on the target’s DEFAULT model', async () => {
-    const ctx = await boot({ warden: true, start: { model: SONNET } });
+    const ctx = await boot({ warden: true, start: { model: SONNET } }, warden);
     // The model is on record, but only as the source runtime's own default: a move that names none lands on the target's default.
     ctx.h
       .state('ferrets')
@@ -602,21 +707,19 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
     const named = await via(ctx, { model: SONNET }, { agent: 'claude-big', model: SONNET });
     expect(named?.ok).toBe(true);
     expect(ctx.harness.launched.at(-1)?.model).toBe(SONNET);
-    await ctx.h.stop();
   });
 
   test('refuses when the target would drop the effort', async () => {
-    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'xhigh' } });
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'xhigh' } }, warden);
     const before = documents(ctx.h, ctx.id);
     const result = await via(ctx, { model: SONNET, effort: 'xhigh' });
     expect(result).toMatchObject({ ok: false, error: { code: 'keep_changed' } });
     expect(documents(ctx.h, ctx.id)).toEqual(before);
     expect(ctx.runner.starts).toBe(0);
-    await ctx.h.stop();
   });
 
   test('refuses when the ferret is no longer on the model or effort the caller read (stale), selector included', async () => {
-    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } }, warden);
     const before = documents(ctx.h, ctx.id);
     for (const keep of [
       { model: OPUS, effort: 'high' },
@@ -626,11 +729,10 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
       expect(await via(ctx, keep)).toMatchObject({ ok: false, error: { code: 'keep_changed' } });
     expect(documents(ctx.h, ctx.id)).toEqual(before);
     expect(ctx.runner.starts).toBe(0);
-    await ctx.h.stop();
   });
 
   test('refuses a ferret whose model was switched in the pane after the caller read it', async () => {
-    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } }, warden);
     const state = JSON.parse(ctx.h.state('ferrets').raw(FerretStateFile, ctx.id) ?? '{}') as Record<string, unknown>;
     ctx.h
       .state('ferrets')
@@ -645,13 +747,11 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
       error: { code: 'keep_changed' },
     });
     expect(ctx.runner.starts).toBe(0);
-    await ctx.h.stop();
   });
 
   test('a keep without a reported effort compares only the exact model', async () => {
-    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } }, warden);
     const moved = await via(ctx, { model: SONNET }, { model: SONNET });
     expect(moved?.ok).toBe(true);
-    await ctx.h.stop();
   });
 });

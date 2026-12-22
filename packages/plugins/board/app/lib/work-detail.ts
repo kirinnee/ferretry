@@ -54,6 +54,13 @@ const joined = (parts: readonly string[], none: string): string => (parts.length
 export const triageView = (work: WorkBlock | undefined): TriageView | null => {
   const record: TriageRecord | undefined = work?.triage;
   if (work === undefined || record === undefined) return null;
+  // A quick start (a ferret began on a task nobody triaged) has no triage to show: the six answers are the Board's own minimum.
+  if (record.quick === true)
+    return {
+      facts: [{ label: 'Started', value: 'without triage: no spec step, and a merged pull request builds it' }],
+      questions: [],
+      assumptions: [],
+    };
   const facts: FactRow[] = [
     { label: 'Clarity', value: BUCKET_TEXT[clarityBucket(record.clarity)] },
     { label: 'Size', value: record.size },
@@ -105,6 +112,7 @@ export interface SpecView {
   /** Where approval stands, AS THE DAEMON SAYS IT NOW, never worked out from the history; `unread` until it answered for this version. */
   readonly state: SpecApprovalState;
   readonly stateText: string;
+  readonly reasons: WorkSpecState['reasons'];
   /** Whether the owner's button is offered: the daemon says this caller's yes would be taken for THIS version. */
   readonly canApprove: boolean;
   /** The current version first, then older ones, newest first (from the history window: a record, not a gate). */
@@ -236,6 +244,7 @@ export const specView = (
       live === null && approval !== null
         ? 'where the yes stands changed: reading it again'
         : stateWords(live, spec, task.work?.stage ?? 'spec'),
+    reasons: live?.reasons ?? [],
     canApprove: live !== null && live.canApprove,
     versions: [head, ...older],
     boundCrossed: spec.boundCrossed === true,

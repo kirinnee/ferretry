@@ -125,9 +125,29 @@ export const unregisterDom = async (): Promise<void> => {
   registered.__ferretryNodeInspectPatched = false;
 };
 
+// React (its scheduler and its host config) keeps the timers and clocks it finds when it is first loaded. Loaded under a registered DOM
+// those are THAT window's, which stop for good when `unregisterDom()` closes the window: every later file in the process then draws
+// with a React whose timers never fire (a page stuck on "Reading ferrets…"). So React is loaded with the runtime's own, and the
+// DOM's are put back for the file. (React must still see the DOM itself: its StrictMode checks read it when it loads.)
+const captured = [
+  'setTimeout',
+  'clearTimeout',
+  'setInterval',
+  'clearInterval',
+  'queueMicrotask',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'MessageChannel',
+  'performance',
+] as const;
+const nativeOnes = captured.map(name => [name, Reflect.get(globalThis, name)] as const);
+
 registerDom();
 
+const domOnes = captured.map(name => [name, Reflect.get(globalThis, name)] as const);
+for (const [name, native] of nativeOnes) Reflect.set(globalThis, name, native);
 const { createRoot } = await import('react-dom/client');
+for (const [name, theirs] of domOnes) Reflect.set(globalThis, name, theirs);
 
 export interface Mounted {
   readonly container: HTMLElement;

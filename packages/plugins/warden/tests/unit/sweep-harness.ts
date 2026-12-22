@@ -1,3 +1,4 @@
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import type { WardenJevCheck } from '../../daemon/lib/protocol.ts';
 import {
   type JevJudgement,
@@ -25,7 +26,7 @@ import {
   type WardenExchangeReader,
   type WardenLeftoverClose,
   type WardenStuckInboxPort,
-  type WardenStuckLadder,
+  WardenStuckLadder,
   type WardenStuckInputPort,
   type WardenFleetSession,
   WardenReviveService,
@@ -195,6 +196,37 @@ export interface Harness {
   storedConfig(): unknown;
 }
 
+/** A fake of the additive core door; the production adapter has its own integration proof. */
+export function withGuardedRestart(subject: Harness): void {
+  const ports = subject.ports;
+  const launches = new Map<string, number>();
+  ports.remedies.handle = async id => `L${launches.get(id) ?? 1}`;
+  Object.assign(ports, {
+    ladder: new WardenStuckLadder({
+      stopBaseline: async () => ({ count: 0, last: 'null' }),
+      monotonicMs: ports.nowMs,
+      remedies: ports.remedies,
+      present: async () => true,
+      stop: async (id, _reason, episode, act) =>
+        act === 'restart' && episode.launch === (await ports.remedies.handle!(id)),
+      startCheck: async () => undefined,
+      stopped: async () => ({ state: 'stopped', cause: 'own-stop' }),
+      start: async (id, message) => {
+        await ports.remedies.restart(id, message, { kind: 'agent' } as never);
+        launches.set(id, (launches.get(id) ?? 1) + 1);
+        return { kind: 'started' };
+      },
+      gate: async (id, _act, episode) =>
+        episode?.launch === (await ports.remedies.handle?.(id)) ? undefined : 'the launch changed',
+      launch: async id => await ports.remedies.handle?.(id),
+
+      lead: async () => 'pending',
+      journal: ports.journal,
+      nowMs: ports.nowMs,
+    }),
+  });
+}
+
 /** A live warden escalation already on a node's board. */
 export const escalated = (kind: WardenAnomalyKind): WardenEscalationBoardItem => ({
   source: 'agent-raised',
@@ -229,8 +261,6 @@ export function harness(
   options: {
     readonly investigationsHeld?: () => boolean;
     readonly config?: unknown;
-    /** The settings no longer read the file in effect still states. */
-    readonly unread?: readonly string[];
     readonly state?: unknown;
     readonly fleet?: readonly WardenFleetSession[];
     readonly settings?: Partial<WardenSweepSettings>;
@@ -288,8 +318,16 @@ export function harness(
     readonly redact?: (text: string) => string;
     /** The stuck ladder (steps 3 and 4), when a test is about one. */
     readonly ladder?: WardenStuckLadder;
+    /** The outage gate: whether the internet is down. The port is absent unless a test sets it. */
+    readonly offline?: (fresh?: true) => Promise<boolean>;
+    /** The same verdict read synchronously, with no test (the recheck right before an act). */
+    readonly offlineKnown?: () => boolean;
+    /** Called each time the sweep reads the fleet. */
+    readonly onFleetRead?: () => void;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
+    /** The action a gated port refuses at the call because the internet went (an OfflineRefusedError, not a failure). */
+    readonly remedyRefusedOffline?: string | (() => string | undefined);
     /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
     readonly receipt?: { readonly delivered: boolean; readonly sendId?: string } | false;
     /** What a leftover close does; one closed, none left alone, by default. */
@@ -349,6 +387,11 @@ export function harness(
   let guardCall = 0;
   const receipt = options.receipt;
   const remedy = (action: string, sessionId: string, detail: string): void => {
+    const refusedNow =
+      typeof options.remedyRefusedOffline === 'function'
+        ? options.remedyRefusedOffline()
+        : options.remedyRefusedOffline;
+    if (refusedNow === action) throw new OfflineRefusedError();
     if (options.remedyFails === action) throw new Error(`${action} refused`);
     remedies.push({ action, sessionId, detail });
   };
@@ -428,7 +471,10 @@ export function harness(
           : options.feedBoards[sessionId],
     },
     fleet: {
-      fleet: async () => fleet,
+      fleet: async () => {
+        options.onFleetRead?.();
+        return fleet;
+      },
       ...(options.monitorStalled === undefined ? {} : { monitorStalled: options.monitorStalled }),
       ...(options.ladderStep === undefined ? {} : { ladderStep: options.ladderStep }),
     },
@@ -466,7 +512,6 @@ export function harness(
     },
     config: {
       read: async () => configDocument,
-      unreadKeys: () => options.unread ?? [],
       write: async (value, patch) => {
         configDocument = JSON.parse(JSON.stringify(value));
         return options.held?.(patch) ?? [];
@@ -556,6 +601,12 @@ export function harness(
       },
     },
     ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
+    ...(options.offline === undefined ? {} : { offline: options.offline }),
+    ...(options.offlineKnown === undefined ? {} : { offlineKnown: options.offlineKnown }),
+    after: (ms, action) => {
+      const timer = setTimeout(action, ms);
+      return () => clearTimeout(timer);
+    },
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;
@@ -563,8 +614,12 @@ export function harness(
     },
   };
 
+  let service: WardenSweepService | undefined;
   return {
-    service: new ObservedSweep(ports, settings(options.settings), sink, tally),
+    get service() {
+      service ??= new ObservedSweep(ports, settings(options.settings), sink, tally);
+      return service;
+    },
     ports,
     sink,
     tally,

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { type PromptAskRef, PromptAskRefSchema } from '../../../contract/wire-prompt.ts';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
 
 /** What Ferrets says a pane is asking (`FerretsApi.prompt`), as far as a wait on the owner is read from it. */
 export interface PromptRead {
@@ -91,14 +92,30 @@ const SUBJECT_KIND: Readonly<Record<PromptAskRef['kind'], string>> = {
 const UNNAMED = 'A ferret';
 
 /**
- * The card's subject: WHO waits (the ferret's name, its callsign) and on what. The prompt's own words are the context.
- * A blank name reads as no name: the card says "A ferret", never the id.
+ * The card's subject: WHO waits (the ferret's name, in the form a person reads: `derron` is "Derron") and on what. The
+ * prompt's own words are the context. A blank name reads as no name: the card says "A ferret", never the id.
  */
 export const promptSubject = (name: string | undefined, ref: PromptAskRef): string =>
-  `${name?.trim() || UNNAMED} is waiting on ${SUBJECT_KIND[ref.kind]}`;
+  `${displayCallsign(name?.trim()) || UNNAMED} is waiting on ${SUBJECT_KIND[ref.kind]}`;
 
-/** The ask's one line of what to do: the subject already says who and on what, so this only says where and when it ends. */
-export const PROMPT_WHY = 'Answer it in its console; this closes by itself when the wait ends.';
+/** The card's one line of what to do: the subject already says who and on what, so this only says where. */
+export const PROMPT_WHY = 'Answer it in its console window.';
+
+/**
+ * What `fy agenda` prints under the why, and only what the why does not say: the card takes no answer, and
+ * it clears itself.
+ */
+export const PROMPT_HOW_TO_RESOLVE = 'Nothing to answer here; it closes by itself when the wait ends.';
+
+/**
+ * A ferret's name as the card may say it: the roster's `name` is the callsign, else the title made into a name, else (with
+ * neither) the ferret's own id, which is no word the owner knows. Ferrets says that last case itself (`unnamed`), so a long
+ * id that was cut to 64 characters is no more taken for a name than a short one; it reads as no name.
+ */
+export const nameOfFerret = (ferret: {
+  readonly name?: string | undefined;
+  readonly unnamed?: true | undefined;
+}): string | undefined => (ferret.unnamed === true ? undefined : ferret.name);
 
 /**
  * The card's entry id: the ferret, the prompt and which OCCURRENCE of waiting it is. The same prompt of the same ferret

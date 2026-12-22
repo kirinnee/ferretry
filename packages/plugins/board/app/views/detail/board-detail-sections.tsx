@@ -13,7 +13,6 @@ import { type ReactNode, useId, useState } from 'react';
 import {
   askOrigin,
   askWords,
-  type HistoryContext,
   historyRows,
   isWebLink,
   linkLabel,
@@ -117,14 +116,16 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
               const index = place++;
               return (
                 <li className="fy-board-test__step" data-done={ticked.has(index) ? '' : undefined} key={index}>
-                  <input
-                    aria-label={`Step ${step.n} checked`}
-                    checked={ticked.has(index)}
-                    className="fy-attn-step__box"
-                    data-test-tick={index}
-                    onChange={() => toggle(index)}
-                    type="checkbox"
-                  />
+                  <label className="fy-board-test__tick">
+                    <input
+                      aria-label={`Step ${step.n} checked`}
+                      checked={ticked.has(index)}
+                      className="fy-attn-step__box"
+                      data-test-tick={index}
+                      onChange={() => toggle(index)}
+                      type="checkbox"
+                    />
+                  </label>
                   <span aria-hidden="true" className="fy-board-test__n">
                     {step.n}
                   </span>
@@ -400,14 +401,14 @@ export const prIconName = (pr: TaskView['links']['prs'][number]) =>
 /** The task's history as a timeline, newest first: who, what, how long ago, and the note behind it muted below. */
 export function HistorySection({
   task,
-  context,
+  names,
   now,
 }: {
   readonly task: TaskView;
-  readonly context: HistoryContext;
+  readonly names: FerretNames;
   readonly now: number;
 }) {
-  const rows = historyRows(task.history, context);
+  const rows = historyRows(task.history, names);
   return (
     <ol className="fy-board-timeline">
       {rows.map(entry => (

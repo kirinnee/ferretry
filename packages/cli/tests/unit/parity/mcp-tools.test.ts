@@ -33,6 +33,7 @@ const NO_MANIFEST_INPUT = [
   'account_hint',
   'sign_in',
   'account_propose',
+  'change_password',
   'secure_copy',
   'secure_list',
   'secure_discard',

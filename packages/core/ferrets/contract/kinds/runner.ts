@@ -329,11 +329,25 @@ export interface Runner {
    * Additive (P0): Claude Code's "WARNING: Loading development channels" confirm, which every launch that loads
    * Ferretry's channel shows, answered with its first row ("I am using this for local development") and NOTHING else.
    * Watches the pane behind `handle`, boundedly, from its launch: `answered` once that exact dialog took its one key,
-   * `absent` when the pane reached its prompt, showed any OTHER screen that asks something, or the bound passed (nothing
-   * pressed). Rejects when the pane is gone. The key goes through the runner's guarded binding like any write. Absent:
+   * `absent` when the pane reached its prompt or the bound passed (nothing pressed); any OTHER screen that asks something is
+   * waited out with nothing pressed, because the confirm is drawn after it is answered. Rejects when the pane is gone. The key goes through the runner's guarded binding like any write. Absent:
    * the confirm waits for a first turn's delivery, or a person, to answer it.
    */
   answerDevChannels?(handle: RunnerHandle, ferret?: FerretId): Promise<'answered' | 'absent'>;
+  /**
+   * Additive (ST-C): Claude Code's "Switch model? … 1. Yes, switch to <model> / 2. No, go back" confirm, which it draws after a
+   * `/model` on a conversation whose cache would be lost, answered Yes through the same guarded binding as
+   * {@link Runner.answerDevChannels} and ONLY for `requested`, the model a Ferretry-sent `/model` asked for: a screen naming
+   * another model, or one nobody asked for, is left alone. Watches boundedly: `answered` once it took its one key, `awaiting`
+   * when the confirm IS on the screen but is not the one proved for `requested` (another model, or the model spelled in a
+   * form the proof does not equate): nothing was pressed and it still waits for a person, `absent` when no confirm was
+   * on the screen (the pane stayed idle, the bound passed, or the screen moved under the write). Rejects when the pane is gone.
+   */
+  answerModelSwitch?(
+    handle: RunnerHandle,
+    requested: string,
+    ferret?: FerretId,
+  ): Promise<'answered' | 'absent' | 'awaiting'>;
   /**
    * Additive (U3, today's `PaneScreenReader.text`): what the pane behind `handle` last showed, dead or alive, so a
    * harness can explain a start that failed ({@link Harness.startFailure}). It only reads, and the text is handed to the
@@ -447,7 +461,16 @@ export interface Runner {
    * writes are (`kernel.act(terminal %n, 'keys')` by the runner itself, so a Vault hold types NOTHING). Rejects with a
    * {@link RunnerDeliveryFailure} as `deliver` does. Absent: the form cannot be driven.
    */
-  formKey?(handle: RunnerHandle, key: FormKey, ferret?: FerretId): Promise<void>;
+  formKey?(
+    handle: RunnerHandle,
+    key: FormKey,
+    ferret?: FerretId,
+    /**
+     * `refuseOverPrompt` must honor the existing unattended stop guard or refuse; never silently ignore it. `last` is a synchronous
+     * check run after every read and immediately before the key is sent: `false` sends nothing (rejects as not ready).
+     */
+    options?: Pick<RunnerStop, 'refuseOverPrompt'> & { readonly last?: () => boolean },
+  ): Promise<void>;
   /**
    * Additive (live model switch): ONE row digit of {@link PICKER_KEYS} typed at the pane for a numbered model picker,
    * guarded exactly as {@link Runner.formKey} is. A SEPARATE member, never a widening of {@link FORM_KEYS}. Absent: a

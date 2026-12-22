@@ -198,6 +198,19 @@ export async function openHarness(
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
+    ...(openedHarness?.deliveryChannel === undefined
+      ? {}
+      : {
+          deliveryChannel: async () => {
+            const record = registry.get(ferret);
+            const harness = record === undefined ? undefined : ports.harness(record.harness);
+            try {
+              return await harness?.deliveryChannel?.(ferret);
+            } catch {
+              return undefined;
+            }
+          },
+        }),
     ...(ports.runner(ferret)?.identify === undefined
       ? {}
       : {
@@ -464,6 +477,16 @@ export async function openHarness(
         if (press === undefined) return err({ refused: 'plugin_unavailable' });
         return await written(async () => await press(handle, key, ferret));
       },
+      answerModelSwitch: async (
+        requested: string,
+      ): Promise<Result<'answered' | 'absent' | 'awaiting', HarnessDeliveryFailure>> => {
+        const found = pane();
+        if (!found.ok) return found;
+        const { handle, runner } = found.value;
+        const answer = runner.answerModelSwitch?.bind(runner);
+        if (answer === undefined) return err({ refused: 'plugin_unavailable' });
+        return await written(async () => await answer(handle, requested, ferret));
+      },
       paste: async (text: string): Promise<Result<void, HarnessDeliveryFailure>> => {
         const found = pane();
         if (!found.ok) return found;
@@ -502,7 +525,20 @@ export async function openHarness(
             const harness = record === undefined ? undefined : ports.harness(record.harness);
             if (harness === undefined)
               throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
-            return await harness.transcriptBytes?.(ferret);
+            const bytes = await harness.transcriptBytes?.(ferret);
+            const boundary = record?.spendFrom;
+            return bytes === undefined
+              ? undefined
+              : {
+                  ...bytes,
+                  read: bytes.read.bind(bytes),
+                  stat: bytes.stat.bind(bytes),
+                  close: bytes.close.bind(bytes),
+                  ...(record === undefined ? {} : { ownerCreatedAt: record.createdAt }),
+                  ...(boundary === undefined || boundary.conversation !== record?.harnessConversation
+                    ? {}
+                    : { spendFromOffset: boundary.offset }),
+                };
           },
         }
       : {}),

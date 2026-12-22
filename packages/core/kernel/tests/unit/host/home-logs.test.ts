@@ -18,6 +18,7 @@ import { fileLogSink, realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission } from '../host/fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const roots: string[] = [];
 const hosts: RunningHost[] = [];
@@ -50,6 +51,7 @@ async function boot(home: string) {
   });
   const adapters: HostOptions['adapters'] = {
     ...realAdapters(home, sink, { binary: 'fy' }),
+    workers: noWorkers,
     clock: fixedClock(),
     homeLock: async () => ({ release: async () => undefined }),
   };

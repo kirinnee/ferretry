@@ -321,6 +321,22 @@ async function armed(layerOf: (before: Before) => Layer) {
 
 for (const [provider, make] of PROVIDERS) {
   describe(`BG-002 RootHandle.remove through a held folder on a host without /proc [${provider}]`, () => {
+    test('the descriptor walk names the .git veto and the final folder', async () => {
+      const f = await fresh(make);
+      await writeFile(`${f.dir}/sub/.git`, 'pointer');
+      await mkdir(`${f.dir}/sub/inside`);
+      await writeFile(`${f.dir}/sub/inside/child`, 'bytes');
+      const names: (string | undefined)[] = [];
+      await f.fleet.remove(at(f.fleet, 'homes/claude-a/sub'), {
+        beforeDelete: async relative => {
+          names.push(relative);
+        },
+      });
+      expect(names.at(-1)).toBe('');
+      expect(names.slice().sort()).toEqual(['', '.git', 'inside', 'inside/child']);
+      expect(f.layer.restored()).toBe(true);
+    });
+
     test('BG-002 a file is removed and its neighbours stay; the working directory is back', async () => {
       const f = await fresh(make);
       await writeFile(`${f.dir}/sub/victim`, 'V');

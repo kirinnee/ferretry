@@ -1,3 +1,4 @@
+import { withGuardedRestart } from './sweep-harness.ts';
 import { describe, it } from 'bun:test';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
 import type { Instant } from '@ferretry/std';
@@ -10,7 +11,6 @@ import {
   type WardenReadScope,
 } from '../../daemon/lib/index.ts';
 import { toWireAgenda, toWireStatus } from '../../daemon/lib/wire-map.ts';
-import { lanes, PROJECT } from '../support/board.ts';
 import { boardOf, taskView } from './board-fixtures.ts';
 import { enabled, harness, type Harness, NOW, no, session, yes, type JevScript } from './sweep-harness.ts';
 
@@ -63,7 +63,7 @@ const peerWaiter = (id: string, overrides: Parameters<typeof session>[0]['state'
 const peer = () => session({ id: 'p9', status: PEER_STATE, label: PEER });
 
 /** The focus task a restarted or resumed ferret is handed, so the turn typed into it is delivered and read. */
-const task: WardenFocusTask = { task: taskView({ title: 'Ship the thing' }), laneSet: lanes(PROJECT) };
+const task: WardenFocusTask = { task: taskView({ title: 'Ship the thing' }) };
 const board = { read: async () => boardOf(), focusCard: async () => task };
 
 const nudgedBefore: WardenAction = {
@@ -85,6 +85,7 @@ const allAlone = enabled({
     failover: true,
     stop: true,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
 });
@@ -133,6 +134,7 @@ describe('what reaches a ferret from Jev, whatever the act', () => {
         ...(scenario.state === undefined ? {} : { state: scenario.state }),
       });
 
+      if (scenario.act === 'restart') withGuardedRestart(subject);
       // Act
       await subject.service.run({ force: false });
 

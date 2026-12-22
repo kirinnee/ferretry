@@ -21,13 +21,6 @@ const Probe = ({
 };
 
 describe('useBrowserLogin', () => {
-  it('without a store knows nothing and offers neither action', async () => {
-    const into: { current: ReturnType<typeof useBrowserLogin> | null } = { current: null };
-    const view = await mount(<Probe daemon={daemonConnection()} store={undefined} into={into} />);
-    expect(into.current).toEqual({ status: null, open: undefined, confirm: undefined, close: undefined });
-    await view.unmount();
-  });
-
   it('with a store watches its daemon, opens with start and closes with the reader’s primed word', async () => {
     const { calls, client } = recordingClient(() => ({ state: 'closed', profilePrimed: false }));
     const daemon = daemonConnection({ client });

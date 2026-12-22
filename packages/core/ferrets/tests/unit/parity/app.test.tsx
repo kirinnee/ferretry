@@ -26,7 +26,7 @@ import { interact, type Mounted, mount, must } from '../app/support/dom.ts';
 import { ferretSummary } from '../app/header/support.ts';
 import { ferretOf } from '../app/info/fixtures.ts';
 import { chosenAccount, fakeSlot } from '../app/move/slot.tsx';
-import { readyPreview, summaryOf } from '../app/move/support.ts';
+import { summaryOf } from '../app/move/support.ts';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -96,8 +96,8 @@ describe('the new-ferret screen (the page a ferret is started from)', () => {
     expect(root.querySelector('#fy-new-ferret-runtime')).not.toBeNull();
     expect(root.querySelector('#fy-new-ferret-folder')).not.toBeNull();
     expect(root.querySelector('#fy-new-ferret-prompt')).not.toBeNull();
-    const create = [...root.querySelectorAll('button')].find(button => button.textContent === 'Create ferret');
-    expect(must(create, 'the Create ferret button').disabled).toBe(true);
+    const create = [...root.querySelectorAll('button')].find(button => button.textContent === 'Start ferret');
+    expect(must(create, 'the Start ferret button').disabled).toBe(true);
   });
 });
 
@@ -209,9 +209,7 @@ describe('the Actions panel in the ferret menu', () => {
       { id: 'rename', label: 'Rename…' },
       { id: 'copy-id', label: 'Copy ferret id' },
       { id: 'move-login', label: 'Move to another login…' },
-      { id: 'move-harness', label: 'Move to Codex…' },
       { id: 'restart', label: 'Restart CLI' },
-      { id: 'earlier-conversation', label: 'Go back to the earlier conversation…' },
       { id: 'stop', label: 'Stop ferret…' },
     ]);
     // A destructive row asks inside the menu, and the menu stays open (no modal).
@@ -323,10 +321,7 @@ describe('the move page, account side (Actions › Move…)', () => {
     );
     await settle();
     const root = mounted.container;
-    const toggle = [...root.querySelectorAll('button')].find(button =>
-      (button.textContent ?? '').includes('Change model or account'),
-    );
-    expect(must(toggle, 'the account switch').getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('form')).not.toBeNull();
     expect(calls.filter(call => call.route.startsWith('POST'))).toEqual([]);
     await click(root, '[data-account="claude-b"]');
     await interact(() =>
@@ -344,39 +339,6 @@ describe('the move page, account side (Actions › Move…)', () => {
       expect.objectContaining({ agent: 'claude-b' }),
     ]);
     expect(root.querySelector('[data-move-done]')?.textContent).toContain('Moved to claude-b.');
-  });
-});
-
-describe('the move page, convert side (Actions › Move to Codex…)', () => {
-  it('S-0080 ConvertSheet: Move to Codex waits for an account, then reads the preview and offers the confirm', async () => {
-    const calls: string[] = [];
-    mounted = await mount(
-      <MovePage
-        client={scripted({
-          'GET /v1/ferrets/:ferretId': summaryOf({ id: 'f-1', harness: 'claude-code', runtime: 'claude-default' }),
-          'POST /v1/ferrets/:ferretId/conversion-preview': () => {
-            calls.push('preview');
-            return { ...readyPreview };
-          },
-        })}
-        ferret="f-1"
-        initialMode="cli"
-        onClose={() => undefined}
-        slot={fakeSlot([chosenAccount('codex-a', 'codex', { displayName: 'Codex A' })])}
-      />,
-    );
-    await settle();
-    const root = mounted.container;
-    const toggle = [...root.querySelectorAll('button')].find(button =>
-      (button.textContent ?? '').includes('Move to Codex'),
-    );
-    expect(must(toggle, 'the Move to Codex switch').getAttribute('aria-pressed')).toBe('true');
-    expect(root.textContent).toContain('Choose an account to see what will move.');
-    expect(root.querySelector('[data-convert-confirm]')).toBeNull();
-    expect(calls).toEqual([]);
-    await click(root, '[data-account="codex-a"]');
-    expect(calls).toEqual(['preview']);
-    expect(root.querySelector('[data-convert-confirm]')).not.toBeNull();
   });
 });
 

@@ -23,6 +23,9 @@ export function subject(
   let holdAfterBuffer = false;
   let holdAfterPayload = false;
   let beforeGuard: ((write: readonly string[]) => void) | undefined;
+  /** Called with the number of the pane-metadata read (1 = the first) each time one has been answered. */
+  let afterFacts: ((read: number) => void) | undefined;
+  let factsReads = 0;
   /** No cursor in the pane's metadata: a composer no frame can place. */
   let blindCursor = false;
   /** A tmux command whose call throws (the command port itself failed), for a read that cannot be made. */
@@ -53,13 +56,16 @@ export function subject(
           return { code: 0, stdout: '0||||24|80\n', stderr: '' };
         }
         if (args[0] === 'display-message' && args.at(-1)?.startsWith('#{pane_id}|')) {
-          return server.alive
+          const answer = server.alive
             ? {
                 code: 0,
                 stdout: `${pane.id}|${pane.pid}|${server.dead ? '1' : '0'}|${pane.session}|${pane.created}|${pane.command}|${cursorRow()}`,
                 stderr: '',
               }
             : { code: 1, stdout: '', stderr: 'no such pane' };
+          factsReads += 1;
+          afterFacts?.(factsReads);
+          return answer;
         }
         if (args[0] === 'if-shell') {
           guards.push(args);
@@ -79,10 +85,16 @@ export function subject(
             return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
           // `#{C:text}`: tmux searches the screen as it is NOW, in the write itself.
           const searches = [...(args[4] ?? '').matchAll(/#\{C:([^}]*)\}/gu)];
-          if (searches.length > 0) {
+          // `#{C/r:regex}`: the same search as a POSIX regular expression, its own format characters escaped with `#`.
+          const patterns = [...(args[4] ?? '').matchAll(/#\{C\/r:((?:[^}#]|#.)*)\}/gu)];
+          if (searches.length > 0 || patterns.length > 0) {
             const screen = (await server.execute(['capture-pane', '-p', '-t', pane.id])).stdout;
             if (!searches.every(([, text = '']) => screen.includes(text)))
               return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
+            const found = patterns.every(([, escaped = '']) =>
+              new RegExp(escaped.replace(/#(.)/gu, '$1').replaceAll('[:space:]', '\\s'), 'mu').test(screen),
+            );
+            if (!found) return { code: 0, stdout: 'fy-input-guard-refused\n', stderr: '' };
           }
           if (write[0] === 'set-buffer') {
             return await server.execute(['load-buffer', '-b', write[2] ?? '', '-'], write.at(-1)).then(result => {
@@ -160,6 +172,11 @@ export function subject(
     beforeGuard: (fn: (write: readonly string[]) => void) => {
       beforeGuard = fn;
     },
+    /** Runs after each pane-metadata read is answered, with its number counted from the first read of this world. */
+    afterFacts: (fn: (read: number) => void) => {
+      afterFacts = fn;
+    },
+    factsReads: () => factsReads,
     replace: (change: Partial<typeof pane>) => {
       pane = { ...pane, ...change };
     },

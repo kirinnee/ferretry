@@ -23,7 +23,6 @@ export {
   FerretViewSchema as SessionViewSchema,
   InteractionModeSchema,
   type LaunchInstructionSection,
-  type LaunchInstructionSectionId,
   LaunchInstructionSectionIdSchema,
   LaunchInstructionSectionSchema,
   type PendingQuestion,
@@ -105,8 +104,6 @@ export const SendUnaccountedReasonSchema = z.enum([
   'typed_not_submitted',
   /** Proven absent after every attempt. */
   'not_delivered',
-  /** Sent before the 5.0 update, and its transcript input cannot be told apart from another's: the person checks the chat. */
-  'update_unconfirmed',
 ]);
 
 /** Who asked for the message: a person, another agent, or the daemon itself (a failure notice). */
@@ -677,7 +674,7 @@ export const SignalSessionRequestSchema = z.discriminatedUnion('kind', [
 export type SignalSessionRequest = z.infer<typeof SignalSessionRequestSchema>;
 
 /** The name an interactive session carries until it has a card or a first message to be titled from. */
-export const INTERACTIVE_PLACEHOLDER_NAME = 'interactive';
+const INTERACTIVE_PLACEHOLDER_NAME = 'interactive';
 
 /** Whether a session name is only the placeholder — it says the mode, not the work, so no surface may print it. */
 export const isPlaceholderSessionName = (name: string): boolean =>

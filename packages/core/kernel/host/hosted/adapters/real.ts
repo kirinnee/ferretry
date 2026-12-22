@@ -4,24 +4,49 @@ import { basename, dirname, join } from 'node:path';
 import type { BuildHash } from '../../../contract/bus/index.ts';
 import { PRODUCT_BINARIES } from '../../binaries.ts';
 import { nodeFs } from '../../adapters/node-fs.ts';
-import { internalRootRelative } from '../../roots.ts';
+import { internalRootRelative, pluginStateFolder } from '../../roots.ts';
 import type { HostedAdapters } from '../lib/mount.ts';
 import { scopePlanner } from './scope.ts';
 import { nodeHostedSpawn } from './spawn.ts';
 
+const agentHomes = (stateHome: string, plugins: readonly string[]): readonly string[] =>
+  plugins.flatMap(plugin => {
+    const below = internalRootRelative(plugin, 'agent-homes');
+    return below === undefined ? [] : [join(stateHome, below)];
+  });
+
 /**
  * The harness homes a transcript may live in on a machine: the user's own (shared in place), one per runtime under the state
  * home's fleet folder, and the private homes of the harnesses that keep one per ferret in their own plugin's `agent-homes`
- * (Copilot and Kiro; the one place that fact is named is `internalRootRelative`).
+ * (Copilot and Kiro; the one place that fact is named is `internalRootRelative`), and the one folder where the ACP runner keeps its
+ * append-only record files (`transcripts`, which the plugin's state file marks as followed); its pending turns, children and
+ * sequence files sit beside it and are not read.
  */
 export const harnessTranscriptRoots = (userHome: string, stateHome: string): readonly string[] => [
   join(userHome, '.claude'),
   join(userHome, '.codex'),
   join(stateHome, 'fleet', 'homes'),
-  ...(['copilot', 'kiro'] as const).flatMap(plugin => {
-    const below = internalRootRelative(plugin, 'agent-homes');
-    return below === undefined ? [] : [join(stateHome, below)];
-  }),
+  ...agentHomes(stateHome, ['copilot', 'kiro', 'opencode']),
+  join(pluginStateFolder(stateHome, 'acp'), 'transcripts'),
+];
+
+/** One plugin's pooled conversations (the one folder of its pool that holds them) and its private homes. */
+const pooledHomes = (stateHome: string, plugin: string, conversations: string): readonly string[] => [
+  join(pluginStateFolder(stateHome, plugin), 'history-pool', conversations),
+  ...agentHomes(stateHome, [plugin]),
+];
+
+/**
+ * What THIS daemon's own Tail host may read: the homes above, and where its own Claude Code and Codex ferrets write. Those two keep
+ * every ferret's conversations in ONE history pool of their plugin (`state/<plugin>/history-pool`), which each private home only
+ * LINKS to, and a link is never followed here: so the pool's conversation folders are named, and nothing else of the pool (pasted
+ * text, shell snapshots, the harness's own database). A home that could not be pooled keeps its own folder and is read there.
+ * NOT for a linked host: a daemon on another machine drives that one, and this machine's own ferrets are none of its business.
+ */
+export const ownTranscriptRoots = (userHome: string, stateHome: string): readonly string[] => [
+  ...harnessTranscriptRoots(userHome, stateHome),
+  ...pooledHomes(stateHome, 'claude-code', 'projects'),
+  ...pooledHomes(stateHome, 'codex', 'sessions'),
 ];
 
 /** The hash a daemon and its hosts both echo for one release: a name for the release, never of its bytes (the bytes are proved separately). */

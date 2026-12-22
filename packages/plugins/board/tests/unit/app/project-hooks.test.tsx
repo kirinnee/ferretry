@@ -1,22 +1,20 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ScreenHrefProvider, type ScreenHrefOf } from '@ferretry/app';
-import { interact, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
+import {
+  interact,
+  type Mounted,
+  mount,
+  WithAppHooks,
+  installManualClock,
+  type ManualClock,
+} from '@ferretry/app/testing';
 import { useCallback, useState } from 'react';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { BoardChanged, type ProjectNeeds } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { NEEDS_DEBOUNCE_MS, projectHooks } from '../../../app/views/project-hooks.tsx';
 import type { BoardRuntime } from '../../../app/views/runtime.ts';
-import {
-  boardAnswer,
-  boardTask,
-  fakeEnvironment,
-  fakePort,
-  flush,
-  laneSetFor,
-  PROJECT,
-  servedBoard,
-} from './board-support.ts';
+import { boardAnswer, boardTask, fakeEnvironment, fakePort, flush, PROJECT, servedBoard } from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -39,8 +37,8 @@ const needs = (over: Partial<ProjectNeeds> = {}): ProjectNeeds => ({
 
 const runtimeWith = (answers: readonly unknown[]): { runtime: BoardRuntime; daemon: Daemon } => {
   const port = fakePort({
-    ...servedBoard(async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: laneSetFor() })),
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: null, laneSet: laneSetFor() }],
+    ...servedBoard(async () => boardAnswer([boardTask('F1')], { projectId: PROJECT })),
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: null }],
   });
   const calls: Daemon['calls'] = [];
   const listeners = new Map<unknown, Set<(event: unknown) => void>>();
@@ -75,9 +73,22 @@ const runtimeWith = (answers: readonly unknown[]): { runtime: BoardRuntime; daem
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
   `/d/box/${plugin}/${screen}${params.ask === undefined ? '' : `/${params.ferret}/${params.ask}`}`;
 
+/** The page's timers are a manual clock in every test here: `pause(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let pageClock: ManualClock | null = null;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
+afterEach(() => {
+  pageClock?.restore();
+  pageClock = null;
+});
 const pause = async (ms: number): Promise<void> => {
   await interact(async () => {
-    await new Promise(done => setTimeout(done, ms));
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      pageClock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
   });
 };
 
@@ -105,10 +116,10 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
   });
 
   test('shows the daemon’s count of tasks and asks together, and a tap opens the single task', async () => {
-    const task = await run([needs({ tasks: { count: 1, only: 'F1' as never, lane: 'tested' as never } })]);
+    const task = await run([needs({ tasks: { count: 1, only: 'F1' as never, lane: 'proving' as never } })]);
     expect(task.seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/task/F1' } });
     await view?.unmount();
-    const both = await run([needs({ tasks: { count: 120, lane: 'tested' as never }, asks: { count: 3 } })]);
+    const both = await run([needs({ tasks: { count: 120, lane: 'proving' as never }, asks: { count: 3 } })]);
     expect(both.seen.at(-1)).toEqual({ state: 'ready', need: { count: 123, to: '/d/box/agenda/agenda' } });
   });
 
@@ -116,8 +127,11 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
     const ask = await run([needs({ asks: { count: 1, only: { ferret: 'ferret-1' as never, id: 'A1' as never } } })]);
     expect(ask.seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/agenda/agenda-ask/ferret-1/A1' } });
     await view?.unmount();
-    const lane = await run([needs({ tasks: { count: 2, lane: 'tested' as never } })]);
-    expect(lane.seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/board/${PROJECT}?lane=tested` } });
+    const lane = await run([needs({ tasks: { count: 2, lane: 'proving' as never } })]);
+    expect(lane.seen.at(-1)).toEqual({
+      state: 'ready',
+      need: { count: 2, to: `/d/box/board/${PROJECT}?lane=proving` },
+    });
   });
 
   test('counts and links the tasks alone when the Agenda screen is not offered on this machine', async () => {
@@ -139,8 +153,11 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
   });
 
   test('counts the tasks alone when the daemon left the asks out for this caller', async () => {
-    const left = await run([needs({ tasks: { count: 2, lane: 'tested' as never }, asks: null })]);
-    expect(left.seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/board/${PROJECT}?lane=tested` } });
+    const left = await run([needs({ tasks: { count: 2, lane: 'proving' as never }, asks: null })]);
+    expect(left.seen.at(-1)).toEqual({
+      state: 'ready',
+      need: { count: 2, to: `/d/box/board/${PROJECT}?lane=proving` },
+    });
   });
 
   test('says nothing new when the daemon is asked again and answers the same (plain values, no loop)', async () => {

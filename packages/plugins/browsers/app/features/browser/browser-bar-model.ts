@@ -22,6 +22,7 @@ type BrowserChipKind =
   | 'challenge'
   | 'error'
   | 'disconnected'
+  | 'picture-stopped'
   | 'stopped'
   | 'starting'
   | 'agent'
@@ -103,6 +104,7 @@ export const browserChip = ({
     );
   if (connection === 'disconnected')
     return chip('disconnected', 'err', 'Offline', 'The display disconnected — reconnecting…', true);
+  if (connection === 'stopped') return chip('picture-stopped', 'err', 'No picture', 'The live picture stopped.', true);
   if (control.driver !== null) return chip('agent', 'accent', 'Ferret', `${control.driver.name} is typing here.`);
   if (busy || page?.pageState === 'loading')
     return chip('working', 'pend', 'Working', busy ? 'Working…' : 'Loading page…');

@@ -39,6 +39,26 @@ export const wardenExhaustionLabel = (failover: WardenStatusView['failover']): s
 };
 
 /**
+ * What the daemon says of Warden's own sweep, when it is not running as it should: its sentence, and whether the owner has anything
+ * to do (a late daemon is told, not alarmed). Nothing for a healthy sweep, and nothing from an older daemon that sends no field.
+ */
+export const wardenSelfWatchLine = (
+  status: Pick<WardenStatusView, 'selfWatch'>,
+): { readonly sentence: string; readonly alarming: boolean } | undefined => {
+  const { selfWatch } = status;
+  if (selfWatch === undefined || selfWatch.state === 'ok') return undefined;
+  const alarming = selfWatch.state !== 'overloaded';
+  return {
+    alarming,
+    sentence:
+      selfWatch.sentence ??
+      (alarming
+        ? 'Warden is not sweeping as it should; restart the daemon if it stays.'
+        : 'Warden is late because the daemon is overloaded.'),
+  };
+};
+
+/**
  * The account chip label: the login's name as the owner wrote it. A login is named by its owner, so no
  * prefix is noise — trimming one only ever fit somebody's own wrapper naming.
  */

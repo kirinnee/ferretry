@@ -284,8 +284,8 @@ describe('the expiry waits for an answer being applied (class: no default after 
     } finally {
       release();
     }
-    for (let tries = 0; tries < 100 && (await read(made.id)).answering === true; tries += 1)
-      await new Promise(resolve => setTimeout(resolve, 20));
+    for (let tries = 0; tries < 5000 && (await read(made.id)).answering === true; tries += 1)
+      await new Promise(resolve => setImmediate(resolve));
     expect((await read(made.id)).state).toBe('answered');
     await r.requests.expireDue();
     expect(JSON.stringify(await feed(made.id))).not.toContain('expired:');
@@ -329,7 +329,7 @@ describe('ending a Request', () => {
     });
     expect(await r.requests.end('warden', raisedId(open.id), 'reset', { requestId: rid() })).toEqual({
       ended: false,
-      reason: expect.stringContaining('already dismissed'),
+      reason: expect.stringContaining('already ended (reset)'),
     });
   });
 });

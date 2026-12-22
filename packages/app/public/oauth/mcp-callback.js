@@ -64,12 +64,24 @@
       'Sign-in didn’t finish',
       'The provider did not finish the sign-in. Go back to Ferretry and start again.',
     );
+    /* A provider that refuses Ferretry's app address has one way out, and it is on the sheet. When the sheet cannot
+       be reached (an installed app opens links in a separate browser) this page says it itself, in static words. */
+    var refusedAddress = code === 'unauthorized_client';
+    var sayPasteWay = function () {
+      show(
+        'error',
+        'Sign-in didn’t finish',
+        'The provider does not let Ferretry sign in from this app address. Go back to the Ferretry sheet and choose “Use the paste method instead”.',
+      );
+    };
     if (KNOWN_ERRORS.indexOf(code) !== -1 && flowState && typeof BroadcastChannel === 'function') {
       var errorChannel = new BroadcastChannel(CHANNEL);
       var errorId = crypto.randomUUID();
+      var sheetAnswered = false;
       errorChannel.onmessage = function (event) {
         var data = event.data;
         if (!data || data.id !== errorId || data.type !== 'finished') return;
+        sheetAnswered = true;
         errorChannel.close();
         show(
           'failed',
@@ -88,6 +100,12 @@
           '&state=' +
           encodeURIComponent(flowState),
       });
+      if (refusedAddress)
+        setTimeout(function () {
+          if (!sheetAnswered) sayPasteWay();
+        }, ANSWER_MS);
+    } else if (refusedAddress) {
+      sayPasteWay();
     }
     return;
   }

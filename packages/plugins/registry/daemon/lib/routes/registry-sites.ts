@@ -9,10 +9,12 @@ import { AUDIT, GUARD_NONE, USE } from '../../../contract/policy.ts';
 import {
   AddRegistrySiteRequestSchema,
   MakeSiteRequestSchema,
+  REGISTRY_SITE_OFFERS_PATH,
   REGISTRY_SITE_PREVIEW_PATH,
   REGISTRY_SITES_PATH,
   SiteListIdSchema,
   type MakeSitePreview,
+  type SiteOffers,
   type RegistrySite,
   type RegistrySitesAnswer,
 } from '../../../contract/index.ts';
@@ -29,6 +31,8 @@ import type { SharedRegistryFile } from '../boundary.ts';
 export interface SitesSubsystem {
   list(): Promise<RegistrySitesAnswer>;
   add(address: string): Promise<RegistrySite>;
+  /** What an address offers, read once; nothing is kept. */
+  offers(address: string): Promise<SiteOffers>;
   remove(id: ReturnType<typeof SiteListIdSchema.parse>): Promise<void>;
   /** The signed export of one registry, as the owner's own export makes it. */
   exportRegistry(registryId: string): Promise<SharedRegistryFile>;
@@ -81,6 +85,18 @@ export function registrySiteRoutes(sites: SitesSubsystem): readonly ApiRoute[] {
         personOnly(context, 'add a marketplace site');
         const body = await parseBody(context.request, AddRegistrySiteRequestSchema, { maxBytes: 4_096 });
         return await answer(() => sites.add(body.address));
+      },
+    },
+    {
+      ...common,
+      method: 'POST',
+      path: REGISTRY_SITE_OFFERS_PATH,
+      caller: 'person',
+      audit: { skip: 'reads an outside address once and keeps nothing; adding the site is what is recorded' },
+      handle: async context => {
+        personOnly(context, 'read what a marketplace site offers');
+        const body = await parseBody(context.request, AddRegistrySiteRequestSchema, { maxBytes: 4_096 });
+        return await answer(() => sites.offers(body.address));
       },
     },
     {

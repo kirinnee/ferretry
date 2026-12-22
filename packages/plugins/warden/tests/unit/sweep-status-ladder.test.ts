@@ -7,7 +7,9 @@ const subject = () =>
   harness({
     config: enabled(),
     fleet: [session({ id: 'a' }), session({ id: 'b' }), session({ id: 'c' })],
-    state: { interrupted: { c: { at: at(-10), launch: 'L1', phase: 'pressed', pressedAt: at(-9) } } },
+    state: {
+      recoveryEpisodes: { c: { episode: at(-10), at: at(-10), launch: 'L1', phase: 'pressed', pressedAt: at(-9) } },
+    },
     ladderStep: id => (id === 'a' ? { step: 'checking', since: at(-5) } : id === 'b' ? { step: 'nudged' } : undefined),
   });
 

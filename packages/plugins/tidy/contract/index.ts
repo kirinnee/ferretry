@@ -4,3 +4,4 @@ export * from './port.ts';
 export * from './wire.ts';
 export * from './files.ts';
 export * from './worktrees.ts';
+export * from './endpoints.ts';

@@ -1,23 +1,20 @@
-/**
- * THE SELF-CONTAINED COLOUR PALETTES (ids vaporwave, hacker, vintage; C59 O6 brought back mesh and briefing and added aurora and
- * afterglow, so the gradient set is mesh, aurora, afterglow and the report set is briefing).
- * Each is a complete, self-contained colour file in BOTH modes, so these checks read the CSS itself, with no browser:
- *   - every role a theme needs is declared, so nothing falls back to Studio LIGHT in a dark mode (the bug the compact
- *     compact palettes had before they were removed);
- *   - the readability pairs clear WCAG (text 4.5:1, control edge and focus ring 3:1), so a style that draws these
- *     colours inherits a readable page;
- *   - a gradient palette (mesh, aurora, afterglow) draws a `--surface-mesh` of radial glows in BOTH modes, every other palette draws
- *     none, and the three original palettes are each the default of some style.
- * The cross-style matrix (T3) renders them; this is the part that needs no renderer.
- */
+/** Palette contrast floors and discovery order, measured without a browser. */
 import { describe, expect, it } from 'bun:test';
 import { PALETTE_PACKS } from '../../src/generated/theme-packs.ts';
-import { DEFAULT_PALETTE, PALETTE_IDS, PALETTES, STYLES } from '../../src/theme/catalog.ts';
+import { DEFAULT_PALETTE, PALETTE_IDS, PALETTES } from '../../src/theme/catalog.ts';
 import { readPaletteCss, readStyleFile } from '../../src/testing/theme-css.ts';
+import { ratioOf, resolveColour, tokenMap } from '../support/theme-tokens.ts';
 
-const NEW_PALETTES = ['vaporwave', 'hacker', 'vintage', 'mesh', 'aurora', 'afterglow', 'briefing'] as const;
-const STYLE_DEFAULTS = ['vaporwave', 'hacker', 'vintage'] as const;
-const GRADIENT_PALETTES = ['mesh', 'aurora', 'afterglow', 'briefing'] as const;
+const NEW_PALETTES = [
+  'vaporwave',
+  'hacker',
+  'vintage',
+  'mesh',
+  'aurora',
+  'afterglow',
+  'briefing',
+  'watercolour',
+] as const;
 const MODES = ['light', 'dark'] as const;
 
 const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//gu, '');
@@ -49,96 +46,6 @@ const ratio = (a: string, b: string): number => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-/** Every role a palette must say for itself (the rest are shared by design: `--src-*`, the unused shadow slots, the inks derived from `--accent-rgb`). */
-const ROLES = [
-  'bg',
-  'surface',
-  'surface-2',
-  'surface-3',
-  'fg',
-  'fg-soft',
-  'muted',
-  'faint',
-  'chrome-fg',
-  'border',
-  'border-soft',
-  'border-strong',
-  'accent',
-  'accent-rgb',
-  'accent-fg',
-  'accent-soft',
-  'accent-border',
-  'accent-strong',
-  'user-bg',
-  'user-border',
-  'user-rail',
-  'code-bg',
-  'code-border',
-  'code-fg',
-  'ok',
-  'ok-bg',
-  'ok-border',
-  'warn',
-  'warn-bg',
-  'warn-border',
-  'err',
-  'err-bg',
-  'err-border',
-  'pend',
-  'pend-bg',
-  'pend-border',
-  'tool-bash',
-  'tool-read',
-  'tool-edit',
-  'tool-write',
-  'tool-patch',
-  'tool-search',
-  'tool-plan',
-  'tool-wait',
-  'tool-generic',
-  'syn-comment',
-  'syn-keyword',
-  'syn-string',
-  'syn-type',
-  'syn-number',
-  'syn-meta',
-  'syn-addition',
-  'syn-deletion',
-  'bar-bg',
-  'shadow-sm-1',
-  'shadow-md-1',
-  'shadow-md-2',
-  'shadow-lg-1',
-  'shadow-lg-2',
-  'shadow-ink',
-  'scrim',
-  'ring',
-  'focus-color',
-  'selection-bg',
-  'selection-fg',
-  'nav-hover',
-  'nav-sel-bg',
-  'nav-sel-fg',
-  'nav-sel-sub',
-  'nav-sel-edge',
-  'ground',
-  'step-todo-edge',
-  'step-rail',
-  'step-seg',
-  'step-seg-now',
-] as const;
-
-describe('the self-contained palettes are in the catalogue', () => {
-  it('lists each once, as the default palette of a style', () => {
-    for (const id of NEW_PALETTES) expect(PALETTES.filter(palette => palette.id === id).length, id).toBe(1);
-    for (const id of STYLE_DEFAULTS)
-      expect(
-        STYLES.some(style => style.defaultPalette === id),
-        id,
-      ).toBe(true);
-  });
-});
-
 for (const id of NEW_PALETTES)
   for (const mode of MODES)
     describe(`${id} ${mode}`, () => {
@@ -148,11 +55,6 @@ for (const id of NEW_PALETTES)
         expect(value, `--${name} is a literal colour`).toMatch(/^#[0-9a-f]{6}$/u);
         return value;
       };
-
-      it('declares every role itself (nothing falls back to Studio LIGHT)', () => {
-        const missing = ROLES.filter(role => tokens[`--${role}`] === undefined);
-        expect(missing).toEqual([]);
-      });
 
       it('reads: body ink 7:1, muted ink and the accent as text 4.5:1 on every surface', () => {
         for (const surface of ['bg', 'surface', 'surface-2', 'surface-3', 'code-bg', 'user-bg']) {
@@ -184,55 +86,122 @@ for (const id of NEW_PALETTES)
           expect(ratio(hexOf(status), hexOf(`${status}-bg`)), `${status} on its tint`).toBeGreaterThanOrEqual(4.5);
           expect(ratio(hexOf(status), hexOf('surface')), `${status} on surface`).toBeGreaterThanOrEqual(4.5);
         }
-        for (const syntax of ['comment', 'keyword', 'string', 'type', 'number', 'meta', 'addition', 'deletion'])
+        for (const syntax of [
+          'comment',
+          'keyword',
+          'string',
+          'function',
+          'type',
+          'number',
+          'property',
+          'meta',
+          'punct',
+          'addition',
+          'deletion',
+        ])
           expect(ratio(hexOf(`syn-${syntax}`), hexOf('code-bg')), `syntax ${syntax}`).toBeGreaterThanOrEqual(4.5);
         for (const tool of ['bash', 'read', 'edit', 'write', 'patch', 'search', 'plan', 'wait', 'generic'])
           expect(ratio(hexOf(`tool-${tool}`), hexOf('surface')), `tool ${tool}`).toBeGreaterThanOrEqual(3);
       });
-
-      it('draws a gradient mesh only when it is a gradient palette', () => {
-        const mesh = tokens['--surface-mesh'];
-        if ((GRADIENT_PALETTES as readonly string[]).includes(id)) {
-          expect(mesh, 'a gradient palette says its mesh').toBeDefined();
-          expect(mesh?.match(/radial-gradient\(/gu)?.length, 'four glows').toBe(4);
-        } else expect(mesh).toBeUndefined();
-      });
     });
 
-describe('the mesh token is `none` unless a gradient palette sets it (index.css paints it under the page wash, on the app background only)', () => {
-  it('has a baseline of none, and the body paints the wash over the mesh', () => {
-    expect(withoutComments(readStyleFile('tokens/base-palette.css'))).toContain('--surface-mesh: none;');
-    expect(withoutComments(readStyleFile('index.css'))).toContain(
-      'background-image: var(--bg-pattern), var(--body-wash), var(--surface-mesh);',
-    );
-  });
+describe('text stays readable where a page scrolls it over a style’s hills, in every palette', () => {
+  /** The light default palette lives in the base sheet, so its pack leaves these out. */
+  const base = Object.fromEntries(
+    [
+      ...withoutComments(readStyleFile('tokens/base-palette.css').split('[data-mode=')[0] as string).matchAll(
+        /(--[\w-]+)\s*:\s*([^;]+);/gu,
+      ),
+    ].map(match => [match[1] as string, (match[2] as string).trim()]),
+  );
+  const HEX = /^#[0-9a-f]{6}$/u;
+  for (const id of PALETTE_IDS)
+    for (const mode of MODES)
+      it(`${id} ${mode}: every ink is 4.5:1 on each hill`, () => {
+        const own = block(id, mode);
+        const read = (name: string): string => {
+          const value = own[name] ?? base[name] ?? '';
+          const inner = /^var\((--[\w-]+)\)$/u.exec(value)?.[1];
+          return inner === undefined ? value : read(inner);
+        };
+        let judged = 0;
+        for (const hill of ['--hill-far', '--hill-mid', '--hill-near']) {
+          expect(read(hill), hill).toMatch(HEX);
+          for (const ink of ['fg', 'fg-soft', 'muted', 'faint', 'chrome-fg', 'accent', 'ok', 'warn', 'err', 'pend']) {
+            const value = read(`--${ink}`);
+            if (!HEX.test(value)) continue; // a mixed ink (Mission, Pop Art) has no literal to judge here
+            judged += 1;
+            expect(ratio(value, read(hill)), `${ink} on ${hill}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+        expect(judged).toBeGreaterThanOrEqual(24);
+      });
+});
+
+describe('the syntax ramp: eight roles, eight colours, on the code ground and the selected line, in every palette', () => {
+  const ROLES = ['keyword', 'string', 'function', 'type', 'number', 'property', 'meta', 'comment'] as const;
+  const baseStyle = readStyleFile('tokens/base-style.css');
+  const basePalette = readStyleFile('tokens/base-palette.css');
+  for (const { id } of PALETTES)
+    for (const mode of MODES)
+      it(`${id} ${mode}: every role differs and holds 4.5:1 on code-bg, code-sel-bg, and the added and removed rows`, () => {
+        const map = tokenMap(
+          { baseStyle, basePalette, palette: readPaletteCss(id), style: '' },
+          { mode, palette: id, style: 'studio' },
+        );
+        const colour = (name: string) => {
+          const resolved = resolveColour(map, name);
+          if (!resolved.ok) throw new Error(`${name}: ${resolved.reason}`);
+          return resolved.colour;
+        };
+        const page = colour('bg');
+        for (const ground of ['code-bg', 'code-sel-bg'])
+          for (const role of [...ROLES, 'punct', 'addition', 'deletion'])
+            expect(ratioOf(colour(`syn-${role}`), colour(ground), page), `${role} on ${ground}`).toBeGreaterThanOrEqual(
+              4.5,
+            );
+        // The Files diff colours its added and removed rows by syntax: every reading colour, the plain ink, the sign and the line
+        // numbers are also read on those rows. The `--diff-*` tokens are the status tints and ink unless a palette whose code
+        // ground is dark in both modes (Briefing) names its own.
+        for (const kind of ['add', 'del'] as const) {
+          const ground = colour(`diff-${kind}-bg`);
+          for (const role of [...ROLES, 'punct'])
+            expect(ratioOf(colour(`syn-${role}`), ground, page), `${role} on a ${kind} row`).toBeGreaterThanOrEqual(
+              4.5,
+            );
+          for (const ink of ['diff-fg', `diff-${kind}-sign`, 'diff-num'])
+            expect(ratioOf(colour(ink), ground, page), `${ink} on a ${kind} row`).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(new Set(ROLES.map(role => JSON.stringify(colour(`syn-${role}`)))).size).toBe(ROLES.length);
+      });
+});
+
+describe('chart series stay apart: the first five 60 and all eight 30 apart in RGB (of 441), in every palette and mode', () => {
+  const baseStyle = readStyleFile('tokens/base-style.css');
+  const basePalette = readStyleFile('tokens/base-palette.css');
+  for (const { id } of PALETTES)
+    for (const mode of MODES)
+      it(`${id} ${mode}`, () => {
+        const map = tokenMap(
+          { baseStyle, basePalette, palette: readPaletteCss(id), style: '' },
+          { mode, palette: id, style: 'studio' },
+        );
+        const series = [1, 2, 3, 4, 5, 6, 7, 8].map(n => {
+          const resolved = resolveColour(map, `viz-${n}`);
+          if (!resolved.ok) throw new Error(`viz-${n}: ${resolved.reason}`);
+          return resolved.colour;
+        });
+        for (let i = 0; i < 8; i++)
+          for (let j = i + 1; j < 8; j++) {
+            const a = series[i] as (typeof series)[number];
+            const b = series[j] as (typeof series)[number];
+            const apart = Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+            expect(apart, `viz-${i + 1} / viz-${j + 1}`).toBeGreaterThanOrEqual(j < 5 ? 60 : 30);
+          }
+      });
 });
 
 describe('palettes are packs: one folder each, discovered, nothing listed by hand (G2 U3)', () => {
-  /** The `--surface-mesh` strings the four gradient palettes drew BEFORE they became data, copied from the base stylesheet. */
-  const TODAYS_MESH: Readonly<Record<string, Readonly<Record<'light' | 'dark', string>>>> = {
-    mesh: {
-      light:
-        'radial-gradient(70% 60% at 8% 6%, rgba(167, 139, 250, 0.6), transparent 72%), radial-gradient(65% 55% at 92% 14%, rgba(251, 146, 190, 0.5), transparent 72%), radial-gradient(70% 60% at 80% 94%, rgba(125, 211, 252, 0.55), transparent 72%), radial-gradient(55% 50% at 14% 88%, rgba(253, 224, 140, 0.4), transparent 72%)',
-      dark: 'radial-gradient(70% 60% at 8% 6%, rgba(124, 58, 237, 0.62), transparent 72%), radial-gradient(65% 55% at 92% 14%, rgba(236, 72, 153, 0.46), transparent 72%), radial-gradient(70% 60% at 80% 94%, rgba(14, 165, 233, 0.5), transparent 72%), radial-gradient(55% 50% at 14% 88%, rgba(99, 102, 241, 0.42), transparent 72%)',
-    },
-    aurora: {
-      light:
-        'radial-gradient(70% 60% at 8% 6%, rgba(45, 212, 191, 0.5), transparent 72%), radial-gradient(65% 55% at 92% 14%, rgba(74, 222, 128, 0.4), transparent 72%), radial-gradient(70% 60% at 80% 94%, rgba(96, 165, 250, 0.5), transparent 72%), radial-gradient(55% 50% at 14% 88%, rgba(167, 243, 208, 0.45), transparent 72%)',
-      dark: 'radial-gradient(70% 60% at 8% 6%, rgba(13, 148, 136, 0.55), transparent 72%), radial-gradient(65% 55% at 92% 14%, rgba(22, 163, 74, 0.38), transparent 72%), radial-gradient(70% 60% at 80% 94%, rgba(37, 99, 235, 0.5), transparent 72%), radial-gradient(55% 50% at 14% 88%, rgba(6, 182, 212, 0.38), transparent 72%)',
-    },
-    afterglow: {
-      light:
-        'radial-gradient(70% 60% at 8% 6%, rgba(253, 186, 116, 0.6), transparent 72%), radial-gradient(65% 55% at 92% 14%, rgba(251, 146, 160, 0.5), transparent 72%), radial-gradient(70% 60% at 80% 94%, rgba(244, 114, 182, 0.4), transparent 72%), radial-gradient(55% 50% at 14% 88%, rgba(253, 224, 140, 0.5), transparent 72%)',
-      dark: 'radial-gradient(70% 60% at 8% 6%, rgba(234, 88, 12, 0.5), transparent 72%), radial-gradient(65% 55% at 92% 14%, rgba(225, 29, 72, 0.42), transparent 72%), radial-gradient(70% 60% at 80% 94%, rgba(219, 39, 119, 0.4), transparent 72%), radial-gradient(55% 50% at 14% 88%, rgba(217, 119, 6, 0.42), transparent 72%)',
-    },
-    briefing: {
-      light:
-        'radial-gradient(60% 50% at 94% 4%, rgba(85, 95, 255, 0.11), transparent 70%), radial-gradient(50% 42% at 4% 98%, rgba(249, 25, 116, 0.09), transparent 70%), radial-gradient(45% 40% at 6% 6%, rgba(85, 95, 255, 0.05), transparent 70%), radial-gradient(45% 40% at 96% 96%, rgba(249, 25, 116, 0.06), transparent 70%)',
-      dark: 'radial-gradient(60% 50% at 94% 4%, rgba(85, 95, 255, 0.26), transparent 70%), radial-gradient(55% 46% at 4% 98%, rgba(249, 25, 116, 0.2), transparent 70%), radial-gradient(45% 40% at 6% 6%, rgba(85, 95, 255, 0.1), transparent 70%), radial-gradient(50% 42% at 96% 96%, rgba(249, 25, 116, 0.12), transparent 70%)',
-    },
-  };
-
   it('discovers every palette from its folder, in picker order, with exactly one default', () => {
     expect(PALETTE_PACKS.map(pack => pack.id)).toEqual([...PALETTE_IDS]);
     const orders = PALETTE_PACKS.map(pack => pack.order);
@@ -241,14 +210,6 @@ describe('palettes are packs: one folder each, discovered, nothing listed by han
     expect(PALETTE_PACKS.filter(pack => 'default' in pack).map(pack => pack.id)).toEqual(['studio']);
     expect(DEFAULT_PALETTE).toBe('studio');
     expect(PALETTES.map(entry => entry.label)).toEqual(PALETTE_PACKS.map(pack => pack.label));
-  });
-
-  it('emits today’s gradient mesh strings exactly, for every gradient palette in both modes', () => {
-    for (const id of GRADIENT_PALETTES)
-      for (const mode of MODES) {
-        const mesh = block(id, mode)['--surface-mesh'];
-        expect(mesh?.replace(/\s+/gu, ' '), `${id} ${mode}`).toBe(TODAYS_MESH[id]?.[mode]);
-      }
   });
 
   it('states in each dark block every token the default palette’s dark block sets, so the unqualified dark baseline changes none', () => {

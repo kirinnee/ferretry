@@ -37,6 +37,8 @@ export interface QueueRow {
   readonly sender?: string;
   /** Still changeable: on this device, or queued and not typed yet. */
   readonly editable: boolean;
+  /** Nothing proves it arrived, and it has a send of its own to repeat (not a member of a combined turn): "Send again" is offered. */
+  readonly resendable?: true;
   readonly refused?: true;
   /** Why it waits, when the daemon says (`QueuedMessage.waitReason`). */
   readonly waitReason?: NonNullable<QueuedMessage['waitReason']>;
@@ -59,7 +61,7 @@ const WHY: Readonly<Record<Exclude<QueuedMessage['state'], 'queued'>, string>> =
   typing: 'being typed into the ferret now',
   delivered: 'typed into the ferret',
   read: 'the ferret read it',
-  unconfirmed: 'typed, but nothing yet proves it arrived',
+  unconfirmed: 'the agent has not shown it',
   cancelled: 'cancelled',
   failed: 'could not be sent',
 };
@@ -82,6 +84,8 @@ export const queueRowOf = (daemonId: string, ferretId: string, ferret: string, m
     origin: originOf(message),
     ...(message.holdUntil === undefined ? {} : { holdUntil: message.holdUntil }),
     editable: message.state === 'queued',
+    // Every member of a combined turn names it, the first one too: its send is the whole turn, so repeating it repeats them all.
+    ...(message.state === 'unconfirmed' && message.deliveredAs === undefined ? { resendable: true as const } : {}),
     ...(message.waitReason === undefined ? {} : { waitReason: message.waitReason }),
     ...(sender === undefined ? {} : { sender }),
   };
@@ -272,4 +276,28 @@ export const matchingRows = (rows: readonly QueueRow[], query: string): readonly
   const term = searchTerm(query);
   if (term === '') return rows;
   return rows.filter(row => [row.text, row.sender ?? '', row.ferret].some(field => field.toLowerCase().includes(term)));
+};
+
+/**
+ * THE QUEUE TAB'S TWO SECTIONS, and nothing else (owner, 5.0 preview: "the queue tab should really show the browser outbox
+ * and the ferret inbox -- that's all. all send stuff should not be shown").
+ *
+ * - **Outbox**: what THIS browser has written down and not yet handed to the daemon (the `saved` rows), oldest first.
+ * - **Inbox**: what waits on the machine for this ferret and has not been typed yet (the `queued` rows), in the order the
+ *   ferret will meet them.
+ *
+ * Everything past that (being typed, typed, read, unconfirmed, failed, cancelled) is a send's history: it is in the chat,
+ * not here. Display only: the rows and their order are the ones `ferretRows` already decided.
+ */
+export interface QueueSections {
+  readonly outbox: readonly QueueRow[];
+  readonly inbox: readonly QueueRow[];
+}
+
+export const queueSections = (rows: readonly QueueRow[], now: number = Date.now()): QueueSections => {
+  const ordered = orderedRows(rows, now);
+  return {
+    outbox: ordered.filter(row => row.state === 'saved'),
+    inbox: ordered.filter(row => row.state === 'queued'),
+  };
 };

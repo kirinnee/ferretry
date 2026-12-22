@@ -34,6 +34,8 @@ import {
   readAccountsWithArchived,
   putSignIn,
   readLookAlike,
+  readGitAccounts,
+  readHealth,
   removeAccount,
   removeSignIn,
   removeTwoFactorKey,
@@ -41,17 +43,22 @@ import {
 import type { AccountOps } from './accounts-parts.tsx';
 import { AccountsScreen } from './accounts-screen.tsx';
 
+import type { AccountsHealth } from '../../../contract/routes/health.ts';
+import type { GitAccountsView } from '../../../contract/git-view.ts';
+
 interface Loaded {
   readonly list: AccountList;
   readonly lookAlike: readonly (readonly AccountId[])[];
   readonly defaults: DefaultsRead;
+  /** The Git accounts' public facts; absent when they could not be read (the list then draws none, and says nothing of them). */
+  readonly git: GitAccountsView | undefined;
 }
 
 const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 async function readAll(client: AccountsClient, pressed = false): Promise<Loaded> {
   const list = await readAccountsWithArchived(client, pressed ? { quiet: false } : {});
-  const [lookAlike, defaults] = await Promise.all([
+  const [lookAlike, defaults, git] = await Promise.all([
     readLookAlike(client).then(
       found => found.groups,
       () => [],
@@ -62,8 +69,12 @@ async function readAll(client: AccountsClient, pressed = false): Promise<Loaded>
         why: 'This daemon would not show accounts.yaml',
       }),
     ),
+    readGitAccounts(client, pressed ? { quiet: false } : {}).then(
+      found => (found.available ? found : undefined),
+      () => undefined,
+    ),
   ]);
-  return { list, lookAlike, defaults };
+  return { list, lookAlike, defaults, git };
 }
 
 export function AccountsSurface({
@@ -83,6 +94,13 @@ export function AccountsSurface({
 }) {
   const [client, setClient] = useState<AccountsClient | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  /** The health answer and the list revision that asked for it: an answer for an older list is never shown. */
+  const [healthRead, setHealthRead] = useState<{ readonly for: Loaded; readonly value: AccountsHealth | null } | null>(
+    null,
+  );
+  /** undefined while THIS revision's scan runs, null when it could not be: the list never waits for it. */
+  const health: AccountsHealth | null | undefined =
+    healthRead !== null && healthRead.for === loaded ? healthRead.value : undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ readonly reason: string; readonly stepUp: boolean } | null>(null);
@@ -93,6 +111,7 @@ export function AccountsSurface({
     let current = true;
     setClient(null);
     setLoaded(null);
+    setHealthRead(null);
     setError(null);
     setFailure(null);
     void Promise.resolve(given)
@@ -109,6 +128,23 @@ export function AccountsSurface({
       current = false;
     };
   }, [given, reads]);
+
+  useEffect(() => {
+    if (client === null || loaded === null) return;
+    let current = true;
+    const revision = loaded;
+    void readHealth(client).then(
+      found => {
+        if (current) setHealthRead({ for: revision, value: found });
+      },
+      () => {
+        if (current) setHealthRead({ for: revision, value: null });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, loaded]);
 
   const refresh = useCallback(async (): Promise<void> => {
     if (client === null) return;
@@ -190,8 +226,10 @@ export function AccountsSurface({
       busy={busy}
       client={client}
       defaults={loaded.defaults}
+      git={loaded.git}
       error={error}
       list={loaded.list}
+      health={health}
       lookAlike={loaded.lookAlike}
       onNavigate={() => setError(null)}
       onRefresh={() => void refresh()}

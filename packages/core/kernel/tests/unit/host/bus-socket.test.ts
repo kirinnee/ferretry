@@ -11,6 +11,7 @@ import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission, request } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -75,6 +76,7 @@ async function boot(admission: Admission) {
     enabled: () => true,
     adapters: {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
+      workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
     },

@@ -7,7 +7,17 @@ import {
   headersFrom,
   queryFrom,
 } from '@ferretry/kernel/contract';
+import { type LimitsSubsystem, limitsRoutes } from '../../../../../daemon/lib/runtime/mounts/cgroups.ts';
 import type { FerretDirectory } from '../../../../../daemon/lib/runtime/mounts/ferret-path.ts';
+import { attachRoutes, type SessionAttachSubsystem } from '../../../../../daemon/lib/runtime/mounts/session-attach.ts';
+import {
+  consoleInputRoutes,
+  type SessionConsoleSubsystem,
+} from '../../../../../daemon/lib/runtime/mounts/session-console-input.ts';
+import {
+  processRoutes,
+  type SessionProcessSubsystem,
+} from '../../../../../daemon/lib/runtime/mounts/session-processes.ts';
 import {
   type ObservedTerminalPane,
   type RegisteredTerminalPane,
@@ -122,4 +132,23 @@ export function consoleSubsystem(world: AttachWorld = {}, tmux: ConsoleTmux = co
       return { code: tmux.code, stdout: '', stderr: tmux.stderr };
     },
   });
+}
+
+/** The routes of the mounts, each answered by the handler a route key names (the way the kernel finds it). */
+export const attachHandler = (subsystem: SessionAttachSubsystem, ferrets: FerretDirectory) =>
+  attachRoutes(subsystem, ferrets)['GET /v1/ferrets/:ferretId/attach'];
+
+export const consoleInputHandler = (subsystem: SessionConsoleSubsystem, ferrets: FerretDirectory) =>
+  consoleInputRoutes(subsystem, ferrets)['POST /v1/ferrets/:ferretId/console/input'];
+
+export const limitsHandler = (subsystem: LimitsSubsystem) =>
+  limitsRoutes(subsystem, { mayTouch: () => true })['GET /v1/cgroups/config'];
+
+export function processHandlers(subsystem: SessionProcessSubsystem, ferrets: FerretDirectory) {
+  const routes = processRoutes(subsystem, ferrets);
+  return {
+    list: routes['GET /v1/ferrets/:ferretId/processes'],
+    output: routes['GET /v1/ferrets/:ferretId/processes/:processId/output'],
+    stop: routes['POST /v1/ferrets/:ferretId/processes/:processId/stop'],
+  };
 }

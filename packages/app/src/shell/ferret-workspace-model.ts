@@ -1,6 +1,6 @@
 /** Panel vocabulary and open actions. These describe what may be opened; WorkspaceInstances owns the open tabs. */
 
-import type { PanelInstanceState } from '@ferretry/kernel/manifest';
+import type { PanelInstanceGlyph, PanelInstanceState, PanelInstanceStatus } from '@ferretry/kernel/manifest';
 import type { PanelRef } from '../layout/engine.ts';
 
 /** The chat's own chip: always first, always there. */
@@ -15,6 +15,13 @@ export interface PhoneTab {
   readonly opener?: string;
   readonly state?: PanelInstanceState;
   readonly inUse?: boolean;
+  /** The panel that owns an instance tab (`terminals.terminals`); absent on a panel's own tab. */
+  readonly panel?: string;
+  /** What the panel says the instance is doing, its kind, and the page's own icon (`workspace-instances.ts`). */
+  readonly status?: PanelInstanceStatus;
+  readonly glyph?: PanelInstanceGlyph;
+  readonly favicon?: string;
+  readonly iconNote?: string;
 }
 
 /** What a tab says besides its name, as one line for its tooltip and the grid: "Opened by Kit · in use · ended". */
@@ -23,6 +30,7 @@ export function tabNote(tab: PhoneTab): string {
   if (tab.opener !== undefined) parts.push(`Opened by ${tab.opener}`);
   if (tab.inUse === true) parts.push('in use');
   if (tab.state === 'ended') parts.push('ended');
+  if (tab.iconNote !== undefined) parts.push(tab.iconNote);
   return parts.join(' · ');
 }
 
@@ -44,8 +52,10 @@ const KNOWN: Readonly<Record<string, { readonly label: string; readonly rank: nu
   'ferret-warden': { label: 'Warden', rank: 6 },
   'mcp-servers': { label: 'MCP', rank: 6 },
   helpers: { label: 'Helpers', rank: 6 },
+  pack: { label: 'Pack', rank: 6 },
   skills: { label: 'Skills', rank: 6 },
   usage: { label: 'Usage', rank: 6 },
+  context: { label: 'Context', rank: 6 },
   insights: { label: 'Insights', rank: 6 },
 };
 
@@ -88,6 +98,10 @@ export interface NewTabChoice {
   readonly label: string;
   /** The panel that owns the act. */
   readonly panel: string;
+  /** The owning panel's id (`browser`), which names its icon. */
+  readonly panelId: string;
+  /** The group it is filed under in the + menu (`Live`, `Work`, …): `groupTabs`' own groups. */
+  readonly group: string;
   readonly action?: PanelAction;
 }
 
@@ -100,29 +114,52 @@ const CHOICES: readonly {
   readonly panelId: string;
   readonly action?: PanelAction;
 }[] = [
-  { id: 'new-terminal', label: 'Terminal', panelId: 'terminals', action: 'new-terminal' },
-  { id: 'new-browser', label: 'Browser', panelId: 'browser', action: 'new-page' },
+  { id: 'new-terminal', label: 'New terminal', panelId: 'terminals', action: 'new-terminal' },
+  { id: 'new-browser', label: 'New page', panelId: 'browser', action: 'new-page' },
   { id: 'open-file', label: 'Files', panelId: 'files' },
 ];
 
-/** Open actions for the panels the layout places; the row groups secondary panels under More. */
+/**
+ * EVERY PANEL THE LAYOUT PLACES, as a "+" choice: the acts that open a new thing (a terminal, a page) and Files first, then the
+ * rest, all filed under the groups the tab bar already uses (`GROUPS`). The menu lists them all at once; there is no second step.
+ */
 export function newTabChoices(panels: readonly PanelRef[]): readonly NewTabChoice[] {
-  const choices: NewTabChoice[] = [];
-  for (const choice of CHOICES) {
+  const choices: (NewTabChoice & { readonly rank: readonly [number, number, number] })[] = [];
+  const add = (choice: Omit<NewTabChoice, 'group'>, act: number, rank: number): void => {
+    const group = groupIndexOf(choice.panelId);
+    choices.push({ ...choice, group: GROUPS[group]?.label ?? OTHER_GROUP, rank: [group, act, rank] });
+  };
+  for (const [index, choice] of CHOICES.entries()) {
     const panel = panels.find(candidate => candidate.id === choice.panelId);
     if (panel === undefined) continue;
-    choices.push({
-      id: choice.id,
-      label: choice.label,
-      panel: panelKey(panel),
-      ...(choice.action === undefined ? {} : { action: choice.action }),
-    });
+    add(
+      {
+        id: choice.id,
+        label: choice.label,
+        panel: panelKey(panel),
+        panelId: panel.id,
+        ...(choice.action === undefined ? {} : { action: choice.action }),
+      },
+      0,
+      index,
+    );
   }
-  for (const panel of panels) {
+  for (const [index, panel] of panels.entries()) {
     if (CHOICES.some(choice => choice.panelId === panel.id)) continue;
-    choices.push({ id: panelKey(panel), panel: panelKey(panel), label: KNOWN[panel.id]?.label ?? titleOf(panel.id) });
+    add(
+      {
+        id: panelKey(panel),
+        panel: panelKey(panel),
+        panelId: panel.id,
+        label: KNOWN[panel.id]?.label ?? titleOf(panel.id),
+      },
+      1,
+      index,
+    );
   }
-  return choices;
+  return choices
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2])
+    .map(({ rank: _rank, ...choice }) => choice);
 }
 
 /** The tab a chip key names, or Chat when it names nothing now (a panel the layout no longer places). */
@@ -203,19 +240,19 @@ export function revealPanel(panels: readonly PanelRef[], panelId: string): void 
 export const addressNamesFile = (search: string): boolean => (new URLSearchParams(search).get('file') ?? '') !== '';
 
 /**
- * THE SIDE COLUMN'S TAB GROUPS. Thirteen tabs in one row read as a jumble, so each is filed under what it is FOR: Live (what the
+ * THE SIDE COLUMN'S TAB GROUPS. Twenty tabs in one row read as a jumble, so each is filed under what it is FOR: Live (what the
  * agent is running now), Work (what it was asked and who helps), Setup (what it may use and how it is told) and Stats (what it
  * cost and learned). The groups and their tabs are in this order; a panel nobody filed here goes last, under Other, in the
  * layout's order. Console is first, so it is still the tab the column opens on.
  */
 const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
   { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files', 'phones'] },
-  { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'helpers'] },
+  { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'helpers', 'pack'] },
   {
     label: 'Setup',
     panels: ['ferret-info', 'ferret-runtime', 'ferret-warden', 'mcp-servers', 'skills', 'instructions'],
   },
-  { label: 'Stats', panels: ['usage', 'insights'] },
+  { label: 'Stats', panels: ['usage', 'context', 'time', 'insights'] },
 ];
 const OTHER_GROUP = 'Other';
 
@@ -224,8 +261,14 @@ export interface TabGroup {
   readonly tabs: readonly PhoneTab[];
 }
 
-/** A tab key's panel id (`terminals.console` → `console`). */
-const panelIdOf = (key: string): string => key.slice(key.indexOf('.') + 1);
+/** A tab key's panel id (`terminals.console` → `console`; an instance's `terminals.terminals:t1` → `terminals`). */
+export const panelIdOf = (key: string): string => key.slice(key.indexOf('.') + 1).split(':', 1)[0] ?? key;
+
+/** Which group a panel id is filed under: its index in `GROUPS`, or past the end (Other). */
+const groupIndexOf = (panelId: string): number => {
+  const index = GROUPS.findIndex(group => group.panels.includes(panelId));
+  return index === -1 ? GROUPS.length : index;
+};
 
 /** The tabs filed under their groups, in the groups' order; a group with no tab here is left out. */
 export function groupTabs(tabs: readonly PhoneTab[]): readonly TabGroup[] {

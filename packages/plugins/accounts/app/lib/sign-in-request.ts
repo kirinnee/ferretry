@@ -55,16 +55,19 @@ export const raiseKeyOf = (answer: unknown): string | undefined => {
   return parsed.success ? parsed.data.raiseKey : undefined;
 };
 
-/** The three cards the modal draws; every other Accounts ask stays on the ask page. */
+/** The cards the modal draws; every other Accounts ask stays on the ask page. */
 export type RequestCardRef = Extract<
   SignInApprovalRef,
-  { kind: 'phone-approval' | 'recipe-proposal' | 'two-factor-seed' }
+  { kind: 'phone-approval' | 'recipe-proposal' | 'two-factor-seed' | 'copy-save' }
 >;
 
 /** The card a raise key names, when it is one the modal draws. */
 export function requestCardOf(key: string | undefined): RequestCardRef | undefined {
   const ref = signInApprovalRefOfKey(key);
-  return ref?.kind === 'phone-approval' || ref?.kind === 'recipe-proposal' || ref?.kind === 'two-factor-seed'
+  return ref?.kind === 'phone-approval' ||
+    ref?.kind === 'recipe-proposal' ||
+    ref?.kind === 'two-factor-seed' ||
+    ref?.kind === 'copy-save'
     ? ref
     : undefined;
 }
@@ -74,6 +77,7 @@ export const REQUEST_TITLE: Readonly<Record<RequestCardRef['kind'], string>> = {
   'phone-approval': 'Approve on your phone',
   'recipe-proposal': 'Sign-in recipe suggestion',
   'two-factor-seed': 'Save a 2FA key',
+  'copy-save': 'Save a copy on an account',
 };
 
 /** A phone approval is a code that expires in seconds, like a typed one: it comes first. A recipe or a seed can wait. */

@@ -165,7 +165,7 @@ function claudeUsage(
   const tokenValues = [inputTokens, outputTokens, cachedInputTokens, cacheCreationInputTokens].filter(
     (value): value is number => value !== undefined,
   );
-  if (tokenValues.length === 0 || tokenValues.every(value => value === 0)) {
+  if (tokenValues.length === 4 && tokenValues.every(value => value === 0)) {
     return undefined;
   }
 
@@ -176,6 +176,7 @@ function claudeUsage(
   return {
     ...claudeMetadata(record, message, 'system', undefined, context),
     kind: 'usage',
+    cachePolicy: 'write-ttl',
     usage: {
       inputTokens,
       outputTokens,
@@ -189,9 +190,20 @@ function claudeUsage(
   };
 }
 
+export interface ClaudeParserOptions {
+  /**
+   * Read the end of a background command that Claude Code queues as an attachment while it is busy (`commandMode:
+   * 'task-notification'`) as a message of its own. Only the timeline asks for it: the chat never shows these.
+   */
+  readonly endReports?: boolean;
+}
+
 /** Pure Claude Code JSONL parser implementing the shared transcript contract. */
 export class ClaudeTranscriptParser implements TranscriptParser {
   readonly harness = 'claude' as const;
+
+  constructor(private readonly options: ClaudeParserOptions = {}) {}
+
   /**
    * Claude Code's own copy of what a tool returned (a file's whole text, an edit's structured patch of
    * tens of thousands of lines). Every event is made from `message`, which carries the same result.
@@ -246,6 +258,20 @@ export class ClaudeTranscriptParser implements TranscriptParser {
       // A message through Ferretry's own channel is a person's words in all but the wrapper (see channel.ts): it draws as
       // the typed message it carries.
       const channelled = isFerretryChannelOrigin(origin);
+      if (
+        this.options.endReports === true &&
+        attachment?.type === 'queued_command' &&
+        attachment.commandMode === 'task-notification' &&
+        typeof attachment.prompt === 'string'
+      ) {
+        events.push({
+          ...metadata('user'),
+          kind: 'message',
+          text: attachment.prompt,
+          inputSource: 'native-queue',
+        });
+        return { events, issues, recognized: true };
+      }
       if (
         attachment?.type === 'queued_command' &&
         attachment.commandMode === 'prompt' &&

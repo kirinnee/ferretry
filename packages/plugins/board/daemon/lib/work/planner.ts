@@ -10,7 +10,6 @@ import { InstantSchema } from '@ferretry/std';
 import {
   type BoardProjectId,
   type WorkIntent,
-  type LaneSet,
   type RoundRole,
   type Task,
   type TaskId,
@@ -63,8 +62,6 @@ export interface PlannerPorts {
    * still at it.
    */
   readonly board: (live: ReadonlySet<string>) => Promise<WorkSnapshot>;
-  /** The lane sets of these projects. It may throw for a damaged one: the planner asks ONE project at a time and leaves a project it cannot read alone. */
-  readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
   /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
   readonly live: () => Promise<ReadonlySet<string>>;
   /**
@@ -96,8 +93,6 @@ export interface PlannerPorts {
    * task is then planned again. Absent: a refusal is cleared only by a moved config or a person's move.
    */
   readonly refusalCleared?: (task: WorkTask, code: WorkRefusalCode) => Promise<boolean>;
-  /** The open ask of each task that has one. */
-  readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
   readonly work: () => WorkConfig;
   /**
@@ -171,14 +166,8 @@ interface Computed {
   readonly plan: Plan;
   readonly byId: ReadonlyMap<TaskId, WorkTask>;
   readonly unread: Unread;
-  /** The projects left alone this pass, each with why (lanes unreadable, or a money figure the scheduler cannot hold). */
+  /** The projects left alone this pass, each with why (a money figure the scheduler cannot hold). */
   readonly closed: ReadonlyMap<string, string>;
-}
-
-/** The lane sets of some projects, read one project at a time: the ones that could be read, and the sentence why for each that could not. */
-interface LaneRead {
-  readonly sets: Map<BoardProjectId, LaneSet>;
-  readonly unreadable: Map<string, string>;
 }
 
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
@@ -204,7 +193,7 @@ const limitUnread = (work: WorkConfig, project: string, unread: Unread): boolean
 type Decision = 'stall' | 'resume' | 'keep' | 'none';
 
 /**
- * The stalled tasks that must STAY stalled: a spend limit applies and cannot be read, and nobody works the task (an outage never
+ * The stalled tasks that must STAY stalled: the owner has yet to dispose of a task the rounds stopped (its `ownerHold`), or a spend limit applies and cannot be read, and nobody works the task (an outage never
  * clears a spend stall, and one a live ferret or a round works is not waiting for anything: it runs). The scheduler reads them as
  * absent, so they neither reserve a slot nor nominate a victim; the same set is what a tick leaves and a preview reports as kept.
  */
@@ -217,7 +206,10 @@ const mustStayStalled = (
   new Set(
     tasks
       .filter(task => task.work.stage === 'stalled' && task.work.resumeTo === 'work')
-      .filter(task => !held.has(task.id) && limitUnread(work, task.projectId, unread))
+      // A task the rounds stopped waits for the owner, whoever holds a slot and whatever the spend: a free slot is no disposition.
+      .filter(
+        task => task.work.ownerHold !== undefined || (!held.has(task.id) && limitUnread(work, task.projectId, unread)),
+      )
       .map(task => task.id),
   );
 
@@ -259,11 +251,6 @@ const decisionsOf = (computed: Computed): Decisions => {
   }
   return { stall: made.stalled, why: new Map(made.stalled.map(each => [each.card, each.why])), resume, kept };
 };
-
-/** The local tasks a task's dependencies point at: where each sits decides which lane sets are read. */
-const targetsOf = (task: Task, index: BoardIndex): readonly TaskId[] => [
-  ...new Set(task.dependsOn.filter(each => index.isLocal(each.task)).map(each => each.task.id)),
-];
 
 /** One pure rule of a write: the task as it is read, and the instant, make the write (or say there is none). */
 type Make = (task: WorkTask, now: string) => PlanWrite;
@@ -445,9 +432,6 @@ export class WorkPlanner {
       machine: work.capacity.machine.usdPerDay !== undefined,
       projects: projects.filter(project => projectUsdPerDay(work, project) !== undefined),
     };
-    // A dependency waits on its TARGET's lane, so the lane set of the project a target is in is needed whatever that project is
-    // (a legacy task in a project with no Work included); only spend stays scoped to the Work projects.
-    const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
     const roles = board.roles ?? (await this.readRoles(live, say));
     if ('problem' in roles) return roles;
     const mode = this.modeOf(work);
@@ -456,10 +440,6 @@ export class WorkPlanner {
       return { problem: 'dispatch changed during the board read: it is planned again next tick' };
     const weights = dispatching ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
     if ('problem' in weights) return weights;
-    const [lanes, asks] = await Promise.all([
-      this.readLanes([...new Set([...projects, ...targets])]),
-      this.ports.asks(),
-    ]);
     const spent = await this.spentIn(scopes, say);
     // The ONE occupancy list: who works what, from the roster, the rounds and the OPEN intents. The plan, the resume rule, a task's
     // state and the unit steps all read it.
@@ -471,27 +451,21 @@ export class WorkPlanner {
       : undefined;
     const facts: PlanFacts = {
       index,
-      laneSets: lanes.sets,
       holdings,
       startFerrets: weights,
       ...(dispatching ? { dispatching: true } : {}),
       ...(units === undefined ? {} : { units }),
       ...(dispatching ? { cannotStart: await this.refusals(workTasks, digest, say) } : {}),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
-      asks,
       work,
       spent: spent.spent,
-      unreadable: lanes.unreadable,
     };
     const input = toScheduleInput(tasks, facts);
     if (!input.ok) return { problem: input.error };
     const now = InstantSchema.parse(at);
     const closed = closedProjects(tasks, facts);
     // A project the scheduler could not be told about says so, once, naming it; every other project plans on.
-    for (const [project, why] of lanes.unreadable)
-      say.warn(`the planner could not read the lanes of project ${project}: ${why}`);
-    for (const [project, why] of closed)
-      if (!lanes.unreadable.has(project)) say.warn(`the planner left project ${project} alone: ${why}`);
+    for (const [project, why] of closed) say.warn(`the planner left project ${project} alone: ${why}`);
     const byId = new Map(workTasks.map(task => [task.id, task]));
     const open = (id: TaskId): boolean => !closed.has(byId.get(id)?.projectId ?? '');
     const planned = plan(input.value, now);
@@ -720,28 +694,6 @@ export class WorkPlanner {
       say.warn(`the planner could not read the round roles: ${why}`);
       return { problem: `round roles unknown, so nothing was planned: ${why}` };
     }
-  }
-
-  /**
-   * The lane sets of these projects, ONE project at a time: a damaged lane file leaves THAT project unreadable (said once by
-   * the caller) and never stops the others. A project without a lane set is simply absent, as before.
-   */
-  private async readLanes(projects: readonly BoardProjectId[]): Promise<LaneRead> {
-    const read: LaneRead = { sets: new Map(), unreadable: new Map() };
-    const answers = await Promise.all(
-      projects.map(async project => {
-        try {
-          return { project, sets: await this.ports.laneSets([project]), why: undefined };
-        } catch (error) {
-          return { project, sets: undefined, why: wordsOf(error) };
-        }
-      }),
-    );
-    for (const answer of answers) {
-      if (answer.sets === undefined) read.unreadable.set(answer.project, answer.why);
-      else for (const [project, set] of answer.sets) read.sets.set(project, set);
-    }
-    return read;
   }
 
   /**

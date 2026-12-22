@@ -665,20 +665,23 @@ describe('what nix says about a flake, for an update', () => {
   });
 
   test('a build’s state: unknown, building, ready; a failure is remembered until one succeeds', async () => {
-    const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
     const { spawn } = spawnOf([said('', 1), said(`${store}/x\n`)]);
     const programs = programsOf(spawn as never);
+    // A build settles in the background; a fixed 5 ms sleep lost that race on a loaded server (train 16, l2-b).
+    const settle = async (from: string) => {
+      for (let tries = 0; tries < 200 && programs.state(FLAKE).state === from; tries++) await Bun.sleep(25);
+    };
     expect(programs.state(FLAKE)).toEqual({ state: 'unknown' });
     programs.prepare(FLAKE, 'aws');
     expect(programs.state(FLAKE)).toEqual({ state: 'building' });
-    await settle();
+    await settle('building');
     expect(programs.state(FLAKE)).toMatchObject({
       state: 'failed',
       sentence: expect.stringContaining('did not build'),
     });
     programs.prepare(FLAKE, 'aws');
     expect(programs.state(FLAKE).state).toBe('failed');
-    await settle();
+    await settle('failed'); // the failure stays shown while the retry builds
     expect(programs.state(FLAKE)).toEqual({ state: 'ready' });
   });
 });
@@ -686,7 +689,6 @@ describe('what nix says about a flake, for an update', () => {
 describe('a built program is kept before it counts as ready', () => {
   const flake = { ref: 'nixpkgs#jq', lock: `sha256-${'A'.repeat(43)}=` };
   const built = () => ({ exitCode: 0, signal: null, stdout: `${store}/x-jq\n`, stderr: '' });
-  const settle = () => Bun.sleep(50);
   // A build finishes in the background; a fixed sleep lost that race on slow CI runners (int-after at 6ec95d7be0, twice).
   const settledOf = async <F>(programs: { state(of: F): { state: string } }, of: F) => {
     for (let tries = 0; tries < 200 && programs.state(of).state === 'building'; tries++) await Bun.sleep(25);
@@ -719,7 +721,8 @@ describe('a built program is kept before it counts as ready', () => {
     programs.prepare(flake, 'jq');
     expect(programs.building()).toEqual([flake]);
     gate.resolve();
-    await settle();
+    // The build ends on real file work, so wait for the end itself (bounded by the test timeout), never a fixed time.
+    while (programs.building().length > 0) await Bun.sleep(5);
     expect(args[0]?.slice(0, 4)).toEqual(['build', '--out-link', `${store}/builds/k/out`, '--print-out-paths']);
     expect(programs.building()).toEqual([]);
     expect(kept.seen).toEqual([`built ${store}/x-jq`]);

@@ -123,7 +123,7 @@ describe('SendMessageController', () => {
       );
     const unconfirmed = parts({ statuses: [record('unaccounted')] });
     await unconfirmed.controller().execute('hadi', { message: 'hi', wait: true });
-    should(unconfirmed.lines.some(line => line.includes('unconfirmed'))).be.true();
+    should(unconfirmed.lines.some(line => line.includes('not sure it arrived'))).be.true();
   });
 
   it('should say a send with no id cannot be waited on', async () => {

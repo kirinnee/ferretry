@@ -14,10 +14,9 @@ import {
 } from '../../../contract/index.ts';
 import { freeWorldBlock, putWorldBlock } from '../../../daemon/lib/work/blocks-service.ts';
 import { freedEventOf } from '../../../daemon/lib/work/open.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../board/support.ts';
+import { boardTask, MACHINE, NOW } from '../board/support.ts';
 import { workTask } from '../../support/work.ts';
 
-const sets = new Map([[PROJECT, lanes(PROJECT)]]);
 const index = (...tasks: Task[]): BoardIndex => new BoardIndex(tasks, MACHINE);
 const dep = (id: string, until: string, over: Partial<BoardDependency> = {}): BoardDependency => ({
   task: { id },
@@ -28,9 +27,7 @@ const context = (all: BoardIndex): TaskContext => ({
   now: NOW,
   actor: { kind: 'owner' },
   standing: 'owner',
-  laneSet: lanes(PROJECT),
   index: all,
-  laneSets: sets,
 });
 const run = (task: Task, action: unknown, others: Task[] = []): Task => {
   const outcome = applyAction(task, action as never, context(index(task, ...others)));
@@ -111,16 +108,16 @@ describe('one block per (task, target); every write that leaves an entry open is
 
   test('an edge freed by a derived event still counts for the cycle check (a task moved back re-opens it)', () => {
     // F2 waits on F1 (build-after) and F1 sits in Merged, so the wait reads freed now. F1 -> F2 must still be refused.
-    const shipped = f1({ laneId: 'merged' });
-    const waiting = f2({ laneId: 'implement', dependsOn: [dep('F1', 'build-after')] });
-    expect(blockedBy(waiting, index(shipped, waiting), sets)).toEqual([]);
+    const shipped = f1({ laneId: 'built' });
+    const waiting = f2({ laneId: 'doing', dependsOn: [dep('F1', 'build-after')] });
+    expect(blockedBy(waiting, index(shipped, waiting))).toEqual([]);
     expect(() => run(shipped, block('build-after'), [waiting])).toThrow('&F1 -> &F2 -> &F1');
   });
 
   test('the same for a spec-after wait on a task that has left the backlog', () => {
-    const approved = f1({ laneId: 'implement' });
+    const approved = f1({ laneId: 'doing' });
     const waiting = f2({ dependsOn: [dep('F1', 'spec-after')] });
-    expect(blockedBy(waiting, index(approved, waiting), sets)).toEqual([]);
+    expect(blockedBy(waiting, index(approved, waiting))).toEqual([]);
     expect(() => run(approved, block('spec-after'), [waiting])).toThrow('&F1 -> &F2 -> &F1');
   });
 
@@ -134,7 +131,7 @@ describe('a freed block is read from its real event', () => {
   const act = (stage: 'done' | 'work') => workTask({ kind: 'act', stage }, { id: 'F2' });
   const waits = (until: string, over: Partial<BoardDependency> = {}) => f1({ dependsOn: [dep('F2', until, over)] });
   const held = (until: string, target: Task, over: Partial<BoardDependency> = {}): number =>
-    blockedBy(waits(until, over), index(waits(until, over), target), sets).length;
+    blockedBy(waits(until, over), index(waits(until, over), target)).length;
 
   test.each(['build-after', 'proven-after', 'release-after'])(
     '%s is not freed by an act that is merely done',
@@ -165,12 +162,12 @@ describe('a freed block is read from its real event', () => {
     expect(held('build-after', built)).toBe(0);
     expect(held('proven-after', built)).toBe(1);
     expect(held('release-after', built)).toBe(1);
-    expect(targetEvents(built, sets, true).released).toBe(true);
+    expect(targetEvents(built, true).released).toBe(true);
     // a make task at done IS built (its stage says so), so a linked release frees it; with no release, nothing does
-    expect(targetEvents(workTask({ stage: 'done' }, { id: 'F2' }), sets, true).released).toBe(true);
-    expect(targetEvents(workTask({ stage: 'done' }, { id: 'F2' }), sets, false).released).toBe(false);
-    expect(targetEvents(workTask({ stage: 'work' }, { id: 'F2' }), sets, true).released).toBe(false);
-    expect(targetEvents(workTask({ stage: 'proven', milestones: { builtAt: NOW } }), sets, false).proven).toBe(true);
+    expect(targetEvents(workTask({ stage: 'done' }, { id: 'F2' }), true).released).toBe(true);
+    expect(targetEvents(workTask({ stage: 'done' }, { id: 'F2' }), false).released).toBe(false);
+    expect(targetEvents(workTask({ stage: 'work' }, { id: 'F2' }), true).released).toBe(false);
+    expect(targetEvents(workTask({ stage: 'proven', milestones: { builtAt: NOW } }), false).proven).toBe(true);
   });
 });
 
@@ -212,7 +209,7 @@ describe('custom kinds', () => {
     const done = workTask({ kind: 'act', stage: 'done' }, { id: 'F2' });
     const waiting = f1({ dependsOn: [dep('F2', 'done')] });
     expect(freedEventOf('done', undefined)).toBe('by-hand');
-    expect(blockedBy(waiting, index(waiting, done), sets)).toEqual([{ id: 'F2' }]);
+    expect(blockedBy(waiting, index(waiting, done))).toEqual([{ id: 'F2' }]);
     const world = putWorldBlock(f1(), { kind: 'done', note: 'x' }, NOW).worldBlocks[0];
     expect(world).toMatchObject({ kind: 'done', freedBy: 'by-hand' });
   });

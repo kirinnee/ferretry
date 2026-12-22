@@ -1,5 +1,12 @@
 import { describe, it } from 'bun:test';
-import { deviceStanding, ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
+import {
+  deviceStanding,
+  ferretStanding,
+  governedDeviceStanding,
+  ownerStanding,
+} from '@ferretry/core-gate/contract/testing';
+import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
+import { testArrival, device as testDevice } from '@ferretry/kernel/testing';
 import {
   ApiError,
   type ApiResponse,
@@ -9,7 +16,7 @@ import {
   type LocalArrival,
 } from '@ferretry/kernel/contract';
 import should from 'should';
-import { MAX_SECRET_VALUE_LENGTH } from '../../../../../contract/index.ts';
+import { MAX_SECRET_VALUE_LENGTH, type SecretCloneAccounts } from '../../../../../contract/index.ts';
 import manifest from '../../../../../manifest.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import { MAX_REQUEST_BODY_BYTES } from '../../../../../daemon/lib/api/body.ts';
@@ -19,10 +26,20 @@ import { ChildEnvironments } from '../../../../../daemon/lib/secrets/child-envir
 import { NO_REFERENCES } from '../../../../../daemon/lib/secrets/view.ts';
 import { SecretDirectory, SecretVault } from '../../../../../daemon/lib/secrets/vault.ts';
 import { SecretExportService, SecretImportService } from '../../../../../daemon/lib/secrets/clone.ts';
-import { SecretStoreError } from '../../../../../daemon/lib/secrets/types.ts';
+import { SecretStoreError, type SecretDocumentStore } from '../../../../../daemon/lib/secrets/types.ts';
+import { FileSecretDocumentStore } from '../../../../../daemon/adapters/secrets/file-secret-document-store.ts';
+import type { SealedFiles } from '../../../../../daemon/adapters/secrets/kernel-sealed-files.ts';
 import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
 import { ConfigSecretLimits } from '../../../../../daemon/adapters/secrets/config-secret-limits.ts';
-import { EchoSecretChildRunner, FakeSecretCipher, fakeLimitsConfig, MemorySecretDocuments } from '../../support.ts';
+import { EveryTerminalMarks } from '../../../../../daemon/lib/secrets/every-terminal.ts';
+import {
+  cloneIdentity,
+  EchoSecretChildRunner,
+  FakeSecretCipher,
+  fakeLimitsConfig,
+  MemoryEveryTerminalStore,
+  MemorySecretDocuments,
+} from '../../support.ts';
 
 /**
  * The secret routes (today's `tests/unit/runtime/mounts/secrets.test.ts` and `secrets-agent-caller.test.ts`), at
@@ -49,21 +66,29 @@ async function makeIdentity(): Promise<DaemonIdentity> {
   );
 }
 
+/** What a person asks a target to open: an import for these names from that source machine. */
+const openBody = (source: DaemonIdentity | undefined, names: readonly string[] = ['API_KEY']) => ({
+  sourceDaemonId: source?.daemonId ?? `fy_daemon_${'S'.repeat(43)}`,
+  names,
+});
+
 function subsystem(
-  documents = new MemorySecretDocuments(),
+  documents: SecretDocumentStore = new MemorySecretDocuments(),
   identityKey?: DaemonIdentity,
   callerFor: (ferret: string | undefined) => Promise<{ ferret?: string; project?: string }> = async () => ({}),
+  clock = CLOCK,
+  accounts?: SecretCloneAccounts,
 ) {
   const cipher = new FakeSecretCipher();
-  const directory = new SecretDirectory(documents, cipher, CLOCK);
+  const directory = new SecretDirectory(documents, cipher, clock);
   const vault = new SecretVault(documents, cipher);
   const runner = new EchoSecretChildRunner(ENVS, env => `token=${env.TOKEN ?? ''}`);
   const crypto = CLONE_CRYPTO;
-  const identity = { load: async () => identityKey };
+  const identity = cloneIdentity(crypto, identityKey);
   let changes = 0;
   let seals = 0;
   // Counts every seal that actually ran, so a refusal before it is visible as zero.
-  const exports = new SecretExportService({ crypto, identity, vault, clock: CLOCK });
+  const exports = new SecretExportService({ crypto, identity, vault, directory, clock, accounts: () => accounts });
   const seal = exports.seal.bind(exports);
   Object.assign(exports, {
     seal: async (...args: Parameters<typeof seal>) => {
@@ -76,8 +101,13 @@ function subsystem(
     directory,
     references: NO_REFERENCES,
     uses: new SecretUseService(vault, runner, ENVS),
-    imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
+    imports: new SecretImportService({ crypto, identity, directory, clock, accounts: () => accounts }),
     exports,
+    everyTerminal: new EveryTerminalMarks(
+      new MemoryEveryTerminalStore(),
+      async name => await vault.openEntry(name),
+      () => false,
+    ),
     limits,
     changed: () => {
       changes += 1;
@@ -86,7 +116,7 @@ function subsystem(
     projectOf: async () => undefined,
     scopeNoted: () => () => undefined,
   });
-  return { directory, handlers, runner, changes: () => changes, seals: () => seals };
+  return { directory, vault, handlers, runner, changes: () => changes, seals: () => seals };
 }
 
 /** A call as the kernel hands one to a handler: the request, the raw path parameters, Gate's standing. */
@@ -130,7 +160,7 @@ async function refusal(work: Promise<ApiResponse>): Promise<ApiError> {
 const descriptor = (key: string) => manifest.actions.routes.find(route => route.key === key);
 
 describe('the secret routes', () => {
-  it('S6 S28 no route returns a value: there is no read of one secret, and a listing carries names and instants', async () => {
+  it('S6 S28 ordinary routes never return a value: listings carry names and instants', async () => {
     // Arrange
     const { directory, handlers } = subsystem();
     await directory.put('TOKEN', TOKEN);
@@ -146,7 +176,7 @@ describe('the secret routes', () => {
     ]);
   });
 
-  it('S28 the app never receives a value: write-only in, and only the mask or the summary ever comes back out', async () => {
+  it('S28 management and use responses contain only a mask or summary', async () => {
     // Arrange
     const { handlers } = subsystem();
 
@@ -245,7 +275,9 @@ describe('the secret routes', () => {
     const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
     const target = subsystem(new MemorySecretDocuments(), targetIdentity);
     await prepare({ source: source.directory, target: target.directory });
-    const opened = await target.handlers['POST /v1/secrets/imports'](call(ownerStanding()));
+    const opened = await target.handlers['POST /v1/secrets/imports'](
+      call(ownerStanding(), openBody(sourceIdentity, names)),
+    );
     const offer = JSON.parse(opened.body) as { readonly importId: string };
     const exportPath = { importId: offer.importId };
     const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
@@ -332,9 +364,12 @@ describe('the secret routes', () => {
       governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' as const }) },
     };
     const offer = {
-      v: 1,
+      v: 2,
       importId: 'fy_secret_import_AAAAAAAAAAAAAAAAAAAAAA',
       daemonId: `fy_daemon_${'A'.repeat(43)}`,
+      sourceDaemonId: `fy_daemon_${'B'.repeat(43)}`,
+      scope: 'machine',
+      names: ['TOKEN'],
       identityKey: 'AAAA',
       publicKey: 'AAAA',
       expiresAt: '2026-01-01T00:05:00.000Z',
@@ -376,14 +411,17 @@ describe('the secret routes', () => {
     };
 
     /** A source machine and a real offer from a target, so a seal that runs produces a real bundle. */
-    async function sourceAndOffer() {
+    async function sourceAndOffer(offered: readonly string[] = ['API_KEY']) {
       const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
       const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
       const target = subsystem(new MemorySecretDocuments(), targetIdentity);
       await source.directory.put('API_KEY', TOKEN);
-      const opened = await target.handlers['POST /v1/secrets/imports'](call(ownerStanding()));
+      await source.directory.put('DB_PASSWORD', 'fake-value-db-password');
+      const opened = await target.handlers['POST /v1/secrets/imports'](
+        call(ownerStanding(), openBody(sourceIdentity, offered)),
+      );
       const offer = JSON.parse(opened.body) as { readonly importId: string };
-      const seal = (standing: ReturnType<typeof governedOn> | ReturnType<typeof ownerStanding>, names = ['API_KEY']) =>
+      const seal = (standing: ReturnType<typeof governedOn> | ReturnType<typeof ownerStanding>, names = offered) =>
         source.handlers['POST /v1/secrets/exports/:importId'](
           call(standing as never, { offer, names }, { importId: offer.importId }),
         );
@@ -483,8 +521,7 @@ describe('the secret routes', () => {
 
     it('S147 one passkey proof covers every key of a copy; a declined proof seals nothing and the next try asks again', async () => {
       // Arrange — two keys held, ONE fresh proof
-      const { source, seal } = await sourceAndOffer();
-      await source.directory.put('DB_PASSWORD', 'fake-value-db-password');
+      const { source, seal } = await sourceAndOffer(['API_KEY', 'DB_PASSWORD']);
       const proof = oneProof();
 
       // Act — one act naming both keys, then a device whose proof is gone
@@ -563,9 +600,24 @@ describe('the secret routes', () => {
 
   it('should answer identity_unavailable (503) while the kernel offers no identity to sign with', async () => {
     const { handlers } = subsystem();
-    const error = await refusal(handlers['POST /v1/secrets/imports'](call(ownerStanding())));
+    const error = await refusal(handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(undefined))));
     should(error.status).equal(503);
     should(error.code).equal('identity_unavailable');
+  });
+
+  it('refuses an export without governance before reading the offer or sealing anything', async () => {
+    const { handlers, seals } = subsystem();
+    const missing = { ...call(ownerStanding()), governance: undefined } as unknown as CallContext;
+    Object.assign(missing.request, {
+      text: async () => {
+        throw new Error('must not read the offer');
+      },
+    });
+
+    const error = await refusal(handlers['POST /v1/secrets/exports/:importId'](missing));
+
+    should([error.status, error.code]).eql([500, 'internal_error']);
+    should(seals()).equal(0);
   });
 });
 
@@ -622,7 +674,9 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
     const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
     const target = subsystem(new MemorySecretDocuments(), targetIdentity);
     await source.directory.put('API_KEY', TOKEN);
-    const offer = JSON.parse((await target.handlers['POST /v1/secrets/imports'](call(ownerStanding()))).body) as {
+    const offer = JSON.parse(
+      (await target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(sourceIdentity)))).body,
+    ) as {
       readonly importId: string;
     };
     const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
@@ -648,12 +702,13 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
     const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
     const target = subsystem(new MemorySecretDocuments(), targetIdentity);
     await source.directory.put('API_KEY', TOKEN);
-    const offered = async (machine: ReturnType<typeof subsystem>) =>
-      JSON.parse((await machine.handlers['POST /v1/secrets/imports'](call(ownerStanding()))).body) as {
-        readonly importId: string;
-      };
-    const there = await offered(target);
-    const here = await offered(source);
+    const offered = async (machine: ReturnType<typeof subsystem>, from: DaemonIdentity, names = ['API_KEY']) =>
+      JSON.parse(
+        (await machine.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(from, names)))).body,
+      ) as { readonly importId: string };
+    const there = await offered(target, sourceIdentity, ['MISSING']);
+    // An offer THIS machine opened (for the target as its source): it cannot seal to itself.
+    const here = await offered(source, targetIdentity);
 
     const missing = await refusal(
       source.handlers['POST /v1/secrets/exports/:importId'](
@@ -671,9 +726,248 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
   });
 });
 
+describe('source claims survive a restart and expire only with the acceptance window', () => {
+  async function setup() {
+    const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
+    let ms = Date.parse(CLOCK.now());
+    const clock = { now: () => new Date(ms).toISOString() } as unknown as Clock;
+    // Reconstruct the real document adapter on restart: merely sharing a memory store would miss a parser dropping claims.
+    const saved = new Map<string, string>([['key', 'fake-key']]);
+    const files: SealedFiles = {
+      readText: async file => saved.get(file),
+      writeText: async (file, text) => {
+        saved.set(file, text);
+      },
+    };
+    const restart = () => subsystem(new FileSecretDocumentStore(files), sourceIdentity, undefined, clock);
+    const source = restart();
+    const target = subsystem(new MemorySecretDocuments(), targetIdentity, undefined, clock);
+    await source.directory.put('API_KEY', TOKEN);
+    const open = async () =>
+      JSON.parse(
+        (await target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(sourceIdentity)))).body,
+      ) as { readonly importId: string; readonly expiresAt: string };
+    const seal = (machine: typeof source, offer: Awaited<ReturnType<typeof open>>) =>
+      machine.handlers['POST /v1/secrets/exports/:importId'](
+        call(ownerStanding(), { offer, names: ['API_KEY'] }, { importId: offer.importId }),
+      );
+    return {
+      source,
+      restart,
+      open,
+      seal,
+      advance: (delta: number) => {
+        ms += delta;
+      },
+    };
+  }
+
+  it('refuses a second acceptance of a live offer after restarting the source and changing its secrets', async () => {
+    const { source, restart, open, seal } = await setup();
+    const offer = await open();
+    should((await seal(source, offer)).status).equal(200);
+    await source.directory.put('OTHER_KEY', 'fake-other-secret');
+    await source.directory.remove('OTHER_KEY');
+
+    const again = await refusal(seal(restart(), offer));
+
+    should([again.status, again.code]).eql([409, 'import_spent']);
+    should(again.message).not.containEql(TOKEN);
+  });
+
+  it('refuses an in-flight claim after expiry even when another request has pruned its spent record', async () => {
+    const { source, restart, open, seal, advance } = await setup();
+    const offer = await open();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const values = source.vault.values.bind(source.vault);
+    let reads = 0;
+    Object.assign(source.vault, {
+      values: async () => {
+        if (reads++ === 0) {
+          entered.resolve();
+          await release.promise;
+        }
+        return await values();
+      },
+    });
+    const pending = seal(source, offer);
+    await entered.promise;
+    should((await seal(source, offer)).status).equal(200);
+    advance(6 * 60_000);
+    should((await seal(source, await open())).status).equal(200);
+    release.resolve();
+
+    const expired = await refusal(pending);
+    const afterRestart = await refusal(seal(restart(), offer));
+
+    should([expired.status, expired.code]).eql([410, 'offer_expired']);
+    should([afterRestart.status, afterRestart.code]).eql([410, 'offer_expired']);
+  });
+
+  it('keeps concurrent claims single-use and remembers the winner after restarting', async () => {
+    const { source, restart, open, seal } = await setup();
+    const offer = await open();
+
+    const answers = await Promise.allSettled([seal(source, offer), seal(source, offer)]);
+    const winners = answers.filter(answer => answer.status === 'fulfilled');
+    const losers = answers.filter(answer => answer.status === 'rejected');
+
+    should(winners.length).equal(1);
+    should(losers.length).equal(1);
+    should((losers[0] as PromiseRejectedResult).reason.code).equal('import_spent');
+    const again = await refusal(seal(restart(), offer));
+    should([again.status, again.code]).eql([409, 'import_spent']);
+  });
+});
+
+describe('one offer is for one source and one selection, and seals once (the whole offer is signed)', () => {
+  /** Three machines: the source the offer names, another that holds the same keys, and the target that opens it. */
+  async function machines() {
+    const [sourceIdentity, otherIdentity, targetIdentity] = await Promise.all([
+      makeIdentity(),
+      makeIdentity(),
+      makeIdentity(),
+    ]);
+    const source = subsystem(new MemorySecretDocuments(), sourceIdentity);
+    const other = subsystem(new MemorySecretDocuments(), otherIdentity);
+    const target = subsystem(new MemorySecretDocuments(), targetIdentity);
+    for (const machine of [source, other]) {
+      await machine.directory.put('API_KEY', TOKEN);
+      await machine.directory.put('DB_PASSWORD', 'fake-value-db-password');
+    }
+    const open = async (names: readonly string[]) => {
+      const opened = await target.handlers['POST /v1/secrets/imports'](
+        call(ownerStanding(), openBody(sourceIdentity, names)),
+      );
+      return JSON.parse(opened.body) as Record<string, unknown> & { readonly importId: string };
+    };
+    const seal = (
+      machine: typeof source,
+      offer: Record<string, unknown> & { readonly importId: string },
+      names: readonly string[],
+    ) =>
+      machine.handlers['POST /v1/secrets/exports/:importId'](
+        call(ownerStanding(), { offer, names }, { importId: offer.importId }),
+      );
+    return { source, other, target, open, seal, sourceIdentity };
+  }
+
+  it('answers the offer with the source, the scope and the names it was opened for', async () => {
+    const { open, sourceIdentity } = await machines();
+
+    const offer = await open(['API_KEY', 'DB_PASSWORD']);
+
+    should(offer).containEql({ sourceDaemonId: sourceIdentity.daemonId, scope: 'machine' });
+    should(offer.names).deepEqual(['API_KEY', 'DB_PASSWORD']);
+  });
+
+  it('refuses an offer signed for selection A when it is presented for selection B, and when A is edited into B', async () => {
+    // Arrange — the offer is for API_KEY alone; the source holds DB_PASSWORD too
+    const { source, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+
+    // Act
+    const other = await refusal(seal(source, offer, ['DB_PASSWORD']));
+    const wider = await refusal(seal(source, offer, ['API_KEY', 'DB_PASSWORD']));
+    const edited = await refusal(seal(source, { ...offer, names: ['DB_PASSWORD'] }, ['DB_PASSWORD']));
+
+    // Assert — each is refused as an offer that is not the target's word, and none consumed the offer
+    for (const error of [other, wider, edited]) should([error.status, error.code]).eql([400, 'offer_invalid']);
+    const sealed = await seal(source, offer, ['API_KEY']);
+    should(sealed.status).equal(200);
+    should((JSON.parse(sealed.body) as { names: string[] }).names).deepEqual(['API_KEY']);
+  });
+
+  it('refuses an offer opened for one source when another machine is asked to seal it, and when the source is edited', async () => {
+    // Arrange — the offer names the source machine; another machine holds the very same keys
+    const { source, other, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+
+    // Act
+    const elsewhere = await refusal(seal(other, offer, ['API_KEY']));
+    const retargeted = await refusal(
+      seal(other, { ...offer, sourceDaemonId: (await makeIdentity()).daemonId }, ['API_KEY']),
+    );
+
+    // Assert — and the machine it names still seals it
+    for (const error of [elsewhere, retargeted]) should([error.status, error.code]).eql([400, 'offer_invalid']);
+    should(other.seals()).equal(2);
+    should((await seal(source, offer, ['API_KEY'])).status).equal(200);
+  });
+
+  it('refuses a second seal of the same offer, even for the same selection, and seals no second bundle', async () => {
+    // Arrange
+    const { source, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+    const first = await seal(source, offer, ['API_KEY']);
+
+    // Act
+    const again = await refusal(seal(source, offer, ['API_KEY']));
+
+    // Assert
+    should(first.status).equal(200);
+    should([again.status, again.code]).eql([409, 'import_spent']);
+    should(again.message).not.containEql('bundle');
+  });
+
+  it('seals once when two requests race on one offer', async () => {
+    // Arrange
+    const { source, open, seal } = await machines();
+    const offer = await open(['API_KEY']);
+
+    // Act
+    const answers = await Promise.allSettled([seal(source, offer, ['API_KEY']), seal(source, offer, ['API_KEY'])]);
+
+    // Assert — one bundle, one refusal
+    should(answers.filter(answer => answer.status === 'fulfilled')).have.length(1);
+    const refused = answers.find(answer => answer.status === 'rejected') as PromiseRejectedResult;
+    should((refused.reason as ApiError).code).equal('import_spent');
+  });
+
+  it('refuses an open that names no source, extra fields, or a name that repeats', async () => {
+    const { target } = await machines();
+    const ids = await makeIdentity();
+    const bad: readonly unknown[] = [
+      undefined,
+      {},
+      { names: ['API_KEY'] },
+      { sourceDaemonId: ids.daemonId },
+      { sourceDaemonId: ids.daemonId, names: ['API_KEY', 'API_KEY'] },
+      { sourceDaemonId: ids.daemonId, names: ['API_KEY'], scope: 'ferret' },
+    ];
+
+    for (const body of bad) {
+      const error = await refusal(target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), body)));
+      should(error.status).equal(400);
+    }
+  });
+
+  it('opens an import with no names, for a copy of accounts alone, and signs the empty selection into the offer', async () => {
+    const { target } = await machines();
+    const ids = await makeIdentity();
+
+    const opened = await target.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(ids, [])));
+
+    should(opened.status).equal(201);
+    should(JSON.parse(opened.body)).match({ names: [], sourceDaemonId: ids.daemonId });
+  });
+
+  it('refuses an open that names this machine as the source: a machine cannot copy secrets to itself', async () => {
+    const identity = await makeIdentity();
+    const machine = subsystem(new MemorySecretDocuments(), identity);
+
+    const error = await refusal(
+      machine.handlers['POST /v1/secrets/imports'](call(ownerStanding(), openBody(identity))),
+    );
+
+    should([error.status, error.code]).eql([400, 'same_machine']);
+  });
+});
+
 describe('scoped secrets through the routes', () => {
   const PROJECT = '11111111-1111-4111-8111-111111111111';
-  const SCOPED = 'project:' + PROJECT + ':TOKEN';
+  const SCOPED = `project:${PROJECT}:TOKEN`;
 
   it('the owner sets a project and a ferret value; the answer names the scope and never the value', async () => {
     const { directory, handlers, changes } = subsystem();
@@ -719,7 +1013,7 @@ describe('scoped secrets through the routes', () => {
 
   it('the owner removes a project secret by its key and keeps a ferret one; a project secret cannot be kept', async () => {
     const { directory, handlers } = subsystem();
-    await directory.put('project:' + PROJECT + ':TOKEN', TOKEN);
+    await directory.put(`project:${PROJECT}:TOKEN`, TOKEN);
     await directory.put('ferret:f1:TOKEN', 'ferret-value-0001');
 
     const kept = await handlers['POST /v1/secrets/:name/keep'](
@@ -745,7 +1039,7 @@ describe('scoped secrets through the routes', () => {
     const callerFor = async (ferret: string | undefined) => (ferret === undefined ? {} : { ferret, project: PROJECT });
     const { directory, handlers } = subsystem(undefined, undefined, callerFor);
     await directory.put('TOKEN', 'machine-value-0001');
-    await directory.put('project:' + PROJECT + ':TOKEN', 'project-value-0002');
+    await directory.put(`project:${PROJECT}:TOKEN`, 'project-value-0002');
 
     const used = await handlers['POST /v1/secrets/use'](
       call(FERRET, { command: ['printenv', 'TOKEN'], cwd: '/srv/app', secrets: ['TOKEN'] }),
@@ -852,6 +1146,11 @@ describe('the secret routes: per-secret limits', () => {
         refusals: { refused: () => undefined },
       }),
       imports: undefined as never,
+      everyTerminal: new EveryTerminalMarks(
+        new MemoryEveryTerminalStore(),
+        async name => await new SecretVault(documents, cipher).openEntry(name),
+        () => false,
+      ),
       exports: undefined as never,
       limits,
       changed: () => undefined,
@@ -1034,5 +1333,484 @@ describe('the listing’s reach is the resolver’s, state by state', () => {
     const shown = await mix({});
 
     should(shown.rows).deepEqual(['machine:']);
+  });
+});
+
+describe('the secret routes: copying accounts (W4-4b)', () => {
+  const ACCOUNTS_MARKER = 'accounts-route-marker-5d1e';
+  const ASK = { ids: ['GITHUB'], seeds: true };
+  const hook: SecretCloneAccounts = {
+    seal: async (_ask, sealer) => await sealer.seal(new TextEncoder().encode(ACCOUNTS_MARKER)),
+    file: async (_opened, ask) => ({ imported: [...ask.ids], skipped: [] }),
+  };
+
+  async function machines() {
+    const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
+    const source = subsystem(new MemorySecretDocuments(), sourceIdentity, undefined, undefined, hook);
+    const target = subsystem(new MemorySecretDocuments(), targetIdentity, undefined, undefined, hook);
+    const opened = await target.handlers['POST /v1/secrets/imports'](
+      call(ownerStanding(), openBody(sourceIdentity, [])),
+    );
+    const offer = JSON.parse(opened.body) as { readonly importId: string };
+    return { source, target, offer };
+  }
+  /** A paired device over a remote session holding secrets.configure AND fleet.configure, with Gate's real grant rule. */
+  function governed(
+    claim: (act?: unknown, bound?: unknown) => boolean,
+  ): (body: unknown, importId: string) => CallContext {
+    return (body, importId) => {
+      const standing = governedDeviceStanding('phone', {});
+      const base = call({ ...standing, claimFreshStepUp: claim as never }, body, { importId });
+      const principal = standing.credential?.tokenClass === 'device' ? standing.credential.principal : undefined;
+      return { ...base, request: { ...base.request, arrival: testArrival(testDevice('phone')), principal } };
+    };
+  }
+
+  it('asks a governed device for the passkey for this act before it seals any account, every time', async () => {
+    const { source, offer } = await machines();
+    const asked: unknown[] = [];
+
+    const answer = await source.handlers['POST /v1/secrets/exports/:importId'](
+      governed((act, bound) => {
+        asked.push([act, bound]);
+        return false;
+      })({ offer, names: [], accounts: ASK }, offer.importId),
+    );
+
+    should(answer.status).equal(403);
+    const { demand } = JSON.parse(answer.body) as { demand: { act: string; subject: string } };
+    should(demand.act).equal('copy-accounts');
+    should(asked).deepEqual([['copy-accounts', demand.subject]]);
+    should(source.seals()).equal(0);
+  });
+
+  it('answers ciphertext only, and the target files it and relays handles', async () => {
+    const { source, target, offer } = await machines();
+
+    const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
+      governed(act => act === 'copy-accounts')({ offer, names: [], accounts: ASK }, offer.importId),
+    );
+    const { bundle } = JSON.parse(sealed.body) as { bundle: unknown };
+    const filed = await target.handlers['POST /v1/secrets/imports/:importId'](
+      governed(act => act === 'import-accounts')({ bundle }, offer.importId),
+    );
+
+    should(sealed.status).equal(200);
+    should(sealed.body).not.containEql(ACCOUNTS_MARKER);
+    should(JSON.parse(filed.body)).match({ accounts: { imported: ['GITHUB'], skipped: [] } });
+  });
+
+  it('never lets a ferret start or answer a copy of accounts', async () => {
+    const { source, target, offer } = await machines();
+
+    const start = await refusal(target.handlers['POST /v1/secrets/imports'](call(FERRET)));
+    const seal = await refusal(
+      source.handlers['POST /v1/secrets/exports/:importId'](
+        call(FERRET, { offer, names: [], accounts: ASK }, { importId: offer.importId }),
+      ),
+    );
+
+    should([start.status, seal.status]).deepEqual([403, 403]);
+    should(source.seals()).equal(0);
+  });
+
+  // BLOCKER 2 of the review of #4121: the TARGET files accounts and 2FA seeds only with its own passkey (import-accounts), one
+  // per machine, claimed BEFORE the import is spent.
+  describe('the target files accounts only with its own passkey', () => {
+    const IMPORT_SUBJECT = /^imp_[0-9a-f]{64}$/u;
+
+    async function sealedFor(ask: { ids: string[]; seeds: boolean }) {
+      const { source, target, offer } = await machines();
+      const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
+        governed(act => act === 'copy-accounts')({ offer, names: [], accounts: ask }, offer.importId),
+      );
+      return {
+        target,
+        offer,
+        bundle: (JSON.parse(sealed.body) as { bundle: { accounts: { seeds: boolean } } }).bundle,
+      };
+    }
+    const file = (target: Awaited<ReturnType<typeof machines>>['target'], context: CallContext) =>
+      target.handlers['POST /v1/secrets/imports/:importId'](context);
+
+    it('refuses the admin token: it holds no passkey, so nothing is filed and the import stays usable', async () => {
+      const { target, offer, bundle } = await sealedFor(ASK);
+
+      const refused = await refusal(file(target, call(ownerStanding(), { bundle }, { importId: offer.importId })));
+      const later = await file(target, governed(act => act === 'import-accounts')({ bundle }, offer.importId));
+
+      should(refused.status).equal(403);
+      should(later.status).equal(200);
+      should(JSON.parse(later.body)).match({ accounts: { imported: ['GITHUB'] } });
+    });
+
+    it('asks a governed device for import-accounts bound to this import, these accounts and these seeds, before the import is spent', async () => {
+      const { target, offer, bundle } = await sealedFor(ASK);
+      const asked: unknown[] = [];
+
+      const answer = await file(
+        target,
+        governed((act, bound) => {
+          asked.push([act, bound]);
+          return false;
+        })({ bundle }, offer.importId),
+      );
+
+      should(answer.status).equal(403);
+      const { demand } = JSON.parse(answer.body) as { demand: { act: string; subject: string; summary: string } };
+      should(demand.act).equal('import-accounts');
+      should(demand.subject).match(IMPORT_SUBJECT);
+      should(demand.summary).containEql('1 account');
+      should(demand.summary).containEql('with 2FA seeds');
+      should(asked).deepEqual([['import-accounts', demand.subject]]);
+      // A refused passkey leaves the import usable until it expires.
+      const later = await file(target, governed(act => act === 'import-accounts')({ bundle }, offer.importId));
+      should(later.status).equal(200);
+    });
+
+    it('a proof for one list or for "no seeds" cannot pay for another, and a carrier that edits the list is not filed', async () => {
+      const { target, offer, bundle } = await sealedFor(ASK);
+      const first = await file(target, governed(() => false)({ bundle }, offer.importId));
+      const { subject } = (JSON.parse(first.body) as { demand: { subject: string } }).demand;
+      const edited = { ...bundle, accounts: { ...bundle.accounts, seeds: false } };
+
+      const answer = await file(
+        target,
+        governed((act, bound) => act === 'import-accounts' && bound === subject)({ bundle: edited }, offer.importId),
+      );
+
+      should(answer.status).equal(403);
+      should(JSON.parse(answer.body).demand.subject).not.equal(subject);
+      const later = await file(
+        target,
+        governed((act, bound) => act === 'import-accounts' && bound === subject)({ bundle }, offer.importId),
+      );
+      should(later.status).equal(200);
+    });
+
+    it('a copy of secrets alone asks no passkey on the target', async () => {
+      const [sourceIdentity, targetIdentity] = await Promise.all([makeIdentity(), makeIdentity()]);
+      const source = subsystem(new MemorySecretDocuments(), sourceIdentity, undefined, undefined, hook);
+      const target = subsystem(new MemorySecretDocuments(), targetIdentity, undefined, undefined, hook);
+      await source.directory.put('API_KEY', TOKEN);
+      const opened = await target.handlers['POST /v1/secrets/imports'](
+        call(ownerStanding(), openBody(sourceIdentity, ['API_KEY'])),
+      );
+      const offer = JSON.parse(opened.body) as { importId: string };
+      const sealed = await source.handlers['POST /v1/secrets/exports/:importId'](
+        governed(act => act === 'clone-secrets')({ offer, names: ['API_KEY'] }, offer.importId),
+      );
+      const { bundle } = JSON.parse(sealed.body) as { bundle: unknown };
+
+      const filed = await file(target, call(ownerStanding(), { bundle }, { importId: offer.importId }));
+
+      should(filed.status).equal(200);
+      should(JSON.parse(filed.body).imported).deepEqual(['API_KEY']);
+    });
+  });
+});
+
+/**
+ * BLOCKER 1 of the review of #4121: a copy that carries accounts hands the target every account value (and seeds), so it is
+ * the owner's value-returning act, not "copy secrets". Run on the real handlers, with offers signed by real identities.
+ */
+describe('the secret routes: copying accounts is the owner’s act (copy-accounts)', () => {
+  const MARKER = 'accounts-owner-marker-77c2';
+  const hook: SecretCloneAccounts = {
+    seal: async (_ask, sealer) => await sealer.seal(new TextEncoder().encode(MARKER)),
+    file: async (_opened, ask) => ({ imported: [...ask.ids], skipped: [] }),
+  };
+  const SUBJECT = /^cpa_[0-9a-f]{64}$/u;
+
+  type Standing = ReturnType<typeof ownerStanding>;
+  type Claim = NonNullable<Standing['claimFreshStepUp']>;
+  interface Offer {
+    readonly importId: string;
+    readonly daemonId: string;
+    readonly publicKey: string;
+  }
+
+  /** One source machine, and fresh offers from targets the caller made up (any identity can mint one). */
+  async function sourceAndOffers(count = 1, names: readonly string[] = []) {
+    const sourceIdentity = await makeIdentity();
+    const source = subsystem(new MemorySecretDocuments(), sourceIdentity, undefined, undefined, hook);
+    await source.directory.put('API_KEY', TOKEN);
+    const offers: Offer[] = [];
+    for (let at = 0; at < count; at += 1) {
+      const target = subsystem(new MemorySecretDocuments(), await makeIdentity(), undefined, undefined, hook);
+      const opened = await target.handlers['POST /v1/secrets/imports'](
+        call(ownerStanding(), openBody(sourceIdentity, names)),
+      );
+      offers.push(JSON.parse(opened.body) as Offer);
+    }
+    return { source, offers };
+  }
+  type Source = Awaited<ReturnType<typeof sourceAndOffers>>['source'];
+
+  /** A paired device over a remote session, with Gate's real grant rule, holding whatever `claim` accepts. */
+  function deviceCall(
+    options: { secrets?: boolean; fleet?: boolean; claim?: Claim },
+    body: unknown,
+    importId: string,
+  ): CallContext {
+    const grants = {
+      ...FULL_DEVICE_GRANTS,
+      secrets: { use: true, configure: options.secrets ?? true },
+      fleet: { use: true, configure: options.fleet ?? true },
+    };
+    const standing = governedDeviceStanding('phone', { grants });
+    const base = call({ ...standing, claimFreshStepUp: options.claim ?? ((() => false) as Claim) }, body, { importId });
+    const principal = standing.credential?.tokenClass === 'device' ? standing.credential.principal : undefined;
+    return { ...base, request: { ...base.request, arrival: testArrival(testDevice('phone')), principal } };
+  }
+  const seal = (source: Source, context: CallContext) => source.handlers['POST /v1/secrets/exports/:importId'](context);
+
+  /** The subject the daemon names for one exact request (asked with no proof, so nothing is sealed). */
+  async function demandOf(source: Source, offer: Offer, ask: { ids: string[]; seeds: boolean }) {
+    const answer = await seal(source, deviceCall({}, { offer, names: [], accounts: ask }, offer.importId));
+    return (JSON.parse(answer.body) as { demand: { subject: string; summary: string; act: string } }).demand;
+  }
+
+  it('a self-made offer is refused to the admin token: no passkey, no accounts', async () => {
+    const { source, offers } = await sourceAndOffers();
+    const offer = offers[0]!;
+
+    const refused = await refusal(
+      seal(
+        source,
+        call(
+          ownerStanding(),
+          { offer, names: [], accounts: { ids: ['GITHUB'], seeds: true } },
+          { importId: offer.importId },
+        ),
+      ),
+    );
+
+    should(refused.code).equal('owner_device_only');
+    should(source.seals()).equal(0);
+  });
+
+  it('a self-made offer from a device that holds no proof is answered a demand that names that machine, and seals nothing', async () => {
+    const { source, offers } = await sourceAndOffers();
+    const offer = offers[0]!;
+    const asked: unknown[] = [];
+
+    const answer = await seal(
+      source,
+      deviceCall(
+        {
+          claim: ((act: unknown, bound: unknown) => {
+            asked.push([act, bound]);
+            return false;
+          }) as Claim,
+        },
+        { offer, names: [], accounts: { ids: ['GITHUB'], seeds: true } },
+        offer.importId,
+      ),
+    );
+
+    should(answer.status).equal(403);
+    const { demand } = JSON.parse(answer.body) as { demand: { act: string; subject: string; summary: string } };
+    should(demand.act).equal('copy-accounts');
+    should(demand.subject).match(SUBJECT);
+    should(demand.summary).containEql(offer.daemonId);
+    should(demand.summary).containEql('1 account');
+    should(demand.summary).containEql('with 2FA seeds');
+    should(asked).deepEqual([['copy-accounts', demand.subject]]);
+    should(source.seals()).equal(0);
+  });
+
+  it('refuses a paired device that holds secrets.configure but not fleet.configure, whatever it proved', async () => {
+    const { source, offers } = await sourceAndOffers();
+    const offer = offers[0]!;
+
+    const refused = await refusal(
+      seal(
+        source,
+        deviceCall(
+          { fleet: false, claim: (() => true) as Claim },
+          { offer, names: [], accounts: { ids: ['GITHUB'], seeds: true } },
+          offer.importId,
+        ),
+      ),
+    );
+
+    should(refused.code).equal('owner_value_not_granted');
+    should(source.seals()).equal(0);
+  });
+
+  it('a proof for list A, or for "no seeds", cannot pay for list B or for "seeds"', async () => {
+    const { source, offers } = await sourceAndOffers();
+    const offer = offers[0]!;
+    const forA = (await demandOf(source, offer, { ids: ['FORUM'], seeds: false })).subject;
+    const forB = (await demandOf(source, offer, { ids: ['BANK', 'FORUM'], seeds: true })).subject;
+    should(forA).not.equal(forB);
+    should((await demandOf(source, offer, { ids: ['FORUM', 'BANK'], seeds: true })).subject).equal(forB);
+    should((await demandOf(source, offer, { ids: ['BANK', 'FORUM'], seeds: false })).subject).not.equal(forB);
+
+    const attack = await seal(
+      source,
+      deviceCall(
+        { claim: ((act: unknown, bound: unknown) => act === 'copy-accounts' && bound === forA) as Claim },
+        { offer, names: [], accounts: { ids: ['BANK', 'FORUM'], seeds: true } },
+        offer.importId,
+      ),
+    );
+
+    should(attack.status).equal(403);
+    should(source.seals()).equal(0);
+  });
+
+  it('a proof for machine X cannot pay for machine Y, and a proof for the secrets-only act never pays for accounts', async () => {
+    const { source, offers } = await sourceAndOffers(2);
+    const [x, y] = [offers[0]!, offers[1]!];
+    const ask = { ids: ['BANK'], seeds: false };
+    const forX = (await demandOf(source, x, ask)).subject;
+    should((await demandOf(source, y, ask)).subject).not.equal(forX);
+
+    const attack = await seal(
+      source,
+      deviceCall(
+        { claim: ((act: unknown, bound: unknown) => act === 'copy-accounts' && bound === forX) as Claim },
+        { offer: y, names: [], accounts: ask },
+        y.importId,
+      ),
+    );
+    const secretsOnlyProof = await seal(
+      source,
+      deviceCall(
+        { claim: ((act: unknown) => act === 'clone-secrets') as Claim },
+        { offer: y, names: [], accounts: ask },
+        y.importId,
+      ),
+    );
+
+    should([attack.status, secretsOnlyProof.status]).deepEqual([403, 403]);
+    should(source.seals()).equal(0);
+  });
+
+  it('seals when the proof is exactly the one for this machine, these accounts and these seeds, and claims nothing else', async () => {
+    const { source, offers } = await sourceAndOffers();
+    const offer = offers[0]!;
+    const ask = { ids: ['BANK'], seeds: false };
+    const { subject } = await demandOf(source, offer, ask);
+    const claimed: unknown[] = [];
+
+    const sealed = await seal(
+      source,
+      deviceCall(
+        {
+          claim: ((act: unknown, bound: unknown) => {
+            claimed.push([act, bound]);
+            return act === 'copy-accounts' && bound === subject;
+          }) as Claim,
+        },
+        { offer, names: [], accounts: ask },
+        offer.importId,
+      ),
+    );
+
+    should(sealed.status).equal(200);
+    should(claimed).deepEqual([['copy-accounts', subject]]);
+    should(sealed.body).not.containEql(MARKER);
+  });
+
+  it('a copy of secrets alone still asks clone-secrets and needs no fleet.configure', async () => {
+    const { source, offers } = await sourceAndOffers(1, ['API_KEY']);
+    const offer = offers[0]!;
+    const asked: unknown[] = [];
+
+    const answer = await seal(
+      source,
+      deviceCall(
+        {
+          fleet: false,
+          claim: ((act: unknown) => {
+            asked.push(act);
+            return false;
+          }) as Claim,
+        },
+        { offer, names: ['API_KEY'] },
+        offer.importId,
+      ),
+    );
+
+    should(answer.status).equal(403);
+    should(JSON.parse(answer.body)).match({ demand: { act: 'clone-secrets' } });
+    should(asked).deepEqual(['clone-secrets']);
+  });
+
+  it('the id shown, the id in the digest and the key sealed to come from one verified offer: an edited offer is refused before any demand', async () => {
+    const { source, offers } = await sourceAndOffers(2);
+    const [real, other] = [offers[0]!, offers[1]!];
+    const asked: unknown[] = [];
+    // The offer's id edited to another machine's: the signature and the key no longer belong to the id it names.
+    const edited = { ...real, daemonId: other.daemonId };
+
+    const refused = await refusal(
+      seal(
+        source,
+        deviceCall(
+          {
+            claim: ((act: unknown) => {
+              asked.push(act);
+              return true;
+            }) as Claim,
+          },
+          { offer: edited, names: [], accounts: { ids: ['BANK'], seeds: false } },
+          real.importId,
+        ),
+      ),
+    );
+
+    should(refused.code).equal('offer_invalid');
+    should(asked).deepEqual([]);
+    should(source.seals()).equal(0);
+  });
+
+  it('refuses a target that is this machine itself, before any demand', async () => {
+    const sourceIdentity = await makeIdentity();
+    const source = subsystem(new MemorySecretDocuments(), sourceIdentity, undefined, undefined, hook);
+    await source.directory.put('API_KEY', TOKEN);
+    // This machine opens an import of its own (for some other source): its offer names this machine as the target.
+    const opened = await source.handlers['POST /v1/secrets/imports'](
+      call(ownerStanding(), { sourceDaemonId: `fy_daemon_${'S'.repeat(43)}`, names: [] }),
+    );
+    const offer = JSON.parse(opened.body) as Offer;
+
+    const refused = await refusal(
+      seal(
+        source,
+        deviceCall(
+          { claim: (() => true) as Claim },
+          { offer, names: [], accounts: { ids: ['BANK'], seeds: false } },
+          offer.importId,
+        ),
+      ),
+    );
+
+    should(refused.code).equal('same_machine');
+    should(source.seals()).equal(0);
+  });
+
+  it('names no Git account: one asked for by its own id is refused in words that say where its token and keys stay', async () => {
+    const { source, offers } = await sourceAndOffers();
+    const offer = offers[0]!;
+
+    const refused = await refusal(
+      seal(
+        source,
+        deviceCall(
+          { claim: (() => true) as Claim },
+          { offer, names: [], accounts: { ids: ['github-kirin'], seeds: false } },
+          offer.importId,
+        ),
+      ),
+    );
+
+    should(refused.status).equal(400);
+    should(refused.message).containEql('Git account');
+    should(refused.message).containEql('connected again on the other machine');
+    should(source.seals()).equal(0);
   });
 });

@@ -3,34 +3,29 @@
  * adapters (`daemon/adapters/`) implement them over the kernel ports and the contracts of the subsystems Board needs:
  *
  * - Ferrets (`FerretsApi`): lineage (`FerretParents`), a ferret's liveness (`FerretLivenessSource`), the task a ferret
- *   is on (`FerretFocus`), the board a ferret works on (`LaneSetSource.projectOf`), telling a ferret (`ReopenNotifier`,
- *   `DoneNotifier`, `BoardNudgeSender`).
- * - Asks (`AsksApiV2`): the gates' asks (`TaskObligations`, in `gate-items.ts`), the open asks that name a
+ *   is on (`FerretFocus`), the board a ferret works on (`ProjectBoards.projectOf`), telling a ferret (`BoardNudgeSender`).
+ * - Asks (`AsksApiV2`): the open asks that name a
  *   task (`TaskAskLinkSource`), a yes/no the owner answered (`BoardOptIn.answered`), the threads a task may carry out
  *   (`BoardThreads`).
  * - Projects (`ProjectsApi`, optional `uses`): a project's name and folder; absent, only the Unfiled board exists.
- * - Board's own state (`kernel.state`, and the cards in `board.sqlite` on a worker): the tasks (`BoardStore`), the sweep memory, each board's switch and lane set.
+ * - Board's own state (`kernel.state`, and the cards in `board.sqlite` on a worker): the tasks (`BoardStore`), the sweep memory and each board's switch.
  */
 import type {
   AskRef,
-  BoardAttachment,
   BoardChangedEvent,
   BoardProjectId,
   BoardQuarantinedTask,
-  BoardReopenAttachments,
   BoardSkip,
   CardStage,
   Task,
   TaskActivity,
-  TaskActor,
   TaskEvent,
   TaskId,
   TaskKind,
   TaskRef,
   LaneCategory,
-  LaneSet,
 } from '../../../contract/index.ts';
-import type { BoardIndex, LaneSets } from './graph.ts';
+import type { BoardIndex } from './graph.ts';
 
 // ---------------------------------------------------------------------------------------------------
 // Storage
@@ -52,27 +47,10 @@ export interface WorkAtOptions {
   readonly onQuarantined?: (ids: readonly TaskId[]) => void;
 }
 
-/**
- * A side effect written in the SAME mutation as the change that caused it (PLAN §4). `effectId` is the downstream
- * idempotency key (the receiver dedupes on it); `payload` is small JSON naming what to do, never the card.
- */
-export interface BoardEffect {
-  readonly effectId: string;
-  readonly kind: string;
-  readonly payload: unknown;
-}
-
-/** An effect a drainer holds the lease on: hand `token` back to complete or release it. */
-export interface LeasedBoardEffect extends BoardEffect {
-  readonly token: number;
-}
-
-/** What one task write decided: the task to store (`null` stores nothing), what to hand back and the effects it causes. */
+/** What one task write decided: the task to store (`null` stores nothing),and what to hand back. */
 export interface BoardWrite<T> {
   readonly task: Task | null;
   readonly result: T;
-  /** Written in the same mutation as the task; delivered after it, by the outbox drain. */
-  readonly effects?: readonly BoardEffect[];
   /**
    * New tasks stored in the SAME mutation as `task`, one for each id the write reserved (`WriteOptions.creates`): they
    * commit with it or not at all, so a refused write leaves none of them behind.
@@ -195,9 +173,7 @@ export interface ClosedCountScope {
  *   dependencies and dependents its view derives from.
  * - {@link read}: a scan paged on an index (the whole-board derivations; `'open'` where only open cards matter).
  * - {@link create} / {@link write}: ONE mutation per task write: the guarded card row, the new history rows, the
- *   change mark, the effects and the request row. A stale version is `version-conflict` and nothing is written.
- * - The outbox ({@link claimEffects}, {@link completeEffect}, {@link releaseEffect}): effects written with a change,
- *   leased to a drainer, completed or released; the effect id is the downstream key.
+ *   change mark and the request row. A stale version is `version-conflict` and nothing is written.
  */
 export interface BoardStore {
   read(scope?: BoardScope): Promise<BoardSnapshot>;
@@ -251,10 +227,6 @@ export interface BoardStore {
   openIntents(): Promise<readonly Task[]>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
-  /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */
-  snoozedCounts(project: BoardProjectId, nowMs: number): Promise<Readonly<Record<string, number>>>;
-  /** How many public, unarchived DROPPED cards the project holds, by the lane each is stored in (each reads as Done). */
-  droppedCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** The change counter now: a Find reads it before its rows, so a delta from it cannot miss a write. */
   version(): Promise<number>;
   /** The cards written (or archived) after `since`; at most `limit` of them, `more` when there were others. */
@@ -280,29 +252,18 @@ export interface BoardStore {
     options?: WriteOptions,
     guard?: WriteGuard,
   ): Promise<T>;
-  /** Leases up to `limit` effects that are due. */
-  claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
-  /** The effect was delivered: forget it. */
-  completeEffect(effect: LeasedBoardEffect): Promise<void>;
-  /**
-   * The delivery failed: claim it again at `retryAtMs`. `dead` is true the one time this release used up its tries: it
-   * is never claimed again, and the caller says so.
-   */
-  releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }>;
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Projects and lanes (U3)
+// Projects (U3)
 // ---------------------------------------------------------------------------------------------------
 
-/** Which board a session works on, and each board's lanes. U3 implements it. */
-export interface LaneSetSource {
+/** Which board a session works on, and the order a project's repos merge in. U3 implements it. */
+export interface ProjectBoards {
   /** The board a session works on: its `config.projectId`. `UNFILED_PROJECT_ID` when it has none. */
   projectOf(ferret: string): Promise<BoardProjectId>;
   /** The order a card's pull requests merge in across the project's repos (`owner/name`, first merges first); empty when Projects is off or the board is Unfiled. */
   repoOrder(projectId: BoardProjectId): Promise<readonly string[]>;
-  /** A project's current lane set, or `null` while it has none (a create or refile there is refused). */
-  laneSet(projectId: BoardProjectId): Promise<LaneSet | null>;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -362,13 +323,11 @@ export interface TaskActivityFacts {
 }
 
 /**
- * What the activity deriver judges a board by: every task (a parent's roll-up needs its children), the
- * lanes (staleness is per lane) and the agenda's answer (a task whose agenda carries its open ask is never stale).
+ * What the activity deriver judges a board by: every task (a parent's roll-up needs its children) and the agenda's answer (a task whose agenda carries its open ask is never stale).
  */
 export interface ActivityInputs {
   readonly cards: readonly Task[];
   readonly index: BoardIndex;
-  readonly laneSets: LaneSets;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
 }
 
@@ -379,10 +338,8 @@ export interface ActivityDeriver {
 
 /** The open asks that carry a task. */
 export interface TaskAsks {
-  /** Every open ask that names the task: its gate entry's ask, or an ask that mentions it. */
+  /** Every open ask that mentions the task. */
   readonly open: readonly AskRef[];
-  /** The ones asking the task's gate that the owner has yet to answer; always a subset of `open`. */
-  readonly asking: readonly AskRef[];
 }
 
 /** Asks' link to tasks: which open asks name each task. A task only DERIVES from it; the task holds no copy. */
@@ -395,73 +352,12 @@ export interface TaskAskLinkSource {
 // Side effects
 // ---------------------------------------------------------------------------------------------------
 
-/** A task the owner (or a ferret on someone else's task) sent back, with the words that sent it. */
-export interface ReopenNotice {
-  /** The task as it is after the reopen. */
-  readonly task: Task;
-  /** The history event that reopened it, when it is not the task's newest by now: part of the delivery key. */
-  readonly seq?: number;
-  readonly from: string;
-  readonly to: string;
-  readonly reason: string;
-  /** Who sent it back; an owner on the host's admin token says so in its `via`. */
-  readonly by: TaskActor;
-  /** The files the owner sent with it, still in `from`'s session; the delivery carries them to whoever is told. */
-  readonly attachments?: BoardReopenAttachments;
-}
-
-/**
- * The files the owner attached to a move back, as the attachment store holds them in one session. It names
- * each (for the task's history) and refuses — by rejecting — an id the session does not hold.
- */
-export interface BoardAttachmentSource {
-  describe(ferret: string, ids: readonly string[]): Promise<readonly BoardAttachment[]>;
-}
-
-/**
- * Delivers a reopen to the task's ferret (`board-design.md` §2.9): queued to a live assignee, resuming a
- * stopped one, else the task's owner ferret. U7 implements it. Called after the reopen is committed.
- */
-export interface ReopenNotifier {
-  reopened(notice: ReopenNotice): Promise<void>;
-}
-
-/** A task the owner marked done: the task as it is after the move. */
-export interface DoneNotice {
-  readonly task: Task;
-  /** The history event that closed it, when it is not the task's newest by now: part of the delivery key. */
-  readonly seq?: number;
-  /** Who closed it: the owner's app (a paired device), or the host's admin token, which may be a ferret. */
-  readonly by: 'owner' | 'admin-token';
-}
-
-/**
- * Tells each task's ferret the owner marked it done: ONE plain message per ferret, however many of its
- * tasks are in `notices` (a bulk close is batched). Called after the close is committed.
- */
-export interface DoneNotifier {
-  done(notices: readonly DoneNotice[]): Promise<void>;
-}
-
-/**
- * Puts lanes on a project that has none (`board-design.md` §5 step 4), so a task a start makes there lands
- * on the project's real board: the template inferred from the project (a repository with `v*` tags →
- * `pr-release-verify`, a repository → `pr`, a folder → `quick`), UNCONFIRMED, proposed as `ferret`,
- * which raises the one agenda choice for the owner. `null` when it could not.
- */
-export interface LaneProposer {
-  propose(projectId: BoardProjectId, ferret: string): Promise<LaneSet | null>;
-}
-
 /**
  * Registers the git repository a ferret on the Unfiled board stands in and moves the ferret onto that project's
- * board, proposing its lanes as `proposer` when it has none (U3's `ProjectAdoption`). `null` leaves it Unfiled.
+ * board (U3's `ProjectAdoption`). `null` leaves it Unfiled.
  */
 export interface ProjectAdopter {
-  adopt(
-    ferret: string,
-    proposer?: string,
-  ): Promise<{ readonly projectId: BoardProjectId; readonly proposed: boolean } | null>;
+  adopt(ferret: string): Promise<{ readonly projectId: BoardProjectId } | null>;
 }
 
 /** Publishes `board.changed` on the fleet feed, journalled on `ferret`'s event log. */
@@ -526,6 +422,8 @@ export interface AskThread {
   readonly card: TaskRef | null;
   /** The thread is a TOPIC: it carries many top-level tasks, so it is never "already linked" (Work wiring E7b). */
   readonly topic?: boolean;
+  /** The id of the topic an AGENDA thread belongs to (its own topic, not an old item that names itself); absent when it has none. */
+  readonly topicId?: string;
 }
 
 /** The asks a task may be made to carry out (`fy task new --thread`): linked to the task, nothing more. */

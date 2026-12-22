@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
+import { ApiError, type ApiRequest, type CallContext } from '@ferretry/kernel/contract';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
@@ -80,42 +80,38 @@ describe('GET /v1/gc and POST /v1/gc', () => {
   test('POST takes a JSON body of the sweep request and nothing else', async () => {
     const r = routes();
     await expect(r['POST /v1/gc'](call({ raw: '{oops' }))).rejects.toMatchObject({ status: 400 });
-    await expect(r['POST /v1/gc'](call({ body: { force: true, extra: 1 } }))).rejects.toMatchObject({ status: 422 });
-  });
-});
-
-describe('POST /v1/tidy/plan reads its body before anything else', () => {
-  test('a body that cannot be read and a body that is not JSON are each refused, with a code to tell them apart', async () => {
-    const r = routes();
-    const unreadable = {
-      request: {
-        query: new Map(),
-        text: async () => {
-          throw new Error('the body was cut off');
-        },
-      } as unknown as ApiRequest,
-      params: new Map(),
-    } as CallContext;
-    await expect(r['POST /v1/tidy/plan'](unreadable)).rejects.toMatchObject({ status: 400, code: 'unreadable_body' });
-    await expect(r['POST /v1/tidy/plan'](call({ raw: '{oops' }))).rejects.toMatchObject({
+    await expect(r['POST /v1/gc'](call({ body: { force: true, extra: 1 } }))).rejects.toMatchObject({
       status: 400,
-      code: 'invalid_json',
-    });
-  });
-});
-
-describe('POST /v1/tidy/close reads its body before anything else', () => {
-  test('a body that is not JSON, or not the close request, is refused', async () => {
-    const r = routes();
-    await expect(r['POST /v1/tidy/close'](call({ raw: '{oops' }))).rejects.toMatchObject({
-      status: 400,
-      code: 'invalid_json',
-    });
-    await expect(r['POST /v1/tidy/close'](call({ body: { id: 'not-an-ask' } }))).rejects.toMatchObject({
-      status: 422,
       code: 'invalid_request',
     });
   });
+});
+
+describe('the body routes read at most their row’s limit before anything runs', () => {
+  /** A request whose body is `raw`, refused by `text(limit)` the way the listener refuses one over its limit. */
+  const sized = (raw: string): CallContext =>
+    ({
+      request: {
+        query: new Map(),
+        text: async (limit: number) => {
+          if (Buffer.byteLength(raw) > limit) throw new ApiError(413, 'over', 'body_too_large');
+          return raw;
+        },
+      } as unknown as ApiRequest,
+      params: new Map(),
+    }) as CallContext;
+  test.each(['POST /v1/gc', 'POST /v1/tidy/plan', 'POST /v1/tidy/close'] as const)(
+    '%s answers 413 for a body past its limit, and never runs for an empty one',
+    async route => {
+      const r = routes();
+      await expect(r[route](sized(' '.repeat(4 * 1024 + 1)))).rejects.toMatchObject({
+        status: 413,
+        code: 'body_too_large',
+      });
+      // an empty body is not "{}": our clients always send one
+      await expect(r[route](sized(''))).rejects.toMatchObject({ status: 400, code: 'invalid_json' });
+    },
+  );
 });
 
 describe('POST /v1/tidy/close answers an ask it could not close', () => {
@@ -170,7 +166,6 @@ describe('tidy on the test host', () => {
       terms: [],
       brief: '',
       howToTest: '',
-      workflow: 'quick',
       parent: null,
       assignee: null,
       dependsOn: [],
@@ -187,7 +182,7 @@ describe('tidy on the test host', () => {
 
   test('POST /v1/tidy/plan plans the calling ferret’s own work, named by its credential', async () => {
     const h = await host();
-    const response = await h.request('POST', '/v1/tidy/plan');
+    const response = await h.request('POST', '/v1/tidy/plan', { body: {} });
     expect(response.status).toBe(200);
     const plan = response.json();
     expect(TidyPlanSchema.safeParse(plan).success).toBe(true);
@@ -201,7 +196,7 @@ describe('tidy on the test host', () => {
     const h = await host(() => who);
     for (const standing of [ownerStanding(), deviceStanding('phone')]) {
       who = standing;
-      const response = await h.request('POST', '/v1/tidy/plan');
+      const response = await h.request('POST', '/v1/tidy/plan', { body: {} });
       expect([response.status, response.json<{ code: string }>().code]).toEqual([403, 'forbidden']);
       expect(response.json<{ error: string }>().error).toContain('--ferret');
     }
@@ -224,7 +219,7 @@ describe('tidy on the test host', () => {
     const missing = await h.request('POST', '/v1/tidy/plan', { body: { ferret: 'ghost' } });
     expect([missing.status, missing.json<{ code: string }>().code]).toEqual([404, 'unknown_ferret']);
     const odd = await h.request('POST', '/v1/tidy/plan', { body: { ferret: 'lead', extra: 1 } });
-    expect(odd.status).toBe(422);
+    expect(odd.status).toBe(400);
     await h.stop();
   });
 
@@ -326,7 +321,7 @@ describe('tidy on the test host', () => {
       gate: gateFor(() => ferretStanding(ferretId('lead'))),
       fakes: { ferrets, asks: new StubAsksV2() },
     });
-    const plan = await h.request('POST', '/v1/tidy/plan');
+    const plan = await h.request('POST', '/v1/tidy/plan', { body: {} });
     expect([plan.status, plan.json<{ code: string }>().code]).toEqual([503, 'unavailable']);
     expect((await h.request('GET', '/v1/gc')).status).toBe(200);
     await h.stop();

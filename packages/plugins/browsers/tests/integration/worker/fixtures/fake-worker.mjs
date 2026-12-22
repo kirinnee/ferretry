@@ -288,12 +288,42 @@ function inputReply(id, method, params) {
     );
 }
 
+// A 16 px PNG header: what the icon checks read, and nothing more.
+const ICON = `data:image/png;base64,${Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6,
+  0, 0, 0, 0, 0, 0, 0,
+]).toString('base64')}`;
+
+/** Every start and stop of a screencast this worker was sent, in order. */
+const castLog = [];
+
 function handle({ id, method, params }) {
+  if (method === 'startScreencast' || method === 'stopScreencast') castLog.push(method);
+  if (endpoint === 'icons' && method === 'location') {
+    // The first page of an origin arrives with an icon (or not, as asked); a later page of it arrives with a reason only.
+    const first = params?.pageId === undefined;
+    const page = {
+      id: 'p1',
+      url: first ? 'https://a.test/one' : 'https://a.test/two',
+      title: 'x',
+      incognito: params?.pageId === 'incognito',
+    };
+    reply(id, true, {
+      activePageId: 'p1',
+      pages: [first ? { ...page, favicon: ICON } : { ...page, faviconWhy: 'unavailable' }],
+      pageState: 'ready',
+      canGoBack: false,
+      canGoForward: false,
+    });
+    return;
+  }
   if (endpoint === 'bad-location' && method === 'location') {
     reply(id, true, { activePageId: 'p1', pages: [] });
     return;
   }
   if (endpoint === 'no-screencast' && method === 'startScreencast') return;
+  // The first start works, and no later one is ever answered.
+  if (endpoint === 'one-screencast' && method === 'startScreencast' && castLog.length > 1) return;
   if (method.startsWith('input')) {
     inputReply(id, method, params);
     return;
@@ -367,6 +397,9 @@ function handle({ id, method, params }) {
       acknowledged.push(params.ackId);
       reply(id, endpoint !== 'refuses-acks', endpoint === 'refuses-acks' ? 'window closed' : {});
       return;
+    case 'cast-log':
+      reply(id, true, snapshot(method, { castLog }));
+      return;
     case 'acknowledged':
       reply(id, true, snapshot(method, { acks: acknowledged }));
       return;
@@ -375,6 +408,12 @@ function handle({ id, method, params }) {
       // A frame with no page identity is unusable and must be dropped rather than published.
       emit(frame({ pageId: undefined }));
       emit(frame({ dataBase64: 'BBBB' }));
+      reply(id, true, snapshot(method, params));
+      return;
+    case 'emit-stopped':
+      // The worker gave up asking for the page's picture.
+      emit({ type: 'screencast-stopped', pageId: 'p1' });
+      emit({ type: 'screencast-stopped', pageId: 'nobody-watches-this-one' });
       reply(id, true, snapshot(method, params));
       return;
     case 'close':

@@ -41,9 +41,7 @@ describe('FERRET_ACTION_IDS', () => {
       'copy-id',
       'pin',
       'move-login',
-      'move-harness',
       'restart',
-      'earlier-conversation',
       'resume',
       'stop',
     ]);
@@ -105,27 +103,6 @@ describe('CORE_FERRET_ACTIONS — a controlled, running ferret', () => {
   it('draws the sections in the registry’s group order: ferret, move, danger', () => {
     const sections = ferretActionSections(CORE_FERRET_ACTIONS, context('working'));
     expect(sections.map(section => section.group)).toEqual(['ferret', 'move', 'danger']);
-  });
-
-  it('offers Go back to the earlier conversation only where the host can, as a confirm after Restart', async () => {
-    let asked = 0;
-    const offered = context('working', {
-      restartOnEarlierConversation: async () => {
-        asked += 1;
-      },
-    });
-    const ids = idsFor(offered);
-    expect(idsFor(context('working'))).not.toContain(FERRET_ACTION_IDS.earlierConversation);
-    expect(ids.indexOf(FERRET_ACTION_IDS.earlierConversation)).toBe(ids.indexOf(FERRET_ACTION_IDS.restart) + 1);
-    expect(idsFor({ ...offered, ferret: ferretSummary('a1', { state: 'stopped' }) })).not.toContain(
-      FERRET_ACTION_IDS.earlierConversation,
-    );
-    const entry = ferretActionSections(CORE_FERRET_ACTIONS, offered)
-      .flatMap(section => section.entries)
-      .find(found => found.id === FERRET_ACTION_IDS.earlierConversation);
-    expect(entry?.label).toBe('Go back to the earlier conversation…');
-    if (entry?.kind === 'confirm') await entry.run();
-    expect(asked).toBe(1);
   });
 
   it('carries the ferret’s runtime as the Move to another login detail', () => {
@@ -200,42 +177,6 @@ describe('CORE_FERRET_ACTIONS — a read-only connection', () => {
   it('offers only Copy ferret id, whatever the state', () => {
     expect(idsFor(context('working', { canControl: false }))).toEqual([FERRET_ACTION_IDS.copyId]);
     expect(idsFor(context('stopped', { canControl: false }))).toEqual([FERRET_ACTION_IDS.copyId]);
-  });
-});
-
-describe('CORE_FERRET_ACTIONS — Move to the other harness', () => {
-  const convertLabel = (ctx: CoreActionContext): string | undefined =>
-    ferretActionSections(CORE_FERRET_ACTIONS, ctx)
-      .flatMap(section => section.entries)
-      .find(entry => entry.id === FERRET_ACTION_IDS.convert)?.label;
-
-  it('says Move to Codex… on a Claude ferret and Move to Claude… on a Codex one, right after Move to another login', () => {
-    let opened = 0;
-    const claude = context('working', {
-      openConvert: () => {
-        opened += 1;
-      },
-    });
-    expect(convertLabel(claude)).toBe('Move to Codex…');
-    const ids = idsFor(claude);
-    expect(ids.indexOf(FERRET_ACTION_IDS.convert)).toBe(ids.indexOf(FERRET_ACTION_IDS.move) + 1);
-    const entry = ferretActionSections(CORE_FERRET_ACTIONS, claude)
-      .flatMap(section => section.entries)
-      .find(found => found.id === FERRET_ACTION_IDS.convert);
-    if (entry?.kind === 'run') entry.run();
-    expect(opened).toBe(1);
-    const codex = context('working', {
-      openConvert: noop,
-      ferret: ferretSummary('a1', { harness: 'codex' }),
-    });
-    expect(convertLabel(codex)).toBe('Move to Claude…');
-  });
-
-  it('is absent when the host offers no move or the connection cannot control the ferret', () => {
-    expect(idsFor(context('working'))).not.toContain(FERRET_ACTION_IDS.convert);
-    expect(idsFor(context('working', { openConvert: noop, canControl: false }))).not.toContain(
-      FERRET_ACTION_IDS.convert,
-    );
   });
 });
 

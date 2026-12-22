@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { fixedClock } from '@ferretry/kernel/testing';
 import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import {
   approvalMark,
@@ -20,7 +21,7 @@ import { PackageSearch } from '../../daemon/lib/package-search.ts';
 import type { FlakeState, NeedRequest, ProgramLocated, ToolFlake } from '../../daemon/lib/ports.ts';
 import { runToolCommand } from '../../daemon/lib/run-command.ts';
 import { type ListedEntry, ToolUpdates } from '../../daemon/lib/update/updates.ts';
-import { ID_A, ID_B, LOCK, manifest, PROJECTS, skill, world } from './support.ts';
+import { ID_A, ID_B, LOCK, manifest, ownerByPath, PROJECTS, skill, world } from './support.ts';
 
 const FERRETRY = PROJECTS[0] as (typeof PROJECTS)[number];
 const NEW_LOCK = `sha256-${'B'.repeat(43)}=`;
@@ -428,6 +429,7 @@ describe('a ferret asks for the newer version', () => {
     const raised: NeedRequest[] = [];
     const need = new ToolNeedService({
       projects: async () => PROJECTS,
+      projectOf: ownerByPath(PROJECTS),
       packages: w.packages,
       installs: w.installs,
       workFolder: async () => '/work/ferretry',
@@ -551,6 +553,7 @@ describe('the version before keeps running until the new one has built', () => {
     const run = async () =>
       await runToolCommand(
         {
+          clock: fixedClock(),
           packages: w.packages,
           installs: w.installs,
           programs: {

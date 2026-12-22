@@ -17,7 +17,7 @@ import { platformRootPinner } from '../../../../kernel/host/adapters/pinned/inde
 import { nodeFs } from '../../../../kernel/host/adapters/node-fs.ts';
 import { ensureWorktreesBase, rootsPortFor } from '../../../../kernel/host/roots.ts';
 import { createKernelWorktreeHostIo } from '../../../daemon/adapters/worktrees/kernel-host-io.ts';
-import { tempDirectory, tempRepository } from '../../integration/daemon/support/repository.ts';
+import { tempDirectory, tempRepository, type TempRepository } from '../../integration/daemon/support/repository.ts';
 import { ownerStanding } from '@ferretry/core-gate/contract/testing';
 
 /**
@@ -38,11 +38,13 @@ const spawn = restrictSpawn('ferrets', ['git'], processes, undefined, pins, unde
 export interface WorktreeWorldOptions {
   readonly ferret?: boolean;
   readonly repoPins?: string[];
+  /** The repository the ferret stands in, when a test needs more than the one-commit default (a copy of a seed, see `repository.ts`). */
+  readonly repository?: (label: string) => Promise<TempRepository>;
 }
 
 export async function composeWorktreeWorld(label: string, options: WorktreeWorldOptions = {}) {
   const parent = await tempDirectory(`${label}-home`);
-  const repository = await tempRepository(`${label}-repo`);
+  const repository = await (options.repository ?? tempRepository)(`${label}-repo`);
   const folders = {
     folderOf: () => repository.root as FencedPath,
     check: (_ferret: FerretId, candidate: string) =>
@@ -88,7 +90,7 @@ export async function composeWorktreeWorld(label: string, options: WorktreeWorld
       ...inputs,
       registered: { folders: registered, root: folder => observed(roots.root('imports', { subfolder: folder })) },
     });
-  return { parent, repository, io, ioFor };
+  return { parent, repository, io, ioFor, roots, spawn };
 }
 
 /**

@@ -15,3 +15,4 @@ export * from './tmux-server.ts';
 export * from './view.ts';
 export * from './watch.ts';
 export * from './product.ts';
+export * from './reaper.ts';

@@ -74,7 +74,9 @@ const fakeLog = () => {
   const fail: DbFailure[] = [];
   const hold: { gate?: Promise<void>; checkpoint?: Promise<void>; failCheckpoint?: boolean } = {};
   const checkpoints: TailCheckpoint[] = [];
+  const pending = new Set<string>();
   return {
+    head: async () => ok({ epoch: 1, seq: entries.length }),
     entries,
     fail,
     checkpoints,
@@ -89,6 +91,7 @@ const fakeLog = () => {
           sourceOffset: saved.sourceOffset,
           view: { registers: saved.registers, cursors: saved.cursors },
         };
+      for (const record of saved.records) pending.delete(record.recordId);
       return ok(undefined);
     },
     hold,
@@ -97,7 +100,12 @@ const fakeLog = () => {
       const failure = fail.shift();
       if (failure !== undefined) return err(failure);
       const known = entries.some(e => e.recordId === entry.recordId);
-      if (!known) entries.push(entry);
+      if (!known) {
+        entries.push(entry);
+        pending.add(entry.recordId);
+      }
+      if (known && pending.has(entry.recordId))
+        return ok({ outcome: 'replayed', head: { epoch: 1, seq: entries.length }, sent: JSON.parse(entry.body).sent });
       return ok({ outcome: known ? 'duplicate' : 'appended', head: { epoch: 1, seq: entries.length } });
     },
   };
@@ -222,7 +230,7 @@ describe('ingest: translate → mask → log', () => {
     // Arrange
     const proof: SendProof = { key: 'turn-1', recordId: 'r1', via: 'protocol-echo' };
     const ops: RegisterOp[] = [{ register: 'partial', value: { recordId: 'r1', text: 'say sk-secret now ok' } }];
-    const { runtime } = rig(scripted(out({ registers: ops, proofs: [proof] })));
+    const { runtime } = rig(scripted(out({ records: [rec('r1')], registers: ops, proofs: [proof] })));
     const heard: SendProof[] = [];
     runtime.onProof(() => {
       throw new Error('bad listener');
@@ -237,6 +245,55 @@ describe('ingest: translate → mask → log', () => {
     expect(result).toMatchObject({ ok: true, value: { proofs: 1, changed: ['partial'] } });
     expect(runtime.registers().partial?.value?.text).toBe('say ');
     stop();
+  });
+
+  test('a re-read user record (a duplicate in the log) tells no second proof; a proof is told once, for the record the log appended (train 17)', async () => {
+    const proof: SendProof = { key: 'u1', recordId: 'u1', via: 'transcript' };
+    const again = out({ records: [rec('u1', { kind: 'user' })], proofs: [proof] });
+    const { runtime, log } = rig(scripted(again, again, again));
+    const heard: SendProof[] = [];
+    runtime.onProof(p => heard.push(p));
+
+    const first = await runtime.ingest(protocol('e'));
+    const second = await runtime.ingest(protocol('e'));
+
+    expect(first).toMatchObject({ ok: true, value: { stored: 1, proofs: 1 } });
+    expect(second).toMatchObject({ ok: true, value: { proofs: 0 } });
+    expect(heard).toEqual([proof]);
+    // A completed checkpoint consumed the insertion: even a rebuilt runtime cannot tell it a second time.
+    const rebuilt = createTailRuntime<string>({
+      ferret,
+      boot: 'second',
+      translator: scripted(again),
+      masker,
+      log,
+      channel: { deliver: async () => ({ result: 'refused', reason: 'x' }) },
+      clock: fixedClock(),
+    });
+    const late: SendProof[] = [];
+    rebuilt.onProof(p => late.push(p));
+    expect(await rebuilt.ingest(protocol('e'))).toMatchObject({
+      ok: true,
+      value: { stored: 0, duplicates: 1, proofs: 0 },
+    });
+    expect(late).toEqual([]);
+  });
+
+  test('a proof owed by an ingest that appended but did not finish is told once, by the retry that finds the record a duplicate', async () => {
+    const proof: SendProof = { key: 'u1', recordId: 'u1', via: 'transcript' };
+    const same = out({ records: [rec('u1', { kind: 'user' })], proofs: [proof] });
+    const { runtime, log } = rig(scripted(same, same, same));
+    const heard: SendProof[] = [];
+    runtime.onProof(p => heard.push(p));
+    log.hold.failCheckpoint = true;
+
+    expect((await runtime.ingest(protocol('e'))).ok).toBe(false);
+    expect(heard).toEqual([]);
+    log.hold.failCheckpoint = false;
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { proofs: 1 } });
+    expect(heard).toEqual([proof]);
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { proofs: 0 } });
+    expect(heard).toEqual([proof]);
   });
 
   test('a translator that throws answers with a safe diagnostic and writes nothing', async () => {
@@ -261,15 +318,15 @@ describe('ingest: translate → mask → log', () => {
     expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 1 } });
   });
 
-  test('an existing receipt conflict means the same record ids are durable; checkpointing may proceed', async () => {
+  test('a raw receipt conflict cannot checkpoint without a resolved log outcome', async () => {
     const same = out({ records: [rec('a')] });
     const { runtime, log } = rig(scripted(same, same));
     log.fail.push({ kind: 'conflict' } as DbFailure);
 
-    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 1 } });
-    // The conflict's receipt already proves durability of these ids.
-    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 0, duplicates: 0 } });
-    expect(log.entries).toHaveLength(0);
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: false });
+    expect(log.checkpoints).toHaveLength(0);
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { stored: 1 } });
+    expect(log.entries).toHaveLength(1);
   });
 
   test('row offsets remain transcript bytes while protocol and pane count separately', async () => {
@@ -302,8 +359,10 @@ describe('ingest: translate → mask → log', () => {
     await runtime.ingest(transcript(7));
     const body = JSON.parse(log.entries[0]!.body);
     expect(body.text).toBe(`${'h'.repeat(4096)}\n…\n${'t'.repeat(4096)}`);
-    expect(body.source).toEqual({ via: 'transcript', file: 'a.jsonl', offset: 7, length: big.length });
-    expect(JSON.parse(log.entries[1]!.body).source).toBeUndefined();
+    // The shortening is its own mark (the original length); the line's place is the translator's, and none was given.
+    expect(body.clipped).toBe(big.length);
+    expect(body.source).toBeUndefined();
+    expect(JSON.parse(log.entries[1]!.body).clipped).toBeUndefined();
   });
 
   test('a record with no text is never shortened and the protocol source names no file', async () => {
@@ -312,11 +371,12 @@ describe('ingest: translate → mask → log', () => {
     expect(JSON.parse(log.entries[0]!.body).text).toBeUndefined();
   });
 
-  test('a protocol body over the limit names no file in its source', async () => {
+  test('a protocol body over the limit is marked clipped with its whole length and has no place', async () => {
     const big = 'x'.repeat(BODY_KEEP_OVER + 1);
     const { runtime, log } = rig(scripted(out({ records: [rec('big', { text: big })] })));
     await runtime.ingest(protocol('e'));
-    expect(JSON.parse(log.entries[0]!.body).source).toEqual({ via: 'protocol', offset: 0, length: big.length });
+    const body = JSON.parse(log.entries[0]!.body);
+    expect([body.clipped, body.source]).toEqual([big.length, undefined]);
   });
 
   test('a translate lane that is full answers busy and does not queue for ever', async () => {
@@ -764,5 +824,227 @@ describe('ingest: a look that changes nothing writes nothing', () => {
     await time.advance(CHECKPOINT_COALESCE_MS);
     await flushTurn();
     expect(log.checkpoints).toHaveLength(saved);
+  });
+});
+
+describe('the row contract: a row says where its line is and what else it holds', () => {
+  const IDENTITY = '0123456789abcdef';
+  const place = { via: 'transcript', offset: 40, length: 90 } as const;
+  const ofFile = (identity: string | undefined, file = 'a.jsonl'): TranslatorInput<string> => ({
+    input: {
+      source: 'transcript',
+      bytes: new Uint8Array(),
+      from: 0,
+      file,
+      ...(identity === undefined ? {} : { identity }),
+    },
+  });
+  const bodyOf = (log: { entries: readonly TailEntry[] }, index = 0) => JSON.parse(log.entries[index]!.body);
+
+  test('a transcript read that consumed nothing and holds no earlier line proves no last line', async () => {
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user' })], consumed: 0 })));
+    const stored = await runtime.ingest(ofFile(IDENTITY));
+    expect(stored.ok).toBe(true);
+    expect(log.entries).toHaveLength(1);
+    expect(runtime.proof('a.jsonl')).toBeUndefined();
+  });
+
+  test('a transcript row keeps the place the translator gave it and gets the file identity beside it', async () => {
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
+    await runtime.ingest(ofFile(IDENTITY));
+    expect(bodyOf(log).source).toEqual({ via: 'transcript', identity: IDENTITY, offset: 40, length: 90 });
+    // The log's own columns (what a search hit or a fork finds the row by): the file and the byte the LINE starts at.
+    expect(log.entries[0]?.place).toEqual({ identity: IDENTITY, start: 40 });
+  });
+
+  test('an identity that is not sixteen lowercase hex characters is no proof: the place stays, the identity does not', async () => {
+    for (const identity of [undefined, 'i:12:34', 'ABCDEF0123456789', '0123456789abcde', `${IDENTITY}0`]) {
+      const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
+      await runtime.ingest(ofFile(identity));
+      expect(bodyOf(log).source).toEqual({ via: 'transcript', offset: 40, length: 90 });
+      expect(log.entries[0]?.place).toEqual({ start: 40 });
+    }
+  });
+
+  test('a pane or protocol input has no place in a file: a source the translator gave is dropped', async () => {
+    const { runtime, log } = rig(scripted(out({ records: [rec('p', { source: place })] })));
+    await runtime.ingest(protocol('e'));
+    expect(bodyOf(log).source).toBeUndefined();
+    expect(log.entries[0]?.place).toBeUndefined();
+  });
+
+  test('a place that is not a whole non-negative count is dropped, and the row is kept', async () => {
+    const odd = { via: 'transcript', offset: -1, length: 2.5 } as unknown as UnifiedRecord['source'];
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { source: odd })] })));
+    await runtime.ingest(ofFile(IDENTITY));
+    expect([log.entries.length, bodyOf(log).source]).toEqual([1, undefined]);
+  });
+
+  test('the other fields ride along unchanged: by, images, failed and an app', async () => {
+    const app = { server: 'demo', tool: 'chart', resourceUri: 'ui://demo/chart', sha256: 'a'.repeat(64), bytes: 10 };
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('n1', { kind: 'note', by: 'command', text: '/clear' }),
+            rec('i1', { kind: 'user', text: undefined, images: ['image/png', 'image/jpeg'] }),
+            rec('r1', { kind: 'tool-result', failed: true, app }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile(IDENTITY));
+    expect([bodyOf(log, 0).by, bodyOf(log, 1).images, bodyOf(log, 2).failed, bodyOf(log, 2).app]).toEqual([
+      'command',
+      ['image/png', 'image/jpeg'],
+      true,
+      app,
+    ]);
+  });
+
+  test('the words of an app go through the masks like text', async () => {
+    const app = { server: 'demo', tool: 'chart', resourceUri: 'ui://demo/chart', sha256: 'a'.repeat(64), bytes: 10 };
+    const masker: Masker = { mask: text => text.replaceAll('demo', '****'), longest: 4 };
+    const { runtime, log } = rig(scripted(out({ records: [rec('r1', { kind: 'tool-result', app })] })), { masker });
+    await runtime.ingest(ofFile(IDENTITY));
+    expect(bodyOf(log).app).toMatchObject({ server: '****', resourceUri: 'ui://****/chart' });
+  });
+});
+
+describe('the row contract: what the runtime lets through', () => {
+  const app = { server: 's', tool: 't', resourceUri: 'ui://s/t', sha256: 'a'.repeat(64), bytes: 1 };
+  const ofFile = (): TranslatorInput<string> => ({
+    input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' },
+  });
+
+  test('an app whose csp is over 4 KiB is kept WITHOUT its csp, never cut; a csp that fits is kept whole', async () => {
+    const wide = { connectDomains: Array.from({ length: 64 }, (_, n) => `${'d'.repeat(290)}${n}.test`) };
+    const fits = { connectDomains: ['api.example.test'] };
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('big', { kind: 'tool-result', app: { ...app, csp: wide } }),
+            rec('ok', { kind: 'tool-result', app: { ...app, csp: fits } }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    expect(JSON.parse(log.entries[0]!.body).app).toEqual(app);
+    expect(JSON.parse(log.entries[1]!.body).app).toEqual({ ...app, csp: fits });
+  });
+
+  test('a field that does not fit the contract is left out and the row is kept', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('x', { images: ['text/plain'] as never, by: 'someone' as never, app: { server: 's' } as never }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    const body = JSON.parse(log.entries[0]!.body);
+    expect([body.images, body.by, body.app, body.text]).toEqual([undefined, undefined, undefined, 'text of x']);
+  });
+});
+
+describe('the send proof on the stored row (`sent`)', () => {
+  const ofFile = (): TranslatorInput<string> => ({
+    input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' },
+  });
+  const proof = (key: string, recordId: string, via: 'transcript' | 'protocol-echo' = 'transcript') => ({
+    key,
+    recordId,
+    via,
+  });
+  const bodies = (log: { entries: readonly TailEntry[] }) => log.entries.map(entry => JSON.parse(entry.body));
+
+  test('the runtime sets it from the proof of the SAME batch with that record id', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [rec('u1', { kind: 'user' }), rec('a1')],
+          proofs: [proof('send-1', 'u1', 'protocol-echo')],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    expect(bodies(log).map(body => body.sent)).toEqual([{ key: 'send-1', via: 'protocol-echo' }, undefined]);
+  });
+
+  test('a `sent` a translator put on a record itself is dropped', async () => {
+    const forged = { key: 'forged', via: 'transcript' } as const;
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', sent: forged })] })));
+    await runtime.ingest(ofFile());
+    expect(bodies(log)[0].sent).toBeUndefined();
+  });
+
+  test('a key the masks would change, or one that is empty or over 256 characters, leaves the field off', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [rec('u1', { kind: 'user' }), rec('u2', { kind: 'user' }), rec('u3', { kind: 'user' })],
+          proofs: [proof('sk-secret', 'u1'), proof('', 'u2'), proof('k'.repeat(257), 'u3')],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    expect(bodies(log).map(body => body.sent)).toEqual([undefined, undefined, undefined]);
+  });
+
+  test('a proof for a record that is not in this batch rewrites nothing, and two records may share a key', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({ records: [rec('u1', { kind: 'user' })] }),
+        out({
+          records: [rec('u2', { kind: 'user' }), rec('u3', { kind: 'user' })],
+          proofs: [proof('late', 'u1'), proof('same', 'u2'), proof('same', 'u3')],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    await runtime.ingest(ofFile());
+    expect(bodies(log).map(body => body.sent)).toEqual([
+      undefined,
+      { key: 'same', via: 'transcript' },
+      { key: 'same', via: 'transcript' },
+    ]);
+  });
+
+  test('a record that is already in the log keeps its first content: a repeated proof does not add the field', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({ records: [rec('u1', { kind: 'user' })] }),
+        out({ records: [rec('u1', { kind: 'user' })], proofs: [proof('again', 'u1')] }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    await runtime.ingest(ofFile());
+    expect(bodies(log)).toHaveLength(1);
+    expect(bodies(log)[0].sent).toBeUndefined();
+  });
+});
+
+describe('the row contract: every list of an app is masked', () => {
+  test('both csp lists and the digest go through the masks', async () => {
+    const app = {
+      server: 's',
+      tool: 't',
+      resourceUri: 'ui://s/t',
+      sha256: 'a'.repeat(64),
+      serverDigest: 'digest-demo-1',
+      bytes: 1,
+      csp: { connectDomains: ['api.demo.test'], resourceDomains: ['cdn.demo.test'] },
+    };
+    const masker: Masker = { mask: text => text.replaceAll('demo', '****'), longest: 4 };
+    const { runtime, log } = rig(scripted(out({ records: [rec('r1', { kind: 'tool-result', app })] })), { masker });
+    await runtime.ingest({ input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' } });
+    expect(JSON.parse(log.entries[0]!.body).app).toMatchObject({
+      serverDigest: 'digest-****-1',
+      csp: { connectDomains: ['api.****.test'], resourceDomains: ['cdn.****.test'] },
+    });
   });
 });

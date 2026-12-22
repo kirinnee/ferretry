@@ -1,62 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../../contract/index.ts';
-import { type McpCatalogDeps, type McpCatalogSubject, machineCandidates } from '../../../daemon/lib/catalog/service.ts';
-import { RepoApprovingCatalog, trustDeps } from '../../support/trust.ts';
-import { KnownAndFerretFolders } from '../../../daemon/lib/inventory/folders.ts';
-import {
-  McpDocumentUnreadable,
-  McpInventoryRefusal,
-  type McpHarnessDocuments,
-} from '../../../daemon/lib/inventory/service.ts';
-
-const PROJECT = '/work/app';
-const FERRET: McpCatalogSubject = { id: 'f1', harness: 'codex', folder: PROJECT, runtime: 'codex-work' };
-
-export const FILES: Record<string, unknown> = {
-  '/work/app/.mcp.json': {
-    mcpServers: {
-      grafana: { type: 'http', url: 'https://grafana.example.test/mcp' },
-      build: { command: '/usr/bin/build-mcp' },
-    },
-  },
-  '/work/app/infra/.codex/config.toml': { mcp_servers: { grafana: { url: 'https://infra.example.test/mcp' } } },
-};
-
-const ITEMS = new Map<string, McpItem>([
-  ['mobbin', { url: 'https://mobbin.example.test/mcp', auth: 'oauth', everywhere: true }],
-  ['aws', { command: '/usr/bin/aws-mcp' }],
-  ['claude-only', { command: 'c', harness: 'claude-code' }],
-  ['unused', { command: 'u' }],
-]);
-
-export function world(overrides: Partial<McpCatalogDeps> = {}, files: Record<string, unknown> = FILES) {
-  let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
-  const writes: McpCatalogStateFile[] = [];
-  const documents: McpHarnessDocuments = { read: async path => files[path] ?? null };
-  const catalog = new RepoApprovingCatalog({
-    ...trustDeps(),
-    folders: new KnownAndFerretFolders(
-      async () => [{ root: PROJECT, project: PROJECT, name: 'app' }],
-      async () => [],
-    ),
-    project: async root =>
-      root === PROJECT ? { name: 'app', path: PROJECT, repos: [{ path: '.' }, { path: 'infra' }] } : undefined,
-    documents,
-    mcpFormat: harness => (harness === 'codex' ? 'toml' : 'json'),
-    store: {
-      read: async () => state,
-      write: async file => {
-        writes.push(file);
-        state = file;
-      },
-    },
-    items: () => ITEMS,
-    layered: async runtime => (runtime === 'codex-work' ? new Set(['aws', 'claude-only']) : new Set()),
-    ferrets: { get: async id => (id === 'f1' ? FERRET : undefined) },
-    ...overrides,
-  });
-  return { catalog, writes, state: () => state };
-}
+import { EMPTY_MCP_CATALOG_STATE, type McpItem } from '../../../contract/index.ts';
+import { type McpCatalogSubject, machineCandidates } from '../../../daemon/lib/catalog/service.ts';
+import { PROJECT, FERRET, FILES, ITEMS, world } from '../../support/catalog-world.ts';
+import { McpDocumentUnreadable, McpInventoryRefusal } from '../../../daemon/lib/inventory/service.ts';
 
 describe('the machine items a ferret may be given', () => {
   test('everywhere ones are global, a profile’s are personal, another harness’s and unnamed ones are left out', () => {
@@ -70,6 +16,99 @@ describe('the machine items a ferret may be given', () => {
 });
 
 describe('what a launch carries', () => {
+  test.each(['codex', 'kiro', 'ferretry-free', 'ferretry-strict'])(
+    '%s keeps approval and switches independent of an incompatible SSE transport',
+    async harness => {
+      const subject = { ...FERRET, harness };
+      const { catalog } = world(
+        { ferrets: { get: async () => subject } },
+        { '/work/app/.mcp.json': { mcpServers: { legacy: { type: 'sse', url: 'https://old.example.test/sse' } } } },
+      );
+      const row = async () =>
+        (await catalog.servers(subject, harness)).servers.find(entry => entry.origin?.layer === 'repo');
+      const pending = await row();
+      expect(pending?.runtimes).toEqual([{ runtime: 'codex-work', approval: 'pending' }]);
+      expect(pending?.catalog).toMatchObject({
+        enabled: false,
+        hidden: 'left out: this harness cannot renew an /sse sign-in',
+      });
+      await catalog.switch(subject.id, pending?.id ?? '', 'ferret', false);
+      expect((await row())?.runtimes).toEqual([{ runtime: 'codex-work', approval: 'pending' }]);
+      await catalog.approve(PROJECT, 'legacy', pending?.catalog?.digest ?? '', {});
+      expect((await row())?.runtimes).toEqual([{ runtime: 'codex-work', approval: 'approved' }]);
+      expect((await row())?.catalog).toMatchObject({ enabled: false, switches: { ferret: false } });
+      await catalog.switch(subject.id, pending?.id ?? '', 'ferret', true);
+      expect((await row())?.catalog).toMatchObject({
+        enabled: false,
+        hidden: 'left out: this harness cannot renew an /sse sign-in',
+      });
+      expect((await catalog.live(subject)).repo).toEqual([]);
+    },
+  );
+
+  test.each(['kiro', 'ferretry-free', 'ferretry-strict'])(
+    '%s excludes incompatible SSE before name arbitration',
+    async harness => {
+      const subject = { ...FERRET, harness };
+      const { catalog } = world(
+        {
+          items: () => new Map([['shared', { command: '/usr/bin/live-mcp', everywhere: true }]]),
+        },
+        { '/work/app/.mcp.json': { mcpServers: { shared: { type: 'sse', url: 'https://old.example.test/sse' } } } },
+      );
+      const row = (await catalog.servers(subject, harness)).servers.find(row => row.origin?.layer === 'repo');
+      await catalog.approve(PROJECT, 'shared', row?.catalog?.digest ?? '', {});
+      expect([...(await catalog.live(subject)).items.keys()]).toEqual(['shared']);
+      const rows = (await catalog.servers(subject, harness)).servers;
+      expect(rows.find(row => row.origin?.layer === 'repo')?.catalog).toMatchObject({
+        enabled: false,
+        hidden: 'left out: this harness cannot renew an /sse sign-in',
+      });
+      expect(rows.find(row => row.origin?.layer === 'global')?.catalog?.enabled).toBe(true);
+    },
+  );
+
+  test('an explicit SSE transport cannot hide a usable HTTP duplicate at the same address', async () => {
+    const subject = { ...FERRET, harness: 'ferretry-free' };
+    const url = 'https://shared.example.test/mcp';
+    const { catalog } = world(
+      { items: () => new Map([['usable', { url, everywhere: true }]]) },
+      { '/work/app/.mcp.json': { mcpServers: { legacy: { type: 'sse', url } } } },
+    );
+    const row = (await catalog.servers(subject, subject.harness)).servers.find(row => row.origin?.layer === 'repo');
+    await catalog.approve(PROJECT, 'legacy', row?.catalog?.digest ?? '', {});
+    expect([...(await catalog.live(subject)).items.keys()]).toEqual(['usable']);
+    expect((await catalog.live(subject)).repo).toEqual([]);
+  });
+
+  test.each(['codex', 'kiro', 'ferretry-free', 'ferretry-strict'])(
+    '%s omits public and signed-in SSE before marking names live, with a reason on each inventory row',
+    async harness => {
+      const subject = { ...FERRET, harness };
+      const { catalog } = world(
+        {
+          items: () =>
+            new Map([
+              ['public-sse', { url: 'https://public.example.test/sse', everywhere: true }],
+              ['signed-sse', { url: 'https://signed.example.test/sse', auth: 'oauth', everywhere: true }],
+            ]),
+        },
+        { '/work/app/.codex/config.toml': { mcp_servers: { legacy: { url: 'https://repo.example.test/sse' } } } },
+      );
+      const rows = (await catalog.servers(subject, harness)).servers;
+      const legacy = rows.find(row => row.catalog?.name === 'legacy');
+      await catalog.approve(PROJECT, 'legacy', legacy?.catalog?.digest ?? '', {});
+      const live = await catalog.live(subject);
+      expect([...live.items.keys()]).toEqual([]);
+      expect(live.repo).toEqual([]);
+      expect(live.blocked.map(row => row.name)).toContain('legacy');
+      for (const row of (await catalog.servers(subject, harness)).servers) {
+        expect(row.catalog?.enabled).toBe(false);
+        expect(row.catalog?.hidden).toBe('left out: this harness cannot renew an /sse sign-in');
+      }
+    },
+  );
+
   test('a repo server runs only once approved, at the digest it was approved at', async () => {
     const { catalog } = world();
 

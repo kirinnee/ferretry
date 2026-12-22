@@ -6,12 +6,18 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { hasOpenQuestion } from './fleet.ts';
 import { leftAloneUnproved, type NudgeReceipt, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
 import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
+import { nudgeStatusOf } from './lib/fix-ladder-nudge.ts';
+import { type ActGate, gated, OfflineRefusedError } from './lib/offline-guard.ts';
 
 /** What the remedies act through: Ferrets and Conversation, never around them; Asks to know a pending question. */
 export interface WardenRemedyHost {
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
   readonly asks: AsksApiV2;
+  /** The kernel clock validates transcript delivery proof. */
+  readonly nowMs: () => number;
+  /** The Warden's current-run counter and pane judgment identity. */
+  readonly launchKey: (ferret: string) => Promise<string | undefined>;
   /**
    * Told after every remedy, whether it was done or failed (the `WardenActed` event), with the browsers a leftover
    * close left alone (each pid and why), so the owner is told what was not closed.
@@ -31,6 +37,12 @@ export interface WardenRemedyHost {
   readonly noticeUndelivered?: (ferret: string, reason: string) => void;
   /** A lead's owner-held surface, checked before a courtesy send. Unknown is held. */
   readonly leadHeld?: (ferret: string) => boolean;
+  /**
+   * The outage gate, read when an act is made (the verdict is bound after the remedies are built). Every outward call below — a
+   * send, a resume, a stop, a key, a leftover close — goes through `gated`, so no caller can reach a ferret while the internet is
+   * down, whoever it is and whatever it asked once before. Absent or unreadable: nothing is refused.
+   */
+  readonly gate?: () => ActGate | undefined;
 }
 
 /** Ferrets ANSWERED that it would not start the ferret, before it committed a relaunch: nothing was started. */
@@ -53,12 +65,13 @@ export interface WardenRemedies {
   readonly remedies: WardenRemedyPort;
   /** An automatic resume (today's `resume` with actor `warden`): refused where today's `authorizeResume` refuses. */
   readonly resume: (ferret: string, message: string | undefined, origin: LaunchOrigin) => Promise<WardenResumeOutcome>;
-  /**
-   * The stop check's second stop: CONDITIONAL on the launch the first one was of, and `confirm` asked inside Ferrets' queue for
-   * that ferret right before it (Ferrets' `stop` `only`). A refusal Ferrets answers by its code (`stop_launch_moved`,
-   * `stop_declined`) is an outcome, not a failure: nothing was stopped and nothing is recorded as a Warden act. Any other
-   * error is a failed stop, recorded as one, and rethrown.
-   */
+  /** The restart ladder's one ordinary resume; already-running does not send words. */
+  readonly startStopped: (
+    ferret: string,
+    message: string | undefined,
+    origin: LaunchOrigin,
+  ) => Promise<{ kind: 'started' | 'running' | 'refused' | 'failed' | 'unknown'; reason?: string }>;
+  /** Conditional transport; callers verify the resulting cause before recording their act. Errors remain unknown. */
   readonly stopIf: (
     ferret: string,
     launch: string,
@@ -69,13 +82,16 @@ export interface WardenRemedies {
 
 export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   const { ferrets, conversation, asks, acted } = host;
+  /** An outward call, made only while the internet is not definitely down (`lib/offline-guard.ts`). */
+  const outward = async <R>(call: () => Promise<R>): Promise<R> => await gated(host.gate?.(), call);
 
   const act = async (ferret: string, action: string, work: () => Promise<void>): Promise<void> => {
     try {
       await work();
       acted(ferret, action, 'done');
     } catch (error) {
-      acted(ferret, action, 'failed');
+      // A refused act is not a failed one: nothing was attempted, so nothing is said to have failed.
+      if (!(error instanceof OfflineRefusedError)) acted(ferret, action, 'failed');
       throw error;
     }
   };
@@ -83,13 +99,21 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   // D2 #19: every word the Warden types is Conversation's `warden` caller (today's `origin: 'daemon'`, authored by Ferretry's
   // Warden), so a notice is never recorded as the owner's own message, never retried on a person's behalf, and the
   // sweep's input_stuck / inbox_stuck looks can tell it apart. It is never sent as the owner or as a ferret.
-  const say = async (ferret: string, message: string, delivery?: 'live-lead'): Promise<NudgeReceipt> => {
+  const say = async (
+    ferret: string,
+    message: string,
+    delivery?: 'live-lead',
+    sendId?: string,
+  ): Promise<NudgeReceipt> => {
     if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
       throw new Error('lead surface held or hold check unavailable');
-    const sent = await conversation.send(
-      ferret as FerretId,
-      { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
-      { message, label: 'action' },
+    const sent = await outward(
+      async () =>
+        await conversation.send(
+          ferret as FerretId,
+          { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
+          { message, label: 'action', ...(sendId === undefined ? {} : { sendId }) },
+        ),
     );
     if (!sent.ok) throw new Error(`the message was refused: ${JSON.stringify(sent.error)}`);
     return {
@@ -124,17 +148,20 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     // Every resume the Warden makes is automated recovery, not a person asking: Ferrets records it as such, and the
     // turn it writes is from the Warden.
     let relaunched: boolean | undefined;
-    const resumed = await ferrets.resume(ferret as FerretId, message, {
-      // Who asked for this resume is the caller's to say: Ferrets fences an agent's launch out of the state home.
-      origin,
-      automatic: true,
-      actor: 'warden',
-      // A restart: the live pane is replaced by this one resume, Ferrets judging the start gate first.
-      ...(replaceLiveTerminal ? { replaceLiveTerminal: true } : {}),
-      decided: disposition => {
-        relaunched = disposition === 'relaunching';
-      },
-    });
+    const resumed = await outward(
+      async () =>
+        await ferrets.resume(ferret as FerretId, message, {
+          // Who asked for this resume is the caller's to say: Ferrets fences an agent's launch out of the state home.
+          origin,
+          automatic: true,
+          actor: 'warden',
+          // A restart: the live pane is replaced by this one resume, Ferrets judging the start gate first.
+          ...(replaceLiveTerminal ? { replaceLiveTerminal: true } : {}),
+          decided: disposition => {
+            relaunched = disposition === 'relaunching';
+          },
+        }),
+    );
     if (!resumed.ok) {
       // Ferrets said `relaunching` only once the record was `starting`: a no AFTER that (the launch, or the pointer to
       // its turn, did not land) is not "nothing started", so it is a plain error the auto-revive counts as a revive
@@ -160,14 +187,17 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   };
 
   const remedies: WardenRemedyPort = {
+    handle: async id => await host.launchKey(id),
+    nudgeStatus: async (id, sendId) =>
+      nudgeStatusOf(await conversation.sendRecord(id as FerretId, sendId).catch(() => undefined), host.nowMs()),
     nudge: async (ferret, message, delivery) =>
       await act(ferret, 'nudge', async () => {
         await say(ferret, message, delivery);
       }),
-    nudgeReceipt: async (ferret, message) => {
+    nudgeReceipt: async (ferret, message, sendId) => {
       let receipt: NudgeReceipt = { delivered: false };
       await act(ferret, 'nudge', async () => {
-        receipt = await say(ferret, message);
+        receipt = await say(ferret, message, undefined, sendId);
       });
       return receipt;
     },
@@ -185,17 +215,48 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         await resumeOrThrow(ferret, message, 'restart', origin, true);
       }),
     stop: async (ferret, reason) =>
-      await act(ferret, 'stop', async () => await ferrets.stop(ferret as FerretId, 'polite', reason)),
-    // The stuck ladder's third step: Mailbox's own interrupt (the harness's stop key, under its own rule for when it may be pressed).
-    interrupt: async ferret => {
-      let pressed = false;
-      await act(ferret, 'interrupt', async () => {
-        // `refuseOverPrompt`: nothing is pressed at a pane that shows a permission prompt or a dialog, read at the press itself.
-        const stopped = await conversation.interrupt(ferret as FerretId, { refuseOverPrompt: true });
-        if (!stopped.ok) throw new Error(`the interrupt was refused: ${JSON.stringify(stopped.error)}`);
-        pressed = stopped.value.pressed;
-      });
-      return { pressed };
+      await act(ferret, 'stop', async () => {
+        await outward(async () => await ferrets.stop(ferret as FerretId, 'polite', reason));
+      }),
+    // The automatic Escape is bound to the judged runner and confirmed inside its lifecycle queue.
+    interrupt: async (ferret, only) => {
+      try {
+        const harness = await ferrets.harness?.(ferret as FerretId);
+        const form = harness?.form;
+        // Bound once, so the call below keeps the form as its `this` and needs no narrowing inside the gated closure.
+        const keyOnly = form?.keyOnly?.bind(form);
+        if (keyOnly === undefined) return { pressed: false };
+        const pressed = await outward(
+          async () =>
+            await keyOnly('Escape', {
+              launch: only.launch,
+              refuseOverPrompt: true,
+              confirm: async () => {
+                if (!(await only.confirm()) || (await hasOpenQuestion(asks, ferret as FerretId))) return false;
+                // The runner's immediate refuseOverPrompt/question reading, AFTER the slower evidence checks.
+                // observe includes permission dialogs, structured questions and startup waits from the live pane.
+                const seen = await harness?.observe?.().catch(() => undefined);
+                return (
+                  seen?.ok === true &&
+                  seen.value.alive &&
+                  !seen.value.dead &&
+                  seen.value.activeWork &&
+                  seen.value.blockingPrompt === undefined &&
+                  seen.value.startupParked !== true &&
+                  seen.value.compacting !== true &&
+                  seen.value.typing !== true &&
+                  seen.value.draft === undefined
+                );
+              },
+            }),
+        );
+        if (!pressed.ok) return { pressed: false };
+        acted(ferret, 'interrupt', 'done');
+        return { pressed: true };
+      } catch (error) {
+        if (!(error instanceof OfflineRefusedError)) acted(ferret, 'interrupt', 'failed');
+        throw error;
+      }
     },
     // Today's remedy, through Browsers: the pane's tree is read again at this moment (through Terminals), nothing is
     // closed while a tool command runs, and only a top-level browser under THAT pane that Terminals re-proves just
@@ -209,14 +270,14 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       const browsers = host.browsers?.();
       if (browsers === undefined) return { closed: 0, leftAlone: [] };
       try {
-        const result = await browsers.closeLeftoverBrowsers(ferret as FerretId);
+        const result = await outward(async () => await browsers.closeLeftoverBrowsers(ferret as FerretId));
         const refused = result.leftAlone.some(browser => browser.why === 'signal-refused');
         if (result.closed > 0) acted(ferret, 'close_leftover', 'done', result.leftAlone);
         else if (refused) acted(ferret, 'close_leftover', 'failed', result.leftAlone);
         else if (leftAloneUnproved(result.leftAlone)) acted(ferret, 'close_leftover', 'held', result.leftAlone);
         return result;
       } catch (error) {
-        acted(ferret, 'close_leftover', 'failed');
+        if (!(error instanceof OfflineRefusedError)) acted(ferret, 'close_leftover', 'failed');
         throw error;
       }
     },
@@ -224,15 +285,46 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
 
   return {
     remedies,
+    startStopped: async (ferret, message, origin) => {
+      try {
+        await authorize(ferret);
+        let decision: 'running' | 'relaunching' | undefined;
+        const result = await outward(
+          async () =>
+            await ferrets.resume(ferret as FerretId, message, {
+              origin,
+              automatic: true,
+              actor: 'warden',
+              decided: value => {
+                decision = value;
+              },
+            }),
+        );
+        if (!result.ok)
+          return { kind: result.error.code === 'failed' ? 'failed' : 'refused', reason: result.error.reason };
+        if (decision === 'running') return { kind: 'running' };
+        if (decision !== 'relaunching')
+          return { kind: 'unknown', reason: 'the ordinary resume did not confirm its start' };
+        return { kind: 'started' };
+      } catch (error) {
+        return {
+          kind:
+            error instanceof WardenResumeRefused || error instanceof OfflineRefusedError || nothingStarted(error)
+              ? 'refused'
+              : 'unknown',
+          reason: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
     stopIf: async (ferret, launch, reason, confirm) => {
       try {
-        let confirmed = false;
-        await ferrets.stop(ferret as FerretId, 'polite', reason, {
-          launch,
-          confirm: async () => (confirmed = await confirm()),
-        });
-        // An already-ended ferret returns OK without confirming: it was no Warden act.
-        if (confirmed) acted(ferret, 'stop', 'done');
+        await outward(
+          async () =>
+            await ferrets.stop(ferret as FerretId, 'polite', reason, {
+              launch,
+              confirm,
+            }),
+        );
         return 'stopped';
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
@@ -240,7 +332,6 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
           if (code === STOP_LAUNCH_MOVED) return 'moved';
           if (code === STOP_DECLINED) return 'declined';
         }
-        acted(ferret, 'stop', 'failed');
         throw error;
       }
     },
@@ -257,6 +348,8 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         return unsent === undefined ? { ok: true } : { ok: true, caveat: `It could not be told why: ${unsent}.` };
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
+        // The internet was down: nothing was asked of Ferrets, so nothing is counted as a revive and nothing is marked used.
+        if (error instanceof OfflineRefusedError) return { ok: false, reason, offline: true };
         if (asked && !(error instanceof ResumeRefused) && !nothingStarted(error))
           return { ok: true, caveat: `Whether it started is not known (${reason}), so this counts as a revive.` };
         return { ok: false, reason };

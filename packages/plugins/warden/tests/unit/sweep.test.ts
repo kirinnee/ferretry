@@ -123,22 +123,6 @@ describe('reading the warden configuration', () => {
     should(actual.warnings).have.length(1);
   });
 
-  it('should tell an owner whose file still states revive.cooldownMinutes that it is no longer read, once', async () => {
-    // Arrange
-    const stated = harness({ config: enabled(), unread: ['revive.cooldownMinutes'] });
-    const unstated = harness({ config: enabled() });
-    const other = harness({ config: enabled(), unread: ['something.else'] });
-
-    // Act
-    const warned = await stated.service.view();
-
-    // Assert
-    should(warned.warnings).have.length(1);
-    should(warned.warnings[0]).startWith('revive.cooldownMinutes is no longer read');
-    should((await unstated.service.view()).warnings).be.empty();
-    should((await other.service.view()).warnings).be.empty();
-  });
-
   it('should warn about nobody when the host inventory cannot be read', async () => {
     // Arrange
     const subject = harness({
@@ -473,6 +457,34 @@ describe('one sweep', () => {
     // Assert
     should(journalTypes(subject)).containEql('fleet.warden_bless_revoked');
     should(subject.state().blessings).deepEqual({});
+  });
+});
+
+describe('the owners a cleanup must leave alone', () => {
+  const blessed = (id: string, expiresIn: number) => ({
+    sessionId: id,
+    kinds: ['sus_thinking' as const],
+    status: 'thinking' as const,
+    blessedAt: at(-1),
+    expiresAt: at(expiresIn),
+  });
+
+  it('should name the sessions with a blessing in force and leave out a lapsed one', async () => {
+    const subject = harness({ state: { blessings: { s1: blessed('s1', 10), s2: blessed('s2', -5) } } });
+    should([...(await subject.service.blessedOwners())]).deepEqual(['s1']);
+  });
+
+  it('should name none when nothing was ever blessed', async () => {
+    should((await harness().service.blessedOwners()).size).equal(0);
+  });
+
+  it('should throw when the blessings are damaged, where the status read quietly shows none', async () => {
+    const subject = harness({ state: { blessings: { s1: { sessionId: 's1' } } } as never });
+    await subject.service.blessedOwners().then(
+      () => should.fail(true, false, 'read a damaged section'),
+      () => undefined,
+    );
+    should((await subject.service.status()).blessings).deepEqual([]);
   });
 });
 

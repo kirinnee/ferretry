@@ -3,7 +3,7 @@ import { canonicalJson } from '@ferretry/std';
 import type { RegistryPartPreview } from '@ferretry/plugin-registry/contract';
 import { refusedLine } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
-import { portableSourceRefusal } from '@ferretry/plugin-registry/contract';
+import { isScriptFile, portableSourceRefusal, tellsToRun, tellsToRunWords } from '@ferretry/plugin-registry/contract';
 import { InstallNameSchema, SkillFileSchema, ToolPackageSchema, skillRefusal } from '../../../contract/index.ts';
 
 /** The wire format carries recipes and instructions, and secret slot NAMES only. */
@@ -71,3 +71,18 @@ export const bundleReview = (bundle: ToolBundle): RegistryPartPreview['review'] 
         document: true,
       })),
   ]);
+
+/**
+ * The carried skills are given to ferrets at launch, so a bundle gets the same "tells a ferret to run things" scan a
+ * standalone skill gets: one warning naming every file, by tool, whose text asks for commands or the web.
+ */
+export function bundleWarnings(bundle: ToolBundle): RegistryPartPreview['warnings'] {
+  const found = bundle.tools.map(tool =>
+    tellsToRun(
+      tool.skill.map(file => ({ path: `${tool.manifest.name}/${file.path}`, content: file.content })),
+      isScriptFile,
+    ),
+  );
+  const words = tellsToRunWords({ runs: found.flatMap(entry => entry.runs), web: found.flatMap(entry => entry.web) });
+  return words === undefined ? [] : [{ code: 'tells-to-run', text: words }];
+}

@@ -1,5 +1,5 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type LogSearch, LogSearchSchema } from '../../contract/index.ts';
+import { z } from 'zod';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -10,23 +10,32 @@ import {
   EMPTY_CHAT_SEARCH,
   matchLabel,
   occurrences,
-  rowAnchors,
-  rowForOffset,
+  recordsOf,
   stepMatch,
+  type ConversationSearch,
+  wantsMore,
+  withMore,
   withResults,
 } from './chat-search-model.ts';
+import { searchPattern } from '../../contract/search-pattern.ts';
 import { isStaged, STAGED_MARKER_CLASS } from '../chat/transcript-staging.ts';
 import './chat-search.css';
 
 /** What the chat's search needs from the daemon and from the chat's history. */
 export interface ChatSearchPort {
-  /** The whole transcript searched (`GET /v1/ferrets/:ferretId/log-search`, {@link logSearchOf}). */
+  /** One page of the conversation searched, newest first (`GET /v1/ferrets/:ferretId/conversation-search`, {@link conversationSearchOf}). */
   readonly search: (
     query: string,
-    options: { readonly who: ChatSearchWho; readonly tools: boolean; readonly signal: AbortSignal },
-  ) => Promise<LogSearch>;
-  /** Load the chat's history back to `offset` of file `file`; `false` when it cannot. */
-  readonly reach: (offset: number, file: string) => Promise<boolean>;
+    options: {
+      readonly who: ChatSearchWho;
+      readonly tools: boolean;
+      /** The `more` of the page before: where the next, older page starts. */
+      readonly before: string | undefined;
+      readonly signal: AbortSignal;
+    },
+  ) => Promise<ConversationSearch>;
+  /** Load the chat's history around the record `recordId` (a search hit's id); `false` when it cannot. */
+  readonly reach: (recordId: string) => Promise<boolean>;
 }
 
 /** How many frames a jump waits for the rows it loaded to be drawn. */
@@ -47,20 +56,20 @@ const highlights = (): { set(name: string, value: unknown): void; delete(name: s
 /** Are rows of the transcript in `root` held back, not yet on screen? */
 const rowsStaged = (root: HTMLElement): boolean => root.querySelector(`.${STAGED_MARKER_CLASS}`) !== null;
 
-/** The transcript's rows that say where they begin, in order: only those on screen, never a page still held back. */
-const placedRows = (root: HTMLElement): { readonly offset: number; readonly row: HTMLElement }[] =>
-  rowAnchors(
-    [...root.querySelectorAll<HTMLElement>('[data-transcript-offset]')]
-      .filter(row => {
-        const content = row.closest('.fy-transcript-content');
-        return content === null || !isStaged(row, content);
-      })
-      .map(row => ({
-        offset: Number(row.dataset.transcriptOffset),
-        also: (row.dataset.transcriptAlso ?? '').split(' ').filter(Boolean).map(Number),
-        row,
-      })),
-  );
+/**
+ * The row on screen that stands for the record `recordId` (`data-transcript-records`), never one still held back; `undefined`: none is
+ * drawn. A record can be drawn as SEVERAL bubbles (combined peer deliveries share one id): the one whose words hold `query` is the
+ * match, and only when none does (the words are in a part the row does not show) is it the first.
+ */
+const rowOfRecord = (root: HTMLElement, recordId: string, query: string): HTMLElement | undefined => {
+  const drawn = [...root.querySelectorAll<HTMLElement>('[data-transcript-records]')].filter(row => {
+    if (!recordsOf(row.dataset.transcriptRecords).includes(recordId)) return false;
+    const content = row.closest('.fy-transcript-content');
+    return content === null || !isStaged(row, content);
+  });
+  const matcher = query === '' ? undefined : searchPattern(query);
+  return (matcher === undefined ? undefined : drawn.find(row => matcher.test(row.textContent ?? ''))) ?? drawn[0];
+};
 
 /**
  * Paints every occurrence of `query` in the transcript, and the current row's more strongly — as ranges
@@ -131,6 +140,10 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
   const [state, setState] = useState<ChatSearchState>(EMPTY_CHAT_SEARCH);
   const [unreached, setUnreached] = useState(false);
   const input = useRef<HTMLInputElement | null>(null);
+  /** What the handlers read: the newest state, and the page in flight (a new search abandons it). */
+  const latest = useRef(state);
+  latest.current = state;
+  const paging = useRef<AbortController | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the signal is the trigger
   useEffect(() => {
@@ -146,10 +159,11 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
       return;
     }
     const abort = new AbortController();
-    setState(current => ({ ...current, status: 'searching' }));
+    paging.current?.abort();
+    setState(current => ({ ...current, status: 'searching', loadingMore: false }));
     const timer = setTimeout(() => {
       port
-        .search(query, { who: state.who, tools: state.tools, signal: abort.signal })
+        .search(query, { who: state.who, tools: state.tools, before: undefined, signal: abort.signal })
         .then(answer => {
           if (!abort.signal.aborted) setState(current => withResults(current, answer));
         })
@@ -159,6 +173,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
             ...current,
             status: 'error',
             matches: [],
+            more: null,
             current: null,
             error: reason instanceof Error ? reason.message : String(reason),
           }));
@@ -175,15 +190,14 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
   useEffect(() => {
     const root = transcript.current;
     if (root === null) return;
-    if (match === undefined || state.file === null) {
+    if (match === undefined) {
       unpaint(root);
       setUnreached(false);
       return;
     }
     let live = true;
-    const file = state.file;
     void port
-      .reach(match.offset, file)
+      .reach(match.recordId)
       .catch(() => false)
       .then(reached => {
         if (!live) return;
@@ -192,16 +206,17 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
         let frames = 0;
         const look = (): void => {
           if (!live) return;
-          const rows = placedRows(root);
-          const drawn = reached && (rows[0]?.offset ?? Number.POSITIVE_INFINITY) <= match.offset;
-          if (!drawn && reached && frames < ROW_WAIT_FRAMES) {
+          root
+            .querySelector('.fy-transcript')
+            ?.dispatchEvent(new CustomEvent('conversation-reveal', { detail: { recordId: match.recordId } }));
+          const row = reached ? rowOfRecord(root, match.recordId, state.query.trim()) : undefined;
+          if (row === undefined && reached && frames < ROW_WAIT_FRAMES) {
             // A page held back until its rows are read (`transcript-staging.ts`) is waited for without counting: it is shown
             // within its own patience.
             if (!rowsStaged(root)) frames += 1;
             requestAnimationFrame(look);
             return;
           }
-          const row = rowForOffset(rows, match.offset);
           const scroller = root.querySelector<HTMLElement>('.fy-transcript');
           if (row !== undefined && scroller !== null) reveal(scroller, row);
           paint(root, state.query.trim(), row);
@@ -212,7 +227,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
     return () => {
       live = false;
     };
-  }, [match, port, state.file, state.query, transcript]);
+  }, [match, port, state.query, transcript]);
 
   // ---- KEEP PAINTED as rows arrive or re-render, and wipe the paint when the bar closes.
   useEffect(() => {
@@ -234,10 +249,44 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
   }, [match, state.query, transcript]);
   useEffect(() => () => unpaint(transcript.current), [transcript]);
 
-  const step = useCallback((direction: 'older' | 'newer') => setState(current => stepMatch(current, direction)), []);
+  const step = useCallback(
+    (direction: 'older' | 'newer') => {
+      const now = latest.current;
+      // Past the last loaded hit with older rows still to look through: ONE page is asked for, here, by the reader's own step.
+      if (wantsMore(now, direction)) {
+        const abort = new AbortController();
+        paging.current = abort;
+        setState(current => ({ ...current, loadingMore: true }));
+        port
+          .search(now.query.trim(), {
+            who: now.who,
+            tools: now.tools,
+            before: now.more ?? undefined,
+            signal: abort.signal,
+          })
+          .then(answer => {
+            if (!abort.signal.aborted) setState(current => withMore(current, answer));
+          })
+          .catch((reason: unknown) => {
+            if (abort.signal.aborted) return;
+            setState(current => ({
+              ...current,
+              loadingMore: false,
+              status: 'error',
+              error: reason instanceof Error ? reason.message : String(reason),
+            }));
+          });
+        return;
+      }
+      setState(current => stepMatch(current, direction));
+    },
+    [port],
+  );
+  useEffect(() => () => paging.current?.abort(), []);
   const setWho = (who: ChatSearchWho): void => setState(current => ({ ...current, who }));
   const label = matchLabel(state);
   const none = state.current === null;
+  const lookingBack = none && state.more === null;
 
   return (
     <search aria-label="Search this conversation" className="fy-chat-search">
@@ -265,38 +314,40 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
           type="search"
           value={state.query}
         />
-        <span aria-live="polite" className="fy-chat-search__count" data-search-status={state.status}>
-          {label}
-        </span>
-        <button
-          aria-label="Previous match (older)"
-          className="fy-chat-search__button"
-          disabled={none}
-          onClick={() => step('older')}
-          title="Previous match (Enter)"
-          type="button"
-        >
-          <ChevronUp aria-hidden="true" size={16} />
-        </button>
-        <button
-          aria-label="Next match (newer)"
-          className="fy-chat-search__button"
-          disabled={none}
-          onClick={() => step('newer')}
-          title="Next match (Shift+Enter)"
-          type="button"
-        >
-          <ChevronDown aria-hidden="true" size={16} />
-        </button>
-        <button
-          aria-label="Close search"
-          className="fy-chat-search__button"
-          onClick={onClose}
-          title="Close (Esc)"
-          type="button"
-        >
-          <X aria-hidden="true" size={16} />
-        </button>
+        <div className="fy-chat-search__navigation">
+          <span aria-live="polite" className="fy-chat-search__count" data-search-status={state.status}>
+            {label}
+          </span>
+          <button
+            aria-label="Previous match (older)"
+            className="fy-chat-search__button"
+            disabled={lookingBack}
+            onClick={() => step('older')}
+            title="Previous match (Enter)"
+            type="button"
+          >
+            <ChevronUp aria-hidden="true" size={16} />
+          </button>
+          <button
+            aria-label="Next match (newer)"
+            className="fy-chat-search__button"
+            disabled={none}
+            onClick={() => step('newer')}
+            title="Next match (Shift+Enter)"
+            type="button"
+          >
+            <ChevronDown aria-hidden="true" size={16} />
+          </button>
+          <button
+            aria-label="Close search"
+            className="fy-chat-search__button"
+            onClick={onClose}
+            title="Close (Esc)"
+            type="button"
+          >
+            <X aria-hidden="true" size={16} />
+          </button>
+        </div>
       </div>
       <div className="fy-chat-search__filters">
         <fieldset className="fy-chat-search__who">
@@ -326,7 +377,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
           onClick={() => setState(current => ({ ...current, tools: !current.tools }))}
           type="button"
         >
-          Tools &amp; thinking
+          Tools
         </button>
       </div>
       {state.status === 'error' && state.error !== null ? (
@@ -342,17 +393,42 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
   );
 }
 
+/** A page of the search as the daemon answers it (`GET /v1/ferrets/:ferretId/conversation-search`). */
+const SearchSchema = z.strictObject({
+  v: z.literal(1),
+  ferret: z.string().min(1),
+  hits: z.array(
+    z.strictObject({
+      recordId: z.string().min(1),
+      version: z.strictObject({ epoch: z.number().int().nonnegative(), seq: z.number().int().nonnegative() }),
+      kind: z.string().min(1),
+      snippet: z.string(),
+      at: z.string().optional(),
+    }),
+  ),
+  more: z
+    .string()
+    .regex(/^\d+\.\d+$/u)
+    .nullable(),
+  scanned: z.number().int().nonnegative(),
+});
+
 /**
- * The daemon half of a {@link ChatSearchPort}: `GET /v1/ferrets/:ferretId/log-search` through the half's client, parsed
- * with the contract's schema. The `reach` half is the chat's own (it owns the history it loads back).
+ * The daemon half of a {@link ChatSearchPort}: `GET /v1/ferrets/:ferretId/conversation-search` through the half's client, parsed
+ * with the answer's schema. The `reach` half is the chat's own (it owns the history it loads around a hit).
  */
-export const logSearchOf =
+export const conversationSearchOf =
   (client: Pick<PluginClient, 'call'>, ferretId: string): ChatSearchPort['search'] =>
-  async (query, { who, tools, signal }) => {
-    const answer = await client.call('GET /v1/ferrets/:ferretId/log-search', {
+  async (query, { who, tools, before, signal }) => {
+    const answer = await client.call('GET /v1/ferrets/:ferretId/conversation-search', {
       params: { ferretId },
-      query: { q: query, ...(who === 'all' ? {} : { who }), ...(tools ? { tools: '1' } : {}) },
+      query: {
+        q: query,
+        ...(who === 'all' ? {} : { who }),
+        ...(tools ? { tools: 'true' } : {}),
+        ...(before === undefined ? {} : { before }),
+      },
     });
     if (signal.aborted) throw new DOMException('The search was abandoned.', 'AbortError');
-    return LogSearchSchema.parse(answer);
+    return SearchSchema.parse(answer);
   };

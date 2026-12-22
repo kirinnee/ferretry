@@ -282,6 +282,7 @@ describe('the MCP callback page — a provider error the sheet has a sentence fo
     const codes = [...listed.matchAll(/'([a-z_]+)'/gu)].map(match => match[1] ?? '');
     expect(codes.length).toBeGreaterThan(0);
     const expected = {
+      mode: 'pwa' as const,
       redirectUri: `${ORIGIN}${MCP_OAUTH_CALLBACK_PATH}/0123456789abcdef`,
       state: 'fixture-state',
       issuer: 'https://auth.example',
@@ -310,6 +311,44 @@ describe('the MCP callback page — a provider error the sheet has a sentence fo
     expect(page.state()).toBe('failed');
     expect(page.elements.message.textContent).toBe(
       'Ferretry couldn’t finish the sign-in. Go back to Ferretry to see why.',
+    );
+  });
+
+  const PASTE_LINE =
+    'The provider does not let Ferretry sign in from this app address. Go back to the Ferretry sheet and choose “Use the paste method instead”.';
+
+  it('when no sheet answers, says on the page itself to go back and use the paste method', () => {
+    const page = run({ search: ERROR });
+    expect(page.state()).toBe('error');
+    expect(page.elements.message.textContent).not.toBe(PASTE_LINE);
+    for (const timer of page.timers) timer();
+    expect(page.state()).toBe('error');
+    expect(page.elements.message.textContent).toBe(PASTE_LINE);
+    // Static words only: no code, state or provider text, and no address to copy.
+    expect(JSON.stringify(page.elements)).not.toMatch(/fixture-state|secret/u);
+    expect(page.elements.copy.hidden).toBe(true);
+  });
+
+  it('says it at once where the browser has no channel to a sheet', () => {
+    const page = run({ search: ERROR, channel: false });
+    expect(page.state()).toBe('error');
+    expect(page.elements.message.textContent).toBe(PASTE_LINE);
+  });
+
+  it('keeps the same-origin handoff: a sheet that answers shows its own sentence, so the page adds nothing', () => {
+    const page = run({ search: ERROR });
+    page.answer({ type: 'finished', id: 'hand-over-id', ok: false });
+    expect(page.state()).toBe('failed');
+    for (const timer of page.timers) timer();
+    expect(page.state()).toBe('failed');
+    expect(page.elements.message.textContent).not.toBe(PASTE_LINE);
+  });
+
+  it('adds no paste-method line for the other known errors, which the paste way does not answer', () => {
+    const page = run({ search: '?error=access_denied&state=fixture-state' });
+    for (const timer of page.timers) timer();
+    expect(page.elements.message.textContent).toBe(
+      'The provider did not finish the sign-in. Go back to Ferretry and start again.',
     );
   });
 

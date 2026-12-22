@@ -45,7 +45,27 @@ const hashesOf = async (packages: readonly FixturePackage[]) => {
   return await buildModel(f.root);
 };
 
+test('an endpoint row’s schemas and status count in the contract hash, as a member route’s do', async () => {
+  const rows = (row: string): FixturePackage => ({
+    id: 'alpha',
+    contract: `import { z } from '${ZOD}';\nexport const AlphaApi = { list: { kind: 'endpoint', ${row} } };\n`,
+  });
+  const hash = async (row: string) => (await hashesOf([rows(row)])).hashes.get('alpha')?.canonical;
+  const before = await hash('response: z.array(z.string()), status: 200');
+  expect(await hash('response: z.array(z.string()), status: 200')).toBe(before);
+  expect(await hash('response: z.array(z.number()), status: 200')).not.toBe(before);
+  expect(await hash('response: z.array(z.string()), status: 201')).not.toBe(before);
+});
+
 describe('member-surface hash', () => {
+  test('guest standing changes the member surface hash even when the path and bodies stay the same', async () => {
+    const source = alpha();
+    const before = (await hashesOf([source, plain])).hashes.get('alpha');
+    const guest = { ...source, manifest: source.manifest?.replaceAll("member: 'unlocked'", "member: 'guest'") };
+    const after = (await hashesOf([guest, plain])).hashes.get('alpha');
+    expect(after?.member).not.toBe(before?.member as string);
+  });
+
   test('a package with member routes has one, distinct from its effective hash; one without has none', async () => {
     const model = await hashesOf([alpha(), plain]);
     const a = model.hashes.get('alpha');

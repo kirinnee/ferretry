@@ -1,5 +1,6 @@
 import type { WardenRunView } from '../lib/protocol.ts';
 import { StateBootRecovery } from '../adapters/boot-recovery.ts';
+import { DONE_TICK_MS } from '../lib/done-check.ts';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
@@ -20,6 +21,7 @@ import type { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { readFleet, statusOf, TurnOrdinals } from '../fleet.ts';
 import { maskedSummary } from '../lib/masked-summary.ts';
 import { createWardenRemedies } from '../remedies.ts';
+import { LadderLaunches } from '../lib/fix-ladder-launch.ts';
 import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
 import type { builtInDialogRules } from '../dialog-rules-source.ts';
@@ -30,12 +32,17 @@ import type { WardenInboxFix } from '../lib/inbox-fix.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
+import type { OutageGate } from '../lib/connectivity.ts';
+import type { WardenDialogClear } from '../lib/dialog-clear.ts';
 import type { WardenReviveService } from '../lib/revive-service.ts';
 import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
+import type { WardenStrayLogins } from '../lib/stray-logins.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
+import { SweepPulse } from '../lib/sweep-watch.ts';
+import type { SweepSilence } from '../lib/sweep-silence.ts';
 import { MachineReadingNotice } from '../lib/machine-load-notice.ts';
 import type { WardenHost } from '../subsystem-types.ts';
 
@@ -48,6 +55,9 @@ export const WARDEN_LIVENESS_TICK_SECONDS = 30;
 /** How often the stop check looks for a stop whose grace has run out. */
 export const STOP_CHECK_TICK_SECONDS = 5;
 
+/** How often Warden tells Usage which logins are busy (Usage reads those every 15 s, so it must hear within one cadence). */
+export const STEADY_BUSY_TICK_SECONDS = 15;
+
 /** The longest the stop check waits, inside Ferrets' queue, for the owner-hold reads before it reads the answer as held. */
 const STOP_CHECK_HOLD_BOUND_MS = 5_000;
 
@@ -58,7 +68,7 @@ export const WARDEN_DIALOG_TICK_SECONDS = 10;
 export const WARDEN_COACH_TICK_SECONDS = 30;
 
 /** How often the done check looks for a ferret that finished and idles (it acts only after minutes of idleness). */
-export const WARDEN_DONE_TICK_SECONDS = 60;
+export const WARDEN_DONE_TICK_SECONDS = DONE_TICK_MS / 1000;
 
 /** The binary's name, for sentences that name a command a ferret types; the other halves quote it the same way. */
 export const BINARY = 'fy';
@@ -76,6 +86,7 @@ export function scalars(data: Readonly<Record<string, unknown>>): Record<string,
 }
 
 export interface WardenBindings {
+  mcpOutdated: () => Promise<readonly { ferret: string; servers: string[] }[]>;
   takeSample: (target: { readonly id: string }) => Promise<LivenessSample>;
   liveness: WardenLivenessMonitor;
   monitorOn: () => boolean;
@@ -94,16 +105,32 @@ export interface WardenBindings {
   stuckLadder: WardenStuckLadder;
   wardenBoard: () => ReturnType<typeof boardReader> | undefined;
   service: WardenSweepService;
+  /** The same sweep over ports that report each step to the watch; only the loop's `run()` uses it (`070-sweep.feature.ts`). */
+  runService: WardenSweepService;
   builtInRules: ReturnType<typeof builtInDialogRules>;
   dialogProposals: StateMachineMembers;
   dialogLearn: ReturnType<typeof dialogLearnService>;
   loop: WardenSweepLoop<WardenRunView>;
+  /** The silence watch, read by the status and the doctor (`225-sweep-silence.feature.ts`). */
+  selfWatch: SweepSilence;
   stopCheck: WardenStopCheck;
+  strayLogins: WardenStrayLogins;
   syncMachineReading: () => Promise<void>;
+  /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
+  outage: OutageGate;
+  /**
+   * A NEW dialog clearer over the same rules and reads (`080-prompts.feature.ts`), remembering its attempts under its own `ref`.
+   * Each feature that leaves screens takes its own, so no two share an attempt memory. `armed`, when given, is asked right before
+   * EVERY key (inside the guarded key), so a clear under way presses nothing once its feature disarms. `inheritedRef`, when given, names
+   * another clearer's attempt memory whose receipts this one also honours, read only (a screen that one keyed is never keyed again).
+   */
+  newDialogClear: (ref: string, armed?: () => boolean, inheritedRef?: string) => WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
+  // What the sweep reports as it goes (`lib/sweep-watch.ts`): the watch reads it, nothing in the sweep depends on it.
+  const pulse = new SweepPulse(host.monotonicMs ?? stopwatch.monotonicMs);
 
   const { kernel, ferrets, conversation, asks } = host;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -147,25 +174,36 @@ export function createWardenShared(host: WardenHost) {
   // ── the remedies: every one goes through Ferrets or Conversation, never around them (`remedies.ts`) ──────────────
   const terminals = (): TerminalsApi | undefined => host.terminals?.();
   const browsers = (): BrowsersApi | undefined => host.browsers?.();
+  const launches = new LadderLaunches();
+  const launchKey = async (id: string) => await launches.capture(id, async () => await ferrets.handle(id as FerretId));
   const {
     remedies,
     resume: automaticResume,
     stopIf,
+    startStopped,
   } = createWardenRemedies({
     ferrets,
     conversation,
     asks,
+    nowMs,
+    launchKey,
     acted,
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
+    // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
+    gate: () => late.outage,
   });
-  const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
+  const fleetNow = async () => {
+    const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
+    launches.retain(fleet.map(row => row.config.id));
+    return fleet;
+  };
   // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
   // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to act: the mover reads it, and so
   // does the stuck ladder before it types Escape or stops a ferret (a screen a person holds is theirs).
   // GAP(warden): a terminal or browser the ferret handed to the owner is not on any 5.0 port, so it is not checked.
-  const ownerHeld = async (sessionId: string): Promise<string | undefined> => {
+  const ownerHeld = async (sessionId: string, stopped = false): Promise<string | undefined> => {
     const held = host.accounts?.()?.ownerHold?.(sessionId);
     if (held === undefined)
       return "whether something of the owner's is open on it could not be checked (Accounts did not answer)";
@@ -180,7 +218,9 @@ export function createWardenShared(host: WardenHost) {
         surfaceAsked: async () => false,
         state: async id => {
           const [summary, prompt] = await Promise.all([ferrets.get(id as FerretId), ferrets.prompt?.(id as FerretId)]);
-          if (summary === undefined || prompt === undefined) return undefined;
+          if (summary === undefined) return undefined;
+          if (stopped && summary.state === 'stopped') return { status: 'stopped' };
+          if (prompt === undefined) return undefined;
           return {
             status: statusOf(summary),
             ...(prompt.permissionRequest === undefined ? {} : { permissionRequest: prompt.permissionRequest }),
@@ -192,14 +232,16 @@ export function createWardenShared(host: WardenHost) {
     );
   };
   /** Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. */
-  const ladderHeld = async (id: string): Promise<string | undefined> => {
-    const held = await ownerHeld(id);
+  const ladderHeld = async (id: string, stopped = false): Promise<string | undefined> => {
+    const held = await ownerHeld(id, stopped);
     if (held !== undefined) return held;
     if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
     const viewers = await sideTerminalViewers(terminals(), id as FerretId);
     if (viewers === undefined) return 'whether it has a terminal open could not be read';
     if (viewers > 0) return 'someone has a terminal of it open';
-    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
+    const watchers = stopped
+      ? 0
+      : await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
     if (watchers === undefined) return 'whether someone has its own screen open could not be read';
     if (watchers > 0) return 'someone has its own screen open';
     // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
@@ -251,10 +293,14 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     automaticResume,
     stopIf,
+    startStopped,
+    launches,
+    launchKey,
     fleetNow,
     ownerHeld,
     ladderHeld,
     boundedHold,
+    pulse,
     currentConfig,
     bootId: () => bootId,
     late,

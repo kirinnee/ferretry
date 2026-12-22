@@ -41,7 +41,9 @@ function asking(answer: (texts: readonly string[]) => boolean | Promise<boolean>
   return { masker, told };
 }
 
-function rig(masker: Masker, ...outputs: TranslatorOutput[]) {
+function rig(masker: Masker, ...rest: (TranslatorOutput | string | undefined)[]) {
+  const outputs = rest.filter((item): item is TranslatorOutput => typeof item === 'object');
+  const cursor = rest.find((item): item is string => typeof item === 'string');
   const entries: TailEntry[] = [];
   const checkpoints: TailCheckpoint[] = [];
   const runtime = createTailRuntime<string>({
@@ -49,7 +51,9 @@ function rig(masker: Masker, ...outputs: TranslatorOutput[]) {
     boot: 'b',
     translator: translator(...outputs),
     masker,
+    ...(cursor === undefined ? {} : { cursor }),
     log: {
+      head: async () => ok({ epoch: 1, seq: entries.length }),
       append: async (entry: TailEntry): Promise<DbResult<TailAppended>> => {
         entries.push(entry);
         return ok({ outcome: 'appended', head: { epoch: 1, seq: entries.length } });
@@ -76,7 +80,9 @@ describe('a masker that asks elsewhere', () => {
     );
     expect((await runtime.ingest(input)).ok).toBe(true);
     expect(told.flat()).toContain('run-sk-x');
-    expect(JSON.parse(entries[0]!.body).tool).toEqual({ name: 'run-***', id: 'call' });
+    expect(JSON.parse(entries[0]!.body).tool).toMatchObject({ name: 'run-***' });
+    // Every id is opaque: nothing of the raw one is stored.
+    expect(JSON.parse(entries[0]!.body).tool.id).toMatch(/^[0-9a-f]{32}$/u);
   });
   test('is told every text of the input before any is masked: records, gaps, approvals, partials, cursors', async () => {
     const { masker, told } = asking(() => true);
@@ -182,8 +188,8 @@ describe('a record too large to mask whole (review of part 2)', () => {
     expect((await runtime.ingest(input)).ok).toBe(true);
     expect((await runtime.ingest(input)).ok).toBe(true);
     expect(entries.map(entry => entry.recordId)).toEqual(['r1', 'r2']);
-    const first = JSON.parse(entries[0]?.body ?? '{}') as { text: string; source?: { length: number } };
-    expect(first.source?.length).toBe(big.length);
+    const first = JSON.parse(entries[0]?.body ?? '{}') as { text: string; clipped?: number };
+    expect(first.clipped).toBe(big.length);
     expect(first.text.length).toBeLessThan(MASK_CUT_BYTES);
     expect(first.text).not.toContain('sk-live');
     expect(entries[0]?.body).not.toContain(SECRET);
@@ -209,8 +215,8 @@ describe('a record too large to mask whole (review of part 2)', () => {
       output({ records: [{ recordId: 'r1', kind: 'assistant-text', text }] }),
     );
     expect((await runtime.ingest(input)).ok).toBe(true);
-    const stored = JSON.parse(entries[0]?.body ?? '{}') as { text: string; source?: { length: number } };
-    expect(stored.source?.length).toBe(text.length);
+    const stored = JSON.parse(entries[0]?.body ?? '{}') as { text: string; clipped?: number };
+    expect(stored.clipped).toBe(text.length);
     expect(stored.text.length).toBeGreaterThan(1024);
     expect(stored.text.length).toBeLessThanOrEqual(40 * 1024);
     expect(stored.text).not.toContain('…');
@@ -230,5 +236,178 @@ describe('a record too large to mask whole (review of part 2)', () => {
     expect(await stopped.runtime.ingest(input)).toEqual(err({ kind: 'masks-unavailable' }));
     expect(stopped.entries).toEqual([]);
     expect(stopped.checkpoints).toEqual([]);
+  });
+});
+
+describe('a masker that asks elsewhere is told every word a row stores', () => {
+  const transcript: TranslatorInput<string> = {
+    input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' },
+  };
+
+  test('the key of a send proof is prepared, so `sent` stays on the row', async () => {
+    const { masker, told } = asking(() => true);
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [{ recordId: 'u1', kind: 'user', text: 'hi' }],
+        proofs: [{ key: 'send-key-1', recordId: 'u1', via: 'protocol-echo' }],
+      }),
+    );
+    expect((await runtime.ingest(transcript)).ok).toBe(true);
+    expect(told.flat()).toContain('send-key-1');
+    expect(JSON.parse(entries[0]!.body).sent).toEqual({ key: 'send-key-1', via: 'protocol-echo' });
+  });
+
+  test('a tool call id is masked like text: told first, never stored with a secret in it, and one stable id pairs the call, its result and its app', async () => {
+    const { masker, told } = asking(() => true);
+    const raw = 'call-sk-x-1';
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [
+          { recordId: 'a', kind: 'tool-call', tool: { name: 'run', id: raw } },
+          { recordId: 'b', kind: 'tool-result', tool: { name: 'run', id: raw } },
+          {
+            recordId: 'c',
+            kind: 'tool-result',
+            tool: { name: 'chart', id: raw },
+            app: { server: 's', tool: 'chart', resourceUri: 'ui://s/chart', sha256: 'a'.repeat(64), bytes: 3 },
+          },
+          { recordId: 'd', kind: 'tool-call', tool: { name: 'run', id: 'plain' } },
+        ],
+      }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(told.flat()).toContain(raw);
+    const ids = entries.map(entry => (JSON.parse(entry.body) as { tool?: { id: string } }).tool?.id);
+    expect(JSON.stringify(entries.map(entry => entry.body))).not.toContain('sk-x');
+    // The three rows of the one call carry ONE id, which is neither the raw one nor the masked words; so does every other id.
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[0]).not.toBe(raw);
+    expect(ids[0]).toMatch(/^[0-9a-f]{16,}$/u);
+    expect(ids[3]).toMatch(/^[0-9a-f]{16,}$/u);
+    expect(ids[3]).not.toBe('plain');
+    expect(ids[3]).not.toBe(ids[0]);
+  });
+
+  test('an id masked on a LATER read than the one that wrote the call still never shows the secret', async () => {
+    // The secret was registered after the call row was written: the result of the same call, read now, is the one the masker changes.
+    const { masker } = asking(() => true);
+    const { runtime, entries } = rig(
+      masker,
+      output({ records: [{ recordId: 'later', kind: 'tool-result', tool: { name: 'run', id: 'call-sk-x-9' } }] }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(entries[0]!.body).not.toContain('sk-x');
+  });
+
+  test('every word of an app is prepared, so the app stays and is masked word by word', async () => {
+    const { masker, told } = asking(() => true);
+    const app = {
+      server: 'srv-sk-x',
+      tool: 'chart',
+      resourceUri: 'ui://srv/chart',
+      sha256: 'a'.repeat(64),
+      serverDigest: 'digest-12345',
+      bytes: 3,
+      csp: { connectDomains: ['api.example.test'], resourceDomains: ['cdn.example.test'] },
+    };
+    const { runtime, entries } = rig(
+      masker,
+      output({ records: [{ recordId: 'r1', kind: 'tool-result', tool: { name: 't', id: 'c' }, app }] }),
+    );
+    expect((await runtime.ingest(transcript)).ok).toBe(true);
+    for (const wanted of [
+      'srv-sk-x',
+      'chart',
+      'ui://srv/chart',
+      'digest-12345',
+      'api.example.test',
+      'cdn.example.test',
+    ])
+      expect(told.flat()).toContain(wanted);
+    expect(JSON.parse(entries[0]!.body).app).toMatchObject({
+      server: 'srv-***',
+      csp: { connectDomains: ['api.example.test'] },
+    });
+  });
+
+  test('a masker that cannot be prepared leaves the field off rather than guessing', async () => {
+    const { masker } = asking(() => false);
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [{ recordId: 'u1', kind: 'user', text: 'hi' }],
+        proofs: [{ key: 'send-key-1', recordId: 'u1', via: 'transcript' }],
+      }),
+    );
+    expect((await runtime.ingest(transcript)).ok).toBe(false);
+    expect(entries).toEqual([]);
+  });
+});
+
+describe('one opaque correlation id per tool call, from its ORIGINAL id (F3)', () => {
+  const idOf = (entry: TailEntry) => (JSON.parse(entry.body) as { tool?: { id: string } }).tool?.id;
+  /** A masker that hides every `sk-x` and `sk-y` (both become the same words) from the moment it is switched on. */
+  function switchable() {
+    const state = { on: false };
+    const masker: Masker = { longest: 4, mask: text => (state.on ? text.replace(/sk-[xy]/gu, '***') : text) };
+    return { state, masker };
+  }
+
+  test('two raw ids that mask to the same words keep two ids', async () => {
+    const { state, masker } = switchable();
+    state.on = true;
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [
+          { recordId: 'a', kind: 'tool-call', tool: { name: 'run', id: 'call-sk-x-1' } },
+          { recordId: 'b', kind: 'tool-call', tool: { name: 'run', id: 'call-sk-y-1' } },
+        ],
+      }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(new Set(entries.map(idOf)).size).toBe(2);
+  });
+
+  test('a mask that arrives between the call and its result does not break the pairing', async () => {
+    const { state, masker } = switchable();
+    const { runtime, entries } = rig(
+      masker,
+      output({ records: [{ recordId: 'call', kind: 'tool-call', tool: { name: 'run', id: 'call-sk-x-1' } }] }),
+      output({ records: [{ recordId: 'result', kind: 'tool-result', tool: { name: 'run', id: 'call-sk-x-1' } }] }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    state.on = true;
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(entries.map(idOf)[0]).toBe(entries.map(idOf)[1]);
+    expect(JSON.stringify(entries.map(entry => entry.body))).not.toContain('sk-x');
+  });
+
+  test('the salt is kept in the checkpoint: a restart gives the same id, another ferret’s checkpoint another', async () => {
+    const { masker } = switchable();
+    const first = rig(
+      masker,
+      output({ records: [{ recordId: 'c', kind: 'tool-call', tool: { name: 'r', id: 'raw-1' } }] }),
+    );
+    expect((await first.runtime.ingest(input)).ok).toBe(true);
+    const saved = first.checkpoints.at(-1)?.cursors;
+    expect(saved).toMatch(/"salt":"[0-9a-f]{32}"/u);
+    // The raw id is never saved, and the salt is no secret of anyone's.
+    expect(saved).not.toContain('raw-1');
+    const again = rig(
+      masker,
+      output({ records: [{ recordId: 'd', kind: 'tool-result', tool: { name: 'r', id: 'raw-1' } }] }),
+      saved,
+    );
+    expect((await again.runtime.ingest(input)).ok).toBe(true);
+    expect(idOf(again.entries[0]!)).toBe(idOf(first.entries[0]!));
+    const other = rig(
+      masker,
+      output({ records: [{ recordId: 'e', kind: 'tool-call', tool: { name: 'r', id: 'raw-1' } }] }),
+    );
+    expect((await other.runtime.ingest(input)).ok).toBe(true);
+    expect(idOf(other.entries[0]!)).not.toBe(idOf(first.entries[0]!));
   });
 });

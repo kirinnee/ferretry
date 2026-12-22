@@ -25,6 +25,15 @@ import { rawResponse, rawRow } from '../app/support/analytics-rows.ts';
 import { daemonConnection } from '../app/support/shell.ts';
 
 const INSIGHTS = 'GET /v1/usage/insights';
+const COMMANDS = 'GET /v1/usage/insights/commands';
+// The overview's Commands section asks the same daemon, beside the session rows.
+const NO_COMMANDS = {
+  v: 1,
+  from: '2026-10-01',
+  to: '2026-10-16',
+  cost: { rows: [], inputUsdMicros: 0, otherInputUsdMicros: 0, partial: null },
+  sessions: { counted: 0, notCounted: 0 },
+};
 const daemonA = daemonConnection({ daemonId: 'daemon-a' });
 const NOW = (): Date => new Date('2026-10-16T12:00:00Z');
 
@@ -129,7 +138,7 @@ describe('usage parity · the app half', () => {
         machine: 'studio-mac',
         logins: [sampleLogin('claude-personal', { label: 'personal' })],
       },
-      'GET /v1/usage/budgets': { budgets: [] },
+      'GET /v1/usage/budgets': { budgets: [], limits: {}, etag: 'etag-usage-1' },
     });
     const view = await mount(asElement(half.settings.budgets({})));
     await settle();
@@ -169,7 +178,10 @@ describe('usage parity · the app half', () => {
   });
 
   it('S-0106 GlobalAnalyticsPage reads this machine through the daemon client and says so', async () => {
-    const client = fakeClient({ [INSIGHTS]: (call: RecordedCall) => rawResponse([ROOT], call.query?.q) });
+    const client = fakeClient({
+      [INSIGHTS]: (call: RecordedCall) => rawResponse([ROOT], call.query?.q),
+      [COMMANDS]: () => NO_COMMANDS,
+    });
     const view = await mount(
       <GlobalAnalyticsPage connection={daemonA} client={client} onNavigate={() => {}} now={NOW} initialQuery={null} />,
     );
@@ -177,7 +189,7 @@ describe('usage parity · the app half', () => {
     expect(view.container.querySelector('[aria-label="Global insights"]')).not.toBeNull();
     expect(view.container.textContent).toContain('this machine');
     expect(client.calls.length).toBeGreaterThan(0);
-    expect(client.calls.every(call => call.route === INSIGHTS)).toBe(true);
+    expect(client.calls.every(call => call.route === INSIGHTS || call.route === COMMANDS)).toBe(true);
     await view.unmount();
   });
 });

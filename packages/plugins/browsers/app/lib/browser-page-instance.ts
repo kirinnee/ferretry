@@ -11,6 +11,27 @@ import type { PanelInstance } from '@ferretry/kernel/manifest';
 import type { BrowserPageSummary } from '../../contract/wire/browser.ts';
 import { browserPageLabel } from '../features/browser/browser-surface-list.tsx';
 
+/**
+ * What the page is doing, from what the panel already reads: a challenge the page shows (a check only a person can pass) or a
+ * question the ferret asked the person is `needs-you`; the page itself reporting an error is `error`; a ferret driving it is
+ * `working`; otherwise `idle`.
+ */
+export interface PageFacts {
+  /** The ferret asked the person something about this page and waits. */
+  readonly asking?: boolean;
+  /** The page's own load failed (the daemon's `pageState: 'error'`, for the page on show). */
+  readonly failed?: boolean;
+}
+
+/** Why a page is drawn with the globe, in a short sentence for its tab's tooltip (the daemon's reason, never the page's words). */
+const ICON_NOTES: Readonly<Record<NonNullable<BrowserPageSummary['faviconWhy']>, string>> = {
+  none: 'no page icon (the page names none)',
+  'too-large': 'page icon not shown: over 8 KiB',
+  unsupported:
+    'page icon not shown: not a PNG, ICO, JPEG or WebP picture of 256 px or less (an SVG is drawn only where the page’s own policy lets an image be drawn)',
+  unavailable: 'page icon could not be read',
+};
+
 /** An agent acting on a page right now, by the name a person calls it. */
 interface Driver {
   readonly name: string;
@@ -23,13 +44,30 @@ const openerOf = (page: BrowserPageSummary, driver: Driver | null): string | und
 };
 
 /** `ended`: the page closed elsewhere and the panel keeps its last view until the reader clears it (its × is only a clear). */
-export const browserPageInstance = (page: BrowserPageSummary, driver: Driver | null, ended = false): PanelInstance => {
+export const browserPageInstance = (
+  page: BrowserPageSummary,
+  driver: Driver | null,
+  ended = false,
+  facts: PageFacts = {},
+): PanelInstance => {
   const opener = openerOf(page, driver);
+  const status: PanelInstance['status'] =
+    facts.failed === true
+      ? 'error'
+      : page.challenge !== undefined || facts.asking === true
+        ? 'needs-you'
+        : driver !== null
+          ? 'working'
+          : 'idle';
   return {
     id: page.id,
     label: browserPageLabel(page),
     ...(opener === undefined ? {} : { opener }),
     state: ended ? 'ended' : 'running',
     inUse: !ended && (driver !== null || page.openedBy?.by === 'agent'),
+    status,
+    glyph: 'browser',
+    ...(page.favicon === undefined ? {} : { favicon: page.favicon }),
+    ...(page.favicon !== undefined || page.faviconWhy === undefined ? {} : { iconNote: ICON_NOTES[page.faviconWhy] }),
   };
 };

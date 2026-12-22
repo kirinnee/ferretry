@@ -13,7 +13,7 @@ import { interact, mount, must } from '@ferretry/app/testing';
 const daemon = daemonConnection('chat-daemon');
 
 const marker = (ordinal = 0, mediaType: 'image/png' | undefined = 'image/png'): TranscriptImageMarker => ({
-  handle: { recordOffset: 4096, recordLength: 2048, ordinal },
+  handle: { identity: '0123456789abcdef', recordOffset: 4096, recordLength: 2048, ordinal },
   ...(mediaType === undefined ? {} : { mediaType }),
 });
 
@@ -131,8 +131,8 @@ describe('a picture in a message', () => {
     );
     try {
       expect(asked.sort()).toEqual([
-        'chat-session/transcript-image:4096.2048.0',
-        'chat-session/transcript-image:4096.2048.1',
+        'chat-session/transcript-image:0123456789abcdef@4096.2048.0',
+        'chat-session/transcript-image:0123456789abcdef@4096.2048.1',
       ]);
       const images = [...view.container.querySelectorAll('img')];
       expect(images.map(image => image.getAttribute('alt'))).toEqual(['Image you shared', 'Image you shared']);
@@ -296,7 +296,7 @@ describe('a picture a tool returned', () => {
       expect(view.container.querySelector('img')?.getAttribute('alt')).toBe('Screenshot from playwright');
       expect(view.container.querySelector('.fy-tool-images')).not.toBeNull();
       expect(view.container.textContent).not.toContain('result ·');
-      expect(asked).toEqual(['transcript-image:4096.2048.0']);
+      expect(asked).toEqual(['transcript-image:0123456789abcdef@4096.2048.0']);
       await press(row(), 'the tool row');
       expect(view.container.querySelector('img')).toBeNull();
     } finally {
@@ -351,7 +351,10 @@ describe('a picture a tool returned', () => {
         'Screenshot from playwright',
         'Image from figma',
       ]);
-      expect(asked.sort()).toEqual(['transcript-image:4096.2048.0', 'transcript-image:4096.2048.1']);
+      expect(asked.sort()).toEqual([
+        'transcript-image:0123456789abcdef@4096.2048.0',
+        'transcript-image:0123456789abcdef@4096.2048.1',
+      ]);
     } finally {
       await view.unmount();
     }

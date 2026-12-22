@@ -31,10 +31,26 @@
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { BusError, BusPeer, BusRequestId, BusResult } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
-import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord, Versioned } from '../../contract/index.ts';
+import type {
+  FerretTailView,
+  RegisterSnapshot,
+  TailFeed,
+  TailAfterView,
+  TailAroundPlace,
+  TailAroundView,
+  TailBefore,
+  TailOlderResult,
+  TailPageView,
+  TailRecord,
+  TailRecordView,
+  TailSearchQuery,
+  TailSearchView,
+  Versioned,
+} from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
 import {
   DetachReplySchema,
+  FenceReplySchema,
   type HeadWire,
   LIVE_TOPIC,
   LiveSchema,
@@ -43,6 +59,8 @@ import {
   fromWire,
 } from './api.ts';
 import { createTailFeed } from './feed.ts';
+import { olderFailure, olderOf } from './older.ts';
+import type { FenceAnswer } from './process-spans.ts';
 import { type TailWindow, type WindowLimits, WINDOW_LIMITS, createTailWindow } from './window.ts';
 import { z } from 'zod';
 
@@ -52,6 +70,8 @@ export const REFOLLOW_MS = 1_000;
 export const RPC_PARALLEL = 8;
 /** How many times a request that may succeed later is sent, and the first pause between them (it doubles, up to 4 s). */
 export const RPC_TRIES = 5;
+/** A fence reads a whole transcript to its end: the host's own bound on that (30 s without progress) plus the bus. */
+export const FENCE_DEADLINE_MS = 40_000;
 /** Pages per final catch-up pass: a longer burst continues on the next bounded retry. */
 export const LAST_WORDS_PAGES = 8;
 export const RPC_PAUSE_MS = 100;
@@ -61,16 +81,31 @@ export const CATCH_UP_RETRY_MS = 1_000;
 const RETRY_CAP_MS = 30_000;
 /** A resume names every tail, and the host reads each one's head: far more than the bus's 2 s default. */
 const RESUME_DEADLINE_MS = 15_000;
+/** How long a read of old rows waits for the host: past it the person is told, once, and may ask again. Never retried here. */
+export const OLDER_DEADLINE_MS = 5_000;
+/**
+ * How many reads of old rows are out at once. They have their OWN places, apart from {@link RPC_PARALLEL}: a live Tail call (attach,
+ * detach, a catch-up) is never queued behind a read of old rows, and 4 + 8 stays under the 16 the host answers one caller at a time.
+ */
+export const OLDER_PARALLEL = 4;
+/** How many reads of old rows may wait for one of those places; the next one is told the host is busy at once. */
+export const OLDER_QUEUE = 8;
 
 export interface TailMirrorDeps {
   /** A request id nobody has used on this bus: every call here is `none`, and a repeated id would be answered from memory. */
   readonly newId: () => BusRequestId;
-  readonly clock: Pick<Clock, 'after'>;
+  readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly window?: WindowLimits;
+  /** Whether a ferret's log is on this machine's host (default: yes). A ferret placed on a linked machine keeps its log there. */
+  readonly onThisMachine?: (ferret: string) => boolean;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
-  /** The file was read through its final EOF and the followed log answered empty. The consumer also proves process exit. */
-  readonly onDrained?: (ferret: string, file: string | undefined) => void;
+  /**
+   * The file was read through its final EOF and the followed log answered empty. `source` is that file's PROVED identity: the 16 hex its
+   * rows carry as `source.identity`, named by the host that read it. Never the path (the daemon keeps that private); a file whose source
+   * the reader could not prove announces nothing. The consumer also proves process exit.
+   */
+  readonly onDrained?: (ferret: string, source: string) => void;
 }
 
 export interface TailMirror {
@@ -85,10 +120,44 @@ export interface TailMirror {
   link(peer: BusPeer<TailsApi>): Promise<boolean>;
   /** The link is down. What was mirrored stays readable. */
   unlink(): void;
+  /**
+   * Ask the host to read the ferret's transcript to its current end and answer the log head (a FENCE: what is at or below it was written
+   * before the ask, what comes after was written after). `undefined`: not asked, refused or not answered (no link, a ferret placed on
+   * another machine, a read that was not complete): a fence that did not happen proves nothing. Asked once, never retried.
+   */
+  fence(ferret: string): Promise<FenceAnswer | undefined>;
   /** Tell the host to tail a ferret's transcript, now and after every return of its link. */
-  attach(ferret: string, harness: string, file: string): Promise<HeadWire | null | undefined>;
+  attach(
+    ferret: string,
+    harness: string,
+    file: string,
+    more?: {
+      readonly format?: string | undefined;
+      readonly session?: string | undefined;
+      readonly unsettled?: true;
+    },
+  ): Promise<HeadWire | null | undefined>;
   detach(ferret: string): Promise<void>;
   registers(ferret: string): RegisterSnapshot | undefined;
+  /**
+   * The newest `max` records before a version (`undefined`: the newest), oldest first, from the host's LOG: it needs no tail, so
+   * a ferret that ended answers like a live one. One request with a deadline, never retried: a host that is down, busy or whose log
+   * would not answer comes back as a failure with a sentence, never as an empty page.
+   */
+  page(ferret: string, before: TailBefore | undefined, max: number): Promise<TailOlderResult<TailPageView>>;
+  /** The next `max` records after a version or a record id, oldest first, under the same rules as {@link TailMirror.page}. */
+  after(ferret: string, after: TailBefore, max: number): Promise<TailOlderResult<TailAfterView>>;
+  /** The rows around the line that starts at `offset` of file `identity`, or around one record by its id; a place the log does not hold is `unknown-place`, an id it does not hold `unknown-row`. */
+  around(
+    ferret: string,
+    place: TailAroundPlace,
+    before: number,
+    after: number,
+  ): Promise<TailOlderResult<TailAroundView>>;
+  /** One bounded look through the host's log for rows that may hold the words, newest first, under the same rules as {@link TailMirror.page}. */
+  search(ferret: string, query: TailSearchQuery): Promise<TailOlderResult<TailSearchView>>;
+  /** One record whole by id, from the host's log, under the same rules as {@link TailMirror.page}. */
+  record(ferret: string, recordId: string): Promise<TailOlderResult<TailRecordView>>;
   linked(): boolean;
   /** Retained state counts for lifecycle diagnostics; no transcript content. */
   retained(): { following: number; detached: number; parked: number; lanes: number };
@@ -105,6 +174,8 @@ interface Gone {
   told: boolean;
   head?: HeadWire | null;
   unread?: true;
+  /** The proved source of the file the host read to its end (its detach answer). */
+  source?: string;
   readonly window: TailWindow;
   readonly file?: string;
   drained?: boolean;
@@ -114,7 +185,14 @@ interface Gone {
   failures: number;
 }
 
-type Attachment = { readonly harness: string; readonly file: string };
+type Attachment = {
+  readonly harness: string;
+  readonly file: string;
+  readonly format?: string;
+  readonly session?: string;
+  /** The file left behind was not said to be written to its end in time: the host says what may be missing. */
+  readonly unsettled?: true;
+};
 
 interface Followed {
   readonly window: TailWindow;
@@ -135,6 +213,30 @@ interface Followed {
 
 const EventShape = z.object({ ferretId: z.string(), registers: z.string() });
 const ReadShape = z.object({ records: z.array(WireRecordSchema), gapBefore: z.boolean() });
+const HeadShape = z.object({ epoch: z.number().int().nonnegative(), seq: z.number().int().nonnegative() });
+const PageShape = z.object({
+  records: z.array(WireRecordSchema),
+  below: z.enum(['more', 'start', 'gone']),
+  head: HeadShape.nullable(),
+});
+const AfterShape = z.object({
+  records: z.array(WireRecordSchema),
+  above: z.enum(['more', 'head']),
+  head: HeadShape.nullable(),
+});
+const AroundShape = z.object({
+  records: z.array(WireRecordSchema),
+  hit: z.string().nullable(),
+  below: z.enum(['more', 'start', 'gone']),
+  above: z.enum(['more', 'head']),
+  head: HeadShape.nullable(),
+});
+const SearchShape = z.object({
+  records: z.array(WireRecordSchema),
+  more: HeadShape.nullable(),
+  scanned: z.number().int().nonnegative(),
+});
+const RecordShape = z.object({ record: WireRecordSchema.nullable() });
 
 const newer = (a: HeadWire, b: HeadWire | undefined): boolean =>
   b === undefined || a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq);
@@ -149,6 +251,10 @@ const backoff = (failures: number): number =>
 const mayPass = (error: BusError): boolean =>
   error.code === 'busy' || error.code === 'timeout' || error.code === 'failed' || error.code === 'refused';
 
+const olderBusy: BusResult<never> = {
+  ok: false,
+  error: { code: 'busy', sentence: 'The host was not able to take this read of old rows in time.' },
+};
 const closedAnswer: BusResult<never> = {
   ok: false,
   error: { code: 'closed', sentence: 'The process ended before it answered; send the same request again.' },
@@ -238,6 +344,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   let tick = 0;
   let free = RPC_PARALLEL;
   const waiting: (() => void)[] = [];
+  let olderFree = OLDER_PARALLEL;
+  const olderWaiting: (() => void)[] = [];
 
   /**
    * Windows of ferrets the daemon detached that somebody still follows (an open chat, a sync): kept so the follower is neither
@@ -299,9 +407,10 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     body: TailsApi['methods'][K]['request'],
     deadlineMs?: number,
     wanted: () => boolean = () => true,
+    tries: number = RPC_TRIES,
   ): Promise<BusResult<TailsApi['methods'][K]['response']>> => {
     let answer: BusResult<TailsApi['methods'][K]['response']> = closedAnswer;
-    for (let attempt = 0; attempt < RPC_TRIES; attempt += 1) {
+    for (let attempt = 0; attempt < tries; attempt += 1) {
       if (current !== link || !wanted()) return closedAnswer;
       await slot();
       // The wait for a free place can be long: the link may be another one by now, or the request no longer wanted.
@@ -320,9 +429,71 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         release();
       }
       if (answer.ok || !mayPass(answer.error)) return answer;
-      if (attempt < RPC_TRIES - 1) await pause(Math.min(4_000, RPC_PAUSE_MS * 2 ** attempt));
+      if (attempt < tries - 1) await pause(Math.min(4_000, RPC_PAUSE_MS * 2 ** attempt));
     }
     return answer;
+  };
+
+  const olderRelease = (): void => {
+    const next = olderWaiting.shift();
+    if (next === undefined) olderFree += 1;
+    else next();
+  };
+
+  /**
+   * One read of old rows, never retried. It is admitted on its own places ({@link OLDER_PARALLEL}, a queue of {@link OLDER_QUEUE}),
+   * and the whole of it (the wait for a place AND the host's answer) is inside ONE {@link OLDER_DEADLINE_MS}: a read admitted late
+   * asks the host only for what is left, and one that is not answered in time is `busy`, whatever it was waiting for.
+   */
+  const olderRpc = async <K extends keyof TailsApi['methods'] & string>(
+    link: Link,
+    method: K,
+    body: TailsApi['methods'][K]['request'],
+  ): Promise<BusResult<TailsApi['methods'][K]['response']>> => {
+    if (current !== link) return closedAnswer;
+    const started = deps.clock.nowMs();
+    let expire: (() => void) | undefined;
+    const expired = new Promise<'expired'>(resolve => {
+      expire = () => resolve('expired');
+    });
+    const timer = deps.clock.after(milliseconds(OLDER_DEADLINE_MS), () => expire?.());
+    let admitted = false;
+    let place: (() => void) | undefined;
+    try {
+      if (olderFree > 0) {
+        olderFree -= 1;
+        admitted = true;
+      } else if (olderWaiting.length >= OLDER_QUEUE) {
+        return olderBusy;
+      } else {
+        const turn = new Promise<'admitted'>(resolve => {
+          place = () => resolve('admitted');
+          olderWaiting.push(place);
+        });
+        const first = await Promise.race([turn, expired]);
+        if (first === 'expired') {
+          const index = olderWaiting.indexOf(place as () => void);
+          // Not admitted: leave the queue. A place handed over in the same turn is ours: `admitted` passes it on, never lost.
+          if (index >= 0) olderWaiting.splice(index, 1);
+          admitted = index < 0;
+          return olderBusy;
+        }
+        admitted = true;
+      }
+      if (current !== link) return closedAnswer;
+      // A place handed over at the very expiry (before the timeout callback ran) finds no budget left: busy, and `admitted` frees the place.
+      const left = OLDER_DEADLINE_MS - (deps.clock.nowMs() - started);
+      if (left <= 0) return olderBusy;
+
+      const call = link.peer.call(deps.newId(), method, body, { deadlineMs: left } as never);
+      const settled = call.finally(olderRelease);
+      admitted = false;
+      const answer = await Promise.race([settled, expired]);
+      return answer === 'expired' ? olderBusy : answer;
+    } finally {
+      timer();
+      if (admitted) olderRelease();
+    }
   };
 
   /** Runs `work` after every earlier request about `ferret` has finished. */
@@ -374,6 +545,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (parsed?.success) {
         token.head = parsed.data.head;
         token.unread = parsed.data.unread;
+        token.source = parsed.data.source;
       }
       token.sealed = ++tick;
       if (token.told && token.window.followed()) token.drained = await lastWords(link, ferret, token);
@@ -383,11 +555,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         token.drained === true &&
         token.unread !== true &&
         token.file !== undefined &&
+        token.source !== undefined &&
         token.window.followed() &&
         !token.notified
       ) {
         token.notified = true;
-        deps.onDrained?.(ferret, token.file);
+        deps.onDrained?.(ferret, token.source);
       }
       if (finished(token)) {
         token.failures = 0;
@@ -718,12 +891,18 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       current = undefined;
       quietAll();
     },
-    attach: async (ferret, harness, file) => {
+    attach: async (ferret, harness, file, more) => {
       const detached = gone.get(ferret);
       if (detached !== undefined) quietGone(detached);
       gone.delete(ferret);
       const entry = entryOf(ferret);
-      entry.attach = { harness, file };
+      entry.attach = {
+        harness,
+        file,
+        ...(more?.format === undefined ? {} : { format: more.format }),
+        ...(more?.session === undefined ? {} : { session: more.session }),
+        ...(more?.unsettled === true ? { unsettled: true as const } : {}),
+      };
       entry.confirmed = undefined;
       const link = current;
       if (link === undefined) return undefined;
@@ -766,7 +945,113 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       await sendDetach(link, ferret, token);
       retireGone();
     },
+    fence: async ferret => {
+      if (deps.onThisMachine?.(ferret) === false) return undefined;
+      const link = current;
+      if (link === undefined) return undefined;
+      const answer = await rpc(link, 'tails.fence', { ferretId: ferret }, FENCE_DEADLINE_MS, () => current === link, 1);
+      const parsed = answer.ok ? FenceReplySchema.safeParse(answer.value) : undefined;
+      return parsed?.success === true
+        ? {
+            head: parsed.data.head,
+            attachment: parsed.data.attachment,
+            generation: parsed.data.generation,
+            ...(parsed.data.source === undefined ? {} : { source: parsed.data.source }),
+          }
+        : undefined;
+    },
     registers: ferret => ferrets.get(ferret)?.registers,
+    page: async (ferret, before, max) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const answer = await olderRpc(link, 'tails.page', { ferretId: ferret, before: before ?? null, max });
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = PageShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, below, head } = parsed.data;
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          below,
+          head: head === null ? null : { epoch: head.epoch, seq: head.seq },
+        },
+      };
+    },
+    after: async (ferret, after, max) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const answer = await olderRpc(link, 'tails.after', { ferretId: ferret, after, max });
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = AfterShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, above, head } = parsed.data;
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          above,
+          head: head === null ? null : { epoch: head.epoch, seq: head.seq },
+        },
+      };
+    },
+    around: async (ferret, place, before, after) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const body =
+        'recordId' in place
+          ? { ferretId: ferret, recordId: place.recordId, before, after }
+          : { ferretId: ferret, identity: place.identity, offset: place.offset, before, after };
+      const answer = await olderRpc(link, 'tails.around', body);
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = AroundShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, hit, below, above, head } = parsed.data;
+      if (hit === null) return olderFailure('recordId' in place ? 'unknown-row' : 'unknown-place');
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          hit,
+          below,
+          above,
+          head: head === null ? null : { epoch: head.epoch, seq: head.seq },
+        },
+      };
+    },
+    search: async (ferret, query) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const body = { ferretId: ferret, query: query.text, kinds: [...query.kinds], before: query.before ?? null };
+      const answer = await olderRpc(link, 'tails.search', body);
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = SearchShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, more, scanned } = parsed.data;
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          more: more === null ? null : { epoch: more.epoch, seq: more.seq },
+          scanned,
+        },
+      };
+    },
+    record: async (ferret, recordId) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const answer = await olderRpc(link, 'tails.record', { ferretId: ferret, recordId });
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = RecordShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { record } = parsed.data;
+      return { ok: true, value: { record: record === null ? null : fromWire(record) } };
+    },
     linked: () => current !== undefined,
     retained: () => ({ following: ferrets.size, detached: gone.size, parked: parked.size, lanes: lanes.size }),
   };

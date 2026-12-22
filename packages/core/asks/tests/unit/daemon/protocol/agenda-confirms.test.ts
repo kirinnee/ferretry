@@ -1,7 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
-  AGENDA_CONFIRMS_ANSWERS,
   AgendaActionRequestSchema,
   AgendaConfirmsSchema,
   AgendaItemSchema,
@@ -24,11 +23,6 @@ const CONFIRMS = {
 };
 
 describe('a confirmation on the agenda', () => {
-  it('should name its answers by the labels the card offers', () => {
-    // Arrange / Act / Assert
-    should(Object.values(AGENDA_CONFIRMS_ANSWERS)).deepEqual(['Allow', 'Deny', 'Discard change']);
-  });
-
   it('should carry the file, the held edit’s digest and at least one change, and may be restated', () => {
     // Arrange / Act / Assert
     should(AgendaConfirmsSchema.safeParse(CONFIRMS).success).be.true();

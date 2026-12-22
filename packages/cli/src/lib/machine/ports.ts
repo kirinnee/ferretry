@@ -28,6 +28,19 @@ export interface ToolShown {
   readonly command: string;
 }
 
+/** What saving one agent-control switch came to (the daemon's own answer: the version in effect, never the file's text). */
+export interface AgentControlSaved {
+  readonly outcome: 'applied' | 'held';
+  /** Every switch IN EFFECT afterwards. */
+  readonly agentControl: AgentControl;
+  /** What still waits in `limits.yaml` for the owner (sentences; never a value). */
+  readonly waiting: readonly string[];
+  /** What this save took out of a waiting change because it named the same switch. */
+  readonly replaced: readonly string[];
+  /** `limits.yaml` has a problem: nothing newer than its last good version is in effect. */
+  readonly problem: boolean;
+}
+
 export interface IMachineGateway {
   machine(): Promise<MachineView>;
   stage(change: AccountChange): Promise<AccountChangeView>;
@@ -40,15 +53,24 @@ export interface IMachineGateway {
   /** Whether a record of that source existed. */
   forgetCloneSource(source: string): Promise<boolean>;
   /**
-   * Sets one "What agents may control" switch where it lives, `agentControl` in `limits.yaml` (Ferrets' file: Runtimes
-   * holds no copy, so a `machine.settings` change would be refused). `held`: saved, but a widening waits for the owner.
+   * Sets one "What agents may control" switch with Ferrets' own route (`PATCH /v1/ferrets/agent-control`): only that switch
+   * is sent, never the file's text, so a change that waits in `limits.yaml` is neither put into effect nor discarded.
+   * `held`: the person's own widening waits for the owner. The answer carries the switches IN EFFECT afterwards.
    */
-  setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
+  setAgentControl(field: keyof AgentControl, on: boolean): Promise<AgentControlSaved>;
+  /**
+   * What waits in a file, from `GET /v1/config/status`: the sentences (`changes`: WHAT would loosen). `undefined` when
+   * nothing waits or the daemon could not be asked.
+   */
+  waiting(path: string): Promise<WaitingChange | undefined>;
   /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
   agendaMode(): Promise<boolean | null>;
   /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
-  setAgendaMode(on: boolean): Promise<'applied' | 'held'>;
+  setAgendaMode(on: boolean): Promise<MachineFileEdit>;
 }
+
+/** What an edit of one owner's file came to; only `applied` is in effect. */
+export type MachineFileEdit = 'applied' | 'held' | 'broken';
 
 /** The slice of the terminal these verbs print through. */
 interface IMachineOutput {
@@ -89,6 +111,11 @@ export interface MachineWriteOptions {
 }
 
 /** A refusal these verbs report in plain words, with a non-zero exit. */
+/** What waits in one file: what would loosen. */
+export interface WaitingChange {
+  readonly changes: readonly string[];
+}
+
 export class MachineCommandError extends Error {
   override readonly name = 'MachineCommandError';
 }

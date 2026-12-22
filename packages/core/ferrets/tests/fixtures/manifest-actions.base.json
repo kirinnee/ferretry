@@ -68,6 +68,51 @@
     {
       "args": [
         {
+          "help": "optional session id; omitted follows the daemon-local fleet",
+          "name": "id",
+          "optional": true
+        }
+      ],
+      "options": [
+        {
+          "flag": "--after <sequence>",
+          "help": "start after this sequence"
+        },
+        {
+          "flag": "--json",
+          "help": "print one protocol event per line"
+        }
+      ],
+      "summary": "follow one ferret or this daemon's whole fleet until interrupted",
+      "verb": "stream [id]"
+    },
+    {
+      "args": [
+        {
+          "help": "session id or callsign",
+          "name": "id"
+        }
+      ],
+      "options": [
+        {
+          "flag": "--after <sequence>",
+          "help": "start after this sequence"
+        },
+        {
+          "flag": "--limit <count>",
+          "help": "stop after this many events"
+        },
+        {
+          "flag": "--json",
+          "help": "print one protocol event per line"
+        }
+      ],
+      "summary": "read the events the daemon recorded for a ferret",
+      "verb": "events <id>"
+    },
+    {
+      "args": [
+        {
           "help": "session id or callsign",
           "name": "id"
         }
@@ -91,7 +136,7 @@
         },
         {
           "flag": "--conversation <choice>",
-          "help": "resume (default) continues the conversation the session is on; fresh starts a new one; previous goes back to the one an earlier Restart left behind; convert rewrites it for the other harness"
+          "help": "resume (default) continues the conversation the session is on; fresh starts a new one; previous (the one an earlier Restart left behind) is not built yet and is refused; convert rewrites it for the other harness"
         },
         {
           "flag": "--convert",
@@ -203,11 +248,6 @@
         {
           "flag": "--runtime <name>",
           "help": "the same as --agent",
-          "hidden": true
-        },
-        {
-          "flag": "--card <id>",
-          "help": "the former name of --task",
           "hidden": true
         },
         {
@@ -362,11 +402,6 @@
           "hidden": true
         },
         {
-          "flag": "--card <id>",
-          "help": "the former name of --task",
-          "hidden": true
-        },
-        {
           "flag": "-f, --file <file>",
           "help": "refused with a sentence: attachments belong to `start`",
           "hidden": true
@@ -515,6 +550,88 @@
       ],
       "summary": "start a helper ferret (Pack mode); needs --runtime <name> or --auto",
       "verb": "new [words...]"
+    },
+    {
+      "args": [
+        {
+          "help": "the note to pin",
+          "name": "text",
+          "variadic": true
+        }
+      ],
+      "default": true,
+      "options": [
+        {
+          "flag": "-s, --session <id>",
+          "help": "another ferret’s board (defaults to the ferret this runs inside)"
+        },
+        {
+          "flag": "--json",
+          "help": "print the daemon’s answer as JSON"
+        }
+      ],
+      "summary": "pin a note to the board",
+      "verb": "pin add <text...>"
+    },
+    {
+      "args": [],
+      "options": [
+        {
+          "flag": "-s, --session <id>",
+          "help": "another ferret’s board (defaults to the ferret this runs inside)"
+        },
+        {
+          "flag": "--json",
+          "help": "print the daemon’s answer as JSON"
+        }
+      ],
+      "summary": "list the pins on the board",
+      "verb": "pin ls"
+    },
+    {
+      "args": [
+        {
+          "help": "the pin id, or the short id `pin ls` prints",
+          "name": "id"
+        },
+        {
+          "help": "the replacement note",
+          "name": "text",
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flag": "-s, --session <id>",
+          "help": "another ferret’s board (defaults to the ferret this runs inside)"
+        },
+        {
+          "flag": "--json",
+          "help": "print the daemon’s answer as JSON"
+        }
+      ],
+      "summary": "replace the text of a note pin",
+      "verb": "pin edit <id> <text...>"
+    },
+    {
+      "args": [
+        {
+          "help": "the pin id, or the short id `pin ls` prints",
+          "name": "id"
+        }
+      ],
+      "options": [
+        {
+          "flag": "-s, --session <id>",
+          "help": "another ferret’s board (defaults to the ferret this runs inside)"
+        },
+        {
+          "flag": "--json",
+          "help": "print the daemon’s answer as JSON"
+        }
+      ],
+      "summary": "remove a pin from the board",
+      "verb": "pin rm <id>"
     },
     {
       "args": [
@@ -686,21 +803,6 @@
       "verb": "rename <session> [name]"
     },
     {
-      "args": [],
-      "options": [
-        {
-          "flag": "-n, --count <count>",
-          "help": "print this many callsigns"
-        },
-        {
-          "flag": "--json",
-          "help": "print the callsigns as a JSON array"
-        }
-      ],
-      "summary": "print available callsigns so a name can be chosen before start",
-      "verb": "name"
-    },
-    {
       "args": [
         {
           "help": "session id or callsign",
@@ -723,87 +825,72 @@
       "verb": "resume <id> [message...]"
     },
     {
-      "args": [
-        {
-          "help": "session ids or callsigns to restart (with none and no flag: show what is out of date)",
-          "name": "ids",
-          "optional": true,
-          "variadic": true
-        }
-      ],
-      "options": [
-        {
-          "flag": "--outdated",
-          "help": "restart every ferret whose instructions are out of date"
-        },
-        {
-          "flag": "--all",
-          "help": "restart every running ferret"
-        },
-        {
-          "flag": "--dry-run",
-          "help": "list only; restarts nothing (the same list as `fy restart` with no flag)"
-        },
-        {
-          "flag": "--cancel",
-          "help": "clear the restarts that are waiting for a ferret to go idle"
-        },
-        {
-          "flag": "--request-id <id>",
-          "help": "stable idempotency key for an explicit retry of this restart"
-        },
-        {
-          "flag": "--json",
-          "help": "print the result as JSON"
-        }
-      ],
-      "summary": "restart ferrets on the same runtime, keeping the conversation; a busy one waits for its next idle moment",
-      "verb": "restart [ids...]"
+      "args": [],
+      "summary": "act on a ferret's own standing with this daemon",
+      "verb": "session"
     },
     {
       "args": [
         {
-          "help": "optional session id; omitted follows the daemon-local fleet",
-          "name": "id",
-          "optional": true
+          "help": "session id or first name",
+          "name": "session"
         }
       ],
       "options": [
         {
-          "flag": "--after <sequence>",
-          "help": "start after this sequence"
-        },
-        {
           "flag": "--json",
-          "help": "print one protocol event per line"
+          "help": "print the answer as JSON"
         }
       ],
-      "summary": "follow one ferret or this daemon's whole fleet until interrupted",
-      "verb": "stream [id]"
+      "summary": "cut a ferret off at once: its own credential stops working until a person resumes it",
+      "verb": "session revoke-credential <session>"
     },
     {
       "args": [
         {
-          "help": "session id or callsign",
-          "name": "id"
+          "help": "session id or first name",
+          "name": "session"
         }
       ],
       "options": [
         {
-          "flag": "--after <sequence>",
-          "help": "start after this sequence"
-        },
+          "flag": "--json",
+          "help": "print the session as JSON"
+        }
+      ],
+      "summary": "pin a ferret to the top of the sidebar",
+      "verb": "session pin <session>"
+    },
+    {
+      "args": [
         {
-          "flag": "--limit <count>",
-          "help": "stop after this many events"
+          "help": "session id or first name",
+          "name": "session"
+        }
+      ],
+      "options": [
+        {
+          "flag": "--json",
+          "help": "print the session as JSON"
+        }
+      ],
+      "summary": "unpin a ferret from the top of the sidebar",
+      "verb": "session unpin <session>"
+    },
+    {
+      "args": [],
+      "options": [
+        {
+          "flag": "-n, --count <count>",
+          "help": "print this many callsigns"
         },
         {
           "flag": "--json",
-          "help": "print one protocol event per line"
+          "help": "print the callsigns as a JSON array"
         }
       ],
-      "summary": "read the events the daemon recorded for a ferret",
-      "verb": "events <id>"
+      "summary": "print available callsigns so a name can be chosen before start",
+      "verb": "name"
     },
     {
       "args": [],
@@ -912,86 +999,15 @@
       "verb": "fs diff <id> <path>"
     },
     {
-      "args": [
-        {
-          "help": "the note to pin",
-          "name": "text",
-          "variadic": true
-        }
-      ],
-      "default": true,
-      "options": [
-        {
-          "flag": "-s, --session <id>",
-          "help": "another ferret’s board (defaults to the ferret this runs inside)"
-        },
-        {
-          "flag": "--json",
-          "help": "print the daemon’s answer as JSON"
-        }
-      ],
-      "summary": "pin a note to the board",
-      "verb": "pin add <text...>"
-    },
-    {
       "args": [],
       "options": [
         {
-          "flag": "-s, --session <id>",
-          "help": "another ferret’s board (defaults to the ferret this runs inside)"
-        },
-        {
           "flag": "--json",
-          "help": "print the daemon’s answer as JSON"
+          "help": "print the report as JSON"
         }
       ],
-      "summary": "list the pins on the board",
-      "verb": "pin ls"
-    },
-    {
-      "args": [
-        {
-          "help": "the pin id, or the short id `pin ls` prints",
-          "name": "id"
-        },
-        {
-          "help": "the replacement note",
-          "name": "text",
-          "variadic": true
-        }
-      ],
-      "options": [
-        {
-          "flag": "-s, --session <id>",
-          "help": "another ferret’s board (defaults to the ferret this runs inside)"
-        },
-        {
-          "flag": "--json",
-          "help": "print the daemon’s answer as JSON"
-        }
-      ],
-      "summary": "replace the text of a note pin",
-      "verb": "pin edit <id> <text...>"
-    },
-    {
-      "args": [
-        {
-          "help": "the pin id, or the short id `pin ls` prints",
-          "name": "id"
-        }
-      ],
-      "options": [
-        {
-          "flag": "-s, --session <id>",
-          "help": "another ferret’s board (defaults to the ferret this runs inside)"
-        },
-        {
-          "flag": "--json",
-          "help": "print the daemon’s answer as JSON"
-        }
-      ],
-      "summary": "remove a pin from the board",
-      "verb": "pin rm <id>"
+      "summary": "which of its own instruction sections this ferret launched with",
+      "verb": "instructions"
     },
     {
       "args": [
@@ -1024,17 +1040,6 @@
       ],
       "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
       "verb": "wait <id>"
-    },
-    {
-      "args": [],
-      "options": [
-        {
-          "flag": "--json",
-          "help": "print the report as JSON"
-        }
-      ],
-      "summary": "which of its own instruction sections this ferret launched with",
-      "verb": "instructions"
     },
     {
       "args": [
@@ -1147,57 +1152,42 @@
       "verb": "signal <kind> [message...]"
     },
     {
-      "args": [],
-      "summary": "act on a ferret's own standing with this daemon",
-      "verb": "session"
-    },
-    {
       "args": [
         {
-          "help": "session id or first name",
-          "name": "session"
+          "help": "session ids or callsigns to restart (with none and no flag: show what is out of date)",
+          "name": "ids",
+          "optional": true,
+          "variadic": true
         }
       ],
       "options": [
         {
-          "flag": "--json",
-          "help": "print the answer as JSON"
-        }
-      ],
-      "summary": "cut a ferret off at once: its own credential stops working until a person resumes it",
-      "verb": "session revoke-credential <session>"
-    },
-    {
-      "args": [
+          "flag": "--outdated",
+          "help": "restart every ferret whose instructions are out of date"
+        },
         {
-          "help": "session id or first name",
-          "name": "session"
-        }
-      ],
-      "options": [
+          "flag": "--all",
+          "help": "restart every running ferret"
+        },
         {
-          "flag": "--json",
-          "help": "print the session as JSON"
-        }
-      ],
-      "summary": "pin a ferret to the top of the sidebar",
-      "verb": "session pin <session>"
-    },
-    {
-      "args": [
+          "flag": "--dry-run",
+          "help": "list only; restarts nothing (the same list as `fy restart` with no flag)"
+        },
         {
-          "help": "session id or first name",
-          "name": "session"
-        }
-      ],
-      "options": [
+          "flag": "--cancel",
+          "help": "clear the restarts that are waiting for a ferret to go idle"
+        },
+        {
+          "flag": "--request-id <id>",
+          "help": "stable idempotency key for an explicit retry of this restart"
+        },
         {
           "flag": "--json",
-          "help": "print the session as JSON"
+          "help": "print the result as JSON"
         }
       ],
-      "summary": "unpin a ferret from the top of the sidebar",
-      "verb": "session unpin <session>"
+      "summary": "restart ferrets on the same runtime, keeping the conversation; a busy one waits for its next idle moment",
+      "verb": "restart [ids...]"
     },
     {
       "args": [
@@ -1463,66 +1453,32 @@
       ],
       "summary": "move paths in your own Ferretry-made work folder to trash for seven days",
       "verb": "rm <paths...>"
+    },
+    {
+      "args": [],
+      "options": [
+        {
+          "flag": "--json",
+          "help": "print the protocol payload"
+        }
+      ],
+      "summary": "list work folders retained for seven days",
+      "verb": "worktree trash"
+    },
+    {
+      "args": [
+        {
+          "help": "the original path from fy worktree trash",
+          "name": "path"
+        }
+      ],
+      "options": [],
+      "summary": "put a retained work folder and its Git registration back",
+      "verb": "worktree restore <path>"
     }
   ],
   "rest": {},
   "routes": [
-    {
-      "audit": {
-        "skip": "drives an existing session; its journal records it"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "configure",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "POST /v1/ferrets/:ferretId/handover",
-      "method": "POST",
-      "minimum": "operator",
-      "naturallyIdempotent": "the handler requires x-fy-request-id and keys the handover plan on (ferret, request id): a repeat follows the same handover",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover"
-    },
-    {
-      "audit": {
-        "skip": "a read of the handover receipt records nothing"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "use",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "GET /v1/ferrets/:ferretId/handover",
-      "method": "GET",
-      "minimum": "authenticated",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover"
-    },
-    {
-      "audit": {
-        "skip": "drives an existing session; its journal records it"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "configure",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "POST /v1/ferrets/:ferretId/handover/cancel",
-      "method": "POST",
-      "minimum": "operator",
-      "naturallyIdempotent": "the cancel is keyed on its request id: a repeat drives the same handover receipt, never a second cancel",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover/cancel"
-    },
     {
       "audit": {
         "skip": "a read records nothing"
@@ -1927,6 +1883,25 @@
     },
     {
       "audit": {
+        "record": "fleet.configured"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the answer names switches, an etag and sentences about what waits; never a path to a secret or a value"
+      },
+      "key": "PATCH /v1/ferrets/agent-control",
+      "method": "PATCH",
+      "minimum": "operator",
+      "naturallyIdempotent": "it sets the named switches to the values given, so the same save again leaves them as they are",
+      "noStore": true,
+      "path": "/v1/ferrets/agent-control"
+    },
+    {
+      "audit": {
         "skip": "a file read records nothing, as today"
       },
       "caller": "any",
@@ -1938,6 +1913,23 @@
       "key": "GET /v1/ferrets/:ferretId/fs/file",
       "method": "GET",
       "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/fs/file"
+    },
+    {
+      "audit": {
+        "record": "file.saved"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": "secrets",
+      "key": "PUT /v1/ferrets/:ferretId/fs/file",
+      "method": "PUT",
+      "minimum": "operator",
+      "naturallyIdempotent": "a save made from a version the file no longer has is refused (409 changed); one whose text is already on disk answers 200 and writes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/fs/file"
     },
@@ -2297,6 +2289,43 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/worktrees/trash"
+    },
+    {
+      "audit": {
+        "skip": "a read of retained work folders"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": {
+        "none": "paths, branches and retention dates, no file contents"
+      },
+      "key": "GET /v1/worktrees/trash",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/worktrees/trash"
+    },
+    {
+      "audit": {
+        "skip": "undoing a retained quarantine preserves every file and the existing branch"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": {
+        "none": "a restored boolean, no file contents"
+      },
+      "key": "POST /v1/worktrees/restore",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a completed restore is refused without moving anything again",
+      "noStore": true,
+      "path": "/v1/worktrees/restore"
     }
   ],
   "sockets": [

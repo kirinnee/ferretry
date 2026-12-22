@@ -845,6 +845,25 @@ describe('the machine agent browser — a person and an agent at once', () => {
     should(status.viewport).deepEqual({ width: 400, height: 300 });
   });
 
+  it('should keep the scale a screen asked for in the status, lowered to the pixel cap and never below 1', async () => {
+    // Arrange
+    const { service } = harness();
+    await service.act('s1', { action: 'new-page' });
+
+    // Act
+    await service.act('s1', { action: 'resize', width: 390, height: 700, scale: 2 });
+    const phone = (await service.status('s1')).viewport;
+    await service.act('s1', { action: 'resize', width: 1920, height: 1200, scale: 3 });
+    const desktop = (await service.status('s1')).viewport;
+    await service.act('s1', { action: 'resize', width: 400, height: 300 });
+    const plain = (await service.status('s1')).viewport;
+
+    // Assert
+    should(phone).deepEqual({ width: 390, height: 700, scale: 2 });
+    should(desktop).deepEqual({ width: 1920, height: 1200 });
+    should(plain).deepEqual({ width: 400, height: 300 });
+  });
+
   it('should close a viewed page, end its stream, and fall back to the session’s next page', async () => {
     // Arrange
     const { service } = harness();
@@ -1345,6 +1364,30 @@ describe('the machine agent browser — a page’s lifecycle', () => {
 
     // Assert
     should(seen).eql(['github.com', undefined]);
+  });
+
+  it('should read a login reply it cannot parse whole as a refusal at the page’s own address, or nothing when it cannot place it', async () => {
+    // Arrange — the stand-in answers `ran:…`, which is not JSON: the shape of a clipped reply.
+    const { tabs, service } = harness();
+    await service.openPage('s1', 'app');
+    tabs.documentHost = 'Example.com';
+    tabs.documentOrigin = 'https://example.com';
+    const seen: unknown[] = [];
+    const guard = async (page: { login?(names: readonly string[]): Promise<unknown> }) =>
+      void seen.push(await page.login?.([]));
+
+    // Act
+    await service.actOnPage('s1', 'app', { action: 'back' }, guard);
+    tabs.documentOrigin = undefined;
+    await service.actOnPage('s1', 'app', { action: 'back' }, guard);
+
+    // Assert
+    should(seen[0]).containEql({
+      url: 'https://example.com/',
+      host: 'example.com',
+      step: { kind: 'password', fields: [], limits: { unreadable: true } },
+    });
+    should(seen[1]).be.undefined();
   });
 
   it('should refuse a lifecycle request on a page of another session', async () => {

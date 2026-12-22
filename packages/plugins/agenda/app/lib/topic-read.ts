@@ -7,6 +7,7 @@ import {
   AgendaActionSchema,
   type AgendaReplyInput,
   AskIdSchema,
+  ClosedCursorSchema,
   TopicBodySchema,
 } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
@@ -27,6 +28,8 @@ const AgendaSummaryReadSchema = z.object({
   at: z.string(),
   /** When it ended; absent while it is open. */
   closedAt: z.string().optional(),
+  /** Why it closed without an answer (approved, refused, withdrawn…); absent while open and for an answered one. */
+  closeReason: z.string().optional(),
 });
 export type AgendaSummaryRead = z.infer<typeof AgendaSummaryReadSchema>;
 
@@ -39,7 +42,8 @@ const TopicReadSchema = z.object({
   agendas: z.array(AgendaSummaryReadSchema),
   /** When the topic last changed: its own write, or the last change of an agenda it lists (a rewrite, a new round, an answer). */
   updatedAt: z.string(),
-  moreClosed: AskIdSchema.optional(),
+  /** Where the closed agendas go on from (a place in the order the Log shows them: when it ended, then its id). */
+  moreClosed: ClosedCursorSchema.optional(),
 });
 export type TopicReadView = z.infer<typeof TopicReadSchema>;
 
@@ -48,6 +52,12 @@ const AgendasPageSchema = z.object({
   next: AskIdSchema.optional(),
 });
 export type AgendasPage = z.infer<typeof AgendasPageSchema>;
+
+const ClosedPageSchema = z.object({
+  agendas: z.array(AgendaSummaryReadSchema),
+  next: ClosedCursorSchema.optional(),
+});
+export type ClosedPage = z.infer<typeof ClosedPageSchema>;
 
 /** What an open agenda shows: its words and the action the owner takes (the round it waits on). */
 const AgendaOpenReadSchema = z.object({
@@ -67,10 +77,18 @@ export type AgendaOpenRead = z.infer<typeof AgendaOpenReadSchema>;
 export const readTopic = async (client: AgendaCall, id: string): Promise<TopicReadView> =>
   TopicReadSchema.parse(await agendaCall(client, TOPIC_ONE, { params: { id } }));
 
-/** The closed agendas of a topic after `before` (the topic read's `moreClosed`), a page at a time. */
-export const readClosedAgendas = async (client: AgendaCall, topic: string, before: string): Promise<AgendasPage> =>
-  AgendasPageSchema.parse(
-    await agendaCall(client, AGENDAS_OF, { query: { topic, state: 'closed', before, limit: '20' } }),
+/**
+ * The closed agendas of a topic after `before` (the topic read's `moreClosed`, or a page's own `next`: a place in the order the Log shows
+ * them), newest end first, `limit` at a time (Asks serves at most 50).
+ */
+export const readClosedAgendas = async (
+  client: AgendaCall,
+  topic: string,
+  before: string,
+  limit = 20,
+): Promise<ClosedPage> =>
+  ClosedPageSchema.parse(
+    await agendaCall(client, AGENDAS_OF, { query: { topic, state: 'closed', before, limit: String(limit) } }),
   );
 
 /** One page of the topic's OPEN agendas after `before` (the lowest id read so far), newest first; `next` is set while more are open. */

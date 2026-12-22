@@ -19,7 +19,6 @@ import {
   type TaskId,
   type TaskView,
   formatTaskRef,
-  type LaneSet,
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
@@ -31,6 +30,7 @@ import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 're
 import { type BoardMachine, useBoardTask } from '../../hooks/use-board.ts';
 import { activityText, hasLinks, kindLabel, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
 import type { RunningOnMachine } from '../../lib/board-model.ts';
+import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
@@ -189,7 +189,7 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
       </p>
     );
   }
-  if (state.task !== null) return <DetailBody {...props} laneSet={state.laneSet} task={state.task} />;
+  if (state.task !== null) return <DetailBody {...props} task={state.task} />;
   if (state.status === 'error') {
     return (
       <p className="fy-board-detail__empty" role="alert">
@@ -203,17 +203,17 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
 function DetailBody({
   store,
   task,
-  laneSet,
   machine,
-  names,
+  names: liveNames,
   now,
   projectName,
   siblings,
   onNavigate,
-}: BoardDetailProps & { readonly task: TaskView; readonly laneSet: LaneSet | null }) {
+}: BoardDetailProps & { readonly task: TaskView }) {
+  const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const category = laneCategoryOf(laneSet, task.laneId);
+  const category = laneCategoryOf(task.lane);
   const repoOrder =
     store.projectsState(machine.connection.daemonId).projects?.find(project => project.id === task.projectId)
       ?.repoOrder ?? NO_ORDER;
@@ -225,10 +225,6 @@ function DetailBody({
         .filter(boardTask => boardTask.task.parent !== null && boardTask.task.parent.id === task.id)
         .map(boardTask => ({ task: boardTask.task, laneName: boardTask.laneName })),
     [siblings, task.id],
-  );
-  const historyContext = useMemo(
-    () => ({ names, laneName: (laneId: string) => laneNameOf(laneSet, laneId) }),
-    [names, laneSet],
   );
   const open = (id: string): void => onNavigate(`${boardPath(machine.connection.daemonId)}/${encodeURIComponent(id)}`);
   const marked = useMemo(() => taskTexts(task), [task]);
@@ -284,7 +280,7 @@ function DetailBody({
         ) : null}
         <div className="fy-board-detail__meta">
           <span className="fy-board-detail__pill" data-pill="lane" data-static="">
-            {laneNameOf(laneSet, task.laneId)}
+            {laneNameOf(task.lane)}
           </span>
           {firstPr === null ? null : (
             <a className="fy-board-detail__metalink" data-meta="pr" href={firstPr.url} rel="noreferrer" target="_blank">
@@ -362,7 +358,7 @@ function DetailBody({
           task={task}
           triage={work.triage}
         />
-        {task.work === undefined || shellDaemon === undefined ? null : (
+        {shellDaemon === undefined ? null : (
           // Other plugins' sections of a Work task (Loops: its review rounds and its watch) fill this slot and are handed the
           // task id only; the board's own `card-progress` panel is already the Situation above, so it is not drawn twice.
           <PanelSlot
@@ -397,7 +393,7 @@ function DetailBody({
       )}
 
       <DetailSection id="history" title="History">
-        <HistorySection context={historyContext} now={now} task={task} />
+        <HistorySection names={names} now={now} task={task} />
       </DetailSection>
     </div>
   );

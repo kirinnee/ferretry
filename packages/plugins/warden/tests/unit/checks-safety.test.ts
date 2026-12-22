@@ -31,7 +31,12 @@ test('compaction refuses Escape and stop, while parent resume words may be queue
       },
       'f',
       act,
-      { at: new Date(NOW - 1000).toISOString(), launch: 'L1', phase: 'pressed' },
+      {
+        episode: new Date(NOW - 1000).toISOString(),
+        at: new Date(NOW - 1000).toISOString(),
+        launch: 'L1',
+        phase: 'pressed',
+      },
     );
     expect(reason).toBe(act === 'message' ? undefined : 'it is compacting its conversation');
   }

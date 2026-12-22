@@ -19,6 +19,7 @@ import type { ToolResultData, ToolUseData } from './tool-extract.ts';
  * as a tool that never ran.
  */
 export interface ToolCall {
+  readonly rest?: string;
   readonly key: string;
   readonly use: ToolUseData;
   readonly result?: ToolResultData;
@@ -40,14 +41,24 @@ export type SettledForm = 'fresh' | 'slim' | 'expanded';
 /** A browser-safe, display-only transcript row. Content remains daemon-owned. */
 export interface TranscriptEntry {
   readonly id: string;
+  /** The log version of a real row; ledger and live-draft rows have none. */
+  readonly version?: { readonly epoch: number; readonly seq: number };
+  /** Which source file the offsets name, including after a harness/login change. */
+  readonly sourceIdentity?: string;
+  /** A bounded log message whose remaining words are fetched when drawn. */
+  readonly rest?: string;
+  /**
+   * The ids of the log records this row stands for, in order: one for a plain row, each record a tool run draws for a tool row.
+   * A search hit names a record id; the chat finds its row by it (`data-transcript-records`).
+   */
+  readonly records?: readonly string[];
   /**
    * The byte of the session's transcript the row's first record begins at, when the daemon said
-   * (`SessionLogPage.offsets`). A search hit names one; the chat finds its row by it.
+   * (the log row’s source.offset): where a message menu's file actions point.
    */
   readonly offset?: number;
   /**
-   * The other bytes this row stands for, in order: each record a tool run draws, and the untimed copies
-   * Claude wrote of a record (`session-workspace-model.ts`). A search hit on any of them is this row.
+   * The other bytes this row stands for, in order: each record a tool run draws.
    */
   readonly alsoAt?: readonly number[];
   /** `system` is Ferretry speaking INTO the session (a send that did not arrive), or — with `event` — the
@@ -108,17 +119,29 @@ export interface TranscriptItem {
 }
 
 /** The rows a reader sees, in order, each paired with the visible row before it. */
+const cachedItems = new WeakMap<TranscriptEntry, TranscriptItem>();
 export const transcriptItems = (entries: readonly TranscriptEntry[]): readonly TranscriptItem[] => {
   const items: TranscriptItem[] = [];
+  const lastReply = entries.findLastIndex(entry => entry.kind === 'assistant');
   let previous: TranscriptEntry | undefined;
-  for (const entry of entries) {
-    if (hiddenFromTranscript(entry)) continue;
-    items.push(previous === undefined ? { entry } : { entry, previous });
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry === undefined || hiddenFromTranscript(entry)) continue;
+    const answered = index < lastReply ? true : undefined;
+    const held = cachedItems.get(entry);
+    const item: TranscriptItem =
+      held !== undefined && held.previous === previous && held.answered === answered
+        ? held
+        : {
+            entry,
+            ...(previous === undefined ? {} : { previous }),
+            ...(answered === undefined ? {} : { answered }),
+          };
+    cachedItems.set(entry, item);
+    items.push(item);
     previous = entry;
   }
-  // Every row before the LAST assistant reply has been answered by it or by an earlier one.
-  const lastReply = items.findLastIndex(item => item.entry.kind === 'assistant');
-  return items.map((item, index) => (index < lastReply ? { ...item, answered: true } : item));
+  return items;
 };
 
 export const isTerminalSessionStatus = (status: SessionStatus): boolean =>
@@ -140,16 +163,21 @@ export interface AgentRunMark {
  * the reader's message, a peer, a system row, a command, a send-ledger row, a message this ferret sent,
  * a sub-ferret card — closes it, and so does a gap past `RUN_GAP_MS` between two assistant texts.
  */
+const START_END: AgentRunMark = Object.freeze({ role: 'start', end: true });
+const START_MORE: AgentRunMark = Object.freeze({ role: 'start', end: false });
+const CONTINUE_END: AgentRunMark = Object.freeze({ role: 'continue', end: true });
+const CONTINUE_MORE: AgentRunMark = Object.freeze({ role: 'continue', end: false });
 export const agentRuns = (items: readonly TranscriptItem[]): readonly (AgentRunMark | undefined)[] => {
-  const marks: ({ role: AgentRunMark['role']; end: boolean } | undefined)[] = [];
+  const marks: (AgentRunMark | undefined)[] = [];
   let open: number | undefined;
   let lastAt: number | undefined;
   for (const { entry } of items) {
     if (entry.kind === 'assistant' && entry.sent === undefined) {
       const gapped = lastAt !== undefined && entry.at !== undefined && entry.at - lastAt > RUN_GAP_MS;
       const previousMark = open === undefined || gapped ? undefined : marks[open];
-      if (previousMark !== undefined) previousMark.end = false;
-      marks.push({ role: previousMark === undefined ? 'start' : 'continue', end: true });
+      if (previousMark !== undefined && open !== undefined)
+        marks[open] = previousMark.role === 'start' ? START_MORE : CONTINUE_MORE;
+      marks.push(previousMark === undefined ? START_END : CONTINUE_END);
       open = marks.length - 1;
       lastAt = entry.at ?? lastAt;
       continue;

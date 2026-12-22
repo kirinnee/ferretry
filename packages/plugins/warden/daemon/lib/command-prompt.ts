@@ -64,6 +64,7 @@ import {
   judgeCommand,
   type RefusalKind,
   refusalNudge,
+  COMMAND_SHOWN_LIMIT,
 } from './command-judge.ts';
 import type { ClearFrame } from './dialog-clear.ts';
 import type { WatchedDialog } from './dialog-watch.ts';
@@ -72,6 +73,8 @@ import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 import type { GuardedKey } from './guarded-key.ts';
 import { fyRmPaths } from './fy-rm-command.ts';
+import { hasMaskMarker } from './command-overrules.ts';
+import { isRecordedBashPrompt } from './owner-prompt-frame.ts';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -148,6 +151,21 @@ export interface CommandPromptInput {
 }
 
 export interface CommandPromptPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
+  /** The shared connectivity verdict read synchronously, at its true age: no probe, no I/O inside the key's confirmation budget. Unknown is false. */
+  offlineKnown?(): boolean;
+  readonly overrule?: {
+    matching(sessionId: string, read: CommandPromptRead): Promise<string | undefined>;
+    take(id: string, sessionId: string, read: CommandPromptRead): Promise<boolean>;
+    remember(sessionId: string, read: CommandPromptRead, masked: boolean, generation: number): Promise<void>;
+    /** The ferret's launch count: read WITH the prompt's first observation and carried to {@link remember}. */
+    generation(sessionId: string): number;
+    /** The Yes of a spent allowance was typed. */
+    pressed(id: string): Promise<void>;
+    /** Only an outage refusal before any key may return the exact unexpired allowance. */
+    restore?(id: string): Promise<void>;
+  };
   /** The recorded prompt of a ferret, or `undefined` when it cannot be read. */
   read(sessionId: string): Promise<CommandPromptRead | undefined>;
   /**
@@ -181,7 +199,7 @@ export interface CommandPromptPorts {
     outcome: 'done' | 'failed',
     detail: string,
     /** Who decided: absent is the fixed rules (`auto`). */
-    by?: 'jev',
+    by?: 'jev' | 'owner',
   ): void;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
@@ -376,6 +394,37 @@ export function yesIsSelected(frame: ClearFrame, read: CommandPromptRead): boole
 const sameSource = (fresh: CommandPromptRead, read: CommandPromptRead): boolean =>
   fresh.provenance === read.provenance && fresh.toolUseId === read.toolUseId && fresh.launch === read.launch;
 
+/**
+ * The prompt is exactly one recorded Claude Bash layout for the command the record names (see {@link isRecordedBashPrompt}), on a
+ * transcript record that says Yes: the only prompt a refusal is offered on, and an owner Yes is pressed on.
+ */
+function ownerShape(frame: ClearFrame, read: CommandPromptRead): boolean {
+  const at = locate(frame, read);
+  return (
+    at !== undefined &&
+    hasOneHeader(at.shown, at.questionAt) &&
+    read.launch !== undefined &&
+    read.provenance === 'transcript' &&
+    read.command !== undefined &&
+    read.command.length < COMMAND_SHOWN_LIMIT &&
+    isPlainCommand(read.command) &&
+    recordSaysYes(read) &&
+    frame.blocking === 'permission' &&
+    isRecordedBashPrompt(frame.visible, read.command, read.detail) &&
+    withoutCountdown(read.question).startsWith('Do you want to proceed')
+  );
+}
+
+/** Whether a mask marker is in the text or on the pane: whatever was hidden may be in what a person would be allowing. */
+const marked = (frame: ClearFrame, read: CommandPromptRead): boolean =>
+  hasMaskMarker(read.command ?? '') || hasMaskMarker(frame.visible);
+
+/** An owner Yes presses only on that prompt, with nothing masked in it. */
+const ownerCommandPrompt = (frame: ClearFrame, read: CommandPromptRead): boolean =>
+  ownerShape(frame, read) && !marked(frame, read);
+
+type PromptJudgement = CommandJudgement & { readonly by?: 'jev' | 'owner'; readonly overrule?: string };
+
 /** Ferrets' own record must agree: the cursor on row 1 and row 1 a plain allow. Silence is a no. */
 const recordSaysYes = (read: CommandPromptRead): boolean => read.selected === 1 && read.firstKind === 'allow';
 
@@ -392,14 +441,28 @@ export class WardenCommandPrompts {
   /** Answer every Claude Bash prompt the rules judge; hand back what is still the notice's. */
   handle(dialogs: readonly WatchedDialog[], unreadable: readonly string[] = []): Promise<CommandPromptResult> {
     return this.queue.run(async () => {
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: dialogs, pressed: 0 };
       const memory = await this.ports.memory.read();
       const next: Record<string, readonly string[]> = {};
+      const completed: Record<string, readonly string[]> = { ...memory };
+      const saveCompleted = async (): Promise<void> => {
+        if (JSON.stringify(completed) !== JSON.stringify(memory)) await this.ports.memory.write(completed);
+      };
       const toTell: WatchedDialog[] = [];
       const requests = new Map<string, string>();
       let pressed = 0;
       for (const watched of dialogs) {
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+          await saveCompleted();
+          return { toTell: dialogs, pressed };
+        }
         const outcome = await this.one(watched, memory[watched.sessionId], next, requests);
         // A prompt handed back carries the transcript's own call id where there is one: that, not the pane's digest, is its identity.
+        if (outcome.pressed > 0 || outcome.attempted === true) {
+          const entry = next[watched.sessionId];
+          if (entry === undefined) delete completed[watched.sessionId];
+          else completed[watched.sessionId] = entry;
+        }
         const requestId = requests.get(watched.sessionId);
         if (outcome.tell) toTell.push(requestId === undefined ? watched : { ...watched, requestId });
         pressed += outcome.pressed;
@@ -416,6 +479,10 @@ export class WardenCommandPrompts {
             next[sessionId] = failedEntry(entry[0], Number(entry[2] ?? '1'), Number(entry[3] ?? '0'), absent);
         }
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+        await saveCompleted();
+        return { toTell: dialogs, pressed };
+      }
       if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return { toTell, pressed };
     });
@@ -426,7 +493,7 @@ export class WardenCommandPrompts {
     kept: readonly string[] | undefined,
     next: Record<string, readonly string[]>,
     requests: Map<string, string>,
-  ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
+  ): Promise<{ readonly tell: boolean; readonly pressed: number; readonly attempted?: true }> {
     const { sessionId } = watched;
     const mine = { tell: false, pressed: 0 };
     if (shellToolOf(watched.harness) === undefined || watched.dialog.kind !== 'permission')
@@ -438,6 +505,7 @@ export class WardenCommandPrompts {
     };
     // The owner's terminal (or one not known to be autonomous): a Yes on a safe command while idle, nothing else.
     const driven = isDriven(watched.mode);
+    const generation = this.ports.overrule?.generation(sessionId) ?? 0;
     const read = await this.ports.read(sessionId);
     // Not a shell prompt of this harness, or the record is of another prompt than the look saw: the notice's, or the next look's.
     if (read === undefined || read.tool !== shellToolOf(watched.harness)) {
@@ -467,7 +535,13 @@ export class WardenCommandPrompts {
       keepAttempts();
       return { ...mine, tell: true };
     }
+    const owner =
+      read.launch !== undefined && read.provenance === 'transcript' && read.command !== undefined
+        ? await this.ports.overrule?.matching(sessionId, read).catch(() => undefined)
+        : undefined;
+    if (owner !== undefined && !ownerCommandPrompt(frame, read)) return mine;
     if (
+      owner === undefined &&
       kept !== undefined &&
       kept[0] === episode &&
       ((kept[1] === 'failed' && tries >= maxTries(driven)) || kept[1] === OWNERS)
@@ -497,11 +571,31 @@ export class WardenCommandPrompts {
       }
       if (verdict === 'wait') return toldBefore ? this.stillTold(sessionId, episode, next) : mine;
     }
-    const judged = await this.judge(sessionId, read);
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return mine;
+    const judged: PromptJudgement =
+      owner === undefined ? await this.judge(sessionId, read) : { safe: true, by: 'owner', overrule: owner };
     // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint. The fy rm Yes is for autonomous ferrets only.
-    if (driven && (!judged.safe || (read.command !== undefined && fyRmPaths(read.command) !== undefined)))
+    if (
+      driven &&
+      (!judged.safe || (owner === undefined && read.command !== undefined && fyRmPaths(read.command) !== undefined))
+    )
       return this.theOwners(sessionId, episode, next);
-    const answered = await this.answer(watched, read, judged, episode, next, driven, tries, heldLooks);
+    // Offered only for a refusal the replay can actually press: the very frame shown now is one of the recorded layouts.
+    const offerable = ownerShape(frame, read);
+    const hidden = marked(frame, read);
+    const answered = await this.answer(
+      watched,
+      read,
+      judged,
+      episode,
+      next,
+      driven,
+      tries,
+      heldLooks,
+      offerable,
+      hidden,
+      generation,
+    );
     // A person took the screen between the look and the key: what was told stays told.
     return driven && toldBefore && !answered.tell && answered.pressed === 0
       ? this.stillTold(sessionId, episode, next)
@@ -547,21 +641,26 @@ export class WardenCommandPrompts {
   private async answer(
     watched: WatchedDialog,
     read: CommandPromptRead,
-    verdict: CommandJudgement & { readonly by?: 'jev' },
+    verdict: PromptJudgement,
     episode: string,
     next: Record<string, readonly string[]>,
     driven: boolean,
     tries: number,
     heldLooks: number,
-  ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
+    offerable: boolean,
+    hidden: boolean,
+    generation: number,
+  ): Promise<{ readonly tell: boolean; readonly pressed: number; readonly attempted?: true }> {
     const { sessionId } = watched;
     // A try that came to nothing (the prompt moved, a person may hold the pane) keeps the counts of the keys that did not land.
     const unresolved = (): { readonly tell: boolean; readonly pressed: number } => {
       if (tries > 0 || heldLooks > 0) next[sessionId] = failedEntry(episode, tries, heldLooks);
       return { tell: false, pressed: 0 };
     };
-    let judged: CommandJudgement & { readonly by?: 'jev' } = verdict;
-    let result = await this.press(sessionId, read, judged.safe);
+    let judged: PromptJudgement = verdict;
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return unresolved();
+    let result = await this.press(sessionId, read, judged.safe, judged.overrule);
+    if (judged.overrule !== undefined && result === 'unproven') return unresolved();
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
     // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
     // It is declined the gentle way instead (Esc and the `untrusted` hint), which blames nobody.
@@ -594,7 +693,7 @@ export class WardenCommandPrompts {
         judged.by,
       );
       this.ports.record('fleet.warden_command_prompt_failed', { sessionId, action, kind });
-      return { tell: tried >= maxTries(driven), pressed: 0 };
+      return { tell: tried >= maxTries(driven), pressed: 0, attempted: true };
     }
     delete next[sessionId];
     if (!judged.safe) {
@@ -602,14 +701,21 @@ export class WardenCommandPrompts {
         judged.kind === 'delete'
           ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
           : undefined;
-      this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+      if (!((await this.ports.offlineNow?.().catch(() => false)) === true))
+        this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+      if (offerable)
+        await this.ports.overrule
+          ?.remember(sessionId, read, hidden, generation)
+          .catch(() => this.ports.record('fleet.warden_overrule_unavailable', { sessionId }));
     }
     this.ports.acted(
       sessionId,
       action,
       'done',
       judged.safe
-        ? 'Pressed Yes on a command prompt: a command allowed by the local rules.'
+        ? judged.by === 'owner'
+          ? 'Pressed Yes once on the exact command the owner allowed.'
+          : 'Pressed Yes on a command prompt: a command allowed by the local rules.'
         : `Declined a command prompt (${judged.kind}) and told the ferret how to send it again.`,
       judged.by,
     );
@@ -624,7 +730,12 @@ export class WardenCommandPrompts {
    * One guarded key; then the pane is read again: still the same prompt means the key did not take. The ferret's record is
    * read again first and must be the SAME prompt (same id, same episode): a record that moved on is stale and nothing is pressed.
    */
-  private async press(sessionId: string, read: CommandPromptRead, approve: boolean): Promise<Pressed> {
+  private async press(
+    sessionId: string,
+    read: CommandPromptRead,
+    approve: boolean,
+    overrule?: string,
+  ): Promise<Pressed> {
     const fresh = await this.ports.read(sessionId);
     if (
       fresh === undefined ||
@@ -634,10 +745,12 @@ export class WardenCommandPrompts {
     )
       return 'stale';
     const stillOn = (live: ClearFrame): boolean =>
-      showsPrompt(live, fresh, approve) && (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh)));
+      overrule === undefined
+        ? showsPrompt(live, fresh, approve) && (!approve || (recordSaysYes(fresh) && yesIsSelected(live, fresh)))
+        : ownerCommandPrompt(live, fresh);
     const before = await this.ports.frame(sessionId);
     if (before === undefined) return 'stale';
-    if (!stillOn(before)) return approve && showsPrompt(before, fresh) ? 'unproven' : 'stale';
+    if (!stillOn(before)) return approve && showsPrompt(before, fresh, false) ? 'unproven' : 'stale';
     // The write path's own guard: a refusal by THIS test is a stale screen, not a key that failed to land.
     let guarded = false;
     const guard = (live: ClearFrame): boolean => {
@@ -651,6 +764,7 @@ export class WardenCommandPrompts {
     // The record is read ONCE MORE, as close to the key as it can be: the prompt, its episode and its tool call must be the very
     // ones judged, so a changed approval can never inherit the earlier verdict. Then the write path re-reads the pane itself.
     const last = await this.ports.read(sessionId);
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'stale';
     if (
       last === undefined ||
       last.id !== read.id ||
@@ -668,23 +782,47 @@ export class WardenCommandPrompts {
         ? undefined
         : {
             launch: last.launch,
-            ...(fyRm ? { required: true as const } : {}),
+            ...(overrule === undefined && !fyRm ? {} : { required: true as const }),
             confirm: async () => {
-              const current = await this.ports.read(sessionId);
-              return (
-                current !== undefined &&
-                current.id === read.id &&
-                sameSource(current, read) &&
-                current.command === read.command &&
-                current.detail === read.detail &&
-                withoutCountdown(current.question) === withoutCountdown(read.question) &&
-                (!approve || recordSaysYes(current)) &&
-                stateAllows(await this.screenStateOf(sessionId)) === 'press'
-              );
+              // The prompt and the hold are read again; for an owner Yes, once more after the allowance is durably spent.
+              const checked = async (): Promise<CommandPromptRead | undefined> => {
+                const current = await this.ports.read(sessionId);
+                const held = stateAllows(await this.screenStateOf(sessionId)) !== 'press';
+                if (this.ports.offlineKnown?.() === true) {
+                  guarded = true;
+                  return undefined;
+                }
+                return current !== undefined &&
+                  current.id === read.id &&
+                  sameSource(current, read) &&
+                  current.command === read.command &&
+                  current.detail === read.detail &&
+                  withoutCountdown(current.question) === withoutCountdown(read.question) &&
+                  (recordSaysYes(current) || !approve) &&
+                  !held
+                  ? current
+                  : undefined;
+              };
+              const current = await checked();
+              if (current === undefined) return false;
+              if (overrule === undefined) return true;
+              if ((await this.ports.overrule?.take(overrule, sessionId, current)) !== true) return false;
+              // After the spend: a fresh capture must still be the recorded prompt with its cursor, then the final hold.
+              const after = await this.ports.frame(sessionId);
+              const final = after === undefined || !ownerCommandPrompt(after, current) ? undefined : await checked();
+              if (final === undefined && this.ports.offlineKnown?.() === true) {
+                guarded = true;
+                await this.ports.overrule?.restore?.(overrule);
+              }
+              return final !== undefined;
             },
           };
+    if (overrule !== undefined && only === undefined) return 'stale';
+    // Warm any provider probe BEFORE Ferrets starts its two-second confirmation budget.
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', guard, only)))
       return guarded ? 'stale' : 'failed';
+    if (overrule !== undefined) await this.ports.overrule?.pressed(overrule).catch(() => undefined);
     await this.ports.sleep(SETTLE_MS);
     const after = await this.ports.frame(sessionId);
     if (after === undefined) return 'unconfirmed';

@@ -7,7 +7,8 @@
  *  - one sentence that keeps EVERY reason, each once and in the rule's own order, deadline first when it is there: a trip for the
  *    round cap and the deadline together must still name the deadline (C r2-gpt, C r2 #7);
  *  - the ONE Inbox item that offers the owner the four choices, under a key that names the task, the run and the round, so a retry or
- *    a restart raises it once.
+ *    a restart raises it once. A stalled task is HELD for the owner: the item says that the answer records the choice and that
+ *    `fy task stage <task> work` frees the task before more rounds can start (the real command, with the real task id).
  */
 import { BREAKER_MESSAGES, type BreakerReason, type BreakerTrip, type OwnerChoice } from '../../../contract/index.ts';
 
@@ -41,6 +42,10 @@ export const CHOICE_WORDS: Readonly<Record<OwnerChoice, { readonly label: string
   },
 };
 
+/** How the owner lifts the hold a stalled trip puts on the task: the answer records the choice, this command frees the task. */
+export const liftHoldWords = (task: string): string =>
+  `Your answer records your choice; to free the task for more rounds run \`fy task stage ${task} work\` first (until then it stays stalled and no round can start).`;
+
 /** The trip as the Board and the owner read it. Total on a parsed trip. */
 export const tripOutcome = (trip: BreakerTrip): TripOutcome => {
   const unique = [...new Set(trip.reasons)];
@@ -68,17 +73,21 @@ export interface TripAsk {
 export const stoppedWhen = (round: number): string =>
   round === 0 ? 'before its first round' : `after round ${String(round)}`;
 
+export const tripKey = (task: string, generation: number, round: number): string =>
+  `loops.trip:${task}:g${String(generation)}:${String(round)}`;
+
 export const tripAsk = (input: {
   readonly task: string;
   readonly generation: number;
   readonly round: number;
   readonly outcome: TripOutcome;
   readonly choices: readonly OwnerChoice[];
+  readonly board: { readonly moved: boolean; readonly reason?: string };
 }): TripAsk => ({
   task: input.task,
-  key: `loops.trip:${input.task}:g${String(input.generation)}:${String(input.round)}`,
+  key: tripKey(input.task, input.generation, input.round),
   title: `${input.task} stopped ${stoppedWhen(input.round)}`,
-  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.`,
-  context: `Reasons: ${input.outcome.reasons.join(', ')}. The task is ${input.outcome.stage}. Read the rounds with \`fy round show ${input.task}\`.`,
+  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.${input.board.moved && input.outcome.stage === 'stalled' ? ` ${liftHoldWords(input.task)}` : ''}`,
+  context: `Reasons: ${input.outcome.reasons.join(', ')}. ${input.board.moved ? `The task is ${input.outcome.stage}.` : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`} Read the rounds with \`fy round show ${input.task}\`.`,
   options: input.choices.map(choice => ({ choice, ...CHOICE_WORDS[choice] })),
 });

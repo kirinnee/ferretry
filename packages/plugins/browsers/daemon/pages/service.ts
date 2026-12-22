@@ -2,7 +2,7 @@ import { optionalElement, requiredElement, requiredTarget } from './act-target.t
 import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
-import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
+import { loginEvidenceSource, recogniseLogin, unreadableFacts } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
 import { pageOf, PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
@@ -30,7 +30,7 @@ import {
   type BrowserPageLifecycleReply,
   type BrowserPageLifecycleRequest,
 } from '../../contract/wire/page-lifecycle.ts';
-import { type BrowserElementTarget, browserReadModeOf } from '../../contract/wire/target.ts';
+import { type BrowserElementTarget, browserReadModeOf, cappedBrowserScale } from '../../contract/wire/target.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
@@ -250,6 +250,8 @@ export interface BrowserOpenOptions {
   readonly openedBy?: SurfaceOpener;
   /** A throwaway context with its own cookies and storage, discarded when the page closes. */
   readonly incognito?: boolean;
+  /** Machine-only HTTPS origin fence, installed before first navigation. */
+  readonly boundOrigin?: string;
   /** Which identity's browser opens it (`./identities.ts`); absent, the one the session already uses, else the default. */
   readonly identity?: string;
 }
@@ -271,6 +273,7 @@ export interface BrowserSubsystem {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
+    onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment>;
   /** A person's input goes to the page the NAMED live display is showing, and nowhere else. */
   dispatchHumanInput(sessionId: string, input: BrowserInputEvent, viewer: ViewerRef, page?: string): Promise<void>;
@@ -749,6 +752,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     frame: (frame: BrowserScreencastFrame) => void,
     terminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
+    pictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
@@ -761,7 +765,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         'capacity',
         `this ferret's browser already has ${MAX_VIEWERS_PER_SESSION} screens watching it; close one to open another`,
       );
-    const viewer: Viewer = { sessionId, id: crypto.randomUUID(), caller, pageId, frame, terminal };
+    const viewer: Viewer = { sessionId, id: crypto.randomUUID(), caller, pageId, frame, terminal, pictureStopped };
     run.viewers.add(viewer);
     try {
       await this.cast(run, viewer);
@@ -907,11 +911,12 @@ export class BrowserSessionService implements BrowserSubsystem {
         ...(options.url === undefined ? {} : { url: options.url }),
         // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
         // of an ordinary ferret still gets its own, closed with its last page.
-        ...(this.secure.has(sessionId)
-          ? { incognito: true, secureContext: sessionId }
-          : options.incognito === true
-            ? { incognito: true }
+        ...(options.incognito === true
+          ? { incognito: true }
+          : this.secure.has(sessionId)
+            ? { incognito: true, secureContext: sessionId }
             : {}),
+        ...(options.boundOrigin === undefined ? {} : { boundOrigin: options.boundOrigin }),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));
@@ -1064,10 +1069,9 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   private async cast(run: Running, viewer: Viewer): Promise<void> {
-    await run.driver.startScreencast(
-      viewer.pageId,
-      run.viewports.get(viewer.pageId) ?? DEFAULT_BROWSER_VIEWPORT,
-      viewer.frame,
+    const { pageId } = viewer;
+    await run.driver.startScreencast(pageId, run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT, viewer.frame, () =>
+      viewer.pictureStopped?.(pageId),
     );
   }
 
@@ -1145,9 +1149,13 @@ export class BrowserSessionService implements BrowserSubsystem {
         return await run.driver.forward(pageId);
       case 'reload':
         return await run.driver.reload(pageId);
-      case 'resize':
-        run.viewports.set(pageId, { width: action.width, height: action.height });
-        return await run.driver.resize(pageId, { width: action.width, height: action.height });
+      case 'resize': {
+        // Lowered to the pixel cap here too, so the status says what the page is really drawn at; a screen that asked for 1 sends nothing.
+        const scale = cappedBrowserScale(action.width, action.height, action.scale);
+        const viewport = { width: action.width, height: action.height, ...(scale > 1 ? { scale } : {}) };
+        run.viewports.set(pageId, viewport);
+        return await run.driver.resize(pageId, viewport);
+      }
       case 'human-activity': {
         const snapshot = await run.driver.location(pageId);
         return { ...snapshot, actedPageId: pageId };
@@ -1294,7 +1302,17 @@ export class BrowserSessionService implements BrowserSubsystem {
     return {
       login: async names => {
         const read = await run.driver.evaluate(pageId, { source: loginEvidenceSource(names) });
-        return recogniseLogin(JSON.parse(read.text ?? 'null'));
+        try {
+          return recogniseLogin(JSON.parse(read.text ?? 'null'));
+        } catch {
+          // A reply the daemon cannot parse whole (clipped, or not JSON) is a refusal, never a page that showed nothing:
+          // the step is kept as "rules unreadable" so no password is generated from an older recipe or a default.
+          const where = await run.driver.inputDocument(pageId).catch(() => undefined);
+          const origin = where?.origin === undefined ? undefined : URL.parse(where.origin)?.origin;
+          return origin === undefined || where?.host === undefined
+            ? undefined
+            : unreadableFacts(`${origin}/`, where.host);
+        }
       },
       pairingState: async () => await this.pairingStateOf(run, pageId),
       document: async () =>

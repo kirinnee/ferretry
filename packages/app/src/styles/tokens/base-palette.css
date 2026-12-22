@@ -42,6 +42,8 @@
   --code-bg: #f5f5f7;
   --code-border: #e7e7ec;
   --code-fg: #2b2b31;
+  /* the selected line in a code view: the ground with a little accent in it, so every syntax colour keeps its ratio there */
+  --code-sel-bg: color-mix(in srgb, var(--accent) 10%, var(--code-bg));
   /* ---- status ---- */
   --ok: #3d7b50;
   --ok-bg: #eef4f0;
@@ -71,14 +73,24 @@
   --tool-wait: #696f7d;
   --tool-generic: #6e6e7c;
   /* ---- syntax (consumed by highlight.css) ---- */
-  --syn-comment: #6d6d7c;
-  --syn-keyword: #7c3aed;
-  --syn-string: #0e7490;
-  --syn-type: #0e7490;
-  --syn-number: #b45309;
-  --syn-meta: #b45309;
-  --syn-addition: #15803d;
+  --syn-comment: #61616f;
+  --syn-keyword: #b81466;
+  --syn-string: #0c702e;
+  --syn-function: #1450b8;
+  --syn-type: #0c6c69;
+  --syn-number: #9a4a11;
+  --syn-property: #6114b8;
+  --syn-meta: #735e0d;
+  --syn-punct: #4f4f55;
+  --syn-addition: #19713b;
   --syn-deletion: #b91c1c;
+  /* ---- the Files diff's added and removed rows (files.css): the status tints and ink unless a palette names its own ---- */
+  --diff-add-bg: var(--ok-bg);
+  --diff-del-bg: var(--err-bg);
+  --diff-fg: var(--fg);
+  --diff-add-sign: var(--ok);
+  --diff-del-sign: var(--err);
+  --diff-num: var(--muted);
   /* ---- chrome / effects ---- */
   --bar-bg: rgba(251, 251, 252, 0.82);
   /* Shadow COLOURS, three layer slots per elevation (the style draws the geometry: `style/<id>.css`). An unused slot is
@@ -102,6 +114,11 @@
   --field-ground-bottom: transparent;
   /* A palette's blended background (a gradient mesh); `none` unless it draws one. index.css paints it UNDER `--body-wash`, on the app background only. */
   --surface-mesh: none;
+  /* The scenery a style may paint along the foot of the page (Paint's hills). Page text scrolls over it, so the default is the
+     one tint every palette already keeps every ink readable on; a palette that names its own must hold 4.5:1 too. */
+  --hill-far: var(--surface-2);
+  --hill-mid: var(--surface-2);
+  --hill-near: var(--surface-2);
   --scrim: rgba(24, 24, 27, 0.38);
   /* ---- focus + selection ---- */
   --ring: rgba(79, 82, 214, 0.38);
@@ -137,7 +154,7 @@
   --viz-2: var(--tool-edit);
   --viz-3: var(--tool-bash);
   --viz-4: var(--tool-patch);
-  --viz-5: var(--syn-keyword);
+  --viz-5: var(--syn-property);
   --viz-6: var(--tool-search);
   --viz-7: var(--src-claude);
   --viz-8: var(--err);

@@ -104,6 +104,18 @@ describe('ConsoleIo', () => {
     should(io.stdinIsTty).be.false();
   });
 
+  it('reports stdout on its own, so a typing terminal with a piped stdout is not shown as one', () => {
+    const io = new ConsoleIo();
+    setTty(process.stdin, false);
+    setTty(process.stdout, true);
+    should(io.stdoutIsTty).be.true();
+    setTty(process.stdin, true);
+    setTty(process.stdout, false);
+    should(io.stdoutIsTty).be.false();
+    setTty(process.stdout, undefined);
+    should(io.stdoutIsTty).be.false();
+  });
+
   /** Types one line into the process's own stdin once the question is on stderr, as a person at a terminal would. */
   async function answerWith(line: string): Promise<{ answer: string; asked: string }> {
     // A stream of its own: the real stdin may be closed or shared with other files, and would end the question.

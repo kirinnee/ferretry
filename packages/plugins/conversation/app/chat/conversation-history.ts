@@ -1,0 +1,340 @@
+import type { ObjectView } from '@ferretry/app';
+import type { ReadPress } from '@ferretry/app/ui';
+import type { ChatLogRow } from './conversation-rows.ts';
+import { conversationCursor, readConversationRows, rowCoordinates } from './conversation-rows.ts';
+import { insertConversationPiece } from './conversation-pieces.ts';
+
+export interface ConversationPage {
+  readonly rows: readonly ChatLogRow[];
+  readonly next: string | null;
+  readonly below: 'more' | 'start' | 'gone';
+  readonly head: { readonly epoch: number; readonly seq: number } | null;
+}
+export interface ConversationQuery {
+  readonly before?: string;
+  readonly beforeId?: string;
+  readonly after?: string;
+  readonly afterId?: string;
+}
+export interface ConversationAround extends ConversationPage {
+  readonly hit: string;
+  readonly first: string;
+  readonly last: string;
+  readonly above: 'more' | 'head';
+}
+/** Where `around` is aimed: one record by its id (a search hit), or the line of a transcript file that starts at a byte. */
+export type ConversationPlace = { readonly recordId: string } | { readonly identity: string; readonly offset: number };
+interface HistoryDeps {
+  readonly page: (query: ConversationQuery, press?: ReadPress) => Promise<ConversationPage>;
+  readonly around?: (place: ConversationPlace) => Promise<ConversationAround>;
+}
+interface ConversationHoleState {
+  readonly loading: boolean;
+  readonly error?: string;
+}
+export interface ConversationHistoryView {
+  readonly generation: number;
+  readonly rows: readonly ChatLogRow[];
+  readonly history: 'unavailable' | 'more' | 'start' | 'gone' | 'loading' | 'error';
+  readonly error: string | null;
+  readonly heldAt: number | undefined;
+  readonly status: ObjectView['status'];
+  readonly holes: ReadonlyMap<string, ConversationHoleState>;
+}
+
+interface Hole {
+  query: ConversationQuery | undefined;
+  readonly direction?: 'down';
+  pending?: Promise<void>;
+}
+
+/** History lives beside the shared sync object, never in its cache or its resume version. */
+export class ConversationHistory {
+  readonly #listeners = new Set<() => void>();
+  #view: ConversationHistoryView = {
+    generation: 0,
+    rows: [],
+    history: 'unavailable',
+    error: null,
+    heldAt: undefined,
+    status: 'loading',
+    holes: new Map(),
+  };
+  #object: ObjectView | undefined;
+  #liveRows: readonly ChatLogRow[] = [];
+  #generation = 0;
+  #epoch: number | undefined;
+  #cursor: ConversationQuery | undefined;
+  #pending: Promise<void> | undefined;
+  readonly #holes = new Map<string, Hole>();
+  #stopped = false;
+
+  constructor(private readonly deps: HistoryDeps) {}
+  readonly get = (): ConversationHistoryView => this.#view;
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+  #say(patch: Partial<ConversationHistoryView>): void {
+    this.#view = { ...this.#view, ...patch };
+    for (const listener of this.#listeners) listener();
+  }
+  #reset(): void {
+    this.#generation += 1;
+    this.#cursor = undefined;
+    this.#pending = undefined;
+    this.#holes.clear();
+    this.#liveRows = [];
+    this.#view = {
+      ...this.#view,
+      generation: this.#generation,
+      rows: [],
+      holes: new Map(),
+      history: 'unavailable',
+      error: null,
+    };
+  }
+
+  #insert(rows: readonly ChatLogRow[], live = false): Pick<ConversationHistoryView, 'rows' | 'holes'> {
+    const inserted = insertConversationPiece(this.#view.rows, new Set(this.#holes.keys()), rows);
+    const holes = new Map<string, ConversationHoleState>();
+    const next = new Map<string, Hole>();
+    for (const gap of inserted.holes) {
+      next.set(
+        gap.row.id,
+        this.#holes.get(gap.row.id) ?? (live ? { query: gap.before } : { query: gap.after, direction: 'down' }),
+      );
+      holes.set(gap.row.id, this.#view.holes.get(gap.row.id) ?? { loading: false });
+    }
+    this.#holes.clear();
+    for (const [id, hole] of next) this.#holes.set(id, hole);
+    return { rows: inserted.rows, holes };
+  }
+
+  accept(object: ObjectView): void {
+    if (this.#stopped || object === this.#object) return;
+    const previous = this.#object;
+    this.#object = object;
+    if (
+      previous !== undefined &&
+      (previous.generation !== object.generation ||
+        (object.version !== undefined && this.#epoch !== undefined && object.version.epoch !== this.#epoch))
+    )
+      this.#reset();
+    // Asked again while it is gone (`GONE_RETRY_MS`): the notice and the older rows read meanwhile stay until there is an answer.
+    if (
+      this.#view.status === 'gone' &&
+      previous?.generation === object.generation &&
+      object.value === undefined &&
+      (object.status === 'loading' || object.status === 'gone')
+    )
+      return;
+    this.#epoch = object.version?.epoch ?? this.#epoch;
+    const reconnected = previous?.status !== 'live' && object.status === 'live';
+    if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
+    if (object.value === undefined || object.status === 'gone') {
+      if (object.status === 'gone') this.#reset();
+      this.#say({ status: object.status, heldAt: this.#view.rows.length === 0 ? undefined : object.asOf });
+      return;
+    }
+    if (
+      object.value === previous?.value &&
+      object.generation === previous.generation &&
+      object.version?.epoch === previous.version?.epoch
+    ) {
+      this.#say({ status: object.status, heldAt: object.status === 'live' ? undefined : object.asOf });
+      return;
+    }
+    let rows = readConversationRows(object.value);
+    if (rows === undefined) {
+      this.#say({ status: 'unreadable', error: 'Transcript: the conversation log could not be read.' });
+      return;
+    }
+    const beforeValue = previous?.value,
+      value = object.value;
+    const decoded = rows;
+    // An appended shared-store document keeps its raw prefix. Give unreadable primitive
+    // rows that same in-memory identity without pretending the sync head is their version
+    // (a duplicate record can advance that head without adding a displayed row).
+    if (
+      Array.isArray(beforeValue) &&
+      Array.isArray(value) &&
+      beforeValue.length <= value.length &&
+      beforeValue.every((raw, index) => {
+        if (raw === value[index]) return true;
+        const old = this.#liveRows[index],
+          next = decoded[index];
+        // Reset snapshots may clone a bounded malformed row. Healthy settled rows never take this path.
+        return (
+          old?.damaged !== undefined &&
+          old.damaged.version === undefined &&
+          next?.damaged !== undefined &&
+          next.damaged.version === undefined &&
+          JSON.stringify(raw) === JSON.stringify(value[index])
+        );
+      })
+    ) {
+      rows = decoded.map((row, index) =>
+        row.damaged?.version === undefined &&
+        row.damaged !== undefined &&
+        this.#liveRows[index]?.damagedToken !== undefined
+          ? { ...row, damagedToken: this.#liveRows[index]!.damagedToken }
+          : row,
+      );
+    }
+    this.#liveRows = rows;
+    const previousHoles = new Set(this.#holes.keys());
+    const inserted = this.#insert(rows, true);
+    const history = this.#view.history === 'unavailable' ? (object.more ? 'more' : 'start') : this.#view.history;
+    this.#say({
+      ...inserted,
+      status: object.status,
+      heldAt: object.status === 'live' ? undefined : object.asOf,
+      history,
+    });
+    for (const [id, hole] of this.#holes)
+      if (!previousHoles.has(id) && hole.pending === undefined) void this.fillGap(id);
+  }
+
+  readonly fillGap = (id: string, press?: ReadPress): Promise<void> => {
+    const hole = this.#holes.get(id);
+    if (this.#stopped || hole === undefined) return Promise.resolve();
+    if (hole.pending !== undefined) return hole.pending;
+    this.#say({ holes: new Map(this.#view.holes).set(id, { loading: true }) });
+    hole.pending = this.#recover(id, hole, press).finally(() => {
+      hole.pending = undefined;
+    });
+    return hole.pending;
+  };
+
+  async #recover(id: string, hole: Hole, press?: ReadPress): Promise<void> {
+    const generation = this.#generation;
+    try {
+      for (let count = 0; count < 10; count++) {
+        if (hole.query === undefined) throw new Error('This gap has no proved log position to read from.');
+        const page = await this.deps.page(hole.query, press);
+        if (this.#stopped || generation !== this.#generation) return;
+        if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
+          throw new Error('The conversation log changed while the gap was loading.');
+        if (!this.#holes.has(id)) return;
+        const down = hole.direction === 'down';
+        const previous = down ? hole.query.after : hole.query.before;
+        const anchorId = down ? hole.query.afterId : hole.query.beforeId;
+        const anchorRow = this.#view.rows.find(row => row.id === anchorId);
+        const anchor = anchorRow === undefined ? undefined : rowCoordinates(anchorRow).version;
+        this.#say(this.#insert(page.rows));
+        if (!this.#holes.has(id)) return;
+        // A byte-limited page may report head before sync's known right boundary.
+        // Keep its last advancing cursor even when this automatic burst ends.
+        const boundary = conversationCursor(page.rows, down ? 'after' : 'before');
+        const boundaryRow = (down ? [...page.rows].reverse() : page.rows).find(
+          row => rowCoordinates(row).version !== undefined,
+        );
+        const version = boundaryRow === undefined ? undefined : rowCoordinates(boundaryRow).version;
+        const next = page.next ?? (version === undefined ? null : `${version.epoch}.${version.seq}`);
+        if (next !== null) {
+          const [epoch = 0, seq = 0] = next.split('.').map(Number);
+          const [oldEpoch, oldSeq] =
+            previous === undefined ? [anchor?.epoch, anchor?.seq] : previous.split('.').map(Number);
+          const change = oldEpoch === undefined || oldSeq === undefined ? undefined : epoch - oldEpoch || seq - oldSeq;
+          if (change !== undefined && (down ? change <= 0 : change >= 0))
+            throw new Error('The conversation page did not advance.');
+          hole.query = down ? { after: next } : { before: next };
+        } else if (boundary !== undefined) {
+          hole.query = boundary;
+        }
+        if (page.below !== 'more' || page.next === null) return;
+      }
+    } catch (reason) {
+      if (!this.#stopped && generation === this.#generation && this.#holes.has(id))
+        this.#say({
+          holes: new Map(this.#view.holes).set(id, {
+            loading: false,
+            error: reason instanceof Error ? reason.message : String(reason),
+          }),
+        });
+    } finally {
+      if (generation === this.#generation && this.#holes.has(id))
+        this.#say({ holes: new Map(this.#view.holes).set(id, { ...this.#view.holes.get(id), loading: false }) });
+    }
+  }
+
+  readonly loadOlder = (press?: ReadPress): Promise<void> => {
+    if (this.#pending !== undefined) return this.#pending;
+    if (this.#stopped || this.#view.history === 'start' || this.#view.history === 'gone') return Promise.resolve();
+    const first = this.#view.rows[0];
+    const query = this.#cursor ?? conversationCursor(this.#view.rows, 'before') ?? {};
+    const previousHistory = this.#view.history;
+    const generation = this.#generation;
+    this.#say({ history: 'loading', error: null });
+    this.#pending = this.deps
+      .page(query, press)
+      .then(page => {
+        if (this.#stopped || generation !== this.#generation) return;
+        if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
+          throw new Error('The conversation log changed while older rows were loading.');
+        const sameAnchor = this.#view.rows[0]?.id === first?.id;
+        const inserted = this.#insert(page.rows);
+        const extendsStart = page.rows.some(row => row.id === inserted.rows[0]?.id);
+        if (sameAnchor || extendsStart) this.#cursor = page.next === null ? undefined : { before: page.next };
+        this.#say({
+          ...inserted,
+          history:
+            sameAnchor || extendsStart
+              ? page.below
+              : this.#view.history === 'loading'
+                ? previousHistory
+                : this.#view.history,
+          error: null,
+          ...(this.#view.status === 'gone' ? { status: 'live' as const } : {}),
+        });
+      })
+      .catch((reason: unknown) => {
+        if (!this.#stopped && generation === this.#generation)
+          this.#say({ history: 'error', error: reason instanceof Error ? reason.message : String(reason) });
+      })
+      .finally(() => {
+        if (generation === this.#generation) this.#pending = undefined;
+      });
+    return this.#pending;
+  };
+
+  /**
+   * Brings the rows around `place` into the chat through the same merge as every other piece (`#insert`, the epoch check, the
+   * cursor move), so the rows it loaded stay when the live window moves on. `false`: the place cannot be reached.
+   */
+  async reach(place: ConversationPlace): Promise<boolean> {
+    if (this.#stopped) return false;
+    const matches = (row: ChatLogRow): boolean =>
+      'recordId' in place
+        ? row.id === place.recordId
+        : row.source?.identity === place.identity && row.source.offset === place.offset;
+    if (this.#view.rows.some(matches)) return true;
+    if (this.deps.around === undefined) return false;
+    const generation = this.#generation;
+    const page = await this.deps.around(place);
+    if (this.#stopped || generation !== this.#generation || !page.rows.some(matches)) return false;
+    if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch) return false;
+    const before = this.#view.rows[0];
+    const inserted = this.#insert(page.rows);
+    const first = inserted.rows[0];
+    const earlier =
+      first !== undefined &&
+      (before === undefined ||
+        first.version.epoch < before.version.epoch ||
+        (first.version.epoch === before.version.epoch && first.version.seq < before.version.seq));
+    if (earlier) this.#cursor = { before: page.first };
+    this.#say({ ...inserted, ...(earlier ? { history: page.below } : {}) });
+    return true;
+  }
+
+  start(): void {
+    this.#stopped = false;
+  }
+  stop(): void {
+    this.#stopped = true;
+    this.#generation += 1;
+    this.#pending = undefined;
+    for (const hole of this.#holes.values()) hole.pending = undefined;
+  }
+}

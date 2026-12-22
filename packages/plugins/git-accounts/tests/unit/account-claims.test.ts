@@ -66,6 +66,75 @@ describe('the project that owns the checkout is chosen before the account', () =
     });
     expect(await decideAccountForFolder(CHECKOUT, [split], exists, ofCheckout)).toEqual({ conflict: ['split'] });
   });
+
+  describe('a work tree made by hand under the home project, of a repository another project’s scan lists', () => {
+    const TREE = `${HOME}/wt/app-fix`;
+    const BOX_COMMON = `${HOME}/box/app/.git`;
+    const ofTree = async () => BOX_COMMON;
+    // A non-Git container whose scan row names the repository; the home project has no row for it.
+    const box = project('box', `${HOME}/box`, {
+      accounts: ['github-2'],
+      repos: [{ path: 'app', commonDirectories: [BOX_COMMON] }],
+    });
+
+    test('is the container’s, whichever order they are listed in', async () => {
+      for (const projects of [
+        [home(), box],
+        [box, home()],
+      ])
+        expect(await decideAccountForFolder(TREE, projects, exists, ofTree)).toMatchObject({
+          project: 'box',
+          account: 'github-2',
+        });
+    });
+
+    test('is still the container’s when the home project also lists the checkout (the deeper folder owns it)', async () => {
+      const listing = home({ repos: [{ path: 'wt/app-fix', commonDirectories: [BOX_COMMON] }] });
+      for (const projects of [
+        [listing, box],
+        [box, listing],
+      ])
+        expect(await decideAccountForFolder(TREE, projects, exists, ofTree)).toMatchObject({
+          project: 'box',
+          account: 'github-2',
+        });
+    });
+
+    test('the scan that holds the main checkout beats the home scan that only lists a work tree of it, in either order', async () => {
+      const OUT = '/srv/w/app/.git';
+      const listing = home({ repos: [{ path: 'wt/app-fix', commonDirectories: [OUT] }] });
+      const container = project('srv', '/srv/w', {
+        accounts: ['github-2'],
+        repos: [{ path: 'app', commonDirectories: [OUT] }],
+      });
+      for (const projects of [
+        [listing, container],
+        [container, listing],
+      ])
+        expect(await decideAccountForFolder(TREE, projects, exists, async () => OUT)).toMatchObject({
+          project: 'srv',
+          account: 'github-2',
+        });
+    });
+
+    test('the scan that holds the main checkout owns it even with no linked account: the folder gets none, never the home project’s', async () => {
+      const OUT = '/srv/w/app/.git';
+      const listing = home({ repos: [{ path: 'wt/app-fix', commonDirectories: [OUT] }] });
+      const unlinked = project('srv', '/srv/w', { repos: [{ path: 'app', commonDirectories: [OUT] }] });
+      for (const projects of [
+        [listing, unlinked],
+        [unlinked, listing],
+      ])
+        expect(await decideAccountForFolder(TREE, projects, exists, async () => OUT)).toBeUndefined();
+    });
+
+    test('a plain checkout in the home project itself still answers with the home project', async () => {
+      expect(await decideAccountForFolder(CHECKOUT, [home(), box], exists, ofCheckout)).toMatchObject({
+        project: 'home',
+        account: 'github-1',
+      });
+    });
+  });
 });
 
 describe('a launch in a checkout that configured projects still claim', () => {
@@ -105,6 +174,21 @@ describe('a launch in a checkout that configured projects still claim', () => {
     expect(refusal).toBeInstanceOf(LaunchRefusal);
     expect((refusal as Error).message).toContain('“Alpha” and “Beta”');
     expect((refusal as Error).message).toContain('Git identity');
+  });
+
+  test('the source is REQUIRED, so the launch collector stops the launch with that sentence instead of dropping it', async () => {
+    // The collector (core ferrets `collectLaunchParts`, tested in launch-parts-required.test.ts) drops an OPTIONAL source's refusal and
+    // stops the launch on a REQUIRED one. A Package may not import another's internals, so what is pinned here is that this source is
+    // required and that its refusal is a LaunchRefusal carrying the sentence the collector hands the owner.
+    const one = child('Alpha', `${HOME}/aa`, { repos: [{ path: 'x', commonDirectories: [COMMON] }] });
+    const two = child('Beta', `${HOME}/bb`, { repos: [{ path: 'y', commonDirectories: [COMMON] }] });
+    const registered = source([one, two]);
+    expect(registered.required).toBe(true);
+    const refusal = await registered.parts(spec).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(LaunchRefusal);
+    expect((refusal as Error).message).toContain('“Alpha” and “Beta”');
+    // A checkout nobody claims is nothing to add: it launches, and an ordinary empty answer is not a refusal.
+    expect(await source([child('far', '/srv/far', { repos: [{ path: 'zz' }] })]).parts(spec)).toEqual([]);
   });
 
   test('the home scan no longer hides the child’s checkout: it starts as the child project’s account', async () => {

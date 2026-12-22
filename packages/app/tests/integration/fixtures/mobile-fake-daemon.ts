@@ -55,17 +55,58 @@ const summaryOf = (id: string) => ({
   quota: { fiveHourPercent: 12, weeklyPercent: 38, provider: 'claude' },
 });
 
-// ─── a conversation, in the daemon's normalized log form (one record per header line) ──────────────────────────
-const clock = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString().slice(11, 19);
-const LOG = [
-  `[${clock(40)}] user/message: The settings page keeps bouncing me back to the sign-in screen after I save. Can you find out why?`,
-  `[${clock(39)}] assistant/message: Looking at the redirect now. I will read the session guard first, then the save handler.`,
-  `[${clock(39)}] assistant/tool-call: Bash({"command":"rg -n redirect packages/app/src/session/guard.ts"})`,
-  `[${clock(38)}] tool/tool-result: guard.ts:41:  return redirectTo(\`/sign-in?return=\${location.pathname}\`);`,
-  `[${clock(30)}] assistant/message: Found it: the guard compares the unlock time against a clock in seconds, but the saved value is in milliseconds, so every save looks expired. The fix is one line in guard.ts; I will also add a test that saves twice in a row so it cannot come back unnoticed.`,
-  `[${clock(12)}] user/message: Great, go ahead. Keep the change small.`,
-  `[${clock(2)}] assistant/message: Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.`,
-].join('\n');
+/** Invented current conversation rows, shared by the mobile shell's sync surface. */
+export const CONVERSATION_ROWS = [
+  {
+    id: 'invented:0',
+    version: { epoch: 1, seq: 1 },
+    kind: 'user',
+    text: `The settings page keeps bouncing me back to the sign-in screen after I save. Can you find out why?`,
+    at: ago(40),
+  },
+  {
+    id: 'invented:1',
+    version: { epoch: 1, seq: 2 },
+    kind: 'assistant-text',
+    text: `Looking at the redirect now. I will read the session guard first, then the save handler.`,
+    at: ago(39),
+  },
+  {
+    id: 'invented:call',
+    version: { epoch: 1, seq: 3 },
+    kind: 'tool-call',
+    text: JSON.stringify({ command: 'rg -n redirect packages/app/src/session/guard.ts' }),
+    tool: { name: 'Bash', id: 'guard' },
+  },
+  {
+    id: 'invented:result',
+    version: { epoch: 1, seq: 4 },
+    kind: 'tool-result',
+    text: `guard.ts:41:  return redirectTo(\`/sign-in?return=\${location.pathname}\`);`,
+    tool: { name: 'Bash', id: 'guard' },
+  },
+  {
+    id: 'invented:2',
+    version: { epoch: 1, seq: 5 },
+    kind: 'assistant-text',
+    text: `Found it: the guard compares the unlock time against a clock in seconds, but the saved value is in milliseconds, so every save looks expired. The fix is one line in guard.ts; I will also add a test that saves twice in a row so it cannot come back unnoticed.`,
+    at: ago(30),
+  },
+  {
+    id: 'invented:3',
+    version: { epoch: 1, seq: 6 },
+    kind: 'user',
+    text: `Great, go ahead. Keep the change small.`,
+    at: ago(12),
+  },
+  {
+    id: 'invented:4',
+    version: { epoch: 1, seq: 7 },
+    kind: 'assistant-text',
+    text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.`,
+    at: ago(2),
+  },
+];
 
 // ─── the machine's other answers ──────────────────────────────────────────────────────────────────────────────────
 // ─── the agenda: asks the ferrets are waiting on the owner for ───────────────────────────────────────────────────
@@ -237,7 +278,7 @@ const UNFILED_LANE_SET = {
 };
 const emptyRollup = {
   children: 0,
-  byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+  byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
   active: 0,
   lastTouchedAt: null,
 };
@@ -1252,6 +1293,13 @@ const BUDGETS_VIEW = {
       },
     },
   ],
+  // What is IN EFFECT (the limits the editor starts from) and the etag they were read with.
+  limits: {
+    personal: { daily: { trigger: 8, hard: 15 }, weekly: { trigger: 40, hard: 75 } },
+    'codex-work': { daily: { hard: 10 }, weekly: { trigger: 25, hard: 50 } },
+  },
+  timeZone: 'America/Los_Angeles',
+  etag: 'etag-usage-1',
 };
 
 // ─── audit (Settings › Audit: what this machine records about who reached it — names and ids only) ────────────────
@@ -1697,6 +1745,7 @@ const WARDEN_CONFIG = {
     failover: true,
     stop: false,
     closeLeftovers: true,
+    cleanUpWorktrees: false,
     kill: true,
   },
   jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 },
@@ -1944,16 +1993,6 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
   if (match !== null && request.method === 'GET') {
     const [, id = 'zoe', rest = ''] = match;
     if (rest === '') return json(summaryOf(id));
-    if (rest === '/log-page') {
-      // A forward read (`from`, no `before`) of this fixed transcript finds nothing appended after its end.
-      const from = request.query?.from;
-      if (from !== undefined && request.query?.before === undefined) {
-        const at = Number(from);
-        return json({ v: 2, ferret: id, log: '', start: at, end: at, file: 'transcript.jsonl', offsets: [] });
-      }
-      const end = `${LOG}\n`.length;
-      return json({ v: 2, ferret: id, log: `${LOG}\n`, start: 0, end, file: 'transcript.jsonl', offsets: [] });
-    }
     if (rest === '/prompt') return json({ turnState: 'your-turn', turnStateAt: ago(2) });
     if (rest === '/sends') return json([]);
     if (rest === '/queue') return json({ items: [] });

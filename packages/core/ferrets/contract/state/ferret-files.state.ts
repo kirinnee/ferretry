@@ -117,7 +117,7 @@ export const FerretDetailsSchema = z.strictObject({
   notice: z.string().min(1).max(4096).optional(),
   options: StartOptionsSchema.omit({ title: true, initialAttachments: true }).optional(),
   title: FerretTitleSchema.optional(),
-  /** Who chose `title` (`FerretTitleSourceSchema`); absent on a file written before the field: the owner's. */
+  /** Who chose `title` (`FerretTitleSourceSchema`); present exactly when `title` is. */
   titleSource: FerretTitleSourceSchema.optional(),
 });
 export type FerretDetails = z.infer<typeof FerretDetailsSchema>;
@@ -165,23 +165,27 @@ export const FerretLaunchEnvironmentFiles = defineState({
 });
 
 /**
- * The instruction sections a ferret's last launch was told, by id and fingerprint (never the words):
- * `state/ferrets/<ferret>/launch-sections.json`. It is what `restart --outdated` and the ferret's `outdated` mark
- * compare against the words a launch would give now (today's `launchInstructions` on the session's state document).
- * A ferret with no such file (launched before it was kept, or a damaged one) is never outdated: nothing says what it
- * was told. Private to Ferrets.
+ * What a ferret's last launch RAN ON, the only facts a restart alone can change: `state/ferrets/<ferret>/launch-basis.json`.
+ * The harness version the CLI was started from, and the runtime, login and model it was started with. It is what the
+ * `outdated` mark and `restart --outdated` compare with the machine as it is now; the words of Ferretry's own
+ * instructions are NOT kept, because they never mark a ferret. A fact the launch could not read is left out, and a fact
+ * left out is never compared. A ferret with no such file (launched before it was kept, or a damaged one) is never
+ * outdated: nothing says what it ran on. Private to Ferrets.
  */
-export const FerretLaunchSectionsFiles = defineState({
-  name: 'launch-sections',
-  path: '*/launch-sections.json',
+export const FerretLaunchBasisFiles = defineState({
+  name: 'launch-basis',
+  path: '*/launch-basis.json',
   store: 'json',
   format: 1,
   schema: z.strictObject({
-    sections: z.record(z.string().min(1).max(64), z.string().min(1).max(64)),
+    harnessVersion: z.string().min(1).max(64).optional(),
+    runtime: z.string().min(1).max(128).optional(),
+    login: z.string().min(1).max(128).optional(),
+    model: z.string().min(1).max(256).optional(),
   }),
   mode: 0o600,
   onDamaged: {
-    narrower: 'a damaged launch-sections.json reads as no record, so the ferret is never marked out of date',
+    narrower: 'a damaged launch-basis.json reads as no record, so the ferret is never marked out of date',
   },
 });
 /**

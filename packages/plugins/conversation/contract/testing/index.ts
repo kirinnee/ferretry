@@ -1,7 +1,7 @@
 /** @ferretry/plugin-conversation/contract/testing — the contract's fake and conformance suite (§7.8). */
 import { describe, expect, test } from 'bun:test';
 import { err, type Instant, ok } from '@ferretry/std';
-import { type QueuedMessage, type SendRecord } from '@ferretry/core-mailbox/contract';
+import type { QueuedMessage, SendRecord } from '@ferretry/core-mailbox/contract';
 import {
   type ConversationApi,
   conversationFor,
@@ -150,8 +150,6 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
       return ok({ v: 1, ferret, log: tail.map(event => JSON.stringify(event)).join('\n') });
     },
     ownerWords: async ferret => ok({ v: 1, ferret, words: [...new Set(said.get(ferret) ?? [])] }),
-    logPage: async ferret => ok({ v: 2, ferret, log: '', start: 0, end: 0, file: 'fake' }),
-    logSearch: async (ferret, query) => ok({ v: 1, ferret, query, file: 'fake', matches: [], truncated: false }),
 
     question: async ferret => {
       const toolUseId = questions.get(ferret);

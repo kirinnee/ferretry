@@ -50,6 +50,7 @@ import { flags37, serverLine37 } from './command-line-37.ts';
 import { shownWordsR2 } from './command-line-r2.ts';
 import { shownWordsR3 } from './command-line-r3.ts';
 import { shownWordsR4 } from './command-line-r4.ts';
+import { FULL_RUN } from '../../support/blocking-sample.ts';
 
 const resolved = (input: ResolveInput): ResolvedProfile => {
   const result = resolveProfile(input);
@@ -338,7 +339,8 @@ function commandLines(seed: number, count: number): readonly CommandLine[] {
 }
 
 const SEED = Number(process.env.FLAG_FUZZ_SEED ?? 0x5eed);
-const CASES = Number(process.env.FLAG_FUZZ_CASES ?? 20_000);
+// The blocking run reads the first 2,000 command lines of each seeded sequence (a prefix of the full run); FY_TEST_FULL=1 reads 20,000.
+const CASES = Number(process.env.FLAG_FUZZ_CASES ?? (FULL_RUN ? 20_000 : 2_000));
 
 describe('resolvedEntries — today differential for command lines (ruling #37)', () => {
   it('should mark only the tightened shapes, from the words alone', () => {

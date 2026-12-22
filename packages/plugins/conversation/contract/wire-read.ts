@@ -1,7 +1,7 @@
 /** Reading a ferret's conversation: transcript pages, logs, search inside one, images (today's `session-transcript.ts`). */
 import { InstantSchema, JsonValueSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { FerretIdSchema, RECORD_IDENTITY } from '@ferretry/core-ferrets/contract';
 
 /**
  * One transcript message. `point` and `selectionBinding` are opaque strings the harness's `TranscriptReader` mints
@@ -19,6 +19,8 @@ export type TranscriptMessage = z.infer<typeof TranscriptMessageSchema>;
 export const TranscriptPageSchema = z.strictObject({
   v: z.literal(1),
   ferret: FerretIdSchema,
+  /** The same opaque source-file identity log rows carry; absent for a source with no proved file. */
+  identity: z.string().regex(RECORD_IDENTITY).optional(),
   messages: z.array(TranscriptMessageSchema).readonly(),
   nextCursor: z.string().min(1).nullable(),
   previousCursor: z.string().min(1).nullable().optional(),
@@ -43,6 +45,8 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     inputSource: z.enum(['native-queue', 'harness']).optional(),
     /** The harness's own id of the assistant message this text is part of, when it names one (a Claude assistant record). */
     messageId: z.string().min(1).optional(),
+    /** A Codex record's turn, carried forward from the rollout's `task_started` / `turn_context` record (Codex names none on a message). */
+    turnId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-call'),
@@ -51,6 +55,12 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     call: z.strictObject({ id: z.string().min(1), name: z.string().min(1), input: JsonValueSchema }),
     /** The harness's own id of the assistant message that made this call: every block of one message shares it. */
     messageId: z.string().min(1).optional(),
+    /** A Codex call's turn, carried forward from the rollout's turn markers (Codex names none on a call). */
+    turnId: z.string().min(1).optional(),
+    /** A later end or start/context boundary superseded this call: its turn can no longer be proved active. */
+    turnEnded: z.literal(true).optional(),
+    /** Where in its rollout file a Codex call's record starts (bytes): the proof of which launch's process wrote it. */
+    byteOffset: z.number().int().nonnegative().optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-result'),
@@ -71,6 +81,8 @@ export const TranscriptEventTailSchema = z.strictObject({
   v: z.literal(1),
   ferret: FerretIdSchema,
   events: z.array(TranscriptEventSchema).readonly(),
+  /** The harness's own id of the conversation the file holds (a Codex rollout's), when the file names one: the file's identity. */
+  conversation: z.string().min(1).optional(),
 });
 export type TranscriptEventTail = z.infer<typeof TranscriptEventTailSchema>;
 
@@ -102,6 +114,8 @@ export type TranscriptLogTail = z.infer<typeof TranscriptLogTailSchema>;
 export interface TranscriptEventsOptions {
   /** How many of the newest events; the transcript's own bound when absent. */
   readonly limit?: number;
+  /** Refuse a window with parser gaps, pending bytes or incomplete reads. */
+  readonly strict?: boolean;
 }
 
 /**
@@ -125,65 +139,6 @@ export interface OwnerWordsOptions {
   readonly strict?: boolean;
 }
 
-/**
- * The most bytes one log-page answer may weigh, JSON-encoded: 1 MiB.
- *
- * A page was bounded only by an event count, and 2,000 events with big tool results are many megabytes in one answer
- * that the daemon reads, scrubs and encodes on its one thread and a phone then has to download. The daemon cuts a page
- * by whole records once it would pass this (`start` moves to where the cut fell, so the next older read continues
- * there), and the app and a CI check read the same number from here rather than restating it.
- */
-export const LOG_PAGE_MAX_BYTES = 1_048_576;
-
-/**
- * Log pages are whole records meeting at `start`; a stale file token is `409 log_cursor_stale` (R266, kept half).
- *
- * `end` is the byte after the last WHOLE record the read went through (a record the harness is still writing is never
- * served, and `end` stops before it): the cursor a forward read (`?from=<end>&file=<file>`) resumes at, so it
- * neither serves a record twice nor skips one. v2 added it as a required field and kept no v1 spelling.
- */
-export const LogPageSchema = z.strictObject({
-  v: z.literal(2),
-  ferret: FerretIdSchema,
-  log: z.string(),
-  start: z.number().int().nonnegative(),
-  end: z.number().int().nonnegative(),
-  file: z.string().min(1),
-  offsets: z.array(z.number().int().nonnegative()).readonly().optional(),
-  /** Present (`true`) only when one record alone passed {@link LOG_PAGE_MAX_BYTES} and its long bodies were cut; the log says where. */
-  truncated: z.boolean().optional(),
-});
-export type LogPage = z.infer<typeof LogPageSchema>;
-
-export const LogSearchMatchSchema = z.strictObject({
-  offset: z.number().int().nonnegative(),
-  role: z.string().min(1),
-  kind: z.string().min(1),
-  snippet: z.string(),
-  at: z.string().optional(),
-});
-
-export const LogSearchSchema = z.strictObject({
-  v: z.literal(1),
-  ferret: FerretIdSchema,
-  query: z.string().min(1),
-  file: z.string().min(1),
-  matches: z.array(LogSearchMatchSchema).readonly(),
-  truncated: z.boolean(),
-});
-export type LogSearch = z.infer<typeof LogSearchSchema>;
-
-export interface LogSearchOptions {
-  readonly who?: 'all' | 'me' | 'agent';
-  readonly tools?: boolean;
-  readonly limit?: number;
-}
-export interface LogPageOptions {
-  readonly before?: number;
-  readonly from?: number;
-  readonly limit?: number;
-  readonly file?: string;
-}
 export interface MessagesTailOptions {
   readonly through?: string;
   readonly limit?: number;
@@ -224,6 +179,8 @@ export const MAX_TRANSCRIPT_IMAGE_RECORD_BYTES = 32 * 1024 * 1024;
 export const MAX_TRANSCRIPT_IMAGE_ORDINAL = 255;
 
 export interface TranscriptImageHandle {
+  /** The opaque file identity these coordinates name. */
+  readonly identity?: string;
   /** Where the record starts in the session's transcript file. */
   readonly recordOffset: number;
   /** The record's length in bytes, excluding its newline. */
@@ -232,22 +189,23 @@ export interface TranscriptImageHandle {
   readonly ordinal: number;
 }
 
-const HANDLE = /^(0|[1-9][0-9]{0,15})\.([1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,2})$/u;
+const HANDLE = /^(?:([0-9a-f]{16})@)?(0|[1-9][0-9]{0,15})\.([1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,2})$/u;
 
 /** `4096.3145728.0`: record offset, record length, ordinal. */
 export const formatTranscriptImageHandle = (handle: TranscriptImageHandle): string =>
-  `${String(handle.recordOffset)}.${String(handle.recordLength)}.${String(handle.ordinal)}`;
+  `${handle.identity === undefined ? '' : `${handle.identity}@`}${String(handle.recordOffset)}.${String(handle.recordLength)}.${String(handle.ordinal)}`;
 
 /** The handle `text` spells, or `undefined` for anything that is not exactly one. Total. */
 export const parseTranscriptImageHandle = (text: string): TranscriptImageHandle | undefined => {
   const match = HANDLE.exec(text);
   if (match === null) return undefined;
-  const recordOffset = Number(match[1]);
-  const recordLength = Number(match[2]);
-  const ordinal = Number(match[3]);
+  const identity = match[1];
+  const recordOffset = Number(match[2]);
+  const recordLength = Number(match[3]);
+  const ordinal = Number(match[4]);
   if (!Number.isSafeInteger(recordOffset) || !Number.isSafeInteger(recordOffset + recordLength)) return undefined;
   if (recordLength > MAX_TRANSCRIPT_IMAGE_RECORD_BYTES || ordinal > MAX_TRANSCRIPT_IMAGE_ORDINAL) return undefined;
-  return { recordOffset, recordLength, ordinal };
+  return { recordOffset, recordLength, ordinal, ...(identity === undefined ? {} : { identity }) };
 };
 
 export const isTranscriptImageMediaType = (value: unknown): value is TranscriptImageMediaType =>
@@ -260,7 +218,7 @@ export interface TranscriptImageMarker {
 }
 
 const MARKER_PREFIX = '[fy-image ';
-const MARKER = /\[fy-image ([0-9.]+) ([a-z/-]+)\]/gu;
+const MARKER = /\[fy-image ([0-9a-f@.]+) ([a-z/-]+)\]/gu;
 
 /** `[fy-image 4096.3145728.0 image/png]`; an undeclared or unknown type is spelled `-`. */
 export const formatTranscriptImageMarker = (marker: TranscriptImageMarker): string =>

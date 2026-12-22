@@ -91,17 +91,35 @@ export interface GitRunner {
 export type WorktreeFileType = 'directory' | 'file' | 'symlink' | 'other' | 'missing';
 
 export interface WorktreeFileSystem {
+  /** Direct entry names only, without following a link; used to prove private ref namespaces empty. */
+  listDirectory(target: string): Promise<readonly string[]>;
+  restoreQuarantine(
+    quarantine: string,
+    target: string,
+    expectedIdentity: string,
+    beforeRename: () => Promise<void>,
+  ): Promise<void>;
+  /** One metadata file, removed by identity through the root (never recursively). */
+  removeFile(target: string, beforeDelete: () => Promise<void>): Promise<void>;
   directoryIdentity(target: string): Promise<string | undefined>;
+  /** `permit` (here and on `removeTree`): synchronous, the last thing before each system call; throwing stops the act there. */
   quarantineRename(
     target: string,
     quarantine: string,
     expectedIdentity: string,
     beforeRename?: () => Promise<void>,
+    requireExclusive?: true,
+    permit?: () => void,
   ): Promise<void>;
   removeTree(
     target: string,
     expectedIdentity: string,
-    beforeDelete?: () => Promise<void>,
+    beforeDelete?: (relativePath?: string) => Promise<void>,
+    /** A continuation of a removal whose whole tree was already inspected: only the per-folder proofs repeat. */
+    resumed?: true,
+    permit?: () => void,
+    /** Actual deletion receipt; '' means this identity-bound root was removed. */
+    afterDelete?: (relativePath: string) => Promise<void>,
   ): Promise<'deleted' | 'already_missing'>;
   makeDirectory(target: string, mode: number): Promise<void>;
   realPath(target: string): Promise<string>;

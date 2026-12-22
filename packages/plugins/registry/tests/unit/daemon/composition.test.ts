@@ -17,7 +17,11 @@ describe('the Registries daemon half on the kernel test host', () => {
     expect(Object.keys(fx.half.memberRoutes).sort()).toEqual(
       manifest.actions.memberRoutes.map(route => route.key).sort(),
     );
-    expect(Object.keys(fx.half.hooks).sort()).toEqual(['credentials:member', 'session.modes:member']);
+    expect(Object.keys(fx.half.hooks).sort()).toEqual([
+      'credentials:member',
+      'session.modes:guest',
+      'session.modes:member',
+    ]);
     expect(fx.half.hooks['session.modes:member'].principalKind).toBe('member');
   });
 
@@ -29,6 +33,7 @@ describe('the Registries daemon half on the kernel test host', () => {
     expect([...fx.host.jobIds()].sort()).toEqual(
       [
         'registries-load-members',
+        'registries-pulls-settle',
         'registries-sweep',
         'registries-sweep-boot',
         'registries-link-reconcile',

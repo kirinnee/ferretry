@@ -36,14 +36,9 @@ const pressSelector = async (selector: string): Promise<void> => {
 };
 const closeToolbar = async (): Promise<void> => pressSelector('button[aria-label="Close terminal process"]');
 
-const open = async (inUse?: { by: 'ferret' | 'job'; name: string }, told: string[] = []) => {
-  const deck = fakeDeck(
-    async () => terminalListing([terminalView(FIRST, { title: 'build', ...(inUse ? { inUse } : {}) })]),
-    {
-      closedByYou: async (_daemon, _scope, terminal) => {
-        told.push(terminal.id);
-      },
-    },
+const open = async (inUse?: { by: 'ferret' | 'job'; name: string }) => {
+  const deck = fakeDeck(async () =>
+    terminalListing([terminalView(FIRST, { title: 'build', ...(inUse ? { inUse } : {}) })]),
   );
   const page = await mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />);
   await settle();
@@ -60,26 +55,22 @@ describe('SessionTerminalDeck close ask', () => {
   });
 
   test('asks when a ferret is using the shell, and Keep it changes nothing', async () => {
-    const told: string[] = [];
-    const { deck, page } = await open({ by: 'ferret', name: 'Kit' }, told);
+    const { deck, page } = await open({ by: 'ferret', name: 'Kit' });
     await closeToolbar();
     expect(dialog()?.textContent).toContain('Kit is using this terminal. Closing stops its command.');
     await pressSelector('[data-close-ask-keep]');
     expect(dialog()).toBeNull();
     expect(deck.closed).toEqual([]);
-    expect(told).toEqual([]);
     expect(document.body.textContent).toContain('build');
     await page.unmount();
   });
 
-  test('Close calls DELETE once and tells the seam', async () => {
-    const told: string[] = [];
-    const { deck, page } = await open({ by: 'job', name: 'vim' }, told);
+  test('Close calls DELETE once (the daemon tells the ferret; the browser sends no notice of its own)', async () => {
+    const { deck, page } = await open({ by: 'job', name: 'vim' });
     await closeToolbar();
     expect(dialog()?.textContent).toContain('vim is running in this terminal. Closing stops it.');
     await pressSelector('[data-close-ask-close]');
     expect(deck.closed).toEqual([FIRST]);
-    expect(told).toEqual([FIRST]);
     await page.unmount();
   });
 
@@ -139,6 +130,15 @@ describe('SessionTerminalDeck close ask', () => {
       await pressSelector('[data-close-ask-keep]');
       expect(deck.closed, 'the shell is not killed').toEqual([]);
       expect(store.list().map(tab => tab.key)).toEqual([key]);
+      await page.unmount();
+    });
+
+    test('a close the host already asked about (one question for several tabs) skips this ask only', async () => {
+      const { deck, store, page } = await openTab({ by: 'ferret', name: 'Kit' });
+      await interact(() => void store.close(key, { asked: true }));
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(deck.closed).toEqual([FIRST]);
       await page.unmount();
     });
 
@@ -276,7 +276,16 @@ describe('SessionTerminalDeck close ask', () => {
       );
       await settle();
       expect(store.list()).toEqual([
-        { key, panel: 'terminals.terminals', label: 'build', opener: 'Kit', state: 'running', inUse: true },
+        {
+          key,
+          panel: 'terminals.terminals',
+          label: 'build',
+          opener: 'Kit',
+          state: 'running',
+          inUse: true,
+          status: 'working',
+          glyph: 'terminal',
+        },
       ]);
       await page.unmount();
     });

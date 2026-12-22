@@ -16,12 +16,18 @@ export interface OwnerHoldReads {
   readonly heldSecrets: (ferret: string) => number;
   /** A stopped sign-in's request (W1-17) waits for the owner: a move would close the window it holds. */
   readonly signInStopOpen?: (ferret: string) => boolean;
+  readonly passwordChangeOpen?: (ferret: string) => boolean;
 }
 
 export function holdsOwner(reads: OwnerHoldReads, ferret: string): boolean {
   try {
     if (reads.inputCardOpen(ferret) !== false) return true;
-    return reads.phoneApprovalOpen(ferret) || reads.heldSecrets(ferret) > 0 || reads.signInStopOpen?.(ferret) === true;
+    return (
+      reads.phoneApprovalOpen(ferret) ||
+      reads.heldSecrets(ferret) > 0 ||
+      reads.signInStopOpen?.(ferret) === true ||
+      reads.passwordChangeOpen?.(ferret) === true
+    );
   } catch {
     return true;
   }

@@ -27,6 +27,7 @@ export interface QuestionLook {
       SessionState,
       | 'observedModel'
       | 'observedModelAt'
+      | 'observedModelEvidenceAt'
       | 'observedReasoningEffort'
       | 'observedFast'
       | 'contextTokens'

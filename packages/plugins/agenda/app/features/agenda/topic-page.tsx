@@ -33,6 +33,7 @@ import {
 } from '../../lib/topic-model.ts';
 import type { TopicReadView } from '../../lib/topic-read.ts';
 import { Button, PanelSlot, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
+import { WhatChanged } from '../changes/what-changed.tsx';
 import { TopicDecisions } from './topic-decisions.tsx';
 import { TopicLog } from './topic-log.tsx';
 
@@ -259,6 +260,9 @@ function ReadyTopic({
           />
         ) : null}
       </section>
+      {/* The one shared control (also on the ask page), after everything above it so its arrival moves nothing. Keyed on the topic's
+          etag: it moves on EVERY rewrite (a status tab alone too), so the control looks again and a diff already open closes. */}
+      <WhatChanged id={id} kind="topic" runtime={runtime} version={topic.etag} />
     </main>
   );
 }

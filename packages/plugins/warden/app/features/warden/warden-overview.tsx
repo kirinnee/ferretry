@@ -34,6 +34,7 @@ import {
 } from './warden-overview-model.ts';
 import { InvestigationList, WatchingList } from './warden-rows.tsx';
 import { WardenStatsPanel } from './warden-stats.tsx';
+import type { ReactNode } from 'react';
 
 export { WardenChipBadge };
 
@@ -44,6 +45,7 @@ export interface WardenNotice {
 }
 
 export interface WardenOverviewProps {
+  readonly commandRefusals?: ReactNode;
   readonly connection: DaemonConnection;
   /** The daemon's name, when the page shows more than one to choose from: it heads the section and its errors. */
   readonly machineName?: string;
@@ -66,6 +68,7 @@ export interface WardenOverviewProps {
 }
 
 export function WardenOverview({
+  commandRefusals,
   connection,
   machineName,
   status,
@@ -144,6 +147,7 @@ export function WardenOverview({
       {statusView !== undefined && (
         <>
           <WardenStatsPanel status={statusView} now={now} />
+          {commandRefusals}
           <RecentTriggers
             connection={connection}
             status={statusView}

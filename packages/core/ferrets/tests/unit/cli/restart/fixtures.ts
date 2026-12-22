@@ -14,7 +14,9 @@ const RESULT: RestartResult = {
 };
 
 const STATUS: RestartStatus = {
-  outdated: [{ id: 'ses-2', name: 'Fern', sections: ['notify', 'pack'] }],
+  outdated: [
+    { id: 'ses-2', name: 'Fern', reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] },
+  ],
   queued: [{ id: 'ses-3', since: '2026-10-30T01:00:00.000Z', reason: 'in-flight', onlyIfOutdated: true }],
 };
 

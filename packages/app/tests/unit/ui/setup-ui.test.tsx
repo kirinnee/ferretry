@@ -16,6 +16,8 @@ describe('the settings pieces', () => {
     const held = view.container.querySelector('[data-setup-note="held"]');
     expect(held?.getAttribute('role')).toBe('status');
     expect(held?.getAttribute('data-tone')).toBe('warn');
+    // The note is a `.kt-panel`, whose own border rule would win over a plain tone class: the tone has to outrank it (U-4).
+    expect(held?.className).toContain('!border-warn');
     expect(view.container.querySelector('[data-setup-note="quiet"]')?.getAttribute('role')).toBeNull();
     await view.unmount();
   });

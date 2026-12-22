@@ -2,14 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import type { BoardDependency, Task } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { drawTopic, waitsOf } from '../../../daemon/lib/work/topic-tree.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
+import { withSpecDecision } from '../../../daemon/lib/work/spec-rules.ts';
+import { MACHINE, NOW } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
-const laneSets = new Map([[PROJECT, lanes(PROJECT)]]);
 const make = (id: string, work: Parameters<typeof workTask>[0] = {}, over: Partial<Task> = {}): Task =>
   workTask(work, { id, ...over });
 const draw = (tasks: Task[], extra: Task[] = []) =>
-  drawTopic({ tasks, index: new BoardIndex([...tasks, ...extra], MACHINE), laneSets, now: NOW });
+  drawTopic({ tasks, index: new BoardIndex([...tasks, ...extra], MACHINE) });
 const dep = (id: string, until = 'shipped', over: Partial<BoardDependency> = {}): BoardDependency => ({
   task: { id },
   until,
@@ -17,6 +17,21 @@ const dep = (id: string, until = 'shipped', over: Partial<BoardDependency> = {})
 });
 
 describe('a topic drawn from its tasks', () => {
+  test('projects a real spec decision as approval, retaining genuine decisions and other waits', () => {
+    const task = withSpecDecision(make('F1', { topic: TOPIC, stage: 'spec' }), 1, NOW);
+    expect(task.worldBlocks?.[0]?.kind).toBe('decision');
+    expect(draw([task]).tasks[0]!.waits).toEqual([
+      { kind: 'approval', note: 'the owner’s yes to spec version 1 (spec:F1:v1)' },
+    ]);
+    const other = make(
+      'F2',
+      {},
+      {
+        worldBlocks: [{ kind: 'access', on: null, freedBy: 'spec-approval', since: NOW, note: 'credentials' }],
+      },
+    );
+    expect(waitsOf(other, new BoardIndex([other], MACHINE))).toEqual([{ kind: 'access', note: 'credentials' }]);
+  });
   test('lists the top tasks, the children under each, the lanes and the counts', () => {
     const drawn = draw([
       make('F2', { topic: TOPIC, stage: 'work' }, { assignee: 'helper' }),
@@ -44,22 +59,6 @@ describe('a topic drawn from its tasks', () => {
     const closed = [open[0]!, { ...open[1]!, work: { ...open[1]!.work!, stage: 'done' as const } }];
     expect(draw(closed).todo.map(item => item.id)).toEqual(['F1']);
     expect(draw(closed).todo[0]).toMatchObject({ title: 'Build it', stage: 'work', lane: 'doing' });
-  });
-
-  test('a dropped task is closed, and a legacy task with no work block reads as its lane says', () => {
-    const drawn = draw([
-      make('F1', { topic: TOPIC, stage: 'dropped' }, { dropped: { reason: 'no', at: NOW } }),
-      boardTask({ id: 'F2' }),
-      make('F3', {}, { dropped: { reason: 'no', at: NOW } }),
-    ]);
-    expect(drawn.tasks.map(task => [task.id, task.lane, task.stage, task.open])).toEqual([
-      ['F1', 'done', 'dropped', false],
-      ['F2', 'new', null, true],
-      ['F3', 'ready', 'work', false],
-    ]);
-    // The kind is the task's own (a watch is told from a make), and a legacy task has none.
-    expect(drawn.tasks.map(task => task.kind)).toEqual(['make', null, 'make']);
-    expect(draw([make('F9', { kind: 'watch' })]).tasks[0]!.kind).toBe('watch');
   });
 
   test('a task waits on what is not freed: a task it depends on, or the world', () => {
@@ -103,8 +102,6 @@ describe('a topic drawn from its tasks', () => {
 
   test('waitsOf alone answers the same words', () => {
     const task = make('F1', {}, { blocked: { on: 'external', reason: 'the vendor', since: NOW } });
-    expect(waitsOf(task, new BoardIndex([task], MACHINE), laneSets)).toEqual([
-      { kind: 'someone-else', note: 'the vendor' },
-    ]);
+    expect(waitsOf(task, new BoardIndex([task], MACHINE))).toEqual([{ kind: 'someone-else', note: 'the vendor' }]);
   });
 });

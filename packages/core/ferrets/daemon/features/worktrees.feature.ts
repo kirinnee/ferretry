@@ -4,7 +4,13 @@ import { createKernelWorktreeHostIo } from '../adapters/worktrees/kernel-host-io
 import { liveTerminalRoots, withTerminalRemoval } from '../lib/worktrees/terminal-roots.ts';
 import { refuse } from '../lib/runtime/mounts/worktrees.ts';
 import { buildWorktrees } from '../modules/worktrees.ts';
+import { WORKTREE_TRASH_KEEP_MS } from '../lib/worktrees/trash-policy.ts';
+import type { WorktreeSessionFact } from '../lib/worktrees/service.ts';
+import type { FerretSummary } from '../../contract/index.ts';
+import { worktreeProcessInUse } from '../adapters/worktrees/process-use.ts';
+import { TrashWorktreeRequestSchema } from '../../contract/worktree-trash.ts';
 import {
+  hasLocalFolder,
   GuardedWorktreeRemovalRequestSchema,
   ProjectWorktreeRemovalRequestSchema,
   LAUNCH_ROOTS_KEY,
@@ -14,6 +20,16 @@ import {
 } from '../../contract/index.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
+const sessionFact = (ferret: FerretSummary & { readonly folder: string }): WorktreeSessionFact => ({
+  id: ferret.id,
+  cwd: ferret.folder,
+  status: ferret.state === 'stopped' ? 'stopped' : 'running',
+  mode: ferret.mode,
+  birth: ferret.birth,
+  machine: ferret.machine,
+  ...(ferret.state === 'stopped' ? { finishedAt: ferret.stateAt } : { activity: ferret.state }),
+});
+
 function register(f: FerretsContext): FeatureContribution | undefined {
   const { kernel, hooks, registry, ready, late } = f;
   // Managed worktrees (today's worktrees module). Its Git and disk IO is the kernel's roots and spawn: the `worktrees` root
@@ -22,7 +38,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const hostInputs = {
     worktrees: kernel.roots.root('worktrees'),
     work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
-    ferrets: () => registry.list().map(ferret => ({ id: ferret.id, folder: ferret.folder })),
+    ferrets: () =>
+      registry
+        .list()
+        .filter(hasLocalFolder)
+        .map(ferret => ({ id: ferret.id, folder: ferret.folder })),
     spawn: kernel.spawn,
   };
   const worktreeIo = createKernelWorktreeHostIo(hostInputs);
@@ -53,18 +73,33 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
     },
     state: kernel.state,
+    processInUse: folder => worktreeProcessInUse(kernel.hostFacts, folder),
+    trashKept: (path, reason) => kernel.log.info('worktree.trash_kept', { path, reason }),
+    trashSessions: async (owners, ownersOnly) => {
+      await ready();
+      if (!(await f.service.rosterComplete()) || !(await f.lineageFlush())) return undefined;
+      const all = registry.list().filter(row => !registry.lineage.isPurged(row.id));
+      for (const row of registry.lineage.archivedRows()) {
+        const ended = row.state === 'stopped' && Number.isFinite(row.endedAtMs);
+        const old = ended && kernel.clock.nowMs() - row.endedAtMs! > WORKTREE_TRASH_KEEP_MS;
+        // Purge holds launch admission and reads current live rows plus its recorded owner. A known archived
+        // non-owner cannot launch; a non-terminal or incomplete archive still has to be read and proved.
+        if ((old || (ownersOnly && ended)) && !owners.includes(row.id)) continue;
+        const summary = await f.archivedSummary(row.id);
+        if (summary === undefined) {
+          if (!old || owners.includes(row.id)) return undefined;
+          continue;
+        }
+        all.push(summary);
+      }
+      return all.filter(hasLocalFolder).map(sessionFact);
+    },
     clock: kernel.clock,
     stateHomeHolding: async folder => await kernel.paths.stateHomeHolding(folder),
     sessions: async () => {
       await ready();
       // A ferret standing in a folder, as today's session directory reported it: stopped ferrets are finished.
-      return registry.list().map(ferret => ({
-        id: ferret.id,
-        cwd: ferret.folder,
-        status: ferret.state === 'stopped' ? ('stopped' as const) : ('running' as const),
-        ...(ferret.state === 'stopped' ? {} : { activity: ferret.state }),
-        ...(ferret.state === 'stopped' ? { finishedAt: ferret.stateAt } : {}),
-      }));
+      return registry.list().filter(hasLocalFolder).map(sessionFact);
     },
     terminalRoots: async () => await liveTerminalRoots(hooks.contributions(TerminalRoots).map(entry => entry.item)),
     withFerretMove: async (path, move) => {
@@ -87,7 +122,18 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   return {
     routes: worktrees.routes,
     port: {
-      repoWorktrees: async commonDir => await worktrees.listRepo(commonDir).catch(refuse),
+      checkWorktreeTrash: async path => await worktrees.service.checkRemoval(path, undefined, true, true).catch(refuse),
+      ...(worktrees.trash === undefined
+        ? {}
+        : {
+            worktreeTrashCandidates: async () => await worktrees.trash!.candidates().catch(refuse),
+            trashWorktree: async (request, authorization) =>
+              await worktrees.trash!.trash(TrashWorktreeRequestSchema.parse(request), authorization).catch(refuse),
+            listTrashed: async () => await worktrees.trash!.list().catch(refuse),
+            restoreWorktree: async path => await worktrees.trash!.restore(path).catch(refuse),
+            purgeTrashed: async authorization => await worktrees.trash!.purge(authorization).catch(refuse),
+          }),
+      repoWorktrees: async (commonDir, only) => await worktrees.listRepo(commonDir, undefined, only).catch(refuse),
       checkWorktreeRemoval: async (path, cwd) => await worktrees.service.checkRemoval(path, cwd, true).catch(refuse),
       removeWorktree: async request =>
         await worktrees.service
@@ -113,10 +159,22 @@ function register(f: FerretsContext): FeatureContribution | undefined {
 
 /** Only Tidy may apply its configure-gated, exact-head merged-worktree decision; only Projects may remove a deleted project's worktrees. */
 export function worktreePortFor(needer: string, port: Partial<FerretsApi>): Partial<FerretsApi> {
-  const { removeWorktree, removeProjectWorktree, ...reads } = port;
+  const {
+    removeWorktree,
+    removeProjectWorktree,
+    trashWorktree,
+    listTrashed,
+    restoreWorktree,
+    purgeTrashed,
+    worktreeTrashCandidates,
+    ...reads
+  } = port;
   return {
     ...reads,
     ...(needer === 'tidy' && removeWorktree !== undefined ? { removeWorktree } : {}),
+    ...(needer === 'tidy' && trashWorktree !== undefined ? { trashWorktree } : {}),
+    ...(needer === 'warden' && worktreeTrashCandidates !== undefined ? { worktreeTrashCandidates } : {}),
+    ...(needer === 'warden' && purgeTrashed !== undefined ? { purgeTrashed } : {}),
     ...(needer === 'projects' && removeProjectWorktree !== undefined ? { removeProjectWorktree } : {}),
   };
 }

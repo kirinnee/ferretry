@@ -169,17 +169,75 @@ describe('DELETE /v1/config/file is told like PUT', () => {
   });
 });
 
+describe('PATCH /v1/ferrets/agent-control is told like PUT /v1/config/file: one entry, names only', () => {
+  test('a save of one switch is fleet.configured with action agent-control-save, and nothing from the body', async () => {
+    const declared = await declaredRoutes();
+    expect(declared.get('PATCH /v1/ferrets/agent-control')).toEqual({ records: true });
+    const rule = AUDITED_ROUTES.find(entry => entry.method === 'PATCH' && entry.path === '/v1/ferrets/agent-control');
+    expect(rule?.event).toBe('fleet.configured');
+    expect(rule?.detail).toEqual({ action: 'agent-control-save' });
+    const draft = recordedCallDraft({
+      ...told('PATCH', '/v1/ferrets/agent-control', {}),
+      response: {
+        status: 200,
+        headers: new Map(),
+        body: JSON.stringify({ agentControl: { browsers: false }, waiting: ['SECRET words of a ferret'] }),
+      },
+    } as RecordedCall);
+    expect(draft?.event).toBe(auditKind('fleet.configured'));
+    expect(draft?.detail).toMatchObject({ action: 'agent-control-save' });
+    expect(JSON.stringify(draft)).not.toContain('SECRET');
+    expect(JSON.stringify(draft)).not.toContain('browsers');
+  });
+});
+
+describe('PATCH /v1/usage/budget is told like PUT /v1/config/file: one entry, names only', () => {
+  test('a save of one login’s budget is fleet.configured with action budget-save, and nothing from the body or the answer', async () => {
+    const declared = await declaredRoutes();
+    expect(declared.get('PATCH /v1/usage/budget')).toEqual({ records: true });
+    const rule = AUDITED_ROUTES.find(entry => entry.method === 'PATCH' && entry.path === '/v1/usage/budget');
+    expect(rule?.event).toBe('fleet.configured');
+    expect(rule?.detail).toEqual({ action: 'budget-save' });
+    const draft = recordedCallDraft({
+      ...told('PATCH', '/v1/usage/budget', {}),
+      response: {
+        status: 200,
+        headers: new Map(),
+        body: JSON.stringify({
+          budgets: { 'secret-login': { daily: { hard: 4242 } } },
+          waiting: ['SECRET words of a ferret'],
+        }),
+      },
+    } as RecordedCall);
+    expect(draft?.event).toBe(auditKind('fleet.configured'));
+    expect(draft?.detail).toMatchObject({ action: 'budget-save' });
+    expect(JSON.stringify(draft)).not.toContain('SECRET');
+    expect(JSON.stringify(draft)).not.toContain('secret-login');
+    expect(JSON.stringify(draft)).not.toContain('4242');
+  });
+});
+
 describe('every route that changes the secret store is audited (a delete once left no record)', () => {
   const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-  /** Every mutating route under `/v1/secrets`, read from the manifests' route table — never a hand list. */
+  /** Mutations under `/v1/secrets`; the named owner reveal uses POST to select a read, and records in its holder. */
   async function secretWrites(): Promise<readonly { method: string; path: string }[]> {
     const declared = await declaredRoutes();
     return [...declared.keys()]
       .map(key => ({ method: key.split(' ')[0] as string, path: key.split(' ')[1] as string }))
       .filter(
-        route => MUTATING.has(route.method) && (route.path === '/v1/secrets' || route.path.startsWith('/v1/secrets/')),
+        route =>
+          MUTATING.has(route.method) &&
+          (route.path === '/v1/secrets' || route.path.startsWith('/v1/secrets/')) &&
+          !(route.method === 'POST' && route.path === '/v1/secrets/reveal'),
       );
   }
+
+  test('owner reveal is the named read, audited once by its holder rather than as a store mutation', async () => {
+    const declared = await declaredRoutes();
+    expect(declared.get('POST /v1/secrets/reveal')).toEqual({ records: false });
+    expect(AUDITED_ROUTES.some(route => route.method === 'POST' && route.path === '/v1/secrets/reveal')).toBe(false);
+    expect((await secretWrites()).some(route => route.path === '/v1/secrets/reveal')).toBe(false);
+  });
 
   test('the table is not empty: put, delete and the import and export routes are all found', async () => {
     const found = (await secretWrites()).map(route => `${route.method} ${route.path}`);

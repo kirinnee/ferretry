@@ -12,7 +12,7 @@ import {
   planSweep,
   EMPTY_SWEEP_MEMORY,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, lanes, liveSession, MACHINE, NOW, PROJECT, rosterOf } from './support.ts';
+import { boardTask, withLane, liveSession, MACHINE, NOW, rosterOf } from './support.ts';
 
 /**
  * A board alert never reaches the owner's own interactive chat: each producer's real alert, sent to the session the
@@ -30,10 +30,10 @@ const alertWorld = (
   const sent: string[] = [];
   const withheld: string[] = [];
   const notes: string[] = [];
+  const taken: string[] = [];
   const surface = new AlertSurface({
     around: async () => ({
       cards: options.cards ?? [],
-      laneSets: new Map([[PROJECT, lanes()]]),
     }),
     note: async (id, text) => {
       notes.push(`${id}: ${text}`);
@@ -49,11 +49,17 @@ const alertWorld = (
     send: async (ferret, message) => {
       sent.push(`${ferret}: ${message}`);
     },
+    remind: async (ferret, message, task) => {
+      sent.push(`${ferret}: [${task}] ${message}`);
+    },
+    withdraw: async (ferret, task) => {
+      taken.push(`${ferret}: ${task}`);
+    },
     withheld: async (ferret, message) => {
       withheld.push(`${ferret}: ${message}`);
     },
   });
-  return { alerts, sent, withheld, notes };
+  return { alerts, sent, withheld, notes, taken };
 };
 
 /** The lead the owner chats with, and the helper it started for the task, which has ended. */
@@ -79,7 +85,6 @@ const link: PrLink = {
 };
 const prTask = boardTask({
   laneId: 'review',
-  workflow: 'quick',
   owner: 'lizzette',
   assignee: 'child',
   links: { prs: [link], branch: null, commits: [], docs: [] },
@@ -93,15 +98,12 @@ const prAlerts = (observed: { readonly state: 'open' | 'closed'; readonly checks
       link: [],
       observed: [{ url: link.url, draft: false, mergedAt: null, mergeSha: null, ...observed }],
       releases: [],
-      runningVersion: null,
     },
     {
       now: NOW,
       actor: { kind: 'daemon' },
       standing: 'daemon',
-      laneSet: lanes(),
       index: new BoardIndex([prTask], 'machine-1'),
-      laneSets: new Map([[PROJECT, lanes()]]),
     },
   ).nudges;
 
@@ -154,17 +156,16 @@ describe('board alerts to an interactive session', () => {
   it('should journal a stale nudge on the interactive lead instead of typing it', async () => {
     // Arrange: the task went back to the lead the owner chats with when its ferret ended, and sat there.
     const stale: TaskView = {
-      ...boardTask({ laneId: 'implement', owner: 'lizzette', assignee: 'lizzette', createdAt: ago(5 * HOUR) }),
+      ...withLane(boardTask({ laneId: 'doing', owner: 'lizzette', assignee: 'lizzette', createdAt: ago(5 * HOUR) })),
       lastTouchedAt: ago(3 * HOUR),
       touchedBy: null,
       activity: 'stale',
       rollup: {
         children: 0,
-        byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+        byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
         active: 0,
         lastTouchedAt: null,
       },
-      suggestedLane: null,
 
       openAsks: [],
       blockedBy: [],
@@ -172,12 +173,7 @@ describe('board alerts to an interactive session', () => {
       shippedIn: null,
     };
     const send = async (leadInteractive: boolean) => {
-      const plan = planSweep(
-        EMPTY_SWEEP_MEMORY,
-        { views: [stale], laneSets: new Map([[PROJECT, lanes(PROJECT)]]) },
-        roster(leadInteractive),
-        NOW,
-      );
+      const plan = planSweep(EMPTY_SWEEP_MEMORY, { views: [stale] }, roster(leadInteractive), NOW);
       const world = alertWorld(MODES(leadInteractive));
       for (const nudge of plan.nudges) await world.alerts.send(nudge.ferret, nudge.message);
       return { ...world, planned: plan.nudges };
@@ -328,5 +324,24 @@ describe('a withheld alert about a private card', () => {
     should(outcome).equal('sent');
     should(world.sent).eql([`lizzette: ${redCi}`]);
     should(world.notes).be.empty();
+  });
+});
+
+describe('board reminders', () => {
+  it('should send a reminder to an automatic session, hold it back from an interactive one, and pass a withdraw on', async () => {
+    // Arrange
+    const world = alertWorld({ lizzette: 'interactive', child: 'auto' });
+
+    // Act
+    const held = await world.alerts.remind('lizzette', 'idle 3h', 'F12' as TaskId);
+    const sent = await world.alerts.remind('child', 'idle 3h', 'F12' as TaskId);
+    await world.alerts.withdraw('child', 'F12' as TaskId);
+
+    // Assert
+    should(held).equal('withheld');
+    should(sent).equal('sent');
+    should(world.withheld).eql(['lizzette: idle 3h']);
+    should(world.sent).eql(['child: [F12] idle 3h']);
+    should(world.taken).eql(['child: F12']);
   });
 });

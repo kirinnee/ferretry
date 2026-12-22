@@ -17,6 +17,7 @@ function register({
   ladderHeld,
   boundedHold,
   currentConfig,
+  host,
   late,
 }: Pick<
   WardenContext,
@@ -30,13 +31,15 @@ function register({
   | 'ladderHeld'
   | 'boundedHold'
   | 'currentConfig'
-> & { readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop'> }) {
+  | 'host'
+> & { readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop' | 'outage'> }) {
   // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
   // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
   const doneReads: DoneFactsDeps = {
     ferrets, // its runner handle, independent of the sweep's queued launch counter
     conversation,
     focusTask: async ferret => await late.wardenBoard()?.focusCard(ferret),
+    pulls: () => host.pulls?.(),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
     held: async ferret => await boundedHold(ladderHeld(ferret)),
   };
@@ -54,6 +57,7 @@ function register({
       return await remedies.nudgeReceipt(ferret, message);
     },
     stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
+    offlineNow: async () => await late.outage.offlineNow(),
     lead: async request => await late.leadTeller.tell(request),
     memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
     // The audit line is a read-modify-write of the sweep's own state file: it runs in the sweep's chain, never beside it.

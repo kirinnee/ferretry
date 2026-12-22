@@ -36,42 +36,41 @@ const ids = (root: HTMLElement, selector = '.fy-board-card, .fy-board-table__row
 
 describe('S-0124 KanbanView', () => {
   const tasks = [
-    boardTask('F1', { laneId: 'todo' }),
-    boardTask('F2', { laneId: 'implement' }),
-    boardTask('F3', { laneId: 'implement' }),
-    boardTask('F9', { laneId: 'ghost' }),
+    boardTask('F1', { laneId: 'new', lane: 'new' }),
+    boardTask('F2', { laneId: 'doing', lane: 'doing' }),
+    boardTask('F3', { laneId: 'doing', lane: 'doing' }),
   ];
 
-  it('draws a lane per lane of the set, with its cards, "Nothing here" when empty and an Unplaced lane', async () => {
+  it('draws a lane per lane of the set, with its cards, "Nothing here" when empty', async () => {
     const model = await boardModelOf(tasks);
     view = await mount(
       <KanbanView env={envOf(model)} hideClosed={false} model={model} projectName={() => 'ferretry'} />,
     );
     const root = view.container;
     expect([...root.querySelectorAll('.fy-board-lane__name')].map(node => node.textContent)).toEqual([
-      'Todo',
-      'Plan/Design',
-      'Implement',
-      'Review/CI',
-      'Merged',
-      'Released',
-      'To test',
-      'Closed',
-      'Unplaced',
+      'New',
+      'Discovery',
+      'Spec',
+      'Ready',
+      'Doing',
+      'Built',
+      'Proving',
+      'Done',
+      'Parked',
     ]);
-    expect(root.querySelectorAll('.fy-board-lane__empty').length).toBe(6);
+    expect(root.querySelectorAll('.fy-board-lane__empty').length).toBe(7);
     // W-89: the project is named even when it is the only one, with how many tasks it holds.
     expect(root.querySelector('.fy-board-project__name')?.textContent).toBe('ferretry');
-    expect(root.querySelector('.fy-board-project__count')?.textContent).toBe('4 tasks');
+    expect(root.querySelector('.fy-board-project__count')?.textContent).toBe('3 tasks');
     expect(root.querySelector('[data-project-focus]')).toBeNull();
-    expect(ids(root)).toEqual(['F1', 'F2', 'F3', 'F9']);
+    expect(ids(root)).toEqual(['F1', 'F2', 'F3']);
   });
 
-  it('hides the Closed lane when closed work is hidden', async () => {
+  it('hides the Done lane when closed work is hidden', async () => {
     const model = await boardModelOf(tasks);
     view = await mount(<KanbanView env={envOf(model)} hideClosed model={model} projectName={() => 'ferretry'} />);
     expect([...view.container.querySelectorAll('.fy-board-lane__name')].map(node => node.textContent)).not.toContain(
-      'Closed',
+      'Done',
     );
   });
 
@@ -158,17 +157,18 @@ describe('S-0266 TableView, S-0263 SummaryRowView', () => {
   const OLD_RELEASE = { version: '4.109.0', tag: 'v4.109.0', at: '2026-07-30T09:00:00.000Z' };
   const tasks = [
     boardTask('F1', {
-      laneId: 'tested',
+      laneId: 'proving',
+      lane: 'proving',
       shippedIn: SHIPPED,
       title: 'Title that must wrap whole',
       summary: 'Short summary',
     }),
-    boardTask('F2', { laneId: 'implement', activity: 'active' }),
-    boardTask('F3', { laneId: 'review', activity: 'idle', lastTouchedAt: '2026-08-01T07:00:00.000Z' }),
-    boardTask('F4', { laneId: 'merged', lastTouchedAt: '2026-08-01T09:30:00.000Z' }),
-    boardTask('F5', { laneId: 'merged', lastTouchedAt: '2026-07-01T09:30:00.000Z' }),
-    boardTask('F6', { laneId: 'released', shippedIn: OLD_RELEASE }),
-    boardTask('F7', { laneId: 'todo' }),
+    boardTask('F2', { laneId: 'doing', lane: 'doing', activity: 'active' }),
+    boardTask('F3', { laneId: 'doing', lane: 'doing', activity: 'idle', lastTouchedAt: '2026-08-01T07:00:00.000Z' }),
+    boardTask('F4', { laneId: 'built', lane: 'built', lastTouchedAt: '2026-08-01T09:30:00.000Z' }),
+    boardTask('F5', { laneId: 'built', lane: 'built', lastTouchedAt: '2026-07-01T09:30:00.000Z' }),
+    boardTask('F6', { laneId: 'built', lane: 'built', shippedIn: OLD_RELEASE }),
+    boardTask('F7', { laneId: 'new', lane: 'new' }),
   ];
   const table = (model: BoardModel, props: Partial<Parameters<typeof TableView>[0]> = {}) => (
     <TableView env={envOf(model)} model={model} onWindow={() => undefined} window="7d" {...props} />
@@ -200,7 +200,7 @@ describe('S-0266 TableView, S-0263 SummaryRowView', () => {
     expect(root.querySelector('[data-task="F1"] .fy-board-table__summary-text')?.textContent).toBe('Short summary');
     expect(root.querySelector('[data-task="F2"] .fy-board-table__summary')).toBeNull();
     expect(root.querySelector('[data-task="F1"] .fy-board-pill')).toBeNull();
-    expect(root.querySelector('[data-task="F4"] .fy-board-pill')?.textContent).toBe('Merged');
+    expect(root.querySelector('[data-task="F4"] .fy-board-pill')?.textContent).toBe('Built');
     expect(root.querySelector('[data-task="F1"] .fy-board-summary__when')?.textContent).toBe(
       'released in 4.110.0 \u00B7 1h ago',
     );
@@ -243,7 +243,7 @@ describe('S-0266 TableView, S-0263 SummaryRowView', () => {
 
   it('lists a closed card that shipped inside the window under released recently', async () => {
     const open = await boardModelOf(tasks);
-    const closed = await boardModelOf([boardTask('F8', { laneId: 'closed', shippedIn: SHIPPED })]);
+    const closed = await boardModelOf([boardTask('F8', { laneId: 'done', lane: 'done', shippedIn: SHIPPED })]);
     view = await mount(table(open, { closed }));
     expect(rowIds(view.container, 'released')).toEqual(['F8', 'F6']);
   });
@@ -266,7 +266,7 @@ describe('S-0266 TableView, S-0263 SummaryRowView', () => {
         blockedBy: [{ id: 'F9' }],
         rollup: {
           children: 2,
-          byCategory: { backlog: 0, active: 1, review: 0, shipped: 0, verify: 0, closed: 1 },
+          byCategory: { backlog: 0, active: 1, shipped: 0, verify: 0, closed: 1 },
           active: 1,
           lastTouchedAt: null,
         },
@@ -313,11 +313,7 @@ describe('S-0273 TreeView', () => {
     expect(view.container.querySelector('[data-task="F11"]')?.getAttribute('data-depth')).toBe('1');
   });
 
-  it('names the lane id when a card’s lane is unknown, and says so when empty', async () => {
-    const unplaced = await boardModelOf([boardTask('F1', { laneId: 'ghost' })]);
-    view = await mount(<TreeView env={envOf(unplaced, { places: new Map() })} model={unplaced} />);
-    expect(view.container.querySelector('[data-seg="lane"]')?.textContent).toBe('ghost');
-    await view.unmount();
+  it('says so when empty', async () => {
     const empty = await boardModelOf([]);
     view = await mount(<TreeView env={envOf(empty)} model={empty} />);
     expect(view.container.querySelector('.fy-board-empty')?.textContent).toBe('No tasks match.');
@@ -337,11 +333,7 @@ describe('S-0088 DependenciesView', () => {
     expect(view.container.querySelector('[data-dep="blocks"]')?.textContent).toBe('unblocks &F1');
   });
 
-  it('names the lane id for a card with no place, and says so when nothing depends on anything', async () => {
-    const model = await boardModelOf([boardTask('F1', { blockedBy: [{ id: 'F2' }], laneId: 'ghost' })]);
-    view = await mount(<DependenciesView env={envOf(model, { places: new Map() })} model={model} />);
-    expect(view.container.querySelector('[data-seg="lane"]')?.textContent).toBe('ghost');
-    await view.unmount();
+  it('says so when nothing depends on anything', async () => {
     const none = await boardModelOf([boardTask('F9')]);
     view = await mount(<DependenciesView env={envOf(none)} model={none} />);
     expect(view.container.querySelector('.fy-board-empty')?.textContent).toBe('No task depends on another.');
@@ -359,6 +351,7 @@ describe('S-0032 ArchiveView', () => {
       onQuery: () => undefined,
       onMore: () => undefined,
       loading: false,
+      none: false,
       env: envOf(model),
       ...extra,
     };
@@ -376,7 +369,7 @@ describe('S-0032 ArchiveView', () => {
         blockedBy: [{ id: 'F9' }],
         rollup: {
           children: 2,
-          byCategory: { backlog: 0, active: 1, review: 0, shipped: 0, verify: 0, closed: 1 },
+          byCategory: { backlog: 0, active: 1, shipped: 0, verify: 0, closed: 1 },
           active: 1,
           lastTouchedAt: null,
         },

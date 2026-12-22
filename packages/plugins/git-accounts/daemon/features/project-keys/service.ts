@@ -59,6 +59,11 @@ export interface ProjectKeyDeps {
   readonly now: () => string;
   readonly log: Pick<Log, 'warn'>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /**
+   * Starts the ferret's signing-only socket (`SigningAgents.socketFor`) in front of the key's real agent. The boot warm
+   * calls it for every key that can sign, so a ferret that outlived a restart finds its `SSH_AUTH_SOCK` answering again.
+   */
+  readonly signingSocket?: (account: GitAccountId, project: string, realSocket: string) => Promise<string>;
 }
 
 /** One key that should exist. */
@@ -471,18 +476,27 @@ export class ProjectKeyService {
   }
 
   /**
-   * At boot: reconcile, then every finished key gets its agent back at its own path, so a ferret that outlived a daemon
-   * restart finds its `SSH_AUTH_SOCK` where it left it. One that cannot start is skipped, said in the log.
+   * At boot: reconcile, then every finished key gets its agent back at its own path, and a key that signs gets its
+   * signing-only socket back at its stable path, so a ferret that outlived a daemon restart finds its `SSH_AUTH_SOCK`
+   * answering where it left it (its `git commit` keeps signing). One that cannot start is skipped, said in the log.
    */
   async warm(): Promise<void> {
     await this.reconcile();
-    for (const key of (await this.#file()).keys.filter(each => each.complete))
-      await this.launchKit(key.accountId, key.projectId).catch(() => {
-        this.deps.log.warn('git-accounts: a project key agent was not brought back at boot', {
-          project: key.projectId,
-          account: key.accountId,
-        });
-      });
+    for (const key of (await this.#file()).keys.filter(each => each.complete)) {
+      const at = { project: key.projectId, account: key.accountId };
+      const kit = await this.launchKit(key.accountId, key.projectId).catch(() => undefined);
+      if (kit === undefined) {
+        this.deps.log.warn('git-accounts: a project key agent was not brought back at boot', at);
+        continue;
+      }
+      // The agent is back; only its signing-only socket failed, and the warning says exactly that.
+      if (!kit.signing) continue;
+      try {
+        await this.deps.signingSocket?.(key.accountId, key.projectId, kit.socket);
+      } catch {
+        this.deps.log.warn('git-accounts: a project key signing socket was not brought back at boot', at);
+      }
+    }
   }
 
   #socket(record: GitProjectKey): Promise<string | undefined> {

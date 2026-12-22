@@ -5,8 +5,8 @@
  * - `agent` idea (a ferret made the task on its own): NO yes. The spec is written to keep track, the intent shows on the topic,
  *   the work runs on. Unless the topic's owner word is `ask` (the default until he answers): then every such spec comes to him.
  * - `mix` (the task touches a suggestion the owner pinned): the intent comes to him first, as an `owner` idea, the rest runs on.
- * - A find-out (Discovery) is its question and its bound and no spec to approve: inside a stated bound it runs on, with no bound
- *   the lead is asked.
+ * - A find-out (Discovery) is its question and its bound and no spec to approve: with a `Bound` in the strict `Time: …` form it runs on, with any
+ *   other `Bound` the lead is asked.
  * - STILL the owner's, whatever the idea: a crossed bound, a step with no undo, a hard-to-undo risk tag, a NEW decision.
  * - A reversible MITIGATION of an emergency (E2's recorded mitigation origin) runs on whatever the idea and the topic say: only
  *   what is hard to undo (a step with no undo, a data / money / hard-to-undo tag), a new decision or a crossed bound is still his.
@@ -15,6 +15,8 @@
  * WHY reasons come back: "the owner has to approve this" is only useful when it says which rule fired.
  */
 import { z } from 'zod';
+import { ACT_NOT_STRICT_SENTENCE } from './act-form.ts';
+import { BOUND_NOT_STRICT_SENTENCE } from './bound-form.ts';
 import { hasHardToUndoTag, RiskTagSchema, WorkKindSchema, type RiskTag } from './kinds.ts';
 
 /** Who a `Decisions` row was settled by. `new` is an approach nobody asked for and no rule gives. */
@@ -45,7 +47,7 @@ export const ApprovalInputSchema = z.strictObject({
   /** For an act spec: for each step, whether it has an undo. */
   steps: z.array(z.strictObject({ undo: z.boolean() })).default([]),
   riskTags: z.array(RiskTagSchema).default([]),
-  /** The find-out spec states its bound (time, money or rounds). A find-out with none is not "inside its bound". */
+  /** The find-out spec's `Bound` is in the strict `Time: <number> <minutes|hours>` form (`bound-form.ts`). Any other `Bound` is not "inside its bound". */
   boundStated: z.boolean().default(false),
   /** The task is the mitigation an emergency's triage made (`work.origin.kind === 'mitigation'`): the model asks the owner only about what is hard to undo. */
   mitigation: z.boolean().default(false),
@@ -94,7 +96,7 @@ const ownerTriggers = (input: ApprovalInput): readonly ApprovalReason[] => [
     : []),
   ...(input.crossedBound ? [CROSSED] : []),
   ...(input.steps.some(step => !step.undo)
-    ? [{ code: 'step-without-undo', text: 'an act step has no undo: it is a point of no return' } as const]
+    ? [{ code: 'step-without-undo', text: ACT_NOT_STRICT_SENTENCE } as const]
     : []),
   ...((
     input.mitigation
@@ -135,7 +137,10 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
       ? {
           approver: 'none',
           reasons: [
-            { code: 'discovery-in-bound', text: 'a find-out inside its stated bound runs on and is listed in FYI' },
+            {
+              code: 'discovery-in-bound',
+              text: 'a find-out whose Bound is in the Time: … form runs on and is listed in FYI',
+            },
           ],
         }
       : {
@@ -143,7 +148,7 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
           reasons: [
             {
               code: 'discovery-no-bound',
-              text: 'a find-out with no stated bound is not inside one: the lead is asked',
+              text: BOUND_NOT_STRICT_SENTENCE,
             },
           ],
         };

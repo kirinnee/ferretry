@@ -6,7 +6,7 @@ import { FakeRedaction, FakeSource, NOW_MS, query, taskWork } from '../../suppor
 
 /**
  * CORE-4c-5: the work search masks every field of a piece of work through the sliced `textAsync`, so a task's ask with its
- * clarifications (up to 64 KiB + 128 x 64 KiB, D: `MAX_TASK_MESSAGE_LENGTH` board/contract/workflow.ts:5, `MAX_BOARD_CLARIFICATIONS`
+ * clarifications (up to 64 KiB + 128 x 64 KiB, D: `MAX_TASK_MESSAGE_LENGTH` board/contract/card-vocabulary.ts:5, `MAX_BOARD_CLARIFICATIONS`
  * board/contract/wire.ts:75) or an ask's reply history (20 x 64,000, core/asks/contract/snapshot/agenda.ts) is masked through the
  * sliced door. The stand-in Vault has both doors and records which one is asked (the timing is
  * `tests/perf/search/large-masking.test.ts`).

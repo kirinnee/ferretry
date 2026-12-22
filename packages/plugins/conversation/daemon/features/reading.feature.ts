@@ -1,5 +1,11 @@
 import type { ConversationStageSource } from '@ferretry/core-ferrets/contract';
-import { LinkKept, SearchSources, TranscriptParsers } from '../../contract/index.ts';
+import {
+  CODEX_LAUNCH_RECORD_KEY,
+  LaunchRecords,
+  LinkKept,
+  SearchSources,
+  TranscriptParsers,
+} from '../../contract/index.ts';
 import { openingAttachmentsSource } from '../attachments/adapters/opening-attachments.ts';
 import { buildReading } from '../reading.ts';
 import type { ConversationFeature } from './types.ts';
@@ -16,6 +22,11 @@ export default {
       kernel: f.kernel,
       ferrets: f.ferrets,
       asks: f.asks,
+      codexLaunch: async ferret => {
+        // No provider (the Codex plugin is off) is no record: a pane call is then never pending.
+        const source = f.hooks.provider(LaunchRecords, CODEX_LAUNCH_RECORD_KEY);
+        return source === 'unavailable' ? undefined : await source.recordedLaunch(ferret);
+      },
       onKept: (ferret, link) => f.kernel.events.publish(LinkKept, { ferret, link }),
       workSources: () => f.hooks.contributions(SearchSources).map(contribution => contribution.item),
       // The parsers harness plugins declare for their own transcript formats, asked on the first read (all plugins are built by then).
@@ -30,8 +41,6 @@ export default {
       // and the work search), or serve bytes no mask may touch (a transcript image). Every other such route is masked.
       scrubsItsOwnBody: [
         'GET /v1/ferrets/:ferretId/logs',
-        'GET /v1/ferrets/:ferretId/log-page',
-        'GET /v1/ferrets/:ferretId/log-search',
         'GET /v1/ferrets/:ferretId/messages',
         'GET /v1/ferrets/:ferretId/transcript-images/:handle',
         'GET /v1/search',

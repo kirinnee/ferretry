@@ -12,6 +12,7 @@ import {
 import { type DialogRule, DialogProposalSchema, WARDEN_DIALOG_RULES } from '../../contract/dialog-rules.ts';
 import { agendaDialogNotices } from '../../daemon/dialogs.ts';
 import { dialogRuleSource, ferretClearPane } from '../../daemon/dialog-clear.ts';
+import { knownWords, UNREADABLE } from '../../daemon/lib/dialog-clear.ts';
 import { dialogLearnService, dialogRulesView } from '../../daemon/dialog-learn.ts';
 import { wardenRoutes } from '../../daemon/routes.ts';
 import type { WardenDialogs, WardenSubsystem } from '../../daemon/subsystem.ts';
@@ -192,6 +193,65 @@ describe('a ferret’s own pane', () => {
   });
 });
 
+describe('a ferret’s dialog words: a read that failed is unreadable, never empty', () => {
+  const wordsOf = async (prompt: () => Promise<unknown>) =>
+    await ferretClearPane({ prompt } as unknown as Pick<FerretsApi, 'harness' | 'prompt'>).words('f1');
+
+  it('should answer unreadable when Ferrets says it could not read the state, when the read throws, and for a ferret it does not know', async () => {
+    should(await wordsOf(async () => ({ unreadable: true }))).equal(UNREADABLE);
+    should(
+      await wordsOf(async () => {
+        throw new Error('no');
+      }),
+    ).equal(UNREADABLE);
+    should(await wordsOf(async () => undefined)).equal(UNREADABLE);
+  });
+
+  it('should answer none only for a read that succeeded and shows no dialog, and the words when it shows one', async () => {
+    should(await wordsOf(async () => ({}))).equal(undefined);
+    const dialog = {
+      id: 'aaaaaaaaaaaaaaaa',
+      harness: 'codex',
+      kind: 'hooks-review',
+      title: 'Hooks need review',
+      options: [],
+    };
+    should(await wordsOf(async () => ({ dialog }))).eql({ ...dialog, options: [] });
+    should(knownWords(UNREADABLE)).equal(undefined);
+    should(knownWords(undefined)).equal(undefined);
+  });
+
+  it('should answer none from a Ferrets that offers no prompt read at all', async () => {
+    should(await ferretClearPane({} as Pick<FerretsApi, 'harness' | 'prompt'>).words('f1')).equal(undefined);
+  });
+
+  it('should hand the runner the caller’s last look, and press nothing when the runner says no', async () => {
+    const calls: { last?: () => boolean }[] = [];
+    const harness = {
+      form: {
+        capture: async () => ({ ok: true, value: { visible: 'the screen', blocking: 'dialog' } }),
+        keyOnly: async (_key: FormKey, only: { last?: () => boolean; confirm: () => Promise<boolean> }) => {
+          calls.push(only);
+          return { ok: (await only.confirm()) && only.last?.() !== false };
+        },
+      },
+    } as unknown as FerretHarness;
+    const pane = ferretClearPane({ harness: async () => harness } as unknown as Pick<FerretsApi, 'harness'>);
+    let armed = true;
+    should(
+      await pane.key('f1', 'Enter', () => true, { launch: 'l1', last: () => armed, confirm: async () => true }),
+    ).equal(true);
+    armed = false;
+    should(
+      await pane.key('f1', 'Enter', () => true, { launch: 'l1', last: () => armed, confirm: async () => true }),
+    ).equal(false);
+    should(calls).have.length(2);
+    // A caller with no last look hands the runner none.
+    await pane.key('f1', 'Enter', () => true, { launch: 'l1', confirm: async () => true });
+    should(calls[2]?.last).equal(undefined);
+  });
+});
+
 /** The teaching flow's ports: Ferrets, the config writer (answering what the test says), the state, the masker. */
 function teachStand(outcome: ConfigWriteOutcome | 'throws' = { kind: 'written', etag: 'e', loosened: [] }) {
   const writes: unknown[] = [];
@@ -351,7 +411,7 @@ describe('the dialog notice says how to teach Ferretry the screen', () => {
         how = entry.howToResolve;
         return { write: 'created' };
       },
-      resolveSource: async () => undefined,
+      closeNotice: async () => undefined,
     } as unknown as Parameters<typeof agendaDialogNotices>[0]);
     await port.raise(notice(context));
     return how;

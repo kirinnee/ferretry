@@ -15,7 +15,7 @@
  */
 
 import { CornerLeftUp, FileText, Folder, Link2Off, Lock, RefreshCw, X } from 'lucide-react';
-import { useMemo, type ReactNode, type RefObject } from 'react';
+import { useMemo, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Loading as LoadingMark, trustedHighlight } from '@ferretry/app/ui';
 import {
   baseName,
@@ -26,7 +26,6 @@ import {
   parentRel,
   renderableDiffLines,
   sortFsEntries,
-  splitHighlightedLines,
   statusChip,
   type ParsedDiff,
 } from './files-model.ts';
@@ -37,6 +36,7 @@ import {
   type FileLineSelection,
   type OpenFileTab,
 } from './files-tab-model.ts';
+import { highlightDiffRows } from './diff-syntax.ts';
 import { RichFilePreview, richFileKind } from './rich-file-preview.tsx';
 import type { FilesScope } from './scope.ts';
 import { highlightToHtml, langFromPath, Markdown } from './seams.tsx';
@@ -242,38 +242,56 @@ export const BrowseList = ({ listing, dir, changes, onEnter, onOpenFile }: Brows
   );
 };
 
-export const DiffBody = ({ parsed }: { parsed: ParsedDiff }) => (
-  <div className="kt-fs-code scroll-thin">
-    <div className="kt-fs-diff">
-      {renderableDiffLines(parsed).map(line => {
-        const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : '';
-        const isRow = line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx';
-        return (
-          <div
-            // Old/new line numbers plus the kind address a diff row exactly; the
-            // original keyed on array position, which reshuffles on a reload.
-            key={`${line.kind}:${line.oldNo ?? ''}:${line.newNo ?? ''}:${line.text}`}
-            className="kt-fs-diff-line"
-            data-kind={line.kind}
-          >
-            {isRow && (
-              <>
-                <span className="kt-fs-gutter" aria-hidden="true">
-                  {line.oldNo ?? ''}
-                </span>
-                <span className="kt-fs-gutter" aria-hidden="true">
-                  {line.newNo ?? ''}
-                </span>
-              </>
-            )}
-            {isRow && <span className="kt-fs-sign">{sign}</span>}
-            <span className="kt-fs-diff-text">{line.text || ' '}</span>
-          </div>
-        );
-      })}
+/** `lang` (a highlighter id) colours the code of each row by syntax; none leaves the text plain. */
+export const DiffBody = ({ parsed, lang }: { parsed: ParsedDiff; lang?: string | undefined }) => {
+  const lines = useMemo(() => renderableDiffLines(parsed), [parsed]);
+  const markup = useMemo(() => highlightDiffRows(lines, lang, highlightToHtml), [lines, lang]);
+  // Both number columns are as wide as the largest number any row carries (never narrower than four digits).
+  const digits = lines.reduce(
+    (most, line) => Math.max(most, String(Math.max(line.oldNo ?? 0, line.newNo ?? 0)).length),
+    4,
+  );
+  return (
+    <div className="kt-fs-code scroll-thin">
+      <div className="kt-fs-diff" style={{ '--kt-fs-digits': digits } as CSSProperties}>
+        {lines.map((line, at) => {
+          const html = markup[at] ?? null;
+          const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : '';
+          const isRow = line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx';
+          return (
+            <div
+              // Old/new line numbers plus the kind address a diff row exactly; the
+              // original keyed on array position, which reshuffles on a reload.
+              key={`${line.kind}:${line.oldNo ?? ''}:${line.newNo ?? ''}:${line.text}`}
+              className="kt-fs-diff-line"
+              data-kind={line.kind}
+            >
+              {isRow && (
+                <>
+                  <span className="kt-fs-gutter" aria-hidden="true">
+                    {line.oldNo ?? ''}
+                  </span>
+                  <span className="kt-fs-gutter" aria-hidden="true">
+                    {line.newNo ?? ''}
+                  </span>
+                </>
+              )}
+              {isRow && <span className="kt-fs-sign">{sign}</span>}
+              {html === null || line.text === '' ? (
+                // An empty row always holds a space, so copying a diff keeps its blank lines (inside a string or comment too).
+                <span className="kt-fs-diff-text">{line.text || ' '}</span>
+              ) : (
+                // The highlighter's own escaped markup, split per line (diff-syntax.ts); plain rows never reach here.
+                // biome-ignore lint/security/noDangerouslySetInnerHtml: highlighter output only, through the trusted-types policy
+                <span className="kt-fs-diff-text" dangerouslySetInnerHTML={{ __html: trustedHighlight(html) }} />
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export interface SourceLinesProps {
   content: string;
@@ -283,16 +301,67 @@ export interface SourceLinesProps {
   targetLineRef?: RefObject<HTMLSpanElement | null>;
 }
 
+/** The lines a file really has: a closing newline ends the last line, it does not start another. */
+const displayedLines = (content: string): number => {
+  const count = content.split('\n').length;
+  return content.endsWith('\n') ? count - 1 : count;
+};
+
+/** "from\n…\nto" (one text node), or nothing for an empty range. */
+const numberRun = (from: number, to: number): string => {
+  const out: number[] = [];
+  for (let n = from; n <= to; n++) out.push(n);
+  return out.join('\n');
+};
+
+/**
+ * Code with its line numbers: ONE gutter column beside ONE `<pre>`, not a row per line, so a 20,000-line file is two
+ * text nodes and the page stays quick. The gutter is `aria-hidden` and `user-select: none`, so a selection or a copy
+ * holds the code only. `mark` is the selected range (a code-reference landing), if any.
+ */
+const NumberedCode = ({
+  lines,
+  mark,
+  children,
+}: {
+  lines: number;
+  mark?: { from: number; to: number } | undefined;
+  children: ReactNode;
+}) => {
+  const gutter = useMemo(() => {
+    if (!mark) return numberRun(1, lines);
+    return [numberRun(1, mark.from - 1), numberRun(mark.from, mark.to), numberRun(mark.to + 1, lines)];
+  }, [lines, mark]);
+  return (
+    <div className="kt-fs-code scroll-thin">
+      <div className="kt-fs-grid" style={{ '--kt-fs-digits': String(lines).length } as CSSProperties}>
+        <div className="kt-fs-nums" aria-hidden="true">
+          {typeof gutter === 'string' ? (
+            gutter
+          ) : (
+            <>
+              {gutter[0]}
+              {gutter[0] ? '\n' : ''}
+              <span className="kt-fs-nums-mark">{gutter[1]}</span>
+              {gutter[2] ? '\n' : ''}
+              {gutter[2]}
+            </>
+          )}
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+};
+
 /**
  * A programmatic code-reference landing is source-oriented even for Markdown: a
  * prose renderer cannot honestly map source line 42 to a DOM paragraph. The
- * compact location rail states what landed, and the line rows carry a stable
- * address plus a persistent (not flashing) range treatment.
+ * compact location rail states what landed, and one band behind the code gives
+ * the range a stable address and a persistent (not flashing) treatment.
  */
 export const SourceLines = ({ content, html, lang, selection, targetLineRef }: SourceLinesProps) => {
-  const sourceLines = useMemo(() => content.split(/\r?\n/u), [content]);
-  const highlightedLines = useMemo(() => (html === null ? null : splitHighlightedLines(html)), [html]);
-  const lineCount = sourceLines.length;
+  const lineCount = useMemo(() => content.split(/\r?\n/u).length, [content]);
   const requestedEnd = selection.endLine ?? selection.line;
   const valid = selection.line <= lineCount;
   const visibleEnd = valid ? Math.min(requestedEnd, lineCount) : selection.line;
@@ -300,6 +369,8 @@ export const SourceLines = ({ content, html, lang, selection, targetLineRef }: S
     selection.endLine === undefined
       ? `Line ${selection.line}${selection.column === undefined ? '' : `, column ${selection.column}`}`
       : `Lines ${selection.line}–${selection.endLine}`;
+  const shown = displayedLines(content);
+  const mark = valid ? { from: selection.line, to: Math.min(visibleEnd, shown) } : undefined;
 
   return (
     <>
@@ -310,45 +381,41 @@ export const SourceLines = ({ content, html, lang, selection, targetLineRef }: S
             : `${location} highlighted.`
           : `${location} does not exist; this file has ${lineCount.toLocaleString()} ${lineCount === 1 ? 'line' : 'lines'}.`}
       </div>
-      <div className="kt-fs-code scroll-thin">
-        <pre className="kt-fs-pre kt-fs-pre--lines">
-          {sourceLines.map((line, index) => {
-            const lineNumber = index + 1;
-            const selected = valid && lineNumber >= selection.line && lineNumber <= visibleEnd;
-            const first = selected && lineNumber === selection.line;
-            const lineHtml = highlightedLines?.[index];
-            return (
-              <span
-                key={lineNumber}
-                ref={first ? targetLineRef : undefined}
-                className="kt-fs-source-line"
-                data-line={lineNumber}
-                data-highlighted={selected || undefined}
-                data-column={first && selection.column !== undefined ? selection.column : undefined}
-                aria-current={first ? 'location' : undefined}
-              >
-                <span className="kt-fs-source-gutter" aria-hidden="true">
-                  {lineNumber}
-                </span>
-                {lineHtml === undefined ? (
-                  <code className="kt-fs-source-text">{line || ' '}</code>
-                ) : (
-                  <code
-                    className={`kt-fs-source-text hljs${lang ? ` language-${lang}` : ''}`}
-                    // Safe: Highlight.js escaped the source, and
-                    // splitHighlightedLines only balances the spans it emitted.
-                    // biome-ignore lint/security/noDangerouslySetInnerHtml: highlighted output is the registry's own escaped markup, re-split line by line
-                    dangerouslySetInnerHTML={{ __html: trustedHighlight(lineHtml || ' ') }}
-                  />
-                )}
-              </span>
-            );
-          })}
-        </pre>
-      </div>
+      <NumberedCode lines={shown} mark={mark}>
+        {valid && (
+          <span
+            ref={targetLineRef}
+            className="kt-fs-band"
+            data-line={selection.line}
+            data-lines={visibleEnd - selection.line + 1}
+            data-highlighted="true"
+            data-column={
+              selection.endLine === undefined && selection.column !== undefined ? selection.column : undefined
+            }
+            aria-current="location"
+            style={
+              { '--kt-fs-first': selection.line, '--kt-fs-count': visibleEnd - selection.line + 1 } as CSSProperties
+            }
+          />
+        )}
+        <CodePre content={content} html={html} lang={lang} />
+      </NumberedCode>
     </>
   );
 };
+
+/** The code itself: escaped text, or the highlighter's own escaped markup. */
+const CodePre = ({ content, html, lang }: { content: string; html: string | null; lang: string | undefined }) =>
+  html === null ? (
+    // Escaped by React — raw HTML is inserted ONLY for highlighter output, which escapes its own input (the same rule
+    // markdown.tsx follows).
+    <pre className="kt-fs-pre">{content}</pre>
+  ) : (
+    <pre className="kt-fs-pre">
+      {/* biome-ignore lint/security/noDangerouslySetInnerHtml: highlighted output is the registry's own escaped markup; the plain branch above never forwards caller text */}
+      <code className={`hljs language-${lang}`} dangerouslySetInnerHTML={{ __html: trustedHighlight(html) }} />
+    </pre>
+  );
 
 export interface FileBodyProps {
   file: FsFile;
@@ -436,18 +503,9 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
     <>
       {maskedNote}
       {highlightNote}
-      <div className="kt-fs-code scroll-thin">
-        {raw || html === null ? (
-          // Escaped by React — raw HTML is inserted ONLY for highlighter output,
-          // which escapes its own input (the same rule markdown.tsx follows).
-          <pre className="kt-fs-pre">{content}</pre>
-        ) : (
-          <pre className="kt-fs-pre">
-            {/* biome-ignore lint/security/noDangerouslySetInnerHtml: highlighted output is the registry's own escaped markup; the raw branch above never forwards caller text */}
-            <code className={`hljs language-${lang}`} dangerouslySetInnerHTML={{ __html: trustedHighlight(html) }} />
-          </pre>
-        )}
-      </div>
+      <NumberedCode lines={displayedLines(content)}>
+        <CodePre content={content} html={html} lang={lang} />
+      </NumberedCode>
     </>
   );
 };

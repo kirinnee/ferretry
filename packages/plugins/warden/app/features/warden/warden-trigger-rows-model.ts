@@ -124,6 +124,7 @@ const ACT_RESULT: Readonly<Record<WardenActionKind, { readonly key: ResultKey; r
   approve_command: { key: 'answered', label: 'Pressed Yes' },
   refuse_command: { key: 'answered', label: 'Declined prompt' },
   interrupt: { key: 'nudged', label: 'Interrupted' },
+  dismiss_dialog: { key: 'answered', label: 'Dismissed screen' },
 };
 
 /** What an investigation's verdict came to, when it kept no act of its own. */
@@ -143,6 +144,7 @@ const RULE_FLAGS: Partial<Record<WardenActionKind, WardenChip>> = {
   close_leftover: chip('leftover browser', 'pend'),
   approve_command: chip('command prompt', 'pend'),
   refuse_command: chip('command prompt', 'pend'),
+  dismiss_dialog: chip('harness screen', 'pend'),
 };
 
 const UNKNOWN_FLAG = chip('flagged', 'pend');
@@ -418,8 +420,18 @@ const resultOf = (kind: { readonly key: ResultKey; readonly label?: string }): T
 });
 
 const actResult = (action: WardenAction): TriggerResult => {
-  if (action.outcome === 'failed') return { ...resultOf({ key: 'failed' }), note: action.detail };
-  if (action.outcome === 'held') return { ...resultOf({ key: 'held' }), note: action.detail };
+  // Recovery records name their disposition explicitly; an unknown stop must remain unknown to its reader.
+  const label =
+    action.action === 'stop' || action.action === 'restart'
+      ? action.detail.startsWith('Unknown ')
+        ? 'Unknown'
+        : action.detail.startsWith('Refused ')
+          ? 'Refused'
+          : undefined
+      : undefined;
+  const named = label === undefined ? {} : { label };
+  if (action.outcome === 'failed') return { ...resultOf({ key: 'failed', ...named }), note: action.detail };
+  if (action.outcome === 'held') return { ...resultOf({ key: 'held', ...named }), note: action.detail };
   const result = resultOf(ACT_RESULT[action.action]);
   return action.action === 'failover' && action.agent !== undefined
     ? {

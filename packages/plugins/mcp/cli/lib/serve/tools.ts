@@ -321,6 +321,22 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
     ),
   },
   {
+    name: 'change_password',
+    description:
+      "Ask the owner to change an account's password on its website (one yes). You never see the old or the new password. Answers: waiting on the owner (request id; wait with input_wait, then call again), changed, or stopped (why). 10 calls an hour.",
+    inputSchema: object(
+      {
+        account: { type: 'string', maxLength: 128, description: "The account's label or id." },
+        site: {
+          type: 'string',
+          maxLength: 253,
+          description: 'Only when the account signs in at several sites: the host.',
+        },
+      },
+      ['account'],
+    ),
+  },
+  {
     name: 'browser_list',
     description: 'List the browser pages open in your session, by name.',
     inputSchema: object({}),
@@ -799,14 +815,14 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'secure_paste',
     description:
-      'Paste sealed:<name> into your terminal or a page field, or save it as a secret, once allowed; then input_wait.',
+      "Paste sealed:<name> into your terminal or a page field, save it as a secret, or save it onto an account, once allowed; then input_wait (an account save is the owner's tap: ask again to learn where it stands).",
     inputSchema: object(
       {
         handle: { type: 'string' },
         to: {
           type: 'object',
           description:
-            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN","scope":"project"} (scope: machine, project or ferret, default your project else the machine; name may be left out for a page copy of a known site)',
+            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN","scope":"project"} (scope: machine, project or ferret, default your project else the machine; name may be left out for a page copy of a known site), or {"kind":"account","account":"STRIPE","field":"API key"} (a field on an account your project uses) or {"kind":"account","name":"Stripe"} (a NEW API key account for the copy\'s site)',
         },
         prompt: { type: 'string' },
       },
@@ -969,29 +985,26 @@ const WEB_SEARCH_TOOLS: readonly McpToolDefinition[] = [
   },
 ];
 
-/** The task progress tool (Board's `task_progress`) and its old name `card_progress`, which takes the old `task` key. */
-const idOf = (word: string): Record<string, unknown> => ({
-  type: 'string',
-  pattern: '^[BFIC][1-9][0-9]{0,8}$',
-  description: `The ${word} id, like F12 (letter B, F, I or C, then a number).`,
-});
-const progress = (name: string, key: 'task' | 'card', description: string): McpToolDefinition => ({
-  name,
-  plugin: 'board',
-  description,
-  inputSchema: object(
-    {
-      [key]: idOf(key),
-      now: { type: 'string', maxLength: 8_192 },
-      doneSoFar: { type: 'string', maxLength: 8_192 },
-      next: { type: 'string', maxLength: 8_192 },
-    },
-    [key],
-  ),
-});
+/** Board's task progress tool. */
 const TASK_TOOLS: readonly McpToolDefinition[] = [
-  progress('task_progress', 'task', 'Rewrite one task’s progress (now, doneSoFar, next).'),
-  progress('card_progress', 'card', 'Old name of task_progress: rewrite one task’s progress (now, doneSoFar, next).'),
+  {
+    name: 'task_progress',
+    plugin: 'board',
+    description: 'Rewrite one task’s progress (now, doneSoFar, next).',
+    inputSchema: object(
+      {
+        task: {
+          type: 'string',
+          pattern: '^[BFIC][1-9][0-9]{0,8}$',
+          description: 'The task id, like F12 (letter B, F, I or C, then a number).',
+        },
+        now: { type: 'string', maxLength: 8_192 },
+        doneSoFar: { type: 'string', maxLength: 8_192 },
+        next: { type: 'string', maxLength: 8_192 },
+      },
+      ['task'],
+    ),
+  },
 ];
 
 /**

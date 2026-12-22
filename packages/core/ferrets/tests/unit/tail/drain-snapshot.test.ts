@@ -8,14 +8,14 @@ const next = '/invented/round3-next.jsonl';
 const attachment = { ferretId: 'oak', harness: 'fake', file: old };
 
 test('P7b: an unattached replacement host does not prove an offline detach', async () => {
-  const rig = tailRig();
+  const rig = tailRig({}, undefined, { sourced: true });
   rig.files.append(old, line('before'));
   const connection = await rig.connect();
-  const proofs: (string | undefined)[] = [];
+  const proofs: string[] = [];
   const mirror = createTailMirror({
     clock: rig.time,
     newId: nextId,
-    onDrained: (_ferret, file) => proofs.push(file),
+    onDrained: (_ferret, source) => proofs.push(source),
   });
   await mirror.link(connection.peer);
   await mirror.attach('oak', 'fake', old);
@@ -43,7 +43,7 @@ test('P7b: an unattached replacement host does not prove an offline detach', asy
 });
 
 test('P7: replacing the file after its EOF snapshot cannot prove either object was drained', async () => {
-  const files = memoryFiles();
+  const files = memoryFiles({ sourced: true });
   let replaceOnSnapshot = false;
   const rig = tailRig({
     files: {
@@ -61,11 +61,11 @@ test('P7: replacing the file after its EOF snapshot cannot prove either object w
   });
   files.append(old, '');
   const connection = await rig.connect();
-  const proofs: (string | undefined)[] = [];
+  const proofs: string[] = [];
   const mirror = createTailMirror({
     clock: rig.time,
     newId: nextId,
-    onDrained: (_ferret, file) => proofs.push(file),
+    onDrained: (_ferret, source) => proofs.push(source),
   });
   await mirror.link(connection.peer);
   await mirror.attach('oak', 'fake', old);
@@ -86,15 +86,15 @@ test('P7: replacing the file after its EOF snapshot cannot prove either object w
 });
 
 test('P7: an oversized unfinished final line cannot prove absence', async () => {
-  const files = memoryFiles();
+  const files = memoryFiles({ sourced: true });
   const rig = tailRig({ files: { ...files, watch: () => () => {} } });
   files.append(old, '');
   const connection = await rig.connect();
-  const proofs: (string | undefined)[] = [];
+  const proofs: string[] = [];
   const mirror = createTailMirror({
     clock: rig.time,
     newId: nextId,
-    onDrained: (_ferret, file) => proofs.push(file),
+    onDrained: (_ferret, source) => proofs.push(source),
   });
   await mirror.link(connection.peer);
   await mirror.attach('oak', 'fake', old);
@@ -118,6 +118,7 @@ test('P4b: the old tap keeps its fixed EOF while the new selection is saved', as
   const selecting = Promise.withResolvers<void>();
   const rig: ReturnType<typeof tailRig> = tailRig({
     writer: {
+      head: id => rig.writer.head(id),
       ensureFormat: id => rig.writer.ensureFormat(id),
       append: (entry, group) => rig.writer.append(entry, group),
       checkpoint: async saved => {

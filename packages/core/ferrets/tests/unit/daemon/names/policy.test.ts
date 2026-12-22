@@ -136,7 +136,10 @@ describe('callsign policy', () => {
 
     // Assert
     should(valid).be.true();
-    should(DEFAULT_CALLSIGN_POOL.length).be.above(9_000);
+    // The names are data in callsigns.txt, compiled into the daemon: the loaded list is whole and starts and ends as it did.
+    should(DEFAULT_CALLSIGN_POOL.length).equal(9_992);
+    should(DEFAULT_CALLSIGN_POOL[0]).equal('aaden');
+    should(DEFAULT_CALLSIGN_POOL).containEql('aaron');
     should(Object.isFrozen(DEFAULT_CALLSIGN_POOL)).be.true();
     for (const excluded of ['baby', 'babyboy', 'babygirl', 'daemon', 'female', 'male', 'unknown']) {
       should(DEFAULT_CALLSIGN_POOL).not.containEql(excluded);

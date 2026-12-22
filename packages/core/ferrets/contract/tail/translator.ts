@@ -41,6 +41,30 @@ export type SourceInput<E> =
       readonly source: 'protocol';
       /** Already zod-parsed by the plugin; unknown fields tolerated. */
       readonly events: readonly E[];
+      /**
+       * The source cannot be read (a database that is not one, or lacks the tables the plugin names): the runtime writes ONE gap row
+       * and keeps the cursor, so the next input that reads goes on from there. Said once per incident, never for a busy file.
+       */
+      readonly lost?: { readonly why: 'source-unreadable' };
+      /**
+       * What the tap that reads this source keeps between its looks (a database's scan positions): saved in the same checkpoint as
+       * the translator's cursor and handed back by `runtime.reader('protocol')`, but never given to the translator. Absent keeps the
+       * one already saved. Ids and times only: it is checked against the masks like a cursor.
+       */
+      readonly reader?: string;
+      /**
+       * This input is a NEW incident of this source (the tap raises it for every source that could not be read or was replaced). The
+       * gap row's id is anchored on the log's own head (its epoch and version when the runtime builds the row), which only goes up and
+       * is committed with the rows, so a second incident is a second row and never the first one's id again (a log keeps the first
+       * content of an id). A repeat of an incident whose row was never stored uses the same head and is stored once.
+       */
+      readonly incident?: true;
+      /**
+       * This input's progress must be in the log's checkpoint before the ingest answers, even when it has no row to carry it (an
+       * incident that ends with an empty read: a restart before the coalesced save would bring the old marker back). The ingest
+       * fails when the checkpoint is refused, so the tap reads again.
+       */
+      readonly durable?: true;
     };
 
 export interface TranslatorInput<E> {
@@ -62,5 +86,14 @@ export interface TranslatorOutput {
 export interface Translator<E = never> {
   /** The harness this translates (`claude-code`, `codex`, …), as its plugin names it. */
   readonly harness: string;
+  /** Only a trusted translator's code may declare that its producer already keyed tool ids before masking. Never a record field. */
+  readonly toolIds?: 'opaque';
   translate(input: TranslatorInput<E>): TranslatorOutput;
 }
+
+/**
+ * The most a translator's cursor may weigh, as the string it returns (UTF-16 units): the runtime refuses a longer one, and a refused
+ * ingest never advances, so a translator keeps its OWN cursor within this (dropping detail, never position) instead of leaving the
+ * refusal to a later poll. The one owner of the number: the runtime's checks and every translator read it from here.
+ */
+export const TRANSLATOR_CURSOR_MAX = 16 * 1024;

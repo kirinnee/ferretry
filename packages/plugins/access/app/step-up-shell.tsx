@@ -26,10 +26,15 @@ import {
 } from '@ferretry/app';
 import {
   CodePublicationPreviewIdSchema,
+  CopyAccountsSubjectSchema,
+  ImportAccountsSubjectSchema,
+  OwnerExportSubjectSchema,
+  OwnerValueSubjectSchema,
   PasteRuleStageIdSchema,
   SignInRuleStageIdSchema,
   STEP_UP_REQUIRED_CODE,
   STEP_UP_ACTS,
+  type StepUpAct,
   StepUpActSchema,
   StepUpRequiredBodySchema,
   TwoFactorStageIdSchema,
@@ -66,15 +71,21 @@ import { type DaemonConnection, type DaemonId, daemonConnection } from './shell-
 export const PASSKEY_UNREACHABLE =
   'This device cannot reach this machine right now, so it cannot confirm with a passkey.';
 
-/** The staged thing a bound passkey is for, re-read from the shell's plain string (today's stage id schemas). */
-const SubjectSchema = z.union([TwoFactorStageIdSchema, SignInRuleStageIdSchema, PasteRuleStageIdSchema]);
-const subjectFor = (act: unknown, subject: unknown) =>
-  (act === STEP_UP_ACTS.publishCode
-    ? CodePublicationPreviewIdSchema
-    : act === STEP_UP_ACTS.loosenConfig
-      ? z.string().min(1).max(256)
-      : SubjectSchema
-  ).safeParse(subject);
+/** Each named act accepts only its own subject; another act's stage never widens its ceremony. */
+const SUBJECTS_BY_ACT = new Map<StepUpAct, z.ZodType<string>>([
+  [STEP_UP_ACTS.addTwoFactorKey, TwoFactorStageIdSchema],
+  [STEP_UP_ACTS.approveSignInRule, SignInRuleStageIdSchema],
+  [STEP_UP_ACTS.approvePasteRule, PasteRuleStageIdSchema],
+  [STEP_UP_ACTS.allowProfileTargets, PasteRuleStageIdSchema],
+  [STEP_UP_ACTS.loosenConfig, z.string().min(1).max(256)],
+  [STEP_UP_ACTS.publishCode, CodePublicationPreviewIdSchema],
+  [STEP_UP_ACTS.revealValue, OwnerValueSubjectSchema],
+  [STEP_UP_ACTS.exportAccounts, OwnerExportSubjectSchema],
+  [STEP_UP_ACTS.importAccounts, ImportAccountsSubjectSchema],
+  [STEP_UP_ACTS.copyAccounts, CopyAccountsSubjectSchema],
+]);
+const subjectFor = (act: StepUpAct | undefined, subject: unknown) =>
+  (act === undefined ? z.never() : (SUBJECTS_BY_ACT.get(act) ?? z.never())).safeParse(subject);
 
 /** The refusal's machine code, read from a copy of its body; anything else reads as none. */
 const codeOf = (body: unknown): unknown =>
@@ -100,7 +111,7 @@ export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
     const { demand } = named.data;
     return {
       kind: 'step-up',
-      act: stepUpAct(demand),
+      act: demand.summary === undefined ? stepUpAct(demand) : `${stepUpAct(demand)}. ${demand.summary}`,
       ...(demand.act === undefined ? {} : { actId: demand.act }),
       ...(demand.subject === undefined ? {} : { subject: demand.subject }),
     };
@@ -192,6 +203,7 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       const connection = connectionOf(daemon);
       if (need.kind === 'unlock') return await unlockGate.require(connection, undefined, gateOrigin(origin));
       const actId = need.actId === undefined ? undefined : StepUpActSchema.safeParse(need.actId);
+      if (actId?.success === false || (actId === undefined && need.subject !== undefined)) return false;
       const subject = need.subject === undefined ? undefined : subjectFor(actId?.data, need.subject);
       if (subject?.success === false) return false;
       return await stepUp.require(

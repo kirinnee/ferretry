@@ -87,7 +87,8 @@ describe('fy tidy', () => {
   test('V-0494 a dry run prints the plan and applies nothing', async () => {
     const t = run({ 'POST /v1/tidy/plan': plan });
     expect(await t.verb('tidy')).toBe(0);
-    expect(t.calls.map(call => call.route)).toEqual(['POST /v1/tidy/plan']);
+    // the daemon reads no empty body as {}: the plan is always asked for with one
+    expect(t.calls).toEqual([{ route: 'POST /v1/tidy/plan', init: { body: {} } }]);
     expect(t.out[0]).toContain('Dry run: nothing changed.');
     expect(t.out[0]).toContain('&F1  A throwaway task');
     expect(t.out[0]).toContain('Apply it with: fy tidy --yes');
@@ -96,7 +97,7 @@ describe('fy tidy', () => {
     const t = run({
       'POST /v1/tidy/plan': plan,
       'POST /v1/board/tasks/:taskId': {},
-      'POST /v1/tidy/close': {},
+      'POST /v1/tidy/close': { id: 'A123456789012345' },
     });
     expect(await t.verb('tidy', { yes: true, reason: 'cleaning up' })).toBe(0);
     expect(t.calls.slice(1)).toEqual([
@@ -115,7 +116,7 @@ describe('fy tidy', () => {
     const t = run({
       'POST /v1/tidy/plan': plan,
       'POST /v1/board/tasks/:taskId': new Error('the task is gone'),
-      'POST /v1/tidy/close': {},
+      'POST /v1/tidy/close': { id: 'A123456789012345' },
     });
     expect(await t.verb('tidy', { yes: true })).toBe(1);
     expect(t.out[0]).toContain('&F1  A throwaway task — FAILED: the task is gone');
@@ -143,7 +144,7 @@ describe('fy tidy', () => {
     const t = run({
       'POST /v1/tidy/plan': { ...plan, ferret: 'worker' },
       'POST /v1/board/tasks/:taskId': {},
-      'POST /v1/tidy/close': {},
+      'POST /v1/tidy/close': { id: 'A123456789012345' },
     });
     expect(await t.verb('tidy', { ferret: 'worker' })).toBe(0);
     expect(t.calls).toEqual([{ route: 'POST /v1/tidy/plan', init: { body: { ferret: 'worker' } } }]);

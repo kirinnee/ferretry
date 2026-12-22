@@ -10,6 +10,7 @@ import {
   readRoundLedger,
 } from '../../daemon/lib/rounds/snapshot.ts';
 import {
+  STALLED_TRIP,
   TRIP,
   CHECKPOINT,
   ROLE,
@@ -128,6 +129,30 @@ describe('E17 review probes: the authoritative round detail', () => {
     ).toBeUndefined();
   });
 
+  test('a refused or not-yet-applied trip offers no command claiming the task is held', () => {
+    for (const built of [null, JSON.stringify({ moved: false, reason: 'F12 is at built' })]) {
+      const view = projectRoundDetail(
+        detailFacts({
+          run: { ...RUN, state: 'tripped', reason: 'same needs' },
+          decision: { ...STALLED_TRIP, built },
+        }),
+      );
+      expect(view.breaker?.hold).toBeNull();
+      expect(view.breaker?.choices).toHaveLength(4);
+    }
+  });
+
+  test('a stalled trip says how the owner frees the held task, a failed one says nothing of the kind', () => {
+    const stalled = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
+    );
+    expect(stalled.breaker?.hold).toContain('run `fy task stage F12 work`');
+    const failed = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'deadline' }, decision: TRIP, askId: '^A12' }),
+    );
+    expect(failed.breaker?.hold).toBeNull();
+  });
+
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {
     const empty = projectRoundDetail(
       detailFacts({
@@ -182,5 +207,16 @@ describe('E17 review probes: the authoritative round detail', () => {
       ...CHECKPOINT,
       commands: [],
     });
+  });
+});
+
+describe('a run the Board completed from outside', () => {
+  test('the card says it completed outside the rounds, and shows no judge outcome at all (nothing was judged)', () => {
+    const view = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'completed', reason: 'F12 was moved to built outside the rounds' } }),
+    );
+
+    expect(view.run).toEqual({ state: 'completed', reason: 'F12 was moved to built outside the rounds' });
+    expect(view.judge).toBeNull();
   });
 });

@@ -10,14 +10,7 @@
  * The lines are READ through the kernel's config port. The owner's own amendment is the kernel's config write
  * (`ConfigPort.write`), behind the {@link AccountDefaultsWriter} injected here.
  */
-import {
-  accountsToUpgrade,
-  announceUpgradedSwitches,
-  repointAccountSwitches,
-  upgradedSwitches,
-  withAccountSwitch,
-  withoutAccountSwitch,
-} from '../../contract/account-switch.ts';
+import { repointAccountSwitches, withAccountSwitch, withoutAccountSwitch } from '../../contract/account-switch.ts';
 import { type SignInRuleSuspension, signInRuleSuspensionWords } from '../../contract/routes/index.ts';
 import type { AccountSwitch } from '../../contract/wire.ts';
 import {
@@ -99,7 +92,10 @@ export class AccountSwitchIsNever extends Error {
 export interface SwitchRulePort {
   state(
     account: AccountId,
-  ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined;
+  ):
+    | { readonly kind: 'auto'; readonly codes: boolean }
+    | { readonly kind: 'paused'; readonly because: SignInRuleSuspension }
+    | undefined;
   /** Ends the account's rule at once (no passkey: it only takes away). Rejects when it cannot. */
   retire(account: AccountId): Promise<void>;
 }
@@ -127,12 +123,6 @@ export interface AccountDefaultsWriter {
     broken: 'refuse' | 'record',
     follows?: true,
   ): Promise<void>;
-}
-
-/** Whether the one-time switch upgrade has run. Kept outside `accounts.yaml`, so no edit of the file can run it again. */
-export interface SwitchUpgradeMarker {
-  done(): Promise<boolean>;
-  mark(): Promise<void>;
 }
 
 export interface AccountDefaultsDeps {
@@ -247,25 +237,6 @@ export class AccountDefaults {
     if (failure !== undefined) throw failure;
   }
 
-  /**
-   * THE ONE-TIME UPGRADE (W1-10): an account an old default line names was already passed with the owner's passkey, so it
-   * is written an explicit Use automatically, ONCE; after that a default line grants nothing by itself. A file that does
-   * not check (or a held edit) leaves the marker unset, so the next boot tries again; nothing else ever re-runs it.
-   */
-  async upgradeSwitches(marker: SwitchUpgradeMarker): Promise<void> {
-    if (await marker.done()) return;
-    const handles = accountsToUpgrade(this.deps.inEffect() ?? {});
-    if (handles.length > 0) {
-      const release = announceUpgradedSwitches(handles);
-      try {
-        await this.deps.writer.amend(upgradedSwitches, 'refuse');
-      } finally {
-        release();
-      }
-    }
-    await marker.mark();
-  }
-
   /** Every account's switch in effect (the owner's entry, else Ask first), by handle. */
   async switches(): Promise<AccountSwitchesView> {
     const handles = (await this.deps.listing()).accounts.map(each => each.id);
@@ -286,7 +257,18 @@ export class AccountDefaults {
         return [];
       }),
     );
-    return { switches, ...(Object.keys(paused).length === 0 ? {} : { paused }) };
+    // Codes made here: read from the rule only (never a file field), and only while the switch itself reads Use automatically.
+    const codes = Object.fromEntries(
+      handles.flatMap(handle => {
+        const rule = this.#rules?.state(handle);
+        return switches[handle] === 'auto' && rule?.kind === 'auto' && rule.codes ? [[handle, true as const]] : [];
+      }),
+    );
+    return {
+      switches,
+      ...(Object.keys(paused).length === 0 ? {} : { paused }),
+      ...(Object.keys(codes).length === 0 ? {} : { codes }),
+    };
   }
 
   /**

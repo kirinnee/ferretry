@@ -1,4 +1,5 @@
-import { BROWSER_MAX_PAGE_ID_LENGTH } from '../../contract/index.ts';
+import { type FaviconWhy, faviconUrlOf, faviconWhyOf } from './favicon.ts';
+import { BROWSER_MAX_PAGE_ID_LENGTH, BrowserScaleSchema } from '../../contract/index.ts';
 import {
   type BrowserChallenge,
   BrowserChallengeProviderSchema,
@@ -91,6 +92,19 @@ function challengeOf(value: unknown): { readonly challenge?: BrowserChallenge } 
   return provider.success ? { challenge: { provider: provider.data } } : {};
 }
 
+/** The icon survives only as a URL checked again here, or as one of the known reasons it is missing. */
+function faviconOf(page: Readonly<Record<string, unknown>>): {
+  readonly favicon?: string;
+  readonly faviconWhy?: FaviconWhy;
+} {
+  // The worker deliberately sent no icon for this page (its context is protected: a native password or code was received): whatever else it says, none.
+  if (page['faviconWithheld'] === true) return {};
+  const favicon = faviconUrlOf(page['favicon']);
+  if (favicon !== undefined) return { favicon };
+  const why = faviconWhyOf(page['faviconWhy']);
+  return why === undefined ? {} : { faviconWhy: why };
+}
+
 export type WorkerSnapshotResult<TSnapshot> =
   | { readonly ok: true; readonly value: TSnapshot }
   | { readonly ok: false; readonly message: string };
@@ -134,6 +148,7 @@ export function normalizeWorkerSnapshot(value: unknown): WorkerSnapshotResult<Br
         ...(typeof page['incognito'] === 'boolean' ? { incognito: page['incognito'] } : {}),
         ...(pageIdentity(page['openerId']) === undefined ? {} : { openerId: pageIdentity(page['openerId']) }),
         ...challengeOf(page['challenge']),
+        ...faviconOf(page),
       });
     }
     return pages;
@@ -268,6 +283,8 @@ export type WorkerEvent =
   | { readonly kind: 'ready' }
   | { readonly kind: 'fatal'; readonly message: string }
   | { readonly kind: 'page-closed'; readonly pageId: string }
+  /** The page's picture could not be started again and is not asked for any more by itself. */
+  | { readonly kind: 'picture-stopped'; readonly pageId: string }
   | {
       readonly kind: 'frame';
       readonly frame: BrowserScreencastFrame;
@@ -310,11 +327,18 @@ function parseFrame(message: Readonly<Record<string, unknown>>): WorkerEvent {
       width: Math.max(1, Math.round(width)),
       height: Math.max(1, Math.round(height)),
       pageId: framePageId,
+      ...scaleOf(message['scale']),
     },
     // An unusable ack id is dropped rather than guessed at: acknowledging the wrong frame would
     // release a window the browser is still holding.
     ...(typeof ackId === 'number' && Number.isSafeInteger(ackId) ? { ackId } : {}),
   };
+}
+
+/** The scale a frame was drawn at, when it is a real one above 1; a worker that predates it sends none, which is 1. */
+function scaleOf(value: unknown): { scale?: number } {
+  const parsed = BrowserScaleSchema.safeParse(value);
+  return parsed.success && parsed.data > 1 ? { scale: parsed.data } : {};
 }
 
 /** Parses one JSON line from the worker. Malformed lines are ignored, never fatal. */
@@ -336,6 +360,10 @@ export function parseWorkerLine(line: string): WorkerEvent {
     case 'page-closed': {
       const pageId = pageIdentity(message['pageId']);
       return pageId === undefined ? IGNORED : { kind: 'page-closed', pageId };
+    }
+    case 'screencast-stopped': {
+      const pageId = pageIdentity(message['pageId']);
+      return pageId === undefined ? IGNORED : { kind: 'picture-stopped', pageId };
     }
     default:
       break;

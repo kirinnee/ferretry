@@ -12,6 +12,7 @@ import type {
   DeclaredWork,
   SignalArtifacts,
   SignalRepository,
+  SignalEnd,
   SignalTarget,
   SignalTerminal,
   SignalTransition,
@@ -29,6 +30,8 @@ import type { SessionStatus } from '../../../lib/protocol/session-base.ts';
 export interface FerretSignalHost {
   ready(): Promise<void>;
   record(ferret: FerretId): FerretRecord | undefined;
+  /** The durable completion of the current launch, never an older launch's timestamp. */
+  finishedAt(ferret: FerretId): string | undefined;
   workingOf(ferret: FerretId): FerretWorking | undefined;
   /** The ferret an id or a name addresses (a live holder of a name wins; two on one footing name none). */
   resolve(reference: string): FerretId | undefined;
@@ -45,8 +48,8 @@ export interface FerretSignalHost {
   writeSummary(ferret: FerretId, text: string): Promise<void>;
   /** One event on the ferret's `history.jsonl`. */
   history(ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>): Promise<void>;
-  /** Ends the ferret's process (`stopped`); it can resume. */
-  stop(ferret: FerretId, reason: string): Promise<void>;
+  /** Ends the ferret's process (`stopped`); it can resume. `end` is the cause the end is recorded with. */
+  stop(ferret: FerretId, reason: string, end: SignalEnd): Promise<void>;
 }
 
 const asFerret = (id: SessionId): FerretId => id as unknown as FerretId;
@@ -85,6 +88,7 @@ export class FerretSignalRepository implements SignalRepository {
     const waiting = this.host.waitingOf(ferret);
     const working = this.host.workingOf(ferret);
     const credit = await this.host.creditOf(ferret);
+    const finishedAt = this.host.finishedAt(ferret);
     return {
       id,
       status: statusOf(record, waiting),
@@ -92,6 +96,8 @@ export class FerretSignalRepository implements SignalRepository {
       mode: record.mode === 'auto' ? 'auto' : 'interactive',
       turn: 0,
       teammate: record.name,
+      ...(finishedAt === undefined ? {} : { finishedAt }),
+      ...(record.cause === undefined ? {} : { endCause: record.cause.kind }),
       ...(waiting === undefined ? {} : { waiting: declared(waiting) }),
       ...(working === undefined ? {} : { working: declaredWork(working) }),
       ...(credit === undefined ? {} : { waitingCreditSeconds: credit }),
@@ -162,7 +168,7 @@ export class FerretSignalTerminal implements SignalTerminal {
 
   async snapshot(): Promise<void> {}
 
-  async stop(id: SessionId, reason: string): Promise<void> {
-    await this.host.stop(asFerret(id), reason);
+  async stop(id: SessionId, reason: string, end: SignalEnd): Promise<void> {
+    await this.host.stop(asFerret(id), reason, end);
   }
 }

@@ -98,14 +98,14 @@ describe('cardSegments', () => {
     expect(segment(boardTask('F1', { howToTest: '  ' }), 'test', 'active')).toBeUndefined();
     const keys = (category: 'verify' | 'active') =>
       taskSegments(steps, { names, now: NOW, category, machine: null }).map(entry => entry.key);
-    expect(keys('verify').slice(0, 3)).toEqual(['ref', 'test', 'activity']);
-    expect(keys('active').slice(0, 3)).toEqual(['ref', 'activity', 'test']);
+    expect(keys('verify').slice(0, 4)).toEqual(['ref', 'kind', 'stage', 'test']);
+    expect(keys('active').slice(0, 5)).toEqual(['ref', 'kind', 'stage', 'activity', 'test']);
   });
 
   it('draws the ref, the people and the machine only when there are several', () => {
     const task = boardTask('F412', { assignee: 'mvudnuly-ec442385' });
     const keys = taskSegments(task, { names, now: NOW, category: 'active', machine: 'laptop' }).map(entry => entry.key);
-    expect(keys).toEqual(['ref', 'activity', 'people', 'machine']);
+    expect(keys).toEqual(['ref', 'kind', 'stage', 'activity', 'people', 'machine']);
     expect(segment(task, 'ref')?.text).toBe('&F412');
     expect(segment(task, 'people')?.text).toBe('Denisha→mvudnuly');
     expect(segment(task, 'machine')).toBeUndefined();
@@ -118,14 +118,14 @@ describe('cardSegments', () => {
       links: { prs: [pr()], branch: null, commits: [], docs: [] },
       rollup: {
         children: 1,
-        byCategory: { backlog: 0, active: 1, review: 0, shipped: 0, verify: 0, closed: 0 },
+        byCategory: { backlog: 0, active: 1, shipped: 0, verify: 0, closed: 0 },
         active: 1,
         lastTouchedAt: null,
       },
       shippedIn: { version: '4.110.0', tag: 'v4.110.0', at: '2026-08-01T09:00:00.000Z' },
     });
     const keys = taskSegments(task, { names, now: NOW, category: 'active', machine: 'laptop' }).map(entry => entry.key);
-    expect(keys).toEqual(['ref', 'activity', 'pr', 'blocked', 'subs', 'people', 'shipped', 'machine']);
+    expect(keys).toEqual(['ref', 'kind', 'stage', 'activity', 'pr', 'blocked', 'subs', 'people', 'shipped', 'machine']);
   });
 
   it('words the headline PR by its checks', () => {
@@ -181,7 +181,7 @@ describe('cardSegments', () => {
       blockedBy: [{ id: 'F2' }, { id: 'F3' }],
       rollup: {
         children: 3,
-        byCategory: { backlog: 0, active: 1, review: 0, shipped: 0, verify: 0, closed: 2 },
+        byCategory: { backlog: 0, active: 1, shipped: 0, verify: 0, closed: 2 },
         active: 1,
         lastTouchedAt: null,
       },
@@ -196,7 +196,7 @@ describe('cardSegments', () => {
     const quiet = boardTask('F4', {
       rollup: {
         children: 2,
-        byCategory: { backlog: 2, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+        byCategory: { backlog: 2, active: 0, shipped: 0, verify: 0, closed: 0 },
         active: 0,
         lastTouchedAt: null,
       },

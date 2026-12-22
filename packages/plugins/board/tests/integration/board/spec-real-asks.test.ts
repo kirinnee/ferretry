@@ -103,7 +103,7 @@ const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' 
   const wiring = specWiring({
     ports: {
       store: world.store,
-      lanes: world.ports.lanes,
+      projects: world.ports.projects,
       clock: world.ports.clock,
       names: world.ports.names,
       machineId: world.ports.machineId,
@@ -143,7 +143,6 @@ const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' 
     async () => undefined,
     { warn: message => void hooked.push(message) },
     () => Date.now(),
-    async () => undefined,
   );
   const drain = async (): Promise<number> => await feed.drain();
   /** The owner's reply to an agenda, as the app sends it: by the etag it read, and once per request id. */
@@ -287,6 +286,57 @@ describe('a spec’s yes, through real Asks', () => {
   });
 });
 
+describe('how the owner’s answer to a spec reads in the topic Log (review 4042 r1)', () => {
+  /** What the topic's summary says of one agenda, read through the real Asks. */
+  const summaryOf = async (topic: string, agenda: string) =>
+    (await topics.readTopic(topic as never, { existing: false }))?.agendas.find(each => each.id === agenda);
+
+  const answered = async (task: TaskId, choice: string, text?: string) => {
+    const { made, world, wiring, drain, reply, agendaOf } = await rigged([{ id: task, askedBy: 'person' }]);
+    await wiring.service.write(task, { markdown: spec() }, OWNER);
+    const agenda = await agendaOf(`board.spec:${task}:v1`);
+    await reply(agenda, choice, text);
+    const recorded = await summaryOf(made.id, agenda);
+    // The owner's answer is recorded, with its closing time, BEFORE the board hears of it: the feed only adds what came of it.
+    expect(recorded).toMatchObject({ state: 'answered' });
+    expect(recorded?.closeReason).toBeUndefined();
+    await drain();
+    const read = await topics.readAgenda(agenda as never, { existing: false });
+    return { made, world, agenda, recorded, now: await summaryOf(made.id, agenda), read };
+  };
+
+  test('Approve on the agenda: the row reads approved, the answer and the time it ended stay', async () => {
+    const { world, recorded, now, read } = await answered(id(31), 'approve');
+    expect(world.store.cards.get(id(31))?.work?.stage).toBe('work');
+    expect(now).toMatchObject({ state: 'answered', closeReason: 'approved', closedAt: recorded?.closedAt });
+    expect(read?.closedAs).toBe('answered');
+  });
+
+  test('Change: the row says changes were asked, not "answered"; the note and the answer stay', async () => {
+    const { world, recorded, now, read } = await answered(id(32), 'change', 'make it smaller');
+    expect(world.store.cards.get(id(32))?.work?.stage).toBe('spec');
+    expect(now).toMatchObject({ state: 'answered', closeReason: 'changes-asked', closedAt: recorded?.closedAt });
+    expect(read?.closedAs).toBe('answered');
+  });
+
+  test('Not now: the row says not now, not "answered"; the task is parked', async () => {
+    const { world, recorded, now } = await answered(id(33), 'not-now');
+    expect(world.store.cards.get(id(33))?.work?.stage).toBe('parked');
+    expect(now).toMatchObject({ state: 'answered', closeReason: 'not-now', closedAt: recorded?.closedAt });
+  });
+
+  test('the board hearing the same answer again changes nothing: the first outcome stands', async () => {
+    const { made, wiring, drain, reply, agendaOf } = await rigged([{ id: id(34), askedBy: 'person' }]);
+    await wiring.service.write(id(34), { markdown: spec() }, OWNER);
+    const agenda = await agendaOf('board.spec:F34:v1');
+    await reply(agenda, 'change');
+    await drain();
+    for (const row of (await boardView().answers({})).rows)
+      await wiring.apply(entryOfKey(row.raiseKey ?? ''), row as never, true);
+    expect((await summaryOf(made.id, agenda))?.closeReason).toBe('changes-asked');
+  });
+});
+
 describe('a task made the normal way reaches the owner’s approval in the real Asks inbox (r6)', () => {
   test('create as the owner, triage, write a make spec: the yes is on the project’s standing topic; Approve approves it; nothing is hand-written', async () => {
     const world = workWorld([]);
@@ -294,7 +344,6 @@ describe('a task made the normal way reaches the owner’s approval in the real 
     const wiring = specWiring({
       ports: {
         store: world.store,
-        lanes: world.ports.lanes,
         clock: world.ports.clock,
         names: world.ports.names,
         machineId: world.ports.machineId,
@@ -326,7 +375,6 @@ describe('a task made the normal way reaches the owner’s approval in the real 
       async () => undefined,
       { warn: () => undefined },
       () => Date.now(),
-      async () => undefined,
     );
     view.registerSource({
       apply: async (answer: ApplyingAnswer) => {
@@ -440,6 +488,11 @@ describe('Approve in place, over the real board and the real Asks', () => {
     expect(task?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
     // The row leaves: the agenda the spec raised is no longer open on the topic.
     expect(await openRows(made.id)).toEqual([]);
+    // The topic's Log words how it ended: approved (Asks keeps it in the dismissed state; the reason is what the Log reads).
+    const ended = (await topics.readTopic(made.id as never, { existing: false }))?.agendas.find(
+      each => each.id === waiting.agenda,
+    );
+    expect(ended).toMatchObject({ state: 'dismissed', closeReason: 'approved' });
     expect(await wiring.service.approvalState(id(21), OWNER)).toMatchObject({ state: 'approved', canApprove: false });
   });
 
@@ -461,6 +514,10 @@ describe('Approve in place, over the real board and the real Asks', () => {
     });
     // Only the new version's question stands, and it is the agenda the state names now (not the first version's).
     const rows = await openRows(made.id);
+    const replaced = (await topics.readTopic(made.id as never, { existing: false }))?.agendas.filter(
+      each => each.state !== 'open',
+    );
+    expect(replaced?.map(each => each.closeReason)).toEqual(['superseded']);
     expect(rows).toHaveLength(1);
     expect((await wiring.service.approvalState(id(22), OWNER)).agenda).toBe(rows[0]?.id);
   });

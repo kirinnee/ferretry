@@ -10,12 +10,16 @@ function register({
   ferrets,
   nowMs,
   stopIf,
+  terminals,
   ladderHeld,
   boundedHold,
   currentConfig,
   late,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'ladderHeld' | 'boundedHold' | 'currentConfig'> & {
-  readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop'>;
+}: Pick<
+  WardenContext,
+  'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'terminals' | 'ladderHeld' | 'boundedHold' | 'currentConfig'
+> & {
+  readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop' | 'outage'>;
 }) {
   const stopCheck = new WardenStopCheck({
     allowed: async () => {
@@ -26,6 +30,15 @@ function register({
       const found = await ferrets.get(ferret as FerretId).catch(() => 'unreadable' as const);
       if (found === 'unreadable') return 'unknown';
       return found === undefined || found.state === 'stopped' ? 'ended' : 'live';
+    },
+    // Terminals' read-only look at the pane the attach proof names: a readable screen, or a tool command under it.
+    // Nothing proved (no Terminals, a pane that could not be read) is nothing: it never reads as a survivor.
+    survivor: async ferret => {
+      const sample = await terminals()
+        ?.liveness(ferret as FerretId)
+        .catch(() => undefined);
+      if (sample?.subprocessAlive === true) return 'a command is still running under its pane';
+      return sample?.paneHash !== undefined || sample?.pane !== undefined ? 'its pane is still open' : undefined;
     },
     launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
@@ -49,7 +62,11 @@ function register({
         if (checkingStops || stopped() || stopCheck.watching === 0) return;
         checkingStops = true;
         try {
-          await late.loop.exclusive(async () => await stopCheck.check());
+          // Asked INSIDE the serialized section, right before the follow-up: while the internet is down it is neither looked at nor spent.
+          await late.loop.exclusive(async () => {
+            if (stopped() || (await late.outage.offlineNow())) return;
+            await stopCheck.check();
+          });
         } catch (error) {
           kernel.log.warn('warden: a stop check failed', { error: String(error) });
         } finally {

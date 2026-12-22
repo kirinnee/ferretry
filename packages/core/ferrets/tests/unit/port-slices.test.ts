@@ -12,6 +12,7 @@ import type { HarnessHistorySource } from '../../contract/history.ts';
 import type { FerretState, FerretSummary, HarnessKey, PackId } from '../../contract/ids.ts';
 import type { ConversationImport, HarnessFacts, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
 import type { LaunchOrigin } from '../../contract/launch-origin.ts';
+import type { LaunchRecord } from '../../contract/state/launch-record.state.ts';
 import type { RelocatedFile, RelocationSource } from '../../contract/ports/reads.port.ts';
 import type {
   RepoWorktreeListResponse,
@@ -26,6 +27,7 @@ import type {
   FerretFolderListing,
   FerretHarness,
   FerretIngestEvidence,
+  FerretLoginTimeline,
   FerretPaneLimit,
   FerretPrompt,
   FerretRuntimeRecord,
@@ -47,6 +49,7 @@ import type {
   StartReservation,
   StopOnly,
 } from '../../contract/port.ts';
+import type { AgentJob } from '../../contract/move.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
 import type { CompactAt } from '../../contract/view/compact-at.ts';
 
@@ -99,7 +102,7 @@ interface FerretsApiAtBase {
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
   causes?(ferret: FerretId): Promise<FerretCausesRead>;
   bootId?(): Promise<string | undefined>;
-  repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
+  repoWorktrees?(commonDir: string, only?: string): Promise<RepoWorktreeListResponse>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
   removeProjectWorktree?(request: ProjectWorktreeRemovalRequest): Promise<RemovedWorktree>;
@@ -108,6 +111,7 @@ interface FerretsApiAtBase {
   lastAutoResume?(): Promise<AutoResumeReport | null>;
   displayModel?(ferret: FerretId): Promise<string | undefined>;
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
+  loginTimeline?(ferret: FerretId): Promise<FerretLoginTimeline | undefined>;
   turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined>;
   harness?(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined>;
   turns?(ferret: FerretId, caller?: FerretId): Promise<FerretTurns | undefined>;
@@ -120,6 +124,7 @@ interface FerretsApiAtBase {
     caller?: FerretId,
   ): Promise<Result<FerretSummary, MoveFailure>>;
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
+  backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
   compactAt?(ferret: FerretId, caller?: FerretId): Promise<CompactAt | undefined>;
   setCompactAt?(ferret: FerretId, value: CompactAt | undefined, caller?: FerretId): Promise<void>;
   paneLimits?(): Promise<readonly FerretPaneLimit[]>;
@@ -137,16 +142,45 @@ interface FerretsApiAtBase {
     to: { readonly daemonId: string; readonly ferretId: string; readonly machine: string },
   ): Promise<void>;
   forks?: ForksApi['forks'];
+  launchRecord?(ferret: FerretId): Promise<LaunchRecord | undefined>;
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly tailSend?: TailApi['tailSend'];
+  readonly tailPage?: TailApi['tailPage'];
+  readonly tailAfter?: TailApi['tailAfter'];
+  readonly tailAround?: TailApi['tailAround'];
+  readonly tailSearch?: TailApi['tailSearch'];
+  readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
+  readonly tailProcess?: TailApi['tailProcess'];
+  readonly tailHost?: TailApi['tailHost'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
+  archivedFerrets?(): readonly FerretId[] | undefined;
+  foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** Preserve the pre-split surface; the approved trashPaths addition is exercised by the safe-trash tests. */
-const composedIsTheBaseInterface: Equal<FerretsApiAtBase, Omit<FerretsApi, 'trashPaths'>> = true;
+/** Pins the pre-split interface, excluding the additive trash methods (`trashPaths` is exercised by the safe-trash tests). */
+const composedIsTheBaseInterface: Equal<
+  FerretsApiAtBase,
+  Omit<
+    FerretsApi,
+    | 'trashPaths'
+    | 'worktreeTrashCandidates'
+    | 'checkWorktreeTrash'
+    | 'trashWorktree'
+    | 'listTrashed'
+    | 'restoreWorktree'
+    | 'purgeTrashed'
+    | 'recordScratch'
+    | 'scratchTrashCandidates'
+    | 'trashScratch'
+    | 'listTrashedScratch'
+    | 'restoreScratch'
+    | 'purgeScratch'
+  >
+> = true;
 
 test('FerretsApi is the interface it was before it was split into slices', () => {
   expect(composedIsTheBaseInterface).toBe(true);

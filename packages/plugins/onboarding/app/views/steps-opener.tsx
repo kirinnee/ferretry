@@ -14,21 +14,40 @@
  *   the entry Access navigated to (v4 went to setup instead of home), so Back never lands on a second one.
  * - As v4 did, a machine that is already set up (the steps answer says `setUp`: it has a runtime) and has no recorded
  *   step answers is skipped. The daemon reads that fact from Runtimes; Runtimes off means `setUp: false`.
+ * - A machine whose steps cannot be READ (an error, an answer of the wrong shape, no answer in time) opens nothing too, but it is
+ *   said out loud: one quiet line, "could not read this machine's setup", with Try again. It never claims the machine is set up or
+ *   is not, because it does not know; nothing blocks, so a machine that is set up is still just open.
  */
 
 import { type DeviceViewProps, useDevicePaired, useEveryDaemon, useOptionalRouter } from '@ferretry/app';
-import { useEffect, useRef } from 'react';
-import { sideOf } from '../../contract/index.ts';
-import { onboardingScreen } from '../onboarding-screen.ts';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { OnboardingEndpoints, sideOf } from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
 import { unfinishedProjectSetup } from '../features/setup-flow/project-resume.ts';
 import { browserLedgerStorage } from '../features/setup-flow/use-setup-flow.ts';
+import { UnreadNotice, type UnreadBlock } from './unread-notice.tsx';
 
 /** How long a machine counts as just paired after its pairing page handed over to a new document (the passkey offer can take minutes). */
 const JUST_PAIRED_MS = 10 * 60 * 1000;
 
-export function createStepsOpener() {
-  return function StepsOpener({ navigate }: DeviceViewProps): null {
+/** How long a machine may stay silent about its steps before the read counts as failed. */
+const READ_WAIT_MS = 15_000;
+
+/** A machine with a notice: its setup could not be read, or a late Try again found setup unfinished after the person moved on. */
+interface Notice {
+  readonly daemon: string;
+  readonly kind: 'unread' | 'waiting';
+}
+
+/** What the opener may be handed (a test shortens the wait). */
+export interface StepsOpenerDeps {
+  readonly readWaitMs?: number;
+}
+
+export function createStepsOpener(deps: StepsOpenerDeps = {}) {
+  const readWaitMs = deps.readWaitMs ?? READ_WAIT_MS;
+  return function StepsOpener({ navigate }: DeviceViewProps): ReactNode {
     const paired = useDevicePaired().daemons;
     const rows = useEveryDaemon();
     // The machines paired before this view first drew, then the ones it has decided about.
@@ -69,6 +88,86 @@ export function createStepsOpener() {
     useEffect(() => {
       if (onFlow) resumed.current = true;
     }, [onFlow]);
+    // The machines with a notice: their steps could not be read (`unread`), or a Try again found setup unfinished after the person had moved on (`waiting`).
+    const [notices, setNotices] = useState<readonly Notice[]>([]);
+    // The machine a Try again is reading now (one read at a time: a second press does nothing), and why one could not start.
+    const [trying, setTrying] = useState<string | undefined>(undefined);
+    const [blocked, setBlocked] = useState<{ readonly daemon: string; readonly why: UnreadBlock } | undefined>(
+      undefined,
+    );
+    const alive = useRef(true);
+    useEffect(() => {
+      alive.current = true;
+      return () => {
+        alive.current = false;
+      };
+    }, []);
+    // WHICH READ COUNTS: every read of a machine takes the next number, and only the latest one is heard. Dismissing a notice, a machine
+    // that went away and a machine's own setup page take a number too, so a read that is still out can neither open a page nor bring a notice back.
+    const generation = useRef(new Map<string, number>());
+    // WHERE THE PERSON IS: the history entry AND the address (a replace keeps the entry but is another page).
+    const where = (): string => `${router?.entryKey ?? ''}|${window.location.pathname}${window.location.search}`;
+    const whereNow = useRef(where);
+    whereNow.current = where;
+    const letGo = useCallback((daemon: string): void => {
+      generation.current.set(daemon, (generation.current.get(daemon) ?? 0) + 1);
+      setTrying(now => (now === daemon ? undefined : now));
+      setBlocked(now => (now?.daemon === daemon ? undefined : now));
+      setNotices(now =>
+        now.some(notice => notice.daemon === daemon) ? now.filter(notice => notice.daemon !== daemon) : now,
+      );
+    }, []);
+    /**
+     * Reads one machine's steps (an answer, a wrong shape and no answer in time are all a failed read) and opens its setup if something
+     * waits. `from` is the page a Try again was pressed on: a late answer opens setup by itself only if the person is still there.
+     */
+    const read = useCallback((daemon: string, client: Parameters<typeof endpointsClient>[1], from?: string): void => {
+      const mine = (generation.current.get(daemon) ?? 0) + 1;
+      generation.current.set(daemon, mine);
+      const heard = (): boolean => alive.current && generation.current.get(daemon) === mine;
+      const answer = new Promise<
+        Awaited<ReturnType<ReturnType<typeof endpointsClient<typeof OnboardingEndpoints>>['view']>>
+      >((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('no answer')), readWaitMs);
+        endpointsClient(OnboardingEndpoints, client)
+          .view()
+          .then(
+            view => {
+              clearTimeout(timer);
+              resolve(view);
+            },
+            (error: unknown) => {
+              clearTimeout(timer);
+              reject(error);
+            },
+          );
+      });
+      answer.then(
+        view => {
+          if (!heard()) return;
+          setTrying(now => (now === daemon ? undefined : now));
+          setNotices(now => now.filter(notice => notice.daemon !== daemon));
+          const waiting = view.steps.filter(step => sideOf(step) === 'daemon' && step.state === 'pending');
+          if (view.complete || waiting.length === 0) return;
+          // v4 skipped a set-up machine that has no step answers recorded (every step still `pending`).
+          if (view.setUp && waiting.length === view.steps.filter(step => sideOf(step) === 'daemon').length) return;
+          // A Try again answered late must not pull the person away from what they moved on to: the notice says it and offers the way.
+          if (from !== undefined && whereNow.current() !== from) {
+            setNotices(now => [...now, { daemon, kind: 'waiting' }]);
+            return;
+          }
+          go.current(setupFlowHref(daemon, { phase: 'daemon', journey: 'add-daemon' }), { replace: true });
+        },
+        () => {
+          // A machine that cannot say what is left opens nothing, and says so: the person is never left guessing.
+          if (!heard()) return;
+          setTrying(now => (now === daemon ? undefined : now));
+          setNotices(now =>
+            now.some(notice => notice.daemon === daemon) ? now : [...now, { daemon, kind: 'unread' }],
+          );
+        },
+      );
+    }, []);
     useEffect(() => {
       for (const row of rows) {
         if (row.locked) seenLocked.current.add(row.daemon);
@@ -76,22 +175,54 @@ export function createStepsOpener() {
         if (!fresh || decided.current.has(row.daemon) || row.locked || !row.online) continue;
         if (!paired.some(machine => machine.daemon === row.daemon)) continue;
         decided.current.add(row.daemon);
-        onboardingScreen(row.client)
-          .load()
-          .then(
-            view => {
-              const waiting = view.steps.filter(step => sideOf(step) === 'daemon' && step.state === 'pending');
-              if (view.complete || waiting.length === 0) return;
-              // v4 skipped a set-up machine that has no step answers recorded (every step still `pending`).
-              if (view.setUp && waiting.length === view.steps.filter(step => sideOf(step) === 'daemon').length) return;
-              go.current(setupFlowHref(row.daemon, { phase: 'daemon', journey: 'add-daemon' }), { replace: true });
-            },
-            () => {
-              // A machine that cannot say what is left opens nothing: the Setup tab is still the way there.
-            },
-          );
+        read(row.daemon, row.client);
       }
-    }, [paired, rows]);
-    return null;
+    }, [paired, rows, read]);
+    // A machine that was removed meanwhile: its notice goes, and nothing opens for it. One that is back or unlocked: the "right now" words go.
+    useEffect(() => {
+      const known = new Set(paired.map(machine => machine.daemon));
+      for (const daemon of new Set([
+        ...notices.map(notice => notice.daemon),
+        ...(trying === undefined ? [] : [trying]),
+      ]))
+        if (!known.has(daemon)) letGo(daemon);
+      if (blocked !== undefined) {
+        const row = rows.find(candidate => candidate.daemon === blocked.daemon);
+        if (row?.online && !row.locked) setBlocked(undefined);
+      }
+    }, [paired, rows, notices, trying, blocked, letGo]);
+    // A machine's own setup pages hide its notice, and once setup was read there the notice is cleared.
+    const flowOf = onFlow && router?.route.kind === 'screen' ? router.route.daemon : undefined;
+    useEffect(() => {
+      if (flowOf !== undefined && notices.some(notice => notice.daemon === flowOf)) letGo(flowOf);
+    }, [flowOf, notices, letGo]);
+    const first = notices[0];
+    if (first === undefined) return null;
+    const name = paired.find(machine => machine.daemon === first.daemon)?.title ?? 'this machine';
+    const retry = (): void => {
+      if (trying !== undefined) return;
+      const row = rows.find(candidate => candidate.daemon === first.daemon);
+      // A machine that cannot be reached now is said so in the line, never a press that does nothing.
+      if (row === undefined || row.locked || !row.online) {
+        setBlocked({ daemon: first.daemon, why: row?.locked === true ? 'locked' : 'offline' });
+        return;
+      }
+      setBlocked(undefined);
+      setTrying(first.daemon);
+      read(first.daemon, row.client, whereNow.current());
+    };
+    return (
+      <UnreadNotice
+        key={`${first.daemon}:${first.kind}`}
+        machine={name}
+        kind={first.kind}
+        trying={trying === first.daemon}
+        {...(blocked?.daemon === first.daemon ? { blocked: blocked.why } : {})}
+        onRetry={retry}
+        // The notice stays until the page has really changed: it clears itself on that machine's own setup page (below).
+        onOpen={() => go.current(setupFlowHref(first.daemon, { phase: 'daemon', journey: 'add-daemon' }))}
+        onDismiss={() => letGo(first.daemon)}
+      />
+    );
   };
 }

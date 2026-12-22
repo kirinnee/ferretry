@@ -17,6 +17,7 @@ import {
 import type { AuditSink } from '../local-ports.ts';
 import { SecureCopyError } from './errors.ts';
 import { hostOfOrigin, suggestedSecretName } from './suggested-names.ts';
+import type { CopyAccountSaves } from './account-saves.ts';
 import type { SecureCopyService } from './service.ts';
 
 /**
@@ -40,6 +41,8 @@ export interface SecureCopyToolDeps {
   /** The vault redactor, over every sentence on its way out. */
   readonly redact: (text: string) => Promise<string>;
   readonly audit: AuditSink;
+  /** The owner-saved account destination (W2-4b); absent, a paste onto an account is not available. */
+  readonly accountSaves?: CopyAccountSaves;
 }
 
 const NOT_AN_AGENT = 'Only an agent uses secure copy: a person can read the value themselves.';
@@ -182,6 +185,19 @@ export function secureCopyTools(deps: SecureCopyToolDeps): {
     const handle = copyHandle(name);
     const source = { kind: 'sealed' as const, name };
     const expires = call.expiresInSeconds === undefined ? {} : { expiresInSeconds: call.expiresInSeconds };
+    if (call.to.kind === 'account') {
+      // The owner's one Save is the permission; the write is Accounts' own, so this raises an ask and no input request.
+      if (deps.accountSaves === undefined)
+        throw new SecureCopyError('unavailable', 'Saving onto an account is not available on this daemon.');
+      if (!(await deps.mayControl(ferret, 'terminal')))
+        throw new SecureCopyError('forbidden', agentControlRefusal('terminal'));
+      const text = await deps.accountSaves.raise(ferret, name, call.to);
+      await record('secure_paste', ferret, 'succeeded', {
+        to: 'account',
+        ...(call.to.account === undefined ? {} : { account: call.to.account }),
+      });
+      return { text };
+    }
     let raise: InputRaise;
     let where: string;
     let secretAudit: AuditDetail = {};

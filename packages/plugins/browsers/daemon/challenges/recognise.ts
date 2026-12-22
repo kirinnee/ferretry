@@ -1,6 +1,7 @@
 import type { PageFacts } from '@ferretry/core-vault/contract';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
 import type { BrowserStepEvidence, BrowserStepInput } from '../../contract/step.ts';
+import { readChange } from './change-reader.ts';
 import { CONSENT_LINE_MAX, CONSENT_LINES_MAX, readStep } from './step-reader.ts';
 import { getDomain } from 'tldts';
 
@@ -205,6 +206,7 @@ export function recogniseBrowserChallenge(evidence: BrowserChallengeEvidence): B
  */
 export const loginEvidenceSource = (names: readonly string[]): string => `() => {
   const names = ${JSON.stringify(names.map(name => name.toLowerCase()))};
+  const accountNames = ${JSON.stringify(names)};
   const shown = element => {
     const box = element.getBoundingClientRect();
     const style = getComputedStyle(element);
@@ -231,6 +233,37 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       return [{ selector: path(input), role: 'username' }];
     return [];
   });
+  // A site's passwordrules text is read WHOLE here and only its bounded summary leaves the page: at most two numbers and four
+  // named classes. A rule too long to read, or whose work would not fit, is "unreadable": the reply says so and never carries the text.
+  const classNames = ['upper', 'lower', 'digit', 'special'];
+  const count = text => /^\\d+$/u.test(text.trim()) ? Math.min(Number.MAX_SAFE_INTEGER, Number(text.trim())) : undefined;
+  const summarise = text => {
+    if (text === '') return undefined;
+    if (text.length > ${PASSWORD_RULES_MAX}) return null;
+    let minLength; let maxLength; let allowed; const required = [];
+    for (const part of text.split(';')) {
+      const colon = part.indexOf(':');
+      if (colon < 0) continue;
+      const name = part.slice(0, colon).trim().toLowerCase();
+      const value = part.slice(colon + 1).trim();
+      const length = count(value);
+      if (name === 'minlength' && length !== undefined) minLength = Math.max(minLength === undefined ? 0 : minLength, length);
+      if (name === 'maxlength' && length !== undefined) maxLength = Math.min(maxLength === undefined ? length : maxLength, length);
+      if (name !== 'allowed' && name !== 'required') continue;
+      const named = value.toLowerCase().split(',').flatMap(token => {
+        const word = token.trim();
+        return word === 'ascii-printable' || word === 'unicode' ? classNames : classNames.filter(each => each === word);
+      });
+      if (name === 'allowed') allowed = (allowed || []).concat(named); else required.push(...named);
+    }
+    const classes = allowed === undefined ? undefined : classNames.filter(each => allowed.includes(each) || required.includes(each));
+    if (minLength === undefined && maxLength === undefined && classes === undefined) return undefined;
+    return { ...(minLength === undefined ? {} : { minLength }), ...(maxLength === undefined ? {} : { maxLength }), ...(classes === undefined ? {} : { classes }) };
+  };
+  const rulesOf = input => {
+    const summary = summarise(input.getAttribute('passwordrules') || '');
+    return summary === null ? { rulesUnreadable: true } : summary === undefined ? {} : { rules: summary };
+  };
   const labelOf = input => {
     const by = input.getAttribute('aria-labelledby');
     const named = by ? by.split(/\\s+/).map(id => (document.getElementById(id) || {}).innerText || '').join(' ') : '';
@@ -240,7 +273,8 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   const inputs = [...document.querySelectorAll('input')].filter(shown).slice(0, 12).map(input => ({
     selector: path(input), role: input.getAttribute('role') || '', type: input.getAttribute('type') || 'text', autocomplete: input.getAttribute('autocomplete') || '',
     label: labelOf(input), name: input.name || '', id: input.id || '', inputmode: input.getAttribute('inputmode') || '',
-    maxlength: input.getAttribute('maxlength') || '', formAction: input.form ? hostOf(input.form.action) : '',
+    maxlength: input.getAttribute('maxlength') || '', minlength: input.getAttribute('minlength') || '',
+    ...rulesOf(input), formAction: input.form ? hostOf(input.form.action) : '',
   }));
   const pageText = (document.body ? document.body.innerText : '').slice(0, 32000);
   // A consent screen is OAuth-shaped: an authorize address (where "accept" may be the button), or a form or dialog that owns
@@ -272,8 +306,42 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
       return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
-  return { host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
+  // Only the active session's own, explicitly named account area can identify it. A name elsewhere on the page, or even
+  // an ordinary username next to a logout link, says nothing about which account authenticated in this fresh context.
+  const sessionSelector = ['nav', 'section', 'header', 'aside', 'form', '[role=navigation]', '[role=menu]', '[role=region]']
+    .flatMap(selector => [selector + '[aria-label]', selector + '[aria-labelledby]']).join(', ');
+  const sessionArea = element => element.closest(sessionSelector);
+  const sessionName = area => {
+    const by = area.getAttribute('aria-labelledby');
+    const references = by ? by.trim().split(/\\s+/).map(id => document.getElementById(id)).filter(Boolean) : [];
+    return (references.length > 0 ? references.map(element => element.textContent || '').join(' ') : area.getAttribute('aria-label') || '')
+      .replace(/\\s+/g, ' ').trim();
+  };
+  const namedSession = area => /^(?:account|your account|current account|session|user account)$/i.test(sessionName(area));
+  const signOuts = [...document.querySelectorAll('a, button, [role=button]')].filter(shown)
+    .filter(element => /^(?:sign out|log out|logout)$/i.test((element.innerText || element.getAttribute('aria-label') || '').trim()));
+  const area = signOuts.length === 1 ? sessionArea(signOuts[0]) : null;
+  const sessionNamed = area && shown(area) && namedSession(area);
+  // A shared sign-out says nothing about how many identities are active. Read every explicitly named session area,
+  // while keeping public content, unrelated regions and editable statements outside this evidence.
+  const statements = region => [...region.querySelectorAll('p, span, a, [aria-label]')].filter(shown)
+      .filter(element => sessionArea(element) === region && (!element.closest('form') || element.closest('form') === region) && !element.closest('input, textarea, [contenteditable]:not([contenteditable=false])') && !element.querySelector('input, textarea, [contenteditable]:not([contenteditable=false])'))
+      .map(element => ({ region, text: (element.innerText || '').replace(/\\s+/g, ' ').trim() }))
+      .filter(entry => /^signed in as\\s+\\S/i.test(entry.text));
+  const regions = [...document.querySelectorAll(sessionSelector)].filter(shown);
+  const unresolved = regions.some(region => sessionName(region) === '' && statements(region).length > 0);
+  const identities = sessionNamed ? regions.filter(namedSession).flatMap(statements) : [];
+  const identity = !unresolved && identities.length === 1 && identities[0].region === area ? identities[0].text.replace(/^signed in as\\s+/i, '') : undefined;
+  const accounts = accountNames.flatMap((name, index) => identity === name ? [index] : []);
+  const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
+  // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
+  return JSON.stringify(answer).length > ${LOGIN_REPLY_MAX} ? { host: location.host, url: location.href, unreadable: true } : answer;
 }`;
+
+/** The longest passwordrules text the page reads; a longer one is unreadable (never clipped, never sent). */
+export const PASSWORD_RULES_MAX = 16_384;
+/** The largest reply the page sends; the worker clips at {@link PAGE_SCRIPT_MAX_RESULT_CHARS}, so this stays well under. */
+const LOGIN_REPLY_MAX = 150_000;
 
 /** A passkey, a security key or "confirm it's you": the page wants a person, so nothing is pressed for them. */
 const VERIFY_WORDING =
@@ -298,6 +366,8 @@ const nonEmpty = (value: unknown, max: number): value is string =>
 export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
   if (!isRecord(read) || !nonEmpty(read.host, 255) || !nonEmpty(read.url, 8192)) return undefined;
   const address = parsed(read.url);
+  if (read.unreadable === true && address !== undefined && ['http:', 'https:'].includes(address.protocol))
+    return unreadableFacts(address.href, read.host);
   if (
     address === undefined ||
     !['http:', 'https:'].includes(address.protocol) ||
@@ -321,14 +391,19 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
         ...(Array.isArray(each.mentions) ? { mentions: each.mentions.filter(Number.isSafeInteger).slice(0, 8) } : {}),
       });
   const verify = typeof read.text === 'string' && VERIFY_WORDING.test(read.text);
+  const inputs = stepInputs(read.inputs);
+  const change = readChange({ inputs, verify });
   const chooser =
     loginAddress(address.href) ||
     (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text));
   return {
+    ...(Array.isArray(read.accounts)
+      ? { accounts: read.accounts.filter(index => Number.isSafeInteger(index) && index >= 0).slice(0, 8) }
+      : {}),
     url: address.href,
     host: read.host.toLowerCase(),
     step: readStep({
-      inputs: stepInputs(read.inputs),
+      inputs,
       buttons,
       chooser,
       verify,
@@ -342,6 +417,22 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
     login:
       fields.some(field => field.role === 'password') || buttons.some(button => SIGN_IN_WORDING.test(button.label)),
     chooser,
+    ...(change.kind === 'form' ? { change } : {}),
+  };
+}
+
+/** A page whose reply could not be read whole: nothing but a refusal to generate (`unreadable`) and where it was. */
+export function unreadableFacts(url: string, host: string): BrowserLoginFacts {
+  return {
+    url,
+    host: host.toLowerCase(),
+    step: { kind: 'password', fields: [], limits: { unreadable: true } },
+    passwordForm: false,
+    fields: [],
+    buttons: [],
+    verify: false,
+    login: false,
+    chooser: false,
   };
 }
 
@@ -357,15 +448,32 @@ function consentOf(read: readonly unknown[], said: boolean): Pick<BrowserStepEvi
 }
 
 const STEP_INPUTS_MAX = 12;
+const RULE_CLASSES = ['upper', 'lower', 'digit', 'special'] as const;
 
-/** The boxes the page read answered: each attribute a bounded string, anything else dropped (a box with no selector is no box). */
+/** The summary a page sent for a field's rules, or nothing when it is not exactly that shape (never the text itself). */
+function rulesSummary(read: unknown): BrowserStepInput['rules'] {
+  if (!isRecord(read)) return undefined;
+  const number = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  const [minLength, maxLength] = [number(read.minLength), number(read.maxLength)];
+  const classes = Array.isArray(read.classes)
+    ? RULE_CLASSES.filter(name => (read.classes as unknown[]).includes(name))
+    : undefined;
+  return {
+    ...(minLength === undefined ? {} : { minLength }),
+    ...(maxLength === undefined ? {} : { maxLength }),
+    ...(classes === undefined ? {} : { classes: [...classes] }),
+  };
+}
+
+/** The boxes the page read answered: text is bounded; the page has already reduced password rules to their bounded summary. */
 function stepInputs(read: unknown): BrowserStepInput[] {
   const word = (value: unknown): string | undefined =>
     typeof value === 'string' && value !== '' ? value.slice(0, 128) : undefined;
   const boxes: BrowserStepInput[] = [];
   for (const each of Array.isArray(read) ? read.slice(0, STEP_INPUTS_MAX) : []) {
     if (!isRecord(each) || !nonEmpty(each.selector, 512)) continue;
-    const [type, autocomplete, label, name, id, inputmode, maxlength, formAction, role] = [
+    const [type, autocomplete, label, name, id, inputmode, maxlength, minlength, formAction, role] = [
       'type',
       'autocomplete',
       'label',
@@ -373,9 +481,12 @@ function stepInputs(read: unknown): BrowserStepInput[] {
       'id',
       'inputmode',
       'maxlength',
+      'minlength',
       'formAction',
       'role',
     ].map(key => word(each[key]));
+    const rules = rulesSummary(each.rules);
+    const rulesUnreadable = each.rulesUnreadable === true;
     boxes.push({
       selector: each.selector,
       ...(role === undefined ? {} : { role }),
@@ -386,6 +497,9 @@ function stepInputs(read: unknown): BrowserStepInput[] {
       ...(id === undefined ? {} : { id }),
       ...(inputmode === undefined ? {} : { inputmode }),
       ...(maxlength === undefined ? {} : { maxlength }),
+      ...(minlength === undefined ? {} : { minlength }),
+      ...(rules === undefined ? {} : { rules }),
+      ...(rulesUnreadable ? { rulesUnreadable } : {}),
       ...(formAction === undefined ? {} : { formAction }),
     });
   }

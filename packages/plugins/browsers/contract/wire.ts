@@ -277,6 +277,8 @@ export const BrowserIdentitySettingSchema = z
     stealth: z.literal(false).optional(),
     engine: BrowserEngineSchema.optional(),
     proxy: BrowserProxySettingSchema.optional(),
+    /** Explicit direct for this identity, even while the machine switch is on. */
+    proxyDirect: z.literal(true).optional(),
     /**
      * Turns the proxy pool ON for this identity (docs/proxies.md): `sticky` keeps one proxy, `rotate` takes the next one
      * each session. Absent (with no `pool`): the pool is not used and the identity goes as it did before the pool.
@@ -288,6 +290,15 @@ export const BrowserIdentitySettingSchema = z
     machine: BrowserMachineSchema.optional(),
   })
   .superRefine((value, context) => {
+    if (
+      value.proxyDirect === true &&
+      (value.proxy !== undefined || value.pool !== undefined || value.proxyMode !== undefined)
+    )
+      context.addIssue({
+        code: 'custom',
+        message: 'choose direct or a proxy for this identity',
+        path: ['proxyDirect'],
+      });
     if (value.proxy !== undefined && (value.proxyMode !== undefined || value.pool !== undefined))
       context.addIssue({
         code: 'custom',
@@ -430,6 +441,6 @@ export type OpenUrlRequest = z.infer<typeof OpenUrlRequestSchema>;
 /** The answer carries the host and nothing else, so a link with a token in its query never travels back out. */
 export const OpenUrlViewSchema = z.strictObject({
   opened: z.literal(true),
-  host: z.string().min(1).max(253),
+  host: z.string().min(1).max(OPEN_URL_MAX_LENGTH),
 });
 export type OpenUrlView = z.infer<typeof OpenUrlViewSchema>;

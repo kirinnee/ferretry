@@ -164,13 +164,44 @@ describe('what a trip does (pure)', () => {
 
   test('the Inbox item offers the four choices, once per task, run and round', () => {
     const outcome = tripOutcome(trip(['round-cap']));
-    const ask = tripAsk({ task: 'F12', generation: 2, round: 5, outcome, choices: OWNER_CHOICES });
+    const ask = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 5,
+      outcome,
+      choices: OWNER_CHOICES,
+      board: { moved: true },
+    });
     expect(ask.key).toBe('loops.trip:F12:g2:5');
     expect(ask.task).toBe('F12');
     expect(ask.options.map(option => option.choice)).toEqual([...OWNER_CHOICES]);
     expect(ask.options[0]).toEqual({ choice: 'more-rounds', ...CHOICE_WORDS['more-rounds'] });
     expect(ask.title).toContain('stopped after round 5');
     expect(ask.context).toContain('fy round show F12');
+  });
+
+  test('a stalled trip tells the owner how to lift the hold, with the real task id', () => {
+    const ask = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 5,
+      outcome: tripOutcome(trip(['round-cap'])),
+      choices: OWNER_CHOICES,
+      board: { moved: true },
+    });
+    expect(ask.why).toContain(
+      'Your answer records your choice; to free the task for more rounds run `fy task stage F12 work` first',
+    );
+    expect(ask.why).not.toContain('--stage');
+    const failed = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 0,
+      outcome: tripOutcome(trip(['deadline-passed'])),
+      choices: OWNER_CHOICES,
+      board: { moved: true },
+    });
+    expect(failed.why).not.toContain('fy task stage');
   });
 });
 
@@ -191,12 +222,46 @@ describe('contract words', () => {
 });
 
 describe('adapters', () => {
-  test('the board has no stage move until E2: it says so', async () => {
-    const board = boardAdapter(() => undefined);
-    expect(await board.stage('F12', 'stalled', 'why')).toEqual({
+  test('a Board that is off (or has no Work operations) THROWS: the outbox row stays owed, a refusal is never guessed', async () => {
+    const trip = { stage: 'stalled' as const, words: 'why', ask: 'loops.trip:F12:g1:3' };
+    await expect(boardAdapter(() => undefined).stage('F12', trip)).rejects.toThrow('not running');
+    await expect(boardAdapter(() => undefined).built('F12', 'a'.repeat(40), '2:abc')).rejects.toThrow('not running');
+    const without = boardAdapter(() => ({}) as never);
+    await expect(without.stage('F12', trip)).rejects.toThrow('not running');
+  });
+
+  test("a judged pass and a trip go to the Board's own round operations, with the spec VERSION the digest names", async () => {
+    const calls: unknown[] = [];
+    const answers: { ok: boolean }[] = [{ ok: true }, { ok: false }, { ok: true }, { ok: false }];
+    const work = {
+      roundPassed: async (task: string, pass: unknown) => {
+        calls.push(['passed', task, pass]);
+        const next = answers.shift();
+        return next?.ok === true
+          ? { ok: true, value: { outcome: 'moved', stage: 'built' } }
+          : { ok: false, error: { code: 'refused', message: 'its deadline has passed' } };
+      },
+      roundTripped: async (task: string, trip: unknown) => {
+        calls.push(['tripped', task, trip]);
+        const next = answers.shift();
+        return next?.ok === true
+          ? { ok: true, value: { outcome: 'moved', stage: 'stalled' } }
+          : { ok: false, error: { code: 'refused', message: 'F12 is at parked' } };
+      },
+    };
+    const board = boardAdapter(() => ({ work }) as never);
+    const sha = 'a'.repeat(40);
+    expect(await board.built('F12', sha, `3:${'0'.repeat(64)}`)).toEqual({ moved: true });
+    expect(await board.built('F12', sha, `3:${'0'.repeat(64)}`)).toEqual({
       moved: false,
-      reason: 'the Board has no stage move yet',
+      reason: 'its deadline has passed',
     });
+    const trip = { stage: 'stalled' as const, words: 'Same needs stayed open.', ask: 'loops.trip:F12:g1:3' };
+    expect(await board.stage('F12', trip)).toEqual({ moved: true });
+    expect(await board.stage('F12', trip)).toEqual({ moved: false, reason: 'F12 is at parked' });
+    expect(calls[0]).toEqual(['passed', 'F12', { sha, specVersion: 3 }]);
+    expect(calls[2]).toEqual(['tripped', 'F12', trip]);
+    await expect(board.built('F12', sha, 'not-a-digest')).rejects.toThrow('names no spec version');
   });
 
   test('the Inbox item is a choice ask the daemon raises about the task, under the trip’s key', async () => {
@@ -210,6 +275,7 @@ describe('adapters', () => {
       round: 3,
       outcome: tripOutcome(trip(['round-cap'])),
       choices: OWNER_CHOICES,
+      board: { moved: true },
     });
     await inboxAdapter(() => asks).raise(ask);
     expect(raised[0]?.input).toMatchObject({

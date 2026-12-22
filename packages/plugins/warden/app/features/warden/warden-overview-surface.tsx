@@ -22,6 +22,7 @@ import type { WardenLeaveDuration } from '../../wire.ts';
 import type { WardenReportTarget } from './warden-overview-model.ts';
 import { type WardenNotice, WardenOverview } from './warden-overview.tsx';
 import { WardenReportDialog, type WardenReportDialogRequest } from './warden-report-dialog.tsx';
+import { CommandRefusals } from './command-refusals.tsx';
 
 export type WardenOverviewClientFactory = WardenClientFactory;
 
@@ -126,6 +127,7 @@ function WardenOverviewBody({
   return (
     <>
       <WardenOverview
+        commandRefusals={<CommandRefusals connection={connection} createClient={createClient} />}
         connection={connection}
         {...(machineName === undefined ? {} : { machineName })}
         status={status}

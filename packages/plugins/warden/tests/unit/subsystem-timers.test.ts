@@ -6,7 +6,7 @@ import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
-test('the feature timers are set and cancelled in the order of before the split, each cancel called bare', () => {
+test('the feature timers preserve their order, including the wait list, each cancel called bare', async () => {
   const fake = fakeKernel({ config: wardenConfig() });
   const trace: string[] = [];
   const clock = {
@@ -28,9 +28,13 @@ test('the feature timers are set and cancelled in the order of before the split,
     usage: () => undefined,
     board: () => undefined,
   }).arm();
-  const order = [30, 5, 10, 60, 30];
+  // The fourth 30 before the hourly one is the stray-login catcher's.
+  // The scratch guard's hourly tick follows the disk guard's.
+  const order = [30, 30, 15, 5, 10, 60, 120, 60, 30, 30, 30, 30, 3600, 3600, 15, 600, 15, 10, 30];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
-  disarm();
+  const settled = disarm();
   expect(trace.slice(0, order.length)).toEqual(order.map(seconds => `cancel ${seconds}`));
+  // Teardown waits for the features' drains: the disarm answers a promise, settled once none has an act in flight.
+  await expect(settled).resolves.toBeUndefined();
 });

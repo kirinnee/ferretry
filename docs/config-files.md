@@ -24,7 +24,7 @@ files' state), each plugin's `contract/` (its file's schema and what a loosening
 | `warden.yaml`                                                                                                                                                                                                                                                                                                                                                           | the Warden: on, its layers (rules always; Jev and LLM opt-in) and their caps — see [The Warden](#the-warden)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `lessons.yaml`                                                                                                                                                                                                                                                                                                                                                          | lessons: `passiveDefault` for new ferrets, the schedule, the miner's agent and the scan miner ([lessons.md](lessons.md)); 4.x called it `learning.yaml`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `writing.yaml`                                                                                                                                                                                                                                                                                                                                                          | the writing prompt every ferret follows for task titles and specs, agenda asks and topic tabs: one `prompt` key, in Durian Markdown ([writing-prompt.md](writing-prompt.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `proxies.yaml`                                                                                                                                                                                                                                                                                                                                                          | the proxy pool (address, `${secret:PROXY_…}` credentials) and the machine switch (`via`, `onDown`, `scope`); a new or re-aimed proxy, `via` newly routed and `onDown: direct` are held ([proxies.md](proxies.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `proxies.yaml`                                                                                                                                                                                                                                                                                                                                                          | the proxy pool (address, `${secret:PROXY_POOL_…}` credentials) and the machine switch (`via`, `onDown`, `scope`); a new or re-aimed proxy, `via` newly routed and `onDown: direct` are held ([proxies.md](proxies.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `packs.yaml`                                                                                                                                                                                                                                                                                                                                                            | Pack mode: on/off, who picks a sub-ferret's model, the sub-ferret `limits`, the start `probe`, and the routing prompt (its `routing` block; 4.x kept that in `models-guide.yaml`) ([pack-mode.md](pack-mode.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `limits.yaml`                                                                                                                                                                                                                                                                                                                                                           | how much of the machine the ferrets may take: `enabled`, `ionice`, `fleet` and `perFerret` caps (`memoryHigh`, `memoryMax`, `swapMax`, `tasksMax`, `cpuWeight`, `cpuPercent`); on by default, every number computed from the machine; a raise, a removed cap, `enabled: false` or `ionice: false` is held for the owner ([ferret-limits.md](ferret-limits.md))                                                                                                                                                                                                                                                                                                                 |
 | `accounts.yaml`                                                                                                                                                                                                                                                                                                                                                         | which account a sign-in input offers first (4.x: `account-defaults.yaml`) — see [Default accounts](#default-accounts); and `switches` (what a ferret may do with each account, by handle: `auto`, `ask-first` or `never`; turning one to `auto` is a loosening, held unless the route proved the owner's `approve-account-default` passkey, [input-requests.md](input-requests.md#the-account-switch)); and `signInApproval` (`app` by default, `passkey`, `off`): how strong a ferret's just-in-time sign-in grant is ([input-requests.md](input-requests.md#the-just-in-time-grant)). Lowering it is a loosening, held unless somebody at the machine or a passkey proved it |
@@ -45,10 +45,14 @@ terminals open is one of them (`terminals.shell`, [terminals.md](terminals.md)).
 `schema` only for a name the daemon listed in `config/.schema/.published.json`, read as a regular file). Every other verb
 asks it, because the daemon owns the checker and the files' state (any `fy` command starts one): `check` and `status`
 read `GET /v1/config/status`, the schema list too, and a pinned `FY_URL` sends `path` and `schema` to the daemon it names;
-`show` one file with its etag, `write` and `confirm` change
+`show` one file with its etag, `write`, `confirm` and `discard` change
 one. `fy config write <file> [--if-match <etag>]` reads the text from stdin and is refused whole unless it checks, with
-every located problem said, and `fy config confirm <file>` names the etag it reviewed. A bare `fy config` is
+every located problem said, and `fy config confirm <file>` names the etag it reviewed; `fy config discard <file>` drops the waiting change by the same etag, and the file goes back to the version in effect. A bare `fy config` is
 `check`. (Declared GAP: `check` and the schema list need the daemon; v4 ran them with it stopped.)
+
+`fy config confirm <file>` SHOWS what waits (the sentences name only what LOOSENS, so it says that ALL of the file goes into effect and where to read it: `fy config show <file>`; a removed file is said as that), asks `[y/N]` (No is the default) and confirms exactly what it showed: after the answer it reads the waiting change AGAIN and confirms only if the etag, the sentences and the key paths are the ones shown (every held removal has the same etag, `absent`). With no terminal it refuses, unless `--etag <full etag>` is the one waiting now (a shortened or old etag is refused; a removal has no etag of its own and is confirmed at a terminal or in Settings › Files); there is no `--yes`. **Declared GAP:** a change can still arrive between that second read and the confirm (a real etag for removals is a daemon change). `fy config confirm` with no file lists what waits, each with its full etag.
+
+`fy config show <file>` prints the file's text as the daemon holds it. When **stdout is a terminal** (stdout alone decides, not stdin; a terminal that does not say which of the two is a terminal is taken as one when it says it is a terminal at all) every control character in it (ESC, a bell, DEL, the C1 range, line and paragraph separators, invisible direction marks) is shown as a visible escape such as `\x1b`, and line breaks and tabs stay, so a comment cannot move the cursor or paint over the lines above it. A lone carriage return (one with no line feed after it) is shown too, because it can overwrite a line; a `\r\n` pair stays. Piped or redirected, the bytes are exactly what the daemon sent, so `fy config show f.yaml > f.yaml.bak` and a script that reads it are unchanged. `--json` at a terminal is the same value with the characters JSON does not escape itself (DEL, the C1 range, line and paragraph separators, direction marks) written as `\uXXXX`; piped it is untouched. `fy mcp show` and `fy harness <harness> settings|hooks show` print file text the same way. **So `fy config show f.yaml | cat` still prints the control characters raw**: `cat` is the one that reaches the terminal, and `fy` cannot see that; use `fy config show f.yaml` at the terminal, or `| cat -v`.
 
 One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
 `fy harness claude-code|codex settings|hooks ls|show|add|edit|rm <name>`. An item is a file, so an `add` or `edit`
@@ -106,12 +110,21 @@ that is not there). Three rules, in order:
    bound applies to a plain `write` loosening from work a call spawned. Only
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
-   one field never puts that held edit into effect; a WHOLE text is the caller's whole text). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
-   a held edit by its etag — at the machine with `fy config confirm <file>`, in the app with a passkey
-   proved for that act (`loosen-config`), or by answering **Allow** on the agenda item a ferret raised with
-   `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
-   confirmation can never put into effect an edit nobody saw. The same item's **Discard change** drops a held
-   edit: the file goes back to the version in effect, or is removed when it never was in effect.
+   one field never puts that held edit into effect; a WHOLE text saved over a held edit that still loosens is held whole, see below). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
+   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app with a passkey
+   proved for that act (`loosen-config`), from Settings › Files or the Requests screen — so a confirmation can never
+   put into effect an edit nobody saw. No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+   The owner DISCARDS a held edit (the file goes back to the version in effect, or is removed when it never was in
+   effect) with `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, or
+   `POST /v1/config/discard`: a person's only (an agent credential is refused), and it asks no passkey of its own,
+   because it only tightens. A discard drops the whole waiting version, so it **also drops everything else saved in
+   the file since then** (the person's own save that waits with it, a hand edit), and every surface says so before:
+   the button and the Request's Refuse ask once more, and `fy config discard` shows what it drops (and says it again
+   after) and discards exactly that etag — asked y/N at a terminal, and without one only with `--etag <etag>`.
+   **The daemon also asks the owner itself:** it raises one Request per held edit, names who made it from the session
+   credential, and ends it when the edit is confirmed, discarded or changed ([agenda.md](agenda.md#the-daemon-asks-the-owner-itself)).
+   Answering that Request confirms nothing: **Allow** is `POST /v1/config/confirm` and **Refuse** is `POST /v1/config/discard`,
+   both a person's, from the Requests screen or Settings › Files.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
@@ -131,11 +144,91 @@ that is not there). Three rules, in order:
    patch replaces a key. The schema, the loosening hold and the judge see the merged versions. The two versions
    are two writes (the version in effect is recorded as accepted, then the held text is written), so a crash
    between them keeps the held edit held and never puts it into effect.
-   Every PATCH of a file with an edit held for the owner — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
+   Every PATCH of a file something waits in — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
-   effect alone, and the held edit, changed, stays held. A WHOLE text is the caller's whole text and replaces the held
-   edit. The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner` (with only
-   the changed keys, or lines, beside a held edit). In every case the caller's change is judged against the version
+   effect alone, and the held edit, changed, stays held.
+
+   **A patch of a file that does NOT CHECK on disk is made to both versions too.**
+   Something may have written a loosening straight onto the disk with a mistake beside it. Nothing is listed as held then,
+   and a patch that replaces the mistake would put that loosening into effect.
+   - The patch is in effect at once. A narrowed grant never waits for somebody else's typo.
+   - If the patch repairs the file, what else loosens in it is held from then on, and named.
+   - If the file still does not check, its text carries the patch too, so a later repair does not undo it. A text that is no
+     mapping at all (not YAML) is left byte for byte.
+   - A patch that would itself have to wait cannot wait in such a file: it is refused with the file's own problem.
+   - A new file that was never in effect: a patch that repairs it is no yes to what it loosens, whoever makes it.
+   - A set (`writeAll`) that still loosens over such a file is refused (`already_held`), and so is a patch in a set over a
+     text that is not YAML (`yaml`): fix the file first.
+
+   **An edit changes the key it names and no other, YAML aliases included.** `&a` and `*a` make two keys one value, so
+   turning one off would turn the other off with it. Where that would happen the edit writes those aliases out in full;
+   every other alias stays. A key written as an alias that repeats a key is refused, like any key written twice.
+
+   **A WHOLE text saved over a file with a change waiting in it is held whole, whoever saves.**
+   Waiting means one of three things: an edit held for the owner, a held removal,
+   or an edit on disk that does not check yet (its loosening waits behind a bad key, so repairing that key is no different).
+   The text is judged against the version in effect.
+   If it still loosens anything, a new `${secret:NAME}` reference included, it is held.
+   A passkey proof, the unlock and the host admin do not change that, with Gate's yes or without it.
+
+   Why: the text on disk is the waiting edit with the saver's own line in it.
+   A "yes" to that text would be a "yes" to a sentence nobody read.
+   - Nothing is compared with the waiting sentences. A waiting 5000 does not make a saved 4999 safe.
+   - The judge is not asked, so a passkey proof is not spent on a save that is held anyway.
+   - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
+   - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
+   - A removal never puts a waiting edit into effect (the file goes back to its defaults).
+   - A held REMOVAL is confirmed or discarded by an etag of its own, made of the text it would end and the sentences shown.
+     So a yes to one removal never confirms a later one that ends more. The disk etag, for `ifMatch`, stays `absent`.
+   - The raw editor and `fy config write` follow the same rule: saving the held text again no longer confirms it.
+   - A person who repairs their own broken file and loosens in it confirms once more.
+
+   What a person is told. Every sentence about a waiting save comes from `contract/config-waiting.ts`.
+   It shows WHAT waits before it names any way to confirm, because confirming puts ALL of it into effect.
+   In a terminal it names only `fy config confirm` without a file, which lists what waits.
+   A ferret's words are made safe for one line first (`contract/terminal-line.ts`).
+   These `fy` verbs exit non-zero when the save they made is held:
+   `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`,
+   and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
+
+   **What agents may control is saved one switch at a time.** `PATCH /v1/ferrets/agent-control` (Ferrets owns it) takes
+   the switches the person changed and nothing else (no text, no file name, no other key), as the owner's patch of
+   `agentControl`, merged one level deep into BOTH versions of `limits.yaml`. So a ferret's waiting `files: true` is neither put
+   into effect nor discarded by turning `browsers` off (it keeps waiting, with a new etag: the one read before the save confirms nothing); the same switch waiting as ON
+   and turned OFF by the person is off at once and the waiting ON is gone (the answer lists it as `replaced`). The route is a
+   person's (a ferret and a warden are refused `owner_only`), asks `fleet.configure` and the same judge as `PUT /v1/config/file`,
+   and over a `limits.yaml` that does not check it behaves as the writer does (a ferret's text is never repaired into effect: the
+   person's switch is in effect at once, a text that is no YAML stays byte for byte, and otherwise the text takes the person's
+   switch too and whatever else loosens stays held); it refuses (422, with only a count sentence, never the file's
+   own words) a raise that must wait when there is no text to hold it in. The Agents tab starts from the switches IN EFFECT
+   (`GET /v1/runtimes/machine`), shows the waiting value beside them only while the file really waits, follows a change of the file made elsewhere, and sends one call per switch it changed (off first).
+   `fy machine set agent-control` sends the same call and says what is in effect from the answer.
+
+   **A login's budget is saved one login at a time.** `PATCH /v1/usage/budget` (Usage owns it) takes ONE login with its whole
+   entry (`{ login, budget }`, `budget: null` removes it) or the time zone ALONE (`{ timeZone }`), never a text, as the owner's patch of
+   `budgets` merged one level deep into BOTH versions of `usage.yaml`. So a ferret's waiting raise for one login is neither put
+   into effect nor discarded by lowering another login's budget; a change waiting for THE SAME login is replaced by the
+   person's newer word (decided by jamila: the answer lists it as `replaced`, and the form and `fy` say so before the press
+   when the file shows one waits). The zone is its own second call: any zone change loosens, so beside a lowered budget it
+   would hold that budget too. The route is a person's (a ferret and a warden are refused `owner_only`), asks
+   `fleet.configure` and the same judge as `PUT /v1/config/file`; a file that does not check is the writer's to handle
+   (a patch over it keeps its text, a loosening that must wait over a text that is no YAML is 422 with only a count of problems, never the file's words, and the answer's
+   `problem` says the file has one). The Budgets form starts from the budget IN EFFECT (`GET /v1/usage/budgets`), shows the
+   waiting value beside the field while the file really waits, puts a held raise back to the value in effect, and follows a change of the file made elsewhere (a confirm elsewhere included); `fy login budget` sends the same call
+   (its `--json` always carries `outcome`, `waiting`, `replaced` and `problem`).
+
+   **Declared gaps of this rule** (named, not fixed here; the next change):
+   - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.
+   - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
+   - The held answer does not yet name the key paths that differ (`pending.keys`).
+   - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
+   - After a reload, Agent permissions shows the WAITING state without a word that it is waiting.
+   - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
+
+   The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only
+   the changed keys, or lines, beside a held edit.
+
+   In every case the caller's change is judged against the version
    in effect alone. The held edit, changed too, is then judged afresh against the new version in effect and stays held
    while it still loosens it, so a person changing one field puts another caller's held edit into effect only by making
    it harmless — never by confirming it. Beside a held REMOVAL that happens when the change leaves removing the file no
@@ -151,6 +244,7 @@ that is not there). Three rules, in order:
    (they ask no owner question). Gate's own `gate.yaml` saves: Gate's routes have already decided the caller may
    make the change and pass it as confirmed (`confirmedLoosening`), so the kernel asks no judge. When the caller
    changes the very field the held edit staged, the caller's value is the value in both versions.
+
 4. **A change of several files lands whole or not at all.** A change that spans files — a runtime, its profile
    and its model set — is ONE act in the kernel, `ConfigPort.writeAll`, never several writes a reader could see
    half of. Every document of the set is checked as a single write checks one (its own file, its name, YAML, a
@@ -319,6 +413,7 @@ left out.
 | `PUT /v1/config/file`          | the file's capability, `configure`; `If-Match: <etag>`                                                                                                                     | write a file that checks; a loosening may be held      |
 | `DELETE /v1/config/file?path=` | the file's capability, `configure`; `If-Match: <etag>` (or `?etag=`) required                                                                                              | remove one declared file; a loosening removal is held  |
 | `POST /v1/config/confirm`      | the file's capability, `configure`; fresh passkey remotely                                                                                                                 | confirm one held edit by its etag                      |
+| `POST /v1/config/discard`      | the file's capability, `configure`; no passkey of its own (it only tightens); never an agent                                                                               | drop one held edit by its etag                         |
 | `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹                                       | the owner sets or clears one default account line      |
 | `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account    |
 | `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                   |
@@ -342,9 +437,8 @@ loosens (a budget, a rule) is held with the file still in effect unless somebody
 device's passkey proof is never spent on a removal, so its loosening removal is held. `PUT /v1/config/file` is a person's route (`caller: 'person'`): a ferret's
 credential, or the admin token naming a ferret's session, is refused with `403 owner_only` before the body is read,
 so `fy config write` from inside a ferret is refused too. A ferret's one write door is `config.write`
-(`POST /v1/agent/config`), where every loosening is held. An agent never confirms. The agenda's Allow
-([agenda.md](agenda.md#confirming-a-configuration-change)) is a third door to the same act and asks exactly
-what `POST /v1/config/confirm` asks: one rule, `heldEditRefusal` in `runtime/mounts/config-files.ts`.
+(`POST /v1/agent/config`), where every loosening is held. An agent never confirms, and no agenda answer
+confirms for it ([agenda.md](agenda.md#confirming-a-configuration-change)): `POST /v1/config/confirm` is the one door.
 
 ## Default accounts
 
@@ -415,10 +509,6 @@ both are off on a new machine. A flag Jev did not clear — or every flag, with 
 investigation while `layers.llm` is on, and **to you** while it is off: never to a spend you did not switch on.
 Jev is asked once about a flag and remembered for as long as that flag stands in the same status, so a flag
 waiting for you is not paid for every sweep.
-
-**Older files.** A `warden.yaml` from before the layers says `triage:`. It is still read: `rules` is both
-layers off, `llm` is `layers.llm` alone, and `jev` is both on (Jev in front of an investigation). An explicit
-`layers:` wins over it field by field, and the next write leaves `triage` out.
 
 ### The decision API
 
@@ -740,6 +830,16 @@ of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLef
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
 
+**Old worktrees are cleaned up by rule, and only when you say so.** `mayActAlone.cleanUpWorktrees` (default **off**, its own
+switch, separate from `closeLeftovers`; switching it on is a loosening, held for the owner) lets the Warden, once an hour
+and with Tidy, Projects and Pulls live, ask Tidy to move the checkout of a merged, clean, long-ended ferret into a
+seven-day trash, and delete trash older than seven days. Core is handed the Warden's own "may this still happen?" and asks
+it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
+off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
+(or a provider missing) trash that already exists is simply kept, never purged.
+The same switch also turns on the hourly scratch cleanup for Claude Code's `/tmp/claude-<uid>` folders
+([docs/scratch-cleanup.md](scratch-cleanup.md)); it has no Tidy, Projects or Pulls dependency.
+
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses
 Escape through Mailbox and types "You looked stuck. Resume, or retry the last step.", writing `interruptedAt` to its
@@ -895,9 +995,7 @@ flag of their own. A death refused by the breaker is not retried when it lapses.
 
 **Turn it off:** `revive: { enabled: false }` in `warden.yaml`. It is also off whenever `mayActAlone.resume` is
 `false`: a revive is a resume of a dead agent, so a Warden that may not resume alone may not revive alone. Other keys: `windowMinutes`,
-`waveSize`, `waveGapSeconds`, `breakerMinutes`. **`cooldownMinutes` is no longer read:** it is still accepted, so no
-file breaks, but nothing reads it (the backoff and the move replaced it), and a file that states it gets one warning
-in Settings › Warden › warnings to remove it.
+`waveSize`, `waveGapSeconds`, `breakerMinutes`.
 
 **When it sweeps.** Every `intervalMinutes` (1, 2, 5, 10 or 15; default 2), and also soon after a turn ends,
 a question is waiting or a pane dies (`events.turnEnd`, `events.question`, `events.paneDied`), at most one
@@ -1118,8 +1216,8 @@ the file.
 - The fleet's own files apply as written; a component or profile change is not judged for loosening,
   because it changes what an agent runs with, which every editor may already change.
 - A reviewed change in the app is made against the configuration IN EFFECT. If `machine.yaml` holds a
-  loosening that is waiting, a change saved from the app rewrites that file from the version in effect,
-  which drops the waiting edit — confirm or revert it first.
+  loosening that is waiting, a change saved from the app that still loosens waits with it (rule 3); one that loosens
+  nothing takes effect and drops the waiting edit — confirm or revert it first.
 - There is no back-compat: a `fleet/config.yaml` is ignored, never read, converted or refused ([account-model.md](account-model.md)).
 - Live changes ([above](#live-changes)) cover the screens that show configuration. The session page's
   "This folder" rail reads its MCP sign-ins when it opens, not when one changes elsewhere.

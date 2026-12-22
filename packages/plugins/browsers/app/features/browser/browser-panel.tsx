@@ -75,10 +75,18 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const livePages = (status?.pages ?? []).filter(
     candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
   );
+  const onShow = remoteBrowserPage(status);
   const workspace = useWorkspaceInstanceList(
     'browsers.browser',
     [
-      ...livePages.map(candidate => browserPageInstance(candidate, control.driverFor(candidate.name ?? candidate.id))),
+      ...livePages.map(candidate => {
+        const pageKey = candidate.name ?? candidate.id;
+        return browserPageInstance(candidate, control.driverFor(pageKey), false, {
+          asking: control.askFor(pageKey) !== null,
+          // The daemon reports a load error for the page on show only; no other page is called broken on a guess.
+          failed: onShow?.pageState === 'error' && onShow.activePageId === candidate.id,
+        });
+      }),
       // A page that closed elsewhere stays as an "ended" tab until the reader clears it (its × is only a clear).
       ...pages.ended
         .filter(gone => !livePages.some(candidate => candidate.id === gone.id))
@@ -94,10 +102,10 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
       },
       // The tab's × is the page list's ✕: one ask, only when a ferret opened or drives the page. A declined ask or a
       // refused close returns false, so the tab and the page both stay.
-      close: async id => {
+      close: async (id, options) => {
         const candidate = [...livePages, ...pages.ended].find(item => item.id === id);
         if (candidate === undefined) return;
-        return await close.requestClose(candidate);
+        return await close.requestClose(candidate, options?.asked === true);
       },
     },
     status !== null,

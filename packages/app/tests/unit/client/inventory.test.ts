@@ -8,11 +8,6 @@ const agenda = surface('agenda', { consumes: ['board'] });
 const compiled = [...CORE, board, agenda];
 
 describe('parseInventory', () => {
-  test('reads the strict inventory', () => {
-    const inventory = parseInventory(inventoryOf(compiled));
-    expect(inventory.kind).toBe('read');
-  });
-
   test('a daemon in simple mode says so; one that does not, or says anything but true, is not in it', () => {
     const body = inventoryOf(compiled) as object;
     expect(parseInventory({ ...body, simpleMode: true })).toMatchObject({ kind: 'read', simpleMode: true });

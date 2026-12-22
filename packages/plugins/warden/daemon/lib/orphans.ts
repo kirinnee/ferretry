@@ -27,7 +27,7 @@
  *
  * Pure: the board, the fleet and the memory arrive through the arguments.
  */
-import { type TaskId, type TaskView, formatTaskRef, type LaneSet } from '@ferretry/plugin-board/contract';
+import { type TaskId, type TaskView, formatTaskRef, workLaneName } from '@ferretry/plugin-board/contract';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_PUSH_BODY_LENGTH, clipAtWord } from './protocol.ts';
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
@@ -36,13 +36,9 @@ import { wardenTeammateToken } from './prompt.ts';
 import { instantMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
-/** Every board's lanes, by project id. */
-type LaneSets = ReadonlyMap<string, LaneSet>;
-
-/** Every task as the board derives it, with every board's lanes: one read per sweep. */
+/** Every task as the board derives it: one read per sweep. */
 export interface WardenBoardRead {
   readonly views: readonly TaskView[];
-  readonly laneSets: LaneSets;
 }
 
 /** The task's working ferret: the assignee, else the owner (Board's rule: a `null` assignee reads as the owner). */
@@ -57,8 +53,7 @@ export const orphanFleetKey = (id: TaskId): string => `card:${id}`;
  */
 const orphanTaskAskRef = (id: TaskId): string => `warden-orphan:${id}`;
 
-const laneName = (board: WardenBoardRead, view: TaskView): string =>
-  board.laneSets.get(view.projectId)?.lanes.find(lane => lane.id === view.laneId)?.name ?? view.laneId;
+const laneName = (view: TaskView): string => workLaneName(view.laneId);
 
 /** A ferret as a reference a reader's client can prove and link: its callsign, else its bare id. */
 const ferretRef = (sessionId: string, fleet: ReadonlyMap<string, WardenSessionView>): string => {
@@ -102,7 +97,7 @@ export function detectOrphanedTasks(
       ...(session?.config.label === undefined ? {} : { label: session.config.label }),
       // A ferret gone from this machine has no status left to report; `stopped` is the honest nearest.
       status: session?.state.status ?? 'stopped',
-      detail: `${formatTaskRef(view)} “${view.title}” is in ${laneName(board, view)}, but its ferret ${ferretRef(assignee, fleet)} is ${endedAs(assignee, fleet)} and nothing under it is alive`,
+      detail: `${formatTaskRef(view)} “${view.title}” is in ${laneName(view)}, but its ferret ${ferretRef(assignee, fleet)} is ${endedAs(assignee, fleet)} and nothing under it is alive`,
       since,
       ...(idleMinutes === undefined ? {} : { idleMinutes }),
       subject: `${orphanFleetKey(view.id)}|assignee:${assignee}`,
@@ -216,9 +211,9 @@ const TASK_LINE_TAIL = (lane: string): string =>
  * The one line that names an orphaned task: its reference, title and lane, and what that means. It is a row of the
  * machine item, so it has to fit a push body: a long title gives way, never the ending.
  */
-function orphanTaskLine(view: TaskView, board: WardenBoardRead): string {
+function orphanTaskLine(view: TaskView): string {
   const ref = formatTaskRef(view);
-  const tail = TASK_LINE_TAIL(laneName(board, view));
+  const tail = TASK_LINE_TAIL(laneName(view));
   const room = Math.max(24, AGENDA_PUSH_BODY_LENGTH - ref.length - 1 - tail.length);
   return flatten(`${ref} ${clipAtWord(flatten(view.title), room)}${tail}`);
 }
@@ -229,7 +224,6 @@ function orphanTaskLine(view: TaskView, board: WardenBoardRead): string {
  */
 function orphanOwnerMessage(
   view: TaskView,
-  board: WardenBoardRead,
   fleet: ReadonlyMap<string, WardenSessionView>,
   cli: string,
   to: string,
@@ -237,7 +231,7 @@ function orphanOwnerMessage(
   const assignee = effectiveAssignee(view);
   const owns = to === view.owner;
   return (
-    `${owns ? 'Your task' : `The task ${ferretRef(view.owner, fleet)} owned`} ${formatTaskRef(view)} "${flatten(view.title)}" has no ferret working on it. It is waiting in ${laneName(board, view)}, ` +
+    `${owns ? 'Your task' : `The task ${ferretRef(view.owner, fleet)} owned`} ${formatTaskRef(view)} "${flatten(view.title)}" has no ferret working on it. It is waiting in ${laneName(view)}, ` +
     `but its ferret ${ferretRef(assignee, fleet)} ${endedWords(assignee, fleet)}, so nothing will happen to it. ` +
     `${owns ? 'You own the task' : 'You lead its owner'}, so pick it up: ${remedies(view, assignee, cli)}`
   );
@@ -248,10 +242,10 @@ export const orphanTitle = (count: number): string =>
   count === 1 ? 'A task has nobody working on it' : `${String(count)} tasks have nobody working on them`;
 
 /** A task as a row of the machine item. */
-const orphanedTask = (view: TaskView, board: WardenBoardRead, assignee: string, since: string): OrphanedTask => ({
+const orphanedTask = (view: TaskView, assignee: string, since: string): OrphanedTask => ({
   id: view.id,
   assignee,
-  line: orphanTaskLine(view, board),
+  line: orphanTaskLine(view),
   waitingSince: since,
 });
 
@@ -289,7 +283,7 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
     const assignee = anomaly.sessionId;
     const told = input.memory[view.id];
     const sameEpisode = told?.assignee === assignee;
-    const task = orphanedTask(view, input.board, assignee, anomaly.since ?? view.createdAt);
+    const task = orphanedTask(view, assignee, anomaly.since ?? view.createdAt);
     if (told !== undefined && !sameEpisode)
       closeAsk(view.id, told, 'Closed by the Warden: the task changed hands since.');
     if (sameEpisode && told.via === 'notice') {
@@ -323,7 +317,7 @@ export function planOrphanEscalations(input: OrphanPlanInput): OrphanPlan {
         taskId: view.id,
         assignee,
         sessionId: lead,
-        message: orphanOwnerMessage(view, input.board, fleet, input.clientName, lead),
+        message: orphanOwnerMessage(view, fleet, input.clientName, lead),
         fallback: task,
       });
       continue;

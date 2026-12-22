@@ -9,6 +9,8 @@ import type { ToolHandler } from '@ferretry/kernel/manifest';
 import { routeHandlers } from './lib/http/routes.ts';
 import { type CopyListing, type RuleProgramHomes, secureCopyRoutes } from './lib/runtime/mounts/secure-copy.ts';
 import { phoneApprovalRoutes } from './lib/runtime/mounts/phone-approvals.ts';
+import { copySaveRoutes } from './lib/runtime/mounts/copy-saves.ts';
+import type { CopyAccountSaves } from './lib/secure-copy/account-saves.ts';
 import { deviceCodeRoutes } from './lib/runtime/mounts/device-codes.ts';
 import type { DeviceCodeService } from './lib/device-codes/service.ts';
 import { signInRuleRoutes } from './lib/runtime/mounts/sign-in-rules.ts';
@@ -38,6 +40,8 @@ export interface HalfBServices {
   /** Device codes for any terminal program (W3-2): the RAM store and its owner routes. */
   readonly deviceCodes: DeviceCodeService;
   readonly copies: CopyListing;
+  /** A copy a ferret asked to save onto an account: the owner's list, Save and Decline (W2-4b). */
+  readonly accountSaves: CopyAccountSaves;
   /** What the Vault's input bridge reads of the copies and rules (`input.secure-copy:copy`). */
   readonly secureCopyHook: SecureCopyHook;
   /** The agent's four secure-copy tools, by the names the manifest declares. */
@@ -52,7 +56,7 @@ export interface HalfBServices {
     readonly account_propose: ToolHandler;
   };
   /** The agent's `sign_in` tool (W1-13): a site or a tool and a few words in; signed in, waiting or stopped out. */
-  readonly signInTools: { readonly sign_in: ToolHandler };
+  readonly signInTools: { readonly sign_in: ToolHandler; readonly change_password: ToolHandler };
   /** A ferret ended: whatever it held (copies, page records) is let go. */
   readonly sessionEnded: (ferret: string) => void;
   readonly pasteRules: PasteRuleService;
@@ -86,6 +90,7 @@ export function halfB(services: HalfBServices): HalfB {
     routes: routeHandlers([
       ...signInRuleRoutes(services.rules, services.prepareAuto),
       ...phoneApprovalRoutes(services.phone),
+      ...copySaveRoutes(services.accountSaves),
       ...deviceCodeRoutes(services.deviceCodes),
       ...secureCopyRoutes(services.copies, services.pasteRules, services.pasteRuleStages, services.homes),
     ]),
@@ -101,6 +106,7 @@ export function halfB(services: HalfBServices): HalfB {
         if (gone === true || state === 'stopped') {
           services.sessionEnded(ferret);
           await services.phone.ferretEnded(ferret);
+          await services.accountSaves.ferretEnded(ferret);
           await services.deviceCodes.ferretEnded(ferret);
         }
       },

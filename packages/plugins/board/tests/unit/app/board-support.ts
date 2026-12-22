@@ -1,10 +1,4 @@
-import {
-  type BoardResponse,
-  type TaskView,
-  CardViewSchema,
-  type LaneSet,
-  WorkflowSchema,
-} from '../../../contract/index.ts';
+import { type BoardResponse, type TaskView, CardViewSchema } from '../../../contract/index.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { isPrivateTask } from '../../../app/lib/board-human.ts';
 import {
@@ -33,61 +27,6 @@ export const laptop = daemonConnection({ daemonId: 'daemon/laptop' });
 export const phone = daemonConnection({ daemonId: 'daemon/phone' });
 export const workstation = daemonConnection({ daemonId: 'daemon/workstation' });
 
-/**
- * Ferretry's lanes before board v3 (Review/CI apart from Implement, Released apart from To test): boards
- * stored then, and hand-made ones, still look like this, and the app draws any lane set.
- */
-const CLASSIC_LANES: Pick<LaneSet, 'lanes' | 'variants' | 'doneLane' | 'notGoodLane'> = {
-  lanes: [
-    { id: 'todo', name: 'Todo', category: 'backlog', staleAfter: '3d' },
-    {
-      id: 'plan',
-      name: 'Plan/Design',
-      category: 'active',
-      enterOn: ['work.started'],
-      ownerGate: true,
-      staleAfter: '2h',
-    },
-    { id: 'implement', name: 'Implement', category: 'active', enterOn: ['work.started'], staleAfter: '2h' },
-    {
-      id: 'review',
-      name: 'Review/CI',
-      category: 'review',
-      enterOn: ['pr.opened', 'pr.ready', 'signal.done'],
-      staleAfter: '24h',
-    },
-    { id: 'merged', name: 'Merged', category: 'shipped', enterOn: ['pr.merged'], staleAfter: '3d' },
-    { id: 'released', name: 'Released', category: 'shipped', enterOn: ['release.published'] },
-    { id: 'tested', name: 'To test', category: 'verify', enterOn: ['release.running'], ownerGate: true },
-    { id: 'closed', name: 'Closed', category: 'closed', ownerGate: true },
-  ],
-  variants: Object.fromEntries(
-    WorkflowSchema.options.map(workflow => [
-      workflow,
-      [
-        'todo',
-        ...(workflow === 'quick' ? [] : ['plan']),
-        'implement',
-        'review',
-        'merged',
-        'released',
-        'tested',
-        'closed',
-      ],
-    ]),
-  ),
-  doneLane: 'closed',
-  notGoodLane: 'implement',
-};
-
-export const laneSetFor = (projectId: string = PROJECT): LaneSet => ({
-  projectId,
-  version: 1,
-  confirmedBy: 'owner',
-  proposedBy: LEAD,
-  ...CLASSIC_LANES,
-});
-
 export const COUNTS = { closedHidden: 0, stale: 0, orphaned: 0, active: 0 };
 
 /** A valid task as a daemon serves it; `extra` overrides any field. */
@@ -97,7 +36,10 @@ export const boardTask = (id: string, extra: Record<string, unknown> = {}): Task
     id,
     machineId: 'kirin-box',
     projectId: PROJECT,
-    laneId: 'implement',
+    laneId: 'doing',
+    lane: 'doing',
+    work: { kind: 'make', stage: 'work' },
+    badges: [],
     kind: 'feature',
     title: `Card ${id}`,
     summary: '',
@@ -113,25 +55,23 @@ export const boardTask = (id: string, extra: Record<string, unknown> = {}): Task
     dependsOn: [],
     blocked: null,
     dropped: null,
-    workflow: 'design-first',
     links: { prs: [], branch: null, commits: [], docs: [] },
     files: [],
     order: null,
     createdAt: INSTANT,
     createdBy: { kind: 'ferret', name: LEAD, ferret: LEAD },
     history: [
-      { seq: 1, at: INSTANT, actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'created', laneId: 'todo' },
+      { seq: 1, at: INSTANT, actor: { kind: 'ferret', name: LEAD, ferret: LEAD }, type: 'created', laneId: 'new' },
     ],
     lastTouchedAt: LATER,
     touchedBy: LEAD,
     activity: 'active',
     rollup: {
       children: 0,
-      byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+      byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
       active: 0,
       lastTouchedAt: null,
     },
-    suggestedLane: null,
     openAsks: [],
     blockedBy: [],
     blocks: [],
@@ -157,7 +97,6 @@ export const unasked = (tasks: readonly TaskView[]): TaskView[] => tasks.map(({ 
 
 export const boardAnswer = (tasks: readonly TaskView[], extra: Partial<BoardResponse> = {}): BoardResponse => ({
   projectId: null,
-  laneSet: null,
   cards: [...tasks],
   counts: COUNTS,
   nextCursor: null,
@@ -198,7 +137,6 @@ export const servedBoard = (read: Served): Partial<BoardPort> => ({
       next: answer.nextCursor,
       version: 1,
       category: null,
-      laneSet: answer.laneSet,
     };
   },
   counts: async (daemon, query) => {
@@ -223,7 +161,7 @@ export const fakePort = (
   const port: BoardPort = {
     find: async (daemon, _query, unit, cursor) => {
       calls.push(`find:${daemon.daemonId}:${unit.kind === 'lane' ? unit.lane : unit.kind}:${cursor ?? ''}`);
-      return { v: 1, tasks: [], next: null, version: 1, category: null, laneSet: null };
+      return { v: 1, tasks: [], next: null, version: 1, category: null };
     },
     peekFind: async () => undefined,
     changes: async (daemon, _query, since) => {
@@ -250,9 +188,6 @@ export const fakePort = (
     },
     agenda: async () => null,
     version: async () => '4.110.0',
-    lanes: async () => {
-      throw new Error('lanes was not expected');
-    },
     act: async () => {
       throw new Error('act was not expected');
     },
@@ -325,7 +260,7 @@ export const deferred = <T>(): {
 };
 
 export const flush = async (): Promise<void> => {
-  for (let turn = 0; turn < 5; turn += 1) await new Promise(done => setTimeout(done, 0));
+  for (let turn = 0; turn < 5; turn += 1) await new Promise(done => setImmediate(done));
 };
 
 /** The merged board of one machine, for tests that draw tasks and need real `BoardModel` tasks. */
@@ -341,10 +276,6 @@ export const boardModelOf = async (
         machine: 'laptop',
         version: '4.110.0',
         cards: tasks,
-        laneSets: new Map([
-          [PROJECT, laneSetFor()],
-          [OTHER_PROJECT, laneSetFor(OTHER_PROJECT)],
-        ]),
         counts: COUNTS,
         quarantined: [],
         laneCounts: new Map(),
@@ -369,7 +300,7 @@ export const mergeBoardAt = (
  * counts are each lane's number. Each machine has its own tasks (\`on(machine)\`); an unnamed machine reads \`default\`.
  *
  *     const daemon = fakeDaemon([boardTask('F1')]);
- *     daemon.on(laptop).set(boardTask('F2', { laneId: 'review' }));   // a write: it is in the log
+ *     daemon.on(laptop).set(boardTask('F2', { laneId: 'built', lane: 'built' }));   // a write: it is in the log
  *     fakePort({ ...daemon.port })
  */
 export interface FakeMachine {
@@ -380,11 +311,7 @@ export interface FakeMachine {
   remove(id: string): void;
 }
 
-export const fakeDaemon = (
-  initial: readonly TaskView[] = [],
-  options: { readonly pageSize?: number; readonly laneSet?: LaneSet } = {},
-) => {
-  const laneSet = options.laneSet ?? laneSetFor();
+export const fakeDaemon = (initial: readonly TaskView[] = [], options: { readonly pageSize?: number } = {}) => {
   const machines = new Map<string, FakeMachine>();
   const calls: string[] = [];
   const on = (daemon: DaemonConnection): FakeMachine => {
@@ -409,14 +336,14 @@ export const fakeDaemon = (
     left.id.localeCompare(right.id, undefined, { numeric: true });
   const port: Partial<BoardPort> & { readonly calls: string[] } = {
     calls,
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x', laneSet }] as never,
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x' }] as never,
     find: async (daemon, query, unit, cursor) => {
       calls.push(
         `find:${daemon.daemonId}:${unit.kind === 'lane' ? `${unit.lane}/${unit.visibility}` : unit.kind}:${cursor ?? ''}`,
       );
       const machine = on(daemon);
       const wanted = [...machine.tasks.values()]
-        .filter(task => inUnit(task, unit) && taskMatchesQuery(task, laneSet, { ...query, laneIds: null, limit: null }))
+        .filter(task => inUnit(task, unit) && taskMatchesQuery(task, { ...query, laneIds: null, limit: null }))
         .sort(natural);
       const size = query.limit ?? options.pageSize ?? 50;
       const from = cursor === undefined ? 0 : Number(cursor.slice(1));
@@ -427,7 +354,6 @@ export const fakeDaemon = (
         next: from + size < wanted.length ? `o${from + size}` : null,
         version: machine.log.length,
         category: null,
-        laneSet: unit.kind === 'lane' ? laneSet : null,
       };
     },
     changes: async (daemon, query, since) => {
@@ -437,7 +363,7 @@ export const fakeDaemon = (
       const written = machine.log.slice(since);
       const ids = [...new Set(written.map(entry => entry.id))];
       const now = ids.flatMap(id => machine.tasks.get(id) ?? []);
-      const inScope = (task: TaskView) => taskMatchesQuery(task, laneSet, { ...query, laneIds: null });
+      const inScope = (task: TaskView) => taskMatchesQuery(task, { ...query, laneIds: null });
       return {
         v: 1,
         tasks: now.filter(inScope),
@@ -456,18 +382,6 @@ export const fakeDaemon = (
       const lanes: Record<string, number> = {};
       for (const task of machine.tasks.values())
         if (!isPrivateTask(task) && task.dropped === null) lanes[task.laneId] = (lanes[task.laneId] ?? 0) + 1;
-      // A snoozed task still holds (its deadline is ahead) stays stored in its old lane and reads as parked: the daemon counts it apart.
-      const snoozed: Record<string, number> = {};
-      for (const task of machine.tasks.values())
-        if (
-          !isPrivateTask(task) &&
-          task.dropped === null &&
-          task.snoozed != null &&
-          task.snoozed.laneId === task.laneId &&
-          task.work === undefined &&
-          Date.parse(task.snoozed.until) > Date.now()
-        )
-          snoozed[task.laneId] = (snoozed[task.laneId] ?? 0) + 1;
       // A dropped task is left out of the lane counts and counted apart, by the lane it is stored in.
       const dropped: Record<string, number> = {};
       for (const task of machine.tasks.values())
@@ -475,7 +389,6 @@ export const fakeDaemon = (
       return {
         counts: COUNTS,
         lanes: { [PROJECT]: lanes },
-        snoozed: { [PROJECT]: snoozed },
         dropped: { [PROJECT]: dropped },
         version: machine.log.length,
         quarantined: [],
@@ -484,8 +397,8 @@ export const fakeDaemon = (
     card: async (daemon, id) => {
       calls.push(`card:${daemon.daemonId}:${id}`);
       const found = on(daemon).tasks.get(id);
-      return found === undefined ? null : { card: found, laneSet };
+      return found === undefined ? null : { card: found };
     },
   };
-  return { port, on, calls, laneSet };
+  return { port, on, calls };
 };

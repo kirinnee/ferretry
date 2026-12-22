@@ -30,8 +30,13 @@ const ticked = (root: ParentNode): string[] =>
     .map(row => row.textContent ?? '');
 
 interface World {
+  readonly sshKey?: boolean;
   readonly current?: 'auto' | 'ask-first' | 'never';
   readonly paused?: string;
+  /** Whether the rule in force makes the codes here. */
+  readonly codes?: boolean;
+  /** Code seeds the account keeps: the choice is offered only beside one. */
+  readonly seeds?: number;
   readonly put?: (call: Call) => unknown;
   readonly stage?: (call: Call) => unknown;
 }
@@ -43,7 +48,12 @@ const draw = async (world: World = {}) => {
       return {
         switches: { GITHUB: seen.current },
         ...(world.paused === undefined ? {} : { paused: { GITHUB: world.paused } }),
+        ...(world.codes === true && seen.current === 'auto' ? { codes: { GITHUB: true } } : {}),
       };
+    if (call.route === 'DELETE /v1/accounts/:id/switch/codes') {
+      world = { ...world, codes: false };
+      return { account: 'GITHUB', codes: false };
+    }
     if (call.route === 'POST /v1/accounts/:id/switch/stage')
       return world.stage?.(call) ?? stagedRule({ fields: ['username', 'password'] });
     if (call.route === 'POST /v1/sign-in-rules/stages/:stage/commit') {
@@ -55,7 +65,14 @@ const draw = async (world: World = {}) => {
       return world.put?.(call) ?? { switches: { GITHUB: (call.body as { switch: string }).switch } };
     throw new Error(`no answer for ${call.route}`);
   });
-  const view = await mount(<AccountSwitchPanel account="GITHUB" client={onMachine(fake.client, DAEMON)} />);
+  const view = await mount(
+    <AccountSwitchPanel
+      account="GITHUB"
+      client={onMachine(fake.client, DAEMON)}
+      seeds={world.seeds ?? 0}
+      sshKey={world.sshKey}
+    />,
+  );
   mounted.push(view);
   await settle();
   return {
@@ -66,6 +83,14 @@ const draw = async (world: World = {}) => {
 };
 
 describe('the account switch on an account', () => {
+  it('offers an SSH key only Ask first and Never, even when an inherited website rule reads automatic', async () => {
+    const shown = await draw({ current: 'auto', sshKey: true });
+    expect(rows(shown.view.container)).toHaveLength(2);
+    expect(shown.view.container.textContent).not.toContain('Use automatically');
+    expect(ticked(shown.view.container).join(' ')).toContain('Ask first');
+    expect(shown.writes()).toEqual([]);
+  });
+
   it('draws the three choices, each with one plain sentence, and ticks what the daemon reads', async () => {
     const shown = await draw({ current: 'never' });
     expect(rows(shown.view.container)).toHaveLength(3);
@@ -113,6 +138,58 @@ describe('the account switch on an account', () => {
     ]);
     expect(shown.writes()).toEqual([]);
     expect(ticked(shown.view.container)[0]).toContain('Use automatically');
+  });
+
+  const box = (root: ParentNode): HTMLInputElement =>
+    must(root.querySelector<HTMLInputElement>('[data-accounts-codes-here-box]'), 'codes box');
+
+  it('W1-19b offers "codes made here" only beside a seed', async () => {
+    const none = await draw({ seeds: 0 });
+    expect(none.view.container.querySelector('[data-accounts-codes-here]')).toBeNull();
+    const one = await draw({ seeds: 1 });
+    expect(box(one.view.container).checked).toBe(false);
+  });
+
+  it('W1-19b carries the choice made BEFORE Use automatically into the one stage, with no second passkey', async () => {
+    promptAnswers('yes');
+    let body: unknown;
+    const shown = await draw({
+      seeds: 1,
+      stage: call => {
+        body = call.body;
+        return stagedRule({ fields: ['username', 'password'] });
+      },
+    });
+    await click(box(shown.view.container));
+    await chooseAuto(shown);
+    expect(body).toEqual({ codes: true });
+    expect(shellAsks()).toHaveLength(1);
+    expect(shown.writes()).toEqual([]);
+  });
+
+  it('W1-19b stages with no codes when the owner did not choose them', async () => {
+    promptAnswers('yes');
+    let body: unknown;
+    const shown = await draw({
+      seeds: 1,
+      stage: call => {
+        body = call.body;
+        return stagedRule({ fields: ['username', 'password'] });
+      },
+    });
+    await chooseAuto(shown);
+    expect(body).toEqual({ codes: false });
+  });
+
+  it('W1-19b turns codes off with no passkey while Use automatically is on, and cannot add them back without restaging', async () => {
+    const shown = await draw({ current: 'auto', seeds: 1, codes: true });
+    expect(box(shown.view.container).checked).toBe(true);
+    await click(box(shown.view.container));
+    await settle();
+    expect(shown.routes()).toContain('DELETE /v1/accounts/:id/switch/codes');
+    expect(shellAsks()).toHaveLength(0);
+    expect(box(shown.view.container).checked).toBe(false);
+    expect(box(shown.view.container).disabled).toBe(true);
   });
 
   it('W1-12 commits nothing and drops the stage when the passkey is dismissed or this device has none', async () => {

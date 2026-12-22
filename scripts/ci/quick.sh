@@ -12,6 +12,19 @@ if [[ ${1:-} == --part ]]; then
   exec nice -n 10 ./scripts/ci/quick-part.sh "${part}"
 fi
 
+# THE TWO JOBS OF THE QUICK SET (.github/workflows/ci.yaml): `quick.sh --job <a|b>` runs the test parts config/test-groups.json gives
+# that job (its unit groups and its `scripts` parts) side by side on its own 8x16 runner and judges nothing; `quick.sh --judge` then
+# reads both jobs' uploaded coverage and runs the ledger, the guarantee proof and the parity ticks over EVERY part. With neither
+# flag (a local run) one run does all of it, as before.
+only_job=""
+judge_only=0
+if [[ ${1:-} == --job ]]; then
+  only_job=${2:?usage: quick.sh --job <a|b>}
+  [[ ${only_job} =~ ^[a-z]$ ]] || { echo "❌ quick.sh --job takes one lower-case letter, got ${only_job}" >&2 && exit 2; }
+elif [[ ${1:-} == --judge ]]; then
+  judge_only=1
+fi
+
 # FY_CI_QUICK_DRY_RUN=1 decides the scope and prints what this run WOULD run, then stops: no install, no test, no gate.
 dry_run=0
 [[ ${FY_CI_QUICK_DRY_RUN:-} == 1 ]] && dry_run=1
@@ -37,24 +50,27 @@ limit=${FY_CI_QUICK_PARALLEL:-2}
   echo "❌ FY_CI_QUICK_PARALLEL must be a positive integer" >&2
   exit 2
 }
-[[ ${CI:-} != true && ${limit} -gt 2 ]] && limit=2
+# A laptop or a shared agent box runs at most FY_CI_LOCAL_CAP (default 2) parts at once; CI and the 32-vCPU test servers (FY_CI_LOCAL_CAP=8) run what FY_CI_QUICK_PARALLEL asks.
+local_cap=${FY_CI_LOCAL_CAP:-2}
+[[ ${CI:-} != true && ${limit} -gt ${local_cap} ]] && limit=${local_cap}
 
 # THE STATIC PARTS - formatting, every pre-commit gate (typecheck included) and the build checks - judge the whole
 # tree whatever the scope, and none of them reads a test result. CI runs them as their own job (`Static Checks`,
 # `quick.sh --static`) BESIDE the unit tier instead of after it: on one runner they waited ~13 min for the tests and
 # then added ~105 s. Unscoped, on every event Quick runs. `quick.sh` alone (a local run) runs both halves in turn.
-# `guards` (config/static-tests.txt) runs AFTER the pool, alone: it opens the whole tree's TypeScript program, and
-# beside the typecheck gate's tsc it got tsc OOM-killed on the 8x16 (PR 1730 run 43860826531). Both always run;
-# the second does not wait for the first to pass.
-static_parts=(format gates build)
+# `typecheck` (the pre-commit typecheck hook: tsc, 11.7 GB with --checkers 2, 14.6 GB with its default 4), `build` and `guards` (config/static-tests.txt) run AFTER the pool, one at a time: guards opens the whole tree's
+# TypeScript program and build bundles the app, and beside the typecheck gate's tsc each got tsc OOM-killed on the
+# 8x16 (PR 1730 run 43860826531; trains 16 and 17, run 50938113692). All always run; none waits for another to pass.
+static_parts=(format gates)
+static_alone=(typecheck build guards)
 run_static() {
   local status=0
   ./scripts/ci/parallel.sh coverage/ci/quick/static "${limit}" ./scripts/ci/quick.sh --part -- "${static_parts[@]}" || status=1
-  ./scripts/ci/parallel.sh coverage/ci/quick/static/guards 1 ./scripts/ci/quick.sh --part -- guards || status=1
+  ./scripts/ci/parallel.sh coverage/ci/quick/static/guards 1 ./scripts/ci/quick.sh --part -- "${static_alone[@]}" || status=1
   return "${status}"
 }
 if [[ ${1:-} == --static ]]; then
-  [[ ${dry_run} == 1 ]] && echo "DRY RUN static parts: ${static_parts[*]} guards" && exit 0
+  [[ ${dry_run} == 1 ]] && echo "DRY RUN static parts: ${static_parts[*]} ${static_alone[*]}" && exit 0
   run_static
   exit $?
 fi
@@ -90,20 +106,20 @@ fi
 # the groups split it by package and the kernel group (~260 s) is the floor. The repository tooling's own tests
 # (`scripts`) are one more part in the same pool, because the guarantee proof below reads their JUnit report.
 mapfile -t groups < <(jq -r '.unit[].name | "unit-" + .' config/test-groups.json)
-test_parts=("${groups[@]}" scripts)
-rm -rf coverage/unit/groups
+# The parts THIS run runs: every unit group and every scripts part, or (--job) just that job's. The judge below always reads all of them.
+mapfile -t test_parts < <(jq -r --arg job "${only_job}" '((.unit[] | select($job == "" or .job == $job) | "unit-" + .name), (.scripts[] | select($job == "" or .job == $job) | .name))' config/test-groups.json)
+[[ ${judge_only} == 1 || ${#test_parts[@]} -gt 0 ]] || { echo "❌ config/test-groups.json gives quick job ${only_job} no part" >&2 && exit 1; }
+[[ ${judge_only} == 1 ]] || rm -rf coverage/unit/groups
 status=0
 
 # The always-run proofs: whatever the scope, these judge the whole repository. Only the PASS proof of the test-owned
 # rows needs every unit test's report, so a scoped run proves those rows by EXISTENCE and says so.
 if [[ ${scope_mode} == scoped ]]; then
   guarantee_args=(--strict --tier unit --existence-only)
-  parity_args=(--tier unit)
   guarantee_note="guarantees: SCOPED run - rows are proved by test EXISTENCE only (--existence-only); the unit tests of skipped plugins did not run, so their PASS is not proved here"
   ledger_note="coverage ledger: SCOPED - judges the platform packages and the selected plugins only, NOT the complete unit production ledger"
 else
   guarantee_args=(--strict --tier unit --results coverage/unit --results coverage/scripts)
-  parity_args=(--tier unit --results coverage/unit --results coverage/scripts)
   guarantee_note="guarantees: FULL run - every kept row's test must exist and have PASSED"
   ledger_note="coverage ledger: complete unit production ledger"
 fi
@@ -119,17 +135,26 @@ if [[ ${dry_run} == 1 ]]; then
   echo "DRY RUN unit groups: ${groups[*]#unit-}"
   echo "DRY RUN unit test files: ${#planned[@]}"
   printf 'DRY RUN unit file %s\n' "${planned[@]}"
-  echo "DRY RUN always-run parts: ${static_parts[*]} guards scripts"
+  echo "DRY RUN always-run parts: ${static_parts[*]} ${static_alone[*]} $(jq -r '[.scripts[].name] | join(" ")' config/test-groups.json)"
   echo "DRY RUN ${guarantee_note}"
   echo "DRY RUN ${ledger_note}"
   echo "DRY RUN check.ts guarantees ${guarantee_args[*]}"
-  echo "DRY RUN check.ts parity-ticks ${parity_args[*]}"
   exit 0
 fi
 # The static parts are NOT in this pool: in CI they are their own job (above), and a test's timing budget is never raised
 # to make room for them. Locally (`quick.sh` with no flag) they run after the tests, as before.
-./scripts/ci/parallel.sh coverage/ci/quick "${limit}" ./scripts/ci/quick.sh --part -- "${test_parts[@]}" || status=1
+if [[ ${judge_only} != 1 ]]; then
+  ./scripts/ci/parallel.sh coverage/ci/quick "${limit}" ./scripts/ci/quick.sh --part -- "${test_parts[@]}" || status=1
+fi
+# A job runs its parts and stops: the judgement needs every part's report, which only the judge has.
+[[ -z ${only_job} ]] || exit "${status}"
+mkdir -p coverage/ci/quick
 bun scripts/ci/unit-timings.ts || status=1
+# THE 30-SECOND FILE GATE over this run's own JUnit reports: a new file the committed table has never measured is caught on its first slow run.
+mapfile -t slow_reports < <(find coverage/unit coverage/scripts -name junit.xml 2>/dev/null | sort)
+if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
+# The list of unit files that still use a real process, server or wait only shrinks (the guard itself is a preload of bunfig.unit.toml).
+bun scripts/ci/unit-real-allow.ts || status=1
 # Judge even a red run: a missing group or uncovered source is reported alongside test failures.
 ./scripts/ci/coverage-ledger.sh unit --groups coverage/unit/groups || status=1
 if [[ ${FY_CI_STATIC_JOB:-} != 1 ]]; then
@@ -144,9 +169,4 @@ fi
 # and the owner's own suite). integration.sh judges its own tier the same way.
 echo "📝 ${guarantee_note}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 bun scripts/gen/check.ts guarantees "${guarantee_args[@]}" || status=1
-# THE TICK PROOF: every `[x]` parity row names a test that exists AND passed in these same reports (integration.sh judges its own tier).
-# LOAD-BEARING: a row whose test is under tests/integration/ is skipped here by design and judged only by the integration job, which
-# a pull request runs only with the `full-ci` label. Without that label such a tick is not proven by any run; keep the label on
-# the rebuild PR (or run integration.sh) before trusting an integration-tier tick.
-bun scripts/gen/check.ts parity-ticks "${parity_args[@]}" || status=1
 exit "${status}"

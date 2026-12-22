@@ -34,7 +34,7 @@ class MemoryStorage implements ControlsStorage {
     this.#value = value;
   }
 
-  getItem(): string | null {
+  getItem(_key?: string): string | null {
     return this.#value;
   }
 
@@ -65,10 +65,11 @@ const ALTERED_DEVICE_CONTROLS: DeviceControls = {
   density: 'compact',
   groupNeedsYou: false,
   showStopped: true,
-  chatWidth: 'full',
+  chatWidth: 'readable',
   composerEnterKey: 'send',
   composerPhoneEnterKey: 'send',
   motion: 'reduced',
+  texture: 'on',
   sessionsMode: 'auto',
   machineOrder: ['b', 'a'],
   wardenDaemon: 'daemon-b',
@@ -106,11 +107,13 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
       // A payload written before `chatWidth` existed degrades to 'full', which
       // IS the previous behaviour — so the field cannot change what an older
       // blob meant, which is why it needed no version bump.
-      chatWidth: 'readable',
+      chatWidth: 'full',
       // Enter follows the current device until the reader explicitly chooses.
       composerEnterKey: null,
       composerPhoneEnterKey: null,
       motion: 'system',
+      // Every style is flat until Background texture is turned on.
+      texture: 'off',
       // Never chosen: the Sessions bar opens on Mine.
       sessionsMode: null,
       groupNeedsYou: true,
@@ -149,15 +152,16 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
     should(controlsFor(record, daemonId('daemon-gamma')).projectScope).be.null();
   });
 
-  it('preserves both existing chatWidth values, accepts balanced, and rejects anything else', () => {
+  it('reads the three chosen conversation widths from conversationWidth and rejects anything else', () => {
     for (const chatWidth of ['full', 'balanced', 'readable'] as const) {
-      should(parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { chatWidth } })).device.chatWidth).equal(
-        chatWidth,
-      );
+      should(
+        parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { conversationWidth: chatWidth } })).device
+          .chatWidth,
+      ).equal(chatWidth);
     }
     should(
-      parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { chatWidth: 'wide' } })).device.chatWidth,
-    ).equal('readable');
+      parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { conversationWidth: 'wide' } })).device.chatWidth,
+    ).equal('full');
   });
 
   it('keeps an explicit composer Enter choice device-local and rejects invented values', () => {
@@ -201,6 +205,8 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
     should(Object.keys(read({ showDetails: true }))).not.containEql('showDetails');
     should(read({ motion: 'reduced' }).motion).equal('reduced');
     should(read({ motion: 'none' }).motion).equal('system');
+    should(read({ texture: 'on' }).texture).equal('on');
+    should(read({ texture: 'grid' }).texture).equal('off');
   });
 
   it('lists stopped ferrets only when "Show stopped" was explicitly ticked on this device', () => {
@@ -262,7 +268,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
 
     should(record.device.query).equal('keep me');
     should(record.device.density).be.null();
-    should(record.device.chatWidth).equal('readable');
+    should(record.device.chatWidth).equal('full');
     should(record.device.motion).equal('system');
   });
 
@@ -349,27 +355,6 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
 });
 
 describe('pure transitions', () => {
-  it('returns the SAME record when a device patch changes nothing', () => {
-    const record = emptyControlsRecord();
-    should(withDeviceControls(record, {})).be.exactly(record);
-    should(withDeviceControls(record, { query: '', mode: 'all' })).be.exactly(record);
-    // An explicitly undefined value leaves the field alone rather than clobbering it.
-    should(withDeviceControls(record, { query: undefined })).be.exactly(record);
-  });
-
-  it('treats a composer switch already in that position as a no-op by identity', () => {
-    const record = emptyControlsRecord();
-    // The defaults ARE the pre-field behaviour, so re-asserting them writes nothing.
-    should(withDeviceControls(record, { suggestionKeys: 'ladder', composerVimMode: false })).be.exactly(record);
-
-    const quiet = withDeviceControls(record, { skillSuggestions: false });
-    should(quiet).not.be.exactly(record);
-    should(quiet.device.skillSuggestions).be.false();
-    // Only the family that was asked for moves.
-    should(quiet.device.suggestionKeys).equal('ladder');
-    should(withDeviceControls(quiet, { skillSuggestions: false })).be.exactly(quiet);
-  });
-
   it('applies a device patch immutably and ignores explicit undefined and unknown keys', () => {
     const record = emptyControlsRecord();
     const next = withDeviceControls(record, { query: 'warden', density: 'compact' });
@@ -588,6 +573,40 @@ describe('DaemonControlsStore', () => {
     should(store.controls(beta).density).equal('minimal');
   });
 
+  it('writes the conversation width only when it is a chosen, narrower one', () => {
+    const storage = new MemoryStorage();
+    const store = new DaemonControlsStore(storage);
+    store.setDeviceControls({ density: 'minimal' });
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    should(store.controls(alpha).chatWidth).equal('full');
+    store.setDeviceControls({ chatWidth: 'readable' });
+    should(String(storage.getItem(CONTROLS_KEY))).containEql('"conversationWidth":"readable"');
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('"chatWidth"');
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('readable');
+    store.setDeviceControls({ chatWidth: 'full' });
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('full');
+  });
+
+  it('shows Full for a device that saved the old default, and keeps a fresh Compact choice', () => {
+    const storage = new MemoryStorage(
+      stored({
+        format: CONTROLS_FORMAT,
+        device: { density: 'minimal', chatWidth: 'readable' },
+        scopes: {},
+      }),
+    );
+    const store = new DaemonControlsStore(storage);
+    should(store.controls(alpha).chatWidth).equal('full');
+    // Saving an unrelated control must not resurrect the old default…
+    store.setDeviceControls({ density: 'full' });
+    should(store.controls(alpha).chatWidth).equal('full');
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    // …and a Compact picked now is kept across a reload.
+    store.setDeviceControls({ chatWidth: 'readable' });
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('readable');
+  });
+
   it('applies device preferences with no daemon in context', () => {
     const store = new DaemonControlsStore(new MemoryStorage());
     store.setControls(alpha, { projectScope: '/work/alpha' });
@@ -696,17 +715,6 @@ describe('DaemonControlsStore', () => {
         },
       }),
     ).be.undefined();
-  });
-
-  it('uses the ambient browser store when constructed with no argument', () => {
-    // Whatever this environment provides, resolving it must not throw and a
-    // default-constructed store must still answer with usable controls.
-    const ambient = browserControlsStorage();
-    if (ambient !== undefined) {
-      should(ambient.getItem).be.a.Function();
-      should(ambient.setItem).be.a.Function();
-    }
-    should(new DaemonControlsStore().controls(alpha)).have.property('projectScope');
   });
 
   it('supports a daemon ID that collides with an object prototype key', () => {

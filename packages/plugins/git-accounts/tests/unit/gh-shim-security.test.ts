@@ -14,19 +14,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testHost } from '@ferretry/kernel/testing';
-import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
-import { FakeGate } from '@ferretry/core-gate/contract/testing';
-import { gitAccountsDaemon } from '../../daemon/index.ts';
-import { ghHost } from './gh-host.ts';
 import { testClient, tmpRunFolder } from './run-folder.ts';
 import { rootGhShimFolder } from '../../daemon/adapters/run-folder.ts';
-import { shimScript } from '../../daemon/features/gh-shim/shim.ts';
 import { nodeFs } from '@ferretry/kernel/host';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
-import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
-import type { PathsPort } from '@ferretry/kernel/contract';
-import { bindProgram } from '../../../../core/kernel/host/paths.ts';
+import { ghShimLaunchSources } from '../support/gh-shim-daemon-rig.ts';
+
+// The two cases that need the written shim to run (a linked pane's own client, a client replaced after the preflight) are
+// tests/integration/daemon/gh-shim-security-real.test.ts.
 
 const clean: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -37,62 +32,7 @@ const scratch = () => {
   clean.push(() => rmSync(path, { recursive: true, force: true }));
   return path;
 };
-async function source(clients: string[], folder = tmpRunFolder(), linked = true, binding?: PathsPort['bindProgram']) {
-  clean.push(() => folder.destroy());
-  let parts: () => Promise<unknown> = async () => undefined;
-  let ghSource: LaunchPartSource;
-  const impl = gitAccountsDaemon({
-    runFolder: folder,
-    commonDirectory: async path => (path === '/synthetic-project' ? '/synthetic-project/.git' : undefined),
-  });
-  const wrapped = {
-    ...impl,
-    build: (ctx: never) => {
-      const built = impl.build?.(ctx) as {
-        hooks: { 'launch.parts': () => readonly { id: string; item: { parts(spec: object): Promise<unknown> } }[] };
-      };
-      const source = built.hooks['launch.parts']().find(item => item.id === 'git-accounts-gh');
-      if (source === undefined) throw new Error('missing GitHub launch source');
-      ghSource = source.item as LaunchPartSource;
-      parts = () => source.item.parts({ folder: '/synthetic-project' });
-      return built;
-    },
-  };
-  const host = await testHost({
-    plugins: [wrapped as never],
-    ...ghHost(
-      [`${folder.path}/shims`, ...clients.map(path => path.slice(0, path.lastIndexOf('/')))].join(':'),
-      clients,
-    ),
-    // Use production trust: these clients are planted fixture files, not synthetic installed clients.
-    bindProgram: binding,
-    fakes: { sealed: new FakeSealedDocuments(), gate: new FakeGate() },
-    uses: {
-      projects: {
-        list: async () =>
-          linked
-            ? [
-                {
-                  id: 'synthetic',
-                  name: 'synthetic',
-                  path: '/synthetic-project',
-                  accounts: ['github-4242'],
-                  source: 'existing-folder',
-                  createdAt: '2026-11-19T00:00:00.000Z',
-                },
-              ]
-            : [],
-      },
-    },
-    spawn: () => ({ exitCode: 1, signal: null, stdout: '', stderr: '' }),
-  });
-  clean.push(() => host.stop());
-  return {
-    parts: () => parts(),
-    folder,
-    required: () => ghSource.required,
-  };
-}
+const source = ghShimLaunchSources(clean);
 
 test('MUST 1: a planted client earlier on daemon PATH is refused without executing it', async () => {
   const bin = scratch();
@@ -147,69 +87,6 @@ test('S1: an unlinked launch refuses when the closed config itself cannot be pre
   };
   const run = await source([], folder, false);
   await expect(run.parts()).rejects.toThrow('synthetic config failure');
-});
-
-test('R1: a linked pane uses the user-owned ~/.local/bin client beside its running daemon', async () => {
-  const home = scratch();
-  const bin = join(home, '.local/bin');
-  mkdirSync(bin, { recursive: true });
-  const client = join(bin, 'fy');
-  const daemon = join(bin, 'fyd');
-  writeFileSync(client, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
-  writeFileSync(daemon, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const run = await source([client], tmpRunFolder(), true, path =>
-    bindProgram(
-      nodeFs(() => crypto.randomUUID()),
-      path,
-      { executable: daemon, client: 'fy', daemon: 'fyd' },
-    ),
-  );
-  expect(await run.parts()).toHaveLength(2);
-  const result = Bun.spawnSync([join(run.folder.path, 'shims/gh'), 'pr', 'list'], {
-    env: { HOME: home, PATH: '/absent' },
-  });
-  expect(result.exitCode).toBe(0);
-  expect(new TextDecoder().decode(result.stdout)).toBe('gh\n--\npr\nlist\n');
-  // The verifier runs inside the pane. Its Bun runtime must ignore project/home preload configuration and options.
-  const marker = join(home, 'preload-executed');
-  const preload = join(home, 'preload.js');
-  writeFileSync(preload, `await Bun.write(${JSON.stringify(marker)}, 'must not execute'); process.exit(99);`);
-  for (const name of ['bunfig.toml', '.bunfig.toml'])
-    writeFileSync(join(home, name), `preload = [${JSON.stringify(preload)}]\n`);
-  const configured = Bun.spawnSync([join(run.folder.path, 'shims/gh'), 'pr', 'list'], {
-    cwd: home,
-    env: { HOME: home, PATH: '/absent', BUN_OPTIONS: `--preload=${preload}`, NODE_OPTIONS: `--require=${preload}` },
-  });
-  expect(configured.exitCode).toBe(0);
-  expect(existsSync(marker)).toBe(false);
-});
-
-test('MUST 1: a replacement after preflight never executes with the pane credential environment', async () => {
-  const bin = scratch();
-  const client = join(bin, 'fy');
-  const marker = join(bin, 'executed');
-  writeFileSync(client, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const binding = await bindProgram(
-    nodeFs(() => crypto.randomUUID()),
-    client,
-    {
-      executable: client,
-      client: 'fy',
-      daemon: 'fyd',
-    },
-  );
-  expect(binding).toBeDefined();
-  const shim = join(bin, 'gh');
-  writeFileSync(shim, shimScript(binding!), { mode: 0o755 });
-  const replacement = join(bin, 'replacement');
-  writeFileSync(replacement, `#!/bin/sh\nprintf '%s' "$FY_SESSION_TOKEN" > '${marker}'\n`, { mode: 0o755 });
-  renameSync(replacement, client);
-  const result = Bun.spawnSync([shim, 'pr', 'list'], {
-    env: { FY_SESSION_TOKEN: 'synthetic-pane-credential', PATH: '/nonexistent' },
-  });
-  expect(result.exitCode).toBe(1);
-  expect(new TextDecoder().decode(result.stderr)).toContain('GitHub client unavailable');
-  expect(existsSync(marker)).toBe(false);
 });
 
 function managed() {

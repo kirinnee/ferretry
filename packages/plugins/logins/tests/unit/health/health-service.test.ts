@@ -43,6 +43,10 @@ function harness(logins: readonly HealthLogin[], override: Partial<LoginHealthPo
       return readings.get(id);
     },
     liveFerrets: async id => (live.has(id) ? live.get(id) : 0),
+    find: async id => {
+      const login = logins.find(candidate => candidate.id === id);
+      return login === undefined ? undefined : { ...login, owned: true };
+    },
     refresh: id =>
       new Promise<RenewOutcome>(resolve => {
         refreshes.push(id);
@@ -216,6 +220,7 @@ describe('the counter is monotonic per login id for ever', () => {
         logins: async () => list,
         read: async () => alive(),
         liveFerrets: async () => 0,
+        find: async () => undefined,
         refresh: async () => 'advanced',
         store: { load: async () => h.saved.at(-1) ?? {}, save: async () => undefined },
         changed: () => undefined,

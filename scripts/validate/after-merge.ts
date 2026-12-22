@@ -1,12 +1,12 @@
 /**
  * `after-merge` (the 5.0 merge bar, docs/rebuild/merge-bar.md): the after-merge list may only go DOWN.
  *
- * `docs/rebuild/after-merge.json` is the committed baseline of what 5.0 merged without: open parity rows, ports-pending
+ * `docs/rebuild/after-merge.json` is the committed baseline of what 5.0 merged without: ports-pending
  * lines, missing Appendix D tests, and named items with an owner each. Findings when:
  *
  * - a baseline count grew, an item was added or the end date moved later, against the base ref
  *   (default `origin/rebuild/5.0`, or `file:<path>`, like `ports-pending`);
- * - the tree holds more than the baseline says (open parity rows, ports-pending lines, missing id-named tests);
+ * - the tree holds more than the baseline says (ports-pending lines, missing id-named tests);
  * - an item has no id, no words or no owner, or two items share an id.
  *
  * A count that went down needs no edit here: the baseline is a ceiling, and lowering it is how the list is closed.
@@ -19,7 +19,6 @@ import { check as guarantees } from './guarantees.ts';
 import { readPending } from './ports-pending.ts';
 
 export const AFTER_MERGE_JSON = 'docs/rebuild/after-merge.json';
-const PARITY_TSV = 'docs/design/rebuild-parity.tsv';
 const CHECK = 'after-merge';
 /** The one `guarantees` finding this count is about: a kept row with no id-named test. */
 const MISSING_TEST = / has no test named "/;
@@ -75,7 +74,7 @@ export const OWNER_MOVED_ITEMS: readonly { readonly id: string; readonly decisio
   },
 ];
 
-export const COUNT_NAMES = ['parityOpen', 'portsPendingLines', 'guaranteesMissing'] as const;
+export const COUNT_NAMES = ['portsPendingLines', 'guaranteesMissing'] as const;
 export type CountName = (typeof COUNT_NAMES)[number];
 export type Counts = Readonly<Record<CountName, number>>;
 
@@ -142,16 +141,6 @@ export function readBase(root: string, ref: string, named: boolean): AfterMerge 
   return parseAfterMerge(shown.stdout, `${ref}:${AFTER_MERGE_JSON}`);
 }
 
-/** Parity rows still open in the generated parity table: a status that starts with `[ ]`, note or not. */
-export function parityOpen(root: string): number {
-  const file = join(root, PARITY_TSV);
-  if (!existsSync(file)) return 0;
-  const [header = '', ...rows] = readFileSync(file, 'utf8').split('\n');
-  const status = header.split('\t').indexOf('status');
-  if (status < 0) throw new Error(`${PARITY_TSV}: no "status" column`);
-  return rows.filter(row => (row.split('\t')[status] ?? '').startsWith('[ ]')).length;
-}
-
 /** Every open-gap line the `ports-pending/` ledger holds (one file each). */
 export function portsPendingLines(root: string): number {
   return Object.values(readPending(root).reasons).reduce((sum, lines) => sum + lines.length, 0);
@@ -204,7 +193,6 @@ export const check: Check = {
         existenceOnly: true,
       });
       return afterMergeFindings(head, base, {
-        parityOpen: parityOpen(ctx.root),
         portsPendingLines: portsPendingLines(ctx.root),
         guaranteesMissing: found.filter(finding => MISSING_TEST.test(finding.message)).length,
       });

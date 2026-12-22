@@ -149,6 +149,12 @@ export interface LivenessTrack {
   readonly paneHash?: string;
   /** {@link textFingerprint} of {@link meaningfulPaneText}: moves only when the work on screen does. */
   readonly meaningfulPaneKey?: string;
+  /**
+   * Set when the newest look carried screen text AND the look before it did too, so {@link meaningfulPaneKey} was compared with an
+   * earlier key. Cleared with the key. A first text frame (after hash-only looks, or a missed capture) is only a baseline: until a
+   * second consecutive text frame, the reflex keeps judging the raw digest.
+   */
+  readonly meaningfulCompared?: true;
   readonly transcriptHash?: string;
   /** When the model last wrote anything, as the transcript dated it: the answer an interrupt waits for. */
   readonly modelAt?: string;
@@ -261,13 +267,22 @@ export function foldLivenessSample(
   // A browser only becomes a leftover once nothing of the agent's own runs beside it: while a command
   // runs it may be that command's browser, so the clock starts again.
   const leftoverNow = sample.leftoverBrowser === true && sample.subprocessAlive === false;
-  const { realChild: _realChild, ...next } = observed && !leftoverNow ? withoutLeftover : base;
+  // A look with no screen text keeps no screen-work key: `reflexAssess` judges THIS look, so a stale key from an earlier text look must not outlive it.
+  const {
+    realChild: _realChild,
+    meaningfulPaneKey: _staleKey,
+    meaningfulCompared: _staleCompared,
+    ...next
+  } = observed && !leftoverNow ? withoutLeftover : base;
   return {
     ...next,
     ledger,
     ...(realChildNow === undefined ? {} : { realChild: realChildNow }),
     ...(sample.paneHash === undefined ? {} : { paneHash: sample.paneHash }),
     ...(meaningfulPaneKey === undefined ? {} : { meaningfulPaneKey }),
+    ...(meaningfulPaneKey !== undefined && base.meaningfulPaneKey !== undefined
+      ? { meaningfulCompared: true as const }
+      : {}),
     ...(sample.transcriptHash === undefined ? {} : { transcriptHash: sample.transcriptHash }),
     ...(sample.model?.at === undefined ? {} : { modelAt: sample.model.at }),
     ...(counters === undefined ? {} : { counters }),
@@ -318,7 +333,11 @@ export function reflexAssess(
     ages.counterAdvance,
     subprocessRunning ? 0 : Number.POSITIVE_INFINITY,
   );
-  const quietSeconds = Math.min(strongQuietSeconds, ages.paneChange);
+  // The screen counts as moving only when the WORK on it moved (`lastMeaningfulPaneAt`): a retry or a nudge repainting the
+  // composer or the status line is no life sign. A look with no screen text, or a text frame that only set a baseline (no earlier
+  // text frame to compare with), falls back to the raw digest.
+  const paneAge = track.meaningfulCompared === true ? ages.meaningfulPane : ages.paneChange;
+  const quietSeconds = Math.min(strongQuietSeconds, paneAge);
   const nudged = track.nudgedAt !== undefined || !nudgeAllowed;
   if (nudged && strongQuietSeconds >= settings.frozenAfterSeconds)
     return { verdict: 'frozen', quietSeconds, strongQuietSeconds };
@@ -487,7 +506,7 @@ export function lookAfterInterrupt(
   const answered =
     (modelMs !== undefined && modelMs > pressedMs) ||
     [track.ledger.lastTokenAdvanceAt, track.ledger.lastCounterAdvanceAt, track.ledger.lastSubprocessAt].some(
-      stamp => (instantMs(stamp) ?? Number.NEGATIVE_INFINITY) >= pressedMs,
+      stamp => (instantMs(stamp) ?? Number.NEGATIVE_INFINITY) > pressedMs,
     );
   if (answered) return 'answered';
   return silentMs >= INTERRUPT_ANSWER_MS ? 'unanswered' : 'waiting';

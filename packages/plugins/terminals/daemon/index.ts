@@ -30,19 +30,16 @@ import {
   agentControlRefusal,
   ApiError,
   type CallContext,
-  decodeParameter,
   type FerretId,
   type KernelPorts,
-  jsonResponse,
 } from '@ferretry/kernel/contract';
-import { type DaemonContext, implementDaemon, type ToolResult } from '@ferretry/kernel/manifest';
+import { type DaemonContext, implementDaemon, serveEndpoints, type ToolResult } from '@ferretry/kernel/manifest';
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 import { err, instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { z } from 'zod';
 import {
   type JobView,
-  SurfaceControlRequestSchema,
   TERMINAL_MAX_GLOBAL,
   TERMINAL_MAX_PER_SESSION,
   TerminalAskOwnerInputSchema,
@@ -108,18 +105,18 @@ import {
   TerminalToolService,
 } from './lib/agent-tools/service.ts';
 import type { AgentToolCaller } from './lib/agent-tools/types.ts';
-import { parseBody } from './lib/api/body.ts';
 import type { CodeProgramPort, ProgramProofPort } from './lib/inputs/ports.ts';
 import { type ProgramRunner, SttyTerminalModes, type TerminalModes } from './lib/inputs/terminal-modes.ts';
 import { TmuxInputTarget } from './lib/inputs/terminal-target.ts';
-import type { SurfaceController } from './lib/protocol/surface-control.ts';
+import { type SurfaceController, TerminalsEndpoints } from '../contract/index.ts';
 import {
   openerCredential,
-  TerminalMountError,
   type TerminalSubsystem,
   terminalRouteHandlers,
   terminalStreamAccept,
 } from './lib/runtime/mounts/terminals.ts';
+import { TerminalMountError } from './lib/runtime/mounts/refusals.ts';
+import { rowsOf } from './lib/runtime/mounts/rows.ts';
 import { decideTerminalOpener } from './lib/terminal/ownership.ts';
 import { ClosedNotices } from './lib/terminal/closed-notice.ts';
 import type { TerminalRuntimePort } from './lib/terminal/contracts.ts';
@@ -137,6 +134,7 @@ import { processIncarnationFor } from './adapters/session/processes/process-inca
 import { HeldPipes } from './adapters/held-pipes/service.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
+import { openEnvironment } from './lib/terminal/every-terminal-environment.ts';
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
@@ -238,13 +236,6 @@ function liveTerminalEnvironment(kernel: KernelPorts): Readonly<Record<string, s
 function controllerOf(call: CallContext): SurfaceController {
   const credential = call.credential;
   return credential?.tokenClass === 'device' ? { by: 'human', deviceId: credential.principal.holder } : { by: 'local' };
-}
-
-function pathFerret(call: CallContext): FerretId {
-  const decoded = decodeParameter(call.params.get('ferretId') ?? '');
-  if (decoded === undefined || decoded === '')
-    throw new ApiError(400, 'the ferretId in the path is not usable', 'invalid_session_id');
-  return decoded as FerretId;
 }
 
 /** A tool's answer as lines: what happened, what is open, then whatever it read (today's `renderToolResult`). */
@@ -428,6 +419,18 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         );
       }
     };
+  /**
+   * What EVERY terminal and job opens with, whoever opened it: `terminals.yaml`'s environment and the secrets marked "In every
+   * terminal", the latter opened by the Vault for this one open (`everyTerminalEnvironment`: Terminals alone is handed it).
+   * Scope is the machine's: a marked secret reaches every terminal of every project and ferret.
+   */
+  const openEnvironmentFor = (what: 'terminal' | 'job', refuse: (message: string) => Error) => async () =>
+    await openEnvironment(
+      liveTerminalEnvironment(kernel),
+      ctx.needs.vault.everyTerminalEnvironment?.bind(ctx.needs.vault),
+      what,
+      refuse,
+    );
   const runtime: TerminalRuntimePort =
     overrides.runtime ??
     new TmuxTerminalRuntime(
@@ -435,7 +438,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       nowMs,
       loginShell,
       processes.limits,
-      () => liveTerminalEnvironment(kernel),
+      openEnvironmentFor('terminal', message => new TerminalRuntimeError(message)),
       refusedAround('terminal', message => new TerminalRuntimeError(message)),
     );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
@@ -446,7 +449,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     {
       resolve: async reference => {
         const ferret = await ferrets.get(reference as FerretId).catch(() => undefined);
-        return ferret === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
+        return ferret?.folder === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
       },
     },
     { now: nowMs },
@@ -758,7 +761,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         tmux,
         loginShell,
         processes.limits,
-        () => liveTerminalEnvironment(kernel),
+        openEnvironmentFor('job', message => new JobRuntimeError(message)),
         undefined,
         refusedAround('job', message => new JobRuntimeError(message)),
       ),
@@ -817,7 +820,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     {
       resolve: async reference => {
         const ferret = await ferrets.get(reference as FerretId).catch(() => undefined);
-        return ferret === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
+        return ferret?.folder === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
       },
     },
     { now: nowMs },
@@ -995,35 +998,33 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
             return answer.value.text;
           },
         }),
-      'GET /v1/ferrets/:ferretId/surfaces/terminals/control': async (call: CallContext) =>
-        jsonResponse(await tools.controlView(pathFerret(call))),
-      'POST /v1/ferrets/:ferretId/surfaces/terminals/control': async (call: CallContext) => {
-        const request = await parseBody(call.request, SurfaceControlRequestSchema);
-        return jsonResponse(await tools.control(pathFerret(call), request, controllerOf(call)));
-      },
-      'POST /v1/ferrets/:ferretId/surfaces/terminals/tools': async (call: CallContext) => {
-        const ferret = pathFerret(call);
-        const body = await parseBody(call.request, z.looseObject({ tool: z.string().min(1).max(64) }));
-        const { tool: named, ...input } = body;
-        const parsed = parseToolCall(named.replace('.', '_'), input);
-        if (typeof parsed === 'string') throw new ApiError(400, parsed, 'invalid_request');
-        const decision = decideTerminalOpener(openerCredential(call), undefined);
-        const caller: AgentToolCaller = {
-          kind: 'person',
-          sessionId: ferret,
-          ...(decision.outcome === 'attributed' ? { openedBy: decision.openedBy } : {}),
-        };
-        // The same answer a ferret's MCP call gets: the rendered text, and the report as `data` (`matched` included).
-        // A refusal (an unknown terminal, a tool only an agent may use) is answered in its own words with a status a
-        // client can branch on (v4's status for its code), as the MCP path answers it `isError`; it is never a bare 500.
-        try {
-          const result = await tools.call(caller, parsed);
-          return jsonResponse({ text: renderToolResult(result), data: JSON.parse(JSON.stringify(result)) });
-        } catch (error) {
-          if (isAgentToolError(error)) throw new ApiError(TOOL_REFUSAL_STATUS[error.code], error.message, error.code);
-          throw error;
-        }
-      },
+      // No shared restate here: a tmux failure carries tmux's own words (its private socket path too), so it stays a plain 500.
+      ...serveEndpoints(rowsOf(TerminalsEndpoints, 'controlView', 'control', 'tools'), {
+        controlView: async ({ params }) => await tools.controlView(params.ferretId as FerretId),
+        control: async ({ call, params, body }) =>
+          await tools.control(params.ferretId as FerretId, body, controllerOf(call)),
+        tools: async ({ call, params, body }) => {
+          const { tool: named, ...input } = body;
+          const parsed = parseToolCall(named.replace('.', '_'), input);
+          if (typeof parsed === 'string') throw new ApiError(400, parsed, 'invalid_request');
+          const decision = decideTerminalOpener(openerCredential(call), undefined);
+          const caller: AgentToolCaller = {
+            kind: 'person',
+            sessionId: params.ferretId as FerretId,
+            ...(decision.outcome === 'attributed' ? { openedBy: decision.openedBy } : {}),
+          };
+          // The same answer a ferret's MCP call gets: the rendered text, and the report as `data` (`matched` included).
+          // A refusal (an unknown terminal, a tool only an agent may use) is answered in its own words with a status a
+          // client can branch on (v4's status for its code), as the MCP path answers it `isError`; it is never a bare 500.
+          try {
+            const result = await tools.call(caller, parsed);
+            return { text: renderToolResult(result), data: JSON.parse(JSON.stringify(result)) as unknown };
+          } catch (error) {
+            if (isAgentToolError(error)) throw new ApiError(TOOL_REFUSAL_STATUS[error.code], error.message, error.code);
+            throw error;
+          }
+        },
+      }),
     },
     sockets: { 'GET /v1/ferrets/:ferretId/terminals/:terminalId/stream': terminalStreamAccept(subsystem) },
     tools: {

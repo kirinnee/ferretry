@@ -775,3 +775,32 @@ describe('filters and paging', () => {
     expect(zero.rows).toHaveLength(TRIGGERS_PAGE);
   });
 });
+
+it.each(['unknown', 'refused'] as const)(
+  'E: Activity keeps %s recovery separate from a failed or completed act',
+  kind => {
+    const detail =
+      kind === 'unknown' ? 'Unknown restart outcome: no acknowledgement.' : 'Refused resume: login unavailable.';
+    const row = only({
+      actions: [wardenAction({ action: 'restart', outcome: kind === 'unknown' ? 'failed' : 'held', detail })],
+    });
+    expect(row.result.label).toBe(kind === 'unknown' ? 'Unknown' : 'Refused');
+    expect(row.result.note).toBe(detail);
+  },
+);
+
+describe('triggerRows: a dialog Warden dismissed on its own', () => {
+  it('should show one answered row, labelled Dismissed screen, naming the screen as the flag', () => {
+    // Arrange / Act
+    const row = only({
+      actions: [
+        wardenAction({ at: at(5), action: 'dismiss_dialog', detail: 'Dismissed a claude dialog screen (rule x).' }),
+      ],
+    });
+
+    // Assert
+    expect(row.result.key).toBe('answered');
+    expect(row.result.label).toBe('Dismissed screen');
+    expect(row.flag.label).toBe('harness screen');
+  });
+});

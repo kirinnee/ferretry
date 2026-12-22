@@ -39,6 +39,23 @@ describe('the real Logins passes the same conformance suite as the fake', () => 
   });
 });
 
+describe('the real Logins renew-now door, through the port', () => {
+  test('answers a closed word: an unknown login, and a login Ferretry does not keep, are refused and nothing runs', async () => {
+    const host = await testHost({
+      plugins: [daemon],
+      fakes: { gate: new FakeGate(), vault: emptyVault() },
+      config: files,
+    });
+    try {
+      const api = host.provided(LoginsPort);
+      expect(await api.renewNow('ghost', { reporter: 'f1' })).toEqual({ outcome: 'refused', why: 'unknown_login' });
+      expect(await api.renewNow('work', { reporter: 'f1' })).toEqual({ outcome: 'refused', why: 'not_owned' });
+    } finally {
+      await host.stop();
+    }
+  });
+});
+
 describe('the real Logins served through the host', () => {
   test('the list, the presets and the models answer on their paths, and a sign-in for a login nobody named is refused', async () => {
     const host = await testHost({
@@ -65,7 +82,7 @@ describe('the real Logins served through the host', () => {
 });
 
 describe('the Logins port changes through the same service as the routes', () => {
-  test('a change staged through the port is the one the route reads, and a refusal is the same code on both', async () => {
+  test('a change staged through the port is the one the route applies, and a refusal is the same code on both', async () => {
     const host = await testHost({
       plugins: [daemon],
       fakes: { gate: new FakeGate(), vault: emptyVault() },
@@ -74,14 +91,14 @@ describe('the Logins port changes through the same service as the routes', () =>
     try {
       const api = host.provided(LoginChangesPort);
       const staged = await api.stage({ kind: 'login.label', id: 'team', label: 'Team' });
-      const read = await host.request('GET', `/v1/logins/changes/${staged.id}`);
+      const applied = await host.request('POST', `/v1/logins/changes/${staged.id}/apply`, { body: {} });
       const viaPort = (await api.stage({ kind: 'login.enable', id: 'ghost' }).catch(caught => caught)) as unknown;
       const viaRoute = await host.request('POST', '/v1/logins/changes', {
         body: { kind: 'login.enable', id: 'ghost' },
       });
 
-      expect(read.status).toBe(200);
-      expect(read.json<{ id: string; summary: string }>()).toMatchObject({ id: staged.id, summary: staged.summary });
+      expect(applied.status).toBe(200);
+      expect(applied.json()).toEqual({ outcome: 'applied' });
       expect(viaPort).toBeInstanceOf(LoginChangeError);
       expect((viaPort as LoginChangeError).code).toBe('login_change_refused');
       expect(viaRoute.status).toBe(409);

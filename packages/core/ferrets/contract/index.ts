@@ -34,6 +34,7 @@ export * from './which-harness.ts';
 export * from './kinds.ts';
 export * from './launch-origin.ts';
 export * from './live-read.ts';
+export * from './file-save.ts';
 export * from './media-bytes.ts';
 export * from './transcript-bytes.ts';
 export * from './port.ts';
@@ -50,7 +51,6 @@ export * from './task-title.ts';
 export * from './tree-git.ts';
 export * from './tree-index.ts';
 export * from './fork.ts';
-export * from './handover.ts';
 export * from './move.ts';
 export * from './move-effort.ts';
 export * from './sessions-root.ts';
@@ -61,6 +61,7 @@ export * from './sessions-root.ts';
  * the app's chat parses the same shapes.
  */
 export { type FerretContext, FerretContextSchema, type FerretView, FerretViewSchema } from './view/ferret-view.ts';
+export { type OutdatedReason } from './view/ferret-view.ts';
 export {
   compactionFreed,
   type FerretCompactionDone,
@@ -79,6 +80,8 @@ export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';
 export * from './pins.ts';
 export * from './session-restart.ts';
 export * from './worktrees.ts';
+export * from './worktree-trash.ts';
+export * from './scratch-trash.ts';
 export * from './worktree-move.ts';
 export * from './view/event-stream.ts';
 export * from './view/runtime-control.ts';

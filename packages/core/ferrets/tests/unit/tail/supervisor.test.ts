@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { fixedClock } from '@ferretry/kernel/testing';
 import type { BusPeer } from '@ferretry/kernel/contract/bus';
 import type { TailsApi } from '../../../tail/lib/api.ts';
 import { createTailMirror } from '../../../tail/lib/mirror.ts';
 import { line, memoryFiles, nextId, settle, tailRig } from './support.ts';
 import type { TailMirror } from '../../../tail/lib/mirror.ts';
-import { type RosterItem, createTailSupervisor } from '../../../tail/lib/supervisor.ts';
+import { type RosterItem, SETTLE_WAIT_MS, createTailSupervisor } from '../../../tail/lib/supervisor.ts';
 
 const item = (ferretId: string, file = `/f/${ferretId}`, harness = 'claude-code'): RosterItem => ({
   ferretId,
@@ -19,6 +20,12 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
   const mirror: TailMirror = {
     feed: undefined as never,
     view: () => undefined,
+    fence: async () => undefined,
+    page: undefined as never,
+    after: undefined as never,
+    around: undefined as never,
+    search: undefined as never,
+    record: undefined as never,
     link: async () => {
       log.push('link');
       linked = answers.shift() ?? true;
@@ -28,8 +35,8 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
       log.push('unlink');
       linked = false;
     },
-    attach: async (ferret, harness, file) => {
-      log.push(`attach ${ferret} ${harness} ${file}`);
+    attach: async (ferret, harness, file, more) => {
+      log.push(`attach ${ferret} ${harness} ${file}${more?.unsettled === true ? ' unsettled' : ''}`);
       return null;
     },
     detach: async ferret => void log.push(`detach ${ferret}`),
@@ -39,7 +46,9 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
   };
   let roster: RosterItem[] = [];
   const listeners = new Set<() => void>();
+  const clock = fixedClock();
   const supervisor = createTailSupervisor({
+    clock,
     mirror,
     roster: {
       list: () => roster,
@@ -54,7 +63,7 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
     roster = next;
     for (const listener of [...listeners]) listener();
   };
-  return { log, mirror, supervisor, change, setRoster: (next: RosterItem[]) => (roster = next), listeners };
+  return { log, mirror, supervisor, clock, change, setRoster: (next: RosterItem[]) => (roster = next), listeners };
 }
 
 describe('the tail supervisor wiring', () => {
@@ -80,6 +89,57 @@ describe('the tail supervisor wiring', () => {
     change([item('oak', '/f/oak2')]);
     await supervisor.settled();
     expect(log).toEqual(['attach elm claude-code /f/elm', 'attach oak claude-code /f/oak2', 'detach elm']);
+  });
+
+  test('a ferret whose file moves is attached to the new one only after the old file is said to be written to its end', async () => {
+    const { log, supervisor, change, setRoster } = rig();
+    const old = Promise.withResolvers<void>();
+    setRoster([{ ...item('oak', '/f/old'), settled: () => old.promise }]);
+    supervisor.onState('up');
+    await supervisor.settled();
+    log.length = 0;
+    change([item('oak', '/f/new')]);
+    await settle();
+    expect(log).toEqual([]);
+    old.resolve();
+    await supervisor.settled();
+    expect(log).toEqual(['attach oak claude-code /f/new']);
+  });
+
+  test('an old file that is never said to be written to its end holds the switch for a bound, then the attach says so', async () => {
+    const { log, supervisor, clock, change, setRoster } = rig();
+    setRoster([{ ...item('oak', '/f/old'), settled: () => new Promise<void>(() => undefined) }]);
+    supervisor.onState('up');
+    await supervisor.settled();
+    log.length = 0;
+    change([item('oak', '/f/new')]);
+    await settle();
+    expect(log).toEqual([]);
+    await clock.advance(SETTLE_WAIT_MS);
+    await supervisor.settled();
+    expect(log).toEqual(['attach oak claude-code /f/new unsettled']);
+  });
+
+  test('an old file whose end cannot be read is switched away from at once, the attach saying it is unsettled', async () => {
+    const { log, supervisor, change, setRoster } = rig();
+    setRoster([{ ...item('oak', '/f/old'), settled: () => Promise.reject(new Error('unreadable')) }]);
+    supervisor.onState('up');
+    await supervisor.settled();
+    log.length = 0;
+    change([item('oak', '/f/new')]);
+    await supervisor.settled();
+    expect(log).toEqual(['attach oak claude-code /f/new unsettled']);
+  });
+
+  test('a file nobody asked about the end of is switched at once', async () => {
+    const { log, supervisor, change, setRoster } = rig();
+    setRoster([item('oak', '/f/old')]);
+    supervisor.onState('up');
+    await supervisor.settled();
+    log.length = 0;
+    change([item('oak', '/f/new')]);
+    await supervisor.settled();
+    expect(log).toEqual(['attach oak claude-code /f/new']);
   });
 
   test('a host that goes away is let go, and when it returns every ferret is told again', async () => {
@@ -126,9 +186,16 @@ describe('the tail supervisor wiring', () => {
   test('a step that throws is swallowed so the chain goes on', async () => {
     const { supervisor, log } = rig();
     const broken = createTailSupervisor({
+      clock: fixedClock(),
       mirror: {
         feed: undefined as never,
         view: () => undefined,
+        fence: async () => undefined,
+        page: undefined as never,
+        after: undefined as never,
+        around: undefined as never,
+        search: undefined as never,
+        record: undefined as never,
         link: async () => {
           throw new Error('bus');
         },
@@ -157,6 +224,7 @@ test('a ferret stopped while the host is down is removed before reconnect replay
   let wanted = [{ ferretId: 'oak', harness: 'fake', file: '/h/oak.jsonl' }];
   let changed = () => {};
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     roster: {
       list: () => wanted,
@@ -192,6 +260,7 @@ test('a file changed while disconnected is applied even when the surviving host 
   let wanted = [{ ferretId: 'oak', harness: 'fake', file: '/h/oak.jsonl' }];
   let changed = () => {};
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     roster: {
       list: () => wanted,
@@ -279,6 +348,7 @@ test('a healthy roster addition starts while another ferret drains its outgoing 
   let wanted = [item('oak', old, 'fake')];
   let changed = () => {};
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     peer: () => conn.peer,
     roster: {
@@ -394,6 +464,7 @@ test('a rejected attachment ends only its lane and later wishes still run', asyn
 test('a synchronous control failure does not hold the next state change', async () => {
   const { mirror, log } = rig();
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     peer: () => {
       throw new Error('invented missing peer');
@@ -405,4 +476,40 @@ test('a synchronous control failure does not hold the next state change', async 
   await supervisor.settled();
   expect(log).toEqual(['unlink']);
   supervisor.stop();
+});
+
+test('what a file is goes with the attach, and a file that is now something else is attached again', async () => {
+  const { log, mirror, supervisor, change, setRoster } = rig();
+  mirror.attach = async (ferret, harness, file, more) => {
+    log.push(`attach ${ferret} ${harness} ${file} ${more?.format ?? '-'}`);
+    return null;
+  };
+  setRoster([item('oak')]);
+  supervisor.onState('up');
+  await supervisor.settled();
+  log.length = 0;
+  change([{ ...item('oak'), format: 'acp-v1' }]);
+  await supervisor.settled();
+  change([{ ...item('oak'), format: 'acp-v1' }]);
+  await supervisor.settled();
+  expect(log).toEqual(['attach oak claude-code /f/oak acp-v1']);
+});
+
+test('the session of a database goes with the attach, and a ferret now in another session is attached again', async () => {
+  const { log, mirror, supervisor, change, setRoster } = rig();
+  mirror.attach = async (ferret, _harness, file, more) => {
+    log.push(`attach ${ferret} ${file} ${more?.format ?? '-'} ${more?.session ?? '-'}`);
+    return null;
+  };
+  setRoster([item('oak')]);
+  supervisor.onState('up');
+  await supervisor.settled();
+  log.length = 0;
+  change([{ ...item('oak'), format: 'opencode-db', session: 'ses_1' }]);
+  await supervisor.settled();
+  change([{ ...item('oak'), format: 'opencode-db', session: 'ses_1' }]);
+  await supervisor.settled();
+  change([{ ...item('oak'), format: 'opencode-db', session: 'ses_2' }]);
+  await supervisor.settled();
+  expect(log).toEqual(['attach oak /f/oak opencode-db ses_1', 'attach oak /f/oak opencode-db ses_2']);
 });

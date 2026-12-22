@@ -3,6 +3,7 @@ import {
   type AskRow,
   type AsksApiV2,
   ASK_STATES,
+  type HarnessPromptKind,
   type AskId,
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
@@ -20,10 +21,25 @@ import type {
   WardenEscalationRaise,
 } from './lib/index.ts';
 import type { AgendaSource } from './lib/protocol.ts';
-import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/machine-notices.ts';
+import type {
+  ListedNoticesStore,
+  MachineAgendaPort,
+  MachineEpisodeCloser,
+  MachineEpisodePort,
+  MachineRaise,
+} from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
+
+/** The reason the Warden closes a notice with: one that closed any other way was the owner's own decision. */
+const WARDEN_CLOSE_REASON = 'source-gone';
+
+/** A Warden dialog notice's raise key: `f.<ferret>.warden-dialog:<dialog id>`. */
+const DIALOG_NOTICE_KEY = /^f\.([A-Za-z0-9_-]+)\.warden-dialog:(.+)$/u;
+
+/** The plugin id Asks records as the raiser of Conversation's prompt asks. */
+const CONVERSATION_RAISER = 'conversation';
 
 const ONE_LINE = /[\r\n]+/gu;
 
@@ -133,7 +149,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   private async close(rows: readonly AskRow[]): Promise<void> {
     for (const ask of rows)
-      await this.asks.close(ask.id, { reason: 'source-gone' }, { requestId: requestIdOf('close', ask.id) });
+      await this.asks.close(ask.id, { reason: WARDEN_CLOSE_REASON }, { requestId: requestIdOf('close', ask.id) });
   }
 
   /** A notice buzzes the phone exactly when it says `ping`: Asks reads the buzz off the urgency, Access buzzes once per ask. */
@@ -367,15 +383,25 @@ export class AsksWardenAgenda implements WardenAgendaPort {
    * same item while the list changes, nothing written when it is the same, raised again after the owner closed it only
    * when a member JOINED (one not listed before, across restarts: `listed` is kept on disk), and closed when the cause clears. A refusal throws.
    */
-  machineNotices(listed: ListedNoticesStore): MachineAgendaPort {
+  machineNotices(listed: ListedNoticesStore): MachineAgendaPort & MachineEpisodePort & MachineEpisodeCloser {
     return {
       raiseOrUpdate: async (ref: string, request: MachineRaise, members: readonly string[] = []) => {
         const key = RaiseKeySchema.parse(ref);
         const before = await listed.read(ref);
         const announce = members.some(member => !before.has(member));
         if (!announce && (await this.openByKey(key)).length === 0) return;
-        await this.raiseStanding(
-          key,
+        await this.raiseStanding(key, this.machineInput(request));
+        await listed.write(ref, members);
+      },
+      resolve: async (ref: string) => {
+        await this.close(await this.openByKey(RaiseKeySchema.parse(ref)));
+        await listed.forget(ref);
+      },
+      raiseOnce: async (ref: string, request: MachineRaise, episode: string) => {
+        // A PLAIN key (not a standing one) names its ask for life: the second raise of an episode is answered with the ask it
+        // already holds, closed or not, so a dismissal is final for its episode and Asks, not a read, decides it.
+        const key = RaiseKeySchema.parse(`${ref}:${episode}`);
+        await this.asks.raise(
           this.noticeInput(
             { kind: 'machine' },
             {
@@ -388,14 +414,111 @@ export class AsksWardenAgenda implements WardenAgendaPort {
             },
             request.ping === true,
           ),
+          { requestId: requestIdOf('raise-once', key, JSON.stringify(request)), raiseKey: key },
         );
-        await listed.write(ref, members);
       },
-      resolve: async (ref: string) => {
-        await this.close(await this.openByKey(RaiseKeySchema.parse(ref)));
-        await listed.forget(ref);
+      resolveEpisodes: async (ref: string) => {
+        // Every OPEN notice of every episode under the ref, read from Asks now: nothing here remembers what was raised.
+        await this.close(await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse(`${ref}:`), state: ['open'] }));
+      },
+      standing: async (ref: string) => {
+        const rows = await findAll(this.asks, {
+          keyPrefix: RaiseKeySchema.parse(`${ref}:`),
+          state: [...ASK_STATES],
+        });
+        if (rows.length === 0) return { raised: false, open: false };
+        if (rows.some(row => row.state === 'open')) return { raised: true, open: true };
+        // A close time that cannot be read is no time: the caller treats the notice as closed just now.
+        const closed: number[] = [];
+        for (const row of rows) {
+          const closedAt = (await this.asks.show(row.id))?.closedAt;
+          const ms = closedAt === undefined ? Number.NaN : Date.parse(closedAt);
+          if (!Number.isFinite(ms)) return { raised: true, open: false };
+          closed.push(ms);
+        }
+        return { raised: true, open: false, closedAtMs: Math.max(...closed) };
       },
     };
+  }
+
+  /**
+   * Whether CONVERSATION's own ask for THIS prompt (`promptId`: the dialog's or the permission request's own id, a card of `kind`)
+   * is OPEN: then the owner already has the one Inbox item for the wait. Which asks are a harness wait's, which card and which prompt
+   * is Asks' one rule, on the row (`harnessPrompt`, `harnessPromptKind`, `harnessPromptId`); the search lists only OPEN asks, and the
+   * Warden's own notice for the same dialog carries the same flags, so the raiser is read as well. An ask that names another prompt
+   * (or none) is not it. `false` is a definite "no ask"; anything unreadable THROWS, so a caller never takes a failed read for an answer.
+   */
+  async conversationAskOpen(sessionId: string, kind: HarnessPromptKind, promptId: string): Promise<boolean> {
+    return (await this.openOn(sessionId)).some(
+      ask => ask.raiser === CONVERSATION_RAISER && ask.harnessPromptKind === kind && ask.harnessPromptId === promptId,
+    );
+  }
+
+  /**
+   * What the latest notice under `sourceRef` on a ferret's board is: `open`; `dismissed` (closed by anyone but the Warden: the owner's
+   * own decision); or `none` (never raised, or closed by the Warden itself, whose close reason is `source-gone`). THROWS when unreadable.
+   */
+  async noticeStanding(sessionId: string, sourceRef: string): Promise<'open' | 'dismissed' | 'none'> {
+    const {
+      rows: [latest],
+    } = await this.asks.find({ key: this.entries.entryOf(sourceRef, sessionId), state: [...ASK_STATES], limit: 1 });
+    if (latest === undefined) return 'none';
+    if (latest.state === 'open') return 'open';
+    const full = await this.asks.show(latest.id);
+    if (full === undefined) throw new Error('a notice could not be read back');
+    return full.closeReason === WARDEN_CLOSE_REASON ? 'none' : 'dismissed';
+  }
+
+  /**
+   * Every OPEN Warden dialog notice on the machine (key `f.<ferret>.warden-dialog:<dialog id>`), read from Asks by the key prefix and
+   * never from memory. The row's `harnessPrompt` flag (Asks' one rule) picks those out of the Warden's per-ferret notices, so only they
+   * are read back. THROWS when it cannot be read.
+   */
+  async openDialogNotices(): Promise<readonly { readonly sessionId: string; readonly dialogId: string }[]> {
+    const rows = (await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse('f.'), state: ['open'] })).filter(
+      row => row.harnessPrompt !== undefined,
+    );
+    const found: { sessionId: string; dialogId: string }[] = [];
+    for (const row of rows) {
+      const full = await this.asks.show(row.id);
+      if (full === undefined) throw new Error('an open notice could not be read back');
+      const parsed = DIALOG_NOTICE_KEY.exec(full.raiseKey ?? '');
+      if (parsed?.[1] !== undefined && parsed[2] !== undefined)
+        found.push({ sessionId: parsed[1], dialogId: parsed[2] });
+    }
+    return found;
+  }
+
+  /** Closes the notice standing under `sourceRef` on a ferret's board (none standing is fine). Unlike {@link resolveSource} it THROWS when it cannot. */
+  async closeNotice(sessionId: string, sourceRef: string): Promise<void> {
+    await this.close(await this.openByKey(this.entries.entryOf(sourceRef, sessionId)));
+  }
+
+  /** The words of a machine notice, from what a feature says. */
+  private machineInput(request: MachineRaise): RaiseInput {
+    return this.noticeInput(
+      { kind: 'machine' },
+      {
+        subject: request.title ?? request.subject,
+        why: request.why,
+        howToResolve: request.howToResolve,
+        context: [request.subject, request.context].filter(part => part !== undefined && part !== '').join('\n\n'),
+      },
+      request.ping === true,
+    );
+  }
+
+  /**
+   * The ONE notice for `ref`, for life (a raise key without `mode: 'standing'`): the key keeps naming the first ask, even after the
+   * owner closed it, so a retry or a restart says nothing a second time. The request id is the key's AND the words', so a retry of the
+   * same words is a replay and a changed wording is never mistaken for one.
+   */
+  async raiseOnce(ref: string, request: MachineRaise): Promise<void> {
+    const key = RaiseKeySchema.parse(ref);
+    await this.asks.raise(this.machineInput(request), {
+      requestId: requestIdOf('raise-once', key, JSON.stringify(request)),
+      raiseKey: key,
+    });
   }
 
   async resolveSource(sessionId: string, source: AgendaSource, sourceRef: string, _note: string): Promise<boolean> {

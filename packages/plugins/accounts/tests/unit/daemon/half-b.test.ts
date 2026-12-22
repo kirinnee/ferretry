@@ -12,6 +12,7 @@ const built = halfB({
   phone: {} as never,
   deviceCodes: {} as never,
   copies: {} as never,
+  accountSaves: {} as never,
   pasteRules: {} as never,
   pasteRuleStages: {} as never,
   secureCopyHook: {} as never,
@@ -35,7 +36,7 @@ describe('halfB', () => {
   });
 
   it('should subscribe to Access’s DevicesChanged', () => {
-    const takes = manifest.hooks.takes.map(take => `${take.hook.name}:${String(take.key)}`);
+    const takes = manifest.hooks.takes.map(take => `${take.hook.name}:${String('key' in take ? take.key : '')}`);
     should(Object.keys(built.hooks)).eql(['input.phone-approval:phone', 'input.secure-copy:copy']);
     should(takes).containEql('input.phone-approval:phone');
     should(Object.keys(built.subscribers)).eql([DevicesChanged.name, 'ferrets.changed']);

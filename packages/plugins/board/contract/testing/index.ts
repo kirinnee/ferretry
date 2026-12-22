@@ -5,11 +5,12 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { BoardApi } from '../port.ts';
 import type { TaskId } from '../refs.ts';
 import { type Task, CardSchema, type TaskView, type Progress } from '../wire.ts';
-import { TASK_KIND_PREFIX } from '../workflow.ts';
+import { TASK_KIND_PREFIX } from '../card-vocabulary.ts';
+import { workLaneOfTask } from '../work-lanes.ts';
 
 const AT = '2026-11-07T09:00:00.000Z' as Instant;
 
-/** In-memory `BoardApi`: ids count per kind, progress merges by part, a move is recorded in the history. */
+/** In-memory `BoardApi`: ids count per kind, progress merges by part, a note is recorded in the history. */
 export function fakeBoard(): BoardApi {
   const tasks = new Map<string, Task>();
   const counters = { bug: 0, feature: 0, infra: 0, chore: 0 };
@@ -22,16 +23,17 @@ export function fakeBoard(): BoardApi {
     activity: 'active',
     rollup: {
       children: 0,
-      byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+      byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
       active: 0,
       lastTouchedAt: null,
     },
-    suggestedLane: null,
     openAsks: [],
     blockedBy: [],
     blocks: [],
     shippedIn: null,
     origin: 'human',
+    lane: workLaneOfTask(task),
+    badges: [],
   });
   const store = (task: Task): Task => {
     const parsed = CardSchema.parse(task);
@@ -54,23 +56,22 @@ export function fakeBoard(): BoardApi {
       const end = start + query.limit;
       return { cards: all.slice(start, end), nextCursor: end < all.length ? String(end) : null };
     },
-    // The fake has no lane sets of its own: a consumer names a lane by its id.
-    laneSets: async () => [],
     // The fake's views are all `active`, so no task is ever orphaned here.
     orphanedCards: async () => ({
       cards: [...tasks.values()].map(view).filter(each => each.activity === 'orphaned'),
-      laneSets: [],
     }),
+    // The fake derives no blockedBy edges.
+    cardWaits: async () => [],
     focusOf: async ferret => {
       const id = focus.get(ferret);
       const task = id === undefined ? undefined : tasks.get(id);
-      return task === undefined ? undefined : { card: view(task), laneSet: null };
+      return task === undefined ? undefined : { card: view(task) };
     },
     create: async (by, request) => {
       counters[request.kind] += 1;
       const id = `${TASK_KIND_PREFIX[request.kind]}${counters[request.kind]}`;
       const actor = by === 'owner' ? ({ kind: 'owner' } as const) : ({ kind: 'ferret', name: by, ferret: by } as const);
-      const laneId = request.laneId ?? 'todo';
+      const laneId = 'new';
       if (by !== 'owner') focus.set(by, id);
       return ok(
         store({
@@ -96,12 +97,12 @@ export function fakeBoard(): BoardApi {
           dependsOn: [],
           blocked: null,
           dropped: null,
-          workflow: request.workflow,
           links: { prs: [], branch: null, commits: [], docs: [] },
           files: request.files,
           order: null,
           createdAt: AT,
           createdBy: actor,
+          work: { kind: 'make', stage: 'triage' },
           history: [{ seq: 1, type: 'created', at: AT, actor, laneId }],
         }),
       );
@@ -109,25 +110,15 @@ export function fakeBoard(): BoardApi {
     act: async (by, id, request) => {
       const task = tasks.get(id);
       if (task === undefined) return err({ code: 'not-found', message: `no card ${id}` });
-      if (request.action !== 'move') return err({ code: 'refused', message: `the fake does not do ${request.action}` });
+      if (request.action !== 'note') return err({ code: 'refused', message: `the fake does not do ${request.action}` });
       if (by !== 'owner') focus.set(by, id);
       const actor = by === 'owner' ? ({ kind: 'owner' } as const) : ({ kind: 'ferret', name: by, ferret: by } as const);
       return ok(
         store({
           ...task,
-          laneId: request.to,
           history: [
             ...task.history,
-            {
-              seq: (task.history.at(-1)?.seq ?? 0) + 1,
-              type: 'moved',
-              at: AT,
-              actor,
-              from: task.laneId,
-              to: request.to,
-              backward: false,
-              reason: request.reason ?? null,
-            },
+            { seq: (task.history.at(-1)?.seq ?? 0) + 1, type: 'note', at: AT, actor, text: request.text },
           ],
         }),
       );
@@ -158,7 +149,6 @@ export function boardConformance(name: string, make: () => BoardApi | Promise<Bo
         terms: [],
         brief: '',
         howToTest: '',
-        workflow: 'quick',
         parent: null,
         assignee,
         dependsOn: [],
@@ -201,7 +191,7 @@ export function boardConformance(name: string, make: () => BoardApi | Promise<Bo
       if (!made.ok) throw new Error('setup');
       expect(await api.focusOf('f1' as FerretId)).toBeUndefined();
     });
-    test('a ferret is focused on the card it last wrote, by reporting progress or by moving it', async () => {
+    test('a ferret is focused on the card it last wrote, by reporting progress or by noting on it', async () => {
       const api = await make();
       const first = await create(api);
       const second = await create(api);
@@ -211,11 +201,9 @@ export function boardConformance(name: string, make: () => BoardApi | Promise<Bo
       expect((await api.progress('f1' as FerretId, firstId, { now: 'building' })).ok).toBe(true);
       const focus = await api.focusOf('f1' as FerretId);
       expect(focus?.card.id).toBe(firstId);
-      // The lanes of the task's board come with it (`null` for a board with none).
-      expect(focus?.laneSet === null || focus?.laneSet?.projectId === focus?.card.projectId).toBe(true);
       expect((await api.progress('f1' as FerretId, secondId, { now: 'building' })).ok).toBe(true);
       expect((await api.focusOf('f1' as FerretId))?.card.id).toBe(secondId);
-      expect((await api.act('f1' as FerretId, firstId, { action: 'move', to: 'doing' })).ok).toBe(true);
+      expect((await api.act('f1' as FerretId, firstId, { action: 'note', text: 'looked at it' })).ok).toBe(true);
       expect((await api.focusOf('f1' as FerretId))?.card.id).toBe(firstId);
     });
     test('the owner’s write moves no ferret’s focus', async () => {
@@ -224,18 +212,16 @@ export function boardConformance(name: string, make: () => BoardApi | Promise<Bo
       const other = await create(api);
       if (!mine.ok || !other.ok) throw new Error('setup');
       await api.progress('f1' as FerretId, mine.value.id as TaskId, { now: 'building' });
-      expect((await api.act('owner', other.value.id as TaskId, { action: 'move', to: 'doing' })).ok).toBe(true);
+      expect((await api.act('owner', other.value.id as TaskId, { action: 'note', text: 'looked at it' })).ok).toBe(
+        true,
+      );
       expect((await api.focusOf('f1' as FerretId))?.card.id).toBe(mine.value.id);
     });
-    test('orphanedCards lists no card while every card has a live ferret, and the lanes as a list', async () => {
+    test('orphanedCards lists no card while every card has a live ferret', async () => {
       const api = await make();
       await create(api);
       const read = await api.orphanedCards();
       expect(read.cards).toEqual([]);
-      expect(Array.isArray(read.laneSets)).toBe(true);
-    });
-    test('laneSets lists lane sets (none for a board with no lanes of its own)', async () => {
-      expect(Array.isArray(await (await make()).laneSets())).toBe(true);
     });
     test('a card has no way to ask or to be answered', async () => {
       const api = (await make()) as unknown as Record<string, unknown>;

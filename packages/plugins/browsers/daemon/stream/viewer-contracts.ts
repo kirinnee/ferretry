@@ -1,13 +1,13 @@
 import type { BrowserInputEvent, BrowserScreencastFrame } from '../../contract/wire/browser.ts';
 
-/** A viewer's socket, seen from the domain: binary frame chunks out, a close code at the end. */
+/** A viewer's socket, seen from the domain: binary frame chunks and the few text frames out, a close code at the end. */
 export interface ViewerDownstream {
   /**
    * `0` means the transport dropped the message; anything else (including nothing) is accepted. `permit` is the transport's
    * own final guard (the kernel's `SocketDownstream.send` permit): asked synchronously right where the bytes would leave,
    * and a `false` sends nothing.
    */
-  send(envelope: Uint8Array, permit?: () => boolean): number | void;
+  send(frame: string | Uint8Array, permit?: () => boolean): number | void;
   close(code: number, reason: string): void;
   /** Bytes still queued in the transport, when it can report them. */
   bufferedBytes?(): number;
@@ -41,6 +41,7 @@ export interface BrowserViewerHost {
     sessionId: string,
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
+    onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment>;
   /**
    * Input for the display `viewerId` (the attachment's own): it lands on the page that display is showing. `page` is the page

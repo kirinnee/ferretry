@@ -62,11 +62,45 @@ describe('the account routes through the kernel', () => {
       ['POST', '/v1/accounts/GITHUB/sign-ins'],
       ['POST', '/v1/accounts/GITHUB/factors'],
       ['DELETE', '/v1/accounts/GITHUB'],
+      ['POST', '/v1/accounts/GITHUB/password/generate'],
     ] as const) {
       const refused = await h.request(method, path, { body: 'not json at all', as: ferret('F1') });
       should(refused.status).equal(403);
     }
     should(h.state('accounts').files.size).equal(0);
+  });
+
+  it('W4-1a should make a password for the owner, answer only its length, keep the old in history, and refuse a ferret', async () => {
+    const h = await host();
+    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', password: 'the-old-one-UNIQUE' } });
+    const refused = await h.request('POST', '/v1/accounts/GITHUB/password/generate', {
+      body: { style: 'random' },
+      as: ferret('F1'),
+    });
+    should(refused.status).equal(403);
+    const made = await h.request('POST', '/v1/accounts/GITHUB/password/generate', {
+      body: { style: 'words', separator: '.' },
+    });
+    should(made.status).equal(200);
+    const answer = made.json<{ length: number; style: string; keptOld: boolean }>();
+    should(answer).have.properties({ style: 'words', keptOld: true });
+    should(Object.keys(answer).sort()).eql(['account', 'keptOld', 'length', 'ruleApplied', 'style']);
+    const listed = await h.request('GET', '/v1/accounts');
+    should(listed.json<{ accounts: { history?: { kept: number } }[] }>().accounts[0]?.history?.kept).equal(1);
+    const view = await h.request('GET', '/v1/accounts/GITHUB/history');
+    should(view.status).equal(200);
+    should(view.json<{ passwords: unknown[]; uses: unknown[] }>()).have.properties({ uses: [] });
+    should((await h.request('GET', '/v1/accounts/GITHUB/history', { as: ferret('F1') })).status).equal(403);
+    should((await h.request('GET', '/v1/accounts/NOPE/history')).status).equal(404);
+    should(
+      (
+        await h.request('POST', '/v1/accounts/GITHUB/password/generate', {
+          body: { style: 'pin', rules: 'allowed: lower' },
+        })
+      ).status,
+    ).equal(409);
+    for (const text of [made.json(), listed.json(), view.json()])
+      should(JSON.stringify(text)).not.containEql('the-old-one-UNIQUE');
   });
 
   it('S78 S134 I126 should list which fields exist and never a value, and say ready', async () => {
@@ -122,24 +156,28 @@ describe('the account routes through the kernel', () => {
     ).equal(400);
   });
 
-  it('W3-1 should give every account a kind at the one-time upgrade job, and run it once', async () => {
+  it('W3-1 should persist the owner’s explicit kind and keep the password when it changes', async () => {
     const h = await host();
-    await h.request('PUT', '/v1/accounts/LEGACY', { body: { label: 'Legacy', password: 'a-lone-token-value' } });
+    should(
+      (
+        await h.request('PUT', '/v1/accounts/TOKEN', {
+          body: { label: 'Token', password: 'a-lone-token-value', kind: 'api-key' },
+        })
+      ).status,
+    ).equal(200);
     const file = accounts.manifest.data.state.find(each => each.name === 'accounts');
     if (file === undefined) throw new Error('no accounts state file');
     const stored = JSON.parse(h.state('accounts').files.get(file.path) ?? '{}') as {
       accounts: Record<string, Record<string, unknown>>;
     };
-    delete stored.accounts.LEGACY?.kind;
-    h.state('accounts').plant(file, JSON.stringify(stored));
-    await h.runJob('accounts.kinds-upgrade');
+    should(stored.accounts.TOKEN?.kind).equal('api-key');
     const kindOf = async () =>
-      (await h.request('GET', '/v1/accounts')).json<{ accounts: { kind: string }[] }>().accounts[0]?.kind;
-    should(await kindOf()).equal('api-key');
-    // Marked: the owner turns it back to a login and a second boot step leaves it alone.
-    await h.request('PUT', '/v1/accounts/LEGACY', { body: { kind: 'login' } });
-    await h.runJob('accounts.kinds-upgrade');
-    should(await kindOf()).equal('login');
+      (await h.request('GET', '/v1/accounts')).json<{ accounts: { kind: string; fields: { password: boolean } }[] }>()
+        .accounts[0];
+    should((await kindOf())?.kind).equal('api-key');
+    should((await h.request('PUT', '/v1/accounts/TOKEN', { body: { kind: 'login' } })).status).equal(200);
+    should((await kindOf())?.kind).equal('login');
+    should((await kindOf())?.fields.password).equal(true);
   });
 
   it('S70 S134 should answer a damaged store as damaged, never as an empty list', async () => {

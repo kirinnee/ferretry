@@ -1,7 +1,4 @@
 import { describe, it } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import should from 'should';
 import type { Harness } from '@ferretry/core-ferrets/contract';
 import { ClaudeHarness } from '../../../daemon/adapters/claude-harness.ts';
@@ -12,7 +9,8 @@ import { CLAUDE_PARTS } from '../../../daemon/harness/parts/list.ts';
 /**
  * Every member of `Harness` the Claude Code harness serves, and the ONE part that serves it. A member in two parts, a
  * member in none, or a part that grows one this table does not name fails here; the members `Harness` offers that Claude
- * Code deliberately does not (`inject`, ...) are listed so a new one is a decision, not an accident.
+ * Code deliberately does not (`inject`, ...) are listed so a new one is a decision, not an accident. The registry's merge
+ * through the real `git` is the integration file of this name (a unit test starts no program).
  */
 const SERVED = {
   deliverPart: ['deliver'],
@@ -26,13 +24,14 @@ const SERVED = {
   lifecyclePart: ['autoLaunchRefusal', 'discover', 'resume', 'start', 'stop', 'update'],
   relocationPart: ['packConversation', 'unpackConversation'],
   runtimeSwitchPart: ['runtimeSwitch'],
-  transcriptPart: ['transcript', 'transcriptBytes', 'transcriptStamp', 'transcriptTail'],
+  transcriptPart: ['scratchFolder', 'transcript', 'transcriptBytes', 'transcriptStamp', 'transcriptTail'],
   usagePart: ['usage'],
 } as const satisfies Record<string, readonly (keyof Harness)[]>;
 
 /** What `Harness` declares and Claude Code does not serve (its own conversation naming, no protocol send, no move). */
 const NOT_SERVED = [
   'screenReader',
+  'deliveryChannel',
   // Claude Code has one route (a pane), so it never picks a runner per runtime.
   'runnerFor',
   'adoptConversation',
@@ -74,12 +73,14 @@ describe('the Claude harness parts', () => {
   it('keeps every member of Harness either served or deliberately left out', () => {
     const served = new Set<string>(Object.values(SERVED).flat());
     const ABSENT: Record<keyof Harness, true> = {
+      scratchFolder: true,
       screenReader: true,
       accepts: true,
       autoLaunchRefusal: true,
       adoptConversation: true,
       conversations: true,
       deliver: true,
+      deliveryChannel: true,
       dialogs: true,
       discover: true,
       exportConversation: true,
@@ -129,36 +130,5 @@ describe('the Claude harness parts', () => {
     should(Object.keys(harness).sort()).deepEqual(Object.values(SERVED).flat().sort());
     should(harness.key).equal('claude-code');
     should(() => composeClaudeHarness(core)).not.throw();
-  });
-});
-
-describe('the parts registry takes two independent additions without a conflict', () => {
-  it('merges two one-line adds in different places (3-way) with no conflict', async () => {
-    const registry = join(import.meta.dir, '../../../daemon/harness/parts/index.ts');
-    const base = await readFile(registry, 'utf8');
-    const add = (text: string, name: string, file: string, before: string): string =>
-      text.replace(
-        `export * as ${before} from`,
-        `export * as ${name} from './${file}.ts';\nexport * as ${before} from`,
-      );
-    const dir = await mkdtemp(join(tmpdir(), 'claude-parts-merge-'));
-    try {
-      await writeFile(join(dir, 'base.ts'), base);
-      await writeFile(join(dir, 'a.ts'), add(base, 'cache', 'cache', 'deliver'));
-      await writeFile(join(dir, 'b.ts'), add(base, 'memory', 'memory', 'runtimeSwitch'));
-      const merged = Bun.spawn(
-        ['git', 'merge-file', '-p', join(dir, 'a.ts'), join(dir, 'base.ts'), join(dir, 'b.ts')],
-        {
-          stdout: 'pipe',
-          stderr: 'pipe',
-        },
-      );
-      const text = await new Response(merged.stdout).text();
-      should(await merged.exited).equal(0);
-      should(text).containEql("export * as cache from './cache.ts';\nexport * as deliver from");
-      should(text).containEql("export * as memory from './memory.ts';\nexport * as runtimeSwitch from");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 });
