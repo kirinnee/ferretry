@@ -78,8 +78,11 @@ export class WardenStartCheck {
         sessionId: ferret.id,
         causeKey: key,
         cause: { kind: 'slow_start', startingMin: minutes },
+        // Read again when the report is DELIVERED (a sweep or a retry later), not only now: a ferret that became ready meanwhile is dropped.
+        still: { ferret: ferret.id, stateAt: ferret.stateAt },
       });
-      this.told.add(key);
+      // 'unsent' stored nothing (a read or the masking failed once): the next look asks again.
+      if (outcome !== 'unsent') this.told.add(key);
       this.ports.journal.record('fleet.warden_slow_start', { sessionId: ferret.id, minutes, told: outcome });
     }
   }

@@ -143,7 +143,7 @@ export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMe
  * What must still be true at the moment a report is delivered: a check failing on THIS head of a base, read again then. A base that
  * moved on, is green or cannot be read drops the report.
  */
-export interface LeadStill {
+export interface LeadBaseStill {
   readonly project: string;
   readonly repo: { readonly owner: string; readonly name: string };
   readonly base: string;
@@ -152,7 +152,15 @@ export interface LeadStill {
   readonly check: string;
 }
 
-const isStill = (value: unknown): value is LeadStill =>
+/** A slow-start report: the ferret must still be `starting` since this very instant when the report is delivered. */
+export interface LeadFerretStill {
+  readonly ferret: string;
+  readonly stateAt: string;
+}
+
+export type LeadStill = LeadBaseStill | LeadFerretStill;
+
+const isBaseStill = (value: unknown): value is LeadBaseStill =>
   isRecord(value) &&
   typeof value.project === 'string' &&
   isRecord(value.repo) &&
@@ -161,6 +169,14 @@ const isStill = (value: unknown): value is LeadStill =>
   typeof value.base === 'string' &&
   typeof value.sha === 'string' &&
   typeof value.check === 'string';
+
+const isFerretStill = (value: unknown): value is LeadFerretStill =>
+  isRecord(value) && typeof value.ferret === 'string' && typeof value.stateAt === 'string';
+
+const isStill = (value: unknown): value is LeadStill => isBaseStill(value) || isFerretStill(value);
+
+/** Narrows a {@link LeadStill} to the ferret shape (the base shape has no `ferret` key). */
+export const isFerretLeadStill = (still: LeadStill): still is LeadFerretStill => 'ferret' in still;
 
 /** What a service asks the teller to say. */
 export interface LeadRequest {
