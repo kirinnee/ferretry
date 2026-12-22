@@ -211,8 +211,9 @@ describe('the sankey view', () => {
     expect(list.getAttribute('aria-checked')).toBe('true');
     expect(diagramButton.getAttribute('aria-checked')).toBe('false');
     await interact(() => diagramButton.click());
+    // the one that is on does nothing when it is pressed again
     await interact(() => list.click());
-    expect(first.looks).toEqual(['diagram', 'list']);
+    expect(first.looks).toEqual(['diagram']);
     await first.view.unmount();
 
     const diagram = await render({ look: 'diagram' });

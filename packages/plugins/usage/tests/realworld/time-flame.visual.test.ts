@@ -44,6 +44,8 @@ describe('Time flame chart', () => {
       it(`draws, filters and zooms at ${String(width)} px (${look.name})`, () =>
         scene.open({ width, scheme: look.scheme }, async (page, run) => {
           await run.goto(`/?${look.query}`);
+          // every section starts closed: the chart is in the Timeline
+          await page.locator('[data-fold="timeline"] [data-fold-toggle]').click();
           await page.waitForSelector('[data-flame]');
           await settled(page);
           const fits = () =>
@@ -90,8 +92,11 @@ describe('Time flame chart', () => {
       it(`draws the pack of six at ${String(width)} px (${look.name})`, () =>
         scene.open({ width, scheme: look.scheme }, async (page, run) => {
           await run.goto(`/?${look.query}`);
-          await page.waitForSelector('[data-flame]');
+          await page.waitForSelector('[data-fold="timeline"]');
           await page.getByRole('radio', { name: 'Pack' }).click();
+          await page.locator('[data-fold="lanes"] [data-fold-toggle]').click();
+          await page.locator('[data-fold="table"] [data-fold-toggle]').click();
+          await page.waitForSelector('[data-flame]');
           await page.waitForSelector('[data-pack-table]');
           await settled(page);
           expect(
