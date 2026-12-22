@@ -65,6 +65,7 @@ import { importRoutes } from './routes/imports.ts';
 import { AccountImports } from './lib/import/stages.ts';
 
 import { accountSecurity } from './adapters/access-security.ts';
+import { buildSsh } from './ssh.ts';
 
 /** The one sentence a steps proposal carries as its reason: fixed, so no page text can ride in it. */
 const STEPS_WHY = 'The machine read these steps while signing in (kinds and addresses only, no values).';
@@ -209,16 +210,6 @@ export function buildAccounts(
     },
   });
 
-  // The file is one door to the switch and `setSwitch` another: whenever the config in effect moves, a rule an entry turned
-  // down ends too, so no edit that removes the entry can bring it back (W1-12). Unbound until the rule service exists.
-  kernel.config.watch(configDef, () => {
-    void defaults.retireTurnedDown().catch((error: unknown) => {
-      kernel.log.warn('accounts: a turned-down account switch could not end its rule; it reads closed meanwhile', {
-        why: error instanceof Error ? error.message : String(error),
-      });
-    });
-  });
-
   // Git accounts' public facts (W4-5), looked up on every call: with Git accounts off the answer is "not available".
   const gitAccounts = async (): Promise<unknown> => {
     const found = ctx.hooks.provider(AccountsGitView, GIT_VIEW_KEY);
@@ -268,6 +259,60 @@ export function buildAccounts(
       ),
       accounts,
     ),
+  };
+
+  // SSH key accounts (W3-3b): the key service, a ferret's `ssh` plan, the Ask-first yes and the shim. Its routes join this half's.
+  const ssh = buildSsh(ctx, { logins, vault, defaults });
+  const neverAccounts = (switches: Readonly<Record<string, string>> | undefined): readonly string[] =>
+    Object.entries(switches ?? {})
+      .filter(([, value]) => value === 'never')
+      .map(([id]) => id);
+  kernel.config.prepare(configDef, {
+    begin: () => ssh.beginReload(),
+    change: next => ssh.prepareNever(neverAccounts(next?.switches)),
+    unconfirmed: next => ssh.auditUnconfirmed(neverAccounts(next?.switches)),
+    end: () => ssh.endReload(neverAccounts(inEffect()?.switches)),
+  });
+  // Observe the effective snapshot synchronously: even a Never followed immediately by Ask first retires the old yes.
+  // The account switch route and external file edits share the same SSH teardown, alongside website-rule retirement.
+  kernel.config.watch(configDef, () => {
+    const never = Object.entries(inEffect()?.switches ?? {}).filter(([, value]) => value === 'never');
+    void Promise.all([defaults.retireTurnedDown(), ...never.map(([id]) => ssh.switchChanged(id))]).catch(
+      (error: unknown) => {
+        kernel.log.warn('accounts: a turned-down account switch could not end its rule or SSH grants', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
+  });
+  const removeAccount = routes['DELETE /v1/accounts/:id'];
+  const withRelease = {
+    ...routes,
+    ...ssh.routes,
+    // An account that held an SSH key takes its agent and files with it.
+    'DELETE /v1/accounts/:id': async (call: Parameters<typeof removeAccount>[0]) => {
+      const id = call.params.get('id') ?? '';
+      const held = (await accounts.sshAccounts().catch(() => [])).find(each => each.id === decodeURIComponent(id));
+      const answer = await removeAccount(call);
+      if (held !== undefined) await ssh.release(held.id);
+      return answer;
+    },
+    'POST /v1/accounts/:id/archive': async (call: Parameters<typeof removeAccount>[0]) => {
+      const answer = await routes['POST /v1/accounts/:id/archive'](call);
+      await ssh.archived(decodeURIComponent(call.params.get('id') ?? ''));
+      return answer;
+    },
+    'POST /v1/accounts/:id/rename': async (call: Parameters<typeof removeAccount>[0]) => {
+      const answer = await routes['POST /v1/accounts/:id/rename'](call);
+      if (answer.status < 400) await ssh.renamed(decodeURIComponent(call.params.get('id') ?? ''));
+      return answer;
+    },
+    'PUT /v1/accounts/:id/switch': async (call: Parameters<typeof removeAccount>[0]) => {
+      const answer = await routes['PUT /v1/accounts/:id/switch'](call);
+      // Any explicit switch change ends existing SSH approvals. Ask first then requires a fresh SSH yes.
+      if (answer.status < 400) await ssh.switchChanged(decodeURIComponent(call.params.get('id') ?? ''));
+      return answer;
+    },
   };
 
   /** `account_hint`: the summary only, never a value (S13, I131). A page by name is read for its address (Browsers). */
@@ -392,7 +437,8 @@ export function buildAccounts(
     ...(vault === undefined ? {} : { vault }),
   };
   return {
-    routes,
+    routes: withRelease,
+    ssh,
     tools: { account_hint: accountHintTool },
     provides: { accounts: port },
     core,

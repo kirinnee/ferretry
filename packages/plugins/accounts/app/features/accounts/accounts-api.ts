@@ -31,6 +31,17 @@ import {
   AccountPairRequestSchema,
   type AccountSummary,
   AccountSummarySchema,
+  AddSshServerRequestSchema,
+  AnswerSshGrantRequestSchema,
+  PinHostKeyRequestSchema,
+  type PutSshKeyRequest,
+  PutSshKeyRequestSchema,
+  type SshGrantAnswerView,
+  SshGrantAnswerSchema,
+  type SshGrantList,
+  SshGrantListSchema,
+  type SshHostKeysSeen,
+  SshHostKeysSeenSchema,
   type AddSignInRequest,
   AddSignInRequestSchema,
   type GeneratedPassword,
@@ -453,4 +464,68 @@ export async function declineCopySave(client: AccountsClient, id: string): Promi
 /** The Git accounts Ferretry holds, as public facts (W4-5): `available: false` when Git accounts is off. */
 export async function readGitAccounts(client: AccountsClient, read: ReadMode = {}): Promise<GitAccountsView> {
   return await ask(client, 'GET /v1/accounts/git-accounts', GitAccountsViewSchema, quietInit(read));
+}
+
+// ── SSH key accounts (W3-3b): the private key goes in only; the owner reads the public half and pins a host key ──────────
+
+/** Pastes a private key, or has the daemon make one. Nothing answers the private half. */
+export async function putSshKey(
+  client: AccountsClient,
+  id: AccountId,
+  body: PutSshKeyRequest,
+): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/ssh-key', AccountSummarySchema, {
+    params: { id },
+    body: PutSshKeyRequestSchema.parse(body),
+  });
+}
+
+/** `user@host[:port]`: the server is added with no host key pinned. */
+export async function addSshServer(client: AccountsClient, id: AccountId, target: string): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/ssh-servers', AccountSummarySchema, {
+    params: { id },
+    body: AddSshServerRequestSchema.parse({ target }),
+  });
+}
+
+export async function removeSshServer(client: AccountsClient, id: AccountId, server: string): Promise<AccountSummary> {
+  return await ask(client, 'DELETE /v1/accounts/:id/ssh-servers/:server', AccountSummarySchema, {
+    params: { id, server },
+  });
+}
+
+/** The host keys the server shows now, to compare. Pins nothing. */
+export async function lookAtHostKeys(client: AccountsClient, id: AccountId, server: string): Promise<SshHostKeysSeen> {
+  return await ask(client, 'GET /v1/accounts/:id/ssh-servers/:server/host-key', SshHostKeysSeenSchema, {
+    params: { id, server },
+  });
+}
+
+/** The owner pins the host key whose fingerprint they confirmed. */
+export async function pinHostKey(
+  client: AccountsClient,
+  id: AccountId,
+  server: string,
+  fingerprint: string,
+): Promise<AccountSummary> {
+  return await ask(client, 'PUT /v1/accounts/:id/ssh-servers/:server/pin', AccountSummarySchema, {
+    params: { id, server },
+    body: PinHostKeyRequestSchema.parse({ fingerprint }),
+  });
+}
+
+/** The open requests of ferrets that want to use an SSH key (Ask first), and the owner's answer to one. */
+export async function listSshGrants(client: AccountsClient, mode: ReadMode = {}): Promise<SshGrantList> {
+  return await ask(client, 'GET /v1/ssh-grants', SshGrantListSchema, quietInit(mode));
+}
+
+export async function answerSshGrant(
+  client: AccountsClient,
+  body: { readonly ask: string; readonly revision: number; readonly yes: boolean },
+): Promise<SshGrantAnswerView> {
+  const request = AnswerSshGrantRequestSchema.parse(body);
+  return await ask(client, 'POST /v1/ssh-grants/:ask/answer', SshGrantAnswerSchema, {
+    params: { ask: request.ask },
+    body: request,
+  });
 }

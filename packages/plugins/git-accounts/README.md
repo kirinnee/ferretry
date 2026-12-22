@@ -20,6 +20,11 @@ see or stop another plugin's agents), and the agent names and the **boot sweep**
 plugin's own (`daemon/features/ssh-keys/`), so they run with Accounts off too. With Accounts off only a NEW agent cannot start,
 and a push says so.
 
+Accounts also owns an **SSH key for any other server** (W3-3b part 2: "An SSH key for any server" in [docs/secrets.md](../../../docs/secrets.md)):
+its own per-grant agents (fresh `sg-…` directories, never this plugin's `pk-…` sockets), its own folder and an `ssh` shim a ferret finds first on its `PATH`. This plugin's behaviour is
+unchanged: its helper runs the real `ssh` by absolute path, and a destination the shim does not know (GitHub included) passes through to the
+plain `ssh` with no Ferretry identity.
+
 ## Two ways to connect one account
 
 | Way                     | Where                                                  | For                                                        |

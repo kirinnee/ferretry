@@ -223,7 +223,7 @@ function ownerOnly(call: Call, act: string): void {
 }
 
 /** The account's handle in the path. */
-function pathAccountId(call: Call): AccountId {
+export function pathAccountId(call: Call): AccountId {
   const parsed = AccountIdSchema.safeParse(decodeParameter(call.params.get('id') ?? '') ?? '');
   if (!parsed.success) throw new ApiError(400, 'the account name in the path is not usable', 'invalid_account_id');
   return parsed.data;
@@ -462,7 +462,7 @@ const seedProofDemand = (): ApiResponse =>
   });
 
 /** An owner-only handler: a ferret is refused before the body is read, and a domain refusal is its HTTP answer. */
-const owned =
+export const owned =
   (act: string, run: (call: Call) => Promise<unknown>, status = 200): Handler =>
   async call => {
     try {

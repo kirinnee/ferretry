@@ -91,6 +91,7 @@ import {
 } from './write-all.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
+import { announceEffectiveChanges, ConfigPreparations, type PreparationRun } from './prepare.ts';
 
 /** The most a configuration file may hold; a larger one is not read, and keeps its last good version. */
 export { CONFIG_FILE_MAX_BYTES };
@@ -397,6 +398,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   let reported = new Set<string>();
   let issues: readonly ConfigIssue[] = [];
   const listeners = new Map<ConfigDef, Set<() => void>>();
+  const preparations = new ConfigPreparations(options.clock, log);
   /** `ConfigPort.watchState`'s listeners, by def: a file of that def moved on disk or in state. */
   const stateListeners = new Map<ConfigDef, Set<(change: ConfigStateChange) => void>>();
   /** The host's feed of every move, for the `kernel.config-changed` bus event. */
@@ -574,10 +576,15 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
 
   // ── load ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  const load = async (): Promise<void> => {
+  const load = async (withFingerprint = false): Promise<void> => {
+    const preparation = loaded ? preparations.begin() : undefined;
     try {
-      await loadAll();
+      // Fingerprinting is reload IO too, including the first explicit reload after a write established the baseline.
+      // An unreadable tree must still load each file on its own; the watcher reports its own fingerprint failures.
+      if (withFingerprint) bootFingerprint ??= await fingerprint().catch(() => UNKNOWN_BOOT_FINGERPRINT);
+      await loadAll(preparation);
     } finally {
+      preparation?.end();
       landing = [];
     }
   };
@@ -636,7 +643,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     );
   };
 
-  const loadAll = async (): Promise<void> => {
+  const loadAll = async (preparation?: PreparationRun): Promise<void> => {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
@@ -684,13 +691,18 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
     const previous = settled;
     const wasLoaded = loaded;
+    const prepared = preparation?.change(previous, next);
+    if (prepared !== undefined) await prepared;
     settled = next;
     loaded = true;
     // Only the files that are there keep their checks: one removed (or never written) is forgotten.
     checks.keepOnly(next);
+    // Policy revocation must share the effective snapshot's synchronous turn, before diagnostic IO can yield.
+    if (wasLoaded) announce(previous, next);
+    preparation?.end();
     const held = heldOf(next);
     // A folder that cannot be listed is a warning, not a failed load: the settled files above are already in effect, and
-    // the listeners (the Gate's `policyChanged` among them) must still hear what moved.
+    // the listeners (the Gate's `policyChanged` among them) have already heard what moved.
     const strays = await strayFiles().catch((error: unknown): readonly ConfigIssue[] => [
       {
         path: '.',
@@ -701,26 +713,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     ]);
     issues = [...[...next.values()].flatMap(item => item.evaluated.issues), ...extra, ...strays];
     report(issues, held);
-    if (wasLoaded) announce(previous, next);
   };
 
   const announce = (before: ReadonlyMap<string, Settled>, after: ReadonlyMap<string, Settled>): void => {
-    const moved = new Set<ConfigDef>();
-    for (const path of new Set([...before.keys(), ...after.keys()])) {
-      const left = before.get(path);
-      const right = after.get(path);
-      if (left?.evaluated.inEffect?.etag !== right?.evaluated.inEffect?.etag)
-        moved.add((right ?? left)?.slot.declaration.def as ConfigDef);
-    }
-    for (const def of moved) {
-      for (const listener of listeners.get(def) ?? []) {
-        try {
-          listener();
-        } catch (error) {
-          log.warn(`a config listener failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
-    }
+    announceEffectiveChanges(before, after, listeners, log);
     announceMoves(before, after);
   };
 
@@ -783,6 +779,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         listeners.set(def, set);
         set.add(listener);
         return () => void set.delete(listener);
+      },
+      prepare(def, hooks): Cancel {
+        own(def);
+        return preparations.subscribe(def, hooks);
       },
       watchState(def, listener): Cancel {
         own(def);
@@ -1530,7 +1530,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       // change, not the baseline: without this the watcher's first read would absorb it and it would never load.
       ...(bootFingerprint === undefined ? {} : { initialFingerprint: bootFingerprint }),
       fingerprint,
-      onChange: async () => await serial(load),
+      onChange: async () => await serial(async () => await load()),
       onError: error =>
         log.warn(`the config watcher failed: ${error instanceof Error ? error.message : String(error)}`),
       timers: {
@@ -1583,14 +1583,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     held: () => heldOf(settled),
     confirm,
     discard,
-    reload: async () =>
-      await serial(async () => {
-        // A tree that cannot be fingerprinted must not fail the reload: `load` reads each file on its own and keeps the
-        // last good version of one it cannot read. The failure is not logged (nothing here names file contents); the
-        // watcher reports its own fingerprint failures.
-        bootFingerprint ??= await fingerprint().catch(() => UNKNOWN_BOOT_FINGERPRINT);
-        await load();
-      }),
+    reload: async () => await serial(async () => await load(true)),
     onStateChange: listener => {
       const entry = (plugin: string, move: ConfigFileMove): void => listener(plugin, move);
       moveListeners.add(entry);
