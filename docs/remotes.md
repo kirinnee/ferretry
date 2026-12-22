@@ -252,8 +252,17 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
 
 - **What is listed.** Only phones that are **running and ready** (for Android: `adb devices -l` says `device` and `wm size` answers). A
   stopped emulator is not listed; starting one from the app is a declared gap, and the empty panel says what to start on the worker. The
-  list is looked at again every 10 s and sent **only when it changed**. A phone's name is cleaned (control, format and line-separator
-  characters become a space; cut to 64) before it is encoded, because the channel's reader fails closed on a bad label.
+  list is looked at again every 10 s and sent **only when it changed**. A look that fails (a busy `adb` is normal) keeps the last list; an
+  open phone leaves it only when a look that WORKED no longer names the phone, and a known phone's size is not read again. A phone's name is cleaned (control, format and line-separator
+  characters become a space; cut to 64) before it is encoded, because the channel's reader fails closed on a bad label. Every phone is
+  checked against the channel's own table before it is listed: one whose size or name does not fit is left out with one log line, and the
+  others are listed. **This includes your own phone if it is on the cable and allows USB debugging: anyone allowed to use phones on this
+  daemon can then see and use it. Unplug it or turn off USB debugging to keep it out.** Phones that `adb` reaches over the network are
+  listed the same way. The first time a real phone (not an emulator) is listed the worker's log says so, without its serial. **The
+  worker offers Android only if an Android phone or emulator was there when it connected**: start the phone, then start `fyw run` again
+  on that machine (a phone that appears later is listed only after the next dial). An id that comes to name **another** phone
+  (`adb`'s `transport_id` changed: one emulator stops, another starts on the same port) ends the open screen; the change is seen at the
+  next look, which can be **up to 10 s** later.
 - **Only what this link opened.** Capture, touch, keys, text and the tree are done only for a phone the worker listed **and** this link
   opened. A phone never opened is never captured, touched or read, whatever the daemon sends. `open` answers inside the daemon's 10 s
   (the worker's own limit is 8 s) with yes or the driver's one sentence. When the link or the lane ends, every capture stops, every waiting
@@ -263,13 +272,22 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
   characters waiting together are one `text`), and when it is full the **newest** act is dropped and one line says so. No typed text and no
   position is ever logged. A phone whose screenshots fail three times in a row is `ended` for that phone only; the other phones and the
   browsers on the same link go on. A frame the daemon sends that the channel cannot read, or a lane that ends while the link is up,
-  is a link fault (the loop dials again), exactly as for the `processes` lane.
+  is a link fault (the loop dials again), exactly as for the `processes` lane. **Tool calls are counted outside any open phone**: at most
+  4 `adb` calls run for one phone and 24 for the whole worker, a call counts until its child process has **ended**, a new `open` of a
+  phone whose last calls are still ending is refused with a sentence, and the count belongs to the worker, not to a link, so a redial
+  starts over the old children, never fresh. A close and the end of the link **kill** the children made for them (so nothing half-done
+  lands on a phone afterwards). Every message the worker sends is parsed with the channel's own table first; one that does not parse is
+  dropped with a log line that names its kind only, and a request is still answered. A late timer or answer acts on the screen it was
+  made for, never on whatever holds that phone's id by then.
 - **Pictures.** A driver returns a PNG (at most 16 MiB). The worker reads the PNG's own header first (signature, then width and height) and
   refuses anything that is not a PNG, has a side over 8192 or holds more than 8 megapixels, **before any decoder sees a byte**; then
   `Bun.Image` (statically linked into the pinned Bun, so the compiled `fyw` needs nothing installed beside it) makes the JPEG the channel
   carries (quality 70, stepping down to fit 1 MiB, halved as a last resort), one decode at a time. A broken, cut-off or giant PNG is one
   sentence for that picture; the link and the worker live on. **Phone bytes are decoded inside the process that holds the device key**
-  (the security review judges that). A 1440 x 3120 screen of photographs (a 12 MB PNG) becomes about 0.4 MB in 60 ms.
+  — a **declared gap**, not a judgement. What is checked first: the header (signature, sides, pixel count) before any decoder sees a
+  byte, one decode at a time, bounded output. A bug in the decoder would give away what the user running `fyw` can do, **the device key
+  included**; a second process under the same user would **not** protect the key. The real answer is a process with no files and no
+  network, **after 5.0**. Until then: phones and apps you trust. A 1440 x 3120 screen of photographs (a 12 MB PNG) becomes about 0.4 MB in 60 ms.
 - **Touch.** Pointer 0 only. A `down` and `up` close together with little movement (24 px) is a **tap** at the down point; held 0.5 s or
   more it is a **long press** for the time it was held; otherwise a **swipe** from the down point to the lift point over the real time,
   held to what the drivers accept (10 ms to 5 s). Other pointers are ignored. **Pinch is a declared gap.**
@@ -281,6 +299,8 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
 - **The text tree.** Rows are `ref, role, label, bounds, actions`; **`bounds` is `[x, y, width, height]` in the picture's own pixels**
   (a corner and a size, never two corners; Android's `[l,t][r,b]` is converted). Labels are cleaned and cut like names, at most 500 rows,
   and the whole message is cut to fit 64 KiB (a tree is read from the top).
+- **Declared gaps of the Android driver.** Typed text stands in `adb`'s arguments for a moment, where other users of the worker machine
+  can see it (`ps`); use a machine nobody else uses, and never type a secret into a phone from here.
 - **Proof.** Unit tests of the worker's parts and a **real-daemon integration test** (`packages/plugins/devices/tests/integration/worker-phones.test.ts`:
   the real Remotes and Devices plugins, the real phones lane of the worker, `androidSystem` running real programs, only `adb` a small shell
   script that records its argv). **Not proved on a real emulator or phone** until the proof run on GitHub's runner (below); **Apple is
@@ -354,7 +374,7 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
 - **`fyw run` serves Android phones on the `phones` lane; Apple simulators are not served yet.** The `phones` lane of a worker that offers `ios`, `ipados` or `watchos` is still unread (a lane nobody listens on drops its bytes, which is not a fault).
-- **Phones: what is not done.** Pinch and any second finger; Rotate, Shake and Crown (greyed with a reason); starting an emulator or simulator from the app (a phone is listed only while it is running); typing anything but plain keyboard characters on Android; a phone whose size changes by rotation keeps its listed size until its next picture.
+- **Phones: what is not done.** Pinch and any second finger; Rotate, Shake and Crown (greyed with a reason); starting an emulator or simulator from the app (a phone is listed only while it is running); typing anything but plain keyboard characters on Android (such a character fails alone; the text around it is still typed); a phone whose size changes by rotation keeps its listed size until its next picture.
 - **The browser program must be installed on the worker.** `fyw` runs `fyd-browser-worker --host` (found by `FYW_BROWSER_PROGRAM`, beside
   `fyw`, or on the PATH); a machine without it does not offer `browser` and says why in the log. The release channels that ship `fyw` do not
   yet put the browser program beside it. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).

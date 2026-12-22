@@ -1,0 +1,88 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pause, realWorker, until } from '../support/real-worker.ts';
+
+/**
+ * THE REAL `fyw` PROCESS AGAINST A REAL EMULATOR AND REAL `adb` (and the real daemon-side link of `support/real-worker.ts`). It runs
+ * only where an emulator is already running and the runner says so (`FY_REAL_EMULATOR=1`, set by the proof workflow on the
+ * `proof/worker-phones` branch, which is never part of a pull request); everywhere else it is skipped. Besides what the phone does
+ * it proves what the worker leaves behind: after a close and after the link ends no `adb` child of the worker is left running
+ * (adb's own server stays, that is normal).
+ */
+
+const REAL = process.env.FY_REAL_EMULATOR === '1';
+const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? '';
+const proof = process.env.FY_PROOF_DIR ?? join(tmpdir(), 'fyw-emulator-proof');
+
+/** The `adb` programs whose parent is this process: read from `ps` (the worker's own children, never an environment). */
+const adbChildren = (parent: number): string[] => {
+  const ran = Bun.spawnSync(['ps', '-eo', 'pid=,ppid=,args='], { stdout: 'pipe' });
+  return new TextDecoder()
+    .decode(ran.stdout)
+    .split('\n')
+    .map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
+    .filter(
+      (found): found is RegExpExecArray => found !== null && Number(found[2]) === parent && /adb/.test(found[3] ?? ''),
+    )
+    .map(found => `${found[1]} ${(found[3] ?? '').split(' ').slice(0, 4).join(' ')}`);
+};
+
+describe.skipIf(!REAL)('the real fyw process over a real emulator', () => {
+  test('listed, opened, a picture, a tap, text, the tree and a close: and no adb child of the worker is left', async () => {
+    mkdirSync(proof, { recursive: true });
+    const w = await realWorker({ androidHome: sdk, extraEnv: { ANDROID_SDK_ROOT: sdk } });
+    try {
+      await until('a phone is listed', () => (w.last('phones')?.phones.length ?? 0) >= 1, 120_000);
+      const phone = w.last('phones')?.phones[0];
+      if (phone === undefined) throw new Error('no phone');
+      expect(phone.kind).toBe('android');
+      expect(phone.width).toBeGreaterThan(100);
+
+      w.say({ t: 'open', req: 1, phone: phone.id });
+      await until('open answered', () => w.answer(1) !== undefined, 30_000);
+      expect(w.answer(1)).toMatchObject({ ok: true });
+      await until('a picture arrives', () => w.pictures.length >= 1, 60_000);
+      const first = w.pictures[0];
+      expect(first?.jpeg.subarray(0, 3)).toEqual(new Uint8Array([0xff, 0xd8, 0xff]));
+      writeFileSync(join(proof, 'main-process-first.jpg'), first?.jpeg ?? new Uint8Array());
+
+      // A tap in the middle of the screen, then the text tree: the real uiautomator dump is read by the real reader.
+      w.say({ t: 'touch', phone: phone.id, action: 'down', pointer: 0, x: phone.width / 2, y: phone.height / 2 });
+      w.say({ t: 'touch', phone: phone.id, action: 'up', pointer: 0, x: phone.width / 2, y: phone.height / 2 });
+      w.say({ t: 'key', phone: phone.id, key: 'home' });
+      await pause(1500);
+      w.say({ t: 'tree', req: 2, phone: phone.id });
+      await until('the tree arrives', () => w.last('tree')?.req === 2 || w.answer(2) !== undefined, 60_000);
+      const tree = w.last('tree');
+      expect(tree?.req === 2 || w.answer(2) === undefined).toBe(true);
+      expect(tree?.nodes.length ?? 0).toBeGreaterThan(0);
+      for (const row of tree?.nodes ?? []) {
+        expect(row.bounds.length).toBe(4);
+        expect(row.bounds[2]).toBeGreaterThanOrEqual(0);
+      }
+
+      w.say({ t: 'text', phone: phone.id, text: 'hello world' });
+      await pause(1500);
+      writeFileSync(join(proof, 'main-process-last.jpg'), w.pictures.at(-1)?.jpeg ?? new Uint8Array());
+
+      w.say({ t: 'close', req: 3, phone: phone.id });
+      await until('close answered', () => w.answer(3) !== undefined, 30_000);
+      const pid = w.child.pid ?? 0;
+      await until('no adb child of the worker after the close', () => adbChildren(pid).length === 0, 30);
+      expect(w.child.exitCode).toBeNull();
+
+      // Opened again and then the link ends: again nothing is left behind.
+      w.say({ t: 'open', req: 4, phone: phone.id });
+      await until('open answered again', () => w.answer(4) !== undefined, 30_000);
+      await pause(800);
+    } finally {
+      const pid = w.child.pid ?? 0;
+      await w.stop();
+      await pause(1500);
+      // The process is gone; whatever it started must be gone too.
+      expect(adbChildren(pid)).toEqual([]);
+    }
+  }, 600_000);
+});

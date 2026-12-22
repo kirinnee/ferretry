@@ -115,6 +115,11 @@ fyw register '<the pairing link>'      # once: saves the key (0600) and uses up 
 fyw run --offer android                 # stays connected; `fyw install --offer android` keeps it running across logins and reboots
 ```
 
+**Know what `--offer android` offers:** every emulator that is running **and your own phone, if it is on the cable and allows USB
+debugging: anyone allowed to use phones on this daemon can then see and use it. Unplug it or turn off USB debugging to keep it out.**
+Phones that `adb` reaches over the network are listed too. Start the emulator **before** `fyw run`: Android is offered only if a phone
+was there when the worker connected (start it later, then start `fyw run` again).
+
 The phone tab then lists `fy-phone` (named by `adb`, for an emulator "Emulator 5554" when adb gives no model), opens it, shows its
 screen and takes taps, swipes, long presses, typed text and Back / Home / Recents. **No emulator running means an empty list**: the
 empty panel says to start one. Rotate and Shake are greyed with a reason. **Not yet proved on a real phone or emulator** (see the
