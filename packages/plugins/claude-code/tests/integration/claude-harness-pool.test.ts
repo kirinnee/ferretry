@@ -29,7 +29,7 @@ import type { FencedPath, FerretId, RootsPort } from '@ferretry/kernel/contract'
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { type Instant, ok } from '@ferretry/std';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
-import { harnessTranscriptRoots } from '../../../../core/kernel/host/hosted/adapters/real.ts';
+import { ownTranscriptRoots } from '../../../../core/kernel/host/hosted/adapters/real.ts';
 import { ensureInternalRootBases, rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import {
   CLAUDE_CODE_AGENT_HOMES,
@@ -433,7 +433,7 @@ describe('Claude Code and the shared history pool', () => {
     expect((await harness.transcript.read('f1' as FerretId)).length).toBeGreaterThan(0);
     // The Tail host (the chat and voice read from it) may open the very file the roster names, and nothing else of the pool.
     const readable = (file: string): boolean =>
-      harnessTranscriptRoots(join(fixture, 'owner'), fyHome).some(root => file.startsWith(`${root}/`));
+      ownTranscriptRoots(join(fixture, 'owner'), fyHome).some(root => file.startsWith(`${root}/`));
     expect(readable(stamp?.file ?? '')).toBe(true);
     expect(readable(pool('history.jsonl'))).toBe(false);
   });

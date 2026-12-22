@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { readFile, rename } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
 import { cleanupTempDirectories, setupGit } from '../support/repository.ts';

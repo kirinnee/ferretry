@@ -172,6 +172,7 @@ describe('following a ferret with no page', () => {
       },
     } as unknown as DeviceSync;
     let latest: ConversationAboveComposerProps | undefined;
+    const ticks = new Set<() => void>();
     const stop = followFerret(
       r.client,
       'F1',
@@ -179,7 +180,14 @@ describe('following a ferret with no page', () => {
         latest = chat;
       },
       undefined,
-      browserChatCompanionEnvironment,
+      {
+        ...browserChatCompanionEnvironment,
+        setInterval: tick => {
+          ticks.add(tick);
+          return tick;
+        },
+        clearInterval: tick => void ticks.delete(tick as () => void),
+      },
       () => sync,
     );
     await until(() => texts(latest).includes('synced'));
@@ -189,8 +197,16 @@ describe('following a ferret with no page', () => {
     for (const listener of listeners) listener();
     await until(() => texts(latest).includes('next'));
     expect(r.client.callsTo(LOG_PAGE)).toHaveLength(0);
+    // A log the machine cannot give now is asked for again; a live one is not.
+    for (const tick of ticks) tick();
+    expect(held.follows).toHaveLength(1);
+    object = { ...object, status: 'gone', value: undefined, version: undefined };
+    for (const tick of ticks) tick();
+    expect(held.follows).toHaveLength(2);
+    expect(held.left).toBe(1);
     stop();
-    expect(held).toMatchObject({ released: 1, left: 1, cancelled: 1 });
+    expect(ticks.size).toBe(0);
+    expect(held).toMatchObject({ released: 1, left: 2, cancelled: 1 });
   });
 
   test('a question asked of this ferret reads the question again, and a failed read of it is tried again', async () => {

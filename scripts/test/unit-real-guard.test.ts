@@ -47,30 +47,33 @@ describe('unit-real-guard', () => {
     expect(run(body, 'process').status).toBe(0);
   });
 
-  test('a fake clock a file leaves installed is put back for the next file, which fails naming the first', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'unit-real-'));
-    made.push(directory);
-    writeFileSync(join(directory, 'bunfig.toml'), `[test]\npreload = [${JSON.stringify(GUARD)}]\n`);
-    writeFileSync(join(directory, 'allow.txt'), '# a list\n');
-    writeFileSync(
-      join(directory, 'a.test.ts'),
-      one('const now = Date.now(); Date.now = () => now; globalThis.setTimeout = (() => 1) as never;'),
-    );
-    writeFileSync(
-      join(directory, 'b.test.ts'),
-      `import { test } from 'bun:test';\ntest('first', () => {});\ntest('second', async () => { await new Promise(done => setTimeout(done, 1)); });\n`,
-    );
-    const child = Bun.spawnSync(['bun', 'test', './a.test.ts', './b.test.ts'], {
-      cwd: directory,
-      env: { ...process.env, UNIT_REAL_RECORD: '', UNIT_REAL_ALLOW: join(directory, 'allow.txt') },
-      stderr: 'pipe',
-      stdout: 'pipe',
-    });
-    const said = child.stderr.toString() + child.stdout.toString();
-    expect(child.exitCode).toBe(1);
-    expect(said).toMatch(/a\.test\.ts left its fake clock installed/u);
-    expect(said).toContain('2 pass'); // the file that left it, and the next file's second test: its timers are real again
-  });
+  test.each([
+    ['installed by hand', 'const now = Date.now(); Date.now = () => now; globalThis.setTimeout = (() => 1) as never;'],
+    ['of jest', 'jest.useFakeTimers();'],
+  ])(
+    'a fake clock %s that a file leaves is put back for the next file, which fails naming the first',
+    (_kind, leak) => {
+      const directory = mkdtempSync(join(tmpdir(), 'unit-real-'));
+      made.push(directory);
+      writeFileSync(join(directory, 'bunfig.toml'), `[test]\npreload = [${JSON.stringify(GUARD)}]\n`);
+      writeFileSync(join(directory, 'allow.txt'), '# a list\n');
+      writeFileSync(join(directory, 'a.test.ts'), one(leak));
+      writeFileSync(
+        join(directory, 'b.test.ts'),
+        `import { test } from 'bun:test';\ntest('first', () => {});\ntest('second', async () => { await new Promise(done => setTimeout(done, 1)); });\n`,
+      );
+      const child = Bun.spawnSync(['bun', 'test', './a.test.ts', './b.test.ts'], {
+        cwd: directory,
+        env: { ...process.env, UNIT_REAL_RECORD: '', UNIT_REAL_ALLOW: join(directory, 'allow.txt') },
+        stderr: 'pipe',
+        stdout: 'pipe',
+      });
+      const said = child.stderr.toString() + child.stdout.toString();
+      expect(child.exitCode).toBe(1);
+      expect(said).toMatch(/a\.test\.ts left its fake clock installed/u);
+      expect(said).toContain('2 pass'); // the file that left it, and the next file's second test: its timers are real again
+    },
+  );
 
   test('a refusal the code under test swallowed still fails its test', () => {
     const { status, said } = run(one(`try { Bun.spawn(['true']); } catch {}`));

@@ -23,7 +23,7 @@
  * and appends `<kind><TAB><test file><TAB><what><TAB><ms>` to that file instead, which is how the list was made
  * (no `FY_` in the name: `scripts/test/swept.sh` seals those out of a test run).
  */
-import { afterEach, beforeEach } from 'bun:test';
+import { afterEach, beforeEach, jest } from 'bun:test';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { relative, resolve } from 'node:path';
@@ -176,12 +176,16 @@ const realPerformanceNow = Object.getOwnPropertyDescriptor(performance, 'now');
 const clock = (): readonly unknown[] => TIMERS.map(name => globalThis[name]);
 let realTimers = clock();
 /** What the last finished test left behind, and in which file. */
-let left = { file: '', now: realNow };
+let left = { file: '', now: realNow, faked: false };
 
 beforeEach(() => {
-  const { file, now } = left;
+  const { file } = left;
+  if (file === running()) return;
   // A clock this file installed itself while it loaded is another function than the one the last file ended with.
-  if (now === realNow || file === running() || Date.now !== now) return;
+  const byHand = left.now !== realNow && Date.now === left.now;
+  const byJest = left.faked && faked();
+  if (!byHand && !byJest) return;
+  if (byJest) jest.useRealTimers();
   TIMERS.forEach((name, at) => Reflect.set(globalThis, name, realTimers[at]));
   Date.now = realNow;
   if (realPerformanceNow === undefined) Reflect.deleteProperty(performance, 'now');
@@ -190,8 +194,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  left = { file: running(), now: Date.now };
-  if (Date.now === realNow) realTimers = clock();
+  left = { file: running(), now: Date.now, faked: faked() };
+  if (Date.now === realNow && !left.faked) realTimers = clock();
   const said = refused;
   refused = [];
   waitedMs = 0;

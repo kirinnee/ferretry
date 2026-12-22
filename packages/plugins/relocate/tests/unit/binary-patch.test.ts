@@ -60,7 +60,7 @@ describe('the binary patch scanner reads both directions of each patch', () => {
 
   for (const [label, delta] of [
     ['an unterminated variable-length integer', [128, 128, 128, 128, 128]],
-    ['an incomplete decoded file', [0, 1]],
+    ['an incomplete decoded file', [11, 1]],
     ['a base of the wrong length', [3, 0]],
     ['a copy past the end of the base', [11, 5, 0x91, 20, 5]],
     ['an insert past the end of the delta', [11, 5, 9, 1]],
