@@ -38,7 +38,8 @@ describe('Time Sankey', () => {
                   return { x: rect.x + scrollX, y: rect.y + scrollY, width: rect.width, height: rect.height };
                 });
                 const piece = Math.floor(MAX_SIDE_PX / scale);
-                const count = Math.max(1, Math.ceil(box.height / piece));
+                // a sliver of a pixel is not a piece: the last one takes it
+                const count = Math.max(1, Math.ceil((box.height - 2) / piece));
                 for (let at = 0; at < count; at += 1) {
                   const top = at * piece;
                   await run.shot(page, `${prefix}-${step}${count > 1 ? `-${String(at + 1)}` : ''}`, {
@@ -47,7 +48,7 @@ describe('Time Sankey', () => {
                       x: box.x,
                       y: box.y + top,
                       width: Math.min(box.width, MAX_SIDE_PX / scale),
-                      height: Math.min(piece, box.height - top),
+                      height: at === count - 1 ? box.height - top : piece,
                     },
                   } as never);
                 }

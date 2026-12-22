@@ -31,7 +31,6 @@ import {
   ribbonPath,
   COLUMN_WORDS,
   type SankeyGraph,
-  type SankeyNode,
   type SankeyRow,
   shadeOf,
   traceOf,
@@ -263,14 +262,14 @@ export function SankeyView({
                       })}
                   </g>
                 </g>
-                {graph.columns.map((column, index) => (
+                {graph.words.map((word, index) => (
                   <text
                     className="fy-sk-head"
-                    key={graph.words[index]}
+                    key={word}
                     x={down ? 0 : index * layout.step}
                     y={down ? index * layout.step + 14 : 12}
                   >
-                    {graph.words[index]}
+                    {word}
                   </text>
                 ))}
                 <defs>
