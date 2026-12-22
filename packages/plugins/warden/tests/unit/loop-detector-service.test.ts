@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
-import { WardenLoopDetector } from '../../daemon/lib/loop-detector-service.ts';
+import { loopStyle, WardenLoopDetector } from '../../daemon/lib/loop-detector-service.ts';
 import { inspectToolLoop } from '../../daemon/lib/loop-detector.ts';
 import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
-import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
+import { codexFailures, failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
 import { WardenLeadTeller, type LeadToldMemory, type LeadOutcome } from '../../daemon/lib/lead-teller.ts';
 import { session } from './sweep-harness.ts';
 function world(n = 1) {
@@ -49,9 +49,11 @@ function world(n = 1) {
     targets: async () => w.targets,
     protected: async () => w.held,
     same: async () => w.stable,
-    read: async (_target: unknown, previous: unknown) => {
+    read: async (target: { harness?: string }, previous: unknown) => {
       w.reads++;
-      return w.unknown ? { kind: 'unknown' } : inspectToolLoop(w.events, LOOP_NOW - 60000, LOOP_NOW, previous as never);
+      return w.unknown
+        ? { kind: 'unknown' }
+        : inspectToolLoop(w.events, LOOP_NOW - 60000, LOOP_NOW, previous as never, loopStyle(target.harness));
     },
     lead: async (request: any): Promise<LeadOutcome> => {
       w.attempts++;
@@ -103,12 +105,29 @@ test('N: one word describes the loop, preserves a saved restart, and performs no
   expect(t.w.physical).toBe(0);
   expect(t.w.state.recoveryEpisodes?.f0).toEqual(intent);
 });
-test('N: Codex outputs are never read or reported as Claude failures', async () => {
+test('N: a Codex ferret that repeats a failing command gets one word, once, across a daemon rearm', async () => {
   const t = world();
   t.w.targets[0]!.harness = 'codex';
+  t.w.events = codexFailures();
   await t.tick();
-  expect(t.w.reads).toBe(0);
+  t.rearm();
+  await t.tick();
+  expect(t.w.reads).toBe(2);
+  expect(t.w.notices).toHaveLength(1);
+  expect(t.w.notices[0].cause).toMatchObject({ kind: 'tool_loop', count: 5, since: loopIso(LOOP_NOW - 1000) });
+  expect(t.w.state.loopNotes?.f0?.told).toBe(true);
+});
+test('N: Codex evidence read as Claude, and an unrecorded harness, are never read or reported', async () => {
+  const t = world();
+  t.w.events = codexFailures();
+  await t.tick();
   expect(t.w.notices).toEqual([]);
+  const other = world();
+  other.w.targets[0]!.harness = 'gemini';
+  await other.tick();
+  expect(other.w.reads).toBe(0);
+  expect(other.w.notices).toEqual([]);
+  expect(loopStyle(undefined)).toBeUndefined();
 });
 test('N: a daemon rearm in the same stable turn never tells twice, even when its in-memory ordinal changes', async () => {
   const t = world();

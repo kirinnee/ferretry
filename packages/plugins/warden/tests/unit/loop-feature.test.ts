@@ -3,12 +3,13 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import feature from '../../daemon/features/026-loop-detector.feature.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
 import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
-import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
+import { codexFailures, failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
 import { LadderLaunches } from '../../daemon/lib/fix-ladder-launch.ts';
 
 test.each([
   'clear',
   'codex',
+  'unrecorded',
   'monitor-off',
   'machine',
   'grace',
@@ -32,7 +33,7 @@ test.each([
     turnReads = 0;
   const launches = new LadderLaunches();
   const conversation = fakeConversation();
-  conversation.setEvents('f' as never, failures());
+  conversation.setEvents('f' as never, kind === 'codex' ? codexFailures() : failures());
   conversation.currentTurn = async () => (kind === 'turn-during-read' && ++turnReads > 1 ? 'next-turn' : 'stable-turn');
   const late = {
     stuckPorts: {
@@ -82,7 +83,9 @@ test.each([
     },
     conversation,
     launches,
-    ferrets: { get: async () => ({ harness: kind === 'codex' ? 'codex' : 'claude' }) },
+    ferrets: {
+      get: async () => ({ harness: kind === 'codex' ? 'codex' : kind === 'unrecorded' ? 'gemini' : 'claude' }),
+    },
     launchKey: async () => {
       launchReads++;
       return kind === 'launch-unreadable' ? undefined : kind === 'moved' && launchReads > 1 ? '%2' : '%1';
@@ -109,10 +112,10 @@ test.each([
   tick?.();
   tick?.();
   for (let i = 0; i < 150; i++) await Promise.resolve();
-  expect(sent).toBe(kind === 'clear' ? 1 : 0);
+  expect(sent).toBe(kind === 'clear' || kind === 'codex' ? 1 : 0);
   expect(exclusive).toBe(kind === 'stopped' ? 0 : 1);
   expect(warnings).toBe(kind === 'failure' ? 1 : 0);
-  if (kind === 'clear') {
+  if (kind === 'clear' || kind === 'codex') {
     expect(state.loopNotes?.f?.told).toBe(true);
     expect(state.recoveryNotes).toBeUndefined();
   }

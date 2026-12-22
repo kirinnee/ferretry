@@ -2,6 +2,7 @@
  * Notification only: this module has no terminal, stop, restart or recovery-ladder port.
  *
  * Declared gaps:
+ * - Codex: only the exact shell output shape (`Process exited with code N`) is a failure; a call kind that writes no output (image generation) leaves the turn unread; the old JSON-wrapped output is not read.
  * - Declared polling is not built: a deliberate poll that fails the same way 5 times gets one word.
  * - A user message re-words a resumed episode.
  * - Masking merges inputs that differ only by a secret.
@@ -12,7 +13,7 @@ import { byRecordedHarness, isRecordedHarness } from '@ferretry/core-ferrets/con
 import type { LoopNote } from '../../contract/loop-state.ts';
 import { parseStoredWardenConfig } from './config.ts';
 import type { LivenessTarget } from './liveness-monitor.ts';
-import type { LoopReading } from './loop-detector.ts';
+import type { LoopStyle, LoopReading } from './loop-detector.ts';
 import type { TellLead } from './lead-teller.ts';
 import { parseWardenRuntimeState } from './state.ts';
 import type { WardenStateStore } from './sweep.ts';
@@ -47,7 +48,7 @@ export class WardenLoopDetector {
       const generation = state.launches?.[id];
       const until = target.workingUntil === undefined ? undefined : Date.parse(target.workingUntil);
       if (
-        !claudeFamily(target.harness) ||
+        loopStyle(target.harness) === undefined ||
         generation === undefined ||
         target.launch === undefined ||
         target.turnId === undefined ||
@@ -101,11 +102,9 @@ export class WardenLoopDetector {
   }
 }
 
-/** The loop detector reads Claude transcripts only (declared gap): any other or unknown harness is left alone. */
-function claudeFamily(harness: string | undefined): boolean {
-  return (
-    harness !== undefined &&
-    isRecordedHarness(harness) &&
-    byRecordedHarness(harness, { claude: () => true, codex: () => false })
-  );
+/** The loop detector reads Claude and Codex transcripts; any other or unknown harness is left alone. */
+export function loopStyle(harness: string | undefined): LoopStyle | undefined {
+  return harness !== undefined && isRecordedHarness(harness)
+    ? byRecordedHarness(harness, { claude: (): LoopStyle => 'flagged', codex: (): LoopStyle => 'shell-text' })
+    : undefined;
 }

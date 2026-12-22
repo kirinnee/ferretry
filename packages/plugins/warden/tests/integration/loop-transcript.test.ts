@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { readToolLoop } from '../../daemon/adapters/loop-transcript.ts';
-import { failures, LOOP_NOW } from '../support/loop-events.ts';
+import { codexFailures, failures, LOOP_NOW } from '../support/loop-events.ts';
 
 test('the transcript adapter requests a bounded strict masked tail', async () => {
   const conversation = {
@@ -34,4 +34,14 @@ test('a thrown transcript read gives no opinion', async () => {
     },
   };
   expect(await readToolLoop(conversation, 'f', LOOP_NOW - 2000, LOOP_NOW)).toEqual({ kind: 'unknown' });
+});
+test('a Codex ferret reads the same bounded strict tail through the Codex reading', async () => {
+  const conversation = { transcriptEvents: async () => ({ ok: true, value: { events: codexFailures() } }) };
+  expect(
+    await readToolLoop(conversation as never, 'f', LOOP_NOW - 2000, LOOP_NOW, undefined, 'shell-text'),
+  ).toMatchObject({
+    kind: 'loop',
+    latest: { firstCallId: 'c0', count: 5 },
+  });
+  expect(await readToolLoop(conversation as never, 'f', LOOP_NOW - 2000, LOOP_NOW)).toEqual({ kind: 'unknown' });
 });

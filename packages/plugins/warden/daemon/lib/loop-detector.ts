@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 import type { LoopNote } from '../../contract/loop-state.ts';
+import { codexOutcome } from './codex-result.ts';
 
 interface LoopEvidence {
   readonly firstId: string;
@@ -27,12 +28,17 @@ interface Call {
   result?: { hash: string; failed: boolean; at: number };
 }
 
+/** How the transcript marks a failure. `flagged`: the result carries an error flag and the call names its assistant message. `shell-text`: no flag and no message id; a failed command says so in its shell output text (a Codex rollout). */
+export type LoopStyle = 'flagged' | 'shell-text';
+
 export function inspectToolLoop(
   events: readonly TranscriptEvent[],
   sinceMs: number,
   nowMs: number,
   previous?: Pick<LoopNote, 'cursor' | 'hash'>,
+  style: LoopStyle = 'flagged',
 ): LoopReading {
+  const codex = style === 'shell-text';
   if (!Number.isFinite(sinceMs) || !Number.isFinite(nowMs)) return { kind: 'unknown' };
   const calls: Call[] = [];
   const byId = new Map<string, Call>();
@@ -48,11 +54,16 @@ export function inspectToolLoop(
     if (clipped(event.kind === 'tool-call' ? event.call.input : [event.result.text, event.result.content]))
       return { kind: 'unknown' };
     if (event.kind === 'tool-call') {
-      if (event.role !== 'assistant' || !validId(event.call.id) || !validId(event.messageId) || byId.has(event.call.id))
+      if (
+        event.role !== 'assistant' ||
+        !validId(event.call.id) ||
+        !validId(codex ? event.call.id : event.messageId) ||
+        byId.has(event.call.id)
+      )
         return { kind: 'unknown' };
       const call: Call = {
         id: event.call.id,
-        messageId: event.messageId!,
+        messageId: codex ? event.call.id : event.messageId!,
         name: event.call.name,
         input: event.call.input,
         timestamp: event.timestamp!,
@@ -65,18 +76,18 @@ export function inspectToolLoop(
       const call = byId.get(event.result.callId);
       if (event.role !== 'tool' || call === undefined || call.result !== undefined || stamp < call.at)
         return { kind: 'unknown' };
+      const outcome = codex ? codexOutcome(event.result.text ?? JSON.stringify(event.result.content)) : undefined;
       call.result = {
         hash: createHash('sha256')
           .update(
-            JSON.stringify({
-              tool: call.name,
-              input: call.input,
-              text: event.result.text,
-              content: event.result.content,
-            }),
+            JSON.stringify(
+              outcome === undefined
+                ? { tool: call.name, input: call.input, text: event.result.text, content: event.result.content }
+                : { tool: call.name, input: call.input, text: outcome.body },
+            ),
           )
           .digest('hex'),
-        failed: event.result.isError,
+        failed: event.result.isError || outcome?.failed === true,
         at: stamp,
       };
     }

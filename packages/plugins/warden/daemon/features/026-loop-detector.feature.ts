@@ -2,7 +2,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { livenessTargets } from '../fleet.ts';
 import { readToolLoop } from '../adapters/loop-transcript.ts';
-import { WardenLoopDetector } from '../lib/loop-detector-service.ts';
+import { loopStyle, WardenLoopDetector } from '../lib/loop-detector-service.ts';
 import { WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -50,7 +50,14 @@ export default {
           (await conversation.currentTurn(target.id as FerretId)) === target.turnId &&
           judgmentLaunches === launches.announcements,
         read: async (target, previous) =>
-          await readToolLoop(conversation, target.id, Date.parse(target.turnStartedAt ?? ''), nowMs(), previous),
+          await readToolLoop(
+            conversation,
+            target.id,
+            Date.parse(target.turnStartedAt ?? ''),
+            nowMs(),
+            previous,
+            loopStyle(target.harness),
+          ),
         nowMs,
       });
       let looking = false;
