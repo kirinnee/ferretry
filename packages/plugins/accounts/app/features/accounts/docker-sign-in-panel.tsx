@@ -88,7 +88,11 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
       <p className="m-0 text-meta text-muted" data-accounts-docker-sign-in-linux="" id="docker-sign-in-linux">
         {DOCKER_SIGN_IN_WORDS.linuxOnly}
       </p>
-      <p className="m-0 text-meta text-muted" data-accounts-docker-sign-in-program="" id="docker-sign-in-program">
+      <p
+        className="m-0 min-w-0 break-words text-meta text-muted"
+        data-accounts-docker-sign-in-program=""
+        id="docker-sign-in-program"
+      >
         {view === null
           ? null
           : view.program.found

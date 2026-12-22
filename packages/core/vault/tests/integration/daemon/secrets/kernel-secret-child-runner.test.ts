@@ -190,8 +190,10 @@ describe('a boundary run waits, for a short while, for a killed child to be gone
   const never = () => new Promise<number | null>(() => undefined);
   function slowToDie(log: string[]) {
     let gone!: () => void;
-    const exited = new Promise<number | null>(resolve => {
+    let failed!: () => void;
+    const exited = new Promise<number | null>((resolve, reject) => {
       gone = () => resolve(null);
+      failed = () => reject(new Error('lost the child'));
     });
     const spawn = {
       start: () =>
@@ -211,6 +213,7 @@ describe('a boundary run waits, for a short while, for a killed child to be gone
       runner: new KernelSecretChildRunner(spawn, clock, undefined, false, { log: code => void log.push(code) }),
       clock,
       gone,
+      failed,
     };
   }
   test('after the time limit it returns only once the child is seen to end (the caller closes its channel and folder after)', async () => {
@@ -229,6 +232,17 @@ describe('a boundary run waits, for a short while, for a killed child to be gone
     expect((await running).outcome).toBe('timeout');
     expect(log).toEqual([]);
     expect(w.clock.pending()).toBe(0);
+  });
+  test('a child whose exit cannot be read after the kill counts as gone: the run still answers timeout, nothing is logged', async () => {
+    const log: string[] = [];
+    const w = slowToDie(log);
+    const running = w.runner.run({ ...SPEC, boundary });
+    await Bun.sleep(0);
+    await w.clock.advance(1000);
+    await Bun.sleep(0);
+    w.failed();
+    expect((await running).outcome).toBe('timeout');
+    expect(log).toEqual([]);
   });
   test('if 2 s pass and the child is still not seen to end, it returns anyway and logs a code, by code only', async () => {
     const log: string[] = [];

@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { RootsPort } from '@ferretry/kernel/contract';
-import { locateDocker, locateProgram } from '../../../daemon/features/registry-run/adapters/program.ts';
+import { DOCKER_SIGN_IN_WORDS } from '../../../contract/docker-sign-in.ts';
+import {
+  dockerProgramView,
+  locateDocker,
+  locateProgram,
+  programPorts,
+} from '../../../daemon/features/registry-run/adapters/program.ts';
 import { readArchive } from '../../../daemon/features/registry-run/adapters/archive.ts';
 describe('proven npm program lookup', () => {
   const ports = (found: string | undefined, state = false) => ({
@@ -193,6 +199,38 @@ describe('the plain docker client behind the Nix wrapper (location only: never r
     const w = world(real, real, { [`${real.slice(0, real.lastIndexOf('/bin/'))}/libexec/docker/docker`]: 'ok' });
     expect(await used(w)).toMatchObject({ path: real });
     expect(w.bound).toEqual([real]);
+  });
+  test('the screen is told which docker would run, the plain client behind the wrapper, found without starting anything', async () => {
+    const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'ok' });
+    expect(await dockerProgramView(w.ports as never)).toEqual({ found: true, path: CLIENT });
+  });
+  test('the screen is told why no docker would run: none found, or the plain client refused (with the sentence of the refusal)', async () => {
+    const none = { ...world(WRAPPER, WRAPPER).ports, which: async () => undefined };
+    expect(await dockerProgramView(none as never)).toEqual({ found: false, why: DOCKER_SIGN_IN_WORDS.noDocker });
+    const refused = world(WRAPPER, WRAPPER, { [CLIENT]: 'untrusted' });
+    const view = await dockerProgramView(refused.ports as never);
+    expect(view.found).toBe(false);
+    expect(view.found ? '' : view.why).toContain(CLIENT);
+  });
+  test('the kernel’s paths and the daemon’s own search path become the lookup’s ports, each call passed straight through', async () => {
+    const calls: unknown[][] = [];
+    const ports = programPorts({
+      paths: {
+        which: async (...args: unknown[]) => void calls.push(['which', ...args]) ?? '/usr/bin/docker',
+        stateHomeHolding: async (...args: unknown[]) => void calls.push(['holding', ...args]) ?? undefined,
+        bindProgram: async (...args: unknown[]) => void calls.push(['bind', ...args]) ?? undefined,
+      },
+      hostFacts: { launchGuard: () => ({ searchPath: '/usr/bin:/opt/bin' }) },
+    } as never);
+    expect(ports.daemonPath()).toBe('/usr/bin:/opt/bin');
+    expect(await ports.which('docker', { directories: ['/usr/bin'] })).toBe('/usr/bin/docker');
+    expect(await ports.stateHomeHolding('/usr/bin/docker')).toBeUndefined();
+    expect(await ports.bindProgram('/usr/bin/docker', { requireProof: true })).toBeUndefined();
+    expect(calls).toEqual([
+      ['which', 'docker', { directories: ['/usr/bin'] }],
+      ['holding', '/usr/bin/docker'],
+      ['bind', '/usr/bin/docker', { requireProof: true }],
+    ]);
   });
   test('locateProgram("docker") keeps answering a program or nothing, never a refusal', async () => {
     const w = world(WRAPPER, WRAPPER, { [CLIENT]: 'untrusted' });

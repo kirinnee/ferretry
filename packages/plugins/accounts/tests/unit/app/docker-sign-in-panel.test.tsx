@@ -52,7 +52,8 @@ const draw = async (
   const box = (): HTMLButtonElement =>
     must(view.container.querySelector<HTMLButtonElement>('[data-accounts-docker-sign-in-switch]'), 'the switch');
   const text = (selector: string): string | null => view.container.querySelector(selector)?.textContent ?? null;
-  return { view, fake, box, text, puts: () => fake.calls.filter(call => call.method === 'PUT') };
+  const classes = (selector: string): string => view.container.querySelector(selector)?.className ?? '';
+  return { view, fake, box, text, classes, puts: () => fake.calls.filter(call => call.method === 'PUT') };
 };
 
 describe('the docker sign-in switch', () => {
@@ -73,6 +74,9 @@ describe('the docker sign-in switch', () => {
   it('shows which docker would be used, by path, found without starting anything', async () => {
     const shown = await draw({ enabled: false, supported: true });
     expect(shown.text('[data-accounts-docker-sign-in-program]')).toBe(`Docker used: ${FOUND.path}`);
+    // A long Nix store path wraps inside the card instead of running past it (the picture test was dropped for the browser-test cap).
+    expect(shown.classes('[data-accounts-docker-sign-in-program]')).toContain('break-words');
+    expect(shown.classes('[data-accounts-docker-sign-in-program]')).toContain('min-w-0');
   });
   it('says so, in plain words, when no docker can be used', async () => {
     const shown = await draw({
