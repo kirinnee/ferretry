@@ -94,6 +94,32 @@ function codexServer(lost: 'thread/queue/add' | 'thread/queue/start') {
   };
 }
 
+// The Tail host's window is there empty for a moment, then filled: the message may be in it at the first look, or come right after it.
+for (const window of ['filled', 'still empty'] as const)
+  test(`a message shown while the daemon was down is delivered by itself, the Tail window ${window} at the first look`, async () => {
+    const codex = codexServer('thread/queue/add');
+    const w = tailDeliveryWorld({ protocol: codex.send });
+    const name = async () =>
+      sendReceipt(parseLedgerSendRecord(JSON.parse(JSON.stringify(sendRecordView((await w.rows())[0]!))))!).name;
+    try {
+      await w.submit('invented-lost', WORDS);
+      await w.drain();
+      w.follow(false);
+      await w.restart();
+      const shown = codex.shown(String(w.clock.now()));
+      if (window === 'filled') await w.publish(shown);
+      expect(await name()).toBe('Not sure it arrived');
+      w.follow(true);
+      await w.clock.advance(5_000);
+      await w.drain();
+      if (window === 'still empty') await w.publish(shown);
+      expect(await name()).toBe('Delivered');
+      expect(codex.taken).toHaveLength(1);
+    } finally {
+      await w.stop();
+    }
+  });
+
 for (const lost of ['thread/queue/add', 'thread/queue/start'] as const)
   test(`a lost ${lost} answer: not sure it arrived, then delivered by itself, never sent twice`, async () => {
     const codex = codexServer(lost);

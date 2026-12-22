@@ -46,6 +46,7 @@ function world(harnessName = 'codex') {
   const store = new Store();
   const clock = fixedClock();
   let linked = true;
+  let followed = true;
   let remote = false;
   let broken = false;
   let identity: string | undefined = 'invented-process';
@@ -103,7 +104,7 @@ function world(harnessName = 'codex') {
   const ferrets = {
     get: async () => ({ id, harness: harnessName, ...(remote ? { machine: 'invented-other-host' } : {}) }),
     harness: async () => await harnessRead(),
-    tailView: () => view,
+    tailView: () => (followed ? view : undefined),
     tailSend: () => port,
   } as unknown as Pick<FerretsApi, 'get' | 'harness' | 'tailView' | 'tailSend'>;
   const publication = nativePublication({
@@ -164,6 +165,7 @@ function world(harnessName = 'codex') {
     warns,
     notices,
     port: upstream.port,
+    ferrets,
     records,
     receipt: (record: TailRecord) => {
       records.push(record);
@@ -173,6 +175,9 @@ function world(harnessName = 'codex') {
       records = [];
       listeners = new Set();
       view = makeView();
+    },
+    followed: (value: boolean) => {
+      followed = value;
     },
     linked: (value: boolean) => {
       linked = value;
@@ -317,6 +322,74 @@ test('a proof that comes after everything settled still turns the unconfirmed ro
     await tick(w, 5);
     expect(fate()).toEqual(['delivered']);
     expect(w.requests).toHaveLength(1);
+  } finally {
+    c.dispose();
+  }
+});
+
+const shownRecord = (w: ReturnType<typeof world>): TailRecord => ({
+  recordId: 'invented-record',
+  version: { epoch: 1, seq: 1 },
+  kind: 'user',
+  text: 'Invented words.',
+  at: w.clock.now(),
+  sent: { key: 'invented-key', via: 'transcript' },
+});
+
+/** One send whose answer was lost, then a daemon that went down before the message was shown. */
+async function downBeforeShown() {
+  const w = world();
+  const before = w.create();
+  await before.offer(w.id, w.row('A'));
+  w.port.settle(w.requests[0]!, { result: 'unknown', reason: 'Invented lost answer.', key: 'invented-key' });
+  await tick(w, 5);
+  expect(w.rows.map(row => row.fate)).toEqual(['unaccounted']);
+  before.dispose();
+  w.followed(false);
+  w.receipt(shownRecord(w));
+  return w;
+}
+
+for (const hiccup of [false, true])
+  test(`a message shown while the daemon was down is delivered once the Tail is followed${hiccup ? ', a store hiccup included' : ''}`, async () => {
+    const w = await downBeforeShown();
+    const c = w.create();
+    try {
+      // The boot look, before the Tail host is up; asked twice, it keeps one later look.
+      await c.trackerRows(w.id, w.rows);
+      await c.trackerRows(w.id, w.rows);
+      await tick(w, 5);
+      expect(w.rows.map(row => row.fate)).toEqual(['unaccounted']);
+      if (hiccup) w.broken();
+      w.followed(true);
+      await tick(w, 10);
+      if (hiccup) {
+        expect(w.rows.map(row => row.fate)).toEqual(['unaccounted']);
+        w.broken(false);
+        await tick(w, 20);
+      }
+      expect(w.rows.map(row => row.fate)).toEqual(['delivered']);
+      expect(w.requests).toHaveLength(1);
+    } finally {
+      c.dispose();
+    }
+  });
+
+test('a ferret whose Tail never comes back is looked for a bounded number of times, and not at all once forgotten', async () => {
+  const w = await downBeforeShown();
+  let looks = 0;
+  const counting = { ...w.ferrets, tailView: () => void looks++ } as unknown as typeof w.ferrets;
+  const c = w.create({ ferrets: counting });
+  try {
+    await c.trackerRows(w.id, w.rows);
+    const asked = looks;
+    await tick(w, 1200);
+    expect(looks - asked).toBe(8);
+    await c.trackerRows(w.id, w.rows);
+    c.forget(w.id);
+    const forgotten = looks;
+    await tick(w, 1200);
+    expect(looks).toBe(forgotten);
   } finally {
     c.dispose();
   }
