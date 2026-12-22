@@ -277,3 +277,34 @@ describe('credentialEnvironmentView reads a credential word glued in any part of
     should(JSON.stringify(actual)).containEql('plan');
   });
 });
+
+// masking-walk: the names the old logins rule hid by a glued credential word in ANY part, and a short token behind a dollar sign.
+describe('credentialEnvironmentView keeps every name the old logins rule hid hidden', () => {
+  it('hides each of them', () => {
+    // Arrange
+    const names = [
+      'DBPASSWORD_PROD',
+      'GATEWAYTOKEN_PROD',
+      'MYAPIKEY_2',
+      'PGPASSWORD_FILE',
+      'APITOKENS_LIST',
+      'DBSECRET_V2',
+      'OPENAI_APIKEYS_ALL',
+    ];
+
+    // Act
+    const actual = credentialEnvironmentView(
+      login({
+        harness: 'claude',
+        env: { ...Object.fromEntries(names.map(name => [name, '84719302'])), SHORT: '$sk_live_ab', MODE: 'plan' },
+      }),
+      PRESETS,
+      new Set(),
+    );
+
+    // Assert
+    should(JSON.stringify(actual)).not.containEql('84719302');
+    should(JSON.stringify(actual)).not.containEql('sk_live_ab');
+    should(JSON.stringify(actual)).containEql('plan');
+  });
+});

@@ -190,3 +190,47 @@ describe('one refused word withholds the whole list in the detail and in the Res
     });
   }
 });
+
+describe('a key-like value under a plain name is hidden in the settings entries and the Resolved view', () => {
+  const values = [
+    'igm-gof-trv-hrz-igx-vun-bgu-pfz-awb',
+    'qz7-xk4-bv9-mt2-rw8-pl5-jh3-nd6-cf1',
+    'correct-horse-battery-staple-today-again',
+  ];
+  for (const value of values) {
+    it(`hides ${value.slice(0, 20)}…`, () => {
+      // Arrange
+      const parsed = model({ settings: { base: { harness: 'claude', file: 'base.json' } } }, ['settings/base']);
+      const body = { note: value };
+
+      // Act
+      const entries = JSON.stringify(
+        componentCatalog(parsed, { ...FACTS, settingsBodies: { base: body } })
+          .kinds.flatMap(group => group.components)
+          .find(component => component.reference === 'settings/base')?.content,
+      );
+      const result = resolveProfile({ model: parsed, profile: 'p', harness: 'claude', settingsBodies: { base: body } });
+      if (!result.ok) throw new Error('expected a resolution');
+
+      // Assert
+      should(entries).not.containEql(value);
+      should(JSON.stringify(resolvedEntries(result.resolved))).not.containEql(value);
+    });
+  }
+});
+
+describe('a pair across two arguments is withheld whole in both views', () => {
+  it('withholds ["x --api-key", "p1abcdefgh@h.com"] in the detail and the Resolved line', () => {
+    // Arrange
+    const args = { mcp: { srv: { command: 'srv', args: ['x --api-key', 'p1abcdefgh@h.com'] } } };
+
+    // Act
+    const detail = detailOf(args, 'mcp/srv');
+    const line = resolvedOf(args, ['mcp/srv']);
+
+    // Assert
+    should(detail?.kind === 'mcp' ? detail.argsWithheld : undefined).be.true();
+    should(JSON.stringify(detail)).not.containEql('p1abcdefgh');
+    should(line).not.containEql('p1abcdefgh');
+  });
+});

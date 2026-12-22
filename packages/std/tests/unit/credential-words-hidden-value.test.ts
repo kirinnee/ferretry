@@ -102,7 +102,8 @@ describe('what each reading leaves readable', () => {
   });
   it('settings leaves a kebab word readable, and still hides a hex id, a UUID and a key-like run', () => {
     expect(hiddenValue('x', KEBAB, 'settings')).toBe(false);
-    expect(hiddenValue('x', 'allow-dangerously-skip-permissions', 'settings')).toBe(false);
+    expect(hiddenValue('x', '--allow-dangerously-skip-permissions', 'settings')).toBe(false);
+    expect(hiddenValue('x', 'allow-dangerously-skip-permissions', 'settings')).toBe(true);
     for (const text of [HASH40, UUID, KEYLIKE]) expect(hiddenValue('x', text, 'settings')).toBe(true);
   });
   it('words leaves a hex id, a UUID, a kebab word, a package and a store path readable, and still hides a key-like run', () => {
@@ -122,5 +123,43 @@ describe('the unnamed ranges', () => {
     expect(unnamedRanges(HASH40, 'show')).toEqual([]);
     expect(unnamedRanges(HASH40, 'hide')).toHaveLength(1);
     expect(unnamedRanges(KEYLIKE, 'show')).toHaveLength(1);
+  });
+});
+
+describe('random groups that only look like words', () => {
+  const GROUPS = [
+    'igm-gof-trv-hrz-igx-vun-bgu-pfz-awb',
+    'qz7-xk4-bv9-mt2-rw8-pl5-jh3-nd6-cf1',
+    'jqxwvtzk-bnrfhdsq-xmgwlpyc-tvkzqjrb',
+  ];
+  for (const reading of ['hide', 'show', 'settings', 'words'] as const) {
+    it(`are hidden under the ${reading} reading`, () => {
+      for (const text of GROUPS) expect(hiddenValue('note', text, reading)).toBe(true);
+    });
+  }
+  it('a six-word passphrase is hidden under the default reading', () => {
+    expect(hiddenValue('note', 'correct-horse-battery-staple-today-again')).toBe(true);
+  });
+});
+
+describe('what a held sentence and a command word really say stays readable under the words reading', () => {
+  const UUID_TEXT = 'the request 3f2b8c1e-9a47-4d65-b0e1-7c2a5d9e4f10 was held';
+  it('keeps a uuid, a commit url, a store path, a notes path and a tool name readable', () => {
+    for (const text of [
+      UUID_TEXT,
+      'see https://github.com/kirinnee/ferretry/commit/a94a8fe5ccb19ba61c4c0873d391e987982fbbd3',
+      'runs /nix/store/0123456789abcdfghijklmnpqrsvwxyz-nodejs-22/bin/node',
+      'edits components/instructions/My-Notes-2026.md',
+      'calls mcp__claude_ai_Claude_Docs__read_shared_artifact',
+    ])
+      expect(hiddenValue('', text, 'words')).toBe(false);
+  });
+});
+
+describe('a reference named like a token', () => {
+  it('hides a short token pasted behind a dollar sign, and keeps a plain pointer', () => {
+    expect(hiddenValue('X', '$sk_live_ab')).toBe(true);
+    expect(hiddenValue('X', '${ghp_ab}')).toBe(true);
+    expect(hiddenValue('X', '$HOME')).toBe(false);
   });
 });
