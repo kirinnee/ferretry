@@ -13,6 +13,8 @@ export const TIME_CACHE_LIMITS = { ferrets: 64, bytes: 64 * 1024 * 1024, idleMs:
 /** What one span, background command or open call is held as, in bytes: measured at about half of this for the largest fields. */
 const ROW_BYTES = 220;
 const BASE_BYTES = 8 * 1024;
+/** A cell of the exact sum (breakdown.ts) holds two long names: measured at about 583 bytes on the heap with the longest names (tool 96, target 80 characters), 407 cells at the most. */
+const BREAKDOWN_CELL_BYTES = 600;
 
 /**
  * The estimated heap of a fold. Bounded by construction: spans are cut to 6,000 and the other lists have
@@ -20,6 +22,7 @@ const BASE_BYTES = 8 * 1024;
  */
 export const estimatedTimeBytes = (fold: TimeFold): number =>
   BASE_BYTES +
+  BREAKDOWN_CELL_BYTES * fold.breakdown.size +
   ROW_BYTES *
     (fold.spans.length +
       fold.closedBeside.length +
