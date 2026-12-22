@@ -17,13 +17,20 @@ const SEALED_NAME = /(?:^|[._-])(?:iv|ciphertext)$/iu;
 /** Base64 of 16 or more characters: a sealed field's 96-bit AES-GCM IV is 16, shorter than the 32-character unnamed rule. */
 const BASE64_VALUE = /^[A-Za-z0-9+/]{16,}={0,2}$/u;
 
+/** Whether a key is a sealed field's `iv` or `ciphertext` (the text rules of a file body read the key before the value). */
+export const namesSealedField = (name: string): boolean => SEALED_NAME.test(name);
+
+/** Whether `value` is the base64 value of a sealed field's `iv` / `ciphertext` held under `name`. */
+export const sealedFieldSecret = (name: string, value: string): boolean =>
+  SEALED_NAME.test(name) && BASE64_VALUE.test(value);
+
 /**
  * Whether a string value is a secret by the NAME it is held under: the fleet's {@link looksSecret} (a credential word,
  * a known shape), or the base64 value of a sealed field's `iv` / `ciphertext`, which no credential word names and no
  * unnamed-run rule reaches.
  */
 export const namedSecret = (name: string, value: string): boolean =>
-  looksSecret(name, value) || (SEALED_NAME.test(name) && BASE64_VALUE.test(value));
+  looksSecret(name, value) || sealedFieldSecret(name, value);
 
 /** Whether the write rule refuses `value` as the value of a field called `name`; the PARSED value is judged, never its JSON text. */
 const refusedUnder = (name: string, value: unknown): boolean =>

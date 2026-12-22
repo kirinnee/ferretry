@@ -22,6 +22,7 @@ import { checkReadConfigText, type ConfigIssue, MAX_CONFIG_ISSUES, moreIssues } 
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
 import {
   findFlagSecrets,
+  hiddenValue,
   HIDDEN_VALUE_TEXT,
   looksSecretShown,
   rawTextHoldsSecret,
@@ -126,8 +127,16 @@ function shownItem(value: string, before: string | undefined): string {
  */
 function shownString(value: string, key: string | undefined): string {
   if (key !== undefined && looksSecretShown(key, value)) return HIDDEN_VALUE_TEXT;
-  return shownItem(value, undefined);
+  return stillHidden(shownItem(value, undefined), key);
 }
+
+/**
+ * A word the cutter left whole, judged by THE ONE predicate ({@link hiddenValue}: the name rule, the sealed-field rule, the
+ * key-like run, list nesting) so a door shows what every settings entry shows. What the cutter already cut is judged as it
+ * now reads, so a flag's value goes and its spelling stays.
+ */
+const stillHidden = (shown: string, key: string | undefined): string =>
+  shown !== HIDDEN_VALUE_TEXT && hiddenValue(key ?? '', shown) ? HIDDEN_VALUE_TEXT : shown;
 
 /** A scalar as the words a mask judges: a string, or a number as it is written (`DB_PASSWORD: 93817263540`). */
 const scalarText = (node: unknown): string | undefined =>
@@ -154,7 +163,7 @@ function maskedValue(value: unknown): { readonly value: unknown; readonly cuts: 
         const word = scalarText(item);
         if (word === undefined) return walk(item, here);
         const secretKey = key !== undefined && looksSecretShown(key, word);
-        const shown = secretKey ? HIDDEN_VALUE_TEXT : shownItem(word, scalarText(node[index - 1]));
+        const shown = secretKey ? HIDDEN_VALUE_TEXT : stillHidden(shownItem(word, scalarText(node[index - 1])), key);
         return shown === word ? item : record(here, word, shown);
       });
     }

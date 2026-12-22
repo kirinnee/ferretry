@@ -3,6 +3,7 @@ import { unnamedSecretRanges } from './unnamed.ts';
 import { namesCredential, pointsElsewhere, secretNamed, urlPasswordCuts } from './words.ts';
 import { pemBodyRanges } from './pem.ts';
 import { knownShapeRanges } from './write-rule.ts';
+import { namesSealedField, sealedFieldSecret } from './hidden-value.ts';
 
 /** A stretch of a text, in UTF-16 units, end exclusive. */
 export interface TextRange {
@@ -154,7 +155,8 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
   for (let match = assignment.exec(text); match !== null; match = assignment.exec(text)) {
     const key = match[1] ?? '';
     const tail = key.split('.').at(-1) ?? key;
-    if (!namesCredential(tail) && !secretNamed(tail) && !namesPassword(tail)) continue;
+    const sealed = namesSealedField(tail);
+    if (!sealed && !namesCredential(tail) && !secretNamed(tail) && !namesPassword(tail)) continue;
     // `${secret:NAME}` is a pointer to the store, not a key named `secret` holding `NAME`.
     if (text.charAt(match.index - 1) === '{' && text.charAt(match.index - 2) === '$') continue;
     const at = match.index + match[0].length;
@@ -176,7 +178,7 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
       while (end > at && closer(text.charCodeAt(end - 1))) end--;
     }
     const value = text.slice(start, end);
-    if (!literalSecret(value, start !== at)) continue;
+    if (!literalSecret(value, start !== at) && !(sealed && sealedFieldSecret(tail, value))) continue;
     ranges.push({ start, end });
     assignment.lastIndex = Math.max(end, match.index + 1);
   }
