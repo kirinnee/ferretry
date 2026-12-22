@@ -189,6 +189,7 @@ export class Screencasts {
   }
 
   async close(): Promise<void> {
-    for (const id of [...this.casts.keys(), ...this.lost.keys()]) await this.stop(id);
+    // A page whose start is still being prepared too: refused after this, it would be asked for again.
+    for (const id of new Set([...this.casts.keys(), ...this.lost.keys(), ...this.starting.keys()])) await this.stop(id);
   }
 }

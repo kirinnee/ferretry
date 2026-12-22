@@ -4,7 +4,7 @@ import type { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /** A tab whose first-frame scan can be held open, and whose Chrome session counts its listeners. */
-function rig(options: { readonly refuseStart?: boolean } = {}) {
+function rig(options: { refuseStart?: boolean } = {}) {
   const tab = { closed: false, broken: false, instant: false, resizes: 0 };
   const sent: string[] = [];
   const listeners = new Set<unknown>();
@@ -219,6 +219,25 @@ describe('Screencasts', () => {
       expect(r.ended).toEqual(works ? [] : [r.page]);
     });
   }
+
+  it('asks nothing after the worker shut down while a restart was being prepared that is then refused', async () => {
+    // Arrange
+    const options = { refuseStart: false };
+    const r = rig(options);
+    await r.watch();
+    r.tab.instant = false;
+    const again = r.casts.start(r.page, VIEWPORT);
+    await r.scanning(1);
+    // Act
+    await r.casts.close();
+    options.refuseStart = true;
+    r.scans[0]?.();
+    await again.catch(() => undefined);
+    // Assert
+    expect(r.casts.watched('page-1')).toBe(false);
+    expect(r.pending()).toEqual([]);
+    expect(r.ended.length).toBeGreaterThan(0);
+  });
 
   it('asks no more when the last viewer leaves while a refused picture is being started again', async () => {
     // Arrange
