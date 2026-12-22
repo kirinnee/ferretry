@@ -292,6 +292,12 @@
   color: inherit;
 }
 
+/* An archived project still links, and says so: quieter, with a dashed underline (its tooltip says "archived"). */
+.fy-hm .dh-doc a[data-fy-reference-archived] {
+  opacity: 0.75;
+  text-decoration-style: dashed;
+}
+
 .fy-hm .dh-doc :not(pre) > code {
   background: var(--code-bg);
   border: var(--border-width) solid var(--code-border);

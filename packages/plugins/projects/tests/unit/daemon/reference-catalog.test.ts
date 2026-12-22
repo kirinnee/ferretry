@@ -2,12 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { projectEntries, projectReferenceProvider } from '../../../daemon/lib/reference-catalog.ts';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 
-const project = (name: string, handle: string | undefined, extra: Record<string, unknown> = {}): ProjectInfo =>
-  ProjectInfoSchema.parse({
-    id: `00000000-0000-4000-8000-${Math.abs([...name].reduce((sum, ch) => sum * 31 + ch.charCodeAt(0), 7))
-      .toString(16)
-      .padStart(12, '0')
-      .slice(0, 12)}`,
+let counter = 0;
+const project = (name: string, handle: string | undefined, extra: Record<string, unknown> = {}): ProjectInfo => {
+  counter += 1;
+  return ProjectInfoSchema.parse({
+    id: `00000000-0000-4000-8000-${counter.toString(16).padStart(12, '0')}`,
     name,
     ...(handle === undefined ? {} : { handle }),
     path: `/work/${handle ?? name}`,
@@ -15,6 +14,7 @@ const project = (name: string, handle: string | undefined, extra: Record<string,
     createdAt: '2026-12-01T00:00:00.000Z',
     ...extra,
   });
+};
 
 describe('the + menu entries', () => {
   test('the token is the handle, the label the name, the detail the folder', () => {

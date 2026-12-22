@@ -223,7 +223,7 @@ describe('workProjectHandles', () => {
   test('should be read once from the project list, kept, and tell a listener when it lands', async () => {
     const { fake, routes } = client(() => [
       {
-        id: 'p1',
+        id: '11111111-1111-4111-8111-111111111111',
         name: 'x',
         handle: 'x',
         path: '/x',
@@ -238,7 +238,7 @@ describe('workProjectHandles', () => {
     });
     expect([...list.names()]).toEqual([]);
     for (let turn = 0; turn < 6; turn += 1) await Promise.resolve();
-    expect([...list.names()]).toEqual([['x', 'p1']]);
+    expect([...list.names()]).toEqual([['x', '11111111-1111-4111-8111-111111111111']]);
     expect(routes).toEqual(['GET /v1/projects']);
     expect(heard).toBe(1);
   });

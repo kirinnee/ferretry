@@ -62,7 +62,7 @@ export function AddProjectToChat({
     else add(only.id);
   };
   return (
-    <div className="fy-add-project" data-add-project-to-chat={project.id}>
+    <div className="fy-add-project relative" data-add-project-to-chat={project.id}>
       <button
         aria-controls={open ? listId : undefined}
         aria-expanded={open}
@@ -74,7 +74,12 @@ export function AddProjectToChat({
         <MessageSquarePlus size={14} aria-hidden="true" /> Add to chat
       </button>
       {open ? (
-        <ul className="m-0 grid list-none gap-xs p-0" id={listId} data-add-project-ferrets="">
+        // Under the button, over what follows it: a header or a card row never grows to hold the list.
+        <ul
+          className="kt-panel absolute left-0 top-full z-10 m-0 mt-xs grid min-w-full list-none gap-xs p-xs"
+          id={listId}
+          data-add-project-ferrets=""
+        >
           {working === null ? (
             <li className="text-meta text-muted">{read.failure === null ? 'Reading the ferrets…' : read.failure}</li>
           ) : working.length === 0 ? (
