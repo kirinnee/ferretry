@@ -169,9 +169,3 @@
 .fy-end__summary {
   order: 2;
 }
-/* A phone: the decorative ferret is a shorter strip. */
-@container (max-width: 599.98px) {
-  .fy-end__mascot .fy-mascot {
-    height: 96px;
-  }
-}
