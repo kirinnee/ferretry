@@ -38,6 +38,7 @@ describe('recordingClient', () => {
 
     // Assert — the caller's answers are intact; both reads are on the report.
     should(second?.status).equal(304);
+    clock.advance(60_000);
     const [route] = recorder.report(60_000).routes;
     should(route?.route).equal('GET /v1/ferrets/:ferretId/context');
     should(route?.count).equal(2);
