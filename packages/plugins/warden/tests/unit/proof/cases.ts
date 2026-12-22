@@ -221,15 +221,14 @@ export const CASES: readonly ProofCase[] = [
     title: 'MCP token breaks starts',
     test: 'an MCP server with no token. The ferret starts; one request.',
     status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    slice: 'piece 20, PR B (MCP sign-in request)',
   },
   {
     id: 'limits-11',
     group: 'limits',
     title: 'MCP token expires',
     test: 'a token expires mid-session. Calls keep working.',
-    status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    status: 'scenario',
   },
   {
     id: 'limits-12',
@@ -237,7 +236,7 @@ export const CASES: readonly ProofCase[] = [
     title: 'Older ferrets miss sign-in',
     test: 'sign in while a ferret runs. It can call the server within one quiet moment.',
     status: 'pending',
-    slice: 'slice 36 (MCP switch-over)',
+    slice: 'MCP catch-up restart (later piece)',
   },
   {
     id: 'limits-13',

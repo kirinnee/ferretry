@@ -61,7 +61,16 @@ describe('the quota rows, read through Usage’s contract', () => {
     const read = await readUsageRows(
       scripted({ 'GET /v1/usage': { stale: false, accounts: [{ agent: 'claude-a', fiveHourPercent: 42 }] } }),
     );
-    expect(read).toEqual({ rows: [{ agent: 'claude-a', fiveHourPercent: 42 }], error: null });
+    expect(read).toEqual({ rows: [{ agent: 'claude-a', fiveHourPercent: 42 }], at: null, error: null });
+  });
+
+  it('knows when the feed was collected, and does not say so of a stale one', async () => {
+    const at = '2026-12-22T12:00:00.000Z';
+    const accounts = [{ agent: 'claude-a', fiveHourPercent: 42 }];
+    expect((await readUsageRows(scripted({ 'GET /v1/usage': { stale: false, at, accounts } }))).at).toBe(
+      Date.parse(at),
+    );
+    expect((await readUsageRows(scripted({ 'GET /v1/usage': { stale: true, at, accounts } }))).at).toBeNull();
   });
 
   it('Usage off is no rows and no complaint', async () => {

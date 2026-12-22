@@ -484,6 +484,19 @@ Public legacy SSE servers are omitted too. Their inventory rows say "left out: t
 they are ineligible before name and duplicate arbitration, so they cannot hide a usable server. Codex gets a pinned disabled
 placeholder so its repository file cannot enable an omitted server again.
 
+**A ferret that signed in too late is listed, never restarted for you.** When a sign-in finishes, a parked wrapper comes
+back or a wrapper moves port, MCP says which running ferrets hold no grant for the server (`mcp.ferrets-behind`, names
+only). The Warden lists them in its status (`GET /v1/warden/status`, `mcpOutdated`: ferret and server names, owner reads
+only), the owner's interactive ferrets included, for as long as each runs and still misses the server. A row goes ONLY
+when the ferret stops, launches again (a restart or a new start reads what is signed in), or the server's connection is
+gone. While the server needs a new sign-in its rows are kept and not shown, and they show again after the sign-in: those
+are the ferrets the list is for. When MCP's connections cannot be read, nothing is dropped and nothing is hidden. The list
+is kept in the Warden's state, so a daemon restart forgets nothing. While one running ferret's bindings cannot be read
+(a Codex ferret whose folder was removed), the event repeats every 30 s; the list stays right, Warden writes only when an
+event adds a row, and the cost is repeated reads. **Listing does nothing else**: the
+Warden does not restart, move, ask or message anybody for it. Restart the ferret with the existing Restart. Restarting
+them by themselves at a quiet moment (proof case 12) is a later piece.
+
 ## One wrapper per server
 
 **Owner decision, 16 December:** one wrapper per server, not one merged server. Each signed-in remote server keeps its own
@@ -629,21 +642,21 @@ Warden plan; the design is limits.mdx cases 10 to 12.)
   address works again within seconds, with no restart of the ferret. While initial grant replay is incomplete, every call answers
   503 with a JSON-RPC error, never 401: a listening wrapper cannot yet judge credentials. The daemon sends `granted` after replay;
   only then can an unknown or revoked credential get 401. If the daemon ended between preparation and commit, the pending
-  credential is not restored: that running ferret is listed in `McpFerretsBehind` (`moved`) for catch-up instead of silently losing the server.
+  credential is not restored: that running ferret is listed in `McpFerretsBehind` (`moved`) instead of silently losing the server.
 - **A port someone else took.** A wrapper that cannot listen on its remembered port (another process holds it) says so and exits **without
   having been handed anything**; the daemon starts it on a new port (a port the owner fixed in `mcp-wrappers.yaml` cannot move, so that one is
   a crash like any other), ends the credentials that used the old address, and publishes `McpFerretsBehind` listing the running ferrets
   whose launch would carry the server but who cannot reach it. It is never two wrappers for one server, and the token is never sent to a
-  process the daemon did not start. The old digest is never installed on the replacement; the affected ferret ids remain until catch-up is published.
+  process the daemon did not start. The old digest is never installed on the replacement; the affected ferret ids remain until the event that names them is published.
 - **Sign-out and refusal differ.** Explicit sign-out ends and persists the end of every grant for that server. A later sign-in lists
   its running ferrets in `McpFerretsBehind` (`signed-in`). A provider refusal keeps the grants and their addresses; after re-sign-in
   the fresh token flows to the running wrapper. Refusal evidence stays until publication so a harness that dropped the server is caught up too.
 - **A changed upstream address.** The old lane is retired and its grants cleared. A replacement starts only after confirmed exit.
   A Tail timeout or an unconfirmed exit leaves the server out of that launch; a later request can retry after the old process really ends.
-- **`McpFerretsBehind { server, reason, ferrets }`** (reason `signed-in`, `unparked` or `moved`) is MCP's whole part of the catch-up: a finished
+- **`McpFerretsBehind { server, reason, ferrets }`** (reason `signed-in`, `unparked` or `moved`) is all that MCP does about a ferret that is behind: a finished
   sign-in (not a renewal), a parked wrapper that came back, or a wrapper that moved. The ferrets are ids (no token, credential or address). What
-  to do about them (a restart at a quiet moment, never for an interactive ferret) is Warden's, in its own plan; with no Warden the ferret keeps running
-  without that one server until its next start.
+  to do about them is not MCP's: Warden only lists them (the owner or the lead restarts a ferret with the existing Restart); with no Warden the
+  ferret keeps running without that one server until its next start.
 
 ### The sign-in-again answer
 
@@ -660,7 +673,7 @@ After the token is back (the same address, the same Claude config) a fresh `clau
 OAuth path. A 401 would have Claude register itself with an authorization server that does not exist and mark the server as needing its own sign-in,
 which nothing in Ferretry can complete. A 401 is still the answer for an address Ferretry never gave this ferret (a revoked or unknown credential): nothing
 can heal that one. **Not measured:** how a LONG-RUNNING interactive Claude session retries a server that failed while its token was missing (this needs a
-logged-in session); the catch-up restart (`McpFerretsBehind`) is what covers a harness that gave the server up.
+logged-in session); the list built from `McpFerretsBehind` is what shows which ferrets a harness that gave the server up leaves behind (restart them by hand).
 
 ### The sign-in-again request
 

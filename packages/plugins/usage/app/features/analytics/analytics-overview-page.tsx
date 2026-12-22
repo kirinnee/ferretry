@@ -14,10 +14,12 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { useOptionalRouter } from '@ferretry/app';
-import { RouteLink } from '@ferretry/app/ui';
+import { RouteLink, useDataView } from '@ferretry/app/ui';
 import { daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
+import { SplitDonut } from './analytics-cool.tsx';
+import { SideBySide } from './analytics-side-by-side.tsx';
 import type { AnalyticsRequest } from './analytics-custom-query.tsx';
 import { type AnalyticsMachine, type MachineOutcome, machinesSummary, readEveryMachine } from './analytics-fanout.ts';
 import { AnalyticsMetricChart, type MetricChartPoint, type MetricChartSeries } from '@ferretry/app/ui';
@@ -44,6 +46,7 @@ import {
   OVERVIEW_METRICS,
   OVERVIEW_SPLITS,
   type OverviewBucket,
+  type OverviewRow,
   type OverviewMetric,
   type OverviewSplit,
   type OverviewTopSession,
@@ -144,6 +147,18 @@ export const overviewChartPoints = (
       ].join(' · '),
     };
   });
+
+/** What a split shows, in either view: the same folded rows and the same words. */
+const splitProps = (rows: readonly OverviewRow[], split: OverviewSplit, metric: OverviewMetric) => ({
+  label: `${METRIC_TITLES[metric]} ${SPLIT_TITLES[split].toLowerCase()}`,
+  rows: overviewGroups(rows, split, metric).map(group => {
+    const reading = metricReading(group.totals, metric);
+    return { key: group.key, value: reading.value, unknown: reading.unknown, sessions: group.totals.sessions };
+  }),
+  format: (value: number) => formatMetric(metric, value),
+  unknownWord: UNKNOWN_WORDS[metric],
+  limit: split === 'purpose' ? 6 : 5,
+});
 
 type MachineReads = readonly MachineOutcome<MachineWindowRead>[];
 
@@ -378,6 +393,7 @@ function OverviewSections({
   readonly machines: number;
 }) {
   const [metric, setMetric] = useState<OverviewMetric>('cost');
+  const cool = useDataView() === 'cool';
   const buckets = bucketing === 'day' ? overview.days : overviewWeeks(overview.days, overview.rows);
   const points = overviewChartPoints(buckets, metric, bucketing);
   return (
@@ -428,24 +444,16 @@ function OverviewSections({
               <span className="font-semibold text-fg">{SPLIT_TITLES[split]}</span>
               <span className="text-meta font-normal text-muted">{METRIC_TITLES[metric]}</span>
             </h3>
-            <MetricSplit
-              label={`${METRIC_TITLES[metric]} ${SPLIT_TITLES[split].toLowerCase()}`}
-              rows={overviewGroups(overview.rows, split, metric).map(group => {
-                const reading = metricReading(group.totals, metric);
-                return {
-                  key: group.key,
-                  value: reading.value,
-                  unknown: reading.unknown,
-                  sessions: group.totals.sessions,
-                };
-              })}
-              format={value => formatMetric(metric, value)}
-              unknownWord={UNKNOWN_WORDS[metric]}
-              limit={split === 'purpose' ? 6 : 5}
-            />
+            {cool ? (
+              <SplitDonut {...splitProps(overview.rows, split, metric)} total={METRIC_TITLES[metric]} />
+            ) : (
+              <MetricSplit {...splitProps(overview.rows, split, metric)} />
+            )}
           </section>
         ))}
       </div>
+
+      {cool && <SideBySide rows={overview.rows} />}
 
       <TopSessions sessions={overview.topSessions} machines={machines} />
     </>

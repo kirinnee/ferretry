@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { NEW_FERRET_PROJECT_SLOT, type NewFerretProjectSlotProps } from '@ferretry/core-ferrets/contract';
 import { WithSlotPanels } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import type { ReactTestInstance, ReactTestRendererJSON } from 'react-test-renderer';
+import type { ReactTestInstance } from 'react-test-renderer';
 import { NewFerretPage } from '../../../../app/features/new-ferret/new-ferret-page.tsx';
 import { run, runAsync, render } from '../support/react.ts';
 import { scripted, type Call } from '../support/client.ts';
@@ -36,15 +36,8 @@ const page = (calls: Call[] = [], ferrets: unknown[] = []) =>
     </WithSlotPanels>,
   );
 
-/** Every host element in draw order, depth first. */
-const hostsOf = (node: ReactTestRendererJSON | ReactTestRendererJSON[] | null): ReactTestRendererJSON[] => {
-  if (node === null) return [];
-  if (Array.isArray(node)) return node.flatMap(hostsOf);
-  return [node, ...(node.children ?? []).flatMap(child => (typeof child === 'string' ? [] : hostsOf(child)))];
-};
-
 describe('the New ferret page and the project slot', () => {
-  it('draws the where-it-works panel IN PLACE of the Folder box, handing it the label id and the recent folders, and a pick fills the folder', () => {
+  it('draws the Works in panel IN PLACE of the Folder box, handing it the label id and the recent folders, and a pick fills the folder', () => {
     const view = page(
       [],
       [
@@ -93,7 +86,7 @@ describe('the New ferret page and the project slot', () => {
       );
     typeInto('fy-new-ferret-runtime', 'claude-auto-loge');
     typeInto('fy-new-ferret-prompt', 'Go');
-    const create = found(node => node.type === 'button' && node.children.join('') === 'Create ferret');
+    const create = found(node => node.type === 'button' && node.children.join('') === 'Start ferret');
     await runAsync(async () => create.props.onClick());
     expect(calls.find(call => call.route === 'POST /v1/ferrets')?.body).toMatchObject({ folder: FOLDER });
   });

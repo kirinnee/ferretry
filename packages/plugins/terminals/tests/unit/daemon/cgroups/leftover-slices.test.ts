@@ -61,9 +61,12 @@ describe('the look at the fleet', () => {
 });
 
 /** A fake host: which slices exist, what each holds, and what systemctl was told. */
-function host(over: { readonly look?: Record<string, SliceLook>; readonly refuse?: boolean } = {}) {
+function host(
+  over: { readonly look?: Record<string, SliceLook>; readonly refuse?: boolean; readonly throws?: boolean } = {},
+) {
   let now = 10_000_000;
   const told: string[] = [];
+  const warned: string[] = [];
   const calls: (readonly string[])[] = [];
   const names: string[] = [];
   const ended = new Set<string>();
@@ -74,6 +77,7 @@ function host(over: { readonly look?: Record<string, SliceLook>; readonly refuse
       execute: async (argv): Promise<CgroupCommandResult> => {
         calls.push(argv);
         told.push(argv.slice(3).join(' '));
+        if (over.throws === true) throw new Error('systemctl is not installed');
         return over.refuse === true ? { code: 1, stdout: '', stderr: 'refused' } : { code: 0, stdout: '', stderr: '' };
       },
     },
@@ -81,10 +85,12 @@ function host(over: { readonly look?: Record<string, SliceLook>; readonly refuse
     stillEnded: async id => ended.has(id),
     locks,
     now: () => now,
+    warn: message => warned.push(message),
   });
   return {
     reaper,
     told,
+    warned,
     calls,
     locks,
     ended,
@@ -226,6 +232,34 @@ describe('removing the slice of an ended ferret', () => {
 
     // Assert
     should([asked, h.told.length]).deepEqual([1, 2]);
+  });
+
+  it('should leave a slice whose systemctl call throws, and say why', async () => {
+    // Arrange
+    const h = host({ throws: true });
+    h.add('broken');
+
+    // Act
+    const tick = await h.reaper.tick();
+
+    // Assert
+    should(tick).deepEqual({ removed: 0, left: 1 });
+    should(h.warned).deepEqual(['could not remove the limits slice of an ended ferret: systemctl is not installed']);
+  });
+
+  it('should not let a failed act on a ferret block the next one', async () => {
+    // Arrange
+    const locks = new FerretLocks();
+
+    // Act
+    const failed = locks.run('one', async () => {
+      throw new Error('invented failure');
+    });
+    const next = locks.run('one', async () => 'ran');
+
+    // Assert
+    await should(failed).be.rejectedWith('invented failure');
+    should(await next).equal('ran');
   });
 });
 
