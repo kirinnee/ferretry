@@ -151,7 +151,7 @@ const CONVERSION_NOT_BUILT = 'converting a conversation onto another harness is 
  * words: a rollback is a second write that can fail on its own, and it would race whatever the resume did next. It is put
  * back only while the registered pane is provably the one that served before (`restart-in-place.ts`).
  */
-function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsystem & AgentJobControl {
+function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsystem {
   /** The preflight's look at a session, shared by the move and by the ask that clears its way. */
   const inspect = async (id: SessionId, { config, state }: MoveSubject, requesterPid?: number) => {
     // A harness with no family is refused by name BEFORE anything is read or touched, as a preflight refusal: the route
