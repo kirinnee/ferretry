@@ -1,5 +1,6 @@
 import '../../../../support/app/dom.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import type { IFyApiClient as FyApiClient } from '../../../../../app/shell-voice.ts';
 import type { z } from 'zod';
 import {
@@ -130,7 +131,8 @@ describe('useMachineVoiceCleanup', () => {
     await mounted(alpha, served.factory);
     const result = await saveWith({ useConversation: true });
     expect(result.kind).toBe('pending');
-    expect('message' in result && result.message).toContain('conversation messages may now go out');
+    // The kernel's own words, never a copy.
+    expect('message' in result && result.message).toBe(waitingChangeWords(['conversation messages may now go out']));
   });
 
   it('refuses, in words, a file that does not check', async () => {

@@ -24,6 +24,7 @@
  *   - browserFetch / DaemonFetch, browserClipboardWriter, clockOfInstant ... short copies
  */
 
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createContext, createElement, type ReactNode, useContext } from 'react';
 import { z } from 'zod';
@@ -391,6 +392,17 @@ const ConfigFileWriteSchema = z.looseObject({
 const ConfigStatusSchema = z.looseObject({
   pending: z.array(z.looseObject({ path: z.string(), changes: z.array(z.string()) })).default([]),
 });
+
+/**
+ * What a form says when its save is held: the kernel's own words (`waitingChangeWords`, one place for every surface), made from
+ * the sentences the daemon gave. A held sentence of this plugin ends with a full stop and the words add their own, so the stop
+ * is taken off first (never "..").
+ */
+export const heldSaveWords = (changes: readonly string[] | undefined, joined = false): string =>
+  waitingChangeWords(
+    (changes ?? []).map(change => change.replace(/\.$/u, '')),
+    joined,
+  );
 
 /** `GET /v1/config/status`: the sentences of every change a file holds for the owner, by file name (never a value). */
 export async function readHeldChanges(

@@ -113,7 +113,9 @@ describe('ElevenLabs waiting for the owner', () => {
     await interact(() => Promise.resolve());
     await interact(() => Promise.resolve());
     expect(puts).toHaveLength(1);
-    expect(q('[data-voice-reply-pending]')?.textContent).toContain('not in effect until you confirm it');
+    // The kernel's own words (`waitingChangeWords`): what waits is named, and the way out is to LOOK in Settings › Files first.
+    expect(q('[data-voice-reply-pending]')?.textContent).toContain('A change is waiting:');
+    expect(q('[data-voice-reply-pending]')?.textContent).toContain('Settings › Files');
     expect(q('[data-voice-eleven-ask]')).toBeNull();
     expect(source()).toBe('kokoro');
   });

@@ -143,8 +143,8 @@ model, dailyChars }`). It is read **at each line**, so a change is heard from th
   lives in the file**: a key-shaped field is refused by the schema, and a voice id must be 8–40 letters or digits before it is
   put in a URL path.
 - **What loosens is held for the owner** (docs/config-files.md rule 2): moving the lines to ElevenLabs (they leave this machine
-  and are billed per character), a different model, and a higher `dailyChars`. The page says "Saved, but not in effect until you
-  confirm it" and keeps speaking in Kokoro (and keeps Kokoro's Hear it) until then.
+  and are billed per character), a different model, and a higher `dailyChars`. The page says what waits (the kernel's `waitingChangeWords`, the
+  same words every form says) and keeps speaking in Kokoro (and keeps Kokoro's Hear it) until then.
 - **The cost is said before the first paid use, in one sentence with one owner.** `ELEVENLABS_COST_SENTENCE` (voice contract,
   `reply-elevenlabs.ts`) is the held change `voiceLoosens` names for a move to ElevenLabs (what changes, then the cost), so the
   Settings confirmation, the Files panel, `fy config confirm` and a ferret's `config.write` answer show the same words. Settings asks

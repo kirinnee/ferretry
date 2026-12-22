@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { useReplyVoiceSource } from '../../../app/features/settings/elevenlabs-voice.tsx';
 import { ELEVENLABS_COST_SENTENCE, ELEVENLABS_PATH, voiceLoosens, VoiceConfigSchema } from '../../../contract/index.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
@@ -43,11 +44,11 @@ describe('the message after a held move to ElevenLabs', () => {
     mounted = page;
     await interact(() => (page.container.querySelector('[data-save]') as HTMLButtonElement).click());
     const said = page.container.querySelector('[data-pending]')?.textContent ?? '';
-    expect(said).toStartWith('Saved, but not in effect until you confirm it: ');
-    expect(said).toContain(
-      'the most ElevenLabs may speak in a day rises to 50,000 characters; turning on ElevenLabs to read a ferret’s spoken lines aloud. ',
-    );
-    expect(said).toEndWith(ELEVENLABS_COST_SENTENCE);
+    // The kernel's own words, never a copy: the sentences the daemon gave (their full stops come off, the words add their own), then the way out.
+    expect(said).toBe(waitingChangeWords(changes.map(change => change.replace(/\.$/u, ''))));
+    // The cost sentence is in it whole, before any way out is named.
+    expect(said).toContain(ELEVENLABS_COST_SENTENCE.replace(/\.$/u, ''));
+    expect(said.indexOf(ELEVENLABS_COST_SENTENCE.replace(/\.$/u, ''))).toBeLessThan(said.indexOf('Settings › Files'));
     expect(said).not.toContain('.;');
     expect(said).not.toContain('..');
   });

@@ -38,6 +38,7 @@ import {
 import {
   changeRefusalSentence,
   type DaemonConnection,
+  heldSaveWords,
   readConfigFile,
   readHeldChanges,
   Segmented,
@@ -123,7 +124,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
           written.outcome === 'pending'
             ? {
                 kind: 'pending',
-                message: `Saved, but not in effect until you confirm it: ${(written.pending?.changes ?? []).join('; ')}.`,
+                message: heldSaveWords(written.pending?.changes),
               }
             : { kind: 'applied' };
         setPending(saved.kind === 'pending' ? saved.message : null);

@@ -195,7 +195,6 @@ that is not there). Three rules, in order:
    - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
-   - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
 
    The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only
    the changed keys, or lines, beside a held edit.

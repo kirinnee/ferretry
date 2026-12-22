@@ -17,7 +17,7 @@ import {
 } from '../../lib/stt/voice-cleanup.ts';
 import { readConfigFile, writeConfigFile } from '../../shell-voice.ts';
 import { VOICE_FILE } from '../fleet/setup/voice-default.ts';
-import { changeRefusalSentence } from '../../shell-voice.ts';
+import { changeRefusalSentence, heldSaveWords } from '../../shell-voice.ts';
 
 export type VoiceCleanupSave =
   | { readonly kind: 'applied' }
@@ -72,7 +72,7 @@ export function useMachineVoiceCleanup(daemon: DaemonConnection | undefined): Ma
         return written.outcome === 'pending'
           ? {
               kind: 'pending',
-              message: `Saved, but not in effect until you confirm it: ${(written.pending?.changes ?? []).join('; ')}.`,
+              message: heldSaveWords(written.pending?.changes),
             }
           : { kind: 'applied' };
       } catch (cause) {

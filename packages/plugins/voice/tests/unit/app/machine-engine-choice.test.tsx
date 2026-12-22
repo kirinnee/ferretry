@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { type VoiceEngineView, VoiceEngineViewSchema, VoiceConfigSchema } from '../../../contract/index.ts';
 import { readMachineEngine, withMachineEngine } from '../../../app/lib/machine-engine-config.ts';
 import { VoiceModeSettings } from '../../../app/features/settings/voice-mode-settings.tsx';
@@ -68,7 +69,7 @@ const connection = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127
 const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 30)));
 
 /** A machine that answers the engine's state from the pick it was last given, and a voice.yaml it saves. */
-function machine(initial: string, options: { readonly refuse?: boolean } = {}) {
+function machine(initial: string, options: { readonly refuse?: boolean; readonly hold?: readonly string[] } = {}) {
   let file = initial;
   const writes: { text: string; etag: string }[] = [];
   const view = (): VoiceEngineView => {
@@ -98,6 +99,7 @@ function machine(initial: string, options: { readonly refuse?: boolean } = {}) {
       const body = JSON.parse(init.body ?? '{}') as { text: string };
       writes.push({ text: body.text, etag: '' });
       file = body.text;
+      if (options.hold !== undefined) return schema.parse({ outcome: 'pending', pending: { changes: options.hold } });
       return schema.parse({ outcome: 'applied' });
     }
     throw new Error(`not used here: ${path}`);
@@ -175,6 +177,19 @@ describe('the speech model row', () => {
     const { client, writes } = machine(FILE);
     await saveMachineEngine(client, 'google');
     expect(writes).toHaveLength(0);
+  });
+
+  test('a pick saved over somebody’s waiting change waits WITH it, and the page says what waits (the kernel’s words)', async () => {
+    const held = machine(FILE, { hold: ['conversation messages may now go out'] });
+    await expect(saveMachineEngine(held.client, 'google-small')).rejects.toThrow(
+      waitingChangeWords(['conversation messages may now go out'], true),
+    );
+    const again = machine(FILE, { hold: ['conversation messages may now go out'] });
+    const panel = await renderPanel(again.client);
+    const small = panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement;
+    await interact(() => small.click());
+    await settle();
+    expect(panel.textContent).toContain('Your change waits with it.');
   });
 
   test('a file or machine that refuses the pick leaves a sentence, never a half-saved choice', async () => {

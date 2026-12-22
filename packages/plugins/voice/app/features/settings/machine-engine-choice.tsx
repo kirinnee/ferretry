@@ -5,7 +5,7 @@
  * state again after saving, and what is installed (Install, Remove) is the panel's own row, not this one's.
  */
 import { Segmented } from '../../shell-voice.ts';
-import { changeRefusalSentence, readConfigFile, writeConfigFile } from '../../shell-voice.ts';
+import { changeRefusalSentence, heldSaveWords, readConfigFile, writeConfigFile } from '../../shell-voice.ts';
 import { withMachineEngine } from '../../lib/machine-engine-config.ts';
 import type { VoiceEngineChoice, VoiceGoogleChoice } from '../../../contract/index.ts';
 import type { VoiceEngineClient } from './voice-engine-api.ts';
@@ -14,14 +14,21 @@ const VOICE_FILE = 'voice.yaml';
 
 /** Saves the pick in voice.yaml against the etag just read. Throws a sentence a person reads when the file cannot take it. */
 export async function saveMachineEngine(client: VoiceEngineClient, pick: VoiceGoogleChoice): Promise<void> {
+  let held: readonly string[] | undefined;
   try {
     const file = await readConfigFile(client, VOICE_FILE);
     const text = withMachineEngine(file.text, pick);
     if (text === null) throw new Error('voice.yaml has a problem; fix it in the Files panel first.');
-    if (text !== file.text) await writeConfigFile(client, VOICE_FILE, text, file.etag);
+    if (text !== file.text) {
+      const written = await writeConfigFile(client, VOICE_FILE, text, file.etag);
+      if (written.outcome === 'pending') held = written.pending?.changes ?? [];
+    }
   } catch (cause) {
     throw new Error(changeRefusalSentence(cause), { cause });
   }
+  // The pick itself never loosens, but a whole text saved over somebody's waiting change is held whole (docs/config-files.md rule 3):
+  // the person's pick waits WITH it, and the page says what waits instead of showing a pick that is not in effect as chosen.
+  if (held !== undefined) throw new Error(heldSaveWords(held, true));
 }
 
 export function MachineEngineChoice({
