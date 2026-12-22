@@ -45,9 +45,11 @@ const HOSTS = hostToolsOf({
 } as never);
 
 const held: { save: (() => Promise<void>) | null } = { save: null };
+const acts: string[] = [];
 
 const fakeStep = () => {
   held.save = null;
+  acts.length = 0;
   const calls: string[] = [];
   const memory: Record<string, unknown> = {};
   const step = {
@@ -62,6 +64,8 @@ const fakeStep = () => {
       held.save = save;
     },
     busy: () => calls.push('busy'),
+    act: (spec: { disabled?: boolean } | null) =>
+      acts.push(spec === null ? 'cleared' : spec.disabled === true ? 'next-off' : 'next-on'),
   } as unknown as StepHost;
   return { step, calls, memory };
 };
@@ -73,6 +77,7 @@ interface Options {
   readonly install?: (targets: readonly InstallTarget[]) => Promise<void>;
   readonly recheckMs?: number;
   readonly readProgress?: () => Promise<ToolInstallProgress>;
+  readonly stuckMs?: number;
 }
 
 const mountPage = async (options: Options = {}) => {
@@ -86,6 +91,7 @@ const mountPage = async (options: Options = {}) => {
       {...(options.install === undefined ? {} : { install: options.install })}
       {...(options.recheckMs === undefined ? {} : { recheckMs: options.recheckMs })}
       {...(options.readProgress === undefined ? {} : { readProgress: options.readProgress, progressMs: 20 })}
+      {...(options.stuckMs === undefined ? {} : { stuckMs: options.stuckMs })}
     />,
   );
   return fake;
@@ -358,10 +364,14 @@ describe('Next installs what was ticked, and only that', () => {
   it("shows how each tool is installed and the daemon's real step while it installs, and no step before it is asked", async () => {
     let stage: ToolInstallProgress['items'][number]['stage'] = 'installing';
     let finish: () => void = () => undefined;
+    let started = false;
     await mountPage({
-      install: () => new Promise<void>(resolve => (finish = resolve)),
+      install: () => {
+        started = true;
+        return new Promise<void>(resolve => (finish = resolve));
+      },
       readProgress: async () => ({
-        running: true,
+        running: started,
         items: [{ harness: 'codex', how: 'Download Codex 1.0 from its official release.', stage }],
       }),
     });
@@ -474,6 +484,61 @@ describe('Next installs what was ticked, and only that', () => {
     await settle(60);
     expect(view?.container.querySelector('[data-install-failed]')).not.toBeNull();
     expect(view?.container.querySelector('[data-install-go-on]')).toBeNull();
+  });
+
+  it('finds an install that is already running (a reload, a second device): shows its steps, keeps Next off, starts no second one, and lets go when it ends', async () => {
+    let finished = false;
+    let installs = 0;
+    await mountPage({
+      list: async () =>
+        finished ? [CLAUDE, { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } }] : INSTALLED,
+      install: async () => {
+        installs += 1;
+      },
+      readProgress: async () =>
+        finished
+          ? { running: false, items: [{ harness: 'codex', how: 'Download Codex.', stage: 'done' }] }
+          : { running: true, items: [{ harness: 'codex', how: 'Download Codex.', stage: 'installing' }] },
+    });
+    await settle(60);
+    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe(
+      'installing',
+    );
+    expect(acts.at(-1)).toBe('next-off');
+    expect(view?.container.querySelector('[data-install-retry]')).toBeNull();
+    expect(installs).toBe(0);
+    finished = true;
+    await settle(120);
+    expect(acts.at(-1)).toBe('cleared');
+    expect(view?.container.querySelector('[data-install-item="codex"]')).toBeNull();
+    expect(rowText('codex')).toContain('Installed 1.0.0');
+    expect(installs).toBe(0);
+  });
+
+  it('an install found running that does not move for a while is given up on: Next is free and Retry is back', async () => {
+    await mountPage({
+      install: async () => undefined,
+      stuckMs: 150,
+      readProgress: async () => ({
+        running: true,
+        items: [{ harness: 'codex', how: 'Download Codex.', stage: 'installing' }],
+      }),
+    });
+    await settle(60);
+    expect(acts.at(-1)).toBe('next-off');
+    await settle(400);
+    expect(acts.at(-1)).toBe('cleared');
+    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe(
+      'failed',
+    );
+    expect(view?.container.querySelector('[data-install-retry="codex"]')).not.toBeNull();
+  });
+
+  it('a daemon that restarted (nothing running, nothing listed) leaves the page as it was: no lock', async () => {
+    await mountPage({ readProgress: async () => ({ running: false, items: [] }) });
+    await settle(60);
+    expect(acts).not.toContain('next-off');
+    expect(view?.container.querySelector('[data-install-item]')).toBeNull();
   });
 
   it('installs nothing when only installed tools are ticked (no commit is held at all)', async () => {

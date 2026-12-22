@@ -43,6 +43,8 @@ import { InstallProgressList, shownItems } from './install-progress.tsx';
 
 /** How often the page asks what a running install is doing. */
 const PROGRESS_MS = 700;
+/** An install found running that has not moved for this long is given up on: Next is free and Retry is back. */
+const STUCK_MS = 180_000;
 
 /** How long after the first answer the page asks the registry once more for the tools it was still checking. */
 const RECHECK_MS = 1500;
@@ -244,6 +246,7 @@ export function AgentsPage({
   hosts = NO_HOSTS,
   recheckMs = RECHECK_MS,
   progressMs = PROGRESS_MS,
+  stuckMs = STUCK_MS,
 }: {
   readonly step: StepHost | undefined;
   /** The harnesses the daemon's registry lists, each with its install fact (absent while it is still being checked). */
@@ -257,6 +260,7 @@ export function AgentsPage({
   readonly hosts?: Readonly<Record<string, HostTool>>;
   readonly recheckMs?: number;
   readonly progressMs?: number;
+  readonly stuckMs?: number;
 }): ReactNode {
   const [harnessRead, setHarnessRead] = useState<Read<readonly Harness[]>>({ kind: 'reading' });
   const installed = harnessRead.kind === 'ready' ? harnessRead.value : NO_HARNESSES;
@@ -276,15 +280,29 @@ export function AgentsPage({
   doInstall.current = install;
   const reading = useRef(readProgress);
   reading.current = readProgress;
+  /** An install this page did not start (a reload, a second device) that the daemon says is still running: Next waits for it. */
+  const [adopted, setAdopted] = useState(false);
   const working = installing.size > 0;
   // While an install runs, ask the daemon what it is doing (its own steps, never a timer of ours); the last answer stays so a failure is still readable.
   useEffect(() => {
     if (!working || reading.current === undefined) return;
+    gaveUp.current = false;
     let stopped = false;
     const tick = (): void => {
       reading.current?.().then(
         next => {
-          if (!stopped) setProgress(next);
+          if (stopped || gaveUp.current) return;
+          setProgress(next);
+          // The install this page found has ended (or the daemon restarted and knows of none): let go, and read what is installed now.
+          if (adopting.current && !next.running) {
+            adopting.current = false;
+            setAdopted(false);
+            setInstalling(new Set());
+            listHarnesses.current().then(
+              list => setHarnessRead({ kind: 'ready', value: list }),
+              () => undefined,
+            );
+          }
         },
         () => undefined,
       );
@@ -296,6 +314,58 @@ export function AgentsPage({
       clearInterval(timer);
     };
   }, [working, progressMs]);
+  const adopting = useRef(false);
+  /** An answer already on its way when an adopted install was given up on must not bring it back. */
+  const gaveUp = useRef(false);
+  /** The tools whose running install this page found (their card stays, failed or not, even though nobody ticked them here). */
+  const foundKeys = useRef(new Set<string>());
+  // Once the registry is read: is an install already running? (A page that was reloaded, or a second device, must find it, never start another.)
+  const probed = useRef(false);
+  useEffect(() => {
+    if (harnessRead.kind !== 'ready' || probed.current || reading.current === undefined) return;
+    probed.current = true;
+    reading.current().then(
+      found => {
+        const running = found.running
+          ? found.items.filter(item => ['waiting', 'installing', 'checking'].includes(item.stage))
+          : [];
+        if (running.length === 0) return;
+        adopting.current = true;
+        for (const item of running) foundKeys.current.add(item.harness);
+        setAdopted(true);
+        setProgress(found);
+        setInstalling(new Set(running.map(item => item.harness)));
+      },
+      () => undefined,
+    );
+  }, [harnessRead.kind]);
+  // Next waits while an install this page found is running, and is the page's own again when it ends.
+  useEffect(() => {
+    if (!adopted) return;
+    host.current?.act?.({ label: 'Next', disabled: true, onClick: () => undefined });
+    return () => host.current?.act?.(null);
+  }, [adopted]);
+  // An adopted install whose steps do not change for `stuckMs` is not really running: it shows as failed, so Retry is back and Next is free.
+  const seen = JSON.stringify(progress);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `seen` only restarts the clock whenever the install's steps change
+  useEffect(() => {
+    if (!adopted) return;
+    const timer = setTimeout(() => {
+      gaveUp.current = true;
+      adopting.current = false;
+      setAdopted(false);
+      setInstalling(new Set());
+      setProgress(now => ({
+        running: false,
+        items: (now?.items ?? []).map(item =>
+          item.stage === 'failed' || item.stage === 'done'
+            ? item
+            : { ...item, stage: 'failed' as const, sentence: 'This install has not moved for a while.' },
+        ),
+      }));
+    }, stuckMs);
+    return () => clearTimeout(timer);
+  }, [adopted, seen, stuckMs]);
   /** The one re-read is spent once it has been asked (Try again gives it back). */
   const rechecked = useRef(false);
   const load = useCallback((): void => {
@@ -413,7 +483,7 @@ export function AgentsPage({
       <InstallProgressList
         items={shownItems(progress, working).filter(
           item =>
-            pick.ticked.includes(item.harness) &&
+            (item.stage !== 'failed' || pick.ticked.includes(item.harness) || foundKeys.current.has(item.harness)) &&
             !installed.some(tool => tool.key === item.harness && isInstalled(tool)),
         )}
         labelOf={key => harnessLabel(installed, key)}
