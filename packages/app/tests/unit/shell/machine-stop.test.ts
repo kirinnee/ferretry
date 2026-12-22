@@ -233,6 +233,18 @@ describe('the words of each page', () => {
     expect(stop.reference.startsWith('Reference: ')).toBe(true);
   });
 
+  // Its headline names the version ("laptop runs Ferretry 4"), which is the point of the page: the digit the list above
+  // forbids is the one fact the person needs, so it has its own case.
+  test('ferretry-4: names the version in the headline, says 5.0 starts fresh, and its button opens the install steps', () => {
+    const stop = describeStop({ kind: 'ferretry-4', machine: 'laptop' });
+    expect(stop.headline).toBe('laptop runs Ferretry 4');
+    expect(stop.why).toContain('This app needs Ferretry 5.0.');
+    expect(stop.why).toContain('starts fresh');
+    expect(stop.why.length).toBeGreaterThan(20);
+    expect(stop.primary).toEqual({ action: 'pair-new', label: 'See how to install 5.0' });
+    expect(stop.reference.startsWith('Reference: ')).toBe(true);
+  });
+
   test('the refused page says what the owner asked: not connected any more, removed or unused too long, Pair again', () => {
     const stop = describeStop({ kind: 'refused', machine: 'laptop' });
     expect(stop.headline).toBe("This browser isn't connected to laptop any more");

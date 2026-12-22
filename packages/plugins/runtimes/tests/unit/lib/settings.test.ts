@@ -106,6 +106,42 @@ describe('parseSettings', () => {
     should(act).throw(SettingsParseError);
   });
 
+  it('apply-failure messages carry the position, not the file text (TOML)', () => {
+    // Arrange
+    const text = 'note = "PLANTED-TEXT-0001"\nmodel = = "PLANTED-TEXT-0002"\n';
+
+    // Act
+    const act = () => parseSettings(text, 'toml');
+
+    // Assert
+    let message = '';
+    try {
+      act();
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    should(message).not.containEql('PLANTED');
+    should(message).match(/line 2, column \d+/u);
+    should(message).containEql('toml');
+  });
+
+  it('apply-failure messages carry the position, not the file text (JSON)', () => {
+    // Arrange
+    const text = '{"model": PLANTED-TEXT-0003}';
+
+    // Act
+    let message = '';
+    try {
+      parseSettings(text, 'json');
+    } catch (error) {
+      message = (error as Error).message;
+    }
+
+    // Assert
+    should(message).not.containEql('PLANTED');
+    should(message).containEql('json');
+  });
+
   it.each([
     ['an array root', '[1, 2]'],
     ['a scalar root', '42'],
