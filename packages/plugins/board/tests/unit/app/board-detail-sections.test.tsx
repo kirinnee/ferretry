@@ -105,6 +105,11 @@ describe('HowToTest', () => {
       'Step 1 checked',
       'Step 2 checked',
     ]);
+    // The thumb target is the label around the box alone; the step text (it can hold links) stays outside it.
+    const ticks = [...root.querySelectorAll('label.fy-board-test__tick')];
+    expect(ticks.map(tick => tick.children.length)).toEqual([1, 1]);
+    expect(ticks.map(tick => tick.querySelector('input[data-test-tick]') !== null)).toEqual([true, true]);
+    expect(ticks.some(tick => tick.textContent !== '')).toBe(false);
   });
 
   it('draws text that is not a list whole, with no boxes', async () => {

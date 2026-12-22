@@ -7,18 +7,22 @@ import {
   PROXIES_CONFIG_DEF,
   PROXIES_FORWARDER,
   WORKER_PROXY_APPROVALS,
+  PROXY_FILINGS,
+  PROXY_AUDIT,
   PROXY_SECRET_PREFIX,
   ProxiesPort,
 } from './contract/index.ts';
 
 /**
  * Proxies: the pool of proxies and the machine switch, in `proxies.yaml` (docs/proxies.md). It owns the facts and
- * resolves them; Browsers' pool (X3) and the machine forwarder (X4) read them through the port. It has no route and no
- * verb: nothing it holds can be read out, because a credential is only ever a `${secret:PROXY_…}` reference.
+ * resolves them; Browsers' pool (X3) and the machine forwarder (X4) read them through the port. Nothing it holds can be read out, because
+ * a credential is only ever a `${secret:PROXY_POOL_…}` reference; its one write is `POST /v1/proxies/:name/sign-in`, which files a sign-in for a
+ * proxy that is in effect (create-only, so a secret already held is never replaced) and leaves any removal to the owner through Secrets.
  *
- * `secretPrefixes: ['PROXY_']` is the one kernel widening it needs: each proxy of the pool names its own pair
- * (`PROXY_US1_USER`), which a fixed `secrets` list cannot say. Only `kernel.secrets.resolve` reads it, and only for a
- * name this plugin's OWN file names and the owner confirmed.
+ * `secretPrefixes: ['PROXY_POOL_']` is the one kernel widening it needs: each proxy of the pool names its own pair
+ * (`PROXY_POOL_US1_USER`), which a fixed `secrets` list cannot say. Only `kernel.secrets.resolve` reads it, and only for a
+ * name this plugin's OWN file names and the owner confirmed. `createSecrets` is the second: the sign-in is filed with the Vault's
+ * create-only write; the plugin has no delete or stored-value comparison grant.
  */
 export default definePlugin({
   id: 'proxies',
@@ -57,6 +61,16 @@ export default definePlugin({
         audit: { skip: 'a read' },
         guard: { none: 'proxy addresses and secret names only; no value is ever read' },
       }),
+      route('POST /v1/proxies/:name/sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('secrets', 'configure'),
+        noStore: true,
+        audit: { record: PROXY_AUDIT.signInFiled },
+        naturallyIdempotent:
+          'a retry of the original request for the same approved revision answers filed without comparing credential values',
+        guard: { none: 'answers one fixed word; the username and password go in and never come back' },
+      }),
     ],
     cli: [
       verb('proxies', {
@@ -73,10 +87,14 @@ export default definePlugin({
   privacy: { private: ['worker-approvals.json'] },
   data: {
     config: [PROXIES_CONFIG_DEF],
-    state: [PROXIES_FORWARDER, WORKER_PROXY_APPROVALS.state],
+    state: [PROXIES_FORWARDER, PROXY_FILINGS, WORKER_PROXY_APPROVALS.state],
     subscribes: [DevicesChanged],
   },
   /** What a launch says about the machine proxy: the forwarder as every ferret's proxy while the switch routes `ferrets`. */
   hooks: { takes: [{ hook: LaunchParts }] },
-  permissions: { secretPrefixes: [PROXY_SECRET_PREFIX] },
+  permissions: {
+    secretPrefixes: [PROXY_SECRET_PREFIX],
+    createSecrets: true,
+    createSecretPrefixes: [PROXY_SECRET_PREFIX],
+  },
 });

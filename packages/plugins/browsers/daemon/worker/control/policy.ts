@@ -336,7 +336,9 @@ export function chromeLaunchArguments(
     '--disable-component-update',
     // No back/forward cache: a page restored from it brings back its whole heap, a framework's copy of a password a
     // grant fill typed included (docs/input-requests.md, "Standing rule fills"). One flag: Chrome reads only the last.
-    '--disable-features=Translate,MediaRouter,BackForwardCache',
+    // A stealth identity also turns ReduceAcceptLanguage off: where it is on (Chrome for Testing 156), a page reads one language while the
+    // request header still names two, which Google Chrome 156 does not do.
+    `--disable-features=Translate,MediaRouter,BackForwardCache${options.stealth === undefined ? '' : ',ReduceAcceptLanguage'}`,
     ...(options.userAgent === undefined ? [] : [`--user-agent=${options.userAgent}`]),
     ...(options.stealth === undefined
       ? []

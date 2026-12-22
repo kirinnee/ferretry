@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Writes the brand files: every svg and png of the logo (the favicon, the app icons, the badge, `docs/brand`), from the
+ * Writes the brand files: every svg and png of the logo (the favicon, the app icons, the badge, `docs/brand`) and the landing
+ * page's ferret pictures (`packages/app/public/landing`), from the
  * drawings the app itself draws (`packages/app/scripts/brand-files.tsx` -> `packages/app/src/ui/ferret/marks.tsx`).
  *
  *   bun scripts/local/gen-brand.ts            write the svg files, then render the png files
