@@ -847,3 +847,26 @@
   fill: var(--bg);
   fill-opacity: 0.6;
 }
+/* The words over the picture and its Filter button share one line; the column headings are drawn over the flows, with a halo. */
+.fy-sk-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+.fy-sk-intro > p {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.fy-sk-head {
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.fy-sk-node rect {
+  stroke: var(--bg);
+  stroke-width: 1px;
+}

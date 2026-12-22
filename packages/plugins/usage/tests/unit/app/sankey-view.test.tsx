@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { interact, mount, pressKey } from '@ferretry/app/testing';
 import { type Filters, startFilters } from '../../../app/features/time/flame-model.ts';
 import {
@@ -75,6 +76,11 @@ const render = async (
       onToggleParent={parent => parents.push(parent)}
       onToggleRow={id => toggles.push(id)}
       rows={buildSankeyTree(from, left, props.openParents, props.toggled)}
+      filters={
+        <button data-test-filters="" type="button">
+          Filter
+        </button>
+      }
       scope="Covers the whole time."
     />,
   );
@@ -143,7 +149,9 @@ describe('the sankey view', () => {
     const none = { kinds: new Set(rows.map(row => row.kind)), commands: new Set<string>() };
     const { view } = await render({ left: none });
     expect(view.container.querySelector('[data-sankey-empty]')?.textContent).toContain('everything is left out');
-    expect(view.container.querySelector('[data-sankey-left-out]')?.textContent).toContain('Left out:');
+    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toContain('Left out:');
+    // the Filter stays on the line of the words over the picture, so a kind can be brought back
+    expect(view.container.querySelector('.fy-sk-intro [data-test-filters]')).not.toBeNull();
     await view.unmount();
   });
 
@@ -218,6 +226,39 @@ describe('the sankey view', () => {
     expect(toggles).toEqual([button.getAttribute('data-sankey-toggle') as string]);
     const closed = view.container.querySelector('[data-sankey-list] li[data-depth="0"] [aria-expanded="false"]');
     expect(closed).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('measures its box once, so the chart has the width of its box when a kind is brought back after an empty first draw', async () => {
+    widthOf(1000);
+    const none = { kinds: new Set(rows.map(each => each.kind)), commands: new Set<string>() };
+    function Bring() {
+      const [left, setLeft] = useState<Filters>(none);
+      return (
+        <>
+          <button data-bring="" onClick={() => setLeft(startFilters())} type="button">
+            bring back
+          </button>
+          <SankeyView
+            filters={null}
+            graph={buildSankey(inputs, left)}
+            look="diagram"
+            onLook={() => undefined}
+            onOpen={() => undefined}
+            onToggleParent={() => undefined}
+            onToggleRow={() => undefined}
+            rows={buildSankeyTree(inputs, left)}
+            scope={undefined}
+          />
+        </>
+      );
+    }
+    const view = await mount(<Bring />);
+    expect(view.container.querySelector('[data-sankey-empty]')).not.toBeNull();
+    expect(view.container.querySelector('svg')).toBeNull();
+    await interact(() => (view.container.querySelector('[data-bring]') as HTMLElement).click());
+    expect(view.container.querySelector('[data-sankey-empty]')).toBeNull();
+    expect(view.container.querySelector('svg')?.getAttribute('width')).toBe('1000');
     await view.unmount();
   });
 

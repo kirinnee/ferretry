@@ -86,8 +86,10 @@ function Body({
   const commands = useMemo(() => commandsPresent(cells), [cells]);
   return (
     <>
-      <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
       <SankeyView
+        filters={
+          <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
+        }
         graph={graph}
         look={look}
         onLook={setLook}

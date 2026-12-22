@@ -3,7 +3,9 @@ import type { TimeBreakdownRow } from '../../../contract/index.ts';
 import { type Filters, startFilters, withKind } from '../../../app/features/time/flame-model.ts';
 import {
   buildSankey,
+  atLeast,
   buildSankeyTree,
+  duration,
   figuresOf,
   fitLabel,
   introLine,
@@ -360,6 +362,24 @@ describe('the sankey layout', () => {
     }
   });
 
+  it('gives every node room for its name and its figures, and keeps the last one a tail of room', () => {
+    const crowded = one(
+      Array.from({ length: 9 }, (_, n) =>
+        row({ kind: 'command', tool: `tool${String(n)}`, ms: n === 0 ? 1_000_000 : 100 }),
+      ),
+      all,
+      new Set([3]),
+    );
+    const layout = layoutSankey(crowded, 640, 400);
+    const last = layout.nodes.filter(placed => placed.node.column === 3).sort((a, b) => a.b - b.b);
+    for (const [at, placed] of last.entries()) {
+      const next = last[at + 1];
+      if (next !== undefined) expect(next.b - placed.b).toBeGreaterThanOrEqual(NODE_MIN_PX + NODE_GAP_PX);
+    }
+    const bottom = last.at(-1);
+    expect((bottom?.b ?? 0) + (bottom?.thickness ?? 0)).toBeLessThanOrEqual(400);
+  });
+
   it('colours a node by its kind, and a ferret or a "more" with a neutral', () => {
     const first = two(ROWS, ROWS).columns[0]?.[0];
     const kinded = graph.columns[0]?.[0];
@@ -383,11 +403,68 @@ describe('the words on the picture', () => {
     expect(figuresOf({ total: 600_000 }, { ms: 60_000 })).toBe('1 min · 10%');
   });
 
-  it('gives neighbours different shades', () => {
-    expect(shadeOf(0)).not.toBe(shadeOf(1));
-    expect(shadeOf(1)).not.toBe(shadeOf(2));
-    expect(shadeOf(2)).not.toBe(shadeOf(0));
-    expect(shadeOf(3)).toBe(shadeOf(0));
+  it('draws a name only where it fits, when it may not be cut', () => {
+    const figures = '3 h 33 min · 45%';
+    expect(fitLabel('Waiting for another ferret', figures, 80, 20, false)).toBeUndefined();
+    expect(fitLabel('Sleep', figures, 80, 20, false)).toEqual({ name: 'Sleep' });
+  });
+
+  it('gives neighbours different shades, by wide steps', () => {
+    for (let at = 0; at < 12; at += 1) expect(Math.abs(shadeOf(at) - shadeOf(at + 1))).toBeGreaterThanOrEqual(16);
+    expect(shadeOf(4)).toBe(shadeOf(0));
+  });
+
+  it('says a time in whole minutes from five minutes up, and under half a second as "under 1 s"', () => {
+    expect(duration(6.4 * MIN)).toBe('6 min');
+    expect(duration(4.4 * MIN)).toBe('4.4 min');
+    expect(duration(40 * MIN)).toBe('40 min');
+    expect(duration(59.6 * MIN)).toBe('1 h');
+    expect(duration(300)).toBe('under 1 s');
+    expect(duration(40_000)).toBe('40 s');
+  });
+
+  it('says "at least" for what is named under a kind that has an "Other names" cell, and keeps the rest exact', () => {
+    const graph = one([
+      row({ kind: 'build', command: 'test', target: 'bun', ms: 10 * MIN }),
+      row({ kind: 'build', other: true, ms: 2 * MIN }),
+      row({ kind: 'ci', command: 'ci', target: 'gh', ms: 5 * MIN }),
+    ]);
+    const find = (column: number, name: string) => col(graph, column).find(node => node.name === name) as SankeyNode;
+    expect(find(1, 'Builds and tests here').floor).toBeUndefined();
+    expect(find(2, 'Tests').floor).toBe(true);
+    expect(find(3, 'bun').floor).toBe(true);
+    expect(find(3, 'Other names').floor).toBeUndefined();
+    expect(find(3, 'gh').floor).toBeUndefined();
+    expect(figuresOf(graph, find(2, 'Tests'))).toBe('at least 10 min · 59%');
+    expect(figuresOf(graph, find(1, 'Waiting for CI'))).toBe('5 min · 29%');
+    expect(nodeSentence(graph, find(2, 'Tests'))).toContain('Tests: at least 10 min, 59%.');
+    expect(atLeast({})).toBe('');
+    // the list says it on the same rows
+    const rows = buildSankeyTree(
+      [
+        {
+          ferret: undefined,
+          name: 'x',
+          rows: [
+            row({ kind: 'build', command: 'test', target: 'bun', ms: MIN }),
+            row({ kind: 'build', other: true, ms: MIN }),
+          ],
+        },
+      ],
+      all,
+    );
+    expect(rows.filter(each => each.floor === true).map(each => each.name)).toEqual(['Tests', 'bun']);
+    // an "Other names" cell that is left out makes nothing a floor
+    const gone = one(
+      [row({ kind: 'build', command: 'test', target: 'bun', ms: MIN }), row({ kind: 'build', other: true, ms: MIN })],
+      withKind(all, 'idle', false),
+    );
+    expect(col(gone, 2).find(node => node.name === 'Tests')?.floor).toBe(true);
+    const notCounted = one(
+      [row({ kind: 'build', command: 'test', target: 'bun', ms: MIN }), row({ kind: 'build', other: true, ms: MIN })],
+      { kinds: new Set(['build']), commands: new Set() },
+    );
+    expect(notCounted.total).toBe(0);
   });
 });
 
