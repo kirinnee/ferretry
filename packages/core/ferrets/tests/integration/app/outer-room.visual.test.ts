@@ -56,7 +56,7 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
                       x,
                       y,
                       width: Math.min(width - x, box.width + 28),
-                      height: Math.min(800 - y, box.height + 28),
+                      height: Math.min((page.viewportSize()?.height ?? 800) - y, box.height + 28),
                     },
                   });
                 }
