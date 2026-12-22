@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PALETTES } from '../../../src/theme/catalog.ts';
+import { readPaletteCss, readStyleFile, readStylePackCss } from '../../../src/testing/theme-css.ts';
+import { ratioOf, resolveColour, tokenMap, type ThemeMode } from '../../support/theme-tokens.ts';
 
 /**
  * THE MESSAGE ABOVE NEXT ON A PHONE: drawn over the page, so it always has a ground (the surface the frame stands on, a dialog's
@@ -40,4 +43,37 @@ describe('the note above Next on a phone', () => {
     expect(card).not.toContain('position:');
     expect(card).not.toContain('bottom:');
   });
+});
+
+/**
+ * The warning and error ink of a note (held, failed) now stands on the card's ground (`surface-2`), not on the page. The contract
+ * promises these inks only on `surface`, so the pairs this card uses are read here: every palette, both modes, in Paint, 4.5:1.
+ */
+describe('the note ink on the Paint card ground', () => {
+  const base = {
+    baseStyle: readStyleFile('tokens/base-style.css'),
+    basePalette: readStyleFile('tokens/base-palette.css'),
+  };
+  const modes: readonly ThemeMode[] = ['light', 'dark'];
+  for (const ink of ['warn', 'err', 'muted'] as const)
+    test(`${ink} on surface-2 is at least 4.5:1 in every palette and both modes`, () => {
+      const misses: string[] = [];
+      for (const palette of PALETTES)
+        for (const mode of modes) {
+          const map = tokenMap(
+            { ...base, palette: readPaletteCss(palette.id), style: readStylePackCss('paint') },
+            { mode, palette: palette.id, style: 'paint' },
+          );
+          const on = resolveColour(map, ink);
+          const ground = resolveColour(map, 'surface-2');
+          const page = resolveColour(map, 'bg');
+          if (!on.ok || !ground.ok || !page.ok) {
+            misses.push(`${palette.id} ${mode}: cannot be measured`);
+            continue;
+          }
+          const ratio = ratioOf(on.colour, ground.colour, page.colour);
+          if (ratio < 4.5) misses.push(`${palette.id} ${mode}: ${ratio.toFixed(2)}:1`);
+        }
+      expect(misses).toEqual([]);
+    });
 });
