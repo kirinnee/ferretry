@@ -204,16 +204,19 @@ function register({
       const view = scope === undefined ? { ...status, mcpOutdated: [...(await late.mcpOutdated())] } : status;
       // The owner's view says whether Warden's own sweep is healthy; a ferret's view is built field by field and never carries it.
       const { armed, state, since, sentence } = await late.selfWatch.read();
+      // The Warden's own open notices, read from Asks now; a read that fails says nothing (unknown), never "none".
+      const notices = scope === undefined ? await agenda.openMachineNotices().catch(() => undefined) : undefined;
+      const seen = notices === undefined ? view : { ...view, notices: [...notices] };
       return armed
         ? {
-            ...view,
+            ...seen,
             selfWatch: {
               state,
               ...(since === undefined ? {} : { since }),
               ...(sentence === undefined ? {} : { sentence }),
             },
           }
-        : view;
+        : seen;
     },
 
     run: async spawn => await late.loop.run(spawn),

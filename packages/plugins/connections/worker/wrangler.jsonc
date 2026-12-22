@@ -28,5 +28,5 @@
   // single small state document, so nothing here needs more.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RendezvousDurableObject"] }],
 
-  "observability": { "enabled": true },
+  "observability": { "enabled": false },
 }

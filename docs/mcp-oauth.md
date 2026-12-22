@@ -443,6 +443,7 @@ as the fallback for a Claude that does not run the helper (it then sends the lau
 **`fy mcp token <variable>`** is that helper. It runs inside the ferret, asks the daemon, and prints EXACTLY the
 headers object on stdout (`{"Authorization":"Bearer …"}`) and nothing else — a helper's whole stdout is parsed.
 Outside a ferret it exits 2; when the daemon refuses it prints the daemon's sentence on stderr and exits 1.
+It presents ONLY the ferret's own `fys_` session credential (`FY_SESSION_TOKEN`): `FY_TOKEN`, `--as-owner` and the host's admin token are never read for it, because the route refuses the owner and, in a ferret that also held `FY_TOKEN`, the shared rule would have sent that. With no such credential (missing, empty or without the prefix) it exits 2 with a plain sentence and sends nothing (`actsOnlyAsFerret`, `packages/cli/src/lib/credential.ts`).
 
 **The route.** `POST /v1/ferrets/:ferretId/mcp/token`, body `{ "variable": "FY_MCP_…_TOKEN" }`, answer
 `{ "variable": "…", "headers": { "Authorization": "Bearer …" } }` (`variable` echoes the NAME so the security log

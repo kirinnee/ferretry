@@ -199,7 +199,7 @@ export default implementCli(manifest, {
             let etag = view.etag;
             const dryRun = invocation.options['dry-run'] === true;
             const lines: string[] = [];
-            const result: Record<string, unknown> = { login: id, budget: current ?? null };
+            const result: Record<string, unknown> = { login: id, budget: null };
             /** What the LAST answer said, whichever call it was: it is what the JSON always carries. */
             const last = {
               outcome: 'applied' as 'applied' | 'pending' | 'failed' | 'dry-run',
@@ -210,6 +210,12 @@ export default implementCli(manifest, {
             let waits = false;
             let failed = false;
             let problemLine: string | undefined;
+            /**
+             * What the LATEST thing this run learned says is in effect for this login: the first read, then every fresh read after a 409,
+             * then every answer's own `budgets`. `undefined`: a 409 whose read again failed, so it is NOT known and `--json` names no
+             * budget (`null`); an old value is never called current.
+             */
+            let budgetNow: Budget | null | undefined = current ?? null;
 
             /**
              * One call of the route, always with the etag read with what it is built on. A 409 (the file moved): read again ONCE
@@ -227,6 +233,7 @@ export default implementCli(manifest, {
                     await client.call('PATCH /v1/usage/budget', { body: { ...body(), etag } }),
                   );
                   etag = answer.etag;
+                  budgetNow = answer.budgets[id] ?? null;
                   return answer;
                 } catch (error) {
                   if (error instanceof BudgetEditError) throw error;
@@ -241,9 +248,12 @@ export default implementCli(manifest, {
                       // The call that moved is said, never thrown over what was already saved.
                       reason = readError;
                       unread = true;
+                      budgetNow = undefined;
                     }
                     if (fresh !== undefined) {
                       view = fresh;
+                      current = loginLimits(fresh.limits, loginId);
+                      budgetNow = current ?? null;
                       etag = view.etag;
                       zoneNow = view.timeZone ?? "the host's own zone";
                       zoneFrom = view.timeZone ?? null;
@@ -301,7 +311,6 @@ export default implementCli(manifest, {
                 );
                 if (answer !== undefined) {
                   const effective = answer.budgets[id];
-                  result.budget = effective ?? null;
                   lines.push(
                     answer.outcome === 'applied'
                       ? sameBudget(current, effective) && answer.replaced.length === 0
@@ -342,7 +351,7 @@ export default implementCli(manifest, {
             result.waiting = last.waiting;
             result.replaced = replacedAll;
             result.problem = last.problem;
-            result.budget = result.budget ?? current ?? null;
+            result.budget = budgetNow ?? null;
             if (problemLine !== undefined) lines.unshift(problemLine);
             io.out(`${wantsJson(invocation) ? JSON.stringify(result, null, 2) : lines.join('\n')}\n`);
             // What was asked is NOT in effect (held, or a call failed): the exit code says so. A file with a problem elsewhere
