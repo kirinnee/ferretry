@@ -67,9 +67,6 @@ Rules for the wording:
 - **One owner for both ends**: the writer and the parser are `packages/protocol/src/lib/agent-messages.ts`.
   The daemon writes it (`session/send/policy.ts`), the app parses it back out. Reword it there, with
   its tests, and nowhere else.
-- **Old records stay readable**: the parser also reads the two-line banner (note on its own line, then a
-  blank line) and the banner earlier daemons wrote (`[peer message from teammate …]`), so a transcript
-  recorded before a rewording still renders the message as coming from the ferret that sent it.
 
 A message too long to type travels as a **turn file**; the banner is at the top of that file, and the
 transcript records only the pointer to it.

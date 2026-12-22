@@ -270,6 +270,18 @@ describe('a runs page asks for a whole-number limit', () => {
     expect((await w.host.request('GET', '/v1/loops/L1/runs', { query: { limit: '10' } })).status).toBe(200);
     await w.host.stop();
   });
+
+  test('an empty cursor is passed through, as it always was: it names no page, so the answer is the empty page', async () => {
+    const w = await world();
+    w.db.exec(
+      "INSERT INTO runs (run_id, loop_id, project, trigger_key, round, state, ferret) VALUES ('L1:r1', 'L1', 'unfiled', 'k', 1, 'running', 'fy-other')",
+    );
+    const newest = await w.host.request('GET', '/v1/loops/L1/runs', {});
+    expect(newest.json<{ rows: unknown[] }>().rows).toHaveLength(1);
+    const empty = await w.host.request('GET', '/v1/loops/L1/runs', { query: { cursor: '' } });
+    expect(empty.json()).toEqual({ rows: [], nextCursor: null });
+    await w.host.stop();
+  });
 });
 
 describe('the brake', () => {

@@ -152,7 +152,7 @@ export function GrowthChart({
                 textAnchor={labels[index]?.anchor}
                 data-compaction-label=""
               >
-                C{index + 1}
+                {labels[index]?.text}
               </text>
             )}
           </g>

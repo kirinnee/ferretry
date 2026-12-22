@@ -1,7 +1,7 @@
 import { afterEach, describe, test } from 'bun:test';
 import { act } from 'react';
 import should from 'should';
-import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import { FyRenderMap, type FyRenderMapModules } from '../../../../app/render/fy-render-map.tsx';
 import type { MapHandle } from '../../../../app/render/fy-render-map-engine.ts';
 import { readMap } from '../../../../app/render/fy-render-map-model.ts';
@@ -55,7 +55,7 @@ const show = async (element: React.ReactElement): Promise<Mounted> => {
   return one;
 };
 
-const settle = (ready: () => boolean, what: string): Promise<void> =>
+const settle = (ready: () => boolean, what: string | (() => string)): Promise<void> =>
   settleUntil(ready, what, callback => act(callback));
 
 const noop = (): void => {};
@@ -309,13 +309,18 @@ describe('FyRenderMap', () => {
   });
 
   test('should load the real engine through its default loader and draw a Leaflet map', async () => {
+    // Module I/O can outlast the bounded React turn loop on a warm, fast test process.
+    // Await the real engine with a DOM first; the component still uses its own default loader below.
+    ensureDom();
+    await import('../../../../app/render/fy-render-map-engine.ts');
     // Arrange / Act
     const view = await show(
       <FyRenderMap alt="London" fullscreen={false} mode="light" onListing={noop} payload={PAYLOAD} />,
     );
     await settle(
       () => view.container.querySelector('[data-fy-render-map]')?.getAttribute('data-fy-render-map') === 'drawn',
-      'the real engine to draw',
+      () =>
+        `the real engine to draw; state: ${view.container.querySelector('[data-fy-render-map]')?.getAttribute('data-fy-render-map')}; ${view.container.querySelector('.fy-render-stopped')?.textContent ?? ''}`,
     );
 
     // Assert

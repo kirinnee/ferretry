@@ -19,8 +19,16 @@ import {
   hasNoPasskeyLeft,
   liveShareCount,
   mintRequest,
-  multiShareOf,
-  multiSummary,
+  CAP_NEEDED_PROBLEM,
+  codeIdentitiesRemovedNote,
+  ENDING_KEEPS_NOTE,
+  identitiesLine,
+  identitiesOf,
+  madeByCode,
+  madeByLine,
+  NO_TIME_LIMIT,
+  removeCodeIdentitiesConfirm,
+  SHARE_CODE_NAME_EMPTY,
   newPasskeyChoice,
   newPasskeyHelp,
   newPasskeyPreTicked,
@@ -73,8 +81,16 @@ const noPasskey = memberView({
 });
 
 describe('expiry and how many', () => {
-  it('offers exactly five lengths, shortest first, starting at 15 minutes', () => {
-    should(EXPIRY_CHOICES.map(choice => choice.label)).eql(['15 minutes', '1 hour', '3 hours', '8 hours', '1 day']);
+  it('offers exactly seven lengths, shortest first, starting at 15 minutes', () => {
+    should(EXPIRY_CHOICES.map(choice => choice.label)).eql([
+      '15 minutes',
+      '1 hour',
+      '3 hours',
+      '8 hours',
+      '1 day',
+      '7 days',
+      '30 days',
+    ]);
     should(DEFAULT_EXPIRY).equal('15m');
   });
   it('reads a cap only as a whole number from 2 to 200', () => {
@@ -87,6 +103,7 @@ describe('expiry and how many', () => {
   it('says the use in words', () => {
     should(usesNote({ kind: 'single' })).equal('single use');
     should(usesNote({ kind: 'multi', cap: 50 })).equal('up to 50 people');
+    should(usesNote({ kind: 'multi' })).equal('any number of people');
   });
 });
 
@@ -108,9 +125,20 @@ describe('the share draft', () => {
     should(userIdProblem('   ')).be.null();
     should(userIdProblem('alice')).be.null();
   });
-  it('checks the cap for many people', () => {
+  it('checks the cap for a sharing code, which may be empty while there is a time limit', () => {
     should(shareProblem(named('crew', { howMany: { kind: 'multi', cap: '1' } }))).equal(CAP_PROBLEM);
     should(shareProblem(named('crew', { howMany: { kind: 'multi', cap: '30' } }))).be.null();
+    should(shareProblem(named('crew', { howMany: { kind: 'multi', cap: '' } }))).be.null();
+  });
+  it('needs a limit on people when a sharing code has no time limit, and never gives one invite no time limit', () => {
+    const noTime = { expiresIn: NO_TIME_LIMIT } as const;
+    should(shareProblem(named('crew', { ...noTime, howMany: { kind: 'multi', cap: '' } }))).equal(CAP_NEEDED_PROBLEM);
+    should(shareProblem(named('crew', { ...noTime, howMany: { kind: 'multi', cap: '1' } }))).equal(CAP_NEEDED_PROBLEM);
+    should(shareProblem(named('crew', { ...noTime, howMany: { kind: 'multi', cap: '25' } }))).be.null();
+    should(shareProblem(named('crew', noTime))).equal('Pick how long the link works.');
+  });
+  it('asks a sharing code for its name, not a person’s', () => {
+    should(shareProblem(named(' ', { howMany: { kind: 'multi', cap: '5' } }))).equal(SHARE_CODE_NAME_EMPTY);
   });
   it('finds the person a typed ID already is, ignoring case and spacing', () => {
     should(personWithId(' alice ', [alice, bob])).equal(alice);
@@ -205,14 +233,25 @@ describe('the share draft', () => {
       kind: 'multi',
       cap: 30,
     });
-    should(mintRequest(REGISTRY, named('crew', { howMany: { kind: 'multi', cap: 'x' } }), []).uses).eql({
+    // No cap is a sharing code with a time limit alone.
+    should(mintRequest(REGISTRY, named('crew', { howMany: { kind: 'multi', cap: '' } }), []).uses).eql({
       kind: 'multi',
-      cap: 50,
     });
+  });
+  it('leaves the time limit out of the request when the code has none', () => {
+    const request = mintRequest(
+      REGISTRY,
+      named('crew', { expiresIn: NO_TIME_LIMIT, howMany: { kind: 'multi', cap: '25' } }),
+      [],
+    );
+    should(request).eql({ registryIds: [REGISTRY], member: { name: 'crew' }, uses: { kind: 'multi', cap: 25 } });
+    should(mintRequest(REGISTRY, named('crew', { expiresIn: '30d' }), []).expiresIn).equal('30d');
   });
   it('names who the invite is for', () => {
     should(recipientName(named(' carol '), [])).equal('carol');
     should(recipientName(named('ALICE'), [alice])).equal('Alice');
+    // A sharing code names itself: a member who has the same name is not who it is for.
+    should(recipientName(named('ALICE', { howMany: { kind: 'multi', cap: '5' } }), [alice])).equal('ALICE');
   });
   it('titles the sheet', () => {
     should(shareSheetTitle('Team skills')).equal('Invite people to “Team skills”');
@@ -260,6 +299,11 @@ describe('the countdown', () => {
     should(shareCountdown(T0, T0_MS + 5_000)).match({ expired: true, clock: '0:00', secondsLeft: 0 });
     should(shareCountdown('not a time', T0_MS)).match({ expired: true, clock: '0:00' });
   });
+  it('never ends a code that has no time limit, and says so with its limit on people', () => {
+    const open = shareCountdown(undefined, T0_MS);
+    should(open).match({ expired: false, noLimit: true });
+    should(expiryLine(open, { kind: 'multi', cap: 30 })).equal('No time limit · up to 30 people');
+  });
   it('puts the countdown and the use together, or says it ran out', () => {
     const live = shareCountdown('2026-10-31T09:14:52.000Z', T0_MS);
     should(expiryLine(live, { kind: 'single' })).equal('Expires in 14:52 · single use');
@@ -284,8 +328,10 @@ describe('shares', () => {
     should(effectiveShareState(shareView(), later)).equal('expired');
     should(effectiveShareState(shareView({ state: 'spent' }), T0_MS)).equal('spent');
   });
-  it('says how long a code was made for, when that is one of the five', () => {
+  it('says how long a code was made for, when that is one of the choices', () => {
     should(shareLength(shareView())).equal('1 hour');
+    should(shareLength(shareView({ expiresAt: '2026-11-30T09:00:00.000Z' }))).equal('30 days');
+    should(shareLength(shareView({ expiresAt: undefined, uses: { kind: 'multi', cap: 5 } }))).equal('no time limit');
     should(shareLength(shareView({ expiresAt: '2026-10-31T09:20:00.000Z' }))).be.null();
   });
   it('shows an unused single-use share with its end time and a way to end it', () => {
@@ -300,8 +346,18 @@ describe('shares', () => {
       usedBy: [{ clientName: 'Firefox on a Mac', keyId: KEY_A1, at: T0 }],
     });
     const row = shareRow(share, T0_MS, 'UTC');
-    should(row.line).match(/1 of 50 used/);
+    should(row.line).match(/^sharing code “Alice” · 1 hour · 1 of 50 people so far · ends Oct 31, 10:00$/);
     should(row.usedBy).eql(['“Firefox on a Mac” Oct 31']);
+  });
+  it('shows a sharing code with no cap and no time limit, and keeps it ordered with no end time', () => {
+    const open = shareView({ expiresAt: undefined, uses: { kind: 'multi' }, usedBy: [] });
+    should(shareRow(open, T0_MS, 'UTC').line).equal('sharing code “Alice” · no time limit · 0 people so far');
+    should(effectiveShareState(open, T0_MS + 400 * 86_400_000)).equal('live');
+    const soon = shareView({ shareId: SHARE_2 });
+    should(orderedShares([open, soon], T0_MS)).eql([soon, open]);
+    should(
+      orderedShares([open, { ...open, shareId: SHARE_2, createdAt: '2026-10-31T10:00:00.000Z' }], T0_MS)[0]?.shareId,
+    ).equal(SHARE_2);
   });
   it('shows a spent, expired and ended share without an End button', () => {
     should(shareRow(shareView({ state: 'spent' }), T0_MS).line).match(/spent/);
@@ -339,28 +395,42 @@ describe('members', () => {
     should(browserLine(fresh, T0_MS, 'UTC')).equal('joined Oct 30 · not seen yet · no passkey yet');
     should(browserLine(seen, T0_MS).startsWith('joined ')).be.true();
   });
-  it('finds the newest multi-use code made for a person', () => {
-    const one = shareView({ uses: { kind: 'multi', cap: 5 }, createdAt: '2026-10-30T09:00:00.000Z' });
-    const two = shareView({ shareId: SHARE_2, uses: { kind: 'multi', cap: 9 } });
-    should(multiShareOf(alice, [one, two, shareView()])).equal(two);
-    should(multiShareOf(alice, [shareView()])).be.null();
-    should(multiShareOf(bob, [one])).be.null();
+  it('finds the sharing code that made a person, and says so', () => {
+    const code = shareView({ uses: { kind: 'multi', cap: 5 }, memberLabel: 'workshop' });
+    const made = memberView({ memberId: MEMBER_B, label: 'workshop 1', viaShareId: code.shareId });
+    should(madeByCode(made, [shareView({ shareId: SHARE_2 }), code])).equal(code);
+    should(madeByCode(alice, [code])).be.null();
+    should(madeByCode(made, [])).be.null();
+    should(madeByLine(code)).equal('Made by sharing code “workshop”.');
+    should(madeByLine(null)).equal('Made by a sharing code that is gone from the list.');
   });
-  it('summarises a multi-use code, live or over', () => {
-    const live = shareView({ uses: { kind: 'multi', cap: 50 }, expiresAt: '2026-10-31T16:00:00.000Z' });
-    should(multiSummary(live, T0_MS, 'UTC')).equal('multi-use code, 0 of 50 used, ends Oct 31, 16:00');
-    should(multiSummary({ ...live, state: 'ended' }, T0_MS, 'UTC')).match(/ended Oct 31/);
-    should(multiSummary(shareView(), T0_MS)).match(/0 of 0 used/);
+  it('lists everyone a sharing code made, and nobody else', () => {
+    const code = shareView({ uses: { kind: 'multi', cap: 5 } });
+    const first = memberView({ memberId: MEMBER_B, label: 'workshop 1', viaShareId: code.shareId });
+    should(identitiesOf(code, [alice, first])).eql([first]);
+    should(identitiesOf(shareView({ shareId: SHARE_2 }), [alice, first])).eql([]);
+    should(identitiesLine(0)).equal('Nobody has used this code yet.');
+    should(identitiesLine(1)).equal('1 identity made by this code');
+    should(identitiesLine(3)).equal('3 identities made by this code');
+    should(ENDING_KEEPS_NOTE).equal('Ending a code stops new people. Identities it already made stay.');
+  });
+  it('says what removing every identity of a code does before it is done, and after', () => {
+    const code = shareView({ uses: { kind: 'multi', cap: 5 }, memberLabel: 'workshop' });
+    const words = removeCodeIdentitiesConfirm(code, 3);
+    should(words.title).equal('Remove all 3 identities made by “workshop”?');
+    should(words.yes).equal('Remove all 3');
+    should(words.lines.join(' ')).match(/code itself stays/);
+    should(codeIdentitiesRemovedNote('workshop', 3)).equal('3 identities made by “workshop” removed.');
+    should(codeIdentitiesRemovedNote('workshop', 1)).equal('1 identity made by “workshop” removed.');
   });
   it('counts the live codes made for a person', () => {
     should(
       liveShareCount(alice, [shareView(), shareView({ state: 'spent' }), shareView({ memberId: MEMBER_B })], T0_MS),
     ).equal(1);
   });
-  it('labels the revoke button, folding a multi-use person into one count', () => {
-    should(revokeLabel(alice, false)).equal('Revoke Alice…');
-    should(revokeLabel(alice, true)).equal('Revoke all 2…');
-    should(revokeLabel(bob, true)).equal('Revoke Bob…');
+  it('labels the revoke button with the person, however they came', () => {
+    should(revokeLabel(alice)).equal('Revoke Alice…');
+    should(revokeLabel(bob)).equal('Revoke Bob…');
   });
 });
 

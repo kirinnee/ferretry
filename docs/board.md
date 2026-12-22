@@ -7,7 +7,6 @@ subject; the pages it links own their own facts.
 
 | Subject                         | Owner                                          |
 | ------------------------------- | ---------------------------------------------- |
-| Importing the old task files    | [board-import.md](board-import.md)             |
 | `&F412` and `^A48` references   | [reference-standard.md](reference-standard.md) |
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
@@ -355,7 +354,7 @@ The `quick` mark can only be written by the Board's own start; a triage a ferret
 no lane template, no `enterOn` trigger, no gate lane or `ownerGate`, no workflow, no lane proposal ask and no lane editor;
 a stage move or an approval does what they did. A board file holds only whether the project uses the board
 (`state/board/boards/<project>.json`). Old tasks are not read by an old layout: a machine that holds any wipes its board
-state ([board-import.md](board-import.md)).
+state.
 
 ## Tasks and their fields
 
@@ -1760,8 +1759,7 @@ shipped)`, or `merge AtomiCloud/zinc#12 first`) when it does; 2 when it cannot t
 An agenda item names the task it is about. `fy agenda add --task <id>` sets it, defaulting to the calling
 session's focus task ([agenda.md](agenda.md)). The task's view then derives `openAsks` (every open agenda that
 carries it), and a task whose agenda carries its open [task ask](#tasks-show-progress-their-asks-ride-the-agenda) is never stale. The link is optional
-in the agenda's schema, so an item raised with no focus task simply belongs to no task; the board import creates a
-task for the open items it finds that name none ([board-import.md](board-import.md)).
+in the agenda's schema, so an item raised with no focus task simply belongs to no task.
 
 ## Start a ferret on a task
 
@@ -1873,7 +1871,6 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy board decisions`                              | the owner's open decisions ranked by what they free; `--topic`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `fy board history`                                | what happened to tasks across a project, newest first, one line each; `--project`, `--topic`, `--before`, `--limit`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([The board is opt-in](#the-board-is-opt-in)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `fy board import`                                 | import the old task files ([board-import.md](board-import.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fy project add <path>` / `ls`                    | register a folder as a project; list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 The routes behind them, all needing the `fleet` capability at operator minimum for a caller off this host
@@ -1932,7 +1929,7 @@ wherever it appears ([reference-standard.md](reference-standard.md)). It is **re
 
 - **Old board data does not read.** A board whose state was written before lane sets were retired (task rows with no `work` block, lane
   files under `<home>/board/lanes`, lane-proposal and `gate:` asks, the `answered` map of `state/board/answers.json`) is not mapped
-  on read: wipe the board state of that machine ([board-import.md](board-import.md)).
+  on read: wipe the board state of that machine.
 
 - **Only `&F412` is a link in a task's text, and it is not proved.** The task detail sits outside any session and draws
   its text with the Board's own `taskProse` (`packages/plugins/board/app/views/prose.tsx`), not through a reference

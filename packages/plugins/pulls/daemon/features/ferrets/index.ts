@@ -1,1 +1,1 @@
-export { type FerretChoiceServices, ferretChoicesRoute } from './routes.ts';
+export { type FerretChoiceServices, ferretChoicesHandler } from './routes.ts';

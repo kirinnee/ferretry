@@ -1,6 +1,6 @@
-import { implementCli, type TerminalIo, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { endpointsClient, implementCli, type TerminalIo, type VerbInvocation } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { onboardClient } from './lib/client.ts';
+import { OnboardingEndpoints } from '../contract/index.ts';
 import { OnboardController } from './lib/controller.ts';
 import type { OnboardOutput, OnboardPrompt } from './lib/ports.ts';
 import { runDaemonSetup } from './lib/setup.ts';
@@ -28,8 +28,15 @@ const on = (invocation: VerbInvocation, ...names: readonly string[]): boolean =>
  */
 export default implementCli(manifest, {
   build: ({ client, io }) => {
+    const api = endpointsClient(OnboardingEndpoints, client);
     const controller = (): OnboardController =>
-      new OnboardController({ client: onboardClient(client), prompt: promptOf(io), out: outputOf(io), bin: BIN });
+      new OnboardController({
+        api,
+        check: route => client.call(route),
+        prompt: promptOf(io),
+        out: outputOf(io),
+        bin: BIN,
+      });
     const mcp = (): McpSetupDeps => ({ client, prompt: promptOf(io), out: outputOf(io), bin: BIN });
     return {
       verbs: {
@@ -49,7 +56,8 @@ export default implementCli(manifest, {
             { dryRun: on(invocation, 'dry-run'), json: on(invocation, 'json') },
           ),
         'onboard status': invocation => controller().status({ json: on(invocation, 'json') }),
-        'onboard mcp scan': invocation => runMcpScan({ client, out: outputOf(io) }, { json: on(invocation, 'json') }),
+        'onboard mcp scan': invocation =>
+          runMcpScan({ scan: api.mcpScan, out: outputOf(io) }, { json: on(invocation, 'json') }),
         'onboard reset': () => controller().reset(),
       },
     };

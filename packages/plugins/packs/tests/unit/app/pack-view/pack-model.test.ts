@@ -89,9 +89,8 @@ describe('the words and figures', () => {
     expect(prChip(pr({ checks: 'pending' })).tone).toBe('warn');
     expect(prChip(pr({ checks: 'none' })).label).toBe('#3874 · open');
   });
-  it('reads the task from either spelling', () => {
+  it('reads the task when present', () => {
     expect(taskRef(TOBI)).toBe('&F11924');
-    expect(taskRef({ ...TOBI, task: undefined, card: { ref: '&F1' } })).toBe('&F1');
     expect(taskRef({ ...TOBI, task: undefined })).toBeUndefined();
   });
 });

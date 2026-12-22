@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import { compactionSentence } from '../../../app/features/context/growth-chart.tsx';
 import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
+import { InsightList } from '../../../app/features/context/insight-list.tsx';
 import { refusalSentence } from '../../../app/features/context/use-context.ts';
 import {
   agoText,
@@ -628,6 +629,67 @@ describe('usage#0 Context panel · insights and comparison', () => {
     }
   });
 
+  it('keeps the open citation on the same read when a poll reorders its turn', async () => {
+    const read = (file: string, tokens: number) => ({
+      ferret: IDS.mara,
+      turn: 4,
+      detail: `${file} read again; first read at turn 1 and still in the context.`,
+      tokens: { tokens, estimated: true },
+    });
+    const base = contextAnalysis();
+    const first = base.insights[0];
+    if (first === undefined) throw new Error('no insight');
+    const withReads = (reads: ReturnType<typeof read>[]) => ({
+      ...base,
+      insights: [{ ...first, evidence: reads, evidenceTotal: reads.length }],
+    });
+    const client = fakeClient({});
+    const a = read('a.ts', 1_000);
+    const b = read('b.ts', 2_000);
+    const view = await mount(<InsightList analysis={withReads([a, b])} client={client} />);
+    try {
+      const open = () => view.container.querySelector('[data-context-evidence]');
+      await interact(() => view.container.querySelectorAll<HTMLButtonElement>('[data-context-citation]')[1]?.click());
+      expect(text(open() as HTMLElement)).toContain('b.ts read again');
+
+      // Act: the next poll lists the same two reads in the other order.
+      await view.render(<InsightList analysis={withReads([b, a])} client={client} />);
+
+      // Assert: the open citation is still b.ts, now the first control; a.ts did not take its place.
+      expect(text(open() as HTMLElement)).toContain('b.ts read again');
+      const cites = [...view.container.querySelectorAll<HTMLButtonElement>('[data-context-citation]')];
+      expect(cites.map(cite => cite.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+      expect(view.container.querySelectorAll('[data-context-evidence]')).toHaveLength(1);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('tells two identical reads of one turn apart by their order alone', async () => {
+    const twin = {
+      ferret: IDS.mara,
+      turn: 4,
+      detail: 'a.ts read again; first read at turn 1 and still in the context.',
+      tokens: { tokens: 1_000, estimated: true },
+    };
+    const base = contextAnalysis();
+    const first = base.insights[0];
+    if (first === undefined) throw new Error('no insight');
+    const view = await mount(
+      <InsightList
+        analysis={{ ...base, insights: [{ ...first, evidence: [twin, twin], evidenceTotal: 2 }] }}
+        client={fakeClient({})}
+      />,
+    );
+    try {
+      await interact(() => view.container.querySelectorAll<HTMLButtonElement>('[data-context-citation]')[1]?.click());
+      const cites = [...view.container.querySelectorAll<HTMLButtonElement>('[data-context-citation]')];
+      expect(cites.map(cite => cite.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('says nothing stands out when there are no insights', async () => {
     const { view } = await open(() => contextAnalysis('pack', { insights: [] }));
     try {
@@ -788,6 +850,37 @@ describe('usage#0 Context panel · compaction labels on a narrow chart', () => {
       expect(new Set(spots).size).toBe(spots.length);
     } finally {
       view.unmount();
+    }
+  });
+
+  it('names the lines by number alone when they are too close for "C1", and by "C1" when they are not', async () => {
+    // A phone's chart is about 358px wide; the panel's fallback width (560) leaves room for the longer names.
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      return this.classList.contains('ctx-chart') ? new DOMRect(0, 0, 358, 190) : originalRect.call(this);
+    };
+    const names = (view: { readonly container: HTMLElement }) =>
+      [...view.container.querySelectorAll('[data-compaction-label]')].map(label => label.textContent);
+    const dense = await mount(
+      <ContextPanel
+        client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
+        subject={bigPackAnalysis().ferret}
+        now={() => NOW}
+      />,
+    );
+    try {
+      expect(names(dense)).toEqual(['1', '2', '3', '4', '5', '6']);
+      // The sentence under the chart still says what each number is.
+      expect(text(dense.container)).toContain('C1 · lead turn 3');
+    } finally {
+      dense.unmount();
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+    }
+    const sparse = await open(() => contextAnalysis());
+    try {
+      expect(names(sparse.view)).toEqual(['C1']);
+    } finally {
+      sparse.view.unmount();
     }
   });
 });

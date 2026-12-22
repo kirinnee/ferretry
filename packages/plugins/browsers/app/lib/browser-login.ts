@@ -54,15 +54,14 @@ import { isStepUpRefusal } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   type BrowserLoginAction,
-  BrowserLoginActionSchema,
   type BrowserLoginStatus,
   BrowserLoginStatusSchema,
+  BrowsersEndpoints,
 } from '../../contract/index.ts';
+import { browsersApi } from './clients.ts';
 import type { BrowserDaemon } from './scope.ts';
 
 type DaemonId = string;
-
-export const BROWSER_LOGIN_ROUTES = { status: 'GET /v1/browser/login', act: 'POST /v1/browser/login' } as const;
 
 /** Something is happening: poll fast enough for a person to watch it happen. */
 export const BROWSER_LOGIN_OPEN_POLL_MS = 2_000;
@@ -117,9 +116,9 @@ export type BrowserLoginPortFactory = (daemon: BrowserDaemon) => BrowserLoginPor
 export const browserLoginPort = (client: Pick<PluginClient, 'call'>): BrowserLoginPort => ({
   // A poll while the panel is mounted is not the person acting, so it is quiet: no passkey card on every load. The
   // daemon's refusal still stands (the banner shows `unknown`), and pressing Open asks at once, as a press always does.
-  status: options => client.call(BROWSER_LOGIN_ROUTES.status, { quiet: options?.explicit !== true }),
+  status: options => browsersApi(client).loginStatus({ quiet: options?.explicit !== true }),
   // Explicit intent on the wire, validated by the schema: the daemon is told what the human chose, never asked to infer it.
-  act: action => client.call(BROWSER_LOGIN_ROUTES.act, { body: BrowserLoginActionSchema.parse(action) }),
+  act: action => browsersApi(client).login({ body: BrowsersEndpoints.login.request.parse(action) }),
 });
 
 /** Cancels the poll it was returned from, and nothing else. */

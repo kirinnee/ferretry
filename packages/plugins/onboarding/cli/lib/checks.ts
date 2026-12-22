@@ -11,6 +11,7 @@
  * GAP(connections): no Connections step or route exists yet (relay, phone), so there is no entry for them.
  */
 import { z } from 'zod';
+import { OnboardingEndpoints } from '../../contract/endpoints.ts';
 import { gapsOf, HostToolsViewSchema } from '../../contract/host-tools.ts';
 
 /** What a step's check saw. */
@@ -71,7 +72,7 @@ const SIGNED_IN: ReadonlySet<string> = new Set(['ready', 'refresh_due']);
  * optional tool that is missing loses one feature, so it is said in the `found` line and never blocks.
  */
 const hostToolsCheck: StepCheck = {
-  route: 'GET /v1/onboarding/host-tools',
+  route: OnboardingEndpoints.hostTools.key,
   read(answer) {
     const parsed = HostToolsViewSchema.safeParse(answer);
     if (!parsed.success) return unreadable(parsed.error);

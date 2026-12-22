@@ -372,7 +372,7 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
     return response;
   };
   github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: github.scopes.join(' ') }];
-  const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+  const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
   await host.clock.advance(5000);
   await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
   responses.length = 0;
@@ -854,7 +854,7 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
         (await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, { purpose: 'signing', format: 'gpg' })).status,
       ).toBe(200);
       github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user repo' }];
-      const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+      const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
       await world.host.clock.advance(5000);
       expect((await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`)).status).toBe(409);
       expect((await world.host.provided(GitAccountsPort).list())[0]?.scopes).toContain('admin:gpg_key');

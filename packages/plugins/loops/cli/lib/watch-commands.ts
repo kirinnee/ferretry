@@ -2,8 +2,14 @@
  * `fy watch start|stop|show|approve` (E12). A watch is built from flags, then sent whole: the daemon parses it (a typo is a 400)
  * and decides who may do what. Each write mints one request id, so a retry is the same request.
  */
-import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
-import { type WatchRow, WatchRowSchema } from '../../contract/index.ts';
+import {
+  endpointsClient,
+  type PluginClient,
+  type TerminalIo,
+  type VerbHandler,
+  type VerbInvocation,
+} from '@ferretry/kernel/manifest';
+import { LoopsEndpoints, type WatchRow } from '../../contract/index.ts';
 
 const OK = 0;
 const USAGE = 2;
@@ -78,8 +84,8 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
     return USAGE;
   };
   const headers = () => ({ 'x-fy-request-id': crypto.randomUUID() });
-  const print = (invocation: VerbInvocation, raw: unknown): number => {
-    const row = WatchRowSchema.parse(raw);
+  const api = endpointsClient(LoopsEndpoints, client);
+  const print = (invocation: VerbInvocation, row: WatchRow): number => {
     io.out(has(invocation, 'json') ? `${JSON.stringify(row)}\n` : renderWatch(row));
     return OK;
   };
@@ -112,35 +118,25 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
       };
       return print(
         invocation,
-        await client.call('POST /v1/watches/:task', { params: { task: id }, body: { spec }, headers: headers() }),
+        await api.startWatch({ params: { task: id }, body: { spec } as never, headers: headers() }),
       );
     },
     'watch stop': async invocation => {
       const id = task(invocation);
       if (id === undefined) return usage('name the task (for example F12)');
-      return print(
-        invocation,
-        await client.call('POST /v1/watches/:task/stop', { params: { task: id }, body: {}, headers: headers() }),
-      );
+      return print(invocation, await api.stopWatch({ params: { task: id }, headers: headers() }));
     },
     'watch show': async invocation => {
       const id = task(invocation);
       if (id === undefined) return usage('name the task (for example F12)');
-      return print(invocation, await client.call('GET /v1/watches/:task', { params: { task: id } }));
+      return print(invocation, await api.watch({ params: { task: id } }));
     },
     'watch approve': async invocation => {
       const id = task(invocation);
       const digest = textOf(invocation, 'digest');
       if (id === undefined || digest === undefined)
         return usage('name the task and the --digest `fy watch show` printed');
-      return print(
-        invocation,
-        await client.call('POST /v1/watches/:task/approve', {
-          params: { task: id },
-          body: { digest },
-          headers: headers(),
-        }),
-      );
+      return print(invocation, await api.approveWatch({ params: { task: id }, body: { digest }, headers: headers() }));
     },
   };
 }

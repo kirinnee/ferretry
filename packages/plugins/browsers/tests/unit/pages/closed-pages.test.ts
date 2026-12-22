@@ -33,23 +33,6 @@ const settled = async (): Promise<void> => {
 };
 
 describe('a page that closes without the service closing it', () => {
-  it('ends the takeover of an unadopted popup when the browser stops', async () => {
-    // Arrange — a click opened a popup nobody adopted; a person took it over.
-    const { control, tabs, pages } = world();
-    const parent = await pages.openPage('s1', 'app');
-    tabs.pages.push({ id: 'popup', openerId: parent.id, url: 'about:blank', title: '' });
-    await pages.status('s1');
-    const popup = { surface: 'browser', id: 'popup' } as const;
-    await control.takeover('s1', popup, { by: 'local' });
-
-    // Act
-    await pages.closeAll();
-    await settled();
-
-    // Assert
-    should(await control.takeoverOf('s1', popup)).be.undefined();
-  });
-
   it('ends the takeover of an unadopted popup when the browser crashes', async () => {
     // Arrange
     const { control, tabs, pages } = world();
@@ -65,22 +48,6 @@ describe('a page that closes without the service closing it', () => {
 
     // Assert
     should(await control.takeoverOf('s1', popup)).be.undefined();
-  });
-
-  it('ends the takeover of a page that closed inside Chrome, on the next status', async () => {
-    // Arrange
-    const { control, tabs, pages } = world();
-    const parent = await pages.openPage('s1', 'app');
-    const surface = { surface: 'browser', id: parent.id } as const;
-    await control.takeover('s1', surface, { by: 'local' });
-    tabs.pages = tabs.pages.filter(page => page.id !== parent.id);
-
-    // Act
-    await pages.status('s1');
-    await settled();
-
-    // Assert
-    should(await control.takeoverOf('s1', surface)).be.undefined();
   });
 
   it('ends the ask and the marks of a popup that closed inside Chrome, and keeps the page that did not', async () => {

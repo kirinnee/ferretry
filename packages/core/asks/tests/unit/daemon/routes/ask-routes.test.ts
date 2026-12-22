@@ -149,18 +149,6 @@ describe('verbs 5.0 removed answer 410, whoever asks', () => {
       }
     });
   }
-
-  test('held replies are gone and seen marks are accepted and ignored', async () => {
-    const replies = await call({ method: 'POST', path: path(FERRET, '/replies'), headers: human, body: '{}' });
-    expect(replies.status).toBe(410);
-    const seen = await call({
-      method: 'PUT',
-      path: path(FERRET, '/A1/seen'),
-      headers: device(),
-      body: '{"version":1}',
-    });
-    expect(seen.status).toBe(204);
-  });
 });
 
 describe('who may do what', () => {

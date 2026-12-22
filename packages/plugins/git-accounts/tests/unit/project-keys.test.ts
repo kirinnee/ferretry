@@ -225,7 +225,7 @@ async function boot(
   const connect = async (user: { id: number; login: string }) => {
     github.user = { ...user, name: user.login, avatar_url: `https://avatars.example/u/${String(user.id)}` };
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user user:email write:public_key repo read:org' }];
-    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await host.clock.advance(5000);
     await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
   };
@@ -241,6 +241,16 @@ async function boot(
     }
     throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);
   };
+  /** The sealed halves once they are exactly `expected`. The list drops a key a moment before its sealed half is gone, so this waits for the end of the retire; a half that stays is returned, and fails the caller. */
+  const sealedNames = async (expected: readonly string[]): Promise<readonly string[]> => {
+    let names = (await sealed.keys?.names()) ?? [];
+    for (let round = 0; round < 400 && !Bun.deepEquals(names, expected); round += 1) {
+      await host.settle();
+      await new Promise(resolve => setTimeout(resolve, 2));
+      names = (await sealed.keys?.names()) ?? [];
+    }
+    return names;
+  };
   responses.length = 0;
   const booted = async () => await latestBoot;
   return {
@@ -254,6 +264,7 @@ async function boot(
     connect,
     read,
     until,
+    sealedNames,
     runFolder,
     held,
     responses,
@@ -288,7 +299,7 @@ describe('a key is made when a project gets an account', () => {
     expect(key.authKeyId).toBe(String(github.keys[0]?.id));
     expect(key.signingKeyId).toBe(String(github.signing[0]?.id));
     // The private half is sealed under <project>:<account>.
-    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, A)]);
+    expect(await world.sealedNames([projectKeyName(P1, A)])).toEqual([projectKeyName(P1, A)]);
     expect(await world.sealed.keys?.get(projectKeyName(P1, A) as never)).toContain('BEGIN OPENSSH PRIVATE KEY');
   });
 
@@ -310,7 +321,7 @@ describe('a key is made when a project gets an account', () => {
     const answer = await world.until(each => each.problems.length === 1);
     expect(answer.keys).toEqual([]);
     expect(answer.problems[0]).toMatchObject({ projectId: P1, accountId: A });
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect(github.keys).toEqual([]);
   });
 
@@ -367,7 +378,7 @@ describe('a project that changes account', () => {
     const lastDelete = github.order.map(entry => entry.startsWith('DELETE')).lastIndexOf(true);
     expect(lastDelete).toBeGreaterThanOrEqual(0);
     expect(lastDelete).toBeLessThan(firstPost);
-    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, B)]);
+    expect(await world.sealedNames([projectKeyName(P1, B)])).toEqual([projectKeyName(P1, B)]);
     expect(github.keys).toHaveLength(1);
   });
 });
@@ -384,7 +395,7 @@ describe('a scan that drops a repository’s own account', () => {
     world.host.emit(ProjectChanged, { id: P1 as never });
     const answer = await world.until(each => each.keys.length === 1);
     expect(answer.keys[0]?.accountId).toBe(A);
-    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, A)]);
+    expect(await world.sealedNames([projectKeyName(P1, A)])).toEqual([projectKeyName(P1, A)]);
   });
 });
 
@@ -402,7 +413,7 @@ describe('a project that goes', () => {
     expect(answer.pending).toEqual([]);
     expect(github.keys).toEqual([]);
     expect(github.signing).toEqual([]);
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect(world.rec.killed).toHaveLength(1);
     expect(world.gate.audits?.some(each => JSON.stringify(each).includes('project-key-removed'))).toBe(true);
   });
@@ -420,7 +431,7 @@ describe('a project that goes', () => {
     expect(waiting.pending[0]).toMatchObject({ accountId: A, kind: 'auth', hostKeyId: authId, projectName: 'App' });
     // The signing registration went; the private half is gone either way.
     expect(github.signing).toEqual([]);
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect(github.keys).toHaveLength(1);
     // GitHub is back: any later change retries it.
     github.refuse.clear();
@@ -456,7 +467,7 @@ describe('a project that goes', () => {
     const removed = (await world.request('DELETE', `/v1/git-accounts/${A}`)).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual([titleFor('test-daemon', 'Other')]);
     expect(github.keys).toEqual([]);
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect((await world.read()).keys).toEqual([]);
     expect(world.rec.killed.length).toBeGreaterThanOrEqual(0);
   });

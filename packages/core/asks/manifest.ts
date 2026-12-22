@@ -77,17 +77,6 @@ export default definePlugin({
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions/:version', read),
-      route('PUT /v1/ferrets/:ferretId/agenda/:id/seen', {
-        naturallyIdempotent: 'it sets the version this device last opened; the same version again changes nothing',
-        ...read,
-        caller: 'person',
-        guard: { none: 'the version number this device last opened' },
-      }),
-      route('POST /v1/ferrets/:ferretId/agenda/replies', {
-        ...read,
-        caller: 'person',
-        idempotent: { via: 'kernel', reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
-      }),
       // The two objects (Work wiring E7a): a topic and an agenda are written WHOLE (PUT with the etag read); no append route exists.
       route('POST /v1/topics', {
         ...read,

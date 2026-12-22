@@ -115,9 +115,10 @@ export interface WardenBindings {
   /**
    * A NEW dialog clearer over the same rules and reads (`080-prompts.feature.ts`), remembering its attempts under its own `ref`.
    * Each feature that leaves screens takes its own, so no two share an attempt memory. `armed`, when given, is asked right before
-   * EVERY key (inside the guarded key), so a clear under way presses nothing once its feature disarms.
+   * EVERY key (inside the guarded key), so a clear under way presses nothing once its feature disarms. `inheritedRef`, when given, names
+   * another clearer's attempt memory whose receipts this one also honours, read only (a screen that one keyed is never keyed again).
    */
-  newDialogClear: (ref: string, armed?: () => boolean) => WardenDialogClear;
+  newDialogClear: (ref: string, armed?: () => boolean, inheritedRef?: string) => WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {
@@ -184,6 +185,8 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
+    // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
+    gate: () => late.outage,
   });
   const fleetNow = async () => {
     const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);

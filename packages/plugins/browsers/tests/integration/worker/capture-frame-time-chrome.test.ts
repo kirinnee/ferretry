@@ -26,8 +26,16 @@ async function withCapture(work: (page: Page, session: CDPSession, capture: Brow
       async () => {
         throw new Error('a stale native frame must be withheld');
       },
-      work => work,
+      // The worker's own bound: a page that cannot be frozen, measured and drawn in time is withheld.
+      work =>
+        Promise.race([
+          work,
+          Bun.sleep(2_000).then(() => {
+            throw new Error('the page did not answer in time');
+          }),
+        ]),
       () => Date.now(),
+      milliseconds => Bun.sleep(milliseconds),
     );
     const session = await context.newCDPSession(page);
     sessions.set(page, session);
@@ -51,8 +59,11 @@ it('withholds a rendered transient secret even after the field is cleared before
     const image = await session.send('Page.captureScreenshot', { format: 'jpeg' });
     const renderedAt = Date.now() / 1000;
     await page.locator('input').fill('');
-    // The later selector scan is clean, but cannot authorize these earlier rendered pixels.
-    await expect(capture.frame(page, image.data, renderedAt)).rejects.toThrow();
+    // The later selector scan is clean, but cannot authorize these earlier rendered pixels: the field WAS a password, so the page is guarded
+    // now, and what may be sent is the guard's own later picture or nothing.
+    const answer = await capture.frame(page, image.data, renderedAt).catch(() => 'withheld');
+    expect(answer === image.data).toBe(false);
+    expect(capture.paintsOwnPixels(page)).toBe(true);
   });
 }, 15_000);
 
