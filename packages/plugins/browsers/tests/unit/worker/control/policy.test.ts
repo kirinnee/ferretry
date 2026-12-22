@@ -355,6 +355,20 @@ describe('browser control policy', () => {
     }
   });
 
+  it('should keep what a page reads and what a request says of the languages alike for a stealth identity alone', () => {
+    // Act
+    const featuresOff = (options: Parameters<typeof chromeLaunchArguments>[5]) =>
+      chromeLaunchArguments('/chrome', '/profile', PORT, { width: 1280, height: 800 }, 'linux', options)
+        .filter(argument => argument.startsWith('--disable-features='))
+        .map(argument => argument.split('=')[1]?.split(','));
+
+    // Assert — one flag still, since Chrome reads only the last; any other launch stays the Chrome it is.
+    should(featuresOff({ stealth: {} })).eql([
+      ['Translate', 'MediaRouter', 'BackForwardCache', 'ReduceAcceptLanguage'],
+    ]);
+    should(featuresOff({})).eql([['Translate', 'MediaRouter', 'BackForwardCache']]);
+  });
+
   it('should give a stealth identity the language of its proxy exit, and its zone only as the process’s own TZ', () => {
     const argv = agentBrowserArguments('/chrome', '/profile', PORT, { width: 1280, height: 800 }, 'linux', 'headless', {
       stealth: stealthLaunchFor({ country: 'DE', timezone: 'Europe/Berlin' }),

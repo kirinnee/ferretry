@@ -324,6 +324,13 @@ export class WardenStuckLadder {
       )
         return await this.failed(recorded, id, 'interrupt', 'Escape was not confirmed pressed.', write);
     } catch (error) {
+      // Refused at the call because the internet went: no Escape was pressed, so the intent is taken back (no try, no delay, no lead).
+      if (error instanceof OfflineRefusedError) {
+        const { [id]: _intent, ...rest } = recorded.recoveryEpisodes ?? {};
+        const restored = { ...recorded, recoveryEpisodes: rest };
+        await write(restored);
+        return { state: restored, offline: true };
+      }
       return await this.failed(recorded, id, 'interrupt', `The interrupt is unconfirmed: ${reasonOf(error)}.`, write);
     }
     const confirmed: InterruptEpisode = {
@@ -402,6 +409,9 @@ export class WardenStuckLadder {
           write,
         );
     } catch (error) {
+      // Refused at the call because the internet went: nothing was stopped, so the row from before the intent comes back (no attempt, no lead).
+      if (error instanceof OfflineRefusedError)
+        return { state: await this.put(requested, id, row, write), offline: true };
       const uncertain = { ...intent, phase: 'stop-requested' as const, stopResult: reasonOf(error) };
       const saved = await this.put(requested, id, uncertain, write);
       return {
@@ -501,8 +511,16 @@ export class WardenStuckLadder {
       stopped = late === undefined && (await this.ports.stop(id, LADDER_STOP_REASON, intent, 'restart'));
     } catch (error) {
       // Refused at the stop itself (the link went after the check above): nothing was stopped, and no start is attempted.
-      if (error instanceof OfflineRefusedError)
-        return await this.refused(recorded, id, 'restart', 'Refused restart: the internet is down.', write);
+      if (error instanceof OfflineRefusedError) {
+        const { [id]: _intent, ...rest } = recorded.recoveryEpisodes ?? {};
+        const rollback = {
+          ...recorded,
+          recoveryRestarts: oldCounts,
+          recoveryEpisodes: { ...rest, ...(row.source === 'report' ? {} : { [id]: row }) },
+        };
+        await write(rollback);
+        return { state: rollback, offline: true };
+      }
       return {
         state: await this.tell(recorded, id, { ...intent, restartWhy: reasonOf(error) }, 'restart-unknown', write),
         act: this.act(

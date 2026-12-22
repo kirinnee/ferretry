@@ -2,8 +2,8 @@ import { SetupNote } from '@ferretry/app/ui';
 
 /** What a save answered: it took, the owner must confirm it first (the earlier setting stays in effect), or why it did not. */
 export type Outcome =
-  | { readonly kind: 'saved' }
-  | { readonly kind: 'pending' }
+  | { readonly kind: 'saved'; readonly revision?: string }
+  | { readonly kind: 'pending'; readonly revision?: string }
   | { readonly kind: 'refused'; readonly sentence: string };
 
 /** A refused save, with its reason in a sentence. */
