@@ -540,7 +540,7 @@ async function main(): Promise<void> {
 
   // (7) a second copy of the same things
   await openSecrets(phone, A);
-  await chooseStep(phone, B, { secrets: [], accounts: [ACCT_1, ACCT_2] }, 'copy2');
+  await chooseStep(phone, B, { secrets: [SECRET_A], accounts: [ACCT_1, ACCT_2] }, 'copy2');
   const rowNote = flat(await phone.page.locator(`[data-copy-row="${SECRET_A}"]`).innerText().catch(() => ''));
   const aTick = await phone.page.locator(`[data-copy-row="${SECRET_A}"] input[type=checkbox]`).isDisabled().catch(() => false);
   log(`second copy: secret row says "${rowNote}" (tick disabled: ${aTick})`);
@@ -620,7 +620,7 @@ main()
       log(`[${ph.tag}] virtual authenticator holds ${creds.credentials.length} credentials: ${creds.credentials.map(c => `${c.rpId}#${c.signCount}`).join(' ')}`);
       for (const d of dumpDaemons) {
         const lf = join(d.home, 'logs', 'fyd.log');
-        if (existsSync(lf)) log(`daemon ${d.name} refusals: ${scrub(readFileSync(lf, 'utf8').split('\n').filter(l => /refus|error|step.?up/iu.test(l) && !/git-accounts/u.test(l)).slice(-14).map(l => `${(/"at":"[^T]*T([^.]*)/u.exec(l)?.[1] ?? '')} ${(/"message":"([^"]*)"/u.exec(l)?.[1] ?? l).slice(0, 150)}`).join(' | ')).slice(0, 2800)}`);
+        if (existsSync(lf)) log(`daemon ${d.name} refusals: ${scrub(readFileSync(lf, 'utf8').split('\n').filter(l => /refus|error|fail|handle|exception/iu.test(l) && !/git-accounts|unlock_required|could not list attempt/u.test(l)).slice(-14).map(l => `${(/"at":"[^T]*T([^.]*)/u.exec(l)?.[1] ?? '')} ${(/"message":"([^"]*)"/u.exec(l)?.[1] ?? l).slice(0, 150)}`).join(' | ')).slice(0, 2800)}`);
       }
     }
     log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
