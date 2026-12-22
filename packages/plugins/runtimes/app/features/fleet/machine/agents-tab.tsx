@@ -235,7 +235,10 @@ function AgentControlSection({
   const [replaced, setReplaced] = useState<readonly string[]>([]);
   const [problem, setProblem] = useState(false);
   /** Why a switch was not saved (a call that failed after earlier ones were already in effect). */
-  const [notSaved, setNotSaved] = useState<string | null>(null);
+  const [notSaved, setNotSaved] = useState<{
+    readonly kinds: readonly (keyof AgentControl)[];
+    readonly text: string;
+  } | null>(null);
   /** What the file on disk says and how it stands: its text is the WAITING one only when its state is `pending`. */
   const [file, setFile] = useState<{
     readonly onDisk: AgentControl | null;
@@ -284,7 +287,8 @@ function AgentControlSection({
     setLeft(null);
     setReplaced([]);
     setProblem(false);
-    setNotSaved(null);
+    // "X was not saved: reason" is NOT dropped here: it is about a save that did not happen, not about what the file says now.
+    // It goes when a save starts or when one of ITS switches is flipped.
   }, [file]);
   useConfigFileChanges(
     client,
@@ -330,7 +334,10 @@ function AgentControlSection({
     setNotSaved(
       result.failure === null
         ? null
-        : `${result.notSaved.map(kind => AGENT_CONTROL_WORDS[kind].title).join(', ')} ${result.notSaved.length === 1 ? 'was' : 'were'} not saved: ${result.failure.reason}`,
+        : {
+            kinds: result.notSaved,
+            text: `${result.notSaved.map(kind => AGENT_CONTROL_WORDS[kind].title).join(', ')} ${result.notSaved.length === 1 ? 'was' : 'were'} not saved: ${result.failure.reason}`,
+          },
     );
     if (result.held || result.waiting.length > 0) setLeft({ held: result.held, sentences: result.waiting });
     read();
@@ -396,7 +403,7 @@ function AgentControlSection({
             setDraft({ ...draft, [kind]: on });
             setRefusal(null);
             setLeft(null);
-            setNotSaved(null);
+            setNotSaved(now => (now?.kinds.includes(kind) === true ? null : now));
           }}
         >
           {waiting.kinds.includes(kind) && !saved[kind] ? (
@@ -414,7 +421,7 @@ function AgentControlSection({
         </p>
         {notSaved === null ? null : (
           <p role="alert" className="m-0 text-cell leading-base text-err" data-agent-control-not-saved="">
-            {notSaved}
+            {notSaved.text}
           </p>
         )}
         {problem || file.invalid ? (
