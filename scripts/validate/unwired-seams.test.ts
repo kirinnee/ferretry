@@ -234,11 +234,8 @@ describe('unwired-seams: the code regex', () => {
 });
 
 describe('unwired-seams: the real workspace', () => {
-  test('zero findings with the committed allowlist', async () => {
-    const root = join(import.meta.dir, '..', '..');
-    const found = await check.run(contextFor(root, { base: 'file:/nonexistent-base.json' }));
-    expect(found).toEqual([]);
-  }, 120_000);
+  // "Zero findings on this workspace" is the `a-rebuild-checks` hook (scripts/validate/rebuild-checks.sh runs every check of
+  // scripts/gen/check.ts, this one included) on the whole tree in Static: running the same walk here cost ~8 s a run.
 
   test('the committed allowlist parses and every entry has a card and a reason', () => {
     const text = readPendingMerged(join(import.meta.dir, '..', '..')) ?? '';

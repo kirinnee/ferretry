@@ -5,7 +5,7 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const repository = join(import.meta.dir, '../..');
@@ -139,12 +139,34 @@ function gates(directory: string): string[] {
     .filter(name => name !== '' && name !== 'release-notes-render');
 }
 
-/** The names of the gates that fail, with what they said. */
-function failing(directory: string): string[] {
-  return gates(directory).flatMap(name => {
-    const result = contract(directory, name);
-    return result.status === 0 ? [] : [`${name}: ${result.err.trim().split('\n').slice(0, 3).join(' / ')}`];
+/** One gate, run beside others: its status and what it said. */
+async function contractAsync(directory: string, name: string): Promise<{ status: number; err: string }> {
+  const child = Bun.spawn(['bash', join(directory, 'scripts/validate/cli-contracts.sh'), name], {
+    cwd: directory,
+    env: OFFLINE_ENV,
+    stdout: 'ignore',
+    stderr: 'pipe',
   });
+  const [err, status] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  return { status, err };
+}
+
+/**
+ * The names of the gates that fail, with what they said. The gates read one checkout and write nothing, so they run
+ * side by side (one per core): the sweep then costs its slowest gate, not the sum of them all.
+ */
+async function failing(directory: string): Promise<string[]> {
+  const names = gates(directory);
+  const found: string[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let name = names[next++]; name !== undefined; name = names[next++]) {
+      const result = await contractAsync(directory, name);
+      if (result.status !== 0) found.push(`${name}: ${result.err.trim().split('\n').slice(0, 3).join(' / ')}`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(names.length, availableParallelism()) }, worker));
+  return found.sort();
 }
 
 /** The digest gate, exactly as pre-commit runs it. */
@@ -321,10 +343,12 @@ describe('scripts/local/move-repo.sh', () => {
 });
 
 describe('the move and the rename, then the repository’s own gates', () => {
-  test('a move to another owner AND repository name, then every contract and the Nix digest gate, all pass', () => {
+  // ONE copy of every tracked file serves both: it is the slowest thing in this file, and the rename is run on the moved
+  // checkout, so its promise (the product's new name reaches no repository address) is checked against an owner and a
+  // repository name that are not the ones the files were written with. The checkout's own state before the move is not
+  // swept here: pre-commit already runs every gate on the real tree, and a gate that failed before would fail after.
+  test('a move to another owner AND repository name, then every contract and the Nix digest gate, all pass; and a product-only rename after it leaves those addresses alone', async () => {
     const directory = wholeCheckout();
-    expect(failing(directory)).toEqual([]);
-    expect(digest(directory).status).toBe(0);
 
     const moved = run(directory, '--owner', DEST_OWNER, '--repo', DEST_REPO, '--apply');
     expect(moved.out + moved.err).toContain('move complete');
@@ -334,17 +358,14 @@ describe('the move and the rename, then the repository’s own gates', () => {
     expect(read(directory, 'packages/plugins/updates/contract/release.ts')).toContain(`RELEASE_REPO = '${DEST_REPO}'`);
     expect(JSON.parse(read(directory, 'package.json')).name).toBe(PRODUCT);
 
-    expect(failing(directory)).toEqual([]);
+    expect(await failing(directory)).toEqual([]);
     const pin = digest(directory);
     expect(pin.err).toBe('');
     expect(pin.status).toBe(0);
     // A second run changes nothing: the move is repeatable.
     const again = run(directory, '--owner', DEST_OWNER, '--repo', DEST_REPO, '--apply');
     expect(again.out).toContain('nothing to move');
-  }, 300_000);
 
-  test('a product-only rename leaves the repository addresses alone, and every contract still passes', () => {
-    const directory = wholeCheckout();
     const renamed = Bun.spawnSync(['bash', join(directory, 'scripts/local/rename.sh'), '--product', 'newproduct'], {
       cwd: directory,
       env: OFFLINE_ENV,
@@ -352,9 +373,9 @@ describe('the move and the rename, then the repository’s own gates', () => {
     expect(renamed.stderr.toString()).not.toContain('❌');
     expect(JSON.parse(read(directory, 'package.json')).name).toBe('newproduct');
     // The repository is a separate fact: nothing about the product's new name reaches an address.
-    expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${SOURCE}`);
-    expect(read(directory, 'Casks/newproduct.rb')).toContain(`https://github.com/${SOURCE}/releases/download/`);
-    expect(read(directory, 'scripts/release/install.sh')).toContain(`REPO="${SOURCE}"`);
-    expect(failing(directory)).toEqual([]);
+    expect(JSON.parse(read(directory, 'package.json')).repository).toBe(`github:${DEST}`);
+    expect(read(directory, 'Casks/newproduct.rb')).toContain(`https://github.com/${DEST}/releases/download/`);
+    expect(read(directory, 'scripts/release/install.sh')).toContain(`REPO="${DEST}"`);
+    expect(await failing(directory)).toEqual([]);
   }, 300_000);
 });
