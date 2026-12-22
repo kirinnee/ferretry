@@ -31,7 +31,8 @@ import {
   type TimeUnit,
 } from './time-model.ts';
 import { covers, TimeTimeline } from './time-timeline.tsx';
-import { type FlameMode, type LeftOut, startLeftOut } from './flame-model.ts';
+import { notCountedLine } from './left-out.ts';
+import { type FlameMode, type Filters, startFilters } from './flame-model.ts';
 import { useTimeAnalysis, useWindowRead } from './use-time.ts';
 import { WhereItWent } from './where-it-went.tsx';
 
@@ -70,7 +71,7 @@ export function TimePanel({
   const [scope, setScope] = useState<Scope>('self');
   // How the time is drawn and what is ticked off; the same for the flame chart and the Sankey.
   const [mode, setMode] = useState<FlameMode>('order');
-  const [left, setLeft] = useState<LeftOut>(startLeftOut);
+  const [left, setLeft] = useState<Filters>(startFilters);
   // A ferret of the pack whose own Time was opened from a lane's name; the pack stays the subject's.
   const [focus, setFocus] = useState<{ readonly ferret: string; readonly name: string } | undefined>(undefined);
   const [helpers, setHelpers] = useState(0);
@@ -181,8 +182,13 @@ export function TimePanel({
   if (subject === undefined) return <p className="tm-cap">Open a ferret to see where its time went.</p>;
   const sentence = analysis === undefined ? undefined : stateSentence(analysis);
   const headline =
-    analysis === undefined ? undefined : unit === 'time' ? durationHeadline(analysis) : costHeadline(analysis);
-  const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis) : costRows(analysis);
+    analysis === undefined
+      ? undefined
+      : unit === 'time'
+        ? durationHeadline(analysis, left.kinds)
+        : costHeadline(analysis);
+  const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis, left.kinds) : costRows(analysis);
+  const notCounted = analysis === undefined || unit !== 'time' ? undefined : notCountedLine(analysis, left.kinds);
   const busy = read.kind === 'loading';
 
   return (
@@ -285,9 +291,14 @@ export function TimePanel({
               {analysis.cost.why ?? 'This price covers only part of the ferret, so the real cost is higher.'}
             </p>
           ) : null}
+          {notCounted === undefined ? null : (
+            <p className="tm-cap" data-time-not-counted="">
+              {notCounted}
+            </p>
+          )}
           <Section title="Where it went">
             <WhereItWent
-              elsewhere={backgroundFailures(analysis, rows)}
+              elsewhere={backgroundFailures(analysis, rows, left.kinds)}
               chosen={chosen}
               onChoose={setChosen}
               rows={rows}

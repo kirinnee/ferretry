@@ -10,7 +10,7 @@ import {
   buildInOrder,
   commandsPresent,
   type FlameMode,
-  type LeftOut,
+  type Filters,
 } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { costTimeline, overviewOf, timeLanes } from './time-model.ts';
@@ -71,8 +71,8 @@ export function TimeTimeline({
   readonly mode: FlameMode;
   readonly onMode: (mode: FlameMode) => void;
   /** What the person has ticked off; the same for every picture on the page. */
-  readonly left: LeftOut;
-  readonly onLeft: (next: LeftOut) => void;
+  readonly left: Filters;
+  readonly onLeft: (next: Filters) => void;
 }) {
   const [zoomId, setZoomId] = useState<string | undefined>(undefined);
   const startMs = analysis.startedAt === null ? 0 : Date.parse(analysis.startedAt);

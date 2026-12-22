@@ -17,6 +17,7 @@
  */
 import type { TimeAnalysis, TimeBreakdownRow, TimeKind, TimePack, TimeSpan } from '../../../contract/index.ts';
 import { formatDuration } from './format.ts';
+import { type LeftOut, START_LEFT_OUT, withKindLeftOut } from './left-out.ts';
 import { commandWord, KIND_TONE, KIND_WORD, spanLabel } from './time-model.ts';
 
 export type FlameMode = 'order' | 'added';
@@ -35,34 +36,30 @@ export const FILTER_KINDS: readonly TimeKind[] = [
 ];
 
 /** What the person has ticked off: kinds of work and command words. Everything not here is shown. */
-export interface LeftOut {
-  readonly kinds: ReadonlySet<TimeKind>;
+export interface Filters {
+  /** The kinds left out: the very set "Where it went" and the headline read (left-out.ts). */
+  readonly kinds: LeftOut;
   readonly commands: ReadonlySet<string>;
 }
 
 /** Idle and "nothing recorded" start left out: a ferret that sat idle for two days would otherwise be two days of one colour. */
-export const startLeftOut = (): LeftOut => ({
-  kinds: new Set<TimeKind>(['idle', 'none']),
-  commands: new Set<string>(),
-});
+export const startFilters = (): Filters => ({ kinds: START_LEFT_OUT, commands: new Set<string>() });
 
 export interface Leavable {
   readonly kind: TimeKind;
   readonly command?: string | undefined;
 }
 
-export const isLeftOut = (left: LeftOut, item: Leavable): boolean =>
+export const isLeftOut = (left: Filters, item: Leavable): boolean =>
   left.kinds.has(item.kind) || (item.command !== undefined && left.commands.has(item.command));
 
 /** Flip one kind: ticked on or off. */
-export const withKind = (left: LeftOut, kind: TimeKind, shown: boolean): LeftOut => {
-  const kinds = new Set(left.kinds);
-  if (shown) kinds.delete(kind);
-  else kinds.add(kind);
-  return { kinds, commands: left.commands };
-};
+export const withKind = (left: Filters, kind: TimeKind, shown: boolean): Filters => ({
+  kinds: withKindLeftOut(left.kinds, kind, !shown),
+  commands: left.commands,
+});
 
-export const withCommand = (left: LeftOut, command: string, shown: boolean): LeftOut => {
+export const withCommand = (left: Filters, command: string, shown: boolean): Filters => {
   const commands = new Set(left.commands);
   if (shown) commands.delete(command);
   else commands.add(command);
@@ -242,7 +239,7 @@ const spanName = (span: TimeSpan): string => spanLabel(span);
  */
 export function buildInOrder(
   spans: readonly TimeSpan[],
-  left: LeftOut,
+  left: Filters,
   window: { readonly from: number; readonly to: number },
 ): FlameTree {
   const roots: Draft[] = [];
@@ -356,7 +353,7 @@ function whatOf(row: TimeBreakdownRow): { key: string; name: string } {
  */
 function addedLevels(
   rows: readonly TimeBreakdownRow[],
-  left: LeftOut,
+  left: Filters,
   parent: Draft | undefined,
   idPrefix: string,
   offset: number,
@@ -434,7 +431,7 @@ function addedLevels(
 }
 
 /** THE "ADDED UP" TREE of one ferret: the exact sum, equal stacks merged, widest first. */
-export function buildAddedUp(rows: readonly TimeBreakdownRow[], left: LeftOut): FlameTree {
+export function buildAddedUp(rows: readonly TimeBreakdownRow[], left: Filters): FlameTree {
   const roots = addedLevels(rows, left, undefined, '', 0);
   const total = roots.reduce((sum, root) => sum + root.ms, 0);
   const leftOutMs = rows.filter(row => isLeftOut(left, row)).reduce((sum, row) => sum + row.ms, 0);
@@ -442,7 +439,7 @@ export function buildAddedUp(rows: readonly TimeBreakdownRow[], left: LeftOut): 
 }
 
 /** THE "ADDED UP" TREE of a pack: one level more on top, the ferret, then the same levels under each. */
-export function buildPackAddedUp(lanes: TimePack['lanes'], left: LeftOut): FlameTree {
+export function buildPackAddedUp(lanes: TimePack['lanes'], left: Filters): FlameTree {
   const tops = lanes
     .filter(lane => lane.breakdown !== undefined)
     .map(lane => ({
@@ -773,7 +770,7 @@ export interface BesideBar {
  */
 export function buildBeside(
   beside: TimeAnalysis['beside'],
-  left: LeftOut,
+  left: Filters,
   window: { readonly from: number; readonly to: number },
 ): readonly BesideBar[] {
   const kept = beside

@@ -18,7 +18,7 @@ import { usdText } from '../context/format.ts';
 import type { UsageClient } from '../../shell.ts';
 import { FlameChart, type FlameView } from './flame-chart.tsx';
 import { FlameFilters } from './flame-filters.tsx';
-import { buildPackAddedUp, commandsPresent, type LeftOut } from './flame-model.ts';
+import { buildPackAddedUp, commandsPresent, type Filters } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import {
   costHeadline,
@@ -156,8 +156,8 @@ export function PackView({
   readonly pollMs?: number;
   readonly open: (ferret: string, name: string) => void;
   /** What the person has ticked off: the same for every picture on the page. */
-  readonly left: LeftOut;
-  readonly onLeft: (next: LeftOut) => void;
+  readonly left: Filters;
+  readonly onLeft: (next: Filters) => void;
 }) {
   const [how, setHow] = useState<'lanes' | 'added'>('lanes');
   const [zoomId, setZoomId] = useState<string | undefined>(undefined);

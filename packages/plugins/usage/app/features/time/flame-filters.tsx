@@ -5,7 +5,7 @@
  */
 import { formatDuration } from './format.ts';
 import { commandWord, KIND_TONE, KIND_WORD } from './time-model.ts';
-import { FILTER_KINDS, isLeftOut, type LeftOut, withCommand, withKind } from './flame-model.ts';
+import { FILTER_KINDS, isLeftOut, type Filters, withCommand, withKind } from './flame-model.ts';
 import type { TimeKind } from '../../../contract/index.ts';
 
 export function FlameFilters({
@@ -15,8 +15,8 @@ export function FlameFilters({
   commands,
   commandMs,
 }: {
-  readonly left: LeftOut;
-  readonly onChange: (next: LeftOut) => void;
+  readonly left: Filters;
+  readonly onChange: (next: Filters) => void;
   /** Time by kind over the same part of the timeline as the picture; a kind with none is not listed. */
   readonly kindMs: ReadonlyMap<TimeKind, number>;
   /** The command words that appear, and their time. */
@@ -71,6 +71,6 @@ export function FlameFilters({
 }
 
 /** Whether anything is left out right now (the filter's own summary line). */
-export const anyLeftOut = (left: LeftOut): boolean => left.kinds.size > 0 || left.commands.size > 0;
+export const anyLeftOut = (left: Filters): boolean => left.kinds.size > 0 || left.commands.size > 0;
 
 export { isLeftOut };

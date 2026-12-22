@@ -5,7 +5,7 @@ import {
   buildAddedUp,
   buildInOrder,
   type FlameTree,
-  startLeftOut,
+  startFilters,
   withKind,
 } from '../../../app/features/time/flame-model.ts';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
@@ -145,7 +145,7 @@ describe('the flame chart', () => {
     expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toContain('Left out: 38 min');
     expect(view.container.querySelector('[data-flame-left-out]')?.textContent).toContain('1 thin mark');
     await view.unmount();
-    const startsOut = buildInOrder(analysis.main, startLeftOut(), { from: 0, to: wall });
+    const startsOut = buildInOrder(analysis.main, startFilters(), { from: 0, to: wall });
     expect(startsOut.leftOutMs).toBe(0);
   });
 

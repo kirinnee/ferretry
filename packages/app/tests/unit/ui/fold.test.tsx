@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
-import { Fold, FoldControls, FoldPage, useFoldPage } from '../../../src/ui/fold.tsx';
+import { Fold, FoldControls, FoldPage, revealFold, useFoldDrawn, useFoldPage } from '../../../src/ui/fold.tsx';
 import { createFoldStore, forgetFoldStores } from '../../../src/ui/fold-store.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import { interact, mount, type Mounted, must, registerDom } from '../../support/dom.ts';
@@ -264,5 +264,89 @@ describe('the browser storage', () => {
     } finally {
       if (original !== undefined) Object.defineProperty(window, 'localStorage', original);
     }
+  });
+});
+
+describe('from outside the page', () => {
+  const Drawn = () => <b data-drawn="">{String(useFoldDrawn('test-page', 'second'))}</b>;
+
+  it('reveals a hidden, closed section by page and id, and says when its body is drawn', async () => {
+    view = await mount(
+      <>
+        <Drawn />
+        <Page />
+      </>,
+    );
+    expect(q('[data-drawn]')?.textContent).toBe('false');
+    await click('[data-fold-show]');
+    await click('[data-fold-tick="second"]');
+    expect(q('[data-fold="second"]')).toBeNull();
+    await interact(() => revealFold('test-page', 'second'));
+    expect(q('[data-second]')).not.toBeNull();
+    expect(q('[data-drawn]')?.textContent).toBe('true');
+    await click('[data-fold="second"] [data-fold-toggle]');
+    expect(q('[data-drawn]')?.textContent).toBe('false');
+  });
+});
+
+describe('the Show menu keeps the order of the page', () => {
+  const Ordered = ({ title, middle }: { title: string; middle: boolean }) => (
+    <FoldPage page="order-page">
+      <FoldControls />
+      <Fold id="a" title="A">
+        <p>a</p>
+      </Fold>
+      {middle ? (
+        <Fold id="b" title="B">
+          <p>b</p>
+        </Fold>
+      ) : null}
+      <Fold id="c" title={title}>
+        <p>c</p>
+      </Fold>
+    </FoldPage>
+  );
+  const menu = (): string[] =>
+    [...(view?.container.querySelectorAll('[data-fold-menu] label') ?? [])].map(label => label.textContent ?? '');
+
+  it('replaces a renamed section where it stands, and places a late one by where it stands in the page', async () => {
+    view = await mount(<Ordered middle={false} title="C one" />);
+    await click('[data-fold-show]');
+    expect(menu()).toEqual(['A', 'C one']);
+    await view.render(<Ordered middle={false} title="C two" />);
+    expect(menu()).toEqual(['A', 'C two']);
+    await view.render(<Ordered middle title="C two" />);
+    expect(menu()).toEqual(['A', 'B', 'C two']);
+  });
+
+  it('keeps a hidden section in its place too', async () => {
+    view = await mount(<Ordered middle title="C" />);
+    await click('[data-fold-show]');
+    await click('[data-fold-tick="b"]');
+    await view.render(<Ordered middle title="C changed" />);
+    expect(menu()).toEqual(['A', 'B', 'C changed']);
+  });
+});
+
+describe('a closed line that tells of a problem', () => {
+  it('is drawn in the problem colour with a mark and the word Problem, and is plain otherwise', async () => {
+    view = await mount(
+      <FoldPage page="problem-page">
+        <Fold id="bad" summary="nora is slowed" summaryTone="problem" title="Bad">
+          <p>x</p>
+        </Fold>
+        <Fold id="fine" summary="all well" title="Fine">
+          <p>y</p>
+        </Fold>
+      </FoldPage>,
+    );
+    const bad = must(q('[data-fold="bad"] [data-fold-summary]'), 'problem line');
+    expect(bad.className).toContain('text-err');
+    expect(bad.getAttribute('data-tone')).toBe('problem');
+    expect(bad.textContent).toBe('⚠ Problem: nora is slowed');
+    expect(bad.querySelector('[aria-hidden]')?.textContent).toContain('⚠');
+    const fine = must(q('[data-fold="fine"] [data-fold-summary]'), 'plain line');
+    expect(fine.className).not.toContain('text-err');
+    expect(fine.textContent).toBe('all well');
   });
 });

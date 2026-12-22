@@ -13,7 +13,7 @@
  * Only fixed words, numbers and the masked names Time already sends.
  */
 import type { TimeBreakdownRow, TimeKind, TimePack } from '../../../contract/index.ts';
-import { isLeftOut, type LeftOut } from './flame-model.ts';
+import { isLeftOut, type Filters } from './flame-model.ts';
 import { commandWord, KIND_TONE, KIND_WORD } from './time-model.ts';
 
 /** The most nodes one column draws before the rest fold into "N more". */
@@ -85,7 +85,7 @@ function pathOf(
 /** The graph of the cells, the filters applied, at most {@link MAX_NODES} a column unless `open` says a column is open. */
 export function buildSankey(
   inputs: readonly SankeyInput[],
-  left: LeftOut,
+  left: Filters,
   open: ReadonlySet<number> = new Set(),
 ): SankeyGraph {
   type Draft = {

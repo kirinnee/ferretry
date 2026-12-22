@@ -16,7 +16,7 @@ import {
   pathOf,
   percentOf,
   searchFrames,
-  startLeftOut,
+  startFilters,
   toneOf,
   topFrames,
   viewOf,
@@ -45,7 +45,7 @@ const names = (tree: FlameTree): string[] => tree.frames.map(frame => `${'.'.rep
 
 describe('the filters', () => {
   it('start with idle and nothing recorded left out, and a tick flips one kind or one command word', () => {
-    const left = startLeftOut();
+    const left = startFilters();
     expect([...left.kinds].sort()).toEqual(['idle', 'none']);
     expect(isLeftOut(left, { kind: 'idle' })).toBe(true);
     expect(isLeftOut(left, { kind: 'model' })).toBe(false);
@@ -112,7 +112,7 @@ describe('the tree in order', () => {
     expect(tree.frames.some(frame => frame.kind === 'ci')).toBe(false);
     const joined = buildInOrder(
       [span('idle', 0, 10), span('none', 10, 25), span('model', 25, 40, { turn: 1 })],
-      startLeftOut(),
+      startFilters(),
       whole(40),
     );
     expect(joined.cuts).toHaveLength(1);
