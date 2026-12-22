@@ -44,12 +44,15 @@ export function RouterLink({
   href,
   children,
   button,
+  className,
   ...marks
 }: {
   readonly href: string;
   readonly children: ReactNode;
   /** Drawn as a real button (the app's bordered 44px one): a link that goes to a place, looking like what it is for. */
   readonly button?: true;
+  /** Replaces the link's own classes (a row that is itself the link). */
+  readonly className?: string;
   readonly [mark: `data-${string}` | `aria-${string}`]: string;
 }): ReactNode {
   const router = useOptionalRouter();
@@ -63,7 +66,10 @@ export function RouterLink({
     <a
       href={href}
       onClick={go}
-      className={button === true ? 'kt-btn min-h-11 px-4 no-underline' : 'inline-flex min-h-11 items-center text-cell'}
+      className={
+        className ??
+        (button === true ? 'kt-btn min-h-11 px-4 no-underline' : 'inline-flex min-h-11 items-center text-cell')
+      }
       {...marks}
     >
       {children}

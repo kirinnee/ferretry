@@ -9,6 +9,13 @@ const state = (episodes: WardenRuntimeState['recoveryEpisodes']): WardenRuntimeS
 const allow = () => true;
 
 describe('the ladder rows the status route reads', () => {
+  it.each(['login_waiting', 'login_lapsed', 'login_ended', 'login_renewed'] as const)(
+    'should show current %s ahead of an old interrupt',
+    step => {
+      const held = state({ a: { episode: at, at, launch: 'L1', phase: 'pressed' } });
+      should(ladderRows(held, ['a'], () => ({ step }), allow)).deepEqual([{ ferret: 'a', step }]);
+    },
+  );
   it('should say "interrupted" for an episode whose Escape was confirmed, with the time it was pressed', () => {
     // Arrange
     const held = state({
