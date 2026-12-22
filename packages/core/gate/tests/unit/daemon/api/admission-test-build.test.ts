@@ -132,13 +132,17 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
     const stageIds: Record<string, string> = {};
     for (const [act, schema] of Object.entries(STEP_UP_SUBJECTS))
       for (const candidate of [
-        ...['st', 'tps', 'srs', 'prs', 'rv'].map(prefix => `${prefix}_0123456789abcdef01234567`),
+        ...['st', 'tps', 'srs', 'prs', 'rv', 'cpa'].map(prefix => `${prefix}_0123456789abcdef01234567`),
         `ax_${'0123456789abcdef'.repeat(4)}_0123456789abcdef01234567`,
       ])
         if (schema.safeParse(candidate).success) stageIds[act] = candidate;
     // The two acts that RETURN a plaintext value are never satisfied without a ceremony, whatever the build (owner rule
     // 2026-12-17: "Passkey is ALWAYS required"); a bypass that admits one fails this test.
-    const neverSkipped: readonly string[] = [STEP_UP_ACTS.revealValue, STEP_UP_ACTS.exportAccounts];
+    const neverSkipped: readonly string[] = [
+      STEP_UP_ACTS.revealValue,
+      STEP_UP_ACTS.exportAccounts,
+      STEP_UP_ACTS.copyAccounts,
+    ];
     for (const skipsPasskey of [true, false]) {
       const w = world({ policy: tryGate, skipsPasskey });
       w.enrol('phone', FULL_DEVICE_GRANTS, false);
