@@ -464,6 +464,23 @@ describe('constrained credential uses reuse the Vault boundary', () => {
     should(ENVS.open((captured as SecretChildSpec).env)).eql({ NPM_TOKEN_0: TOKEN, PATH: '/usr/bin' });
   });
 
+  it('masks a value that is NOT in the environment (a helper-delivered token), so docker output cannot echo it', async () => {
+    const vault = await vaultHolding({});
+    const runner: SecretChildRunner = {
+      run: async () => ({ outcome: 'exited', exitCode: 1, stdout: `login `, stderr: `denied `, truncated: false }),
+    };
+    const service = new SecretUseService(vault, runner, ENVS, NO_RECIPES, new SecretRedactor(vault));
+    const result = await service.run(request({ env: { PATH: '/usr/bin' } }), {}, undefined, {
+      verify: async () => true,
+      holds: () => true,
+      secretVariables: [],
+      masks: [TOKEN],
+    });
+    should(result.stdout).not.containEql(TOKEN);
+    should(result.stderr).not.containEql(TOKEN);
+    should(result.stdout).startWith('login');
+  });
+
   it('refuses the spawn when revocation lands while the output mask source is opening', async () => {
     const vault = await vaultHolding({});
     let live = true,

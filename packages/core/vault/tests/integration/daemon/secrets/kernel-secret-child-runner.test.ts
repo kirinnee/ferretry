@@ -229,4 +229,25 @@ describe('a constrained use is rechecked after the final locator await', () => {
     ).toBe('exited');
     expect(started[0]?.options).toEqual({ cwd: '/work/app', env: ENV, sealed: true, inheritEnv: false, stdin: '' });
   });
+  test('a started hook is told the child pid before anything is awaited; one that throws kills the child and the use is spawn_failed', async () => {
+    const told: number[] = [];
+    const first = machine({});
+    const boundary = { verify: async () => true, holds: () => true, secretVariables: [] };
+    const run = first.runner.run({ ...SPEC, boundary: { ...boundary, started: child => void told.push(child.pid) } });
+    expect(told).toEqual([]);
+    expect((await run).outcome).toBe('exited');
+    expect(told).toEqual([1]);
+    const second = machine({});
+    const refused = await second.runner.run({
+      ...SPEC,
+      boundary: {
+        ...boundary,
+        started: () => {
+          throw new Error('no parent');
+        },
+      },
+    });
+    expect(refused).toEqual(SPAWN_FAILED);
+    expect(second.killed).toEqual(['SIGKILL']);
+  });
 });

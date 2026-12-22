@@ -72,6 +72,12 @@ export class KernelSecretChildRunner implements SecretChildRunner {
         // the daemon on a prompt nobody will answer. An empty write closes it.
         stdin: '',
       });
+      try {
+        spec.boundary?.started?.({ pid: child.pid });
+      } catch {
+        child.kill('SIGKILL');
+        return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
+      }
     } catch {
       return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
     }
