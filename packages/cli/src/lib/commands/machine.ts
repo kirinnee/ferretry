@@ -10,6 +10,7 @@ import {
   fileProblemInTerminal,
   heldSaveInTerminal,
   replacedWaitingWords,
+  terminalLine,
   savedBesideWaitingInTerminal,
 } from '@ferretry/kernel/contract';
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
@@ -326,11 +327,12 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
   } catch (error) {
     // The route refused, the file moved (409) or the machine did not answer: nothing is claimed, and where the switch
     // stands is read from the machine's own view when it can be; when it cannot, that is said instead of a guess.
-    const reason = error instanceof Error ? error.message : String(error);
+    // Words of the daemon's answer are printed as one plain line (a file's own words may reach a refusal).
     const inEffect = await deps.gateway
       .machine()
       .then(view => view.agentControl[field])
       .catch(() => undefined);
+    const reason = terminalLine(error instanceof Error ? error.message : String(error));
     throw new MachineCommandError(
       `${reason}\n${
         inEffect === undefined
@@ -363,6 +365,12 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
     deps.out.warn(
       savedBesideWaitingInTerminal({ file: LIMITS_FILE, binary: deps.binaryName, sentences: saved.waiting }),
     );
+  // The line comes from what the daemon says is IN EFFECT, never from what was asked.
+  if (saved.agentControl[field] !== on) {
+    deps.out.warn(standsOf(saved.agentControl[field]));
+    deps.out.setExitCode(EXIT.failure);
+    return;
+  }
   deps.out.success(
     `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
   );

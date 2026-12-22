@@ -184,9 +184,10 @@ that is not there). Three rules, in order:
    into effect nor discarded by turning `browsers` off (it keeps waiting, with a new etag: the one read before the save confirms nothing); the same switch waiting as ON
    and turned OFF by the person is off at once and the waiting ON is gone (the answer lists it as `replaced`). The route is a
    person's (a ferret and a warden are refused `owner_only`), asks `fleet.configure` and the same judge as `PUT /v1/config/file`,
-   and refuses a `limits.yaml` that does not check (422): a patch of a key it got wrong would repair the text, and a loosening
-   that was never held would go into effect with the person's yes. The Agents tab starts from the switches IN EFFECT
-   (`GET /v1/runtimes/machine`), shows the waiting value beside them, and sends one call per switch it changed (off first).
+   and over a `limits.yaml` that does not check it behaves as the writer does (a ferret's text is never repaired into effect: the
+   person's switch is in effect at once and the text stays as it was); it refuses (422, with only a count sentence, never the file's
+   own words) a raise that must wait when there is no text to hold it in. The Agents tab starts from the switches IN EFFECT
+   (`GET /v1/runtimes/machine`), shows the waiting value beside them only while the file really waits, follows a change of the file made elsewhere, and sends one call per switch it changed (off first).
    `fy machine set agent-control` sends the same call and says what is in effect from the answer. Budgets are the same idea and
    a later change.
 

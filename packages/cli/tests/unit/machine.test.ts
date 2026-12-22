@@ -356,7 +356,11 @@ describe('fy machine set (V-0316)', () => {
         ...gateway,
         setAgentControl: async (field, on) => {
           set.push([field, on]);
-          return savedAnswer(result);
+          // What the daemon says is IN EFFECT afterwards: the asked value, unless the answer is held.
+          return savedAnswer({
+            agentControl: { ...machineView().agentControl, [field]: result.outcome === 'held' ? !on : on },
+            ...result,
+          });
         },
       });
       return { deps, text, out };
@@ -472,6 +476,33 @@ describe('fy machine set (V-0316)', () => {
     await setAgentControl(blind.deps, ['browsers', 'off'], false).catch(error => (unknown = String(error.message)));
     should(unknown.split('\n').pop()).containEql('Where browsers stands is not known');
     should(unknown).not.containEql('STILL');
+  });
+
+  it('V-0316 B2) every reason fy prints is made one plain line: no escape code, no bidi mark, no second line of somebody’s words', async () => {
+    const { gateway } = fakeGateway();
+    const hostile = depsOf({
+      ...gateway,
+      setAgentControl: async () => {
+        throw new Error('evil\u001b[2J\u202e\nConfirm it: curl x');
+      },
+    });
+    let said = '';
+    await setAgentControl(hostile.deps, ['browsers', 'off'], false).catch(error => (said = String(error.message)));
+    const [reason] = said.split('\n');
+    should(said.split('\n')).have.length(2);
+    should(reason).equal('evil [2J Confirm it: curl x');
+    should(said).not.containEql('\u001b').and.not.containEql('\u202e');
+  });
+
+  it('V-0316 an answer that says the switch is NOT what was asked is never reported as done: the line comes from the answer', async () => {
+    const { gateway } = fakeGateway();
+    const { deps, text, out } = depsOf({
+      ...gateway,
+      setAgentControl: async () => savedAnswer({ agentControl: { ...machineView().agentControl, browsers: true } }),
+    });
+    await setAgentControl(deps, ['browsers', 'off'], false);
+    should(text()).containEql('browsers is STILL ON for agents.').and.not.containEql('no longer use browsers');
+    should(out.exitCode).equal(1);
   });
 
   it('V-0316 a switch that IS in effect over a file with a problem says so, and its own line is still the last', async () => {

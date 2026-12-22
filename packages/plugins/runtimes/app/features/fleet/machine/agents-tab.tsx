@@ -216,11 +216,14 @@ function AgentControlSection({
   machine,
   machineName,
   authority,
+  onRefresh,
 }: {
   readonly client: LiveRuntimesClient;
   readonly machine: MachineView;
   readonly machineName: string;
   readonly authority: AccountChanges['authority'];
+  /** Re-read the machine's own view (what is IN EFFECT): `limits.yaml` moved elsewhere. */
+  readonly onRefresh: () => void;
 }) {
   /** What is IN EFFECT: the machine's answer, which a save refreshes from the daemon's own answer. */
   const [saved, setSaved] = useState<AgentControl>(machine.agentControl);
@@ -233,27 +236,31 @@ function AgentControlSection({
   const [problem, setProblem] = useState(false);
   /** Why a switch was not saved (a call that failed after earlier ones were already in effect). */
   const [notSaved, setNotSaved] = useState<string | null>(null);
-  /** What waits in the file, beside what is in effect: the switches whose waiting value differs, and whether anything waits. */
-  const [waiting, setWaiting] = useState<{ readonly kinds: readonly (keyof AgentControl)[]; readonly any: boolean }>({
-    kinds: [],
-    any: false,
+  /** What the file on disk says and how it stands: its text is the WAITING one only when its state is `pending`. */
+  const [file, setFile] = useState<{
+    readonly onDisk: AgentControl | null;
+    readonly waiting: boolean;
+    readonly invalid: boolean;
+  }>({
+    onDisk: null,
+    waiting: false,
+    invalid: false,
   });
   const savedRef = useRef<AgentControl>(machine.agentControl);
+  /** The switches whose waiting value differs from the one in effect: only a file that really WAITS has any. */
+  const waiting = {
+    kinds:
+      file.onDisk === null || !file.waiting
+        ? []
+        : AGENT_CONTROL_KINDS.filter(kind => file.onDisk?.[kind] !== saved[kind]),
+    any: file.waiting,
+  };
 
   const read = useCallback((): (() => void) => {
     let live = true;
     readAgentControl(client).then(
-      file => {
-        if (!live) return;
-        const inEffect = savedRef.current;
-        setWaiting({
-          // Only a file that really WAITS has a waiting value: one with a problem elsewhere holds text nothing can confirm.
-          kinds:
-            file.onDisk === null || !file.waiting
-              ? []
-              : AGENT_CONTROL_KINDS.filter(kind => file.onDisk?.[kind] !== inEffect[kind]),
-          any: file.waiting,
-        });
+      next => {
+        if (live) setFile(next);
       },
       () => undefined,
     );
@@ -262,13 +269,33 @@ function AgentControlSection({
     };
   }, [client]);
   useEffect(read, [read]);
-  useConfigFileChanges(client, LIMITS_FILE, () => void read(), LIMITS_PLUGIN);
-  // The machine's answer moved (a refresh): an edit in progress is the person's, an untouched draft follows it.
+  // The file moved (a confirm elsewhere, fy, a ferret): re-read the file AND what is in effect, and drop what an earlier
+  // save said about it. An edit in progress stays the person's (the draft is not touched).
+  useConfigFileChanges(
+    client,
+    LIMITS_FILE,
+    () => {
+      void read();
+      onRefresh();
+      setLeft(null);
+      setReplaced([]);
+      setProblem(false);
+      setNotSaved(null);
+    },
+    LIMITS_PLUGIN,
+  );
+  // The machine's answer moved (a refresh): an edit in progress is the person's, an untouched switch follows it.
   useEffect(() => {
     const before = savedRef.current;
     savedRef.current = machine.agentControl;
     setSaved(machine.agentControl);
-    setDraft(now => (sameAgentControl(now, before) ? machine.agentControl : now));
+    // Each switch the person has not touched follows what is in effect; one they flipped stays theirs.
+    setDraft(now =>
+      AGENT_CONTROL_KINDS.reduce<AgentControl>(
+        (next, kind) => ({ ...next, [kind]: now[kind] === before[kind] ? machine.agentControl[kind] : now[kind] }),
+        now,
+      ),
+    );
   }, [machine.agentControl]);
 
   const pending = !sameAgentControl(draft, saved);
@@ -312,8 +339,13 @@ function AgentControlSection({
   /** "Keep it off": a waiting ON of a switch that is off in effect is dropped by saying OFF again, as `fy` does. */
   const keepOff = (kind: keyof AgentControl): void => {
     start();
+    // The other switches the person has flipped but not saved stay as they are.
+    const others = AGENT_CONTROL_KINDS.filter(other => other !== kind && draft[other] !== saved[other]);
     saveAgentControl(client, saved, { ...saved, [kind]: false }, [kind]).then(
-      result => settle(result, { ...saved, [kind]: false }),
+      result => {
+        settle(result, { ...saved, [kind]: false });
+        setDraft(now => others.reduce<AgentControl>((next, other) => ({ ...next, [other]: draft[other] }), now));
+      },
       (failure: unknown) => {
         setBusy(false);
         setRefusal(reasonOf(failure));
@@ -368,7 +400,7 @@ function AgentControlSection({
             {notSaved}
           </p>
         )}
-        {problem ? (
+        {problem || file.invalid ? (
           <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-problem="">
             {FILE_PROBLEM_WORDS}
           </p>
@@ -681,7 +713,13 @@ export function AgentsTab({ client, machine, machineName, checking, onRetry, onR
         </p>
       </div>
       <AgentPermissionsSection client={client} machine={machine} machineName={machineName} />
-      <AgentControlSection client={client} machine={machine} machineName={machineName} authority={changes.authority} />
+      <AgentControlSection
+        client={client}
+        machine={machine}
+        machineName={machineName}
+        authority={changes.authority}
+        onRefresh={onSaved}
+      />
       <AutoResumeSection key={`resume-${String(machine.autoResume)}`} {...props} client={client} />
       <AgendaModeSection client={client} machineName={machineName} authority={changes.authority} />
       <ConversationsSection client={client} />

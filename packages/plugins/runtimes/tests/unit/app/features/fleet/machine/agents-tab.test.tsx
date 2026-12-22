@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
 import { AgentsTab } from '../../../../../../app/features/fleet/machine/agents-tab.tsx';
 import type { MachineView } from '../../../../../../contract/index.ts';
@@ -70,6 +71,14 @@ interface Options {
   readonly refreshes?: string[];
   /** Draw it inside the shell's unsaved-changes guard, with a Back button that leaves through it. */
   readonly guarded?: { readonly left: string[] };
+  /**
+   * A tab that follows the machine as the shell does: a "limits.yaml changed" frame can be sent, and Refresh re-reads
+   * `machine` from `now()`.
+   */
+  readonly live?: {
+    readonly frames: ((frame: { plugin: string; path: string; state: string }) => void)[];
+    readonly now: () => MachineView;
+  };
 }
 
 /** The shell's Back: it leaves through the guard. */
@@ -97,17 +106,35 @@ const open = async (options: Options = {}) => {
     },
     options.calls,
   );
-  const tab = (
-    <AgentsTab
-      client={client}
-      machineName="studio-mac"
-      machine={shown}
-      online
-      checking={false}
-      onRetry={() => options.refreshes?.push('retry')}
-      onRefresh={() => options.refreshes?.push('refresh')}
-    />
-  );
+  const { live } = options;
+  const liveClient =
+    live === undefined
+      ? client
+      : {
+          ...client,
+          subscribe: (_event: unknown, handler: (frame: { plugin: string; path: string; state: string }) => void) => {
+            live.frames.push(handler);
+            return () => undefined;
+          },
+        };
+  function Shell() {
+    const [now, setNow] = useState(shown);
+    return (
+      <AgentsTab
+        client={liveClient as typeof client}
+        machineName="studio-mac"
+        machine={now}
+        online
+        checking={false}
+        onRetry={() => options.refreshes?.push('retry')}
+        onRefresh={() => {
+          options.refreshes?.push('refresh');
+          if (live !== undefined) setNow(live.now());
+        }}
+      />
+    );
+  }
+  const tab = <Shell />;
   const { guarded } = options;
   const view = await mountView(
     guarded === undefined ? (
@@ -446,6 +473,187 @@ describe('the Agents tab', () => {
     expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
       'never took effect',
     );
+  });
+
+  describe('B1) an open tab follows the file when it moves elsewhere', () => {
+    const PENDING = (text: string) => (call: Call) => ({
+      ...(harnessFiles({ [LIMITS]: text })(call) as object),
+      state: 'pending',
+    });
+    const frame = { plugin: 'ferrets', path: LIMITS, state: 'valid' };
+    const send = async (frames: ((f: typeof frame) => void)[]) => {
+      await interact(() => {
+        for (const handler of frames) handler(frame);
+      });
+      await settle();
+    };
+    const switchOf = (container: ParentNode, name: string) =>
+      must(container.querySelector<HTMLElement>(`[data-setting-row="${name}"] [role="switch"]`), name).getAttribute(
+        'aria-checked',
+      );
+
+    it('a) a ferret’s ON that waited is confirmed elsewhere: the switch is ON, no mark, no Keep it off', async () => {
+      let confirmed = false;
+      const frames: ((f: typeof frame) => void)[] = [];
+      const view = await open({
+        live: {
+          frames,
+          now: () =>
+            machine({
+              agentControl: {
+                terminals: true,
+                browsers: true,
+                files: true,
+                ferretrySettings: true,
+                pageScripts: false,
+              },
+            }),
+        },
+        routes: {
+          [FILE]: (call: Call) =>
+            confirmed
+              ? {
+                  ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+                  state: 'ok',
+                }
+              : PENDING('agentControl:\n  ferretrySettings: true\n')(call),
+        },
+      });
+      expect(switchOf(view.container, 'Ferretry settings')).toBe('false');
+      expect(view.container.querySelector('[data-agent-control-keep-off]')).not.toBeNull();
+      confirmed = true;
+      await send(frames);
+      expect(switchOf(view.container, 'Ferretry settings')).toBe('true');
+      expect(view.container.querySelector('[data-agent-control-waiting-value]')).toBeNull();
+      expect(view.container.querySelector('[data-agent-control-keep-off]')).toBeNull();
+    });
+
+    it('b) browsers turned OFF elsewhere: the page says OFF, and no "Waiting for you: off"', async () => {
+      let off = false;
+      const frames: ((f: typeof frame) => void)[] = [];
+      const view = await open({
+        live: {
+          frames,
+          now: () =>
+            machine({
+              agentControl: {
+                terminals: true,
+                browsers: false,
+                files: true,
+                ferretrySettings: false,
+                pageScripts: false,
+              },
+            }),
+        },
+        routes: {
+          [FILE]: (call: Call) => ({
+            ...(harnessFiles({ [LIMITS]: off ? 'agentControl:\n  browsers: false\n' : '' })(call) as object),
+            state: 'ok',
+          }),
+        },
+      });
+      expect(switchOf(view.container, 'Browsers')).toBe('true');
+      off = true;
+      await send(frames);
+      expect(switchOf(view.container, 'Browsers')).toBe('false');
+      expect(view.container.querySelector('[data-agent-control-waiting-value]')).toBeNull();
+    });
+
+    it('c) the person’s own raise was HELD, then confirmed elsewhere: it is ON and the "A change is waiting" note is gone', async () => {
+      let confirmed = false;
+      const frames: ((f: typeof frame) => void)[] = [];
+      const view = await open({
+        live: {
+          frames,
+          now: () =>
+            machine({
+              agentControl: {
+                terminals: true,
+                browsers: true,
+                files: true,
+                ferretrySettings: false,
+                pageScripts: true,
+              },
+            }),
+        },
+        routes: {
+          [SAVE]: saved({ outcome: 'pending', waiting: ['agents may now run page scripts'] }),
+          [FILE]: (call: Call) =>
+            confirmed
+              ? { ...(harnessFiles({ [LIMITS]: 'agentControl:\n  pageScripts: true\n' })(call) as object), state: 'ok' }
+              : PENDING('agentControl:\n  pageScripts: true\n')(call),
+        },
+      });
+      await flip(view.container, 'Page scripts');
+      await click(view.container, '[data-change-submit]');
+      expect(view.container.querySelector('[data-agent-control-note]')).not.toBeNull();
+      confirmed = true;
+      await send(frames);
+      expect(view.container.querySelector('[data-agent-control-note]')).toBeNull();
+      expect(switchOf(view.container, 'Page scripts')).toBe('true');
+    });
+
+    it('d) the file has a PROBLEM on first load: no waiting mark, and the problem line is shown', async () => {
+      const view = await open({
+        routes: {
+          [FILE]: (call: Call) => ({
+            ...(harnessFiles({ [LIMITS]: 'fleet:\n  tasksMax: lots\nagentControl:\n  ferretrySettings: true\n' })(
+              call,
+            ) as object),
+            state: 'invalid',
+          }),
+        },
+      });
+      expect(view.container.querySelector('[data-agent-control-waiting-value]')).toBeNull();
+      expect(must(view.container.querySelector('[data-agent-control-problem]'), 'problem').textContent).toContain(
+        'has a problem',
+      );
+    });
+
+    it('an edit in progress stays the person’s when the file moves', async () => {
+      const frames: ((f: typeof frame) => void)[] = [];
+      const view = await open({
+        live: {
+          frames,
+          now: () =>
+            machine({
+              agentControl: {
+                terminals: true,
+                browsers: true,
+                files: true,
+                ferretrySettings: true,
+                pageScripts: false,
+              },
+            }),
+        },
+        routes: { [FILE]: (call: Call) => ({ ...(harnessFiles({ [LIMITS]: '' })(call) as object), state: 'ok' }) },
+      });
+      await flip(view.container, 'Terminals');
+      await send(frames);
+      expect(switchOf(view.container, 'Terminals')).toBe('false');
+      expect(switchOf(view.container, 'Ferretry settings')).toBe('true');
+    });
+  });
+
+  it('"Keep it off" keeps the other switches the person flipped but has not saved yet', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: 'pending',
+        }),
+        [SAVE]: saved({ replaced: ['agents may now control Ferretry settings'] }),
+      },
+    });
+    await flip(view.container, 'Browsers');
+    await click(view.container, '[data-agent-control-keep-off="ferretrySettings"]');
+    expect(
+      must(
+        view.container.querySelector<HTMLElement>('[data-setting-row="Browsers"] [role="switch"]'),
+        'browsers',
+      ).getAttribute('aria-checked'),
+    ).toBe('false');
+    expect(view.container.querySelector('[data-change-submit]')).not.toBeNull();
   });
 
   it('C) the SECOND call fails: the page shows what really is in effect, says which switch was not saved, and keeps that one to save again', async () => {
