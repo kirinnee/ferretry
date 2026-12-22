@@ -71,9 +71,13 @@ export function claudeRun({ spec, env, binary, inputs, tokenLogin, conversation 
     },
     channels,
     conversationId: conversation.id,
-    record: `${JSON.stringify({ format: 1, id: conversation.id, cwd: spec.folder, ...(conversation.project === undefined ? {} : { project: conversation.project }) })}\n`,
+    record: homeConversationRecord(conversation.id, spec.folder, conversation.project),
   };
 }
+
+/** The text of the home's conversation record (`HOME_FILES.conversation`): which conversation the ferret's reader opens, and where. */
+export const homeConversationRecord = (id: string, cwd: string, project?: string): string =>
+  `${JSON.stringify({ format: 1, id, cwd, ...(project === undefined ? {} : { project }) })}\n`;
 
 /** The title of Claude Code's channel confirm; the terminals runner owns the full screen (its own copy of this one line). */
 const DEV_CHANNELS_TITLE = 'WARNING: Loading development channels';

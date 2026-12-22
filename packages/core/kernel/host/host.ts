@@ -6,6 +6,7 @@ import type {
   ContractSurface,
   HostFactsPort,
   FileEventsPort,
+  HelperChannelPort,
   SelfCountersPort,
   UpdateHostPort,
   Clock,
@@ -139,6 +140,7 @@ import { declaredSecrets, exactNetworkHosts, ownSecretsPort } from './secrets.ts
 import { NO_HOST_FACTS } from './no-host-facts.ts';
 import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
+import { loggedHelperChannel, NO_HELPER_CHANNEL, undeclaredHelperChannel } from './helper-channel.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
 import { BUSY_AGE_MS, describeLoopStall, startLoopTicks } from './loop-health.ts';
 import { tapFs, tapSpawn, WorkFeed } from './work-feed.ts';
@@ -305,6 +307,8 @@ export interface HostAdapters {
   readonly monoMs?: () => number;
   /** `kernel.selfCounters` (this process's `/proc/self/{io,stat}`). Absent: every read refuses. */
   readonly selfCounters?: SelfCountersPort;
+  /** `kernel.helperChannel` (a peer-attested socket for one helper program). Absent: every open refuses. */
+  readonly helperChannel?: HelperChannelPort;
   /** `kernel.fileEvents` (the directories the host polls instead of watching). Absent: none is polled. */
   readonly fileEvents?: FileEventsPort;
   /** This user's process table, for `kernel.processes` (kernel-only). Absent: nothing is listed or signalled. */
@@ -1161,6 +1165,14 @@ async function bootLocked(
         manifest.permissions?.selfCounters === true
           ? (adapters.selfCounters ?? NO_SELF_COUNTERS)
           : undeclaredSelfCounters(manifest.id, (adapters.selfCounters ?? NO_SELF_COUNTERS).platform),
+      helperChannel:
+        manifest.permissions?.helperChannel === true
+          ? loggedHelperChannel(
+              manifest.id,
+              adapters.helperChannel ?? NO_HELPER_CHANNEL,
+              scopedLog(adapters.logSink, manifest.id),
+            )
+          : undeclaredHelperChannel(manifest.id),
       fileEvents:
         manifest.permissions?.fileEvents === true
           ? polledOnly(adapters.fileEvents ?? NO_FILE_EVENTS)
