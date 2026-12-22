@@ -6,6 +6,7 @@
  */
 import { SettingGroup, SettingRow, SettingSwitch } from '@ferretry/app';
 import { useBackgroundLoad } from '@ferretry/app/ui';
+import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
@@ -26,7 +27,7 @@ const configOf = (text: string): BoardConfig => {
   return parsed.success ? parsed.data : BoardConfigSchema.parse({});
 };
 
-const HELD_CHANGE_SENTENCE = 'Saved, but not in effect until you confirm it.';
+const HELD_CHANGE_SENTENCE = HELD_SAVE_WORDS;
 
 const said = (cause: unknown, fallback: string): string =>
   cause instanceof Error && cause.message.trim() !== '' ? cause.message : fallback;

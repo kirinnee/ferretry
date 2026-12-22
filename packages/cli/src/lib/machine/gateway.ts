@@ -31,11 +31,25 @@ import {
   ToolInstallRequestSchema,
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
-import { type IMachineGateway, type MachineHarness, MachineCommandError, type ToolShown } from './ports.ts';
+import {
+  type IMachineGateway,
+  type MachineHarness,
+  MachineCommandError,
+  type ToolShown,
+  type WaitingChange,
+} from './ports.ts';
 
 /** One file as the kernel's config route answers it, and what a write of it did (the parts this verb reads). */
-const ConfigFileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1) });
+const ConfigFileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1), state: z.string().optional() });
 const ConfigWrittenSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
+const WaitingStatusSchema = z.looseObject({
+  pending: z.array(
+    z.looseObject({
+      path: z.string(),
+      changes: z.array(z.string()),
+    }),
+  ),
+});
 
 /**
  * How long the CLI waits for a tool install: the daemon answers only when the installer is done, and its own limits run longer than the
@@ -110,6 +124,12 @@ export class ClientMachineGateway implements IMachineGateway {
     });
   }
 
+  async waiting(path: string): Promise<WaitingChange | undefined> {
+    const status = WaitingStatusSchema.parse(await this.kernel.call('GET /v1/config/status', {}));
+    const found = status.pending.find(item => item.path === path);
+    return found === undefined ? undefined : { changes: found.changes };
+  }
+
   async agendaMode(): Promise<boolean | null> {
     return agendaModeOf(await this.readFile(AGENDA_FILE).then(file => file.text));
   }
@@ -128,7 +148,9 @@ export class ClientMachineGateway implements IMachineGateway {
     const edited = edit(file.text);
     if (edited === null)
       throw new MachineCommandError(`${path} has a problem; fix it first (see \`config show ${path}\`).`);
-    if (edited === file.text) return 'applied';
+    // The text already says it: in effect only when nothing waits. A file that is pending holds exactly this text
+    // (or somebody else's change beside it) on disk, and saying "applied" over it would hide the one thing to do next.
+    if (edited === file.text) return file.state === 'pending' ? 'held' : 'applied';
     const written = ConfigWrittenSchema.parse(
       await this.kernel.call('PUT /v1/config/file', { body: { path, text: edited, etag: file.etag } }),
     );
