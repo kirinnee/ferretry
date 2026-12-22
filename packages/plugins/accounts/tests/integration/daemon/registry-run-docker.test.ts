@@ -245,6 +245,62 @@ describe.skipIf(DOCKER === null)(
   },
 );
 
+/**
+ * A docker CLIENT against a small FINITE fake Engine on a unix socket (answers `_ping`, records `X-Registry-Auth` of the pull,
+ * answers 404 and is done): it proves the credential arrives as the registry login and, because the kernel refuses every
+ * environment name it was not told, that docker adds NO name beyond the five the channel allows. No Engine is needed, so it runs
+ * wherever a docker client is on PATH (a server puts the pinned nixpkgs `docker-client` there; see the PR body).
+ */
+describe.skipIf(DOCKER === null)(
+  'the installed docker CLI against a fake Engine that records the registry login',
+  () => {
+    test('docker asks the helper once, adds no environment name, and sends the login the daemon gave it', async () => {
+      const registry = 'fixture.invalid:5000';
+      const seen: { path: string; auth: string | null }[] = [];
+      const socket = join(work, 'engine.sock');
+      const engineServer = Bun.serve({
+        unix: socket,
+        fetch: request => {
+          const path = new URL(request.url).pathname;
+          seen.push({ path, auth: request.headers.get('x-registry-auth') });
+          if (path.endsWith('/_ping'))
+            return new Response('OK', {
+              headers: {
+                'Api-Version': '1.45',
+                Ostype: 'linux',
+                'Docker-Experimental': 'false',
+                'Cache-Control': 'no-cache',
+              },
+            });
+          return new Response(JSON.stringify({ message: 'fixture engine: no such image' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        },
+      });
+      try {
+        const f = fixture(registry, `unix://${socket}`);
+        const answer = await f.service.run('f1', pull(registry));
+        if (answer.status !== 'ran') throw new Error('did not run');
+        // The kernel refuses a helper whose environment holds a name it was not told: none was refused, one delivery was made.
+        expect(f.refusals).toEqual([]);
+        expect(f.audits[0]).toMatchObject({ deliveries: 1 });
+        const pulled = seen.find(each => each.path.endsWith('/images/create') && each.auth !== null);
+        if (pulled?.auth === undefined || pulled.auth === null)
+          throw new Error('the fake Engine saw no registry login');
+        expect(JSON.parse(Buffer.from(pulled.auth, 'base64url').toString('utf8'))).toMatchObject({
+          username: USER,
+          password: TOKEN,
+          serveraddress: registry,
+        });
+        expect(JSON.stringify([answer, f.audits])).not.toContain(TOKEN);
+      } finally {
+        engineServer.stop(true);
+      }
+    }, 60_000);
+  },
+);
+
 describe.skipIf(!engine)('the installed docker CLI against a reachable Engine and a local registry', () => {
   test('the registry is sent exactly the credential, and the run output is masked', async () => {
     const seen: string[] = [];
