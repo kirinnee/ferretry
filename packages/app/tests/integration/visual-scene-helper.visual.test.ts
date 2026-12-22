@@ -4,7 +4,7 @@
  * spinner or a long fade. Over a tiny scene (`fixtures/visual-scene-probe.tsx`).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cells, settled, visualScene } from '../support/browser/index.ts';
+import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 const MATRIX = [
   { name: '1280-dark', width: 1_280, scheme: 'dark' },
@@ -50,6 +50,34 @@ describe('cells', () => {
     expect(cells(one)).toEqual(one);
   });
 
+  it('throws, in sample and in full mode, when two rows of one width and scheme differ in a state it would drop', () => {
+    const states = [
+      { width: 390, scheme: 'light', state: 'empty' },
+      { width: 390, scheme: 'light', state: 'filled' },
+      { width: 1_280, scheme: 'dark', state: 'empty' },
+    ];
+    expect(() => cells(states)).toThrow('call cells() once per state, or name what may be dropped');
+    process.env.FY_VISUAL_GRID = 'full';
+    expect(() => cells(states)).toThrow('differ in state');
+  });
+
+  it('lets a named key be dropped on purpose, and still throws for any other that differs', () => {
+    const looks = [
+      { name: 'a', height: 800, width: 390, scheme: 'light', look: 'genz' },
+      { name: 'b', height: 900, width: 390, scheme: 'light', look: 'studio' },
+      { name: 'c', height: 800, width: 1_280, scheme: 'dark', look: 'genz' },
+    ];
+    expect(cells(looks, { sample: ['look'] }).map(row => row.name)).toEqual(['a', 'c']);
+    process.env.FY_VISUAL_GRID = 'full';
+    expect(cells(looks, { sample: ['look'] })).toHaveLength(3);
+    expect(() => cells(looks)).toThrow('differ in look');
+    const both = [
+      { width: 390, scheme: 'light', look: 'genz', state: 'x' },
+      { width: 390, scheme: 'light', look: 'studio', state: 'y' },
+    ];
+    expect(() => cells(both, { sample: ['look'] })).toThrow('differ in state');
+  });
+
   it('refuses an empty matrix: no cell would run, so the test would pass for nothing', () => {
     expect(() => cells([])).toThrow('empty');
   });
@@ -75,7 +103,7 @@ describe('visualScene', () => {
   });
 
   it('closes the context even when the body throws, and names the page errors it saw', async () => {
-    const browser = await (await import('../support/browser/index.ts')).sharedChromium();
+    const browser = await sharedChromium();
     const before = browser.contexts().length;
     await expect(
       scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
@@ -114,6 +142,32 @@ describe('settled', () => {
       ).toBe('1');
       const running = await page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running').length);
       expect(running, 'the spinner still runs').toBe(1);
+    });
+  });
+  it('waits for content that arrives late, so it is judged with its content', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?late=400');
+      await page.waitForSelector('[data-probe]');
+      await settled(page);
+      expect(await page.locator('[data-probe-content]').count(), 'the content is drawn once settled returns').toBe(1);
+      expect(await page.locator('[data-loading]').count()).toBe(0);
+    });
+  });
+
+  it('throws, naming what is still loading, when the content never arrives', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?stuck=1');
+      await page.waitForSelector('[data-probe]');
+      await expect(settled(page, { within: 600 })).rejects.toThrow(/still loading.*data-loading|div "Loading/s);
+    });
+  });
+
+  it('throws on a region that stays aria-busy, and returns at once for a test that judges a loading state on purpose', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?stuck=1&busy=1');
+      await page.waitForSelector('[data-probe]');
+      await expect(settled(page, { within: 600 })).rejects.toThrow('still loading');
+      await settled(page, { loading: true, within: 600 });
     });
   });
 });

@@ -58,6 +58,7 @@ export { type CellLike, cells, fullGrid } from './visual-cells.ts';
 export {
   type LivePage,
   settled,
+  type SettledOptions,
   type VisualRun,
   type VisualScene,
   type VisualSceneOptions,

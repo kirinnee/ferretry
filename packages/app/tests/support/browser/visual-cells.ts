@@ -44,13 +44,49 @@ const isDark = (row: CellLike): boolean => (row.scheme ?? row.mode) === 'dark';
 /** True when the nightly run asked for every cell. */
 export const fullGrid = (): boolean => process.env.FY_VISUAL_GRID === 'full';
 
+/** Keys that may differ between two rows of one width and scheme without meaning a different state. */
+const LABEL_KEYS: readonly string[] = ['name', 'height'];
+
+export interface CellsOptions {
+  /** Row keys the sample may drop (a look, say): rows that differ ONLY in these may share a width and scheme. */
+  readonly sample?: readonly string[];
+}
+
+/**
+ * Two rows of one width and scheme that differ in something else (a state, a scene) would be silently collapsed into one by the
+ * sample: so this throws, in sample AND full mode, so the first run fails and not only the nightly one.
+ */
+const refuseDroppedState = (all: readonly CellLike[], sample: readonly string[]): void => {
+  const first = new Map<string, CellLike>();
+  for (const row of all) {
+    const key = `${String(cellWidth(row))}|${row.scheme ?? row.mode ?? ''}`;
+    const other = first.get(key);
+    if (other === undefined) {
+      first.set(key, row);
+      continue;
+    }
+    const a = other as Record<string, unknown>;
+    const b = row as Record<string, unknown>;
+    const differing = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
+      name => !LABEL_KEYS.includes(name) && JSON.stringify(a[name]) !== JSON.stringify(b[name]),
+    );
+    const dropped = differing.filter(name => !sample.includes(name));
+    if (dropped.length > 0)
+      throw new Error(
+        `cells(): two rows share width ${String(cellWidth(row))} and scheme ${row.scheme ?? row.mode ?? '?'} but differ in ${dropped.join(', ')}, and the sample would silently drop one: call cells() once per state, or name what may be dropped (cells(rows, { sample: ['${dropped[0]}'] }))`,
+      );
+  }
+};
+
 /**
  * The cells a visual test runs: the first phone-light and the first desktop-dark row (the nearest the list has when one is
- * missing), or every row under `FY_VISUAL_GRID=full`. Throws on an empty list.
+ * missing), or every row under `FY_VISUAL_GRID=full`. Throws on an empty list, and on two rows of one width and scheme that
+ * differ in anything but `name`, `height` and the keys `options.sample` names (see `refuseDroppedState`).
  */
-export function cells<Row extends CellLike>(all: readonly Row[]): readonly Row[] {
+export function cells<Row extends CellLike>(all: readonly Row[], options: CellsOptions = {}): readonly Row[] {
   if (all.length === 0)
     throw new Error('cells(): the matrix is empty, so no cell would run and the test would pass for nothing');
+  refuseDroppedState(all, options.sample ?? []);
   if (fullGrid()) return all;
   const phoneLight =
     all.find(row => isPhoneCell(row) && !isDark(row)) ??
