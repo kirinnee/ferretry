@@ -10,37 +10,49 @@
  * `FY_ROUND_SAFE_LOOKS=genz,studio` narrows the looks; `FY_ROUND_SAFE_SHOTS_DIR` keeps `<look>-<viewport>-<scheme>-<nn>-<page>.png`.
  * The pages it reached are asserted (at least the pairing pages and the first setup page) so a flow that stops early cannot pass silently.
  */
-import { beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneOrigin, sharedChromium } from '../support/browser/index.ts';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import type { Page } from 'playwright-core';
+import { cells, describeRoundMisses, roundSafeMisses, settled, visualScene } from '../support/browser/index.ts';
 import { MACHINE_A, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
 setDefaultTimeout(280_000);
 
-const shotsDir = process.env.FY_ROUND_SAFE_SHOTS_DIR ?? '';
 const onlyLooks = (process.env.FY_ROUND_SAFE_LOOKS ?? '').split(',').filter(Boolean);
-const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
-
-let browser: Browser;
-let origin = '';
-
-beforeAll(async () => {
-  browser = await sharedChromium();
-  origin = await sceneOrigin(scene);
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 120_000);
+const scene = visualScene({
+  entry: new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname,
+  server: true,
+  shots: 'ROUND_SAFE',
+  context: { reducedMotion: 'reduce' },
+});
 
 const LOOKS = [
-  { style: 'studio', palette: 'studio' },
+  // The sample takes the first phone-light and the first desktop-dark row: the two roundest looks lead, one each.
   { style: 'genz', palette: 'vaporwave' },
   { style: 'neumorphism', palette: 'afterglow' },
+  { style: 'studio', palette: 'studio' },
 ].filter(look => onlyLooks.length === 0 || onlyLooks.includes(look.style));
 const VIEWPORTS = [
-  { name: '390', width: 390, height: 844, phone: true },
-  { name: '1440', width: 1_440, height: 900, phone: false },
+  { name: '390', width: 390, height: 844 },
+  { name: '1440', width: 1_440, height: 900 },
 ] as const;
+const MATRIX = LOOKS.flatMap(look =>
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({
+      ...viewport,
+      look,
+      scheme,
+      name: `${look.style} ${viewport.name} ${scheme}`,
+    })),
+  ),
+);
+const ordered = [
+  MATRIX.find(row => row.look === LOOKS[0] && row.width === 390 && row.scheme === 'light'),
+  MATRIX.find(row => row.look === (LOOKS[1] ?? LOOKS[0]) && row.width === 1_440 && row.scheme === 'dark'),
+  ...MATRIX,
+].filter(
+  (row, at, all): row is (typeof MATRIX)[number] =>
+    row !== undefined && all.findIndex(other => other?.name === row.name) === at,
+);
 
 /** Where the person is, for a name: the flow's page key, the end page, or the onboarding screen. */
 const whereOf = async (tab: Page): Promise<string> =>
@@ -51,22 +63,12 @@ const whereOf = async (tab: Page): Promise<string> =>
     return document.querySelector('[data-pairing-stage]')?.getAttribute('data-pairing-stage') ?? 'page';
   });
 
-for (const look of LOOKS) {
-  for (const viewport of VIEWPORTS) {
-    for (const scheme of ['light', 'dark'] as const) {
-      it(`first run: ${look.style} ${viewport.name} ${scheme}`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          colorScheme: scheme,
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          reducedMotion: 'reduce',
-        });
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
+describe('first run is round-safe', () => {
+  for (const cell of cells(ordered, { sample: ['look'] })) {
+    it(`first run: ${cell.name}`, () =>
+      scene.open(cell, async (tab, run) => {
+        const { look, scheme } = cell;
+        const viewport = { name: String(cell.width) };
         tab.setDefaultTimeout(60_000);
         const visited: string[] = [];
         const failures: string[] = [];
@@ -74,25 +76,20 @@ for (const look of LOOKS) {
         /** The step bar's own count on the last flow page it was drawn on ("Step n of N"): what the flow says its length is. */
         let bar: { n: number; of: number } | undefined;
         const check = async (name: string): Promise<void> => {
-          await tab.waitForTimeout(600);
-          await tab.evaluate(async () => await document.fonts.ready);
+          await settled(tab);
           count += 1;
           const label = `${String(count).padStart(2, '0')}-${name}`;
           visited.push(name);
           const words = await tab.evaluate(() => document.querySelector('.fy-sp-progress__text')?.textContent ?? '');
           const counted = /Step (\d+) of (\d+)/u.exec(words);
           if (counted !== null) bar = { n: Number(counted[1]), of: Number(counted[2]) };
-          if (shotsDir !== '')
-            await tab.screenshot({
-              path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${label}.png`),
-              fullPage: true,
-            });
+          await run.shot(tab, `${look.style}-${viewport.name}-${scheme}-${label}`, { fullPage: true });
           const misses = await roundSafeMisses(tab);
           if (misses.length > 0) failures.push(`${label}:\n${describeRoundMisses(misses)}`);
         };
         try {
-          await tab.goto(
-            `${origin}/pair?theme=${look.palette}-${scheme}&style=${look.style}&palette=${look.palette}&mode=${scheme}`,
+          await run.goto(
+            `/pair?theme=${look.palette}-${scheme}&style=${look.style}&palette=${look.palette}&mode=${scheme}`,
           );
           await tab.waitForSelector('[data-slot="nav"], [data-slot="bottom"], .fy-main');
           await tab.evaluate(() => {
@@ -101,7 +98,7 @@ for (const look of LOOKS) {
           });
           await tab.waitForSelector('[data-pairing-stage="browse"]');
           await check('connect');
-          await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origin));
+          await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, run.origin));
           await tab.locator('[data-step-next]').click();
           await tab.locator('[data-pairing-stage="confirm"]').waitFor();
           await check('pair-confirm');
@@ -167,9 +164,7 @@ for (const look of LOOKS) {
           expect(failures, `\n${failures.join('\n')}`).toEqual([]);
         } finally {
           console.log(`first run ${look.style} ${viewport.name} ${scheme}: ${visited.join(' > ')}`);
-          await context.close();
         }
-      });
-    }
+      }));
   }
-}
+});
