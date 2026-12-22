@@ -31,7 +31,7 @@ describe('usage#0 Time: the pack', () => {
     expect(partial.say).toBe('Read so far: 5 of 6 ferrets.');
     // the name on a lane that was not read is cut to fit one line; its hover and screen reader text are the whole name
     const cut = durationLanes(
-      timePack({ lanes: [{ ...unread, name: 'helper-12', depth: 1 }] as never }),
+      timePack({ lanes: [{ ...(unread as object), name: 'helper-12', depth: 1 }] as never }),
       String,
       () => undefined,
     )[0];
