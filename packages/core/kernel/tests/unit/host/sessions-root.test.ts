@@ -240,6 +240,7 @@ describe('K1 RootHandle.internal', () => {
       'harness-history': false,
       'harness-home': false,
       worktrees: false,
+      scratch: false,
       work: false,
       imports: false,
       'project-files': false,

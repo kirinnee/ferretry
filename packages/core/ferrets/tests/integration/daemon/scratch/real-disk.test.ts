@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { chmod, lutimes, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lutimes, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 
 import { tmpdir } from 'node:os';
 import { MemoryStateFolder, diskScratchRoot } from '@ferretry/kernel/testing';

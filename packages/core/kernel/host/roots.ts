@@ -1,6 +1,3 @@
-const writable = (): void => {
-  if (readOnly) refuse('read_only');
-};
 import type { Result } from '@ferretry/std';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import { basename, dirname, join, posix, relative } from 'node:path';
@@ -2285,8 +2282,8 @@ function rootHandle(setup: HandleSetup): RootHandle {
   const scratchOwned = async (scope: Scope, folders: readonly string[], unit?: string): Promise<void> => {
     const own = async (at: string, shape: 'directory' | undefined) => {
       const found = await scope.fs.identity(at);
-      if (found === undefined && shape === undefined) return;
-      if (found === undefined || setup.daemonUid === undefined || found.owner !== setup.daemonUid) refuse('outside');
+      if (found === undefined) return shape === undefined ? undefined : refuse('outside');
+      if (setup.daemonUid === undefined || found.owner !== setup.daemonUid) refuse('outside');
       if (shape !== undefined && (found.kind !== shape || (found.mode & 0o002) !== 0)) refuse('outside');
     };
     for (const folder of folders) await own(folder, 'directory');

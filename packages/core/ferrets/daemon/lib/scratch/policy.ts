@@ -6,7 +6,7 @@ export const SCRATCH_ENDED_KEEP_MS = 7 * 24 * 60 * 60_000;
 /** Then it is held under a hidden name this long (restorable) before anything is deleted. */
 export const SCRATCH_TRASH_KEEP_MS = 24 * 60 * 60_000;
 
-export type ScratchKind = 'conversation' | 'session';
+type ScratchKind = 'conversation' | 'session';
 export interface ScratchUnit {
   readonly kind: ScratchKind;
   /** The unit's own folder, absolute. */

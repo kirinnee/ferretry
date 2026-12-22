@@ -11,8 +11,9 @@ interface Proc {
 }
 const status = (uid: number) => `Name:\tx\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`;
 
-const facts = (procs: Record<number, Proc>, platform = 'linux', own = status(1000)): HostFactsPort =>
-  ({
+type Looks = Pick<HostFactsPort, 'platform' | 'pids' | 'procFile' | 'procWorkingDirectory' | 'procFds' | 'procFdLink'>;
+const facts = (procs: Record<number, Proc>, platform = 'linux', own = status(1000)): HostFactsPort => {
+  const looks: Looks = {
     platform,
     pids: async () => Object.keys(procs).map(Number),
     procFile: async (pid, file) => {
@@ -33,7 +34,9 @@ const facts = (procs: Record<number, Proc>, platform = 'linux', own = status(100
       if (found === undefined) throw errno('ENOENT');
       return found;
     },
-  }) as unknown as HostFactsPort;
+  };
+  return looks as unknown as HostFactsPort;
+};
 
 test('nothing holds it: not in use', async () => {
   expect(

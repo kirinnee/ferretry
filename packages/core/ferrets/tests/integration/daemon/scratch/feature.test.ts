@@ -19,7 +19,7 @@ const ENDED = '11111111-2222-3333-4444-555555555555';
 const LIVE = '66666666-2222-3333-4444-555555555555';
 const old = new Date(Date.now() - 40 * DAY);
 
-const summary = (over: Partial<FerretSummary> & { id: string }): FerretSummary =>
+const summary = (over: Record<string, unknown> & { id: string }): FerretSummary =>
   ({
     state: 'stopped',
     stateAt: new Date(Date.now() - 30 * DAY).toISOString(),
