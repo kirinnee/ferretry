@@ -1023,7 +1023,8 @@
    that wants the whole area puts this class on its root: it is a column as tall as `.fy-main` inside its padding, its own scroll
    box (the list) takes what is left, and in a window lower than `min-height` (a keyboard open, large text) the page is taller than
    `.fy-main` and `.fy-main` scrolls, so everything stays in reach. */
-.fy-page-fill {
+/* Only inside `.fy-main`: the same screen drawn in the drawer or the side bar has its own slot and height, and stays as it is. */
+.fy-main .fy-page-fill {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
