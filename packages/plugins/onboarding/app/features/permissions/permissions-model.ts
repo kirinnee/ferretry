@@ -141,6 +141,8 @@ export const outcomeOf = (after: Standing, pick: Mode): Outcome =>
 export interface Item {
   readonly label: string;
   readonly before: Standing;
+  /** This press's own write was held, the read before was in effect, and the file read afterwards is that held write: only then is `before` still what applies while the change waits. */
+  readonly oldStands?: boolean | undefined;
   readonly after: Standing;
   readonly outcome: Outcome;
   /** Why the write was refused (the daemon's sentence), when it was. */
@@ -165,9 +167,13 @@ const names = (labels: readonly string[]): string => labels.join(' and ');
 
 const are = (n: number, one: string, many: string): string => (n === 1 ? one : many);
 
-/** The setting a tool stays under while a change waits, when its file said so before (`ok`); otherwise the old setting is not known. */
+/** The setting a tool stays under while a change waits: named only when it is certain (`oldStands`), else the old setting is not named. */
 const oldSetting = (item: Item): string | undefined =>
-  item.before.state === 'ok' ? (item.before.mode === 'auto' ? 'within limits' : 'acting without asking') : undefined;
+  item.oldStands === true && item.before.state === 'ok'
+    ? item.before.mode === 'auto'
+      ? 'within limits'
+      : 'acting without asking'
+    : undefined;
 
 /** Things that would say the same share one sentence: the key is the sentence with the names left out. */
 const grouped = <T>(things: readonly T[], keyOf: (thing: T) => string): readonly (readonly T[])[] => {

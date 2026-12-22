@@ -42,10 +42,10 @@ import {
 export interface PermissionsFiles {
   readonly read: (file: string) => Promise<ReadFile>;
   /**
-   * Writes the whole text against the etag it was read at; `held` when the owner has to confirm it before it takes effect. It throws
+   * Writes the whole text against the etag it was read at; `held` when the owner has to confirm it before it takes effect (`{ held }` carries the etag the held file answered with, when the machine said it). It throws
    * `FileRefused` for an answer that trying again will not change (no right to configure, a file that does not check).
    */
-  readonly write: (file: string, text: string, etag: string) => Promise<'applied' | 'held'>;
+  readonly write: (file: string, text: string, etag: string) => Promise<'applied' | 'held' | { readonly held: string }>;
   /** Settles when every write this machine's client has sent (this visit's or an earlier one's) has ended: nothing true is said about a file before. */
   readonly ended?: () => Promise<void>;
 }
@@ -236,6 +236,8 @@ export function PermissionsPage({
       const before = await readAll(tools, api);
       const refused: Record<string, { readonly words: string; readonly again: boolean; readonly unanswered: boolean }> =
         {};
+      // The etag each held write of THIS press answered with: the old setting is named only while the file still is that held write.
+      const heldAt: Record<string, string> = {};
       for (const tool of tools) {
         if (mine.over) return;
         const read = before[tool.key] as Read;
@@ -243,7 +245,8 @@ export function PermissionsPage({
         try {
           if (mine.over) return;
           const outcome = await api.write(tool.file, withMode(read.file.text, pick), read.file.etag);
-          if (outcome === 'held') heldWith.current[tool.key] = pick;
+          if (outcome !== 'applied') heldWith.current[tool.key] = pick;
+          if (typeof outcome === 'object') heldAt[tool.key] = outcome.held;
         } catch (cause) {
           refused[tool.key] = {
             words: sentenceOf(cause),
@@ -265,6 +268,12 @@ export function PermissionsPage({
         return {
           label: tool.label,
           before: was.standing,
+          // The old setting is certain only when this press's write was held, the read before was in effect, and the file now is that held write.
+          oldStands:
+            heldAt[tool.key] !== undefined &&
+            was.standing.state === 'ok' &&
+            now.standing.state === 'pending' &&
+            now.file?.etag === heldAt[tool.key],
           after: now.standing,
           outcome,
           reason: said?.words,

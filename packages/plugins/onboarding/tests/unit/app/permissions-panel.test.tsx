@@ -87,8 +87,13 @@ const clientOf = (w: World): PluginClient =>
         if (typeof w.put === 'object')
           throw Object.assign(new Error(w.put.message), { status: w.put.status, code: w.putCode ?? 'forbidden' });
         if (w.put === 'applied') w.files[body.path] = { text: body.text, etag: `${body.etag}+` };
-        else w.files[body.path] = { ...(w.files[body.path] ?? { text: '', etag: '' }), state: 'pending' };
-        return { outcome: w.put };
+        else
+          w.files[body.path] = {
+            ...(w.files[body.path] ?? { text: '', etag: '' }),
+            etag: `${body.etag}+`,
+            state: 'pending',
+          };
+        return { outcome: w.put, etag: `${body.etag}+` };
       }
       throw new Error(`no route ${route}`);
     },

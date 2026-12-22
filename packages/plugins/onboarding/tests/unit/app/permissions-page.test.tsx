@@ -59,7 +59,7 @@ const machine = (texts: Record<string, ReadFile>, behave: Record<string, Behavio
           ? file(texts[name]?.text ?? '', { pending: true, etag: `${etag}+` })
           : file(text, { etag: `${etag}+` });
       if (how === 'lost') throw new Error('The answer was lost.');
-      return how === 'held' ? 'held' : 'applied';
+      return how === 'held' ? { held: `${etag}+` } : 'applied';
     },
   };
   return { files, writes, reads, texts, behave };
@@ -222,6 +222,63 @@ describe('Next: write what is not in effect, read everything again, say only wha
     expect(await pressNext()).toBeInstanceOf(GoOnLater);
     expect(writes.length).toBe(2);
     expect(remembered.permissionAnswer).toBeUndefined();
+  });
+
+  it.each([
+    ['skip', 'auto'],
+    ['auto', 'skip'],
+  ] as const)(
+    'does not name an old setting when this press APPLIED the change and an outside change then waits (%s over %s)',
+    async (pick, was) => {
+      const { files, texts } = machine({
+        [CLAUDE]: file(`permissionMode: ${was}\n`),
+        [CODEX]: file(`permissionMode: ${was}\n`),
+      });
+      const write = files.write;
+      // Claude's write is applied; before the read that follows, an outside edit of the same file waits for the owner.
+      files.write = async (name, text, etag) => {
+        const outcome = await write(name, text, etag);
+        if (name === CLAUDE) texts[CLAUDE] = file(text, { pending: true, etag: 'etag-outside' });
+        return outcome;
+      };
+      await mountPage(files);
+      await choose(pick);
+      const first = await pressNext();
+      expect(first).toBeInstanceOf(HeldSave);
+      expect((first as Error).message).toContain(
+        'The change for Claude Code waits for your OK. Until then the old setting applies.',
+      );
+      expect((first as Error).message).not.toContain('Claude Code stays within limits');
+      expect((first as Error).message).not.toContain('Claude Code keeps acting without asking');
+    },
+  );
+
+  it('does not name the old setting when this press held the change, it was confirmed elsewhere and another edit then waits', async () => {
+    const { files, texts } = machine({ [CLAUDE]: file('permissionMode: auto\n') }, { [CLAUDE]: 'held' });
+    const write = files.write;
+    files.write = async (name, text, etag) => {
+      const outcome = await write(name, text, etag);
+      if (name === CLAUDE) texts[CLAUDE] = file('permissionMode: auto\n', { pending: true, etag: 'etag-another' });
+      return outcome;
+    };
+    await mountPage(files);
+    await choose('skip');
+    const first = await pressNext();
+    expect((first as Error).message).toContain(
+      'The change for Claude Code waits for your OK. Until then the old setting applies.',
+    );
+  });
+
+  it('does not name the old setting when the answer of the held write carries no etag', async () => {
+    const { files } = machine({ [CLAUDE]: file('permissionMode: auto\n') }, { [CLAUDE]: 'held' });
+    const write = files.write;
+    files.write = async (name, text, etag) => ((await write(name, text, etag)) === 'applied' ? 'applied' : 'held');
+    await mountPage(files);
+    await choose('skip');
+    const first = await pressNext();
+    expect((first as Error).message).toContain(
+      'The change for Claude Code waits for your OK. Until then the old setting applies.',
+    );
   });
 
   it('a CHANGED pick after a held save is a new save, not a dropped one: Claude held, then limits again writes both', async () => {

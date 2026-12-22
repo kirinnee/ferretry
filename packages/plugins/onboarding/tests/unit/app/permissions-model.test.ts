@@ -121,7 +121,10 @@ describe('going on, and the words', () => {
   });
 
   it('a held change: the shared words, and "nothing changes" only when no tool changed', () => {
-    const items = [item('Claude Code', ok('skip'), PENDING), item('Codex', ok('skip'), PENDING)];
+    const items = [
+      item('Claude Code', ok('skip'), PENDING, { oldStands: true }),
+      item('Codex', ok('skip'), PENDING, { oldStands: true }),
+    ];
     expect(verdictOf(items)).toBe('note');
     expect(wordsOf(items, 'note', HELD)).toBe(
       'The change for Claude Code and Codex waits for your OK. Until then both keep acting without asking. THE SHARED WORDS. Next goes on; until then nothing changes for your ferrets.',
@@ -129,7 +132,10 @@ describe('going on, and the words', () => {
   });
 
   it('one tool changed and the other waits: it names the one that keeps its old setting', () => {
-    const items = [item('Claude Code', ok('skip'), ok('auto')), item('Codex', ok('skip'), PENDING)];
+    const items = [
+      item('Claude Code', ok('skip'), ok('auto')),
+      item('Codex', ok('skip'), PENDING, { oldStands: true }),
+    ];
     expect(wordsOf(items, 'note', HELD)).toBe(
       'Claude Code is set. The change for Codex waits for your OK. Until then Codex keeps acting without asking. THE SHARED WORDS. Next goes on; until then Codex keeps its old setting.',
     );
@@ -204,15 +210,26 @@ describe('the words say one thing once, however many tools it is about', () => {
   });
 
   it('a held change names the old setting where it is known, and says the change waits, not the tool', () => {
-    expect(wordsOf([item('Codex', ok('auto'), PENDING)], 'note', HELD)).toContain(
+    expect(wordsOf([item('Codex', ok('auto'), PENDING, { oldStands: true })], 'note', HELD)).toContain(
       'The change for Codex waits for your OK. Until then Codex stays within limits.',
     );
     expect(
-      wordsOf([item('Claude Code', ok('auto'), PENDING), item('Codex', ok('skip'), PENDING)], 'note', HELD),
+      wordsOf(
+        [
+          item('Claude Code', ok('auto'), PENDING, { oldStands: true }),
+          item('Codex', ok('skip'), PENDING, { oldStands: true }),
+        ],
+        'note',
+        HELD,
+      ),
     ).toContain(
       'The change for Claude Code waits for your OK. Until then Claude Code stays within limits. The change for Codex waits for your OK. Until then Codex keeps acting without asking.',
     );
     expect(wordsOf([item('Codex', UNREAD, PENDING)], 'note', HELD)).toContain('Until then the old setting applies.');
+    // Not certain (the change was applied, then another waits; or the file is no longer the held write): the old setting is not named.
+    expect(wordsOf([item('Codex', ok('auto'), PENDING)], 'note', HELD)).toContain(
+      'The change for Codex waits for your OK. Until then the old setting applies.',
+    );
   });
 
   it('the closing row also says it once for tools in the same standing', () => {
