@@ -184,7 +184,7 @@ describe('the job attachment routes', () => {
       params: { ferretId: 's1', attachmentId: '' },
     });
     const wrong = await answer(routes[`POST ${AT}`], { body: JSON.stringify({ jobId: 'j1', pid: -1 }) });
-    should(nameless).have.properties({ status: 400, code: 'invalid_attachment' });
+    should(nameless).have.properties({ status: 400, code: 'invalid_attachment_id' });
     should(wrong.status).equal(400);
     should(asked).deepEqual([]);
   });
