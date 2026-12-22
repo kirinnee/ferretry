@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ANALYTICS_PRICING_RATE_SLOTS, type AnalyticsRawSession } from '../../../contract/index.ts';
+import type { CommandCostStore } from './command-costs.ts';
 import type { AnalyticsPricingRate, AnalyticsUsagePricingSnapshot } from './pricing.ts';
 import type { AnalyticsUsageRefusal } from './turn-fold.ts';
 
@@ -120,6 +121,11 @@ export interface AnalyticsIndexStore {
 /** What opening the analytics store produced, and whether anything survived the open. */
 export interface OpenedAnalyticsIndexStore {
   readonly store: AnalyticsIndexStore;
+  /**
+   * What each session's commands cost, kept in the same file and removed with the session by `store` itself (forget, drop, a
+   * session that ended again). Additive: the index version did not move for it.
+   */
+  readonly commands: CommandCostStore;
   /**
    * `true` when the file was created fresh or thrown away on open, so the daemon owes a full pass
    * rather than an incremental one. Reported rather than inferred from an empty table: an index that

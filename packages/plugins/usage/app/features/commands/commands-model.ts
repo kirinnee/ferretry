@@ -116,7 +116,11 @@ export function commandSheet(cost: CommandCost): CommandSheet {
       carried: placesOf(known(row => row.usdCarried)),
       cost: placesOf(known(commandGroupUsd, cost.otherInputUsdMicros, cost.inputUsdMicros)),
     },
-    lines: cost.rows.map(row => {
+    // Rows without a price come last, on every page: the one place that orders the rows.
+    lines: [
+      ...cost.rows.filter(row => commandGroupUsd(row) !== null),
+      ...cost.rows.filter(row => commandGroupUsd(row) === null),
+    ].map(row => {
       const floor = cut || row.unpricedRequests > 0;
       return {
         group: row.group,
@@ -172,11 +176,12 @@ export function commandSentence(cost: CommandCost): string {
     const leaders = priced.filter(entry => entry.usd === top);
     // A row with no price, or only some of one, may really be the dearest: "the most" is then claimed of what could be priced.
     // (A leader's own floor is already said by its "at least".)
-    const lead = rows.some(
+    const unpricedElsewhere = rows.some(
       row => !leaders.some(entry => entry.row === row) && (commandGroupUsd(row) === null || row.unpricedRequests > 0),
-    )
-      ? 'Of what could be priced, '
-      : '';
+    );
+    // A cut answer may be missing a whole row (what was not read was not priced either), and an unpriced row may be the
+    // dearest: one wording that is true for both.
+    const lead = cost.partial !== null || unpricedElsewhere ? 'Of what could be priced, ' : '';
     const first = leaders[0]!;
     const amount = `${isFloor(cost, first.row) ? 'at least ' : ''}${estimatedUsd(top)}`;
     // The input total is only said when it is exact; a floor is left to the table's "at least" row.

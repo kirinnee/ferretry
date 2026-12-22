@@ -118,6 +118,15 @@ export default definePlugin({
         audit: { skip: 'a read of the index' },
         guard: none('rows carry labels and working directories of ferrets, never pane or page text'),
       }),
+      route('GET /v1/usage/insights/commands', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of the index' },
+        guard: none(
+          'counts, milliseconds, dollar estimates and fixed group words per period; no command, path or tool name, and a ferret reads its own lineage only',
+        ),
+      }),
       route('GET /v1/ferrets/:ferretId/context', {
         minimum: 'operator',
         caller: 'any',

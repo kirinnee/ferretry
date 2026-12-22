@@ -866,6 +866,26 @@ describe('AnalyticsIngestionService.rebuildRequired', () => {
   });
 });
 
+describe('AnalyticsIngestionService.idle', () => {
+  it('should be idle only once a pass has run and left no session over for its cap', async () => {
+    // Arrange
+    const test = harness(
+      ['s1', 's2', 's3'].map(id => candidate({ id })),
+      async () => readEvidence([usageEvent('claude-opus-5', 10, 10)]),
+      { concurrency: 1, readsPerPass: 2 },
+    );
+
+    // Act
+    const before = test.service.idle;
+    await test.service.ingest();
+    const capped = test.service.idle;
+    await test.service.ingest();
+
+    // Assert — nothing is known before the first pass, and a pass that left sessions over is not the end of the work.
+    should([before, capped, test.service.idle]).deepEqual([false, false, true]);
+  });
+});
+
 /** Records what the service asks of its trigger. */
 class RecordingTrigger {
   readonly nudges: number[] = [];
