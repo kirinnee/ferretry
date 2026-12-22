@@ -62,7 +62,7 @@ describe.skipIf(!linux)('the call meter on a real machine', () => {
 
 /** A program that calls itself `name`: a link to bash (comm is the link's name). Its words are what the meter reads; nothing here is a real nix or direnv. */
 const bash = Bun.which('bash');
-const BURN = 'const u=()=>{const c=process.cpuUsage();return(c.user+c.system)/1000};while(u()<4000);console.log(u())';
+const BURN = 'const u=()=>{const c=process.cpuUsage();return(c.user+c.system)/1000};while(u()<8000);console.log(u())';
 
 describe.skipIf(!linux || bash === null)('the command tree on a real machine', () => {
   const dir = mkdtempSync(join(tmpdir(), 'fy-tree-'));
