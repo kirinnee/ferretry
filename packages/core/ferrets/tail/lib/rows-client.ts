@@ -109,6 +109,8 @@ interface Waiting {
   readonly pinned: Thread | undefined;
   /** Where it stands in the thread's order once posted; `undefined` while its proof is still being made. */
   order: number | undefined;
+  /** A close: it is never left out when it misses its deadline (close() already cleared the key's hold, and a stale one would outlive it). */
+  readonly urgent: boolean;
 }
 
 export function createRowsClient(deps: RowsClientDeps): RowsClient {
@@ -257,13 +259,13 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     // the ferret is only left out, so a hung walk is not started again every second.
     if (entry.order === undefined) {
       finish(id, undefined);
-      leave(entry.key);
+      if (!entry.urgent) leave(entry.key);
       return;
     }
     // The worker deadline runs from the post and the thread answers in post order, so the first post to miss it is the oldest one
     // that is waiting: the thread is stuck inside it, and nobody else is blamed for the time it took before the post.
     finish(id, undefined);
-    leave(entry.key);
+    if (!entry.urgent) leave(entry.key);
     void restart(entry.key);
   }
 
@@ -289,6 +291,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         resolve,
         thread: undefined,
         pinned,
+        urgent,
         order: undefined,
         cancel: () => undefined,
       };

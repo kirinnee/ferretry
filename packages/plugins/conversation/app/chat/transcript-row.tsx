@@ -560,10 +560,8 @@ function transcriptRhythm(
     'data-transcript-after': priorDensity,
     'data-transcript-density': density,
     'data-transcript-turn': speakerChanged ? 'true' : undefined,
-    // Where in the transcript the row begins, so a search hit can be scrolled to (`chat-search-model.ts`).
-    'data-transcript-offset': entry.offset === undefined ? undefined : String(entry.offset),
-    'data-transcript-identity': entry.sourceIdentity,
-    'data-transcript-also': entry.alsoAt === undefined ? undefined : entry.alsoAt.join(' '),
+    // The log records the row stands for (space-joined ids), so a search hit can be scrolled to (`chat-search-model.ts`).
+    'data-transcript-records': entry.records === undefined ? undefined : entry.records.join(' '),
   };
 }
 

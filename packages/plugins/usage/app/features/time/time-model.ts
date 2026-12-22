@@ -42,7 +42,7 @@ export const KIND_TONE: Readonly<Record<TimeKind, string>> = {
 export const TURN_TONE = 'var(--fg-soft)';
 
 /** The four parts of what a turn cost, in the order they are listed, with the words the page shows. */
-export const COST_PARTS = [
+const COST_PARTS = [
   { key: 'cached', word: 'Context sent again (from cache)', tone: 'var(--viz-1)' },
   { key: 'rebuilt', word: 'Cache rebuilt after a long wait', tone: 'var(--viz-4)' },
   { key: 'fresh', word: 'New text read', tone: 'var(--viz-3)' },

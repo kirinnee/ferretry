@@ -15,6 +15,7 @@ import { registryRunInstalledExemption } from './registry-run-installed-exemptio
 import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
 import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
+import { tailBrokenIdExemption } from './tail-broken-id-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
 import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
@@ -46,6 +47,21 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
+  // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    toPkg.name === '@ferretry/plugin-mcp' &&
+    [
+      ['tests/support/mcp-wrapper.ts', 'daemon/adapters/wrapper-process.ts', 'daemon'],
+      ['tests/support/mcp-wrapper.ts', 'daemon/lib/wrapper/lane.ts', 'daemon'],
+    ].some(
+      ([source, target, area]) =>
+        inside(edge) === source &&
+        to === area &&
+        resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target!),
+    ),
   // FT-13: one linked native-key proof needs the actual Claude translator, never a guessed transcript key.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&
@@ -330,6 +346,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => kiroLoginExemption(edge), // Kiro's launch SIT login
   ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
   ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
+  ({ edge }) => tailBrokenIdExemption(edge), // A broken transcript id through the real Claude translator, runtime and log writer
   ({ edge }) => tailFenceExemption(edge), // The Tail host fences its own harness homes with the kernel's pinner
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half

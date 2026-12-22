@@ -1,7 +1,8 @@
 import type { FerretPaneLimit } from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
-import type { LoginFactsApi, UsageHeadroomApi } from '../../contract/others.ts';
+import type { LoginFactsApi, UsageHeadroomApi, UsageSteadyReading } from '../../contract/others.ts';
 import type { FleetCredentialView, PackFleetFacts } from '../lib/foreign-pack.ts';
+import { busyLogins } from '../lib/steady-busy.ts';
 import { FactsUnavailableError } from '../lib/facts-unavailable.ts';
 import type { PaneLimit } from '../lib/foreign-pane-limit.ts';
 
@@ -23,6 +24,8 @@ export class WardenFleetFacts {
     private readonly now: () => string,
     /** How old a usage reading may be and still be a number (`staleAfterMs` in `warden.yaml`); unread or failing: the default. */
     private readonly staleAfterMs: () => Promise<number | undefined> = async () => undefined,
+    /** The runtimes of the ferrets working now: their logins are the BUSY ones Usage reads every 15 s. */
+    private readonly busyRuntimes: () => Promise<readonly string[]> = async () => [],
   ) {}
 
   async facts(): Promise<PackFleetFacts> {
@@ -33,13 +36,22 @@ export class WardenFleetFacts {
     if (logins === undefined)
       throw new FactsUnavailableError('the logins are not available, so no login can be chosen');
     const usage = this.usage();
-    const [catalog, tools, credentials, panes, ferrets] = await Promise.all([
+    const [catalog, tools, read, panes, ferrets] = await Promise.all([
       runtimes.catalog(),
       runtimes.tools(),
       readLogins(logins),
       usage?.paneLimits === undefined ? [] : settle(async () => (await usage.paneLimits?.()) ?? [], []),
       settle(async () => await this.ferretLimits(), []),
     ]);
+    // A busy set that cannot be read is NOT an empty one: that would demote every working login to idle, so Usage is not
+    // asked at all and the rows stay exactly as Logins gave them.
+    const busyNames = await settle<ReadonlySet<string> | undefined>(
+      async () => new Set(await this.busyRuntimes()),
+      undefined,
+    );
+    const now = this.now();
+    const credentials =
+      busyNames === undefined ? read : await withSteadyReadings(read, usage, busyLogins(catalog, busyNames), now);
     // A limit is the LOGIN's, whichever runtime's ferret hit it; a ferret that names no login is known by its runtime.
     const paneLimits = new Map<string, PaneLimit>();
     const add = (login: string, limit: PaneLimit): void => {
@@ -74,7 +86,7 @@ export class WardenFleetFacts {
       tools,
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
-      now: this.now(),
+      now,
       ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
     } as PackFleetFacts;
   }
@@ -135,4 +147,61 @@ function withLoginFacts(row: FleetCredentialView): FleetCredentialView {
     // Only an explicit `true` is a mark: anything else (absent, `false`, a string) is unmarked.
     ...(raw.allowAutoMove === true ? { allowAutoMove: true as const } : {}),
   };
+}
+
+type CredentialUsage = FleetCredentialView['usage'];
+type UsageWindow = CredentialUsage['fiveHour'];
+
+/**
+ * Usage's steady reads laid over the logins' own rows. A row replaces a login's usage only when it is a provider reading
+ * Usage stamps `freshAt` (an endpoint measured it just now) AND that stamp is newer than the evidence Logins already
+ * carries (an older or equal one is never laid over it); it then carries the stamp as its age. A cached native reading, a
+ * missing or failing Usage, a malformed row or an unparseable stamp leaves the row exactly as Logins gave it, so a number is
+ * never made fresher than it was measured and an unknown stays unknown. A newer row that leaves out a window Logins had
+ * exhausted, with its reset still ahead, never drops it: a partial answer is not a reset.
+ */
+async function withSteadyReadings(
+  credentials: readonly FleetCredentialView[],
+  usage: UsageHeadroomApi | undefined,
+  busy: readonly string[],
+  now: string,
+): Promise<readonly FleetCredentialView[]> {
+  const readings = usage?.readings;
+  if (usage === undefined || readings === undefined || credentials.length === 0) return credentials;
+  const logins = credentials.map(credential => credential.id);
+  const rows = await settle<readonly UsageSteadyReading[]>(
+    async () => await readings.call(usage, { logins, busy: busy.filter(id => logins.includes(id)) }),
+    [],
+  );
+  const fresh = new Map<string, { readonly reading: CredentialUsage; readonly freshAt: string }>();
+  for (const row of rows) {
+    if (row.source !== 'provider' || row.freshAt === undefined || Number.isNaN(Date.parse(row.freshAt))) continue;
+    if (!isRecord(row.reading) || !isRecord(row.reading.fiveHour) || !isRecord(row.reading.weekly)) continue;
+    fresh.set(row.login, { reading: row.reading as unknown as CredentialUsage, freshAt: row.freshAt });
+  }
+  return credentials.map(credential => {
+    const found = fresh.get(credential.id);
+    if (found === undefined) return credential;
+    const measured = Date.parse(credential.usage.at ?? credential.usage.provider?.at ?? '');
+    // An unparseable (or missing) stamp on the row is no evidence of its age: a valid newer stamp may replace it.
+    if (!Number.isNaN(measured) && Date.parse(found.freshAt) <= measured) return credential;
+    return {
+      ...credential,
+      usage: {
+        ...found.reading,
+        fiveHour: keptWindow(credential.usage.fiveHour, found.reading.fiveHour, now),
+        weekly: keptWindow(credential.usage.weekly, found.reading.weekly, now),
+        at: found.freshAt,
+      },
+    };
+  });
+}
+
+/** The newer row's window, unless it says nothing of it and Logins had it exhausted until a reset that has not come. */
+function keptWindow(before: UsageWindow, after: UsageWindow, now: string): UsageWindow {
+  if (after.usedPercent !== undefined || after.resetsAt !== undefined) return after;
+  const left = (before as Readonly<Record<string, unknown>>).leftPercent;
+  const exhausted = (before.usedPercent ?? 0) >= 100 || (typeof left === 'number' && left <= 0);
+  const ahead = before.resetsAt !== undefined && Date.parse(before.resetsAt) > Date.parse(now);
+  return exhausted && ahead ? before : after;
 }

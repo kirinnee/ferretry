@@ -69,7 +69,7 @@ export class FileSecretDocumentStore implements SecretDocumentStore {
     // are still there, and a person told the vault is empty will write new secrets over them.
     if (
       parsed !== undefined &&
-      Object.keys(parsed.entries).length > 0 &&
+      (Object.keys(parsed.entries).length > 0 || parsed.exportClaims !== undefined) &&
       (await this.files.readText('key')) === undefined
     )
       throw new SecretStoreError('key_missing', `${SECRETS_DOCUMENT} holds sealed secrets and ${SECRETS_KEY} is gone`);
@@ -140,5 +140,21 @@ export function parseVaultDocument(raw: string): SecretVaultDocument {
       ...(fields.kept === true ? { kept: true as const } : {}),
     };
   }
-  return { format: 1, cipher: candidate.cipher, entries: sealed };
+  const claims = candidate.exportClaims;
+  if (claims === undefined) return { format: 1, cipher: candidate.cipher, entries: sealed };
+  if (
+    claims === null ||
+    typeof claims !== 'object' ||
+    Array.isArray(claims) ||
+    typeof (claims as Record<string, unknown>).iv !== 'string' ||
+    typeof (claims as Record<string, unknown>).ciphertext !== 'string'
+  )
+    throw new SecretStoreError('unreadable', `${SECRETS_DOCUMENT} has an invalid secret-copy claim seal`);
+  const fields = claims as { iv: string; ciphertext: string };
+  return {
+    format: 1,
+    cipher: candidate.cipher,
+    entries: sealed,
+    exportClaims: { iv: fields.iv, ciphertext: fields.ciphertext },
+  };
 }

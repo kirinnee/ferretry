@@ -24,6 +24,30 @@ const died = (why: LeftWhy): LeadCause => ({
 });
 
 describe('what a lead is told about a ferret that died', () => {
+  it('should say nobody asked for a death its cause record holds no stop for, and say it once, with the time', () => {
+    // Arrange
+    const cause: LeadCause = {
+      kind: 'died',
+      dying: 'died because its terminal disappeared',
+      diedAt: '2026-12-18T10:00:00.000Z',
+      unrecorded: true,
+      outcome: { status: 'revived' },
+    };
+
+    // Act
+    const message = leadMessage(buildLeadReport(WREN, cause));
+
+    // Assert
+    should(message).containEql(
+      'died because its terminal disappeared at Dec 18, 2:00 AM PST. No stop was recorded for it, so nobody asked for this and the Warden treats it as a crash.',
+    );
+    should(message.split('No stop was recorded')).have.length(2);
+  });
+
+  it('should not say it of an ordinary death', () => {
+    should(leadMessage(buildLeadReport(WREN, died({ code: 'stopped' })))).not.containEql('No stop was recorded');
+  });
+
   it('should say it was revived, and why, with options that all have a command', () => {
     // Arrange
     const cause: LeadCause = {
@@ -398,6 +422,25 @@ describe('what a lead is told when the stop check could not end a survivor', () 
     should(report.why).containEql('the harness is unavailable');
     should(report.why).containEql('no third time');
     should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+
+  it('should say a ferret marked stopped was still running, and offer the stop while it still is', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'survived', reason: 'its pane is still open', ended: false },
+    });
+    should(report.happened).equal('wren was marked stopped, but it was still running: its pane is still open.');
+    should(report.why).containEql('never signals a process itself');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+
+  it('should offer nothing when the survivor has ended since', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'survived', reason: 'its pane is still open', ended: true },
+    });
+    should(report.why).containEql('has ended since');
+    should(report.options).eql([]);
   });
 });
 

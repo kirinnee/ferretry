@@ -125,8 +125,16 @@ export function createIdentitySigner(
       return { daemonId: key.daemonId, publicKey: toBase64Url(key.publicKeySpki), signature: toBase64Url(signature) };
     },
     signSecretOffer: async (request: SecretOfferSignRequest): Promise<SignedSecretOffer> => {
-      for (const field of [request.importId, request.publicKey, request.expiresAt])
+      for (const field of [
+        request.importId,
+        request.publicKey,
+        request.expiresAt,
+        request.sourceDaemonId,
+        request.scope,
+      ])
         if (typeof field !== 'string' || field === '') throw new TypeError('every offer field must be named');
+      if (request.names.length === 0 || request.names.some(name => typeof name !== 'string' || name === ''))
+        throw new TypeError('an offer must name the secrets it is for');
       if (!Number.isInteger(request.v)) throw new TypeError('the offer version must be a whole number');
       const identityKey = toBase64Url(key.publicKeySpki);
       const fields = {
@@ -136,6 +144,9 @@ export function createIdentitySigner(
         identityKey,
         publicKey: request.publicKey,
         expiresAt: request.expiresAt,
+        sourceDaemonId: request.sourceDaemonId,
+        scope: request.scope,
+        names: request.names,
       };
       const signature = await key.sign(secretOfferSignedBytes(fields));
       return { daemonId: key.daemonId, identityKey, signature: toBase64Url(signature) };

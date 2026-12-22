@@ -32,7 +32,7 @@ const formatterFor = (zone: string, options: Intl.DateTimeFormatOptions): Intl.D
 };
 
 /** The calendar day an instant falls on in `zone`, as a sortable key. */
-export const dayKey = (epochMs: number, zone: string): string =>
+const dayKey = (epochMs: number, zone: string): string =>
   formatterFor(zone, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(epochMs);
 
 export interface ClockStyle {

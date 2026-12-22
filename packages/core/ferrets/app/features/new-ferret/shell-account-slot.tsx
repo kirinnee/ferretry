@@ -27,11 +27,9 @@ export function ShellAccountSlot({ daemon, slot, fallback }: AccountSlotProps): 
     const next = holdsPicker(root.current, NEW_FERRET_ACCOUNT_SLOT);
     if (next !== picker) setPicker(next);
   });
-  // The page draws nothing of the form until this machine has been read (`formDrawn`), so the roster arriving moves
-  // nothing below Runtime; the well can therefore be exactly as tall as what it holds: the picker, the typed fallback
-  // or the "no runtime" notice. It is a quiet well so a short readout still reads as one field.
+  // No box of its own: the picker is one control of the form's grid, as wide and as tall as the ones beside it.
   return (
-    <div className="rounded-panel border border-border bg-surface-2 p-panel" data-runtime-slot="" ref={root}>
+    <div data-runtime-slot="" ref={root}>
       <PanelSlot daemon={daemon} props={{ ...slot }} slot={NEW_FERRET_ACCOUNT_SLOT} />
       {picker ? null : fallback}
     </div>

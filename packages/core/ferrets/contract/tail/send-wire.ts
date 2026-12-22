@@ -90,10 +90,13 @@ export const DeliveredSchema = z.object({
 });
 export type DeliveredWire = z.infer<typeof DeliveredSchema>;
 
+/** The longest record id a wire accepts: a row or a proof whose id is longer would never reach a chat. One fact, used by every schema below and by the runtime's id boundary. */
+export const RECORD_ID_MAX = 512;
+
 export const ProofEventSchema = z.object({
   ferretId: FerretNameSchema,
   key: z.string().min(1).max(512),
-  recordId: z.string().min(1).max(512),
+  recordId: z.string().min(1).max(RECORD_ID_MAX),
   via: z.enum(['transcript', 'protocol-echo']),
 });
 export type ProofEventWire = z.infer<typeof ProofEventSchema>;

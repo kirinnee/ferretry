@@ -3,6 +3,7 @@ import {
   type ConversationLeaseDisk,
   ConversationLeaseRecordSchema,
   type HistoryHarness,
+  type ProcessProbe,
 } from '../../../contract/conversation-lease.ts';
 
 /**
@@ -30,6 +31,17 @@ export class MemoryLeaseDisk implements ConversationLeaseDisk {
     return [...this.files.keys()]
       .filter(key => key.startsWith(`${harness}/`))
       .map(key => key.slice(harness.length + 1));
+  }
+  /** When each lease was last written, by `harness/conversation`; a test sets one to age a lease. */
+  readonly modified = new Map<string, number>();
+  async modifiedAt(harness: HistoryHarness, conversation: ConversationId): Promise<number | undefined> {
+    const key = `${harness}/${conversation}`;
+    return this.files.has(key) ? (this.modified.get(key) ?? Date.now()) : undefined;
+  }
+  async probe(pid: number): Promise<ProcessProbe> {
+    return (await this.startOf(pid)) === undefined
+      ? { state: 'gone' }
+      : { state: 'running', start: await this.startOf(pid) };
   }
   async startOf(pid: number): Promise<number | undefined> {
     return this.gone.has(pid) ? undefined : 1;

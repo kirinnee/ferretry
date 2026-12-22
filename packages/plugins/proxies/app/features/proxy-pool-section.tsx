@@ -1,17 +1,21 @@
 import { SettingField, SettingFieldset, SettingSaveBar } from '@ferretry/app';
-import { Button, SecretInput, SetupNote, SetupSection, useSecretField } from '@ferretry/app/ui';
-import { useState } from 'react';
-import { PROXY_NAME, proxyUrlProblem } from '../../contract/index.ts';
+import { ActionRow, Button, SecretInput, SetupNote, SetupSection, useSecretField } from '@ferretry/app/ui';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PROXY_NAME, type ProxySignInBinding, proxyUrlProblem } from '../../contract/index.ts';
 import {
   browserProxyAddress,
   type CallClient,
+  fileSignIn,
+  proxyEntry,
   type ProxiesChange,
   type ProxiesDocument,
-  putSecret,
+  readProxies,
   reasonOf,
   secretNamesFor,
 } from '../lib/proxies-config.ts';
 import { type Outcome, OutcomeNotes } from './outcome.tsx';
+import { ProxyRemove } from './proxy-remove.tsx';
+import { ProxyRowSignIn } from './proxy-row-sign-in.tsx';
 
 /** Why the typed proxy cannot be added yet, or `undefined` when it can. Never repeats an address or a value. */
 function addProblem(name: string, url: string, taken: ReadonlySet<string>, half: boolean): string | undefined {
@@ -23,17 +27,25 @@ function addProblem(name: string, url: string, taken: ReadonlySet<string>, half:
   return half ? 'A proxy that signs in needs both a username and a password.' : undefined;
 }
 
+/** How often a held add looks at whether the owner has confirmed it. */
+const CONFIRM_POLL_MS = 3_000;
+
 /** "Proxy pool": the proxies a machine or a browser identity may use, and + Add. The sign-in is write-only: it goes to the secret store. */
 export function ProxyPoolSection({
   client,
   document,
   mayChange,
   save,
+  reload,
+  confirmPollMs = CONFIRM_POLL_MS,
 }: {
   readonly client: CallClient;
   readonly document: ProxiesDocument;
   readonly mayChange: boolean;
   readonly save: (change: ProxiesChange) => Promise<Outcome>;
+  /** Reads the file and the pool again, after something outside a save changed them. */
+  readonly reload: () => void;
+  readonly confirmPollMs?: number;
 }) {
   const user = useSecretField();
   const pass = useSecretField();
@@ -42,7 +54,14 @@ export function ProxyPoolSection({
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<{
+    readonly name: string;
+    readonly entry: ReturnType<typeof proxyEntry>;
+  } | null>(null);
+  /** The proxy a held add is waiting on: its sign-in stays in the boxes (never sent, never kept) until the owner confirms it. */
+  const [awaiting, setAwaiting] = useState<({ readonly name: string } & ProxySignInBinding) | null>(null);
+  const boxes = useRef({ user, pass });
+  boxes.current = { user, pass };
   const taken = new Set(document.status.pool.map(one => one.name));
   const half = user.filled !== pass.filled;
   const problem = addProblem(name, url, taken, half);
@@ -50,40 +69,116 @@ export function ProxyPoolSection({
   const dirty = name !== '' || url !== '' || user.filled || pass.filled;
   const edited = (): void => setOutcome(null);
 
+  /** One attempt for the approved entry. Fresh input on its row handles any refusal. */
+  const fileTyped = useCallback(
+    async (proxy: string, binding: ProxySignInBinding): Promise<Outcome> => {
+      const { user: username, pass: password } = boxes.current;
+      try {
+        await fileSignIn(client, proxy, username.read(), password.read(), binding);
+      } catch (caught) {
+        // A name that already holds a secret is never replaced here, so the approved row cannot help: Secrets can.
+        const held = (caught as { readonly code?: unknown } | null)?.code === 'secret_exists';
+        return {
+          kind: 'refused',
+          sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} ${held ? 'Change it in Secrets.' : 'Enter it again on the approved row.'}`,
+        };
+      } finally {
+        username.clear();
+        password.clear();
+      }
+      return { kind: 'saved' };
+    },
+    [client],
+  );
+
   const add = async (): Promise<void> => {
     setBusy(true);
-    const names = secretNamesFor(name);
     const signsIn = user.filled && pass.filled;
     try {
-      // The file goes first and names the sign-in only by reference, so a refused add files nothing: there is nothing to
-      // take back, and a secret of the same name that was already there is never touched.
-      const result = await save({ add: { name, url: url.trim(), ...(signsIn ? { signIn: names } : {}) } });
-      if (result.kind !== 'refused') {
-        // The sign-in goes straight to the secret store and the boxes are emptied; the file only has the two references.
-        if (signsIn) {
-          await putSecret(client, names.user, user.read());
-          await putSecret(client, names.pass, pass.read());
-          user.clear();
-          pass.clear();
-        }
-        setName('');
-        setUrl('');
-      }
-      setOutcome(result);
-    } catch (caught) {
-      setOutcome({
-        kind: 'refused',
-        sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} Remove it and add it again.`,
+      // The file goes first and names the sign-in only by reference, so a refused add files nothing. The daemon files the
+      // sign-in itself, and only for a proxy in effect: a held add waits here (the boxes keep the values) until the owner
+      // confirms it, so one that is declined leaves no secret behind.
+      const result = await save({
+        add: { name, url: url.trim(), ...(signsIn ? { signIn: secretNamesFor(name) } : {}) },
       });
+      if (result.kind === 'refused') return setOutcome(result);
+      const proxy = name;
+      setName('');
+      setUrl('');
+      if (!signsIn) return setOutcome(result);
+      const names = secretNamesFor(proxy);
+      const binding = {
+        revision: result.revision ?? '',
+        entry: { url: url.trim(), username: `\${secret:${names.user}}`, password: `\${secret:${names.pass}}` },
+        request: crypto.randomUUID(),
+      };
+      if (result.kind === 'pending') {
+        setAwaiting({ name: proxy, ...binding });
+        return setOutcome(result);
+      }
+      setOutcome(await fileTyped(proxy, binding));
+      reload();
+    } catch (caught) {
+      setOutcome({ kind: 'refused', sentence: reasonOf(caught) });
     } finally {
       setBusy(false);
     }
   };
 
-  const removeProxy = async (proxy: string): Promise<void> => {
-    const result = await save({ remove: proxy });
-    setRemoved(result.kind === 'refused' ? result.sentence : null);
-  };
+  // A held add: look until the owner has confirmed the proxy (file its sign-in) or the hold is gone without it (declined).
+  useEffect(() => {
+    if (awaiting === null) return;
+    let live = true;
+    // One look at a time, and none after it has decided: a second look must not file the sign-in again.
+    let looking = false;
+    const look = async (): Promise<void> => {
+      if (looking) return;
+      looking = true;
+      try {
+        const now = await readProxies(client);
+        if (!live) return;
+        const entry = proxyEntry(now.text, awaiting.name);
+        const matches =
+          now.etag === awaiting.revision &&
+          entry?.url === awaiting.entry.url &&
+          entry?.username === awaiting.entry.username &&
+          entry?.password === awaiting.entry.password;
+        if (!matches || (now.waiting.length === 0 && !now.status.pool.some(one => one.name === awaiting.name))) {
+          live = false;
+          setAwaiting(null);
+          boxes.current.user.clear();
+          boxes.current.pass.clear();
+          setOutcome({
+            kind: 'refused',
+            sentence: `The proxy ${awaiting.name} was not confirmed as saved, so no sign-in was stored.`,
+          });
+          reload();
+        } else if (now.waiting.length === 0) {
+          live = false;
+          setAwaiting(null);
+          const complete = boxes.current.user.filled && boxes.current.pass.filled;
+          setOutcome(
+            complete
+              ? await fileTyped(awaiting.name, awaiting)
+              : {
+                  kind: 'refused',
+                  sentence: `The proxy ${awaiting.name} is approved. Enter its sign-in on the row below.`,
+                },
+          );
+          reload();
+        }
+      } catch {
+        // The next look tries again.
+      } finally {
+        looking = false;
+      }
+    };
+    const timer = setInterval(() => void look(), confirmPollMs);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [awaiting, client, reload, confirmPollMs, fileTyped]);
 
   const copyFromBrowser = (): void => {
     setCopyNote(null);
@@ -111,46 +206,70 @@ export function ProxyPoolSection({
         </p>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0" data-proxy-pool="">
-          {document.status.pool.map(one => (
-            <li
-              key={one.name}
-              className="kt-panel flex min-w-0 flex-wrap items-center gap-2 p-panel"
-              data-proxy-row={one.name}
-            >
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <code className="text-row font-semibold text-fg">{one.name}</code>
-                <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-muted">
-                  {one.url} · {one.signsIn ? 'signs in' : 'no sign-in'}
-                </span>
-                {one.usable ? null : (
-                  <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-warn" data-proxy-problem="">
-                    Cannot be used: {one.problem}
-                  </span>
-                )}
-              </div>
+          {document.status.pool.map(one => {
+            const remove = (
               <Button
                 type="button"
-                size="sm"
+                size="lg"
+                variant="destructive-quiet"
                 disabled={!mayChange}
                 aria-label={`Remove the proxy ${one.name}`}
                 data-proxy-remove={one.name}
                 onClick={() => {
-                  setRemoved(null);
-                  void removeProxy(one.name);
+                  setRemoving({ name: one.name, entry: proxyEntry(document.text, one.name) });
                 }}
               >
                 Remove
               </Button>
-            </li>
-          ))}
+            );
+            return (
+              <li
+                key={one.name}
+                className="kt-panel flex min-w-0 flex-wrap items-center gap-2 p-panel"
+                data-proxy-row={one.name}
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <code className="text-row font-semibold text-fg">{one.name}</code>
+                  <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-muted">
+                    {one.url} · {one.signsIn ? 'signs in' : 'no sign-in'}
+                  </span>
+                  {one.usable ? null : (
+                    <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-warn" data-proxy-problem="">
+                      Cannot be used: {one.problem}
+                    </span>
+                  )}
+                </div>
+                {one.signsIn && !one.usable && document.waiting.length === 0 ? (
+                  <ProxyRowSignIn
+                    key={`${one.name}@${document.etag}`}
+                    client={client}
+                    name={one.name}
+                    entry={proxyEntry(document.text, one.name)}
+                    revision={document.etag}
+                    mayChange={mayChange}
+                    reload={reload}
+                    remove={remove}
+                  />
+                ) : (
+                  <ActionRow primary={remove} />
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
-      {removed === null ? null : (
-        <SetupNote live tone="warn" name="proxy-remove-refusal">
-          {removed}
-        </SetupNote>
+      {removing === null ? null : (
+        <ProxyRemove
+          key={removing.name}
+          client={client}
+          name={removing.name}
+          entry={removing.entry}
+          poolText={document.text}
+          remove={() => save({ remove: removing.name })}
+          close={() => setRemoving(null)}
+        />
       )}
-      <SettingFieldset saving={busy} className="flex max-w-[28rem] flex-col gap-3">
+      <SettingFieldset saving={busy || awaiting !== null} className="flex max-w-[28rem] flex-col gap-3">
         <SettingField label="New proxy name">
           {({ id }) => (
             <input
@@ -213,23 +332,32 @@ export function ProxyPoolSection({
           </p>
         )}
         <p className="m-0 text-meta leading-base text-muted">
-          A new proxy is held for you to confirm, because it sees every site that goes through it.
+          A new proxy is held for you to confirm, because it sees every site that goes through it. Its sign-in is stored
+          only once it is in effect, and never over a secret that is already there.
         </p>
       </SettingFieldset>
+      {awaiting === null ? null : (
+        <SetupNote live tone="warn" name="proxy-add-waiting">
+          The proxy {awaiting.name} waits for your confirmation. Keep this page open to finish its sign-in after
+          approval, or enter fresh input on its approved row later. Nothing is stored if you decline.
+        </SetupNote>
+      )}
       <OutcomeNotes outcome={outcome} name="proxy-add" />
       <SettingSaveBar
         dirty={dirty}
         saving={busy}
         saved={outcome?.kind === 'saved' && !dirty}
-        blocked={!ready || !mayChange}
+        blocked={!ready || !mayChange || awaiting !== null}
         saveLabel="Add proxy"
         saveMarks={{ 'data-proxy-add-save': '' }}
+        discardMarks={{ 'data-proxy-add-discard': '' }}
         onSave={() => void add()}
         onDiscard={() => {
           setName('');
           setUrl('');
           user.clear();
           pass.clear();
+          setAwaiting(null);
           setOutcome(null);
         }}
       />

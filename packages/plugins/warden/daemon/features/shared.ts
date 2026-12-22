@@ -50,6 +50,9 @@ export const WARDEN_LIVENESS_TICK_SECONDS = 30;
 /** How often the stop check looks for a stop whose grace has run out. */
 export const STOP_CHECK_TICK_SECONDS = 5;
 
+/** How often Warden tells Usage which logins are busy (Usage reads those every 15 s, so it must hear within one cadence). */
+export const STEADY_BUSY_TICK_SECONDS = 15;
+
 /** The longest the stop check waits, inside Ferrets' queue, for the owner-hold reads before it reads the answer as held. */
 const STOP_CHECK_HOLD_BOUND_MS = 5_000;
 
@@ -78,6 +81,7 @@ export function scalars(data: Readonly<Record<string, unknown>>): Record<string,
 }
 
 export interface WardenBindings {
+  mcpOutdated: () => Promise<readonly { ferret: string; servers: string[] }[]>;
   takeSample: (target: { readonly id: string }) => Promise<LivenessSample>;
   liveness: WardenLivenessMonitor;
   monitorOn: () => boolean;

@@ -133,6 +133,15 @@ describe('SessionTerminalDeck close ask', () => {
       await page.unmount();
     });
 
+    test('a close the host already asked about (one question for several tabs) skips this ask only', async () => {
+      const { deck, store, page } = await openTab({ by: 'ferret', name: 'Kit' });
+      await interact(() => void store.close(key, { asked: true }));
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(deck.closed).toEqual([FIRST]);
+      await page.unmount();
+    });
+
     test('Close ends the shell and drops the tab', async () => {
       const { deck, store, page } = await openTab({ by: 'job', name: 'vim' });
       await interact(() => void store.close(key));
