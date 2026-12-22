@@ -160,6 +160,27 @@ export function TreeCanvas({
   const note = heldBack(layout.nodes.length, nodes.size, 'ferrets');
   return (
     <div className="fy-pk-canvas-wrap">
+      <div className="fy-pk-controls" data-pack-control="">
+        <Button
+          aria-label="Zoom out"
+          onClick={() => setView(current => zoomAt(current, middle(), 1 / 1.2))}
+          size="sm"
+          variant="quiet"
+        >
+          −
+        </Button>
+        <Button
+          aria-label="Zoom in"
+          onClick={() => setView(current => zoomAt(current, middle(), 1.2))}
+          size="sm"
+          variant="quiet"
+        >
+          +
+        </Button>
+        <Button onClick={fit} size="sm" variant="quiet">
+          Fit
+        </Button>
+      </div>
       <div
         aria-label="Pack tree. Drag with a mouse or use two fingers to pan, Ctrl or ⌘ and scroll or two fingers to zoom, arrow keys to pan, plus and minus to zoom, 0 to fit."
         className="fy-pk-canvas"
@@ -246,27 +267,6 @@ export function TreeCanvas({
             {tipped.last.text}
           </div>
         )}
-        <div className="fy-pk-controls" data-pack-control="">
-          <Button
-            aria-label="Zoom out"
-            onClick={() => setView(current => zoomAt(current, middle(), 1 / 1.2))}
-            size="sm"
-            variant="quiet"
-          >
-            −
-          </Button>
-          <Button
-            aria-label="Zoom in"
-            onClick={() => setView(current => zoomAt(current, middle(), 1.2))}
-            size="sm"
-            variant="quiet"
-          >
-            +
-          </Button>
-          <Button onClick={fit} size="sm" variant="quiet">
-            Fit
-          </Button>
-        </div>
       </div>
       <p className="fy-pk-hint" data-pack-legend="">
         Arrow → = "started" (from the ferret that started it to the one it started) · underline = context used (now for

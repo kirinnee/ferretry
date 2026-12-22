@@ -479,13 +479,12 @@
   opacity: 0.7;
   text-transform: uppercase;
 }
+/* The zoom and Fit buttons are a strip ABOVE the canvas, never over it: a card at the top right is never covered. */
 .fy-pk-controls {
   display: flex;
   gap: 2px;
-  position: absolute;
-  right: 6px;
-  top: 6px;
-  z-index: 3;
+  justify-content: flex-end;
+  padding-bottom: 4px;
 }
 
 /* ── the ledger: one dense table, hairlines only ── */
@@ -740,13 +739,6 @@
   padding-left: 14px;
 }
 
-/* The Fit and zoom buttons sit over the canvas, and over a card when the tree is tall: they carry their own ground. */
-.fy-pk-controls {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  padding: 2px;
-}
 /* One more line per row of the list: turns, tokens and context, and the "You are here" badge beside "started by". */
 .fy-pk-prow-f {
   color: var(--muted);
@@ -772,4 +764,8 @@
 /* The figures line breaks between its three facts, never inside one ("context 81% / now"). */
 .fy-pk-prow-f > span {
   white-space: nowrap;
+}
+/* "N ferrets above are not counted" is said in every column, a phone's too (the not-priced note beside it is the one a phone folds away). */
+.fy-pk-above-note {
+  color: var(--muted);
 }
