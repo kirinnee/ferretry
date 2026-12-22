@@ -50,7 +50,16 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
   const asked: { reported: string; bound: string }[] = [];
   const homes: string[] = [];
   /** `home` is the conversation the harness's own home names now: a launch on OLD wrote it. */
-  const control = { home: OLD, homeFails: false, pid: 1001 as number | undefined, moveFails: false, moves: 0 };
+  const control = {
+    home: OLD,
+    holdersFail: false,
+    claimFails: false,
+    onExclusive: undefined as (() => void) | undefined,
+    homeFails: false,
+    pid: 1001 as number | undefined,
+    moveFails: false,
+    moves: 0,
+  };
   let answered = 0;
   base.harness.followedConversation = async ({ reported, bound }) => {
     asked.push({ reported, bound });
@@ -66,11 +75,15 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     return changed;
   };
   const sleeps: number[] = [];
+  const warns: string[] = [];
   const queued: FerretId[] = [];
   let onSleep: (() => Promise<void>) | undefined;
   /** The lease port as the follower sees it, with the one failure a test can switch on. */
   const port: FerretLaunchLeases = {
-    claimConversation: async (ferret, conversation) => await leases.claimConversation(ferret, conversation),
+    claimConversation: async (ferret, conversation) => {
+      if (control.claimFails) throw new Error('the lease store cannot be read');
+      await leases.claimConversation(ferret, conversation);
+    },
     moveConversationToPane: async (ferret, conversation, pid) => {
       control.moves += 1;
       if (control.moveFails) throw new Error('the lease store is busy');
@@ -82,25 +95,31 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
   const make = () =>
     new FollowedConversations({
       record: ferret => base.registry.get(ferret),
-      holdersOf: (conversation, except) =>
-        base.registry
+      holdersOf: (conversation, except) => {
+        if (control.holdersFail) throw new Error('registry offline');
+        return base.registry
           .list()
           .filter(
             summary => summary.id !== except && base.registry.get(summary.id)?.harnessConversation === conversation,
           )
-          .map(summary => summary.id),
+          .map(summary => summary.id);
+      },
       harness: () => base.harness,
       leases: port,
       panePid: async () => control.pid,
       exclusive: async (ferret, work) => {
         queued.push(ferret);
-        return await service.exclusive(ferret, work);
+        return await service.exclusive(ferret, async () => {
+          control.onExclusive?.();
+          return await work();
+        });
       },
       recordFollowed: async (ferret, from, to, change) =>
         await service.recordFollowedConversation(ferret, from, to, change),
       history: async (_ferret, type, data) => {
         base.history.push({ type, data });
       },
+      warn: sentence => void warns.push(sentence),
       sleep: async ms => {
         sleeps.push(ms);
         await onSleep?.();
@@ -128,6 +147,7 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     asked,
     homes,
     control,
+    warns,
     sleeps,
     queued,
     runningOn,
@@ -540,6 +560,111 @@ describe('two reports and a launch that changes meanwhile', () => {
     expect(w.recorded()).toBe(OLD);
     expect(w.homes).toEqual([]);
     expect(w.asked).toHaveLength(1);
+  });
+});
+
+describe('what goes wrong is said, once, and changes nothing', () => {
+  test('a report that cannot be judged at all is warned about, and the route never waits for it', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.holdersFail = true;
+
+    w.follower.seen(w.id, NEW);
+    // The condition is the warning itself: the judgment ran in the background.
+    for (let at = 0; at < 200 && w.warns.length === 0; at += 1) await Bun.sleep(1);
+
+    expect(w.warns).toEqual([`the conversation ${NEW} reported by ${w.id} could not be judged: registry offline`]);
+    expect(w.recorded()).toBe(OLD);
+  });
+
+  test('a harness that cannot prove it, or throws, says so in the journal and follows nothing', async () => {
+    const w = world();
+    await w.runningOn();
+    w.harness.followedConversation = async () => {
+      throw new Error('boom');
+    };
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('not-followed');
+
+    expect(w.only('session.conversation_not_followed')).toEqual([
+      { type: 'session.conversation_not_followed', data: { to: NEW, why: 'the harness could not prove it' } },
+    ]);
+    expect(w.recorded()).toBe(OLD);
+  });
+
+  test('a lease store that cannot be read refuses with its own sentence, not a ferret’s', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.claimFails = true;
+
+    expect(await w.follower.follow(w.id, NEW)).toBe('not-followed');
+
+    expect(w.only('session.conversation_not_followed')).toEqual([
+      {
+        type: 'session.conversation_not_followed',
+        data: { to: NEW, why: 'whether another session is writing that conversation could not be checked' },
+      },
+    ]);
+    expect(w.recorded()).toBe(OLD);
+    expect(w.homes).toEqual([]);
+  });
+
+  test('a home that cannot be written, and leases that cannot be moved, are warned about with their reason', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.homeFails = true;
+    await w.follower.follow(w.id, NEW);
+    expect(w.warns).toEqual([`${w.id} went on in ${NEW}, but its home could not be updated yet: disk full`]);
+
+    w.control.homeFails = false;
+    w.control.moveFails = true;
+    await w.follower.follow(w.id, NEW);
+    expect(w.warns.at(-1)).toBe(
+      `${w.id} went on in ${NEW}, but its leases could not be moved yet: the lease store is busy`,
+    );
+  });
+
+  test('a ferret relaunched between a report of the held id and its turn in the queue is left alone', async () => {
+    const w = world();
+    await w.runningOn();
+    w.control.onExclusive = () => {
+      w.registry.put({ ...(w.registry.get(w.id) as FerretRecord), launchCount: 9 });
+      w.control.onExclusive = undefined;
+    };
+
+    expect(await w.follower.follow(w.id, OLD)).toBe('superseded');
+
+    expect(w.homes).toEqual([]);
+  });
+
+  test('a record that moved to another conversation than the unfinished switch is not finished by its old journal', async () => {
+    const w = world();
+    const running = await w.runningOn();
+    w.control.homeFails = true;
+    await w.follower.follow(w.id, NEW);
+    // Something else moved the record on (a launch resumed another conversation): the memory of NEW is not THIRD's.
+    w.registry.put({ ...(w.registry.get(w.id) as FerretRecord), harnessConversation: THIRD });
+    w.control.homeFails = false;
+
+    expect(await w.follower.follow(w.id, THIRD)).toBe('same');
+
+    expect(w.only('session.conversation_followed')).toEqual([
+      { type: 'session.conversation_followed', data: { to: THIRD } },
+    ]);
+    expect(running.handle).toBeDefined();
+  });
+
+  test('only the last few hundred refusals are remembered: an old id is journalled again, a recent one is not', async () => {
+    const w = world([{ proved: false, why: 'no' }]);
+    await w.runningOn();
+
+    for (let at = 0; at < 300; at += 1) await w.follower.follow(w.id, `other-${String(at)}`);
+    await w.follower.follow(w.id, 'other-299');
+    await w.follower.follow(w.id, 'other-0');
+
+    const to = w.only('session.conversation_not_followed').map(event => event.data.to);
+    expect(to.filter(id => id === 'other-299')).toHaveLength(1);
+    expect(to.filter(id => id === 'other-0')).toHaveLength(2);
   });
 });
 

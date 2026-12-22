@@ -153,8 +153,8 @@ export class FollowedConversations {
     | { readonly proved: true; readonly cleared: boolean; readonly size: number }
     | { readonly proved: false; readonly why: string }
   > {
-    let why = 'no proof was given';
-    for (let attempt = 0; attempt <= FOLLOW_RETRY_MS.length; attempt += 1) {
+    // Ends inside: after the last wait of FOLLOW_RETRY_MS there is no `wait` left, and the answer is returned as it is.
+    for (let attempt = 0; ; attempt += 1) {
       const held = this.deps.record(ferret);
       if (held === undefined || !sameLaunch(held, first))
         return { proved: false, why: 'the ferret was relaunched or stopped meanwhile' };
@@ -169,12 +169,10 @@ export class FollowedConversations {
         return { proved: false, why: 'the harness could not prove it' };
       }
       if (answer.proved) return answer;
-      why = answer.why;
       const wait = FOLLOW_RETRY_MS[attempt];
-      if (answer.missing !== true || wait === undefined) return { proved: false, why };
+      if (answer.missing !== true || wait === undefined) return { proved: false, why: answer.why };
       await this.deps.sleep(wait);
     }
-    return { proved: false, why };
   }
 
   async #heal(
