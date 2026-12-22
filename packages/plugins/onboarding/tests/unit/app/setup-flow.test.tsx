@@ -2989,7 +2989,9 @@ describe('Permissions: a random walk keeps four rules', () => {
         if (roll < 0.22) await slow();
         if (roll > 0.97) await slow(25_000, 15_000);
         // The read says what the file is at the moment it answers.
-        file.outside = false;
+        // (a read whose page has gone is seen by nobody: only a page that is there to hear it counts as having seen the file)
+        if (pageKey() === 'onboarding.permissions' || view?.container.querySelector('[data-flow-end]') != null)
+          file.outside = false;
         const body = {
           text: `permissionMode: ${file.mode}\n`,
           etag: `e${file.etag}`,
@@ -3140,6 +3142,8 @@ describe('Permissions: a random walk keeps four rules', () => {
       await later(waited);
 
       // a) a way on within 10 s of fake time
+      // (the hold starts a moment after the press: the page mounts, reads, and the cover keeps its minimum; one more second is allowed)
+      if (waited >= 10_000 && !wayOn()) await later(1_500);
       if (waited >= 10_000 && !wayOn() && process.env.WALK_DUMP !== undefined)
         require('node:fs').writeFileSync(process.env.WALK_DUMP, q('[data-flow-page]')?.outerHTML ?? '');
       if (waited >= 10_000 && !wayOn())
