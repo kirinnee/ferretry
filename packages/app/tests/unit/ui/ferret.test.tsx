@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { BrandMark } from '../../../src/ui/brand-mark.tsx';
 import { Ferret } from '../../../src/ui/ferret/ferret.tsx';
@@ -12,12 +12,18 @@ const svgOf = (view: Mounted, index = 0): SVGSVGElement => {
 
 describe('Ferret', () => {
   let view: Mounted | undefined;
+  // happy-dom's own `matchMedia` is put back, not deleted: one process runs every unit file, and a later file calls it.
+  let matchMedia: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    matchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+  });
   afterEach(async () => {
     await view?.unmount();
     view = undefined;
     delete document.documentElement.dataset.motion;
     Reflect.deleteProperty(document, 'visibilityState');
-    Reflect.deleteProperty(window, 'matchMedia');
+    if (matchMedia === undefined) Reflect.deleteProperty(window, 'matchMedia');
+    else Object.defineProperty(window, 'matchMedia', matchMedia);
   });
 
   it('draws every pose, decorative, with no script, style or foreign markup in it', async () => {
