@@ -5,7 +5,15 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, noteClientDaemon } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
@@ -19,7 +27,10 @@ import { spec } from '../support/watch-rig.ts';
 ensureDom();
 
 let mounted: Mounted | null = null;
+let clock: ManualClock | undefined;
 afterEach(async () => {
+  clock?.restore();
+  clock = undefined;
   await mounted?.unmount();
   mounted = null;
 });
@@ -157,7 +168,7 @@ const draw = async (client: unknown): Promise<HTMLElement> => {
       </ScreenHrefProvider>
     </RouterProvider>,
   );
-  for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
   return mounted.container as HTMLElement;
 };
 
@@ -171,7 +182,7 @@ const drawChecks = async (client: unknown): Promise<HTMLElement> => {
       </ScreenHrefProvider>
     </RouterProvider>,
   );
-  for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
   return mounted.container as HTMLElement;
 };
 
@@ -341,11 +352,11 @@ describe('one read for both panels, read again while the page is open', () => {
         <Checks {...({ subject: 'A7' } as PanelProps)} />
       </RouterProvider>,
     );
-    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
     const topicReads = (): number => world.asked.filter(route => route === 'GET /v1/board/topics/:ask').length;
     expect(topicReads()).toBe(1);
     await interact(() => void globalThis.dispatchEvent(new Event('focus')));
-    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
     expect(topicReads()).toBe(2);
     await mounted.unmount();
     mounted = null;
@@ -354,6 +365,7 @@ describe('one read for both panels, read again while the page is open', () => {
   });
 
   it('never lets an older answer overwrite a newer one, and says reading for a topic nobody reads', async () => {
+    clock = installManualClock();
     let slow = true;
     const client = {
       call: async (route: string, init?: { params?: Record<string, string> }) => {
@@ -377,7 +389,7 @@ describe('one read for both panels, read again while the page is open', () => {
     expect(topicWatchesState(client as never, 'A7').kind).toBe('reading');
     const leave = joinTopicWatches(client as never, 'A7', () => undefined);
     await interact(() => void globalThis.dispatchEvent(new Event('focus')));
-    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
+    await interact(() => clock?.advance(150));
     const state = topicWatchesState(client as never, 'A7');
     expect(state.kind === 'ready' ? state.watches.length : -1).toBe(2);
     leave();
@@ -410,7 +422,7 @@ describe('a task link', () => {
         <Panel {...({ subject: 'A7' } as PanelProps)} />
       </RouterProvider>,
     );
-    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setImmediate(resolve)));
     const root = mounted.container as HTMLElement;
     expect(root.querySelector('[data-watch="F1"] a')).toBeNull();
     expect(root.querySelector('[data-watch="F1"] h3')?.textContent).toContain('F1');
