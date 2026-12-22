@@ -1,4 +1,4 @@
-import { describe, it } from 'bun:test';
+import { it } from 'bun:test';
 import should from 'should';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
