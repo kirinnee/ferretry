@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
-import { DataViewSwitch, Fold, FoldControls, FoldPage } from '@ferretry/app/ui';
+import { DataViewSwitch, Fold, FoldControls, FoldPage, Loading } from '@ferretry/app/ui';
 import type { UsageClient } from '../../shell.ts';
 import { agoText } from './format.ts';
 import {
@@ -148,9 +148,14 @@ export function ContextPanel({
           </button>
         </div>
       ) : analysis === undefined ? (
-        <p className="ctx-cap" role="status">
-          Reading the transcripts…
-        </p>
+        // A panel nobody is looking at has not begun to read, so it is not waiting: a loader there would be a wait that never ends.
+        shown ? (
+          <Loading kind="panel" label="Reading the context…" />
+        ) : (
+          <p className="ctx-cap" role="status">
+            Reading the context…
+          </p>
+        )
       ) : (
         <>
           <Header analysis={analysis} now={now()} busy={read.kind === 'loading'} onReload={() => reload(true)} />

@@ -920,6 +920,9 @@ export const SECRET_TOKEN_SOURCE: string = TOKEN_FORMATS.map(([prefix, body]) =>
 /** Value prefixes of well-known token formats, and of two more whose body is not a plain run (a Google OAuth token, a JWT). */
 const SECRET_VALUE_PREFIX = new RegExp(`^(?:${TOKEN_FORMATS.map(([prefix]) => prefix).join('|')}|ya29\\.|eyJ)`, 'u');
 
+/** Whether a value starts like a well-known token (any length): the shape a dollar-prefixed name must not have to be a pointer. */
+export const startsLikeToken = (value: string): boolean => SECRET_VALUE_PREFIX.test(value);
+
 /** How many `${X:-${Y:-…}}` defaults deep a reference is read: a deeper one is a value. */
 const MAX_POINTER_DEPTH = 8;
 

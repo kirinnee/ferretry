@@ -96,6 +96,36 @@ describe('fy onboard: find before asking', () => {
     expect(result.code).toBe(0);
   });
 
+  test('--check looks at the machine’s tools even when the step was skipped, records nothing, and keeps the exit code', async () => {
+    const tools = {
+      platform: 'linux',
+      tools: [
+        {
+          id: 'chrome',
+          label: 'Chrome',
+          state: 'missing',
+          needed: 'optional',
+          line: 'Browser pages need Chrome.',
+          fix: 'Install it with \`apt install chromium\`.',
+        },
+      ],
+    };
+    const daemon = new FakeDaemon([step('onboarding', 'host-tools', 'Host tools', 10, 'skipped')], {
+      'GET /v1/onboarding/host-tools': tools,
+    });
+    const result = await run(daemon, { check: true });
+    expect(daemon.checked).toEqual(['GET /v1/onboarding/host-tools']);
+    expect(daemon.recorded).toEqual([]);
+    expect(result.reports[0]).toBe(
+      '  - Host tools  skipped. Everything needed is here. Browser pages need Chrome. Install it with \`apt install chromium\`.',
+    );
+    expect(result.code).toBe(0);
+    // Without --check an answered step is still left alone: nothing is looked at.
+    const plain = new FakeDaemon([step('onboarding', 'host-tools', 'Host tools', 10, 'skipped')], {});
+    await run(plain);
+    expect(plain.checked).toEqual([]);
+  });
+
   test('running it twice is the same as once', async () => {
     const daemon = new FakeDaemon([harness()], { [CLAUDE_ROUTE]: installedClaude });
     await run(daemon);
