@@ -16,11 +16,11 @@ import {
   faviconUrlOf,
   iconLinksOf,
   isSvgIcon,
-  mayDrawIn,
-  metaPoliciesOf,
+  CSP_STATUS_MIN_MAJOR,
+  chromeMajorOf,
+  drawAllowedByStatus,
   pickIcon,
   policiesAllowDataImages,
-  policiesOfHeaders,
   readingOfBytes,
 } from '../../../daemon/worker/favicon.ts';
 
@@ -536,45 +536,41 @@ describe('when a page’s own policy would turn the draw into an event or a repo
     expect(allowed('img-src data:', 'img-src data: https:')).toBe(true);
   });
 
-  it('reads the policy headers of a response in any case, a repeat of a header, and report-only ones', () => {
-    expect(policiesOfHeaders({ 'Content-Security-Policy': "img-src 'self'", 'content-type': 'text/html' })).toEqual({
-      policies: ["img-src 'self'"],
-      unsure: false,
-    });
-    expect(
-      policiesOfHeaders({
-        'content-security-policy': "a 'self'\nimg-src data:",
-        'Content-Security-Policy-Report-Only': 'default-src *',
-      }),
-    ).toEqual({ policies: ["a 'self'", 'img-src data:', 'default-src *'], unsure: false });
-    expect(policiesOfHeaders({ server: 'x' })).toEqual({ policies: [], unsure: false });
-  });
-
-  it('is unsure of a header it cannot read whole, and never draws when unsure', () => {
-    expect(policiesOfHeaders({ 'content-security-policy': 7 }).unsure).toBe(true);
-    expect(policiesOfHeaders({ 'content-security-policy': 'a'.repeat(100_000) }).unsure).toBe(true);
-    expect(mayDrawIn(undefined, [])).toBe(false);
-    expect(mayDrawIn({ policies: [], unsure: true }, [])).toBe(false);
-    expect(mayDrawIn({ policies: [], unsure: false }, undefined)).toBe(false);
-    expect(mayDrawIn({ policies: [], unsure: false }, [])).toBe(true);
-    expect(mayDrawIn({ policies: ['img-src data:'], unsure: false }, ["img-src 'self'"])).toBe(false);
-    expect(mayDrawIn({ policies: [], unsure: false }, ["default-src 'self'"])).toBe(false);
-  });
-
-  it('takes <meta> policies from the locate answer only as a short list of short strings', () => {
-    expect(metaPoliciesOf({ policies: ["img-src 'self'"] })).toEqual(["img-src 'self'"]);
-    expect(metaPoliciesOf({ policies: [] })).toEqual([]);
-    for (const bad of [
-      undefined,
-      null,
+  it('asks Chrome (Network.getSecurityIsolationStatus) and never parses a header or a tag: a missing or odd answer is no draw', () => {
+    const status = (csp?: unknown, version: unknown = '156.0.8078.47') =>
+      drawAllowedByStatus({ status: { csp } }, version);
+    const policy = (effectiveDirectives: string) => ({ effectiveDirectives, isEnforced: true, source: 'HTTP' });
+    expect(status([])).toBe(true);
+    expect(status([policy("img-src 'self' data:")])).toBe(true);
+    expect(status([policy("img-src 'self'")])).toBe(false);
+    // Every policy Chrome lists counts, enforced or report-only, from a header or a <meta> (it has split them already).
+    expect(status([policy('script-src *'), policy("img-src 'self'")])).toBe(false);
+    expect(status([policy('img-src data:'), policy("default-src 'self'")])).toBe(false);
+    for (const odd of [
+      'x',
       {},
-      { policies: 'x' },
-      { policies: [1] },
-      { policies: [null] },
-      { policies: ['a'.repeat(9000)] },
-      { policies: new Array(9).fill('a') },
+      [null],
+      [{}],
+      [{ effectiveDirectives: 7 }],
+      new Array(65).fill(policy('img-src data:')),
     ])
-      expect(metaPoliciesOf(bad)).toBeUndefined();
+      expect(status(odd)).toBe(false);
+    for (const none of [undefined, null, 'x', {}, { status: null }, { status: 'x' }])
+      expect(drawAllowedByStatus(none, '156.0.1.1')).toBe(false);
+  });
+
+  it('tells a Chrome that has no policy from one that does not say: an absent csp draws only on a Chrome measured to answer it', () => {
+    expect(CSP_STATUS_MIN_MAJOR).toBe(154);
+    expect(drawAllowedByStatus({ status: {} }, '154.0.8037.57')).toBe(true);
+    expect(drawAllowedByStatus({ status: {} }, '156.0.8078.47')).toBe(true);
+    for (const old of ['153.0.1.1', '92.0.1.1', 'HeadlessChrome', '', undefined, 154])
+      expect(drawAllowedByStatus({ status: {} }, old)).toBe(false);
+    // A Chrome that lists policies is believed whatever its version.
+    expect(drawAllowedByStatus({ status: { csp: [{ effectiveDirectives: "img-src 'self'" }] } }, undefined)).toBe(
+      false,
+    );
+    expect(chromeMajorOf('154.0.8037.57')).toBe(154);
+    expect(chromeMajorOf('x154.0')).toBeUndefined();
   });
 });
 
@@ -738,7 +734,7 @@ describe('reading through DevTools', () => {
     'Page.getFrameTree': tree('L1'),
     'Page.createIsolatedWorld': { executionContextId: 1 },
   };
-  const nothing = { read: async (): Promise<undefined> => undefined, policy: () => undefined };
+  const nothing = { read: async (): Promise<undefined> => undefined };
   const links = (value: unknown) => ({ ...world, 'Runtime.evaluate': { result: { value } } });
 
   it('asks the main frame for an isolated world, runs the one fixed locate expression there, and asks the network for nothing', async () => {
@@ -762,7 +758,6 @@ describe('reading through DevTools', () => {
           asked.push([href, loaderId]);
           return { bytes: png(16, 16), tooLarge: false };
         },
-        policy: () => undefined,
       },
       'L1',
     );
@@ -801,6 +796,54 @@ describe('reading through DevTools', () => {
     expect(await readFaviconVia(port(links({ links: [] })), wait, nothing, 'L1')).toEqual({ faviconWhy: 'none' });
   });
 
+  it('asks Chrome for the document’s policies right before drawing an SVG, and draws only on a clear yes', async () => {
+    const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
+    const svg = {
+      bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+      tooLarge: false,
+      mime: 'image/svg+xml',
+    };
+    const seen = { read: async (): Promise<typeof svg> => svg };
+    const run = async (status: unknown, version = '156.0.8078.47') => {
+      const calls: string[] = [];
+      const reading = await readFaviconVia(
+        {
+          send: async (method, params) => {
+            calls.push(method);
+            if (method === 'Page.getFrameTree') return tree('L1');
+            if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 };
+            if (method === 'Network.getSecurityIsolationStatus') {
+              expect(params).toEqual({ frameId: 'F' });
+              if (status instanceof Error) throw status;
+              return status;
+            }
+            if (method === 'Runtime.callFunctionOn') return { result: { value: { why: 'unsupported' } } };
+            return { result: { value: { links: ['https://site.test/a.svg'] } } };
+          },
+        },
+        wait,
+        seen,
+        'L1',
+        version,
+      );
+      return { calls, reading };
+    };
+    const allowed = await run({ status: { csp: [{ effectiveDirectives: "img-src 'self' data:" }] } });
+    expect(allowed.calls.slice(-3, -1)).toEqual(['Network.getSecurityIsolationStatus', 'Runtime.callFunctionOn']);
+    for (const refused of [
+      { status: { csp: [{ effectiveDirectives: "img-src 'self'" }] } },
+      {},
+      new Error('the page did not answer in time'),
+    ]) {
+      const none = await run(refused);
+      expect(none.calls).not.toContain('Runtime.callFunctionOn');
+      expect(none.reading).toEqual({ faviconWhy: 'unsupported' });
+    }
+    // No csp from a Chrome too old to say: no draw; from one that says, a draw.
+    expect((await run({ status: {} }, '120.0.1.1')).calls).not.toContain('Runtime.callFunctionOn');
+    expect((await run({ status: {} })).calls).toContain('Runtime.callFunctionOn');
+  });
+
   it('reads nothing of a document that is not the one asked for, and discards a read that a navigation interrupted', async () => {
     const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
     const reads: string[] = [];
@@ -809,7 +852,6 @@ describe('reading through DevTools', () => {
         reads.push(href);
         return { bytes: png(16, 16), tooLarge: false };
       },
-      policy: () => undefined,
     };
     // Another document is already in the main frame: the page is not even read.
     expect(

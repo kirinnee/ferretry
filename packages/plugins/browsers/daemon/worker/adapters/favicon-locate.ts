@@ -26,7 +26,5 @@ export const FAVICON_LOCATE = `(() => {
   return {
     links: anchors.map(anchor => clean(anchor.getAttribute('href'), document.baseURI)).filter(href => href !== undefined),
     implicit: clean('/favicon.ico', document.location.href),
-    // The document's own <meta> policies (a policy sent as a header is read from the response, ./favicon-seen.ts).
-    policies: [...document.querySelectorAll('meta[http-equiv="content-security-policy" i][content]')].slice(0, 8).map(meta => meta.getAttribute('content')),
   };
 })()`;

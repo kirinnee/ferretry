@@ -14,7 +14,7 @@ import { type FaviconReading, FAVICON_DRAWN_EDGE, drawnReading } from '../favico
  *
  * Bounds: one hard time limit ({@link FAVICON_DRAW_LIMIT_MS}, inside the page and again here), at most one draw at a time per
  * page, and no retry: what a document's draw answered is kept for that document (the memory is keyed by the page's port, which
- * `cdpOf` keeps ONE of per page). The caller never asks where the page's own policy would refuse a `data:` image (`mayDrawIn`):
+ * `cdpOf` keeps ONE of per page). The caller never asks where the page's own policy would refuse a `data:` image (Chrome's own answer, `drawAllowedByStatus`):
  * a draw there would be a `securitypolicyviolation` event and a report the page can read.
  */
 

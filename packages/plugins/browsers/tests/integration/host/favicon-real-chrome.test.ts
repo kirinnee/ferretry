@@ -101,10 +101,21 @@ const policyPage = (pathname: string): Response => {
     '<script>window.violations = []; document.addEventListener("securitypolicyviolation", event => window.violations.push(event.blockedURI + " " + event.effectiveDirective))</script>';
   const icon = '<link rel="icon" href="/icons/s.svg">';
   const strict = "img-src 'self'; report-uri /csp-report";
+  const tag = (content: string): string => `<meta http-equiv="Content-Security-Policy" content="${content}">`;
+  // Each of these fooled a reader that parsed the headers and the tags itself; Chrome's own list of policies does not miss them.
   const meta =
-    pathname === '/svg-csp-meta' ? `<meta http-equiv="Content-Security-Policy" content="img-src 'self'">` : '';
+    pathname === '/svg-csp-meta'
+      ? tag("img-src 'self'")
+      : pathname === '/svg-csp-removed-meta'
+        ? `${tag("img-src 'self'")}<script>document.querySelector('meta').remove()</script>`
+        : pathname === '/svg-csp-nine-metas'
+          ? `${new Array<string>(8).fill(tag('script-src *')).join('')}${tag("img-src 'self'")}`
+          : '';
   const headers: Record<string, string> = { 'content-type': 'text/html' };
   if (pathname === '/svg-csp') headers['content-security-policy'] = strict;
+  // Two policies in ONE header, joined by a comma: the strict one comes second.
+  if (pathname === '/svg-csp-comma')
+    headers['content-security-policy'] = "script-src *, img-src 'self'; report-uri /csp-report";
   if (pathname === '/svg-csp-report-only') headers['content-security-policy-report-only'] = strict;
   if (pathname === '/svg-csp-allowed')
     headers['content-security-policy'] = "img-src 'self' data:; report-uri /csp-report";
@@ -189,6 +200,9 @@ beforeAll(async () => {
         case '/svg-csp':
         case '/svg-csp-report-only':
         case '/svg-csp-meta':
+        case '/svg-csp-comma':
+        case '/svg-csp-removed-meta':
+        case '/svg-csp-nine-metas':
         case '/svg-csp-allowed':
           return policyPage(pathname);
         case '/csp-report':
@@ -313,7 +327,9 @@ async function readIn(
   };
   const look = async (): Promise<FaviconReading> => {
     const loaderId = icons.loaderId();
-    return loaderId === undefined ? { faviconWhy: 'unavailable' } : await readFaviconVia(port, bound, icons, loaderId);
+    return loaderId === undefined
+      ? { faviconWhy: 'unavailable' }
+      : await readFaviconVia(port, bound, icons, loaderId, on.browser()?.version());
   };
   const deadline = Date.now() + settleFor;
   let found = await look();
@@ -456,7 +472,14 @@ describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
   });
 
   it('never provokes a page policy that would refuse a data: image: no draw, no violation event, no report, and the globe with its reason', async () => {
-    for (const path of ['/svg-csp', '/svg-csp-report-only', '/svg-csp-meta']) {
+    for (const path of [
+      '/svg-csp',
+      '/svg-csp-report-only',
+      '/svg-csp-meta',
+      '/svg-csp-comma',
+      '/svg-csp-removed-meta',
+      '/svg-csp-nine-metas',
+    ]) {
       requested.length = 0;
       expect(await readIn(context, `${origin}${path}`, 4_000)).toEqual({ faviconWhy: 'unsupported' });
       await lastPage?.waitForTimeout(500);

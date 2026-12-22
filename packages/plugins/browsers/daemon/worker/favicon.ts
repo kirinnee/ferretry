@@ -20,8 +20,8 @@
  * {@link FAVICON_DRAWN_EDGE} px canvas and read back as a PNG (`adapters/favicon-draw.ts`: an image is never scripted and loads
  * nothing). That PNG is a stranger's data like any other: it goes through the SAME {@link checkFavicon} and must be exactly
  * {@link FAVICON_DRAWN_EDGE} px square. Any failure is a reason, never an error. The page must not NOTICE the draw: where its own
- * content security policy (response headers, report-only ones, `<meta>`) would refuse a `data:` image, or cannot be read whole, nothing
- * is drawn ({@link mayDrawIn}), since a refused image is an event the page can read and a report it can receive.
+ * content security policy (as Chrome itself reports it, {@link drawAllowedByStatus}) would refuse a `data:` image, or cannot be known, nothing
+ * is drawn, since a refused image is an event the page can read and a report it can receive.
  */
 
 import { BROWSER_MAX_FAVICON_BYTES, BROWSER_MAX_FAVICON_URL_CHARS } from '../../contract/wire/browser.ts';
@@ -187,41 +187,6 @@ export function iconLinksOf(value: unknown): readonly string[] | undefined {
   return Array.isArray(links) ? links.filter(isAddress).slice(0, MAX_LINKS) : undefined;
 }
 
-const MAX_POLICY_CHARS = 8192;
-const MAX_POLICIES = 8;
-
-/** The `<meta>` policies a locate answer names, or `undefined` when it is not exactly a short list of short strings (then the draw is skipped). */
-export function metaPoliciesOf(value: unknown): readonly string[] | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
-  const { policies } = value as { policies?: unknown };
-  if (!Array.isArray(policies) || policies.length > MAX_POLICIES) return undefined;
-  return policies.every((item): item is string => typeof item === 'string' && item.length <= MAX_POLICY_CHARS)
-    ? (policies as string[])
-    : undefined;
-}
-
-/** The content security policies the main document's response carried (enforced and report-only alike); `unsure` when one could not be read whole. */
-export interface DocumentPolicy {
-  readonly policies: readonly string[];
-  readonly unsure: boolean;
-}
-
-/** The policies in the header values of one response (a header may repeat; DevTools joins repeats with a newline). */
-export function policiesOfHeaders(headers: Readonly<Record<string, unknown>>): DocumentPolicy {
-  const found: string[] = [];
-  let unsure = false;
-  for (const [name, value] of Object.entries(headers)) {
-    const key = name.toLowerCase();
-    if (key !== 'content-security-policy' && key !== 'content-security-policy-report-only') continue;
-    if (typeof value !== 'string' || value.length > MAX_POLICY_CHARS * MAX_POLICIES) {
-      unsure = true;
-      continue;
-    }
-    for (const part of value.split('\n')) if (part.trim() !== '') found.push(part);
-  }
-  return { policies: found.slice(0, MAX_POLICIES * 2), unsure: unsure || found.length > MAX_POLICIES * 2 };
-}
-
 /**
  * Whether EVERY policy lets the page load a `data:` image: its `img-src` (else `default-src`) names `data:` (`*` and `https:` do
  * not match it), or it limits neither. A policy that does not is never provoked: a blocked image is a `securitypolicyviolation` event
@@ -244,13 +209,32 @@ export function policiesAllowDataImages(policies: readonly string[]): boolean {
   });
 }
 
+/** The first Chrome major measured to list a document's policies in `Network.getSecurityIsolationStatus` (154, the test servers'; CI pins 156, `config/chrome-pin.json`). */
+export const CSP_STATUS_MIN_MAJOR = 154;
+
+/** The major of a Chrome version string such as "156.0.8078.47", or `undefined`. */
+export function chromeMajorOf(version: unknown): number | undefined {
+  const major = typeof version === 'string' ? /^(\d{1,4})\./u.exec(version)?.[1] : undefined;
+  return major === undefined ? undefined : Number(major);
+}
+
 /**
- * Whether an SVG may be drawn in this document: only when its policies are all known (the response's, seen by the watcher, and the
- * `<meta>` ones) and every one lets a `data:` image through. Unsure is no.
+ * Whether an SVG may be drawn NOW, from CHROME'S OWN answer to `Network.getSecurityIsolationStatus { frameId }` (asked right before the
+ * draw): `status.csp` lists every policy in force on the document (header and `<meta>`, enforced and report-only, each already
+ * split), so nothing is parsed from headers or markup here. A blocked image would be a `securitypolicyviolation` event and a report the page
+ * can read, so the answer must be a clear yes: no `status`, a malformed list or a policy that does not let a `data:` image through is no.
+ * An ABSENT `csp` means "no policy" only on a Chrome that answers the field (`chromeVersion` major at least {@link CSP_STATUS_MIN_MAJOR});
+ * an older or unknown Chrome would leave it out whatever the page says, which must end in NO draw, never in one.
  */
-export function mayDrawIn(response: DocumentPolicy | undefined, metas: readonly string[] | undefined): boolean {
-  if (response === undefined || response.unsure || metas === undefined) return false;
-  return policiesAllowDataImages([...response.policies, ...metas]);
+export function drawAllowedByStatus(answer: unknown, chromeVersion: unknown): boolean {
+  const status = (
+    typeof answer === 'object' && answer !== null ? (answer as { status?: unknown }).status : undefined
+  ) as { csp?: unknown } | undefined;
+  if (typeof status !== 'object' || status === null) return false;
+  if (status.csp === undefined) return (chromeMajorOf(chromeVersion) ?? 0) >= CSP_STATUS_MIN_MAJOR;
+  if (!Array.isArray(status.csp) || status.csp.length > 64) return false;
+  const directives = status.csp.map(item => (item as { effectiveDirectives?: unknown } | null)?.effectiveDirectives);
+  return directives.every((item): item is string => typeof item === 'string') && policiesAllowDataImages(directives);
 }
 
 /** The page's implicit `/favicon.ico` address the locate answer names: one `http(s):` address, else `undefined`. */

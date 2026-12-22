@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  BUFFER_LIMITS,
-  POLICIES_MAX,
-  READS_MAX,
-  SEEN_ICONS_MAX,
-  SeenIcons,
-} from '../../../daemon/worker/adapters/favicon-seen.ts';
+import { BUFFER_LIMITS, READS_MAX, SEEN_ICONS_MAX, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
 import { FAVICON_MAX_BYTES, FAVICON_SVG_MAX_BYTES } from '../../../daemon/worker/favicon.ts';
 
 type Handler = (params: never) => void;
@@ -220,33 +214,6 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     expect(read?.tooLarge).toBe(false);
     expect(read?.bytes.length).toBe(body.length);
     expect(read?.mime).toBe('image/svg+xml');
-  });
-
-  it('keeps the policy headers of the main document’s response, by its loader, and none of an iframe’s or an older document’s', async () => {
-    const { seen, fire } = await attached();
-    const document = (loaderId: string, headers: Record<string, string>, frameId = 'MAIN', type = 'Document'): void =>
-      fire('Network.responseReceived', {
-        requestId: loaderId,
-        loaderId,
-        frameId,
-        type,
-        response: { status: 200, headers },
-      });
-    expect(seen.policy('L1')).toBeUndefined();
-    document('L1', { 'Content-Security-Policy': "img-src 'self'", 'Content-Type': 'text/html' });
-    expect(seen.policy('L1')).toEqual({ policies: ["img-src 'self'"], unsure: false });
-    // A later hop of the same document replaces the earlier one; an iframe's and a non-document response are not the page's.
-    document('L1', { 'content-security-policy-report-only': 'default-src *' });
-    document('L1', { 'content-security-policy': 'img-src data:' }, 'CHILD');
-    document('L1', { 'content-security-policy': 'img-src data:' }, 'MAIN', 'Image');
-    expect(seen.policy('L1')).toEqual({ policies: ['default-src *'], unsure: false });
-    // Only the current document's policy is answered, and only a few documents' are kept.
-    for (let n = 2; n <= POLICIES_MAX + 3; n += 1) document(`L${n}`, {});
-    fire('Page.frameNavigated', { frame: { id: 'MAIN', loaderId: 'L2' } });
-    expect(seen.policy('L1')).toBeUndefined();
-    expect(seen.policy('L2')).toBeUndefined();
-    fire('Page.frameNavigated', { frame: { id: 'MAIN', loaderId: `L${POLICIES_MAX + 3}` } });
-    expect(seen.policy(`L${POLICIES_MAX + 3}`)).toEqual({ policies: [], unsure: false });
   });
 
   it('discards a read that a navigation interrupted, and keeps nothing of it', async () => {

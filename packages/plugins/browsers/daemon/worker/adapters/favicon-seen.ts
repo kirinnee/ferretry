@@ -1,4 +1,4 @@
-import { type DocumentPolicy, FAVICON_SVG_MAX_BYTES, type SeenIcon, policiesOfHeaders } from '../favicon.ts';
+import { FAVICON_SVG_MAX_BYTES, type SeenIcon } from '../favicon.ts';
 
 /**
  * WHAT CHROME ALREADY FETCHED FOR A PAGE. Worker-only, like its neighbours.
@@ -32,8 +32,6 @@ export interface IconSession {
   send(method: string, params?: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
 
-/** The most documents' policies kept (the current one is always the newest). */
-export const POLICIES_MAX = 4;
 /** The most requests one document keeps; the oldest is forgotten first. */
 export const SEEN_ICONS_MAX = 16;
 /** The most body reads waiting behind the one running. */
@@ -76,7 +74,6 @@ export class SeenIcons {
   #frameId: string | undefined;
   #loaderId: string | undefined;
   #chain: Promise<unknown> = Promise.resolve();
-  readonly #policies = new Map<string, DocumentPolicy>();
   #waiting = 0;
 
   constructor(private readonly session: IconSession) {}
@@ -94,10 +91,7 @@ export class SeenIcons {
     };
     on('Page.frameNavigated', params => this.#navigated(record(params.frame)));
     on('Network.requestWillBeSent', params => this.#requested(params));
-    on('Network.responseReceived', params => {
-      this.#documentPolicy(params);
-      this.#responded(params);
-    });
+    on('Network.responseReceived', params => this.#responded(params));
     on('Network.dataReceived', params => this.#data(params));
     on('Network.loadingFinished', params => {
       const id = text(params.requestId) ?? '';
@@ -131,23 +125,6 @@ export class SeenIcons {
     this.#frameId = id;
     if (loader !== this.#loaderId) this.#candidates.clear();
     this.#loaderId = loader;
-  }
-
-  /** The policy headers of a main-frame DOCUMENT response, by the document's loader (a later hop of a redirect replaces an earlier one). */
-  #documentPolicy(params: Record<string, unknown>): void {
-    const loader = text(params.loaderId);
-    if (params.type !== 'Document' || loader === undefined || params.frameId !== this.#frameId) return;
-    this.#policies.delete(loader);
-    this.#policies.set(loader, policiesOfHeaders(record(record(params.response).headers)));
-    for (const oldest of this.#policies.keys()) {
-      if (this.#policies.size <= POLICIES_MAX) break;
-      this.#policies.delete(oldest);
-    }
-  }
-
-  /** The content security policies the document `loaderId` was served with, or nothing when its response was not seen (then no one knows). */
-  policy(loaderId: string): DocumentPolicy | undefined {
-    return loaderId === this.#loaderId ? this.#policies.get(loaderId) : undefined;
   }
 
   #requested(params: Record<string, unknown>): void {
