@@ -64,7 +64,8 @@ h3 {
 }
 
 /* Focus: a gold fill with a navy ring drawn inside, so it shows on the paper, on paint and on the night. */
-a:focus-visible {
+a:focus-visible,
+a.btn:focus-visible {
   outline: 3px solid #23264f;
   outline-offset: -3px;
   background: var(--gold);
@@ -268,7 +269,10 @@ nav {
   position: relative;
   margin-top: 40px;
   color: #fdfaf2;
-  background: url(night.webp) center top / max(1500px, 100%) 100% no-repeat;
+  /* Navy under the painting, below its torn edge: the cream text is readable before (or without) the picture. */
+  background:
+    url(night.webp) center top / max(1500px, 100%) 100% no-repeat,
+    linear-gradient(transparent 100px, #23264f 118px);
   padding: 120px 20px 110px;
   text-align: center;
 }
@@ -454,7 +458,10 @@ nav {
 .lock {
   position: relative;
   margin-top: 170px;
-  background: url(night.webp) center top / max(1500px, 100%) 100% no-repeat;
+  /* Navy under the painting, below its torn edge: the cream text is readable before (or without) the picture. */
+  background:
+    url(night.webp) center top / max(1500px, 100%) 100% no-repeat,
+    linear-gradient(transparent 100px, #23264f 118px);
   color: #fdfaf2;
   isolation: isolate;
 }

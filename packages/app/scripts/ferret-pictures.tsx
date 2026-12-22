@@ -127,7 +127,6 @@ const LANDING_FERRETS: readonly LandingFerret[] = [
   { pose: 'sit', coat: 'silver' },
   { pose: 'sit', prop: 'browser', coat: 'cinnamon' },
   { pose: 'sit', prop: 'browser', coat: 'plum' },
-  { pose: 'sit', prop: 'chart', coat: 'cinnamon' },
   { pose: 'sit', prop: 'chart', coat: 'silver' },
   { pose: 'sit', prop: 'key', coat: 'night' },
   { pose: 'sit', prop: 'key', coat: 'silver' },
