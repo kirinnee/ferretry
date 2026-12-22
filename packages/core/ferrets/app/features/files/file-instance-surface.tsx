@@ -135,13 +135,18 @@ export const useFileInstanceSurface = ({
     useCallback((signal, press) => fsApi.file(scope, filePath ?? '', undefined, signal, press), [scope, filePath]),
   );
 
+  // A selection scrolls its line into view ONCE: a change from disk replaces `file.data` every few seconds while a ferret writes, and the
+  // reader who scrolled away must not be pulled back to the line they were first sent to.
+  const landedOn = useRef<{ readonly path: string; readonly selection: unknown } | null>(null);
   useEffect(() => {
     if (!tab?.selection || !file.data) return;
+    if (landedOn.current?.path === tab.path && landedOn.current.selection === tab.selection) return;
     const pane = paneRef.current;
     const target = targetLineRef.current;
     if (!pane || !target) return;
+    landedOn.current = { path: tab.path, selection: tab.selection };
     scrollFileLineIntoView(pane, target);
-  }, [tab?.selection, file.data]);
+  }, [tab?.path, tab?.selection, file.data]);
 
   const parsedDiff = useMemo(() => (diff.data === null ? null : parseUnifiedDiff(diff.data)), [diff.data]);
   // A diff that is nothing but plumbing headers has nothing to show — the emptiness test has to agree with what
@@ -159,14 +164,18 @@ export const useFileInstanceSurface = ({
   const ferret = useFerret(scope.client, followed ? scope.ferretId : undefined);
   const [updated, setUpdated] = useState<{ readonly path: string; readonly at: number } | null>(null);
   const now = follow?.now ?? Date.now;
+  // The reading view as it is NOW, for after the question has been out for a while (it was asked with the render's own copy).
+  const reading = useRef(file);
+  reading.current = file;
   const askAbout = async (signal: AbortSignal): Promise<void> => {
     if (filePath === null) return;
     if (drafts.get(filePath) !== undefined) {
       await drafts.follow(filePath, signal);
       return;
     }
+    // Not while the person's own Reload is on its way: its answer is the newer one, and an older answer must never land over it.
     const known = file.data?.version;
-    if (known === undefined) return;
+    if (known === undefined || file.refreshing) return;
     let answer: Awaited<ReturnType<typeof fsApi.follow>>;
     try {
       answer = await fsApi.follow(scope, filePath, known, signal);
@@ -181,6 +190,14 @@ export const useFileInstanceSurface = ({
       throw error;
     }
     if (signal.aborted || 'unchanged' in answer) return;
+    // What the person did while the question was out. A Reload, another file, or an Edit that began: the answer is for text that
+    // is no longer on screen, and the next question says it again.
+    const shown = reading.current;
+    if (shown.refreshing || shown.data?.path !== filePath || shown.data.version !== known) return;
+    if (drafts.get(filePath) !== undefined) return;
+    // The reader is selecting text in the pane: replacing its contents would take the selection away. The next question brings it.
+    const chosen = typeof document === 'undefined' ? null : document.getSelection();
+    if (chosen !== null && !chosen.isCollapsed && paneRef.current?.contains(chosen.anchorNode) === true) return;
     // Changed, or masked now: the new answer replaces the old quietly (the scroller stays where it was).
     file.accept(answer);
     setUpdated({ path: filePath, at: now() });

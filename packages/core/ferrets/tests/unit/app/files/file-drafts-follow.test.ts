@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { DraftRegistry, type EditorBridge, type EditorChange } from '../../../../app/features/files/file-drafts.ts';
+import {
+  DraftRegistry,
+  type DraftRegistryOptions,
+  type EditorBridge,
+  type EditorChange,
+} from '../../../../app/features/files/file-drafts.ts';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
 import '../support/dom.ts';
 import { type FsCall, type FsFixture, fsClient, scopeOf } from './support/fs-client.ts';
@@ -16,7 +21,10 @@ afterEach(() => {
 });
 
 /** A registry with a draft of `a.ts` made from BASE, a client whose file is whatever `disk` says, and a clock that does not move. */
-const setup = (disk: { content: string; version: string } | Error | 'masked' = { content: BASE, version: V1 }) => {
+const setup = (
+  disk: { content: string; version: string } | Error | 'masked' = { content: BASE, version: V1 },
+  loadMerge?: DraftRegistryOptions['loadMerge'],
+) => {
   const calls: FsCall[] = [];
   const fixture: FsFixture = { files: {}, save: () => new Error('a follow must never save') };
   const set = (next: typeof disk): void => {
@@ -30,9 +38,20 @@ const setup = (disk: { content: string; version: string } | Error | 'masked' = {
     };
   };
   set(disk);
-  const registry = new DraftRegistry({ now: () => 5_000 });
+  const registry = new DraftRegistry({ now: () => 5_000, ...(loadMerge === undefined ? {} : { loadMerge }) });
   made.push(registry);
-  const scope = scopeOf(fsClient(() => fixture, calls));
+  // A question's answer can be held back on its way: the read has run, the page has not heard yet.
+  let held: Promise<void> | null = null;
+  const inner = fsClient(() => fixture, calls);
+  const client = {
+    ...inner,
+    call: async (route: string, init?: Parameters<typeof inner.call>[1]) => {
+      const answer = await inner.call(route, init);
+      if (route.endsWith('/fs/file') && init?.query?.known !== undefined && held !== null) await held;
+      return answer;
+    },
+  } as typeof inner;
+  const scope = scopeOf(client);
   registry.begin(scope, 'a.ts', BASE, V1);
   const changes: EditorChange[] = [];
   let busy = false;
@@ -48,6 +67,17 @@ const setup = (disk: { content: string; version: string } | Error | 'masked' = {
   return {
     registry,
     calls,
+    fixture,
+    hold: (): (() => void) => {
+      let open = (): void => undefined;
+      held = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      return () => {
+        held = null;
+        open();
+      };
+    },
     set,
     changes,
     saves: () => calls.filter(call => call.route.startsWith('PUT')),
@@ -178,13 +208,111 @@ describe('a draft follows the file on disk', () => {
     expect(t.changes).toEqual([]);
   });
 
-  it('a file that is masked now, or gone, is left to the next save: no change, and the asking goes on', async () => {
+  it('a file that is masked now, or gone, changes nothing and FAILS the question, so the asking backs off (the whole text is not fetched again every 2 s)', async () => {
     const t = setup('masked');
-    await t.registry.follow('a.ts');
+    await expect(t.registry.follow('a.ts')).rejects.toThrow();
     expect(t.registry.get('a.ts')).toMatchObject({ phase: 'clean', base: BASE, version: V1 });
     t.set(new Error('not found'));
     await expect(t.registry.follow('a.ts')).rejects.toThrow();
     expect(t.registry.get('a.ts')).toMatchObject({ phase: 'clean', base: BASE, version: V1 });
+  });
+
+  it('asks nothing at all while a composition is open (its answer could not be used, and a long composition would bring the whole file every time)', async () => {
+    const t = setup({ content: THEIRS, version: V2 });
+    t.busy(true);
+    for (let at = 0; at < 3; at += 1) await t.registry.follow('a.ts');
+    expect(t.reads()).toEqual([]);
+  });
+
+  it('a question still out is not asked again for the same draft', async () => {
+    const t = setup({ content: THEIRS, version: V2 });
+    const release = t.hold();
+    const first = t.registry.follow('a.ts');
+    await t.registry.follow('a.ts');
+    expect(t.reads()).toHaveLength(1);
+    release();
+    await first;
+  });
+
+  it('a LATE answer never lands over what a save did meanwhile: the typed text and the new version stay', async () => {
+    // One typed, the ferret changes line 8, the answer is slow; the person saves (it lands), then types another line.
+    const t = setup({ content: THEIRS, version: V2 });
+    t.fixture.save = () => ({ version: V3 });
+    t.registry.type('a.ts', 'ONE\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n');
+    const release = t.hold();
+    const late = t.registry.follow('a.ts');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await t.registry.save('a.ts');
+    t.registry.type('a.ts', 'ONE\nl2\nl3\nFOUR\nl5\nl6\nl7\nl8\n');
+    const saved = t.registry.get('a.ts');
+    expect(saved).toMatchObject({ phase: 'dirty', version: V3 });
+    t.changes.length = 0;
+    release();
+    await late;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(t.registry.get('a.ts')).toMatchObject({
+      phase: 'dirty',
+      version: V3,
+      text: 'ONE\nl2\nl3\nFOUR\nl5\nl6\nl7\nl8\n',
+    });
+    expect(t.changes).toEqual([]);
+  });
+
+  it('the editor that comes on screen while the merge code is still loading is handed the change (not left on the old text)', async () => {
+    let arrive = (): void => undefined;
+    const loading = new Promise<void>(resolve => {
+      arrive = resolve;
+    });
+    const t = setup({ content: THEIRS, version: V2 }, async () => {
+      await loading;
+      return import('../../../../app/features/files/file-follow-merge.ts');
+    });
+    // The first editor was there when the question began; it goes, and another one attaches during the download.
+    const late: EditorChange[] = [];
+    const asking = t.registry.follow('a.ts');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    t.registry.attachEditor('a.ts', {
+      busy: () => false,
+      apply: change => {
+        late.push(change);
+        return true;
+      },
+    });
+    arrive();
+    await asking;
+    expect(late).toHaveLength(1);
+    expect(t.changes).toEqual([]);
+  });
+
+  it('a composition that begins while the merge code is loading is not written into', async () => {
+    let arrive = (): void => undefined;
+    const loading = new Promise<void>(resolve => {
+      arrive = resolve;
+    });
+    const t = setup({ content: THEIRS, version: V2 }, async () => {
+      await loading;
+      return import('../../../../app/features/files/file-follow-merge.ts');
+    });
+    const asking = t.registry.follow('a.ts');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    t.busy(true);
+    arrive();
+    await asking;
+    expect(t.changes).toEqual([]);
+    expect(t.registry.get('a.ts')).toMatchObject({ base: BASE, version: V1 });
+  });
+
+  it('a Save that lands settles a change on the same lines: the note and its choice go', async () => {
+    const t = setup({ content: THEIRS, version: V2 });
+    t.registry.type('a.ts', 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nMINE\n');
+    await t.registry.follow('a.ts');
+    expect(t.registry.get('a.ts')?.incoming?.version).toBe(V2);
+    t.set({ content: BASE, version: V1 });
+    t.fixture.save = () => ({ version: V3 });
+    await t.registry.save('a.ts');
+    expect(t.registry.get('a.ts')?.incoming).toBeUndefined();
+    t.registry.seeOverlap('a.ts');
+    expect(t.registry.get('a.ts')?.phase).toBe('saved');
   });
 
   it('line endings that changed under an untouched draft end the editor (it cannot join its lines the new way); typed text meets it as a choice', async () => {

@@ -198,4 +198,39 @@ describe('mergeDiskChange: base, mine, theirs -> the merged text, or "overlap"',
     undo({ state, dispatch: transaction => (state = transaction.state) });
     expect(state.doc.toString()).toBe(theirs);
   });
+
+  it('a changed line is cut down to the characters that differ: undo gives the old digits back in place, and the cursor stays', () => {
+    // The person saved `let b = 50;` (base and mine), typed 50 over 2 earlier in this history; the ferret then adds a comment.
+    const original = 'let a = 1;\nlet b = 2;\nlet c = 3;\n';
+    const saved = 'let a = 1;\nlet b = 50;\nlet c = 3;\n';
+    const theirs = 'let a = 1;\nlet b = 50; // ferret\nlet c = 3;\n';
+    const result = mergeDiskChange(saved, saved, theirs);
+    if (result.kind !== 'merged') throw new Error('expected a merge');
+    let state = EditorState.create({ doc: original, extensions: [history()], selection: { anchor: 19 } });
+    state = state.update({ changes: { from: 19, to: 20, insert: '50' }, userEvent: 'input.type' }).state;
+    expect(state.doc.toString()).toBe(saved);
+    state = state.update({ selection: { anchor: 19 } }).state;
+    state = state.update(followSpec(result.splices, result.lines)).state;
+    expect(state.doc.toString()).toBe(theirs);
+    expect(state.selection.main.head).toBe(19);
+    undo({ state, dispatch: transaction => (state = transaction.state) });
+    expect(state.doc.toString()).toBe('let a = 1;\nlet b = 2; // ferret\nlet c = 3;\n');
+  });
+
+  it('a pure insert or delete among EQUAL lines could be any of them: it counts as touching a change there', () => {
+    // Three equal rows: the person deletes row 1, the ferret ticks row 1. Nobody can know that "row 1" is not row 3.
+    const rows = '- [ ] item\n- [ ] item\n- [ ] item\n';
+    expect(mergeDiskChange(rows, '- [ ] item\n- [ ] item\n', '- [x] item\n- [ ] item\n- [ ] item\n').kind).toBe(
+      'overlap',
+    );
+    // The same for two equal blocks, and for lines put in beside equal blank lines.
+    const block = '  - run: a\n    retries: 3\n';
+    const steps = `steps:\n${block}${block}end\n`;
+    expect(
+      mergeDiskChange(steps, `steps:\n${block}end\n`, `steps:\n  - run: a\n    retries: 9\n${block}end\n`).kind,
+    ).toBe('overlap');
+    expect(mergeDiskChange('x\n\n\n\ny\n', 'x\n\n\ny\n', 'x\nnew\n\n\ny\n').kind).toBe('overlap');
+    // Lines that are all different still merge: nothing could be mistaken for anything else.
+    expect(mergeDiskChange('a\nb\nc\nd\ne\n', 'a\nc\nd\ne\n', 'a\nb\nc\nd\nE\n').kind).toBe('merged');
+  });
 });

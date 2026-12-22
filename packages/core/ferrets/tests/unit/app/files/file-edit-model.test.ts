@@ -273,6 +273,8 @@ describe('a change from disk reaching an open draft', () => {
     const saved = reduceEdit(reduceEdit(waiting, { type: 'save-start' }), { type: 'changed', current: theirs });
     expect(saved.incoming).toBeUndefined();
     expect(reduceEdit(reduceEdit(waiting, { type: 'see-overlap' }), { type: 'use-mine' }).incoming).toBeUndefined();
+    // The save itself settles it: a real clash comes back as the save's own conflict, never as a dead button on a saved file.
+    expect(reduceEdit(waiting, { type: 'save-start' }).incoming).toBeUndefined();
   });
 
   it('a save clears the line about the last change from disk', () => {

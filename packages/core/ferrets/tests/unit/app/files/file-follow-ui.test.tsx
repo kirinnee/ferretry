@@ -35,12 +35,20 @@ const timers: FollowTimers = {
   },
 };
 const scopes: ReturnType<typeof scopeOf>[] = [];
+/** While set, the answer to a "has it changed?" question is held back on its way (the read has already run). */
+let held: Promise<void> | null = null;
 const fresh = () => {
   calls = [];
-  const made = scopeOf(
-    fsClient(() => fixture, calls),
-    'work',
-  );
+  const inner = fsClient(() => fixture, calls);
+  const client = {
+    ...inner,
+    call: async (route: string, init?: Parameters<typeof inner.call>[1]) => {
+      const answer = await inner.call(route, init);
+      if (route.endsWith('/fs/file') && init?.query?.known !== undefined && held !== null) await held;
+      return answer;
+    },
+  } as typeof inner;
+  const made = scopeOf(client, 'work');
   scopes.push(made);
   return made;
 };
@@ -49,6 +57,7 @@ const setDisk = (content: string, version: string): void => {
 };
 
 beforeEach(() => {
+  held = null;
   waiting.length = 0;
   setDisk(BASE, V1);
   fixture.save = () => new Error('a follow never saves');
@@ -85,8 +94,13 @@ const askOnce = async (): Promise<number> => {
 const followReads = (): FsCall[] =>
   calls.filter(call => call.route.endsWith('/fs/file') && call.query.known !== undefined);
 
-const Surface = ({ scope }: { scope: ReturnType<typeof scopeOf> }) => {
-  const tab: OpenFileTab = { path: 'a.ts', view: 'normal' };
+const Surface = ({ scope, line }: { scope: ReturnType<typeof scopeOf>; line?: number }) => {
+  // The tab is a value of the page's own state: the same object every render, as it is there.
+  const tab = useRef<OpenFileTab>({
+    path: 'a.ts',
+    view: 'normal',
+    ...(line === undefined ? {} : { selection: { line } }),
+  }).current;
   const parts = useFileInstanceSurface({
     scope,
     tab,
@@ -181,6 +195,83 @@ describe('the reading view follows the file', () => {
       expect(waiting).toEqual([]);
     } finally {
       await masked.unmount();
+    }
+  });
+
+  it('a question answered AFTER the person pressed Reload does not put the older text over the newer one', async () => {
+    const mounted = await open(<Surface scope={fresh()} />);
+    try {
+      setDisk(THEIRS, V2);
+      let release: () => void = () => undefined;
+      held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const entry = must(waiting.shift(), 'a wait to fire');
+      await interact(async () => {
+        entry.run();
+        await new Promise(resolve => setTimeout(resolve, 30));
+      });
+      // The file moves on again, and the person presses Reload: the read it starts is the newer one.
+      setDisk(THEIRS.replace('L8', 'NEWEST'), V3);
+      held = null;
+      await press(mounted.container, '[aria-label^="Reload"]');
+      expect(text(mounted.container)).toContain('NEWEST');
+      release();
+      await settle();
+      expect(text(mounted.container)).toContain('NEWEST');
+      expect(text(mounted.container)).not.toContain('L8');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('a file opened at a line is scrolled to it once: a change on disk does not pull a reader who scrolled away back', async () => {
+    const mounted = await open(<Surface scope={fresh()} line={3} />);
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    try {
+      const pane = must(mounted.container.querySelector<HTMLElement>('[data-pane]'), 'the pane');
+      pane.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+        return this.classList.contains('kt-fs-band')
+          ? ({ top: 4_000 - pane.scrollTop } as DOMRect)
+          : original.call(this);
+      };
+      pane.scrollTop = 777;
+      setDisk(THEIRS, V2);
+      await askOnce();
+      expect(text(mounted.container)).toContain('L8');
+      expect(pane.scrollTop).toBe(777);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+      await mounted.unmount();
+    }
+  });
+
+  it('text the reader has selected is not replaced under them: the change waits for the next question', async () => {
+    const mounted = await open(<Surface scope={fresh()} />);
+    try {
+      const root = must(mounted.container.querySelector('.kt-fs-pre'), 'the code');
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node: Node | null = null;
+      while (walker.nextNode()) {
+        if ((walker.currentNode.textContent ?? '').trim().length > 1) {
+          node = walker.currentNode;
+          break;
+        }
+      }
+      const chosen = must(document.getSelection(), 'a selection');
+      chosen.setBaseAndExtent(must(node, 'a text node'), 0, must(node, 'a text node'), 2);
+      setDisk(THEIRS, V2);
+      await askOnce();
+      expect(text(mounted.container)).not.toContain('L8');
+      expect(node?.isConnected).toBe(true);
+      // The selection ends; the next question takes the change.
+      chosen.removeAllRanges();
+      await askOnce();
+      expect(text(mounted.container)).toContain('L8');
+    } finally {
+      document.getSelection()?.removeAllRanges();
+      await mounted.unmount();
     }
   });
 
@@ -312,6 +403,27 @@ describe('a file being edited follows the file', () => {
       await press(mounted.container, '[data-follow-choose]', '[data-conflict]');
       expect(mounted.container.querySelector('[data-conflict-mine]')).not.toBeNull();
       expect(calls.filter(call => call.route.startsWith('PUT'))).toEqual([]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('after a merge and then a clash only the clash is said: "merged" and "nothing was merged" are never on screen together', async () => {
+    const lines = `${Array.from({ length: 9 }, (_, at) => `v${String(at + 1)}`).join('\n')}\n`;
+    setDisk(lines, V1);
+    const mounted = await startEditing(fresh());
+    try {
+      await type(mounted.container, { from: 0, insert: 'x' });
+      setDisk(lines.replace('v9', 'F9'), V2);
+      await askOnce();
+      expect(text(mounted.container)).toContain('A change on disk was merged into your text.');
+      setDisk(lines.replace('v9', 'F9').replace('xv1', 'ferret'), V3);
+      fixture.files = {
+        'a.ts': { path: 'a.ts', content: lines.replace('v9', 'F9').replace('v1', 'ferret'), version: V3 },
+      };
+      await askOnce();
+      expect(text(mounted.container)).toContain('This file changed on the same lines');
+      expect(text(mounted.container)).not.toContain('A change on disk was merged into your text');
     } finally {
       await mounted.unmount();
     }

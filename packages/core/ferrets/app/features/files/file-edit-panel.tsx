@@ -75,13 +75,13 @@ export const PlainEditor = ({ registry, path }: { readonly registry: DraftRegist
     () =>
       registry.attachEditor(path, {
         busy: () => false,
-        apply: ({ text }) => {
-          if (box.current === null) return false;
+        apply: ({ text, mine }) => {
+          if (box.current === null || toSeparator(box.current.value, separator) !== mine) return false;
           box.current.value = text.replaceAll('\r\n', '\n');
           return true;
         },
       }),
-    [registry, path],
+    [registry, path, separator],
   );
   return (
     <>
@@ -314,7 +314,8 @@ export const FollowNotes = ({
   readonly path: string;
   readonly state: EditState;
 }) => {
-  const words = followedWords(state);
+  // One notice at a time: after a merge, a clash says only that nothing was merged (the earlier line would contradict it).
+  const words = state.incoming === undefined ? followedWords(state) : null;
   return (
     <>
       {state.incoming !== undefined && (
@@ -395,7 +396,7 @@ export const EditBody = ({
             <FileEditor
               path={path}
               // Read when the editor mounts, from the registry (the snapshot can be a keystroke behind).
-              initial={registry.get(path)?.text ?? state.text}
+              initial={() => registry.get(path)?.text ?? state.text}
               onChange={text => registry.type(path, text)}
               onSave={() => void registry.save(path)}
               autoFocus={autoFocus}

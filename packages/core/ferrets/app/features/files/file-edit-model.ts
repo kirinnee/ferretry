@@ -146,7 +146,9 @@ export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
       return event.text === state.text ? state : afterTyping(state, event.text);
     case 'save-start': {
       if (!canSave(state)) return state;
-      const { note: _note, followed: _followed, ...rest } = state;
+      // A change on the same lines that was waiting for a choice goes: a save that lands settles it, and a real clash comes back as
+      // the save's own `409 changed` (with the file as it is THEN), not as a button that offers a text the disk no longer holds.
+      const { note: _note, followed: _followed, incoming: _incoming, ...rest } = state;
       return { ...rest, phase: 'saving', sent: state.text };
     }
     case 'saved': {

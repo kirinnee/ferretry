@@ -12,7 +12,8 @@
  * The diff runs over LINES (each distinct line is one symbol of a short string), not over characters. A character diff slides
  * a deleted block by whatever its first characters share with what follows ("line 8" deleted before "line 11" may be spelled
  * as the deletion of `ine 8…\nl`), which would make a change on a far line look like it touches its neighbour; and it is far
- * cheaper on a long file. A line that changed is replaced whole.
+ * cheaper on a long file. A line that changed is replaced whole for the decision (and an insertion or deletion among equal lines is
+ * taken to sit anywhere among them); the splices handed to the editor are cut down to the characters that differ.
  *
  * Text arrives and leaves as the file's own bytes decoded (CRLF kept, a BOM a plain first character, a missing final newline
  * missing); the work is done on LF text, which is what the editor holds, and the splices are in that editor's coordinates.
@@ -94,9 +95,46 @@ const editsBetween = (
       to: baseAt[change.toA] as number,
       insert: other.slice(change.fromB, change.toB).join(''),
     });
-    intervals.push({ from: change.fromA, to: change.toA });
+    intervals.push(slide(base, other, change));
   }
   return { edits, intervals };
+};
+
+/**
+ * How far a pure insertion or deletion of lines could sit and still make the same text. Over equal lines a diff cannot say which
+ * of them was meant ("delete row 1 of three equal rows" is also "delete row 3"), so the edit is taken to cover every place it could
+ * be: it is widened over the equal lines on both sides. A replacement names its lines and is left as it is. Asking once too often
+ * is better than a merge that picked the wrong equal line.
+ */
+const slide = (
+  base: readonly string[],
+  other: readonly string[],
+  {
+    fromA,
+    toA,
+    fromB,
+    toB,
+  }: { readonly fromA: number; readonly toA: number; readonly fromB: number; readonly toB: number },
+): Interval => {
+  const deleting = toA > fromA;
+  if (deleting && toB > fromB) return { from: fromA, to: toA };
+  // The lines that move: the ones taken out of the base, or the ones put in; `side` holds them and what lies around them.
+  const side = deleting ? base : other;
+  const [start, end] = deleting ? [fromA, toA] : [fromB, toB];
+  let [a, b, to] = [start, end, toA];
+  while (b < side.length && side[a] === side[b]) {
+    a += 1;
+    b += 1;
+    to += 1;
+  }
+  [a, b] = [start, end];
+  let from = fromA;
+  while (a > 0 && side[a - 1] === side[b - 1]) {
+    a -= 1;
+    b -= 1;
+    from -= 1;
+  }
+  return { from, to };
 };
 
 /** Whether any interval of one list meets one of the other (each list sorted and without overlaps inside itself). */
@@ -146,7 +184,12 @@ export const mergeDiskChange = (base: string, mine: string, theirs: string): Fol
   const splices: Splice[] = [];
   const lines: LineRange[] = [];
   mapped.iterChanges((fromA, toA, fromB, toB, inserted) => {
-    splices.push({ from: fromA, to: toA, insert: inserted.toString() });
+    // A changed line is replaced whole for the DECISION, but cut down to the characters that differ for the EDITOR: the person's undo
+    // then puts back only their own characters beside the disk's, never into the next line.
+    const now = inserted.toString();
+    for (const part of diff(m.slice(fromA, toA), now, { timeout: DIFF_TIMEOUT_MS }))
+      if (part.toA > part.fromA || part.toB > part.fromB)
+        splices.push({ from: fromA + part.fromA, to: fromA + part.toA, insert: now.slice(part.fromB, part.toB) });
     // The lines the disk's text now occupies in the merged text (a pure deletion marks the line the gap closed on). The break
     // ending the last line is that line's own, so a position just after it is not on the next line.
     const end = toB > fromB && inserted.sliceString(inserted.length - 1) === '\n' ? toB - 1 : toB;

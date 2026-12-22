@@ -15,8 +15,11 @@ import { followSpec, MARK_MS, unmarkSpec } from './file-follow-editor.ts';
 
 export interface FileEditorProps {
   readonly path: string;
-  /** The text to start from, read ONCE when the editor mounts. */
-  readonly initial: string;
+  /**
+   * The text to start from, asked ONCE, inside the effect that creates the editor and hands it to the registry: a change from disk that
+   * arrived while this chunk was loading has already gone into the draft, and the editor must start from the draft, not from a render before it.
+   */
+  readonly initial: () => string;
   readonly onChange: (text: string) => void;
   readonly onSave: () => void;
   /** Move the cursor into the text when it mounts (never asked on touch, where it would raise the keyboard). */
@@ -40,7 +43,8 @@ export default function FileEditor({ path, initial, onChange, onSave, autoFocus,
   useEffect(() => {
     const element = host.current;
     if (element === null) return;
-    const { initial: text, path: file, autoFocus: focus, bind: attach } = first.current;
+    const { initial: readText, path: file, autoFocus: focus, bind: attach } = first.current;
+    const text = readText();
     const language = new Compartment();
     const view = new EditorView({
       parent: element,
@@ -65,9 +69,9 @@ export default function FileEditor({ path, initial, onChange, onSave, autoFocus,
     let unmark: ReturnType<typeof setTimeout> | undefined;
     const detach = attach?.({
       busy: () => view.composing || view.compositionStarted,
-      apply: ({ splices, lines }) => {
-        // Only a change made for the text on screen: anything else is for text this editor no longer holds.
-        if (splices.some(splice => splice.to > view.state.doc.length)) return false;
+      apply: ({ splices, lines, mine }) => {
+        // Only a change made for the text on screen: anything else is for text this editor does not hold, and nothing is touched.
+        if (view.state.doc.sliceString(0, undefined, separatorOf(text) ?? '\n') !== mine) return false;
         view.dispatch(followSpec(splices, lines));
         if (lines.length > 0) {
           clearTimeout(unmark);
