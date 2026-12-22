@@ -10,6 +10,7 @@
 # there holds all of them for as long as the disk takes (a saturated disk measured 38 s for one fsync).
 #
 # Classes:
+#   memory   a descriptor that never waits: a non-blocking socket (the flag is read back, or the descriptor is refused) or a memory file
 #   boot     runs once while the daemon starts, before it serves (a wedge there must be visible in order)
 #   cli      a `fyd` subcommand's own process (`fyd --check`, `fyd config`), never the serving daemon
 #   worker   runs on its own thread, never the main loop
@@ -24,6 +25,8 @@
 # from 4.x (packages/daemon/bin/fyd.ts, the browser and tunnel adapters, the fleet descriptor brackets) adds its
 # line here, under its new path, with the same reasoning.
 
+6 packages/core/kernel/host/adapters/held-descriptors.ts  # memory: the sealed copy of a declared file is a memory file (memfd) of a few hundred bytes, written, sealed and read back in one piece; it never touches a disk. The helper PROGRAM, which lies on a disk, is opened and read through fs/promises
+2 packages/core/kernel/host/adapters/peer-socket.ts  # memory: readNow/writeNow on a socket whose non-blocking flag is READ BACK (else refused), so a silent or deaf peer answers 'again' at once and never holds the daemon; async would be worse, because a read handed to a thread can still be waiting when the connection ends and then read whatever file got that number next
 11 packages/core/kernel/host/git-read-paths.ts  # bracket: canonicalize read-pin Git directory operands and prove the exact held git-metadata pair (realpath, device:inode, a bounded no-follow commondir read) immediately before spawn admission, without yielding; native realpath preserves symlink/.. traversal
 3 packages/core/kernel/host/adapters/tied-watch.ts  # bracket: a tied start reads the identity of the child it just started in the same turn, before the daemon can reap it and its pid be reused (one /proc line; /bin/ps without /proc), and finds its sleep helper before anything starts
 

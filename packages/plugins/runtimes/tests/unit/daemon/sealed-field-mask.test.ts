@@ -85,6 +85,40 @@ describe('a sealed field is masked by the name of its iv and ciphertext', () => 
   });
 });
 
+describe('the same masking applies to a value nested in a list', () => {
+  it('should hide a value nested in a list in settings entries', () => {
+    // Act
+    const actual = settingsShown({ vault: [{ iv: SEALED_IV, label: UNRELATED }] });
+
+    // Assert
+    should(actual).eql({ form: 'entries', entries: [{ key: 'vault', hidden: true }] });
+  });
+
+  it('should hide a value nested in a list in the resolved view, and keep a list that holds none', () => {
+    // Arrange
+    const model = modelWith(
+      { settings: { base: { harness: 'claude', file: 'base.json' } } },
+      { p: { layers: ['settings/base'] } },
+    );
+
+    // Act
+    const actual = resolvedEntries(
+      resolved({
+        model,
+        profile: 'p',
+        harness: 'claude',
+        settingsBodies: { base: { vault: [{ iv: SEALED_IV }], plain: [{ label: UNRELATED }] } },
+      }),
+    );
+
+    // Assert
+    const value = (key: string) => actual.find(entry => entry.field === 'settings' && entry.key === key);
+    should(value('vault')).containDeep({ value: HIDDEN, hidden: true });
+    should(value('plain')).containDeep({ value: JSON.stringify([{ label: UNRELATED }]) });
+    should(JSON.stringify(actual)).not.containEql(SEALED_IV);
+  });
+});
+
 describe('the resolved view hides a sealed field too', () => {
   it('should hide a settings iv and keep an unrelated 16-character value', () => {
     // Arrange
