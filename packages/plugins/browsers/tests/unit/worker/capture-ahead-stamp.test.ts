@@ -16,9 +16,11 @@ function screen() {
   Object.assign(page, { context: () => context, frames: () => [], isClosed: () => false, on: () => undefined });
   let waited: number[] = [];
   let duringWait: () => void = () => undefined;
+  let describe: (asked: { nodeId?: number; backendNodeId?: number }) => Promise<unknown> = async () => ({ node: {} });
   const session = {
     on: (name: string, heard: (event: unknown) => void) => listeners.set(name, heard),
-    send: async (method: string) => {
+    send: async (method: string, params: object) => {
+      if (method === 'DOM.describeNode') return await describe(params);
       if (method !== 'DOM.performSearch') return {};
       scans.push(now);
       return { searchId: 'one', resultCount: 0 };
@@ -58,6 +60,10 @@ function screen() {
       const [receivedAt, stamp] = [now, (now + ahead) / 1000];
       await meanwhile();
       return await capture.frame(page, 'pixels', stamp, receivedAt);
+    },
+    /** What Chrome answers when it is asked for a block. */
+    describes: (answer: typeof describe) => {
+      describe = answer;
     },
     while: (work: () => void) => {
       duringWait = work;
@@ -144,4 +150,151 @@ it('never sends a native picture again once an element was a password or code fi
   plain.emit('DOM.attributeModified', { name: 'type', value: 'text' });
   plain.emit('DOM.childNodeInserted', { node: { nodeType: 1, attributes: ['type', 'button', 'title', 'password'] } });
   expect(plain.capture.paintsOwnPixels(plain.page)).toBe(false);
+});
+
+/** What Chrome 154 and 156 send for a block inserted with innerHTML: a count, never the children. */
+const BLOCK = { node: { nodeId: 7, backendNodeId: 70, nodeType: 1, localName: 'div', childNodeCount: 1 } };
+const FORM = {
+  node: { childNodeCount: 1, children: [{ childNodeCount: 1, children: [{ attributes: ['type', 'password'] }] }] },
+};
+const HARMLESS = { node: { childNodeCount: 1, children: [{ attributes: ['class', 'x'] }] } };
+
+it('looks into an inserted block at once, so a field nested in it is known although it is gone before any scan', async () => {
+  const asked: unknown[] = [];
+  const cases: readonly [string, readonly [string, unknown][], unknown][] = [
+    ['a form in a block', [['DOM.childNodeInserted', BLOCK]], FORM],
+    [
+      'a closed shadow root in a block',
+      [['DOM.childNodeInserted', BLOCK]],
+      {
+        node: {
+          childNodeCount: 1,
+          children: [{ shadowRoots: [{ children: [{ attributes: ['type', 'password'] }] }] }],
+        },
+      },
+    ],
+    [
+      'a shadow root the event only counts the children of',
+      [
+        [
+          'DOM.childNodeInserted',
+          { node: { ...BLOCK.node, childNodeCount: 0, children: [], shadowRoots: [{ nodeId: 8, childNodeCount: 1 }] } },
+        ],
+      ],
+      { node: { childNodeCount: 0, shadowRoots: FORM.node.children } },
+    ],
+    [
+      'a frame in a block',
+      [['DOM.childNodeInserted', BLOCK]],
+      { node: { childNodeCount: 1, children: [{ contentDocument: FORM.node }] } },
+    ],
+    [
+      'an empty block filled later',
+      [
+        ['DOM.childNodeInserted', { node: { ...BLOCK.node, childNodeCount: 0 } }],
+        ['DOM.childNodeCountUpdated', { nodeId: 7, childNodeCount: 1 }],
+      ],
+      FORM,
+    ],
+    [
+      'a shadow root attached and filled later',
+      [
+        ['DOM.shadowRootPushed', { hostId: 7, root: { nodeId: 7, backendNodeId: 70, childNodeCount: 0 } }],
+        ['DOM.childNodeCountUpdated', { nodeId: 7, childNodeCount: 1 }],
+      ],
+      FORM,
+    ],
+  ];
+  for (const [what, events, answer] of cases) {
+    const on = screen();
+    await on.start();
+    on.describes(async params => {
+      asked.push(params.backendNodeId);
+      return answer;
+    });
+    for (const [name, event] of events) on.emit(name, event);
+    await on.capture.prepareFrames(on.page).catch(() => undefined);
+    expect(on.capture.paintsOwnPixels(on.page), what).toBe(true);
+  }
+  // Always by the id that still names a block the page has removed
+  expect(asked).toEqual([70, 70, 70, 70, 70, 70]);
+});
+
+it('sends no picture while a look into an inserted block is still out', async () => {
+  const on = screen();
+  await on.start();
+  let answer: (value: unknown) => void = () => undefined;
+  on.describes(
+    async () =>
+      await new Promise(resolve => {
+        answer = resolve;
+      }),
+  );
+  on.emit('DOM.childNodeInserted', BLOCK);
+  let ended = '';
+  // The scans of these two frames are clean, and the second is dated well after the first: only the look can know
+  const first = on.capture.prepareFrames(on.page).catch(() => undefined);
+  const second = on.frame(-1).then(
+    () => (ended = 'sent'),
+    () => (ended = 'withheld'),
+  );
+  for (let n = 0; n < 50; n += 1) await Promise.resolve();
+  expect(ended).toBe('');
+  answer(FORM);
+  await Promise.all([first, second]);
+  expect(ended).toBe('withheld');
+  expect(on.capture.paintsOwnPixels(on.page)).toBe(true);
+});
+
+it('keeps streaming a page that inserts and removes harmless blocks, and never takes it for one with a field', async () => {
+  const on = screen();
+  await on.start();
+  on.describes(async () => HARMLESS);
+  let sent = 0;
+  for (let n = 0; n < 40; n += 1) {
+    if (n % 4 === 0) for (let k = 0; k < 5; k += 1) on.emit('DOM.childNodeInserted', BLOCK);
+    if ((await on.frame(-1).catch(() => '')) === 'pixels') sent += 1;
+  }
+  expect(on.capture.paintsOwnPixels(on.page)).toBe(false);
+  // Not one more is withheld than for the insertion itself: the frame after it, and those its clean scan is too young for
+  expect(sent).toBeGreaterThanOrEqual(10);
+});
+
+it('takes a block it cannot look into for one with a field, unless the page itself is gone', async () => {
+  for (const [error, marked] of [
+    ['Protocol error (DOM.describeNode): No node with given id found', true],
+    ['Protocol error (DOM.describeNode): Internal error', true],
+    ['Protocol error (DOM.describeNode): Target page, context or browser has been closed', false],
+    ['Protocol error (DOM.describeNode): Inspected target navigated or closed', false],
+  ] as const) {
+    const on = screen();
+    await on.start();
+    on.describes(async () => {
+      throw new Error(error);
+    });
+    on.emit('DOM.childNodeInserted', BLOCK);
+    await expect(on.frame(-1), error).rejects.toThrow();
+    expect(on.capture.paintsOwnPixels(on.page), error).toBe(marked);
+  }
+});
+
+it('counts nothing as inspected that was drawn before it found an inserted block already emptied', async () => {
+  const on = screen();
+  await on.start();
+  let empty = () => {};
+  on.describes(
+    async () =>
+      await new Promise(resolve => {
+        empty = () => resolve({ node: { childNodeCount: 0 } });
+      }),
+  );
+  on.emit('DOM.childNodeInserted', BLOCK);
+  const primed = on.capture.prepareFrames(on.page);
+  for (let n = 0; n < 50; n += 1) await Promise.resolve();
+  empty();
+  await primed;
+  // That scan was clean and would date the next frames, but it ended before the block was found empty
+  for (let n = 0; n < 3; n += 1) await expect(on.frame(-1)).rejects.toThrow('no clean inspection');
+  expect(await on.frame(-1)).toBe('pixels');
+  expect(on.capture.paintsOwnPixels(on.page)).toBe(false);
 });

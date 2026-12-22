@@ -416,6 +416,9 @@ export class BrowserCapture {
       const taken = await shoot?.();
       if (event === undefined) await window.prime(scan);
       else await window.check(event.renderedAt, scan, event.lead);
+      // The scan's answers came after every insertion this picture can show. A block among them may have held a field that is gone again.
+      await this.bounded(async () => await window.settled());
+      if (this.sensitiveContexts.has(context)) throw new Error('sensitive node discovered; native pixels withheld');
       return taken;
     });
   }

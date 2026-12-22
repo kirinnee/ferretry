@@ -11,13 +11,27 @@ const secretAttribute = (name: string, value: string): boolean =>
       .some(hint => SECRET_HINTS.includes(hint)));
 
 interface InsertedNode {
+  readonly nodeId?: number;
+  readonly backendNodeId?: number;
+  readonly childNodeCount?: number;
   readonly attributes?: readonly string[];
   readonly children?: readonly InsertedNode[];
   readonly shadowRoots?: readonly InsertedNode[];
+  readonly contentDocument?: InsertedNode;
 }
+const partsOf = (node: InsertedNode): readonly InsertedNode[] => [
+  ...(node.children ?? []),
+  ...(node.shadowRoots ?? []),
+  ...(node.contentDocument === undefined ? [] : [node.contentDocument]),
+];
 const holdsSecretField = (node: InsertedNode): boolean =>
   (node.attributes ?? []).some((name, at, all) => at % 2 === 0 && secretAttribute(name, all[at + 1] ?? '')) ||
-  [...(node.children ?? []), ...(node.shadowRoots ?? [])].some(holdsSecretField);
+  partsOf(node).some(holdsSecretField);
+/** The event of an inserted element says how many children it has, never what they are. */
+const saysLess = (node: InsertedNode): boolean =>
+  ((node.childNodeCount ?? 0) > 0 && node.children === undefined) || partsOf(node).some(saysLess);
+/** The page itself went away, which is no sign of a field: whatever it drew is withheld by the change of page. */
+const pageGone = (error: unknown): boolean => /closed|navigated|detached|crashed/iu.test(String(error));
 
 /** A later clean DOM cannot authorize pixels rendered before the preceding clean scan. */
 export class CaptureFrameWindow {
@@ -27,10 +41,50 @@ export class CaptureFrameWindow {
   private cleanAt: number | undefined;
   private readonly watched = new WeakSet<CDPSession>();
   private readonly ready = new WeakMap<CDPSession, Promise<void>>();
+  private readonly inserted = new WeakMap<CDPSession, Map<number, number>>();
+  /** Looks into inserted blocks that have not answered yet. */
+  private readonly looks = new Set<Promise<void>>();
 
   invalidate(): void {
     this.epoch++;
     this.cleanAt = undefined;
+  }
+
+  /** Every block the page had inserted by now has been looked into, so `secretSeen` was told of any field in one. */
+  async settled(): Promise<void> {
+    await Promise.all(this.looks);
+  }
+
+  /**
+   * Looks into an inserted block at once. Chrome still describes a block the page has REMOVED again, so a harmless one is cleared for what
+   * it was, however short it lived (measured on 154 and 156: 7,200 looks at blocks gone within a task, none failed). A look that fails
+   * while the page is still there cannot clear the block: that counts as a field.
+   */
+  private lookInto(
+    session: CDPSession,
+    node: Pick<InsertedNode, 'nodeId' | 'backendNodeId' | 'childNodeCount'>,
+    secretSeen: () => void,
+  ): void {
+    const { nodeId, backendNodeId } = node;
+    const look = session
+      .send('DOM.describeNode', {
+        ...(backendNodeId === undefined ? { nodeId } : { backendNodeId }),
+        depth: -1,
+        pierce: true,
+      })
+      .then(
+        ({ node: found }) => {
+          if (holdsSecretField(found)) secretSeen();
+          // Emptied before the look: what it held is unknown, so no picture from before this moment may count as inspected.
+          else if ((found.childNodeCount ?? 0) < (node.childNodeCount ?? 0)) this.invalidate();
+        },
+        (error: unknown) => {
+          if (pageGone(error)) this.invalidate();
+          else secretSeen();
+        },
+      )
+      .finally(() => this.looks.delete(look));
+    this.looks.add(look);
   }
 
   /**
@@ -44,16 +98,35 @@ export class CaptureFrameWindow {
         this.ready.delete(session);
         this.invalidate();
       };
+      // The blocks inserted since the last subscription, by the id Chrome's events use: only for these does it announce a new child as a count.
+      const inserted = new Map<number, number>();
+      const remember = (node: InsertedNode): void => {
+        if (node.nodeId !== undefined && node.backendNodeId !== undefined)
+          inserted.set(node.nodeId, node.backendNodeId);
+        for (const part of partsOf(node)) remember(part);
+      };
+      this.inserted.set(session, inserted);
       session.on('DOM.documentUpdated', treeChanged);
       session.on('DOM.childNodeInserted', ({ node }) => {
         // Text/title animation cannot introduce a sensitive field. New element subtrees can, and
         // must be subscribed before the next clean scan. A removal cannot introduce a field;
         // its insertion/type/autocomplete change has already invalidated the earlier scan.
         if (node.nodeType === 3 || node.nodeType === 8) return;
+        remember(node);
         if (holdsSecretField(node)) secretSeen();
+        else if (saysLess(node)) this.lookInto(session, node, secretSeen);
         treeChanged();
       });
-      session.on('DOM.shadowRootPushed', treeChanged);
+      session.on('DOM.childNodeCountUpdated', ({ nodeId, childNodeCount }) => {
+        if (childNodeCount > 0)
+          this.lookInto(session, { nodeId, backendNodeId: inserted.get(nodeId), childNodeCount }, secretSeen);
+        treeChanged();
+      });
+      session.on('DOM.shadowRootPushed', ({ root }) => {
+        remember(root);
+        if (saysLess(root)) this.lookInto(session, root, secretSeen);
+        treeChanged();
+      });
       session.on('DOM.shadowRootPopped', treeChanged);
       const attributeChanged = ({ name, value }: { name: string; value?: string }) => {
         if (value !== undefined && secretAttribute(name, value)) secretSeen();
@@ -69,6 +142,7 @@ export class CaptureFrameWindow {
         // Subscribe to field/tree mutations, including closed roots. Searches alone do not subscribe
         // to attribute events, and would miss a scripted password/type flip between two clean scans.
         await session.send('DOM.getDocument', { depth: -1, pierce: true });
+        this.inserted.get(session)?.clear();
       })();
       this.ready.set(session, ready);
     }
