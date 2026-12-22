@@ -118,9 +118,11 @@ export const LOOSENINGS: readonly Loosening[] = [];
 /**
  * A row's identity: its table and key with every named path segment reduced to its kind, a parameter (`:name`) to `:_` and
  * a catch-all (`*name`) to `*_`, because the router (packages/core/kernel/host/router.ts) matches both by POSITION and
- * only at the start of a segment. A renamed one is the same endpoint, so it is still compared with what it was.
+ * only at the start of a segment. A renamed one is the same endpoint, so it is still compared with what it was. A trailing
+ * slash is dropped: the router ignores the empty segment it makes.
  */
-const keyOf = (row: DescriptorRow): string => `${row.table}\t${row.key.replace(/(?<=\/)([:*])[^/]+/gu, '$1_')}`;
+const keyOf = (row: DescriptorRow): string =>
+  `${row.table}\t${row.key.replace(/(?<=\/)([:*])[^/]+/gu, '$1_').replace(/(?<=[^\s/])\/+$/u, '')}`;
 
 /** The loosenings of `now` against `before`, for every row both hold; `against` names the baseline in the sentence. */
 export function looseningFindings(
@@ -157,6 +159,22 @@ export function routeSecurityFindings(
   accepted: readonly Loosening[] = LOOSENINGS,
 ): Finding[] {
   const out = looseningFindings(snapshot, now, SNAPSHOT, accepted);
+  // A row that changed without loosening (tightened, an accepted loosening, a renamed parameter) still makes the
+  // committed snapshot stale: left so, a later loosening back to the old value would show no diff and pass.
+  const loose = new Set(out.map(finding => finding.where));
+  const before = new Map(snapshot.map(row => [keyOf(row), row] as const));
+  for (const row of now) {
+    const old = before.get(keyOf(row));
+    if (old === undefined || loose.has(`${row.table} ${row.key}`)) continue;
+    const moved = fieldDiffs(old, row).map(d => `${d.field} ${d.before} → ${d.after}`);
+    if (old.key !== row.key) moved.unshift(`key ${old.key} → ${row.key}`);
+    if (moved.length > 0)
+      out.push({
+        check: CHECK,
+        where: `${row.table} ${row.key}`,
+        message: `snapshot is out of date (${moved.join('; ')}); run bun scripts/validate/route-security.ts --write`,
+      });
+  }
   const was = new Set(snapshot.map(keyOf));
   const next = new Set(now.map(keyOf));
   for (const row of now)
