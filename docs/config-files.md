@@ -47,8 +47,10 @@ asks it, because the daemon owns the checker and the files' state (any `fy` comm
 read `GET /v1/config/status`, the schema list too, and a pinned `FY_URL` sends `path` and `schema` to the daemon it names;
 `show` one file with its etag, `write` and `confirm` change
 one. `fy config write <file> [--if-match <etag>]` reads the text from stdin and is refused whole unless it checks, with
-every located problem said, and `fy config confirm <file>` SHOWS what waits (every sentence, "ALL of this goes into effect.", the full etag), asks `[y/N]` (No is the default) and confirms exactly the etag it showed: a change that arrived while the person read is never confirmed with it. With no terminal it refuses, unless `--etag <full etag>` is the one waiting now (a shortened or old etag is refused); there is no `--yes`. `fy config confirm` with no file lists what waits, each with its full etag. A bare `fy config` is
+every located problem said, and `fy config confirm <file>` names the etag it reviewed. A bare `fy config` is
 `check`. (Declared GAP: `check` and the schema list need the daemon; v4 ran them with it stopped.)
+
+`fy config confirm <file>` SHOWS what waits (every sentence, "ALL of this goes into effect.", the full etag), asks `[y/N]` (No is the default) and confirms exactly the etag it showed: a change that arrived while the person read is never confirmed with it. With no terminal it refuses, unless `--etag <full etag>` is the one waiting now (a shortened or old etag is refused); there is no `--yes`. `fy config confirm` with no file lists what waits, each with its full etag.
 
 One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
 `fy harness claude-code|codex settings|hooks ls|show|add|edit|rm <name>`. An item is a file, so an `add` or `edit`
