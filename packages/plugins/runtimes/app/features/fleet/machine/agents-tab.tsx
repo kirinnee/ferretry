@@ -314,6 +314,10 @@ function AgentControlSection({
   }, [machine.agentControl]);
 
   const pending = !sameAgentControl(draft, saved);
+  // "X was not saved" goes once nothing of it is left to save: Undo, or every switch it names flipped back to what is in effect.
+  useEffect(() => {
+    if (notSaved !== null && !notSaved.kinds.some(kind => draft[kind] !== saved[kind])) setNotSaved(null);
+  }, [notSaved, draft, saved]);
   /** What a save came to: what is IN EFFECT now (from the daemon's answers), what waits, and which switch was not saved. */
   const settle = (result: Awaited<ReturnType<typeof saveAgentControl>>, wanted: AgentControl): void => {
     setBusy(false);

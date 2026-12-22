@@ -685,6 +685,21 @@ describe('the Agents tab', () => {
     expect(view.container.querySelector('[data-change-submit]')).not.toBeNull();
   });
 
+  it('9) "X was not saved" goes on Undo, and once every switch it names is back to what is in effect', async () => {
+    const view = await open({ routes: { [SAVE]: new Error('This machine did not answer.') } });
+    await flip(view.container, 'Terminals');
+    await click(view.container, '[data-change-submit]');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).not.toBeNull();
+    await click(view.container, '[data-agent-control-undo]');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+    // The same, by flipping the one switch back: nothing of it is left to save.
+    await flip(view.container, 'Terminals');
+    await click(view.container, '[data-change-submit]');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).not.toBeNull();
+    await flip(view.container, 'Terminals');
+    expect(view.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+  });
+
   it('C) a network error on the only call: nothing was saved, the switch keeps the person’s word, and the page says so', async () => {
     const view = await open({ routes: { [SAVE]: new Error('This machine did not answer.') } });
     await flip(view.container, 'Terminals');

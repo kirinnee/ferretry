@@ -171,7 +171,7 @@ export default definePlugin({
       }),
       route('PATCH /v1/usage/budget', {
         naturallyIdempotent:
-          "it sets the named login's budget (or the time zone) to the value given, so the same save again leaves it as it is",
+          "it sets the named login's budget (or the time zone) to the value given, so the same save again leaves it as it is; a repeat that carries `from` is answered 409 the second time (what it began from is no longer what is in effect), which is harmless: nothing is written",
         minimum: 'operator',
         // A person's: a ferret and a warden are refused `owner_only` by Gate before the body is read, and the writer holds
         // anything that loosens. The same grant `PUT /v1/config/file` asks of `usage.yaml` (`fleet.configure`).
