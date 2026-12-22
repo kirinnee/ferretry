@@ -1,5 +1,5 @@
 /** The shell's DOM harness (`@ferretry/app/testing`) with a document registered, plus the few gestures these tests use. */
-import { afterEach } from 'bun:test';
+import { onTestFinished } from 'bun:test';
 import { ensureDom, installManualClock, interact, type ManualClock, mount, must } from '@ferretry/app/testing';
 
 ensureDom();
@@ -12,17 +12,20 @@ export const click = async (element: Element | null): Promise<void> => {
 };
 
 let clock: ManualClock | undefined;
-afterEach(() => {
-  clock?.restore();
-  clock = undefined;
-});
 
 /**
  * Puts the page's timers on a clock the test moves by hand (until the test ends): from then on `settle(ms)` moves it by
  * `ms` instead of waiting, so a poll delay of 100 ms costs no time at all.
  */
 export const useManualClock = (): void => {
-  clock ??= installManualClock();
+  if (clock !== undefined) return;
+  const installed = installManualClock();
+  clock = installed;
+  // Registered against the CALLING test: this module is loaded once, so a module-level hook would belong to the first file only.
+  onTestFinished(() => {
+    installed.restore();
+    if (clock === installed) clock = undefined;
+  });
 };
 
 /** Lets a settled promise chain (a fake client's answer, then state updates) run inside `act`; on the manual clock, moves it by `ms`. */

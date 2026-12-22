@@ -237,20 +237,20 @@ async function boot(
     GitProjectKeysAnswerSchema.parse((await request('GET', '/v1/git-accounts/project-keys')).json());
   /** The reconcile after an event runs on its own; wait until `done` says it has landed. */
   const until = async (done: (answer: GitProjectKeysAnswer) => boolean): Promise<GitProjectKeysAnswer> => {
-    for (let round = 0; round < 5000; round += 1) {
+    for (let round = 0; round < 400; round += 1) {
       await host.settle();
       const answer = await read();
       if (done(answer) && answer.keys.every(key => key.complete)) return answer;
-      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setTimeout(resolve, 1));
     }
     throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);
   };
   /** The sealed halves once they are exactly `expected`. The list drops a key a moment before its sealed half is gone, so this waits for the end of the retire; a half that stays is returned, and fails the caller. */
   const sealedNames = async (expected: readonly string[]): Promise<readonly string[]> => {
     let names = (await sealed.keys?.names()) ?? [];
-    for (let round = 0; round < 5000 && !Bun.deepEquals(names, expected); round += 1) {
+    for (let round = 0; round < 400 && !Bun.deepEquals(names, expected); round += 1) {
       await host.settle();
-      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setTimeout(resolve, 1));
       names = (await sealed.keys?.names()) ?? [];
     }
     return names;
@@ -543,7 +543,7 @@ describe('a launch gets the project’s key', () => {
       for (let round = 0; round < 500; round += 1) {
         await world.host.settle();
         if (done()) return true;
-        await new Promise(resolve => setImmediate(resolve));
+        await new Promise(resolve => setTimeout(resolve, 1));
       }
       return false;
     };
