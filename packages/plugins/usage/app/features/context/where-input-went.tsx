@@ -32,8 +32,10 @@ export function WhereInputWent({ analysis }: { readonly analysis: ContextAnalysi
         <DonutChart
           centre={{ value: kpis.tokensIn, label: 'billed input' }}
           format={tokensText}
+          hideTitle
           slices={inputSources.map(row => ({
             key: row.source,
+            share: percentText(row.sharePercent),
             label: LABELS[row.source],
             value: row.tokens.tokens,
             text: estimate(row.tokens.tokens),

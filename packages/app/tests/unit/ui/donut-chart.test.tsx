@@ -74,4 +74,21 @@ describe('DonutChart', () => {
     expect(middle()).toBe('~60 tokensA');
     await view.unmount();
   });
+
+  it('lists the total, lets a slice be reached, and clears a lit row on a second tap', async () => {
+    const view = await mount(show([slice('a', 60, '~60 tokens'), slice('b', 40)]));
+    expect(view.container.querySelector('[data-donut-total]')?.textContent).toContain('~100');
+    expect(view.container.querySelector('[data-donut-centre]')?.className).toContain('pointer-events-none');
+    const middle = () => view.container.querySelector('[data-donut-centre]')?.textContent;
+    const row = must(view.container.querySelector('[data-donut-row="a"]'), 'a row');
+    const tap = async () => {
+      await interact(() => row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })));
+      await interact(() => (row as HTMLElement).click());
+    };
+    await tap();
+    expect(middle()).toBe('~60 tokensA');
+    await tap();
+    expect(middle()).toBe('~100in total');
+    await view.unmount();
+  });
 });

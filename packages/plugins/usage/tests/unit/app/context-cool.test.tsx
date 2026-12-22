@@ -46,7 +46,7 @@ describe('usage#0 Context panel, Cool', () => {
       });
       const graph = section(page.container, 'subferrets').textContent ?? '';
       expect(graph).toContain('unpriced');
-      expect(graph).toContain('cost not given here');
+      expect(graph).toContain('no cost here');
       expect(section(page.container, 'fixed').textContent).toContain('not recorded');
     });
   });
@@ -129,6 +129,11 @@ describe('usage#0 Context panel, Cool', () => {
       await page.cool();
       const drawn = () => section(page.container, 'subferrets').querySelectorAll('[data-radar-shape]').length;
       expect(drawn()).toBe(3);
+      const strokes = [...section(page.container, 'subferrets').querySelectorAll('[data-radar-shape]')].map(shape =>
+        shape.getAttribute('stroke'),
+      );
+      // None of these has a growth curve, and they must still be told apart.
+      expect(new Set(strokes).size).toBe(3);
       await interact(() => buttons(page.container, 'kid-0')[0]?.click());
       expect(drawn()).toBe(3);
       expect(page.container.textContent).toContain('Only 3 can be compared at once');
@@ -136,6 +141,43 @@ describe('usage#0 Context panel, Cool', () => {
       await interact(() => buttons(page.container, 'kid-0')[0]?.click());
       expect(drawn()).toBe(3);
       expect(buttons(page.container, 'kid-0')[0]?.getAttribute('aria-pressed')).toBe('true');
+    });
+  });
+
+  it('draws the line of a lead the list left out, and says how many more are not drawn', async () => {
+    const base = contextAnalysis();
+    const lead = FerretIdSchema.parse('f-lead');
+    const kid = FerretIdSchema.parse('f-kid');
+    const members = [
+      ...base.members,
+      { id: lead, parent: IDS.mara, name: 'lead', harness: 'claude-code', status: 'read' as const, turns: 1, calls: 1 },
+    ];
+    const subFerrets = [
+      { ferret: kid, name: 'kid', parent: lead, brief: null, result: null, turns: 1, costUsdMicros: 5, peak: null },
+    ];
+    await withPage({ ...base, members, subFerrets, subFerretsTotal: 30 }, async page => {
+      await page.cool();
+      const graph = section(page.container, 'subferrets').textContent ?? '';
+      expect(graph).toContain('lead: no cost here, started by mara');
+      expect(graph).toContain('kid: $0.000, started by lead');
+      expect(graph).toContain('29 more are not drawn');
+    });
+  });
+
+  it('says unsized fixed-load parts are counted inside the harness part, not left out of the ring', async () => {
+    const base = contextAnalysis();
+    const skills = ['a', 'b', 'c'].map(name => ({
+      kind: 'skill' as const,
+      name,
+      size: null,
+      use: 'unknown' as const,
+      calls: null,
+    }));
+    await withPage({ ...base, fixedLoad: { ...base.fixedLoad, rows: skills } }, async page => {
+      await page.cool();
+      const note = section(page.container, 'fixed').textContent ?? '';
+      expect(note).toContain('counted inside');
+      expect(note).not.toContain('not in the ring');
     });
   });
 });

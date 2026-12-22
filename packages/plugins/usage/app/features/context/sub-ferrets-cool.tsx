@@ -1,10 +1,19 @@
-import { type RadarAxis, LinkGraph, type LinkGraphNode, RadarChart } from '@ferretry/app/ui';
+import {
+  type RadarAxis,
+  LinkGraph,
+  type LinkGraphLink,
+  type LinkGraphNode,
+  RadarChart,
+  vizTone,
+} from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { ContextAnalysis, ContextSubFerret } from '../../../contract/index.ts';
 import { estimate, tokensText, usdText } from './format.ts';
 import { colourOfFerret } from './growth-chart.tsx';
 
 const MAX_PICKED = 3;
+/** A shape needs this many known measures before it says anything. */
+const MIN_KNOWN = 3;
 
 /** The radar's measures: how to read one from a row and how to write it (`null` = not known, never drawn as 0). */
 const MEASURES: readonly {
@@ -33,25 +42,60 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
   const { subFerrets, members } = analysis;
   const [picked, setPicked] = useState<readonly string[] | null>(null);
   const [refused, setRefused] = useState(false);
-  const nameOf = (id: string): string => members.find(member => member.id === id)?.name ?? id;
+  const [hover, setHover] = useState<string | null>(null);
+  const member = new Map(members.map(other => [other.id, other]));
   const listed = new Set<string>(subFerrets.map(row => row.ferret));
-  // A parent that is not itself listed (the root of the pack) is a node whose cost this page does not give.
-  const parents = [...new Set(subFerrets.map(row => row.parent as string))].filter(id => !listed.has(id));
-  const nodes: LinkGraphNode[] = [
-    ...parents.map(id => ({ id, label: nameOf(id), value: null, text: 'cost not given here' })),
-    ...subFerrets.map(row => ({
-      id: row.ferret,
-      label: row.name,
-      value: row.costUsdMicros,
-      text: row.costUsdMicros === null ? 'unpriced' : usdText(row.costUsdMicros),
-      tone: colourOfFerret(analysis, row.ferret),
-    })),
-  ];
+  // Every listed sub-ferret with its whole line of ancestors: `members` names them all, even those the list left out.
+  const lineage = new Map<string, string | undefined>(subFerrets.map(row => [row.ferret, row.parent]));
+  for (const parent of [...lineage.values()]) {
+    for (let at: string | undefined = parent; at !== undefined && !lineage.has(at); at = member.get(at)?.parent) {
+      lineage.set(at, member.get(at)?.parent);
+    }
+  }
+  const nodes: LinkGraphNode[] = [...lineage.keys()].map(id => {
+    const row = subFerrets.find(other => other.ferret === id);
+    return row === undefined
+      ? { id, label: member.get(id)?.name ?? id, value: null, text: 'no cost here' }
+      : {
+          id,
+          label: row.name,
+          value: row.costUsdMicros,
+          text: row.costUsdMicros === null ? 'unpriced' : usdText(row.costUsdMicros),
+          tone: colourOfFerret(analysis, id),
+        };
+  });
+  const links: LinkGraphLink[] = [...lineage].flatMap(([to, from]) => (from === undefined ? [] : [{ from, to }]));
   const chosen = (picked ?? costliest(subFerrets)).filter(id => listed.has(id));
   const axes: RadarAxis[] = MEASURES.map(measure => {
-    const max = Math.max(0, ...subFerrets.map(row => measure.read(row) ?? 0));
-    return { key: measure.key, label: measure.label, max, maxText: max > 0 ? measure.text(max) : 'none known' };
+    const known = subFerrets.flatMap(row => measure.read(row) ?? []);
+    const max = Math.max(0, ...known);
+    return {
+      key: measure.key,
+      label: measure.label,
+      max,
+      maxText: known.length > 0 ? measure.text(max) : 'none known',
+    };
   });
+  const items = chosen.flatMap((id, place) => {
+    const row = subFerrets.find(other => other.ferret === id);
+    return row === undefined
+      ? []
+      : [
+          {
+            key: id,
+            label: row.name,
+            tone: vizTone(place),
+            values: MEASURES.map(measure => measure.read(row)),
+            texts: MEASURES.map(measure => {
+              const value = measure.read(row);
+              return value === null ? measure.missing : measure.text(value);
+            }),
+          },
+        ];
+  });
+  // One drawn shape is the largest on every axis whatever it is, which says nothing: it needs a second to be set against.
+  const enough =
+    items.length >= 2 && items.every(item => item.values.filter(value => value !== null).length >= MIN_KNOWN);
   const toggle = (id: string): void => {
     const next = chosen.includes(id) ? chosen.filter(other => other !== id) : [...chosen, id];
     setRefused(next.length > MAX_PICKED);
@@ -61,7 +105,8 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
     <>
       <LinkGraph
         format={usdText}
-        links={subFerrets.map(row => ({ from: row.parent, to: row.ferret }))}
+        links={links}
+        more={Math.max(0, analysis.subFerretsTotal - subFerrets.length)}
         nodes={nodes}
         title="Who started whom"
       />
@@ -69,14 +114,25 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
         <div className="ctx-sec">
           <p className="ctx-cap">Pick up to {MAX_PICKED} to compare:</p>
           {/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings borders and padding the chip row does not want */}
-          <div className="ctx-scope" role="group" aria-label="Sub-ferrets to compare">
+          <div
+            className="ctx-scope max-h-32 flex-wrap overflow-y-auto"
+            role="group"
+            aria-label="Sub-ferrets to compare"
+          >
             {subFerrets.map(row => (
               <button
                 aria-pressed={chosen.includes(row.ferret)}
                 key={row.ferret}
+                onBlur={() => setHover(null)}
                 onClick={() => toggle(row.ferret)}
+                onFocus={() => setHover(row.ferret)}
+                onPointerEnter={() => setHover(row.ferret)}
+                onPointerLeave={() => setHover(null)}
                 type="button"
               >
+                {chosen.includes(row.ferret) ? (
+                  <span className="ctx-sw" style={{ background: vizTone(chosen.indexOf(row.ferret)) }} />
+                ) : null}
                 {row.name}
               </button>
             ))}
@@ -86,28 +142,22 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
               Only {MAX_PICKED} can be compared at once: unpick one first.
             </p>
           ) : null}
-          <RadarChart
-            axes={axes}
-            items={chosen.flatMap(id => {
-              const row = subFerrets.find(other => other.ferret === id);
-              return row === undefined
-                ? []
-                : [
-                    {
-                      key: id,
-                      label: row.name,
-                      tone: colourOfFerret(analysis, id),
-                      values: MEASURES.map(measure => measure.read(row)),
-                      texts: MEASURES.map(measure => {
-                        const value = measure.read(row);
-                        return value === null ? measure.missing : measure.text(value);
-                      }),
-                    },
-                  ];
-            })}
-            note={`Each axis is scaled to the largest of all ${String(subFerrets.length)} sub-ferrets listed. Brief and result are estimated (~).`}
-            title="Sub-ferrets side by side"
-          />
+          {enough ? (
+            <RadarChart
+              axes={axes}
+              hideNames
+              hideTitle
+              items={items}
+              lit={hover}
+              note={`Each axis is scaled to the largest of all ${String(subFerrets.length)} sub-ferrets listed. Brief and result are estimated (~).`}
+              title="Sub-ferrets side by side"
+            />
+          ) : (
+            <p className="ctx-cap">
+              A shape needs at least two picked sub-ferrets that each have {MIN_KNOWN} known measures; the table below
+              has every figure.
+            </p>
+          )}
         </div>
       )}
     </>

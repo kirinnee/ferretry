@@ -16,7 +16,11 @@ export function SubFerretsTable({ analysis }: { readonly analysis: ContextAnalys
   const parentName = (id: string): string => members.find(member => member.id === id)?.name ?? id;
   return (
     <div data-context-subferrets="">
-      {cool ? <SubFerretsCool analysis={analysis} /> : null}
+      {cool ? (
+        <div className="ctx-fig">
+          <SubFerretsCool analysis={analysis} />
+        </div>
+      ) : null}
       <table className="ctx-t ctx-narrow">
         <thead>
           <tr>

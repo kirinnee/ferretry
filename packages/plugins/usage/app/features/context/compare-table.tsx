@@ -34,7 +34,11 @@ export function CompareTable({ analysis }: { readonly analysis: ContextAnalysis 
     );
   return (
     <div data-context-compare="">
-      {cool ? <CompareRadar compare={compare} scope={analysis.scope} /> : null}
+      {cool ? (
+        <div className="ctx-fig">
+          <CompareRadar compare={compare} scope={analysis.scope} />
+        </div>
+      ) : null}
       <table className="ctx-t ctx-narrow">
         <thead>
           <tr>

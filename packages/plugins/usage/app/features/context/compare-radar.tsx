@@ -9,9 +9,14 @@ type Compare = Extract<ContextAnalysis['compare'], { status: 'ok' }>;
 const MEASURES: Record<MetricKey, { label: string; value: (raw: number) => number; text: (value: number) => string }> =
   {
     inPerTurn: { label: 'Tokens in per turn', value: raw => raw, text: tokensText },
-    cacheHitPercent: { label: 'Input not from cache', value: raw => 100 - raw, text: percentText },
+    cacheHitPercent: { label: 'Input not from cache', value: raw => 100 - raw, text: shareOf },
     costPerTurnUsdMicros: { label: 'Cost per turn', value: raw => raw, text: usdText },
   };
+
+/** One decimal under 10%, so a median of 0.4% is not printed as "0%" beside a multiple of it. */
+function shareOf(value: number): string {
+  return value > 0 && value < 10 ? `${value.toFixed(1)}%` : percentText(value);
+}
 
 const NO_MEDIAN = 'no multiple (the median is 0)';
 
@@ -33,10 +38,14 @@ export function CompareRadar({
     const multiple = pack === null || median <= 0 ? null : pack / median;
     return { measure, median, pack, multiple };
   });
-  const axes = compare.metrics.map((metric, index) => {
-    const max = Math.max(2, Math.ceil((rows[index]?.multiple ?? 0) * 2) / 2);
-    return { key: metric.key, label: MEASURES[metric.key].label, max, maxText: `${max.toFixed(1)}x the median` };
-  });
+  // Every axis is a multiple of its own median, so they share one edge and the median is an even ring.
+  const edge = Math.max(2, Math.ceil(Math.max(0, ...rows.map(row => row.multiple ?? 0)) * 2) / 2);
+  const axes = compare.metrics.map(metric => ({
+    key: metric.key,
+    label: MEASURES[metric.key].label,
+    max: edge,
+    maxText: '',
+  }));
   const times = (multiple: number): string => `${multiple.toFixed(1)}x`;
   return (
     <RadarChart
@@ -56,7 +65,8 @@ export function CompareRadar({
           ),
         },
       ]}
-      note="Each axis is a multiple of your median, with its own outer edge. Further out always costs more: a cache hit is shown as the share not served from the cache (100 minus the hit), for this scope and for the median."
+      hideTitle
+      note={`Each axis is a multiple of your median, and all share one outer edge: ${edge.toFixed(1)}x. Further out always costs more: a cache hit is shown as the share not served from the cache (100 minus the hit), for this scope and for the median.`}
       ring={{
         label: `Median of ${String(compare.packs)} packs`,
         values: rows.map(row => (row.median > 0 ? 1 : null)),
