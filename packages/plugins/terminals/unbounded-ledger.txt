@@ -25,3 +25,5 @@
 2 packages/plugins/terminals/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 13 packages/plugins/terminals/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 1 packages/plugins/terminals/daemon/adapters/held-pipes/process-proof.ts::whole-read  # one /proc/<pid>/stat line
+1 packages/plugins/terminals/daemon/adapters/call-meter/proc-reads.ts::walk  # one process's task folder (at most 64 entries read), under a tree capped at 500 processes
+1 packages/plugins/terminals/daemon/adapters/call-meter/proc-reads.ts::whole-read  # a /proc file of a few hundred bytes (stat, statm, children, uptime)

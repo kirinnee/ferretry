@@ -7,6 +7,7 @@
 import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
+import type { CallMeterApi } from './call-meter.ts';
 import { type TerminalHoldersView, TerminalIdSchema, type TerminalView } from './wire.ts';
 
 /**
@@ -92,6 +93,8 @@ export interface TerminalsApi {
   paneBrowserStill(ferret: FerretId, browser: PaneBrowser): Promise<PaneBrowserStill>;
   /** Who has the ferret's own pane open (see {@link PaneWatchers}). Read only, total: it never throws. */
   paneWatchers(ferret: FerretId): Promise<PaneWatchers>;
+  /** The CPU and memory of a ferret's calls (docs/call-meter.md). Absent: nothing is measured. */
+  readonly callMeter?: CallMeterApi;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

@@ -333,6 +333,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'terminals',
+      folder: 'daemon/adapters/call-meter/proc-reads.ts',
+      reason:
+        "the call meter's own worker thread reads a few dozen tiny /proc files per look (stat, statm, task children, uptime) with blocking reads, never the daemon's loop: a ferret's process tree is not a declared root or a state file, no kernel port reads it for a worker, and blocking reads measured 4x cheaper in CPU than the async API; it opens no other /proc file (no cmdline, environ, exe, cwd or fd) and keeps no name",
+    },
+    {
+      pkg: 'terminals',
       folder: 'cli/adapters/jobs/process-ports.ts',
       reason:
         "the `fy job attach` process reading itself: its stdout's target under /proc (the Claude task id), its pid and cwd, the TERM/HUP/INT it must hear, the clock and timers of its poll loop and its own exit once detached; it runs in the caller's shell, outside the daemon and its kernel ports",
