@@ -6,8 +6,8 @@ import { callProblems, describeCalls, P99_CALLS } from '@ferretry/std/testing/ga
 import { ghVerbs } from '../../../cli/gh.ts';
 
 /**
- * The speed half of L52 (the correctness half is `tests/unit/gh-shim.test.ts`): a FIFO named `.git/HEAD` costs nothing.
- * The call is made 101 times against the one FIFO and its p99 is held to the bound; a call that hangs ends the series.
+ * The speed half of L52 (the correctness half is `tests/integration/cli/gh-head-real.test.ts`): a FIFO named `.git/HEAD` costs
+ * nothing. The call is made 101 times against the one FIFO and its p99 is held to the bound; a call that hangs ends the series.
  */
 const roots: string[] = [];
 afterEach(() => {

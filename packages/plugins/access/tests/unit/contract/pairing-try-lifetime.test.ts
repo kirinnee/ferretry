@@ -17,9 +17,16 @@ const scratch = mkdtempSync(join(tmpdir(), 'fy-try-lifetime-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const contract = join(import.meta.dir, '../../../contract/pairing.ts');
 
-/** The lifetime and the words a build of the contract carries, from a real `Bun.build` with `define`. */
+/** One entry per build: a path no earlier build used, so the module loaded below is always a fresh graph. */
+let builds = 0;
+
+/**
+ * The lifetime and the words a build of the contract carries, from a real `Bun.build` with `define`. The built file is
+ * loaded HERE, in a fresh module graph of its own, not handed to a second `bun` process: a unit test starts none, and the
+ * compile is what is under proof.
+ */
 async function lifetimeOf(define: Record<string, string>) {
-  const entry = join(scratch, `entry-${Math.random().toString(36).slice(2)}.ts`);
+  const entry = join(scratch, `entry-${String(builds++)}.ts`);
   writeFileSync(
     entry,
     `import { PAIRING_CODE_LIFETIME_WORDS, pairingCodeTtlSeconds } from ${JSON.stringify(contract)};
@@ -32,9 +39,18 @@ console.log(JSON.stringify({ seconds: pairingCodeTtlSeconds(), words: PAIRING_CO
   const [output] = built.outputs;
   if (output === undefined) throw new Error('the build made no output');
   writeFileSync(out, await output.text());
-  const run = Bun.spawnSync(['bun', out]);
-  expect(run.exitCode).toBe(0);
-  return JSON.parse(run.stdout.toString()) as { seconds: number; words: string };
+  // The program says its answer on `console.log`, exactly as it did in a child: keep the line, give the console back.
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (...args: unknown[]) => void said.push(args.map(String).join(' '));
+  try {
+    await import(out);
+  } finally {
+    console.log = log;
+  }
+  // It ran to its end (an import that throws rejects here) and said its one line, as the child's exit code 0 and stdout did.
+  expect(said).toHaveLength(1);
+  return JSON.parse(said[0] ?? '') as { seconds: number; words: string };
 }
 
 describe('how long a pairing code lives', () => {

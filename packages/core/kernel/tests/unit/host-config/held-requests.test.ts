@@ -54,7 +54,7 @@ function fakeAsks(): HeldRequestAsks & {
   readonly asks: Ask[];
   readonly raised: HeldRequestInput[];
   failRaises: number;
-  raiseDelay: number;
+  raiseHold: Promise<void> | undefined;
 } {
   const asks: Ask[] = [];
   const raised: HeldRequestInput[] = [];
@@ -62,9 +62,9 @@ function fakeAsks(): HeldRequestAsks & {
     asks,
     raised,
     failRaises: 0,
-    raiseDelay: 0,
+    raiseHold: undefined as Promise<void> | undefined,
     raiseRequest: async (input: HeldRequestInput, meta: { readonly requestId: string }) => {
-      if (self.raiseDelay > 0) await Bun.sleep(self.raiseDelay);
+      if (self.raiseHold !== undefined) await self.raiseHold;
       if (self.failRaises > 0) {
         self.failRaises -= 1;
         throw new Error('asks is busy');
@@ -102,7 +102,7 @@ function fakeAsks(): HeldRequestAsks & {
     asks: Ask[];
     raised: HeldRequestInput[];
     failRaises: number;
-    raiseDelay: number;
+    raiseHold: Promise<void> | undefined;
   };
 }
 
@@ -162,6 +162,10 @@ function harness(
 
 const settle = async (): Promise<void> => {
   for (let turn = 0; turn < 8; turn += 1) await Bun.sleep(0);
+};
+/** Many more turns of the loop, for a pass that raises a few hundred requests one after another. Turns, never a wait. */
+const settleLong = async (): Promise<void> => {
+  for (let turn = 0; turn < 400; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
 };
 
 describe('the Request for one held edit', () => {
@@ -883,14 +887,12 @@ describe('the edits given up on are bounded', () => {
         });
     h.held.push(...edits);
     h.raiser.start();
-    await settle();
-    await Bun.sleep(50);
+    await settleLong();
     expect(h.lines.filter(line => line.includes('too many requests'))).toHaveLength(205);
     expect(h.asks.raised).toHaveLength(0);
     // While they are all held none is forgotten (no thrash), however many.
     h.move('f0.yaml', 'held');
-    await settle();
-    await Bun.sleep(50);
+    await settleLong();
     expect(h.lines.filter(line => line.includes('too many requests'))).toHaveLength(205);
     // Once they are gone only the newest 200 are remembered: the oldest is looked at (and said) again, the newest is not.
     h.held.splice(0, h.held.length, edits[204] as HeldConfig);
@@ -898,26 +900,27 @@ describe('the edits given up on are bounded', () => {
     await settle();
     h.held.push(edits[0] as HeldConfig);
     h.move('f0.yaml', 'held');
-    await settle();
-    await Bun.sleep(50);
+    await settleLong();
     expect(h.lines.filter(line => line.includes('too many requests'))).toHaveLength(206);
   });
 });
 
 describe('a second write that lands while the first one is being raised', () => {
-  test('keeps its author: wren then mallory 20 ms later names mallory, not "nobody claimed"', async () => {
+  test('keeps its author: wren then mallory (while the first raise is still in flight) names mallory, not "nobody claimed"', async () => {
     const h = harness();
-    h.asks.raiseDelay = 80;
+    const slowRaise = Promise.withResolvers<void>();
+    h.asks.raiseHold = slowRaise.promise; // the first raise is still in flight while the second write lands
     h.raiser.start();
     await settle();
     h.raiser.writing({ ferret: 'f-wren' }, 'voice.yaml')('e1');
     h.held.splice(0, h.held.length, edit('voice.yaml', 'e1'));
     h.move('voice.yaml', 'held');
-    await Bun.sleep(20);
+    await settle();
     h.raiser.writing({ ferret: 'f-mallory' }, 'voice.yaml')('e2');
     h.held.splice(0, h.held.length, edit('voice.yaml', 'e2'));
     h.move('voice.yaml', 'held');
-    await Bun.sleep(400);
+    slowRaise.resolve();
+    await settleLong();
     const last = h.asks.raised.at(-1)?.context ?? '';
     expect(last).toContain('Made by the ferret :mallory (named by its session credential).');
     expect(last).not.toContain('nobody claimed');

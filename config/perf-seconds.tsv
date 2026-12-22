@@ -101,7 +101,6 @@ packages/plugins/terminals/tests/perf/daemon/masking/masked-callers.test.ts	1.6
 packages/plugins/terminals/tests/perf/daemon/masking/tail-capture.test.ts	0.2
 packages/plugins/terminals/tests/perf/daemon/terminal/redacted-capture.test.ts	16.7
 packages/plugins/usage/tests/perf/app/usage-file-bounds.test.ts	2.0
-packages/plugins/usage/tests/perf/cli/budget-bounds.test.ts	5.9
 packages/plugins/voice/tests/perf/app/echo-canceller.test.ts	1.5
 packages/plugins/voice/tests/perf/app/stt/voice-cleanup-bounds.test.ts	1.3
 packages/plugins/voice/tests/perf/contract/echo-cost.test.ts	0.2

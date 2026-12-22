@@ -30,7 +30,7 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const NOW = new Date().toISOString();
+const NOW = new Date(Date.now()).toISOString();
 const row = (sendId: string, fate: string, extra: object = {}): object => ({
   v: 1,
   sendId,
