@@ -402,31 +402,7 @@ againstFakeEngine(
       });
     };
     const found = await lookup();
-    if (found === undefined || 'refusal' in found) {
-      // Say which step failed: the lookup answers undefined for "not found" and "not provable" alike, so replay it traced.
-      const kernel = await realKernelPaths(pkg);
-      const trace: string[] = [];
-      const seen = async <T>(name: string, call: () => Promise<T>): Promise<T> => {
-        try {
-          const value = await call();
-          trace.push(
-            `${name} -> ${JSON.stringify(value, (_k, v: unknown) => (typeof v === 'function' ? 'fn' : typeof v === 'bigint' ? String(v) : v))}`,
-          );
-          return value;
-        } catch (error) {
-          trace.push(`${name} THREW ${String(error)}`);
-          throw error;
-        }
-      };
-      await locateDocker({
-        daemonPath: () => `${pkg}/bin`,
-        which: (name, options) => seen(`which ${name}`, () => kernel.which(name, options)),
-        stateHomeHolding: path => seen(`stateHomeHolding ${path}`, () => kernel.stateHomeHolding(path)),
-        bindProgram: (path, options) =>
-          seen(`bindProgram ${path} ${JSON.stringify(options)}`, () => kernel.bindProgram(path, options)),
-      });
-      throw new Error(`the lookup answered ${JSON.stringify(found)}: ${trace.join(' | ')}`);
-    }
+    if (found === undefined || 'refusal' in found) throw new Error(`the lookup answered ${JSON.stringify(found)}`);
     expect(found.path).toBe(`${pkg}/libexec/docker/docker`);
     return { program: lookup };
   },
@@ -491,7 +467,7 @@ async function realKernelPaths(pkg: string): Promise<PathsPort> {
       api: 5,
       core: true,
       kinds: [],
-      permissions: { which: true },
+      permissions: { which: true, checkDirectory: true },
     }),
     {
       build: ctx => {
