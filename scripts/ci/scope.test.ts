@@ -987,8 +987,32 @@ test('the graph of a workspace large enough for the pool is the same with worker
   expect(JSON.parse(serial).readers.length).toBe(90);
   expect(await read('3')).toBe(serial);
   expect(await read('1')).toBe(serial);
+  // A pool whose workers are never waited for is given up on at the deadline, and the graph is the serial one.
+  const was = process.env.FY_SCOPE_POOL_DEADLINE_MS;
+  process.env.FY_SCOPE_POOL_DEADLINE_MS = '1';
+  try {
+    expect(await read('3')).toBe(serial);
+  } finally {
+    if (was === undefined) delete process.env.FY_SCOPE_POOL_DEADLINE_MS;
+    else process.env.FY_SCOPE_POOL_DEADLINE_MS = was;
+  }
   expect(workerCount(10)).toBe(0);
   expect(workerCount(450, { FY_SCOPE_WORKERS: '0' })).toBe(0);
   expect(workerCount(450, { FY_SCOPE_WORKERS: '3' })).toBe(3);
   expect(workerCount(450, { FY_SCOPE_WORKERS: '99' })).toBe(8);
+});
+
+test('a test that imports a broken helper outside every package still has its reason', async () => {
+  const fx = fixture([
+    {
+      id: 'user',
+      files: {
+        'tests/unit/needs-help.test.ts': "import '../../../../../scripts/tests/help.ts';\nexport {};\n",
+      },
+    },
+  ]);
+  fixtures.push(fx);
+  fx.write('scripts/tests/help.ts', 'const = ;\n');
+  const result = await readGraph(fx.root);
+  expect(result.readers.get('packages/plugins/user/tests/unit/needs-help.test.ts')).toContain('could not be parsed');
 });

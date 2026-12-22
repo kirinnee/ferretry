@@ -244,29 +244,41 @@ const escaped = (names: Iterable<string>): string =>
 
 /**
  * THE TEXT GATE. Building the syntax tree of a file in JavaScript costs far more than parsing it (the parser hands the tree
- * over lazily), and most test files can read nothing. A reason needs one of these spellings IN THE TEXT, whatever the local
- * names are, so a file with none of them has no reason and its tree is never built:
- *   - a call named by READ_APIS (the name, then `(`, `<` or `?.(`, with only blanks or comments between);
- *   - a call named by FS_ONLY_APIS on a chain that starts at an FS_OBJECTS name (`Bun.file(`, `fs.promises.open(`): any
- *     other FS_ONLY_APIS callee is a read only when it is bound from a file-system module, which the next line names;
+ * over lazily), and most test files can read nothing. The gate looks for BARE WORDS, never for the shape of a call, so
+ * comments, line breaks, optional chaining, computed members and every spelling the analysis understands are covered; a file
+ * that none of these words appears in has no reason, and its tree is never built:
+ *   - any READ_APIS name;
+ *   - an FS_OBJECTS name together with any FS_ONLY_APIS name or `main` (`Bun.file(`, `fs['promises'].open(`, `Bun.main`; the
+ *     analysis asks for these chains: a callee of FS_ONLY_APIS is a read only on one of
+ *     those objects or when it is bound from a file-system module, which the next line names);
+ *   - `process` together with `cwd` (`process.cwd()`);
  *   - the quoted name of a file-system module (FS_MODULES): every binding of a file-system callee comes from one;
- *   - an anchor: `import.meta`, `__dirname`, `__filename`, `process.cwd` or `Bun.main`. A spawn is a reason only when an
- *     argument holds an anchor, so SPAWN_APIS need no spelling of their own.
+ *   - an anchor: `meta` (`import.meta`), `new . target`, `__dirname`, `__filename`. A spawn is a reason only when an
+ *     argument holds an anchor, so SPAWN_APIS need no spelling of their own;
+ *   - a backslash escape `\u` or `\x`: an identifier or a module name spelled in escapes is no word the gate can read, so such
+ *     a file always gets its tree.
  * A match proves nothing: it only sends the file on to the full analysis, so a word in a comment costs time and never a
- * wrong answer. (A spelling made of escapes, such as `'\x66s'`, is not text the gate sees; no source here writes one.)
- * `scope-readers.test.ts` holds a case for every name and spelling above, and `scope.test.ts` the real workspace.
+ * wrong answer. `scope-readers.test.ts` holds a case for every name and spelling above and for the ones a reviewer found.
  */
-// Blanks and comments (`/* .. */`, `// ..`) may sit anywhere between the tokens of a call.
-const GAP = '(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\n]*\\n)*';
-const CALL_END = `\\b${GAP}(?:\\?\\.${GAP})?[<(]`;
-export const MAY_READ = new RegExp(
-  [
-    `\\b(?:${escaped(READ_APIS)})${CALL_END}`,
-    `\\b(?:${escaped(FS_OBJECTS)})\\b${GAP}\\??${GAP}\\.(?:[\\w$.?\\s]|/\\*[\\s\\S]*?\\*/)*?\\b(?:${escaped(FS_ONLY_APIS)})${CALL_END}`,
-    `['"\`](?:${escaped(FS_MODULES)})['"\`]`,
-    `import${GAP}\\.${GAP}meta|__dirname|__filename|\\bprocess${GAP}\\??${GAP}\\.${GAP}cwd\\b|\\bBun\\W{0,8}main\\b`,
-  ].join('|'),
-);
+const word = (names: Iterable<string>): RegExp => new RegExp(`\\b(?:${escaped(names)})\\b`);
+const READ_WORD = word(READ_APIS);
+const OBJECT_WORD = word(FS_OBJECTS);
+const PROCESS_WORD = word(['process']);
+const CWD_WORD = word(['cwd']);
+const OBJECT_COMPANION = word([...FS_ONLY_APIS, 'main']);
+const MODULE_NAME = new RegExp(`['"\`](?:${escaped(FS_MODULES)})['"\`]`);
+const ANCHOR_WORD =
+  /\bmeta\b|__dirname|__filename|\bnew\s*\.\s*target\b|\bnew(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\.(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*target\b/;
+const ESCAPE = /\\[ux]/;
+export const MAY_READ = {
+  test: (source: string): boolean =>
+    READ_WORD.test(source) ||
+    (OBJECT_WORD.test(source) && OBJECT_COMPANION.test(source)) ||
+    (PROCESS_WORD.test(source) && CWD_WORD.test(source)) ||
+    MODULE_NAME.test(source) ||
+    ANCHOR_WORD.test(source) ||
+    ESCAPE.test(source),
+};
 
 /** One file on its own: its anchors and its read calls, without its helpers. */
 /** `gated: false` skips the text gate, so a test can prove the gate never changes an answer. */
@@ -562,10 +574,13 @@ export function readersOf(
       // whole has no syntax error, so a file the text gate clears has nothing else to say and its tree is never built.
       const helped = helpersOf(ws, file, ws.root);
       const early = isTest ? found.get(file) : undefined;
+      // A file under no workspace package is not parsed by the imports (they answer [] for it), so only a file inside one
+      // may be cleared on their word.
+      const imported = ws.ownerOf(file) !== undefined;
       const own =
         early !== undefined && early.hash === hashOfSource(source)
           ? early.reasons
-          : helped.reasons.length === 0 && !MAY_READ.test(source)
+          : imported && helped.reasons.length === 0 && !MAY_READ.test(source)
             ? []
             : readsOf(file, source, isTest);
       entry = { reasons: [...own, ...helped.reasons], helpers: helped.files };

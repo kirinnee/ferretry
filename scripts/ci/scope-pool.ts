@@ -14,6 +14,15 @@ import type { Answer, Job } from './scope-pool-worker.ts';
 const MIN_FILES = 400;
 const MAX_WORKERS = 8;
 
+/** A worker that has not answered by then is given up on: the caller computes its files itself (a hang would be a job timeout). */
+const DEADLINE_MS = 120_000;
+
+/** The deadline: `FY_SCOPE_POOL_DEADLINE_MS` (a test makes it tiny), else two minutes. */
+export function deadlineMs(env: Record<string, string | undefined> = process.env): number {
+  const asked = env.FY_SCOPE_POOL_DEADLINE_MS;
+  return asked !== undefined && /^\d+$/.test(asked) ? Number(asked) : DEADLINE_MS;
+}
+
 /** How many workers to use: `FY_SCOPE_WORKERS` (0 = none), else the machine's cores less one, at most 8. */
 export function workerCount(files: number, env: Record<string, string | undefined> = process.env): number {
   if (files < MIN_FILES) return 0;
@@ -35,12 +44,15 @@ async function run(kind: Job['kind'], files: readonly string[], count: number): 
         new Promise<Answer>(resolve => {
           try {
             const worker = new Worker(new URL('./scope-pool-worker.ts', import.meta.url).href);
+            const timer = setTimeout(() => done([]), deadlineMs());
             const done = (answer: Answer): void => {
+              clearTimeout(timer);
               worker.terminate();
               resolve(answer);
             };
             worker.onmessage = (event: MessageEvent<Answer>): void => done(event.data);
             worker.onerror = (): void => done([]);
+            worker.addEventListener('close', () => done([]));
             worker.postMessage({ kind, files } satisfies Job);
           } catch {
             resolve([]);
