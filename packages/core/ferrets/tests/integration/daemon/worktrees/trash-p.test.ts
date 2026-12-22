@@ -11,7 +11,7 @@ afterAll(cleanupTempDirectories);
 const yes = answering(async () => true);
 
 test.each(
-  (['held', 'purging'] as const).flatMap(phase =>
+  (['held'] as const).flatMap(phase =>
     (['ferret', 'terminal', 'unknown-roster', 'unknown-terminals'] as const).map(kind => [phase, kind] as const),
   ),
 )('a %s purge rechecks held-folder %s', async (phase, kind) => {

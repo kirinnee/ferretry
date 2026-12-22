@@ -6230,7 +6230,7 @@ int	14.6	packages/core/ferrets/tests/integration/daemon/worktrees/trash-l.test.t
 int	19.9	packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts
 int	11.9	packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts
 int	9.7	packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts
-int	24.2	packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts
+int	10.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts
 int	25.6	packages/core/ferrets/tests/integration/daemon/worktrees/trash-q.test.ts
 int	14.5	packages/core/ferrets/tests/integration/daemon/worktrees/trash-r.test.ts
 int	12.3	packages/core/ferrets/tests/integration/daemon/worktrees/trash-s.test.ts
@@ -7547,3 +7547,4 @@ int	20.3	packages/core/ferrets/tests/integration/daemon/worktrees/project-move-b
 int	20.3	packages/core/ferrets/tests/integration/daemon/worktrees/project-move-c.test.ts
 int	20.5	packages/core/ferrets/tests/integration/daemon/worktrees/project-move-d.test.ts
 int	17.6	packages/core/ferrets/tests/integration/daemon/worktrees/tidy-safety-b.test.ts
+int	10.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-p-b.test.ts
