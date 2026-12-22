@@ -6,7 +6,7 @@
  * The words describe the default each plugin applies itself (`defaults-host.tsx` runs the plugin's own write); this table holds
  * only words and where to change them, never a value to write. Permissions comes FIRST: it is the one default with real authority.
  * A step the machine did not need (Shells when nix is present) is not listed; a step whose default could not be applied says
- * it was left for later and links to the same page as "Set up".
+ * "Not set yet." and links to the same page, with the same "Change" link.
  *
  * WHAT A ROW MAY CLAIM (2d). The default's own words stand only when THIS run applied the default, the write was answered as in
  * effect, and nobody pressed Change since. Anything else (found already set, set in an earlier run, taken over by the person) is the
