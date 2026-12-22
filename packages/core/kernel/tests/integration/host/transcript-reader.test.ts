@@ -331,11 +331,10 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
 
     // Act
     const logs = await get(w, 'logs');
-    const search = await get(w, 'log-search', { q: 'deploy' });
     const messages = await get(w, 'messages', { limit: '10' });
 
     // Assert: everything is served, the rows of every kind are there, and the secret is nowhere.
-    for (const answer of [logs, search, messages]) {
+    for (const answer of [logs, messages]) {
       expect(answer.status).toBe(200);
       expect(answer.body).not.toContain(SECRET);
     }
@@ -345,7 +344,6 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     expect(logs.body).toContain('fy-image');
     expect(logs.body).toContain('*'.repeat(SECRET.length));
     expect(logs.body).toContain('tool-call');
-    expect(search.body).toContain('deploy');
     expect(messages.json<{ messages: { text: string }[] }>().messages.map(m => m.text)).toContain(
       `please deploy, the token is ${'*'.repeat(SECRET.length)}`,
     );

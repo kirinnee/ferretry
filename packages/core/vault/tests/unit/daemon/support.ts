@@ -4,8 +4,18 @@
  */
 import type { ChildEnvironmentOpener } from '@ferretry/kernel/contract';
 import {
+  type CloneCrypto,
+  type DaemonIdentity,
+  concatBytes,
+  lengthPrefixed,
+  toBase64Url,
+  utf8Bytes,
+} from '@ferretry/std/sealing';
+import type { SecretCloneIdentitySource } from '../../../daemon/lib/secrets/clone.ts';
+import {
   type EveryTerminalDocument,
   limitsLoosen,
+  type DaemonId,
   type OutboundHttpRequest,
   type SecretLimits,
   SecretLimitsSchema,
@@ -166,4 +176,38 @@ export function fakeLimitsConfig(initial: Record<string, SecretLimits> = {}, bro
     },
   };
   return { config, inEffect, held, written };
+}
+
+/**
+ * A clone identity source over a key pair held in the test, signing an offer the way the kernel's signer does (the secret-offer
+ * label, every field length-prefixed). `undefined`: a machine that cannot read its own identity.
+ */
+export function cloneIdentity(crypto: CloneCrypto, identity: DaemonIdentity | undefined): SecretCloneIdentitySource {
+  return {
+    daemonId: async () => identity?.daemonId as DaemonId | undefined,
+    signOffer: async fields => {
+      if (identity === undefined) return undefined;
+      const identityKey = toBase64Url(identity.publicKeySpki);
+      const bytes = concatBytes(
+        [
+          'ferretry-secret-import-offer-v2',
+          String(fields.v),
+          fields.importId,
+          identity.daemonId,
+          identityKey,
+          fields.publicKey,
+          fields.expiresAt,
+          fields.sourceDaemonId,
+          fields.scope,
+          String(fields.names.length),
+          ...fields.names,
+        ].map(field => lengthPrefixed(utf8Bytes(field))),
+      );
+      return {
+        daemonId: identity.daemonId as DaemonId,
+        identityKey,
+        signature: toBase64Url(await crypto.signEd25519(identity.privateKey, bytes)),
+      };
+    },
+  };
 }

@@ -1,5 +1,5 @@
 /**
- * The Tail log's tables (FT-6): ONE table of records and ONE small table of heads. They belong to the Tail host's OWN
+ * The Tail log's tables (FT-6): records, heads and unfinished insertion ownership. They belong to the Tail host's OWN
  * state file (FT-7a/7b declares it and serves it with `serveWorkerDb(TAIL_LOG_SCHEMA)`), NEVER to the daemon's lineage
  * file: worker-db schemas are append-only (a statement taken out of a list is a `damaged` file) and the Tail host is a
  * separate process, possibly on another machine, with no lineage file to share. The list is therefore standalone; tests
@@ -14,6 +14,10 @@
  *   the one strategy with 0 lost and 0 duplicated). `size` is the body's byte length, kept so retention never reads a body.
  * - `tail_view`: the head per ferret: the version of the newest record, the registers and the translator cursors as
  *   JSON text, and `bytes`, the body bytes the ferret holds (the retention check is one row read, never a scan).
+ * - `tail_pending`: records not yet acknowledged by a checkpoint, with the inserting receipt for diagnostics. Any
+ *   later batch can recover a marked record's original proof. A checkpoint removes its mark only when it acknowledges
+ *   that proof (or the row has none); deleting a log row removes its mark too. Completed rows need
+ *   no history of notified ids: absence of a mark makes them duplicates even after every runtime cache is evicted.
  *
  * The receipt of a batch is the store's own `requests` row, written in the same transaction (see writer.ts).
  */
@@ -34,10 +38,17 @@ export const TAIL_LOG_SCHEMA: readonly string[] = [
   "ALTER TABLE tail_log ADD COLUMN src_identity TEXT NOT NULL DEFAULT ''",
   'ALTER TABLE tail_log ADD COLUMN src_start INTEGER NOT NULL DEFAULT 0',
   'CREATE INDEX tail_log_place ON tail_log (ferret, src_identity, src_start)',
+  // Only unfinished insertions: a checkpoint removes them, and retention/format repair removes their row with them.
+  `CREATE TABLE tail_pending (
+     ferret TEXT NOT NULL, record_id TEXT NOT NULL, batch TEXT NOT NULL,
+     PRIMARY KEY (ferret, record_id)) WITHOUT ROWID`,
+  `CREATE TRIGGER tail_pending_delete AFTER DELETE ON tail_log BEGIN
+     DELETE FROM tail_pending WHERE ferret = OLD.ferret AND record_id = OLD.record_id;
+   END`,
 ];
 
 /** Earlier logs can hold missing or misordered rows, or rows without the row contract's fields (a place, pictures, notes), and must be replayed into a fresh epoch: no row of an older format is read. */
-export const TAIL_LOG_FORMAT = 3;
+export const TAIL_LOG_FORMAT = 4;
 
 /** Where a read of one page of one ferret's records goes: `(ferret, epoch, v > n) LIMIT 50`, by the unique index. */
 export const PAGE_RECORDS = 50;

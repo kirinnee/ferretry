@@ -4,6 +4,7 @@
  * while a separate "ferret" process (the one that also plays the upstream server, so nothing it needs is held) keeps calling
  * through the wrapper. The claim: p95 of the calls made during the hold is within 50 ms of p95 when the daemon is idle.
  */
+import { createHash } from 'node:crypto';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { childWrapperSpawner } from '../../tail/adapters/wrapper-child.ts';
 
@@ -110,7 +111,7 @@ describe('H19: a tool call through the wrapper does not wait for the daemon', ()
       await Bun.sleep(25);
     }
     const port = events.find(event => event.type === 'ready')?.port as number;
-    send({ type: 'grant', credential: CREDENTIAL });
+    send({ type: 'grant', digest: createHash('sha256').update(CREDENTIAL).digest('hex') });
     send({ type: 'token', token: 'invented-h19-token' });
 
     const run = async (durationMs: number): Promise<Measured> => {
