@@ -327,7 +327,7 @@ export function harness(
     /** Make one remedy throw. */
     readonly remedyFails?: string;
     /** The action a gated port refuses at the call because the internet went (an OfflineRefusedError, not a failure). */
-    readonly remedyRefusedOffline?: string;
+    readonly remedyRefusedOffline?: string | (() => string | undefined);
     /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
     readonly receipt?: { readonly delivered: boolean; readonly sendId?: string } | false;
     /** What a leftover close does; one closed, none left alone, by default. */
@@ -387,7 +387,11 @@ export function harness(
   let guardCall = 0;
   const receipt = options.receipt;
   const remedy = (action: string, sessionId: string, detail: string): void => {
-    if (options.remedyRefusedOffline === action) throw new OfflineRefusedError();
+    const refusedNow =
+      typeof options.remedyRefusedOffline === 'function'
+        ? options.remedyRefusedOffline()
+        : options.remedyRefusedOffline;
+    if (refusedNow === action) throw new OfflineRefusedError();
     if (options.remedyFails === action) throw new Error(`${action} refused`);
     remedies.push({ action, sessionId, detail });
   };
