@@ -1,0 +1,136 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { problems } from '../ci/unit-real-allow.ts';
+
+/** The guard is a preload, so it is proven the way it runs: a child `bun test` over planted files. */
+const GUARD = resolve(import.meta.dir, 'unit-real-guard.ts');
+const ROOT = resolve(import.meta.dir, '../..');
+const made: string[] = [];
+afterAll(() => {
+  for (const directory of made) rmSync(directory, { force: true, recursive: true });
+});
+
+const run = (body: string, allow: 'process' | 'server' | 'wait' | '' = '', env: Record<string, string> = {}) => {
+  const directory = mkdtempSync(join(tmpdir(), 'unit-real-'));
+  made.push(directory);
+  mkdirSync(join(directory, 'tests'));
+  const file = join(directory, 'tests/planted.test.ts');
+  writeFileSync(file, body);
+  writeFileSync(join(directory, 'bunfig.toml'), `[test]\npreload = [${JSON.stringify(GUARD)}]\n`);
+  writeFileSync(join(directory, 'allow.txt'), `# a list\n${allow === '' ? '' : `${allow}\t${relative(ROOT, file)}\n`}`);
+  const child = Bun.spawnSync(['bun', 'test'], {
+    cwd: directory,
+    env: { ...process.env, FY_UNIT_REAL_RECORD: '', FY_UNIT_REAL_ALLOW: join(directory, 'allow.txt'), ...env },
+    stderr: 'pipe',
+    stdout: 'pipe',
+  });
+  return { status: child.exitCode, said: child.stderr.toString() + child.stdout.toString() };
+};
+const one = (code: string, imports = '') =>
+  `import { jest, test } from 'bun:test';\n${imports}\ntest('planted', async () => {\n${code}\n});\n`;
+
+describe('unit-real-guard', () => {
+  test.each([
+    ['Bun.spawn', one(`Bun.spawn(['true']);`)],
+    ['spawnSync', one(`spawnSync('true');`, `import { spawnSync } from 'node:child_process';`)],
+    ['execFile', one(`cp.execFile('true');`, `import * as cp from 'child_process';`)],
+    ['Bun.spawnSync', one(`spawnSync(['true']);`, `import { spawnSync } from 'bun';`)],
+    ['Bun.$', one(`await $\`true\`;`, `import { $ } from 'bun';`)],
+  ])('refuses a real process: %s', (name, body) => {
+    const { status, said } = run(body);
+    expect(status).toBe(1);
+    expect(said).toContain(`a unit test may not use a real process: ${name}`);
+    expect(run(body, 'process').status).toBe(0);
+  });
+
+  test('a refusal the code under test swallowed still fails its test', () => {
+    const { status, said } = run(one(`try { Bun.spawn(['true']); } catch {}`));
+    expect(status).toBe(1);
+    expect(said).toContain('real process: Bun.spawn(true)');
+  });
+
+  test.each([
+    ['Bun.serve', one(`Bun.serve({ port: 0, fetch: () => new Response('') }).stop(true);`)],
+    [
+      'net.Server.listen',
+      one(`const s = createServer(); s.listen(0); s.close();`, `import { createServer } from 'node:net';`),
+    ],
+  ])('refuses a real server: %s', (name, body) => {
+    const { status, said } = run(body);
+    expect(status).toBe(1);
+    expect(said).toContain(`a unit test may not use a real server: ${name}`);
+    expect(run(body, 'server').status).toBe(0);
+  });
+
+  test.each([
+    ['one timer', one(`await new Promise(done => setTimeout(done, 60));`), 'setTimeout of 60 ms'],
+    ['one sleep', one(`await Bun.sleep(60);`), 'Bun.sleep of 60 ms'],
+    [
+      'a sleep from node',
+      one(`await setTimeout(60);`, `import { setTimeout } from 'node:timers/promises';`),
+      'setTimeout of 60 ms',
+    ],
+    [
+      'a poll of short waits',
+      one(`for (let i = 0; i < 20; i += 1) await new Promise(done => setTimeout(done, 20));`),
+      'more than 250 ms of short waits',
+    ],
+  ])('refuses a real wait: %s', (_name, body, sentence) => {
+    const { status, said } = run(body);
+    expect(status).toBe(1);
+    expect(said).toContain('a unit test may not use a real wait');
+    expect(said).toContain(sentence);
+    expect(run(body, 'wait').status).toBe(0);
+  });
+
+  test('lets a fake clock, a cleared timer, a short turn and timers side by side through', () => {
+    const { status, said } = run(
+      one(`
+        jest.useFakeTimers();
+        let ran = false;
+        setTimeout(() => { ran = true; }, 5_000);
+        jest.advanceTimersByTime(5_000);
+        jest.useRealTimers();
+        if (!ran) throw new Error('the fake timer did not run');
+        clearTimeout(setTimeout(() => undefined, 5_000));
+        await Promise.all(Array.from({ length: 40 }, () => new Promise(done => setTimeout(done, 20))));
+        await new Promise(done => setTimeout(done, 5));`),
+    );
+    expect(said).toContain('1 pass');
+    expect(status).toBe(0);
+  });
+
+  test('records instead of refusing when it is asked to', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'unit-real-record-'));
+    made.push(directory);
+    const file = join(directory, 'record.tsv');
+    const body = one(`Bun.spawnSync(['true', 'secret-argument']); await Bun.sleep(60);`);
+    expect(run(body, '', { FY_UNIT_REAL_RECORD: file }).status).toBe(0);
+    const recorded = readFileSync(file, 'utf8');
+    expect(recorded).toMatch(
+      /^process\t.*planted\.test\.ts\tBun\.spawnSync\(true\)\t0\nwait\t.*\tBun\.sleep of 60 ms\t60\n$/u,
+    );
+  });
+});
+
+describe('unit-real-allow', () => {
+  const here = () => true;
+  test('a shorter list passes, a new line or a new kind is refused', () => {
+    const base = 'process,wait\ta.test.ts\nwait\tb.test.ts\n';
+    expect(problems('# note\nprocess\ta.test.ts\n', base, here)).toEqual([]);
+    expect(problems(`${base}wait\tc.test.ts\n`, base, here).join()).toContain('c.test.ts: a new real wait');
+    expect(problems('process,wait\ta.test.ts\nserver,wait\tb.test.ts\n', base, here).join()).toContain(
+      'b.test.ts: a new real server',
+    );
+  });
+  test('the first list has no base to be measured against', () => {
+    expect(problems('wait\ta.test.ts\n', undefined, here)).toEqual([]);
+  });
+  test('a file that is gone, an unknown kind and a doubled line are refused', () => {
+    expect(problems('wait\ta.test.ts\n', undefined, () => false).join()).toContain('is gone');
+    expect(problems('disk\ta.test.ts\n', undefined, here).join()).toContain('no such kind: disk');
+    expect(problems('wait\ta.test.ts\nwait\ta.test.ts\n', undefined, here).join()).toContain('listed twice');
+  });
+});

@@ -1,0 +1,1 @@
+# Unit test files that still use a real process, server or wait: <kinds><TAB><file>. The list only shrinks (scripts/ci/unit-real-allow.ts).
