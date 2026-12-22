@@ -10,6 +10,7 @@ import {
 } from '../../../app/features/time/flame-model.ts';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { fakeClient } from './support/client.ts';
+import { openSection, startClosed } from './support/folds.ts';
 import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 
@@ -18,6 +19,7 @@ const analysis = timeAnalysis();
 const none = { kinds: new Set<never>(), commands: new Set<string>() };
 const wall = analysis.wallMs;
 const clock = pageClock();
+startClosed();
 // Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
 beforeEach(() => {
   timeHow.write('order');
@@ -251,6 +253,8 @@ describe('the Time page with the flame chart', () => {
     });
     const view = await mount(<TimePanel client={client} subject={FERRET} />);
     await pause(20);
+    // every section starts closed: the chart is in the Timeline
+    await openSection(view.container, 'timeline');
     return { client, view };
   };
 

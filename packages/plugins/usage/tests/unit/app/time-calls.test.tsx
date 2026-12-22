@@ -140,7 +140,7 @@ describe('usage#0 Time: the calls', () => {
     await interact(() => (q('[data-calls-list="slowest"] button') as HTMLElement).click());
     await pause(500);
     expect(q('[data-fold="timeline"]')?.hasAttribute('data-open')).toBe(true);
-    expect(q('[data-tl-bar]')).not.toBeNull();
+    expect(q('[data-frame]')).not.toBeNull();
     await view.unmount();
   });
 

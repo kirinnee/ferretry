@@ -108,7 +108,8 @@ describe('usage#0 Time page (ferret.side)', () => {
       if (call.query?.from === undefined) return whole;
       return new Promise(resolve => (held = resolve));
     });
-    expect(client.calls).toHaveLength(1);
+    // one whole read (opening every section also asks once for the exact sum, which the Sankey draws)
+    expect(client.calls.filter(call => call.query?.breakdown === undefined)).toHaveLength(1);
     await click(view.container, '[data-time-waits] button');
     await pause(450);
     const asked = client.calls.at(-1)?.query;

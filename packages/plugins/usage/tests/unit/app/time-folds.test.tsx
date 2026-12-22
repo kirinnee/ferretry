@@ -100,7 +100,7 @@ describe('usage#0 Time: sections that fold', () => {
     await click(view, '[data-time-waits] button');
     await clock.wait(20);
     expect(isOpen(view, 'timeline')).toBe(true);
-    expect(q(view, '[data-tl-bar]')).not.toBeNull();
+    expect(q(view, '[data-frame]')).not.toBeNull();
     await view.unmount();
   });
 
@@ -118,18 +118,19 @@ describe('usage#0 Time: sections that fold', () => {
 
 describe('usage#0 Time: a chosen row, ticks and focus', () => {
   const dimmed = (view: { container: HTMLElement }) =>
-    [...view.container.querySelectorAll('[data-tl-bar]')].filter(bar => bar.hasAttribute('data-dim')).length;
+    [...view.container.querySelectorAll('[data-frame]')].filter(bar => bar.hasAttribute('data-dim')).length;
 
   it('never leaves the timeline dimmed with no row to undo it: leaving the chosen kind out, or hiding the list, clears it', async () => {
     const { view } = await open(sleepy);
     await openAllSections(view.container);
-    expect(dimmed(view)).toBeGreaterThan(0); // the left-out idle and none bars
+    // the left-out idle and none stretches are cut out of the axis (a thin mark), not dimmed
+    expect(view.container.querySelectorAll('.fy-fl-cut').length).toBeGreaterThan(0);
     const before = dimmed(view);
     await click(view, '[data-time-row="model"]');
     expect(dimmed(view)).toBeGreaterThan(before);
     // Leaving the chosen kind out: its row is gone, so the choice is gone too. Only the left-out kinds' own bars are dim.
     await click(view, '[data-time-kind="model"]');
-    const modelBars = view.container.querySelectorAll('[data-tl-bar]');
+    const modelBars = view.container.querySelectorAll('[data-frame]');
     expect([...modelBars].filter(bar => !bar.hasAttribute('data-dim')).length).toBeGreaterThan(0);
     await click(view, '[data-time-kind="model"]');
     expect(dimmed(view)).toBe(before);
@@ -227,12 +228,14 @@ describe('usage#0 Time: kinds of time left out', () => {
     await view.unmount();
   });
 
-  it('draws a left-out kind dimmed on the timeline', async () => {
+  it('cuts a left-out kind out of the timeline, leaves a thin mark, and says how much', async () => {
     const { view } = await open(sleepy);
     await openAllSections(view.container);
-    const bars = [...view.container.querySelectorAll('[data-tl-bar]')];
-    expect(bars.some(bar => bar.hasAttribute('data-dim'))).toBe(true);
-    expect(bars.some(bar => !bar.hasAttribute('data-dim'))).toBe(true);
+    const frames = [...view.container.querySelectorAll('[data-frame]')];
+    expect(frames.some(bar => (bar.getAttribute('aria-label') ?? '').startsWith('Idle'))).toBe(false);
+    expect(frames.length).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('.fy-fl-cut').length).toBeGreaterThan(0);
+    expect(q(view, '[data-flame-left-out]')?.textContent).toContain('Left out:');
     await view.unmount();
   });
 

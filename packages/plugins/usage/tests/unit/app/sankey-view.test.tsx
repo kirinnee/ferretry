@@ -5,12 +5,14 @@ import { buildSankey, buildSankeyTree, type SankeyInput } from '../../../app/fea
 import { nodeReadout, SankeyView, type SankeyLook } from '../../../app/features/time/sankey-view.tsx';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { fakeClient } from './support/client.ts';
+import { openSection, startClosed } from './support/folds.ts';
 import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { breakdownOfSpans, richPack, richSpans } from './support/time-rich.ts';
 
 import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 const clock = pageClock();
+startClosed();
 // Added up is the first view; these tests are of the other one, so each starts from "in order" and "lanes".
 beforeEach(() => {
   timeHow.write('order');
@@ -209,6 +211,7 @@ describe('the Time page with the Sankey', () => {
     expect(view.container.querySelectorAll('[data-node]').length).toBeGreaterThan(3);
     // the filters are the page's own: ticking a kind off takes it out of the flows too
     const before = view.container.querySelectorAll('[data-node]').length;
+    await openSection(view.container, 'timeline');
     await interact(() => (view.container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
     await interact(() => (view.container.querySelector('[data-flame-kind="you"]') as HTMLInputElement).click());
     expect(view.container.querySelectorAll('[data-node]').length).toBeLessThan(before);
