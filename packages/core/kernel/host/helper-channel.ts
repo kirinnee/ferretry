@@ -103,7 +103,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const refuse = (reason: HelperRefusal): void => {
         const count = (counts.get(reason) ?? 0) + 1;
         counts.set(reason, count);
-        if ((count & (count - 1)) !== 0) return;
+        if ((count & (count - 1)) !== 0 || reason === 'uid' || reason === 'closed') return; // MUTATION 13b
         try {
           spec.refused(reason, count);
         } catch {
