@@ -11,8 +11,8 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { Browser } from 'playwright-core';
-import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -142,30 +142,69 @@ const panelProblems = (): string[] => {
   return problems;
 };
 
-const open = async (variant: Variant, query: string, ready: string) => {
-  const context = await browser.newContext({
-    viewport: { width: variant.width, height: variant.height },
-    deviceScaleFactor: variant.phone ? 2 : 1,
-    hasTouch: variant.phone,
-    isMobile: variant.phone,
-    colorScheme: variant.scheme,
-  });
-  const origin = server?.url.origin ?? '';
-  await context.route('**/*', async route =>
-    new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-  );
-  const tab = await context.newPage();
-  tab.setDefaultTimeout(12_000);
-  const problems: string[] = [];
-  tab.on('pageerror', error => problems.push(error.message));
-  const tabId = query.includes('tab=pricing')
-    ? 'model-pricing'
-    : query.includes('tab=performance')
-      ? 'performance'
-      : 'budgets';
-  await tab.goto(`${origin}/d/ws/settings/usage/${tabId}?theme=studio-${variant.scheme}${query}`);
+interface LivePage {
+  readonly context: BrowserContext;
+  readonly tab: Page;
+  readonly problems: string[];
+}
+/** One page per cell (variant): the first scene loads it, every later scene is shown on the LIVE page (see `show`). */
+const lives = new Map<string, Promise<LivePage>>();
+
+afterAll(async () => {
+  for (const live of lives.values()) await (await live.catch(() => undefined))?.context.close();
+});
+
+const livePage = (variant: Variant): Promise<LivePage> => {
+  const known = lives.get(variant.name);
+  if (known !== undefined) return known;
+  const made = (async (): Promise<LivePage> => {
+    const context = await browser.newContext({
+      viewport: { width: variant.width, height: variant.height },
+      deviceScaleFactor: variant.phone ? 2 : 1,
+      hasTouch: variant.phone,
+      isMobile: variant.phone,
+      colorScheme: variant.scheme,
+    });
+    const origin = server?.url.origin ?? '';
+    await context.route('**/*', async route =>
+      new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+    );
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(12_000);
+    const problems: string[] = [];
+    tab.on('pageerror', error => problems.push(error.message));
+    return { context, tab, problems };
+  })();
+  lives.set(variant.name, made);
+  return made;
+};
+
+const tabIdOf = (query: string): string =>
+  query.includes('tab=pricing') ? 'model-pricing' : query.includes('tab=performance') ? 'performance' : 'budgets';
+
+/**
+ * Shows one scene on the cell's page. The first scene is a real load; later ones move the app's own router (history + popstate), the
+ * way a click on a Settings link does, and wait for the scene's own mark. A scene the router will not draw that way (the same tab
+ * with another `act`) is loaded for real instead, so nothing is judged on a screen that was left from the scene before.
+ */
+const show = async (variant: Variant, query: string, ready: string): Promise<{ tab: Page; problems: string[] }> => {
+  const { tab, problems } = await livePage(variant);
+  const path = `/d/ws/settings/usage/${tabIdOf(query)}?theme=studio-${variant.scheme}${query}`;
+  if (tab.url() === 'about:blank') await tab.goto(`${server?.url.origin ?? ''}${path}`);
+  else {
+    await tab.evaluate(target => {
+      window.history.pushState(null, '', target);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, path);
+    const drawn = await tab
+      .waitForSelector(ready, { timeout: 2_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!drawn) await tab.goto(`${server?.url.origin ?? ''}${path}`);
+  }
   await tab.waitForSelector(ready);
-  return { tab, problems, close: async () => await context.close() };
+  await settled(tab);
+  return { tab, problems };
 };
 
 describe('the Usage settings tabs', () => {
@@ -173,8 +212,8 @@ describe('the Usage settings tabs', () => {
   for (const variant of cells(VARIANTS)) {
     for (const scene of CASES) {
       it(`${variant.name} · ${scene.name}: grouped rows, no card in a group, no sideways scroll, tall buttons`, async () => {
-        const { tab, problems, close } = await open(variant, scene.query, scene.ready);
-        try {
+        const { tab, problems } = await show(variant, scene.query, scene.ready);
+        {
           if (shotsDir !== '')
             await tab.screenshot({ fullPage: true, path: join(shotsDir, `${variant.name}-${scene.name}.png`) });
           expect(await tab.locator('[data-setting-group]').count(), 'at least one group').toBeGreaterThan(0);
@@ -190,8 +229,6 @@ describe('the Usage settings tabs', () => {
           );
           expect(short, 'every visible button is at least 44px tall').toEqual([]);
           expect(problems).toEqual([]);
-        } finally {
-          await close();
         }
       });
     }
