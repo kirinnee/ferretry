@@ -104,7 +104,12 @@ export class TimeAnalyzer {
   async cost(ferret: FerretId, budget: Budget): Promise<CostRead | undefined> {
     try {
       const read = await this.deps.costs.read(ferret, await this.deps.rates(), false, budget);
-      return { fold: read.fold, status: read.status, note: read.note };
+      return {
+        fold: read.fold,
+        status: read.status,
+        note: read.note,
+        transient: read.limited || read.stalled === true,
+      };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;
       return undefined;

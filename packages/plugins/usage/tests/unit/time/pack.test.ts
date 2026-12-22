@@ -102,7 +102,7 @@ describe('the pack timeline', () => {
       ['lead', undefined, 0, 0],
       ['a', 'lead', 1, 60_000],
       ['b', 'a', 2, 120_000],
-    ]);
+    ] as never);
     for (const lane of answer.lanes)
       expect(lane.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane.to ?? 0) - (lane.from ?? 0));
     expect(answer.wallMs).toBe(1_000_000);
@@ -111,7 +111,7 @@ describe('the pack timeline', () => {
       { kind: 'started', from: 'lead', to: 'a', at: 60_000 },
       { kind: 'started', from: 'a', to: 'b', at: 120_000 },
       { kind: 'finished', from: 'a', to: 'lead', at: 360_000 },
-    ]);
+    ] as never);
   });
 
   test('a helper that asks reads its own subtree only, and no count of anyone else', async () => {
@@ -162,7 +162,7 @@ describe('the pack timeline', () => {
     expect(answer.lanesTotal).toBe(49);
     expect(answer.cut).toContain('lanes');
     const names = answer.lanes.map(lane => lane.ferret);
-    expect(names.slice(0, 3)).toEqual(['lead', 'p', 'q']);
+    expect(names.slice(0, 3)).toEqual(['lead', 'p', 'q'] as never);
     expect(answer.lanes[2]?.depth).toBe(2);
   });
 

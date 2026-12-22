@@ -260,7 +260,8 @@ export class TimePackAnalyzer {
         costWhy: price.why,
       };
       const whole = advanced.status === 'read';
-      if (stopped && whole && cost?.status === 'read') this.#cache.set(member.id, key, lane);
+      // A finished lane is kept unless its price was cut by a limit a later request lifts: a permanent doubt is part of the lane.
+      if (stopped && whole && cost !== undefined && cost.transient !== true) this.#cache.set(member.id, key, lane);
       return { status: whole ? 'read' : 'partial', live, lane };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'plugin_unavailable') throw error;

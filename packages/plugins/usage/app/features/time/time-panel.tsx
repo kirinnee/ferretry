@@ -86,7 +86,7 @@ export function TimePanel({
   const chart = useRef<HTMLDivElement | null>(null);
 
   // Whether the Pack choice is offered: the subject has helpers (a number its own Time answer carries).
-  const subjectHelpers = analysis?.ferret === subject ? analysis.helpers : undefined;
+  const subjectHelpers = analysis !== undefined && analysis.ferret === subject ? analysis.helpers : undefined;
   useEffect(() => {
     if (subjectHelpers !== undefined) setHelpers(subjectHelpers);
   }, [subjectHelpers]);

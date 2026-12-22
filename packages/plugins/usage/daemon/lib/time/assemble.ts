@@ -18,6 +18,8 @@ export interface CostRead {
   readonly fold: FoldSnapshot;
   readonly status: 'read' | 'partial' | 'unreadable';
   readonly note: string | undefined;
+  /** The read was cut by a limit or a pause that a later request can lift (not a permanent doubt of Context's own). */
+  readonly transient?: boolean;
 }
 
 export interface TimeWindow {
