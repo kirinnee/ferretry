@@ -4,6 +4,7 @@ import type { CallMeterApi } from '@ferretry/plugin-terminals/contract';
 import type { TimeCalls } from '../../../contract/index.ts';
 import { CONTEXT_LIMITS } from '../context/analyzer.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
+import { commandTree } from './calls-tree.ts';
 import { callsTotal, heaviestRows, type Readings, slowestRows, toolRows } from './calls.ts';
 import { finishedTime } from './fold.ts';
 
@@ -51,6 +52,7 @@ export class TimeCallsAnalyzer {
           heaviest: [],
           tools: [],
           toolsTotal: 0,
+          tree: { groups: [], unmeasured: 0, leftOut: 0 },
           callsTotal: 0,
           waited: 0,
           meter: { state: 'off', why: NO_METER },
@@ -66,6 +68,7 @@ export class TimeCallsAnalyzer {
         heaviest: heaviestRows(fold.runs, started, found.readings),
         tools: tools.rows,
         toolsTotal: tools.total,
+        tree: commandTree(fold.runs, found.readings),
         callsTotal: callsTotal(fold.runs),
         waited: fold.runs.waited,
         meter: found.meter,

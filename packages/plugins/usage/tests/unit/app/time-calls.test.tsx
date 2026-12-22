@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { forgetFoldStores } from '@ferretry/app/ui';
 import { interact, mount } from '@ferretry/app/testing';
 import {
   callCells,
@@ -14,7 +15,7 @@ import { fakeClient, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import type { CallRow } from '../../../contract/index.ts';
 import { pageClock } from './support/page-clock.ts';
-import { RUNS, timeCalls } from './support/time-calls.ts';
+import { RUNS, TREE, timeCalls } from './support/time-calls.ts';
 
 const clock = pageClock();
 const pause = (ms: number) => clock.wait(ms);
@@ -149,5 +150,131 @@ describe('usage#0 Time: the calls', () => {
     await pause(20);
     expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('Try again');
     await view.unmount();
+  });
+});
+
+describe('usage#0 Time: the command tree', () => {
+  const click = async (view: { container: HTMLElement }, find: (each: Element) => boolean, within = 'button') =>
+    interact(() => ([...view.container.querySelectorAll(within)].find(find) as HTMLElement).click());
+  const names = (view: { container: HTMLElement }, kind: string): string[] =>
+    [...view.container.querySelectorAll(`[data-tree-table="${kind}"] [data-tree-row] .tm-tname`)].map(
+      each => each.textContent ?? '',
+    );
+
+  it('starts closed with one line that says the answer, and mounts nothing of the tree', async () => {
+    forgetFoldStores();
+    const { view } = await opened(timeCalls({ tree: TREE }));
+    const fold = view.container.querySelector('[data-fold="command-tree"]') as HTMLElement;
+    expect(fold.querySelector('[data-fold-toggle]')?.getAttribute('aria-expanded')).toBe('false');
+    expect(nbsp(fold.querySelector('[data-fold-summary]')?.textContent)).toContain(
+      'bun alone took at least 31 min of the 48 min spent on type checks.',
+    );
+    expect(view.container.querySelector('[data-command-tree]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('opens to the sentence and the kinds, programs first and one level deep; a twist shows what a program started', async () => {
+    forgetFoldStores();
+    const { view } = await opened(timeCalls({ tree: TREE }));
+    await click(
+      view,
+      each => each.hasAttribute('data-fold-toggle') && each.textContent?.includes('Command tree') === true,
+    );
+    expect(nbsp(view.container.querySelector('[data-tree-say]')?.textContent)).toContain(
+      'bun alone took at least 31 min',
+    );
+    expect([...view.container.querySelectorAll('[data-tree-kind] h3')].map(each => each.textContent)).toEqual([
+      'Type checks',
+      'Tests',
+    ]);
+    expect(names(view, 'typecheck')).toEqual(['direnv']);
+    expect(names(view, 'test')).toEqual(['bash']);
+    expect(view.container.querySelector('[data-tree-away]')?.textContent).toContain(
+      '3 of the 12 ran nix, docker, ssh or aws',
+    );
+    expect(view.container.querySelector('[data-tree-table="test"] [data-tree-away]')).toBeNull();
+    expect(view.container.querySelector('[data-tree-row="not-told"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-tree-table="typecheck"] caption')?.textContent).toContain(
+      'biggest time first',
+    );
+    const twist = view.container.querySelector('[data-tree-table="typecheck"] button[aria-expanded]') as HTMLElement;
+    expect(twist.getAttribute('aria-label')).toBe('direnv: show what it started');
+    await interact(() => twist.click());
+    expect(names(view, 'typecheck')).toEqual(['direnv', 'bash']);
+    expect(
+      view.container
+        .querySelector('[data-tree-table="typecheck"] button[aria-expanded]')
+        ?.getAttribute('aria-expanded'),
+    ).toBe('true');
+    await interact(() =>
+      (view.container.querySelector('[data-tree-table="typecheck"] button[aria-expanded]') as HTMLElement).click(),
+    );
+    expect(names(view, 'typecheck')).toEqual(['direnv']);
+    await view.unmount();
+  });
+
+  it('sorts by time or by CPU, and the share it shows follows the sort', async () => {
+    forgetFoldStores();
+    const two = {
+      groups: [
+        {
+          group: 'build' as const,
+          runs: 2,
+          wallMs: 600_000,
+          cpuMs: 60_000,
+          away: 0,
+          nodes: [
+            { words: ['bash'] as const, cpuMs: 1_000, seenMs: 300_000, selfMs: 1_000, peakBytes: null, runs: 2 },
+            { words: ['node'] as const, cpuMs: 50_000, seenMs: 60_000, selfMs: 60_000, peakBytes: 1_000_000, runs: 2 },
+          ],
+        },
+      ],
+      unmeasured: 0,
+      leftOut: 0,
+    };
+    const { view } = await opened(timeCalls({ tree: two }));
+    await click(
+      view,
+      each => each.hasAttribute('data-fold-toggle') && each.textContent?.includes('Command tree') === true,
+    );
+    expect(names(view, 'build')).toEqual(['bash', 'node']);
+    expect(nbsp(view.container.querySelector('[data-tree-row="bash"] [data-label="Time"]')?.textContent)).toContain(
+      '50%',
+    );
+    await choose(view.container, 'By CPU');
+    expect(names(view, 'build')).toEqual(['node', 'bash']);
+    expect(
+      nbsp(view.container.querySelector('[data-tree-row="node"] [data-label="CPU, at least"]')?.textContent),
+    ).toContain('83%');
+    expect(view.container.querySelector('[data-tree-row="node"] [data-label="Time"] .tm-share')).toBeNull();
+    await view.unmount();
+  });
+
+  it('says plainly when the meter is off or nothing was measured, and keeps the section closed by default', async () => {
+    forgetFoldStores();
+    const off = await opened(timeCalls({ meter: { state: 'off', why: 'none here' } }));
+    expect(off.view.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent).toBe(
+      'Not measured here: the call meter is not running.',
+    );
+    await off.view.unmount();
+    forgetFoldStores();
+    const none = await opened(timeCalls({ tree: { groups: [], unmeasured: 4, leftOut: 1 } }));
+    expect(none.view.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent).toBe(
+      'No command was measured yet.',
+    );
+    await click(
+      none.view,
+      each => each.hasAttribute('data-fold-toggle') && each.textContent?.includes('Command tree') === true,
+    );
+    expect(none.view.container.textContent).toContain('4 long shell runs have no tree');
+    await none.view.unmount();
+    forgetFoldStores();
+    const fresh = await opened(timeCalls({}));
+    await click(
+      fresh.view,
+      each => each.hasAttribute('data-fold-toggle') && each.textContent?.includes('Command tree') === true,
+    );
+    expect(fresh.view.container.textContent).toContain('No command has been measured yet.');
+    await fresh.view.unmount();
   });
 });
