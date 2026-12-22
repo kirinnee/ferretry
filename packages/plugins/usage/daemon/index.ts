@@ -25,6 +25,7 @@ import {
   type UsageAccountView,
 } from '../contract/index.ts';
 import { FerretBudgetSessions, PausesStore, ToldStore } from './adapters/budget/ports.ts';
+import { budgetSave } from './lib/budget-save.ts';
 import { aggregatePaneLimits } from './lib/usage/pane-limit.ts';
 import { HttpAnalyticsPricingFeed } from './adapters/analytics/pricing-feed-source.ts';
 import { openAnalyticsIndexStore } from './adapters/analytics/sqlite-analytics-store.ts';
@@ -395,6 +396,7 @@ export default implementDaemon(manifest, {
       view: id => profiler.view(id),
     });
     const pricingRoutes = pricingHandlers(pricing);
+    const budgetSaveRoute = budgetSave(kernel.config);
 
     // ── the view others read ───────────────────────────────────────────────────────────────────────────────────────────────
     const pauseOf = (login: string): LoginPause | undefined => {
@@ -513,6 +515,7 @@ export default implementDaemon(manifest, {
               : { mayRead: ferret => needs.ferrets.mayTouch(caller, ferret as FerretId) },
           );
         },
+        'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
         'GET /v1/usage/pricing': async () => await pricingRoutes.view(),
         'PATCH /v1/usage/pricing': async call => await pricingRoutes.patch(call.request),
         'POST /v1/usage/pricing/sync/preview': async call => await pricingRoutes.preview(call.request),
