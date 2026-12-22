@@ -1,0 +1,164 @@
+import { afterAll, beforeAll, expect, it } from 'bun:test';
+import { chromium, type Browser, type Page } from 'playwright-core';
+import { inputLocatorOf } from '../../../daemon/worker/adapters/input-locator.ts';
+import {
+  InputFrameSessions,
+  observeInputFields,
+  typeInputFields,
+  type InputCdpSession,
+  type InputSubject,
+} from '../../../daemon/target/lib/fields.ts';
+
+let browser: Browser;
+let site: ReturnType<typeof Bun.serve>;
+const fixture =
+  '<nav aria-label="Account"><p>Signed in as <span id="identity">octo</span></p><a href="/logout">Sign out</a></nav><form><input id="next" type="password" autocomplete="new-password"><input id="other"><button>Save</button></form>';
+
+beforeAll(async () => {
+  const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
+  if (!executablePath) throw new Error('this proof needs real Chrome');
+  browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  site = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: () => new Response(fixture, { headers: { 'content-type': 'text/html' } }),
+  });
+});
+afterAll(async () => {
+  await browser?.close();
+  site?.stop(true);
+});
+
+async function prepare(page: Page, controlled = false): Promise<void> {
+  await page.goto(`http://127.0.0.1:${String(site.port)}`);
+  await page.evaluate(controlled => {
+    const input = document.querySelector<HTMLInputElement>('#next')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    let state = '';
+    if (controlled)
+      Object.defineProperty(input, 'value', {
+        get: () => state,
+        set: value => {
+          state = value;
+          setter.call(input, value);
+        },
+      });
+    input.addEventListener('input', () => {
+      document.body.dataset.inputSeen = 'yes';
+      if (controlled) {
+        state = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.get!.call(input);
+        setter.call(input, state);
+        document.body.dataset.state = state;
+      }
+    });
+    document.querySelector('form')!.addEventListener('submit', event => {
+      event.preventDefault();
+      document.body.dataset.submitted = 'yes';
+    });
+  }, controlled);
+}
+
+for (const controlled of [false, true])
+  it(`isolated-world capability: ${controlled ? 'controlled' : 'plain'} input accepts insertText and requestSubmit`, async () => {
+    const page = await browser.newPage();
+    try {
+      await prepare(page, controlled);
+      const cdp = await page.context().newCDPSession(page);
+      const { frameTree } = await cdp.send('Page.getFrameTree');
+      const { executionContextId } = await cdp.send('Page.createIsolatedWorld', {
+        frameId: frameTree.frame.id,
+        worldName: 'session-input-measurement',
+      });
+      const { result } = await cdp.send('Runtime.evaluate', {
+        expression: 'document.querySelector("#next")',
+        contextId: executionContextId,
+      });
+      await page.locator('#next').focus();
+      const reply = await cdp.send('Runtime.callFunctionOn', {
+        objectId: result.objectId,
+        functionDeclaration:
+          'function (value) { if (this.ownerDocument !== document || !this.isConnected || document.activeElement !== this || !this.form || !document.queryCommandSupported("insertText")) return false; if (!document.execCommand("insertText", false, value)) return false; this.form.requestSubmit(this.form.querySelector("button")); return true; }',
+        arguments: [{ value: 'fixture-value' }],
+        returnByValue: true,
+      });
+      expect(reply.result.value).toBe(true);
+      expect(await page.locator('#next').inputValue()).toBe('fixture-value');
+      expect(await page.locator('body').getAttribute('data-input-seen')).toBe('yes');
+      expect(await page.locator('body').getAttribute('data-submitted')).toBe('yes');
+      if (controlled) expect(await page.locator('body').getAttribute('data-state')).toBe('fixture-value');
+    } finally {
+      await page.close();
+    }
+  });
+
+for (const action of ['insert', 'submit'] as const)
+  for (const change of ['account', 'focus'] as const)
+    it(`refuses ${action} when a page microtask changes ${change} at the final browser action boundary`, async () => {
+      const page = await browser.newPage();
+      try {
+        await prepare(page);
+        const raw = await page.context().newCDPSession(page);
+        let raced = false;
+        const cdp: InputCdpSession = {
+          send: async (method, params) => {
+            const declaration = String(params?.functionDeclaration ?? '');
+            const insertion =
+              method === 'Input.insertText' ||
+              (method === 'Runtime.callFunctionOn' && declaration.includes('session-bound insert'));
+            const submission =
+              (method === 'Input.dispatchKeyEvent' && params?.type === 'keyDown') ||
+              (method === 'Runtime.callFunctionOn' && declaration.includes('session-bound submit'));
+            if (!raced && (action === 'insert' ? insertion : submission)) {
+              raced = true;
+              await page.evaluate(change => {
+                queueMicrotask(() => {
+                  if (change === 'account') document.querySelector('#identity')!.textContent = 'other-person';
+                  else document.querySelector<HTMLInputElement>('#other')!.focus();
+                });
+              }, change);
+            }
+            return await raw.send(method as never, params as never);
+          },
+        };
+        const subject: InputSubject = {
+          pageId: 'change',
+          page: {
+            locator: selector => inputLocatorOf(page.locator(selector)),
+            isClosed: () => page.isClosed(),
+            url: () => page.url(),
+            title: () => page.title(),
+            mainFrame: () => page.mainFrame(),
+            frames: () => page.frames(),
+          },
+          cdp: {
+            page: async () => cdp,
+            frame: async () => {
+              throw new Error('no child frames');
+            },
+          },
+          sessions: new InputFrameSessions(),
+          wait: async ms => await Bun.sleep(ms),
+        };
+        const seen = await observeInputFields(subject, [
+          { id: 'next', target: { kind: 'selector', selector: '#next' } },
+        ]);
+        if (!seen.ok) throw new Error('fixture not observed');
+        const result = await typeInputFields(
+          subject,
+          { ...seen.facts, sessionAccount: 'octo' },
+          [{ field: 'next', text: 'fixture-value' }],
+          true,
+        );
+        expect(raced).toBe(true);
+        expect(result).toBe(action === 'insert' ? 'target_changed' : 'uncertain');
+        expect(await page.locator('#other').inputValue()).toBe('');
+        expect(await page.locator('#next').inputValue()).toBe(action === 'insert' ? '' : 'fixture-value');
+        expect(await page.locator('body').getAttribute('data-submitted')).toBeNull();
+      } finally {
+        await page.close();
+      }
+    });
