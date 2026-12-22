@@ -128,7 +128,7 @@ afterAll(async () => {
  * Goes red when the re-measure after the screenshot in `BrowserCapture.frame` is removed. The same moment is proven without
  * Chrome in tests/unit/worker/capture-freeze.test.ts.
  */
-it('a frozen frame is withheld when the field becomes a password exactly between the scan and the screenshot', async () => {
+it.concurrent('a frozen frame is withheld when the field becomes a password exactly between the scan and the screenshot', async () => {
   // Its own context in the decoding browser: the worker's Chrome and its pages are not touched.
   const own = await decodingBrowser.newContext();
   const secret = await own.newPage();
@@ -181,11 +181,12 @@ it('a frozen frame is withheld when the field becomes a password exactly between
 // Blocking: a few random rounds (the deterministic test above is the proof). FY_TEST_FULL=1: the full 50 (nightly).
 const ROUNDS = process.env.FY_TEST_FULL === '1' ? 50 : 3;
 for (const trigger of ['resize', 'join'] as const) {
-  it(`a field that becomes a password during ${trigger} is never streamed unmasked (${ROUNDS} rounds)`, async () => {
+  it.concurrent(`a field that becomes a password during ${trigger} is never streamed unmasked (${ROUNDS} rounds)`, async () => {
     let leaks = 0;
     let observed = 0;
     for (let round = 0; round < ROUNDS && leaks === 0; round++) {
-      const id = await open('/flip');
+      // A query of its own: the two tests run at once, and `open` brings the page whose address ends this way to the front.
+      const id = await open(`/flip?${trigger}`);
       const frames: string[] = [];
       const viewer = (v: { dataBase64: string }) => frames.push(v.dataBase64);
       await client.startScreencast(id, { width: 800, height: 600 }, viewer);
