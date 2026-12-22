@@ -72,14 +72,14 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-/** `palette` is the look's own default palette, so each look is drawn as its picker would draw it. */
+/** `palette` is the look's own default palette, so each look is drawn as its picker would draw it. The default run samples the FIRST look, so the riskiest is first (a pill-rounded one; Studio, the plain one, last). */
 const LOOKS = [
-  { style: 'studio', palette: 'studio' },
   { style: 'genz', palette: 'vaporwave' },
   { style: 'neumorphism', palette: 'afterglow' },
   { style: 'glass', palette: 'aurora' },
   { style: 'lucid', palette: 'mesh' },
   { style: 'briefing', palette: 'briefing' },
+  { style: 'studio', palette: 'studio' },
 ] as const;
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
@@ -92,89 +92,76 @@ const STATES = [
   { name: 'back-refused', query: '&back=1&refused=1' },
 ] as const;
 
-for (const look of LOOKS) {
-  for (const { scheme, ...viewport } of cells(
-    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
-  )) {
-    describe(`${look.style} ${viewport.name} ${scheme}`, () => {
-      let close = async (): Promise<void> => {};
-      const tabs = new Map<string, Page>();
-      beforeAll(async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          colorScheme: scheme,
-          reducedMotion: 'reduce',
-        });
+for (const { scheme, look, ...viewport } of cells(
+  LOOKS.flatMap(look =>
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme, look }))),
+  ),
+  { sample: ['look'] },
+)) {
+  describe(`${look.style} ${viewport.name} ${scheme}`, () => {
+    /** Each test opens and closes its own page: the runner overlaps tests, and the gate cases below move a button. */
+    const withState = async (state: (typeof STATES)[number], body: (tab: Page) => Promise<void>): Promise<void> => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        colorScheme: scheme,
+        reducedMotion: 'reduce',
+      });
+      try {
         const origin = server?.url.origin ?? '';
         await context.route('**/*', async route =>
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
-        close = async () => await context.close();
-        for (const state of STATES) {
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=${look.palette}-${scheme}&style=${look.style}&motion=reduced${state.query}`);
-          await tab.waitForSelector('[data-scene-ready] [data-pairing-stage]');
-          await tab.evaluate(async () => await document.fonts.ready);
-          tabs.set(state.name, tab);
-          if (shotsDir !== '')
-            await tab.screenshot({
-              path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
-              fullPage: true,
-            });
-        }
-      });
-      afterAll(async () => await close());
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=${look.palette}-${scheme}&style=${look.style}&motion=reduced${state.query}`);
+        await tab.waitForSelector('[data-scene-ready] [data-pairing-stage]');
+        await tab.evaluate(async () => await document.fonts.ready);
+        if (shotsDir !== '')
+          await tab.screenshot({
+            path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${state.name}.png`),
+            fullPage: true,
+          });
+        await body(tab);
+      } finally {
+        await context.close();
+      }
+    };
 
-      for (const state of STATES) {
-        it(`${state.name}: no content leaves the inner rounded rectangle of its box`, async () => {
-          const misses = await roundSafeMisses(tabs.get(state.name) as Page);
+    for (const state of STATES) {
+      it(`${state.name}: no content leaves the inner rounded rectangle of its box`, () =>
+        withState(state, async tab => {
+          const misses = await roundSafeMisses(tab);
           expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-        });
-        // The gate itself is judged against the owner's bug: a button that pokes 4px out of the banner near its bottom-left corner
-        // (the banner's "Pair again" moved 18px left and 8px down). A gate that skipped partly-protruding content stayed green here.
-        if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
-          it(`${state.name}: the gate turns RED when "Pair again" is moved 18px left and 8px down`, async () => {
-            const tab = tabs.get(state.name) as Page;
+        }));
+      // The gate itself is judged against the owner's bug: a button that pokes 4px out of the banner near its bottom-left corner
+      // (the banner's "Pair again" moved 18px left and 8px down). A gate that skipped partly-protruding content stayed green here.
+      if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
+        it(`${state.name}: the gate turns RED when "Pair again" is moved 18px left and 8px down`, () =>
+          withState(state, async tab => {
             expect(await roundSafeMisses(tab), 'the unmoved banner is round-safe').toEqual([]);
             await tab.evaluate(() => {
               const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
               button.style.transform = 'translate(-18px, 8px)';
             });
-            try {
-              const misses = await roundSafeMisses(tab);
-              expect(misses.length, 'a button poking out of its banner is a miss').toBeGreaterThan(0);
-              expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
-            } finally {
-              await tab.evaluate(() => {
-                (document.querySelector('[data-device-refused-pair]') as HTMLElement).style.transform = '';
-              });
-            }
-          });
-        // `overflow` clips a box's CONTENTS, never the box's own edge: the same move on a button that clips its own children is
-        // the same painted protrusion, and must stay red.
-        if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
-          it(`${state.name}: the gate stays RED when the moved "Pair again" also has overflow:hidden`, async () => {
-            const tab = tabs.get(state.name) as Page;
+            const misses = await roundSafeMisses(tab);
+            expect(misses.length, 'a button poking out of its banner is a miss').toBeGreaterThan(0);
+            expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
+          }));
+      // `overflow` clips a box's CONTENTS, never the box's own edge: the same move on a button that clips its own children is
+      // the same painted protrusion, and must stay red.
+      if (state.name.endsWith('refused') && look.style === 'genz' && scheme === 'light')
+        it(`${state.name}: the gate stays RED when the moved "Pair again" also has overflow:hidden`, () =>
+          withState(state, async tab => {
             await tab.evaluate(() => {
               const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
               button.style.overflow = 'hidden';
               button.style.transform = 'translate(-18px, 8px)';
             });
-            try {
-              const misses = await roundSafeMisses(tab);
-              expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
-            } finally {
-              await tab.evaluate(() => {
-                const button = document.querySelector('[data-device-refused-pair]') as HTMLElement;
-                button.style.overflow = '';
-                button.style.transform = '';
-              });
-            }
-          });
-      }
-    });
-  }
+            const misses = await roundSafeMisses(tab);
+            expect(misses.some(m => m.leaf.includes('Pair again'))).toBe(true);
+          }));
+    }
+  });
 }

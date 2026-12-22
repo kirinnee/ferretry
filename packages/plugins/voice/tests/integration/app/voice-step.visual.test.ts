@@ -955,7 +955,8 @@ describe('O8 item 8: test your audio', () => {
       expect(await act(tab, 'record').isDisabled()).toBe(true);
       expect(await tab.locator(TEST).innerText()).toContain('on-device voice');
       await act(tab, 'record').click({ force: true });
-      await settled(tab);
+      // An absence: a build that starts recognition does so on the click, so a short fixed window still fails on it; settled() would return at once.
+      await tab.waitForTimeout(300);
       expect(await tab.evaluate(() => (window as unknown as { __recognitions: number }).__recognitions)).toBe(0);
     } finally {
       await close();

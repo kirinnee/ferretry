@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -71,7 +71,7 @@ const ONCE_SENTENCE = 'This confirms this one change. The next change like it as
 
 describe('Confirm it’s you says what one passkey covers', () => {
   for (const state of ['import', 'change'] as const)
-    for (const variant of VIEWPORTS) {
+    for (const variant of cells(VIEWPORTS)) {
       it(`${state} ${variant.width} ${variant.scheme}: the scope line matches what the daemon spends`, async () => {
         const context = await browser.newContext({
           viewport: { width: variant.width, height: variant.height },

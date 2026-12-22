@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -87,7 +87,7 @@ const open = async (variant: (typeof VARIANTS)[number], query: string) => {
 };
 
 describe('after "Passkey added" the unlock is the next step on the same card (S-11)', () => {
-  for (const variant of VARIANTS)
+  for (const variant of cells(VARIANTS))
     it(`${variant.name}: no second modal; the card says touch once more, Unlock unlocks, the prompt never shows`, async () => {
       const { context, tab } = await open(variant, 'offer=open&unlock=1');
       try {
@@ -147,7 +147,7 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
 });
 
 describe('the unlock prompt, when it does show, is full width at 390 (S-68; C-6 replaced on 10 Dec 2026)', () => {
-  for (const variant of VARIANTS)
+  for (const variant of cells(VARIANTS))
     it(`${variant.name}: Unlock and Cancel are stacked full width and start-aligned`, async () => {
       // No card offers a passkey here (no `offer=open`), so the waiting request raises the prompt as it does anywhere else.
       const { context, tab } = await open(variant, 'unlock=1');

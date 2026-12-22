@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -65,7 +65,7 @@ const VIEWPORTS = [
 
 describe('Confirm it’s you, for a device with no passkey', () => {
   for (const state of ['window', 'no-window'] as const)
-    for (const variant of VIEWPORTS) {
+    for (const variant of cells(VIEWPORTS)) {
       it(`${state} ${variant.name}: shows the right step and never overflows`, async () => {
         const context = await browser.newContext({
           viewport: { width: variant.width, height: variant.height },
@@ -115,7 +115,7 @@ describe('Confirm it’s you, worded for what is being read or tested', () => {
     { demand: 'browser:configure:test-browser-proxy', purpose: 'test the browser proxy' },
   ] as const;
   for (const entry of DEMANDS)
-    for (const variant of VIEWPORTS) {
+    for (const variant of cells(VIEWPORTS)) {
       it(`${entry.purpose} ${variant.name}: the prompt names the read, never "open a terminal"`, async () => {
         const context = await browser.newContext({
           viewport: { width: variant.width, height: variant.height },

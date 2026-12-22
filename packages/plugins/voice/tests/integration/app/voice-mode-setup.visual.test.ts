@@ -15,6 +15,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { untilVisible } from './fixtures/page-clock.ts';
 
 setDefaultTimeout(60_000);
 
@@ -83,13 +84,15 @@ describe('Voice mode set-up in the first-run Voice step', () => {
     ),
   )) {
     const label = `${viewport.name}, ${theme}`;
-    const open = async (query = '') => {
+    const open = async (query = '', fakeClock = false) => {
       const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
         deviceScaleFactor: viewport.phone ? 2 : 1,
         hasTouch: viewport.phone,
         isMobile: viewport.phone,
       });
+      // A page clock that still runs by itself: a timer of the page (Talk to test's 10 s) is jumped over, never waited for.
+      if (fakeClock) await context.clock.install();
       const origin = server?.url.origin ?? '';
       await context.route('**/*', async route =>
         new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
@@ -127,7 +130,7 @@ describe('Voice mode set-up in the first-run Voice step', () => {
     };
 
     it(`a fresh machine: optional, installs the engine and the reply voice, writes nothing to the device (${label})`, async () => {
-      const { context, tab, logs } = await open();
+      const { context, tab, logs } = await open('', true);
       try {
         const text = await tab.locator('[data-voice-mode-setup]').innerText();
         expect(text).toContain('Optional');
@@ -142,11 +145,11 @@ describe('Voice mode set-up in the first-run Voice step', () => {
         await tab.getByRole('button', { name: 'Install on Studio Mac (699 MB)' }).click();
         await tab.locator('[data-voice-engine-progress]').waitFor({ state: 'visible' });
         await shot(tab, 'installing');
-        await tab.locator('[data-voice-engine-ready]').waitFor({ state: 'visible', timeout: 15_000 });
+        await untilVisible(tab, tab.locator('[data-voice-engine-ready]'));
         expect((await machineOf(tab)).installs).toBe(1);
 
         await tab.getByRole('button', { name: 'Install on Studio Mac (164 MB)' }).click();
-        await tab.locator('[data-voice-reply-ready]').waitFor({ state: 'visible', timeout: 15_000 });
+        await untilVisible(tab, tab.locator('[data-voice-reply-ready]'));
         expect((await machineOf(tab)).replyInstalls).toBe(1);
         await tab.getByRole('button', { name: 'Hear it' }).click();
         await tab.locator('[data-voice-first-sound], [data-voice-by-device]').first().waitFor({ state: 'visible' });
@@ -165,16 +168,20 @@ describe('Voice mode set-up in the first-run Voice step', () => {
     });
 
     it(`Talk to test shows the machine's words and stops by itself after 10 seconds (${label})`, async () => {
-      const { context, tab } = await open('&engine=ready&reply=ready&talk=hearing');
+      const { context, tab } = await open('&engine=ready&reply=ready&talk=hearing', true);
       try {
         expect(await tab.locator('[data-voice-talk-to-test]').innerText()).toContain('up to 10 s');
         await tab.locator('[data-voice-talk-start]').click();
         await tab.locator('[data-voice-heard="interim"]').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-voice-heard]').innerText()).toBe('please check the build');
         await shot(tab, 'talk-hearing');
-        const began = Date.now();
+        // The page's clock is jumped, not waited for: nine seconds in it and the test is still going, ten and it has stopped by itself.
+        const began = await tab.evaluate(() => Date.now());
+        await tab.clock.fastForward(9_000);
+        expect(await tab.locator('[data-voice-talk-start]').isVisible(), 'still listening at 9 s').toBe(false);
+        await tab.clock.fastForward(1_500);
         await tab.locator('[data-voice-talk-start]').waitFor({ state: 'visible', timeout: 15_000 });
-        const took = Date.now() - began;
+        const took = (await tab.evaluate(() => Date.now())) - began;
         expect(took).toBeGreaterThan(8_000);
         const machine = await machineOf(tab);
         expect(machine.closed).toEqual([[1000, 'voice stream ended']]);

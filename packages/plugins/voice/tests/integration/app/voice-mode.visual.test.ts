@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { untilVisible } from './fixtures/page-clock.ts';
 
 setDefaultTimeout(60_000);
 
@@ -84,12 +85,14 @@ describe('Voice mode settings', () => {
       (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme, theme: `studio-${scheme}` as const })),
     ),
   )) {
-    const open = async (state: string, extra = '') => {
+    const open = async (state: string, extra = '', fakeClock = false) => {
       const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
         hasTouch: viewport.phone,
         isMobile: viewport.phone,
       });
+      // A page clock that still runs by itself, for a wait that is the page's own timer (the install poll): see fixtures/page-clock.ts.
+      if (fakeClock) await context.clock.install();
       const origin = server?.url.origin ?? '';
       await context.route('**/*', async route =>
         new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
@@ -117,7 +120,7 @@ describe('Voice mode settings', () => {
       (await tab.evaluate(() => (window as unknown as { __fake: Fake }).__fake)) as Fake;
 
     it(`a fresh machine installs, shows progress, and ends Ready (${viewport.name}, ${theme})`, async () => {
-      const { context, tab } = await open('not_installed');
+      const { context, tab } = await open('not_installed', '', true);
       try {
         const install = tab.getByRole('button', { name: 'Install on Studio Mac (699 MB)' });
         await install.waitFor({ state: 'visible' });
@@ -141,7 +144,7 @@ describe('Voice mode settings', () => {
         const mid = await geometry(tab);
         expect(mid.scrollX).toBeLessThanOrEqual(0);
 
-        await tab.locator('[data-voice-engine-ready]').waitFor({ state: 'visible', timeout: 15_000 });
+        await untilVisible(tab, tab.locator('[data-voice-engine-ready]'));
         expect((await fakeOf(tab)).installs).toBe(1);
         expect(await tab.locator('[data-voice-engine-progress]').count()).toBe(0);
         await tab.getByRole('button', { name: 'Remove from Studio Mac' }).waitFor({ state: 'visible' });
@@ -261,7 +264,7 @@ describe('Voice mode settings', () => {
       });
 
     it(`the reply voice installs apart from speech, shows progress, and ends Ready (${viewport.name}, ${theme})`, async () => {
-      const { context, tab } = await open('ready', '&reply=not_installed');
+      const { context, tab } = await open('ready', '&reply=not_installed', true);
       try {
         const install = tab.getByRole('button', { name: 'Install on Studio Mac (164 MB)' });
         await install.waitFor({ state: 'visible' });
@@ -280,7 +283,7 @@ describe('Voice mode settings', () => {
         await tab.getByText(/Downloading to Studio Mac: \d+ MB of 164 MB/u).waitFor({ state: 'visible' });
         if (shotsDir !== '')
           await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-reply-installing.png`) });
-        await tab.locator('[data-voice-reply-ready]').waitFor({ state: 'visible', timeout: 15_000 });
+        await untilVisible(tab, tab.locator('[data-voice-reply-ready]'));
         const fake = await fakeOf(tab);
         expect(fake.replyInstalls).toBe(1);
         // Speech was already installed: this was the reply voice only.
@@ -475,7 +478,7 @@ describe('Voice mode settings', () => {
     }
 
     it(`Switch to the fast engine is the person's press: one install call per row, and the row then says native (${viewport.name}, ${theme})`, async () => {
-      const { context, tab } = await open('ready', '&reply=ready&runtime=upgrade');
+      const { context, tab } = await open('ready', '&reply=ready&runtime=upgrade', true);
       try {
         const speech = tab
           .locator('[data-voice-engine]')
@@ -487,9 +490,9 @@ describe('Voice mode settings', () => {
         await voice.waitFor({ state: 'visible' });
         expect((await fakeOf(tab)).installs).toBe(0);
         await speech.click();
-        await tab.locator('[data-voice-engine] [data-voice-runtime="native"]').waitFor({ state: 'visible' });
+        await untilVisible(tab, tab.locator('[data-voice-engine] [data-voice-runtime="native"]'));
         await voice.click();
-        await tab.locator('[data-voice-reply] [data-voice-runtime="native"]').waitFor({ state: 'visible' });
+        await untilVisible(tab, tab.locator('[data-voice-reply] [data-voice-runtime="native"]'));
         const fake = await fakeOf(tab);
         expect([fake.installs, fake.replyInstalls]).toEqual([1, 1]);
         expect(await tab.locator('[data-voice-upgrade]').count()).toBe(0);
