@@ -858,3 +858,81 @@ describe('what a settings change asks of the harness beyond the control itself',
     });
   });
 });
+
+/**
+ * THE THREE SECURITY ROWS of a ferret changing its own settings, through the real settings feature over the real runtime
+ * control (only the pane, the ledger and the harness plan are doubles), called with a FERRET's own credential:
+ *  1. a ferret never changes a ferret that is not itself or its helper;
+ *  2. a ferret never raises model or effort past what the runtime serves: the harness refuses in its own words, at once, and
+ *     nothing waits even while the ferret is mid-turn;
+ *  3. what was accepted shows where the owner looks: a `control.settings_requested` row in the target's history naming the
+ *     caller, outcome and change (the `fleet.configured:ferret-settings` audit row is the descriptor, pinned in
+ *     `ferret-settings-feature.test.ts` "declared, audited and idempotent").
+ */
+describe('a ferret changing its own settings keeps the owner’s bounds', () => {
+  const ferretCall = (ferret: FerretId) => ({ credential: { tokenClass: 'ferret', ferret } });
+  const setup = (options: Parameters<typeof world>[0] = {}) => {
+    const w = world({
+      claude: true,
+      served: {
+        harness: 'claude',
+        source: 'wrapper-inventory',
+        choices: [{ value: 'haiku', label: 'Haiku', reasoningEfforts: [{ value: 'low' }] }],
+      },
+      ...options,
+    });
+    const history: { event: string; data: Readonly<Record<string, unknown>> }[] = [];
+    const late: Record<string, unknown> = { runtimeControl: w.control };
+    return import('../../../../../daemon/features/ferret-settings.feature.ts').then(({ default: feature }) => {
+      feature.register({
+        kernel: { identity: { binaries: { client: 'fy' } }, clock: { sleep: async () => undefined } },
+        log: { warn: () => undefined },
+        late,
+        ready: async () => undefined,
+        resolveFerret: () => FERRET,
+        appendHistory: async (_ferret: FerretId, event: string, data: Readonly<Record<string, unknown>>) => {
+          history.push({ event, data });
+        },
+        registry: { get: () => ({ state: w.state, handle: w.handle }) },
+      } as never);
+      const tool = late.settingsTool as (call: unknown, input: unknown) => Promise<{ text: string; isError?: boolean }>;
+      return { w, history, tool };
+    });
+  };
+
+  it('row 1: a ferret that is neither the target nor its lead is refused by Ferrets’ own rule, and nothing is typed, spent or queued', async () => {
+    const { w, history, tool } = await setup();
+    w.state = 'working';
+    const refused = await tool(ferretCall(STRANGER), { effort: 'low', ferret: 's1' });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain('a ferret acts only on itself and its helpers');
+    expect(refused.text).not.toContain('Queued');
+    expect(w.typed).toEqual([]);
+    expect(w.effectsBegun).toBe(0);
+    expect(history).toEqual([]);
+  });
+
+  it('row 2: a model or effort the runtime does not serve is refused in the harness’s words, even mid-turn, and nothing waits', async () => {
+    const { w, history, tool } = await setup({
+      switchOptions: { plan: { kind: 'refused', reason: 'model opus is not available on wrapper claude-auto' } },
+    });
+    w.state = 'working';
+    for (const input of [{ model: 'opus' }, { effort: 'ultra' }]) {
+      const refused = await tool(ferretCall(FERRET), input);
+      expect(refused).toEqual({ text: 'model opus is not available on wrapper claude-auto', isError: true });
+    }
+    expect(w.typed).toEqual([]);
+    expect(w.effectsBegun).toBe(0);
+    expect(history).toEqual([]);
+  });
+
+  it('row 3: an accepted change leaves one history row naming who asked, the outcome and the change', async () => {
+    const { w, history, tool } = await setup();
+    const applied = await tool(ferretCall(FERRET), { effort: 'low' });
+    expect(applied.text).toContain('Applied');
+    expect(w.typed).toEqual(['/model']);
+    expect(history).toEqual([
+      { event: 'control.settings_requested', data: { by: FERRET, outcome: 'applied', change: { effort: 'low' } } },
+    ]);
+  });
+});
