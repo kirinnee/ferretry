@@ -16,8 +16,6 @@ const SubtreeRowSchema = z.strictObject({
   ferretState: FerretStateSchema,
   /** The task it works on (`&F767`) and that task's lane, as its task line says. */
   task: z.strictObject({ ref: z.string().min(1), lane: z.string().min(1).optional() }).optional(),
-  /** The former name of `task`: read for one release, never written. */
-  card: z.strictObject({ ref: z.string().min(1), lane: z.string().min(1).optional() }).optional(),
   /** The task's PR — the open one when there are several, else the newest — as the board's PR cache last read it. */
   pr: z
     .strictObject({

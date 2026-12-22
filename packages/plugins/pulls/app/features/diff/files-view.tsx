@@ -1,11 +1,11 @@
 import { Button, Loading } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { type ContentSide, type PullFile, PullContentAnswerSchema, type RepoRef } from '../../../contract/index.ts';
-import { repoSegment } from '../../../contract/repo-segment.ts';
+import type { ContentSide, PullFile, RepoRef } from '../../../contract/index.ts';
 import { DiffFile } from './diff-file.tsx';
 import type { LineExtras } from './diff-rows.tsx';
 import { FileTree } from './file-tree.tsx';
-import { type PullsClient, usePullFiles } from './use-pull-files.ts';
+import { type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
+import { usePullFiles } from './use-pull-files.ts';
 import { useViewedTicks } from './use-viewed.ts';
 import { useWide } from './use-wide.ts';
 
@@ -13,7 +13,6 @@ import { useWide } from './use-wide.ts';
 export const FILES_PER_PAGE = 25;
 
 /** A card's element id: its place in the list, so two paths that look alike (`a b`, `a_b`) never share one. */
-const CONTENT_ROUTE = 'GET /v1/pulls/:project/:repo/:number/content';
 
 const anchorOf = (index: number): string => `pulls-file-${index}`;
 
@@ -82,12 +81,10 @@ export function PullFilesView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` is the trigger; the callback does not read it
   const contentOf = useCallback(
     async (side: ContentSide, path: string) =>
-      PullContentAnswerSchema.parse(
-        await client.call(CONTENT_ROUTE, {
-          params: { project, repo: repoSegment(repo), number: String(number) },
-          query: { side, path },
-        }),
-      ),
+      await pullsApi(client).content({
+        params: pullParams({ project, owner: repo.owner, name: repo.name, number }),
+        query: { side, path },
+      }),
     [client, project, repo.owner, repo.name, number, refresh],
   );
 

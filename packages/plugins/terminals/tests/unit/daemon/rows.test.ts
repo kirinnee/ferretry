@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { targetRef } from '@ferretry/core-vault/contract';
 import { inputTargetConformance } from '@ferretry/core-vault/contract/testing';
 import should from 'should';
+import { TerminalRuntimeError } from '../../../daemon/adapters/terminal/tmux-terminal-runtime.ts';
 import { FERRET, liveTerminalSubject, SECRET, terminalsHalf } from '../../support/daemon/half.ts';
 
 /**
@@ -190,6 +191,22 @@ describe('the terminal rows', () => {
     should(asked.isError).not.equal(true);
     should(half.host.acts.length).equal(acts);
     should(JSON.parse(view.body).asked).have.length(1);
+  });
+
+  it('a tmux failure under the control view is a plain 500: tmux’s own words never reach the caller', async () => {
+    // Arrange — an open terminal, so the view has to ask tmux what is still alive.
+    const half = await opened();
+    half.as('owner');
+    half.runtime.list = async () => {
+      throw new TerminalRuntimeError('could not list terminal sessions: error connecting to /private/tmux.sock');
+    };
+
+    // Act
+    const view = await half.host.request('GET', `/v1/ferrets/${FERRET}/surfaces/terminals/control`);
+
+    // Assert
+    should(view.status).equal(500);
+    should(view.body).not.containEql('tmux.sock');
   });
 
   it('every terminal tool that touches the pane goes through the act runner, keyed by the tmux pane id', async () => {

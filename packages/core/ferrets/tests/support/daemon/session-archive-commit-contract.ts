@@ -9,7 +9,6 @@ import { lineageArchive } from '../../../daemon/lib/registry/archive-membership.
 import { LineageIndex, type LineageRow } from '../../../daemon/lib/registry/lineage-index.ts';
 import type { LineageCursor } from '../../../daemon/lib/registry/lineage-store.ts';
 import { createSessionArchive } from '../../../daemon/adapters/session/archive/session-archive.ts';
-import { StorageSessionLifecycleRepository } from '../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
 import { createFoundationPaths, createSessionPaths } from './state-paths.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
 import { RecordingLog } from './storage.ts';
@@ -304,7 +303,7 @@ export function sessionArchiveCommitContract(): void {
         );
       },
     });
-    const repository = new StorageSessionLifecycleRepository(world.storage);
+    const repository = childWriter(world.storage);
     world.storage.upsertConfig = async (id, transform) => {
       expect(world.storage.isArchived(parseSessionId('lead-1'))).toBe(false);
       const config = transform(undefined) as Record<string, unknown>;
@@ -508,3 +507,27 @@ export function sessionArchiveCommitContract(): void {
     }
   }
 }
+
+interface ChildRecord {
+  readonly config: { readonly id: string; readonly parent?: string } & Readonly<Record<string, unknown>>;
+  readonly state: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * A child's documents written the way the live create path does (SessionFiles): under its parent's archive gate
+ * (`publishChild`), config first, then state, then the creation event.
+ */
+export const childWriter = (
+  storage: Pick<DaemonStorage, 'upsertConfig' | 'upsertState' | 'append' | 'publishChild'>,
+) => ({
+  write: async (record: ChildRecord, event: { readonly type: string; readonly data: unknown }): Promise<void> => {
+    const id = parseSessionId(record.config.id);
+    const work = async (): Promise<void> => {
+      await storage.upsertConfig(id, () => record.config);
+      await storage.upsertState(id, () => record.state);
+      await storage.append(id, event.type, event.data);
+    };
+    if (record.config.parent === undefined) return await work();
+    await storage.publishChild(parseSessionId(record.config.parent), work);
+  },
+});

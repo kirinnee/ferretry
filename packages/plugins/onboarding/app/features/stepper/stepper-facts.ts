@@ -12,7 +12,8 @@
  * Each parser is strict about the one field it needs and blind to the rest, so a daemon that adds a field changes nothing
  * here, and one that answers something else gives `undefined` rather than a wrong `false`.
  */
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
+import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { z } from 'zod';
 import type { StepperFact, StepperFacts } from './stepper-model.ts';
 
@@ -20,9 +21,6 @@ const PasskeysSchema = z.object({ passkeys: z.array(z.unknown()) });
 const FileSchema = z.object({ exists: z.boolean(), text: z.string() });
 const FerretsSchema = z.array(z.unknown());
 const ProjectsSchema = z.array(z.unknown());
-const StepsSchema = z.object({
-  complete: z.boolean(),
-});
 const ArchivedSchema = z.object({ count: z.number() });
 
 const NAME_LINE = /^name:/mu;
@@ -77,7 +75,7 @@ export const readStepperFacts = async (
     })());
   /** The machine says its setup is complete: every step the plugins declared has an answer, but a step that only shows something (a tool's Ready page) never counts. */
   const setupAnswered = async (): Promise<boolean> =>
-    StepsSchema.parse(await client.call('GET /v1/onboarding', base)).complete;
+    (await endpointsClient(OnboardingEndpoints, client).view(base)).complete;
   const protectedReads: readonly [FactKey, () => Promise<StepperFact>][] = [
     [
       'name',

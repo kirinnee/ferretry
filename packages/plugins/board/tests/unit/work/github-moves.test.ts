@@ -849,3 +849,41 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
     should(world.store.cards.get('F1' as TaskId)?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
   });
 });
+
+/** Edge inputs a review round found (r11): comments, html, tables and odd headings beside the phrase. */
+const edgeSpec = (tail: string, other = '') =>
+  `## Goal\nShip it.\n${other}\n## Built check\nmerged green\n${tail}\n## Notes\nnone\n`;
+
+const EDGE_CASES: readonly (readonly [string, string, boolean])[] = [
+  ['plain', edgeSpec(''), true],
+  [
+    'multi-line comment beside the phrase (Durian draws it as text)',
+    edgeSpec('\n<!--\nAlso run the staging smoke test.\n-->\n'),
+    true,
+  ],
+  [
+    '<!--> abrupt comment elsewhere naming Built check',
+    edgeSpec('', '\n<!-->Built check: run the staging smoke test-->\n'),
+    true,
+  ],
+  [
+    'single-line hint naming Built check elsewhere',
+    edgeSpec('', '\n<!-- Built check: run the staging smoke test -->\n'),
+    true,
+  ],
+  ['details html block', edgeSpec('\n<details>\nrun smoke\n</details>\n'), false],
+  ['setext h2 after phrase', edgeSpec('\nRun the smoke test\n---\n'), false],
+  ['definition after phrase', edgeSpec('\n[//]: # (Run the staging smoke test)\n'), false],
+  ['link heading', '## [Built check](x)\nmerged green\n', false],
+  ['entity heading', '## Built&#32;check\nmerged green\n', false],
+  ['h3 under section', edgeSpec('\n### Smoke\nrun it\n'), false],
+  ['table after phrase', edgeSpec('| a |\n|---|\n| smoke |\n'), false],
+  ['inline html in phrase', edgeSpec('').replace('merged green', 'merged green<!-- x -->'), false],
+  ['closing hashes', '## Built check ##\nmerged green\n', true],
+];
+
+describe('asksMergedGreen: edge inputs', () => {
+  it.each(EDGE_CASES)('%s', (_name, md, expected) => {
+    should(asksMergedGreen(md)).equal(expected);
+  });
+});

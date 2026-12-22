@@ -358,10 +358,8 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   secureBrowser: z.boolean().optional(),
   /** The task it works on, from the stored start option `task`. */
   task: FerretCardIdSchema.optional(),
-  /** The former name of `task`: read for one release, never written. */
-  card: FerretCardIdSchema.optional(),
   title: FerretTitleSchema.optional(),
-  /** Who chose `title`; present exactly when `title` is. A title stored before the field existed is the owner's. */
+  /** Who chose `title`; present exactly when `title` is. */
   titleSource: FerretTitleSourceSchema.optional(),
   pinnedAt: InstantSchema.optional(),
   quota: FerretQuotaSchema.optional(),

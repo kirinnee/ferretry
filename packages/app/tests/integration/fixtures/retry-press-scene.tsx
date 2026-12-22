@@ -1,5 +1,5 @@
 /**
- * The browser entry for "a Try again opens the passkey dialog, even after a Cancel": the app's REAL `useContextRead` and
+ * The browser entry for "a Try again opens the passkey dialog, even after a Cancel": the app's REAL `useRead` and
  * `ContextFailure` (the shared Try again every list uses), and a fake machine that answers a read with "confirm it's you"
  * unless the read is the person's own press (`quiet: false`, the shared `readPress`). A press opens a stand-in for Access's
  * prompt (the same box as `StepUpDialog`); the page's own opening read never does. No ceremony, no WebAuthn, no network.
@@ -9,8 +9,8 @@
 
 import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ContextFailure, useContextRead } from '../../../src/ui/context-list.tsx';
-import type { ReadPress } from '../../../src/ui/read-press.ts';
+import { type ReadCall, useRead } from '../../../src/hooks/use-read.ts';
+import { ContextFailure, loadFailureReason } from '../../../src/ui/context-list.tsx';
 import { useDialogFocus } from '../../../src/ui/hooks/use-dialog-focus.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -55,23 +55,23 @@ function Scene() {
   const [prompts, setPrompts] = useState(0);
   const [open, setOpen] = useState(false);
   // The fake machine: a read that is not a press is refused quietly (no prompt); a press asks, and is refused again.
-  const loader = useRef(async (_signal: AbortSignal, press: ReadPress): Promise<string> => {
-    if (press.quiet === false) {
+  const ask = async (call: ReadCall): Promise<string> => {
+    if (call.quiet === false) {
       setPrompts(count => count + 1);
       setOpen(true);
     }
     throw new Error(REFUSED);
-  });
-  const read = useContextRead(loader.current, true);
+  };
+  const read = useRead(ask, []);
   return (
     <main style={{ padding: 20, maxWidth: 560, margin: '0 auto' }}>
       <h1>Fake machine · Skills</h1>
-      {read.load.kind === 'failed' ? (
+      {read.error !== undefined ? (
         <ContextFailure
           machineName="Fake machine"
           what="read this machine’s skills"
-          reason={read.load.reason}
-          onRetry={read.reload}
+          reason={loadFailureReason(read.error)}
+          onRetry={() => void read.reload()}
         />
       ) : (
         <p>Reading…</p>

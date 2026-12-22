@@ -43,6 +43,16 @@ describe('the backup switch', () => {
     expect(root.textContent).toContain('Backup is on.');
   });
 
+  it('shows what the press answered when the read after it fails', async () => {
+    const failures: Record<string, unknown> = {};
+    const { root } = await open({ failures });
+    failures['GET /v1/git-accounts/:id/backup'] = new Error('away');
+    await click(q(root, SWITCH));
+    await settle();
+    expect(root.textContent).toContain('Backup is on.');
+    expect(q<HTMLInputElement>(root, SWITCH).checked).toBe(true);
+  });
+
   it('GitHub refusing leaves it off, with the one sentence why', async () => {
     const { root } = await open({ refuseBackup: BACKUP_WORDS.creationRefused('acme') });
     await click(q(root, SWITCH));

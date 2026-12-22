@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted, RouterProvider } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-detail.tsx';
-import { type DetailState, type DetailTimer, followDetail } from '../../app/lib/detail-client.ts';
 import { ageLabel, runText, watchFacts } from '../../app/lib/detail-view.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
 import { ROUND, RUN, WATCH, detailFacts, finding, STALLED_TRIP, TRIP, ledger } from '../support/detail-facts.ts';
@@ -19,24 +18,11 @@ const flush = async () => {
   for (let n = 0; n < 8; n++) await Promise.resolve();
 };
 const empty = () => projectRoundDetail(detailFacts({ run: undefined, round: undefined, judgement: null }));
-const fakeClient = (read: () => unknown | Promise<unknown>): Pick<PluginClient, 'call'> => ({
-  call: async <T,>() => (await read()) as T,
+const fakeClient = (
+  read: (route: string, init: unknown) => unknown | Promise<unknown>,
+): Pick<PluginClient, 'call'> => ({
+  call: async <T,>(route: string, init?: unknown) => (await read(route, init)) as T,
 });
-const fakeTimer = () => {
-  let tick = () => {};
-  let released = 0;
-  let delay = 0;
-  const timer: DetailTimer = {
-    every: (fn, milliseconds) => {
-      tick = fn;
-      delay = milliseconds;
-      return () => {
-        released++;
-      };
-    },
-  };
-  return { timer, tick: () => tick(), released: () => released, delay: () => delay };
-};
 
 describe('the loops-owned rounds panel', () => {
   test('nothing draws null; rounds, watch, pending approval and tripped choices draw in their own sections', async () => {
@@ -207,89 +193,93 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.textContent).not.toContain('another-round');
   });
 
-  test('the mounted panel polls quiet watch changes independently of Board and cleans up on subject change', async () => {
-    const timer = fakeTimer();
+  test('the mounted panel reads its task through the typed route and starts over on another subject', async () => {
+    const sent: { route: string; init: unknown }[] = [];
     let detail: RoundDetail = empty();
     const Panel = createRoundsPanel(
-      fakeClient(() => detail),
-      timer.timer,
+      fakeClient((route, init) => {
+        sent.push({ route, init });
+        return detail;
+      }),
     );
     mounted = await mount(<Panel subject="F12" />);
     await interact(flush);
     expect(mounted.container.textContent).toBe('');
-    expect(timer.delay()).toBe(15_000);
+    expect(sent).toEqual([
+      {
+        route: 'GET /v1/rounds/:task/detail',
+        init: { params: { task: 'F12' }, signal: expect.any(AbortSignal) },
+      },
+    ]);
     detail = { ...detail, watch: { ...WATCH, stats: { ...WATCH.stats, checks: 7, quietRun: 7 } } };
-    await interact(async () => {
-      timer.tick();
-      await flush();
-    });
-    expect(mounted.container.textContent).toContain('7 in a row');
     await mounted.render(<Panel subject="F13" />);
-    expect(timer.released()).toBe(1);
-    await mounted.unmount();
-    mounted = null;
-    expect(timer.released()).toBe(2);
+    await interact(flush);
+    expect(sent.at(-1)?.init).toMatchObject({ params: { task: 'F13' } });
+    expect(mounted.container.textContent).toContain('7 in a row');
   });
 
-  test('no subject starts no read and an unavailable read shows an error', async () => {
-    const timer = fakeTimer();
+  test('the mounted panel reads the same task again every 15 s (a quiet watch check shows), and stops when unmounted', async () => {
+    // Only the panel's own 15 s timer is held; every other timer is the real one.
+    const { setTimeout: later, clearTimeout: forget } = globalThis;
+    const armed = new Map<unknown, () => void>();
+    const timers = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+        if (ms !== 15_000) return later(run, ms);
+        const handle = {};
+        armed.set(handle, run);
+        return handle;
+      }) as never),
+      spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: unknown) => {
+        if (!armed.delete(handle)) forget(handle as never);
+      }) as never),
+    ];
+    try {
+      let detail: RoundDetail = empty();
+      const Panel = createRoundsPanel(fakeClient(() => detail));
+      mounted = await mount(<Panel subject="F12" />);
+      await interact(flush);
+      expect([mounted.container.textContent, armed.size]).toEqual(['', 1]);
+      detail = { ...detail, watch: { ...WATCH, stats: { ...WATCH.stats, checks: 7, quietRun: 7 } } };
+      await interact(async () => {
+        const due = [...armed.values()];
+        armed.clear();
+        for (const run of due) run();
+        await flush();
+      });
+      expect(mounted.container.textContent).toContain('7 in a row');
+      expect(armed.size).toBe(1);
+      await mounted.unmount();
+      mounted = null;
+      expect(armed.size).toBe(0);
+    } finally {
+      for (const timer of timers) timer.mockRestore();
+    }
+  });
+
+  test('no subject starts no read, an unavailable read shows an error, and so does an answer that is not a detail', async () => {
     let reads = 0;
+    let answer: () => unknown = () => {
+      throw new Error('offline');
+    };
     const Panel = createRoundsPanel(
       fakeClient(() => {
         reads++;
-        throw new Error('offline');
+        return answer();
       }),
-      timer.timer,
     );
     mounted = await mount(<Panel />);
     expect(reads).toBe(0);
     await mounted.render(<Panel subject="F12" />);
     await interact(flush);
     expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain('offline');
+    answer = () => ({ wrong: true });
+    await mounted.render(<Panel subject="F14" />);
+    await interact(flush);
+    expect(mounted.container.querySelector('[role="alert"]')).not.toBeNull();
   });
 });
 
 describe('detail reads and wording', () => {
-  test('one request stays in flight, responses are parsed, failures are explicit, unmount fences late results', async () => {
-    const timer = fakeTimer();
-    const states: DetailState[] = [];
-    let resolve!: (value: unknown) => void;
-    let reject!: (error: Error) => void;
-    let reads = 0;
-    const client = fakeClient(() => {
-      reads++;
-      return new Promise((yes, no) => {
-        resolve = yes;
-        reject = no;
-      });
-    });
-    const stop = followDetail(client, 'F12', timer.timer, state => states.push(state));
-    timer.tick();
-    expect(reads).toBe(1);
-    resolve(empty());
-    await flush();
-    expect(states[0]?.detail).toEqual(empty());
-    timer.tick();
-    reject(new Error('offline'));
-    await flush();
-    expect(states.at(-1)?.error).toContain('offline');
-    timer.tick();
-    resolve({ wrong: true });
-    await flush();
-    expect(states.at(-1)?.error).not.toBeNull();
-    timer.tick();
-    stop();
-    resolve(empty());
-    await flush();
-    expect(states).toHaveLength(3);
-    expect(timer.released()).toBe(1);
-    const stop2 = followDetail(client, 'F12', timer.timer, state => states.push(state));
-    stop2();
-    reject(new Error('late failure'));
-    await flush();
-    expect(states).toHaveLength(3);
-  });
-
   test('watch facts and age labels preserve the moved wording, including every window state', () => {
     const at = '2027-01-01T00:00:00.000Z';
     const start = Date.parse(at);

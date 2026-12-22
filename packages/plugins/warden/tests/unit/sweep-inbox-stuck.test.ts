@@ -117,10 +117,9 @@ describe('a ferret whose inbox is stuck (B148)', () => {
 
     const first = await subject.service.run({ force: false });
 
-    // In its own field, never in `anomalies`, which an older app parses against a closed list of kinds.
-    should(first.anomalies).be.empty();
-    should(first.stuckInbox?.map(flag => [flag.kind, flag.sessionId])).eql([['inbox_stuck', 'ryu']]);
-    should(first.stuckInbox?.[0]).not.have.properties(['messageId', 'cause', 'waiting']);
+    // Stuck flags share the anomaly list with every other current kind.
+    should(first.anomalies.map(flag => [flag.kind, flag.sessionId])).eql([['inbox_stuck', 'ryu']]);
+    should(first.anomalies[0]).not.have.properties(['messageId', 'cause', 'waiting']);
     should(stuckInbox.acts).eql(['tracker:ryu', 'delivery:ryu']);
     should(stuckInbox.notices.size).equal(0);
     should(subject.spawns).be.empty();
@@ -171,7 +170,7 @@ describe('a ferret whose inbox is stuck (B148)', () => {
     now = NOW + 10 * MINUTE;
     const drained = await subject.service.run({ force: false });
 
-    should(drained).not.have.property('stuckInbox');
+    should(drained.anomalies.filter(flag => flag.kind === 'inbox_stuck')).be.empty();
     should(stuckInbox.notices.size).equal(0);
     should(subject.state().stuckInbox).be.undefined();
     should(journalTypes(subject)).containEql('fleet.warden_inbox_recovered');
@@ -224,7 +223,7 @@ describe('a ferret whose inbox is stuck (B148)', () => {
 
     const run = await subject.service.run({ force: false });
 
-    should(run.stuckInbox?.map(flag => flag.sessionId)).eql(['ryu']);
+    should(run.anomalies.map(flag => flag.sessionId)).eql(['ryu']);
     should(stuckInbox.acts).be.empty();
     should(stuckInbox.notices.size).equal(0);
     should(subject.state().stuckInbox).be.undefined();

@@ -3,7 +3,7 @@
  * with search and chips; a row opens the file in the ferret's Files panel. The listing is the Files panel's own
  * (`fsApi.list`), so what is offered is exactly what Files may serve — a file the daemon denies is not listed.
  */
-import { daemonOfClient, useFerretWorkspace } from '@ferretry/app';
+import { daemonOfClient, type Read, useFerretWorkspace, useRead } from '@ferretry/app';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import {
   ContextFailure,
@@ -11,11 +11,9 @@ import {
   ContextNote,
   contextEmptyCopy,
   Loading,
-  type ContextRead,
-  type ReadPress,
-  useContextRead,
+  loadFailureReason,
 } from '@ferretry/app/ui';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { fsApi } from '../features/files/files-api.ts';
 import { requestFileOpen } from '../features/files/open-request.ts';
 import type { FilesScope } from '../features/files/scope.ts';
@@ -48,26 +46,25 @@ function DocsList({
   onChipChange,
   onOpenFile,
 }: {
-  readonly read: ContextRead<readonly ContextDoc[]>;
+  readonly read: Read<readonly ContextDoc[]>;
   readonly query: string;
   readonly onQueryChange: (query: string) => void;
   readonly chip: DocChip;
   readonly onChipChange: (chip: DocChip) => void;
   readonly onOpenFile: (path: string) => void;
 }): ReactNode {
-  const { load, reload } = read;
-  if (load.kind === 'failed')
+  const { value: docs, error, reload } = read;
+  if (error !== undefined)
     return (
       <ContextFailure
         machineName={MACHINE}
-        onRetry={reload}
-        reason={load.reason}
+        onRetry={() => void reload()}
+        reason={loadFailureReason(error)}
         what="list this folder’s instructions"
       />
     );
-  if (load.kind !== 'ready') return <Loading kind="page" label="Reading instructions…" />;
+  if (docs === undefined) return <Loading kind="page" label="Reading instructions…" />;
 
-  const docs = load.value;
   const chips = docChips(docs, query);
   const visible = visibleDocs(docs, query, chip);
   const chipLabel = chips.find(entry => entry.key === chip)?.label ?? 'All';
@@ -121,12 +118,10 @@ function FerretInstructions({ client, ferretId }: { readonly client: LiveFerrets
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<DocChip>('all');
   const scope: FilesScope = useMemo(() => ({ client, ferretId }), [client, ferretId]);
-  const loader = useCallback(
-    async (signal: AbortSignal, press: ReadPress): Promise<readonly ContextDoc[]> =>
-      instructionDocs((await fsApi.list(scope, '', signal, press)).entries),
+  const read = useRead<readonly ContextDoc[]>(
+    async call => instructionDocs((await fsApi.list(scope, '', call.signal, call)).entries),
     [scope],
   );
-  const read = useContextRead(loader, true);
   const workspace = useFerretWorkspace();
   // Open the file in Files, and bring Files on screen where the page shows one panel at a time (a phone). Only this ferret's
   // own workspace on this ferret's own daemon may be asked: a page showing another ferret is never moved by this list.

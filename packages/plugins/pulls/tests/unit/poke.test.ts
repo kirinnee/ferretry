@@ -98,8 +98,8 @@ async function quiet(config: unknown = { projects: { [P1]: { watch: true } } }) 
     config: { 'pulls.yaml': config },
   });
   const looks = () => github.seen.filter(seen => seen.path === LIST).length;
-  const poke = async (body: object = {}) =>
-    await host.request('POST', '/v1/pulls/poke', { body: { owner: 'octo', repo: 'widgets', reason: 'push', ...body } });
+  const poke = async (body: Partial<PokeRequest> = {}) =>
+    await host.provided(PullsPort).poke({ owner: 'octo', repo: 'widgets', reason: 'push', ...body });
   return { github, host, looks, poke };
 }
 
@@ -114,8 +114,7 @@ describe('poke: the edge', () => {
     expect(looks()).toBe(1); // nothing is due: 5 minutes idle
 
     const answer = await poke({ branch: 'fix' });
-    expect(answer.status).toBe(202);
-    expect(PokeAnswerSchema.parse(answer.json())).toEqual({ outcome: 'scheduled' });
+    expect(PokeAnswerSchema.parse(answer)).toEqual({ outcome: 'scheduled' });
     await host.runJob('pulls-watch');
     expect(looks()).toBe(2); // at once
 
@@ -140,7 +139,7 @@ describe('poke: the edge', () => {
     const { host, looks, poke } = await quiet();
     await host.runJob('pulls-watch');
     await host.clock.advance(60_000);
-    expect(((await poke()).json() as { outcome: string }).outcome).toBe('scheduled');
+    expect((await poke()).outcome).toBe('scheduled');
     await host.runJob('pulls-watch');
     expect(looks()).toBe(2);
 
@@ -148,7 +147,7 @@ describe('poke: the edge', () => {
     // after the first joins the look that is already waiting for the gap to pass.
     for (let second = 1; second <= 3; second += 1) {
       await host.clock.advance(1_000);
-      expect(((await poke()).json() as { outcome: string }).outcome).toBe(second === 1 ? 'scheduled' : 'coalesced');
+      expect((await poke()).outcome).toBe(second === 1 ? 'scheduled' : 'coalesced');
       await host.runJob('pulls-watch');
       expect(looks()).toBe(2);
     }
@@ -163,14 +162,14 @@ describe('poke: the edge', () => {
     await stranger.host.runJob('pulls-watch');
     const asked = stranger.github.seen.length;
     const other = await stranger.poke({ owner: 'someone', repo: 'else' });
-    expect(PokeAnswerSchema.parse(other.json())).toEqual({ outcome: 'unwatched' });
+    expect(PokeAnswerSchema.parse(other)).toEqual({ outcome: 'unwatched' });
     const wrongProject = await stranger.poke({ project: '22222222-2222-4222-8222-222222222222' });
-    expect(PokeAnswerSchema.parse(wrongProject.json())).toEqual({ outcome: 'unwatched' });
+    expect(PokeAnswerSchema.parse(wrongProject)).toEqual({ outcome: 'unwatched' });
     await stranger.host.runJob('pulls-watch');
     expect(stranger.github.seen).toHaveLength(asked);
 
     const off = await quiet({ projects: { [P1]: { watch: false } } });
-    expect(PokeAnswerSchema.parse((await off.poke()).json())).toEqual({ outcome: 'unwatched' });
+    expect(PokeAnswerSchema.parse(await off.poke())).toEqual({ outcome: 'unwatched' });
     await off.host.runJob('pulls-watch');
     expect(off.github.seen).toEqual([]);
   });
@@ -192,7 +191,7 @@ describe('poke: the edge', () => {
     expect(looks()).toBe(2);
   });
 
-  test('the port pokes the same way, and a body that is not a repository and a reason is refused', async () => {
+  test('the port pokes the same way', async () => {
     const { host, looks } = await quiet();
     await host.runJob('pulls-watch');
     await host.clock.advance(60_000);
@@ -200,12 +199,6 @@ describe('poke: the edge', () => {
     expect(await host.provided(PullsPort).poke(request)).toEqual({ outcome: 'scheduled' });
     await host.runJob('pulls-watch');
     expect(looks()).toBe(2);
-
-    const bad = async (body: object) => (await host.request('POST', '/v1/pulls/poke', { body })).status;
-    expect(await bad({ owner: 'octo', repo: 'widgets' })).toBe(400);
-    expect(await bad({ owner: 'octo', repo: 'widgets', reason: 'because' })).toBe(400);
-    expect(await bad({ owner: 'octo/x', repo: 'widgets', reason: 'push' })).toBe(400);
-    expect(await bad({ owner: 'octo', repo: 'widgets', reason: 'push', token: 'x' })).toBe(400);
   });
 
   test('a poke while a look is running is kept for the next pass, not lost', async () => {

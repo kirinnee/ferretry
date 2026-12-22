@@ -3,7 +3,7 @@ import { MovePage } from '../../../../app/features/move/move-page.tsx';
 import { type Call, scripted } from '../support/client.ts';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { chosenAccount, fakeSlot } from './slot.tsx';
-import { readyPreview, summaryOf } from './support.ts';
+import { summaryOf } from './support.ts';
 
 let live: Mounted | undefined;
 afterEach(async () => {
@@ -52,13 +52,14 @@ const show = async (routes: Parameters<typeof scripted>[0], calls: Call[] = []) 
 };
 
 describe('MovePage', () => {
-  it('reads the ferret by id and draws its name, with both ways to move', async () => {
+  it('reads the ferret by id and offers its account move without conversion controls', async () => {
     const calls: Call[] = [];
     const { root } = await show({ 'GET /v1/ferrets/:ferretId': FERRET }, calls);
     expect(calls[0]).toMatchObject({ route: 'GET /v1/ferrets/:ferretId', params: { ferretId: 'f-1' } });
     expect(text(root)).toContain('Move Hadi');
-    expect(control(root, 'Change model or account').getAttribute('aria-pressed')).toBe('true');
-    expect(control(root, 'Move to Codex')).toBeDefined();
+    expect(root.querySelector('form')).not.toBeNull();
+    expect(root.querySelector('[data-move-mode]')).toBeNull();
+    expect(text(root)).not.toContain('Move to Codex');
   });
 
   it('says a failed read, and reads again on Try again', async () => {
@@ -97,29 +98,6 @@ describe('MovePage', () => {
     expect(text(must(root.querySelector('[data-move-done]'), 'done')).includes('Moved to claude-b.')).toBe(true);
     await click(must(root.querySelector<HTMLElement>('[data-move-open]'), 'back'));
     expect(closes()).toBe(1);
-  });
-
-  it('switches to the other CLI, and converts with the conversation-convert request', async () => {
-    const calls: Call[] = [];
-    const { root } = await show(
-      {
-        'GET /v1/ferrets/:ferretId': FERRET,
-        'POST /v1/ferrets/:ferretId/conversion-preview': { ...readyPreview },
-        'POST /v1/ferrets/:ferretId/move': summaryOf({ id: 'f-1', harness: 'codex', runtime: 'codex-a' }),
-      },
-      calls,
-    );
-    await click(control(root, 'Move to Codex'));
-    expect(control(root, 'Move to Codex').getAttribute('aria-pressed')).toBe('true');
-    await click(must(root.querySelector<HTMLElement>('[data-account="codex-a"]'), 'account'));
-    await click(must(root.querySelector<HTMLElement>('[data-convert-confirm]'), 'confirm'));
-    expect(calls.at(-1)?.body).toEqual({
-      agent: 'codex-a',
-      allowContextDowngrade: false,
-      forceInflight: false,
-      conversation: 'convert',
-    });
-    expect(text(root)).toContain('Moved to Codex (codex-a).');
   });
 
   it('shows the daemon’s own sentence for a refused move, and the ferret is left as it was', async () => {

@@ -3,7 +3,8 @@
  * transcript), so the table is read ONCE per ferret and shared: the first card to mount starts the read and a timer, the
  * last to unmount stops them. A read that fails leaves the rows as they were (a card then says nothing live it cannot see).
  */
-import { type PackRow, PackTableSchema } from '../../contract/index.ts';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { type PackRow, PacksEndpoints } from '../../contract/index.ts';
 import type { PacksClient } from './client.ts';
 
 /** How often the table is read again while a card is on screen, in milliseconds. */
@@ -26,13 +27,12 @@ export const createPackTableFeed = (
   client: PacksClient,
   every: (ms: number, run: () => void) => () => void,
 ): PackTableFeed => {
+  const api = endpointsClient(PacksEndpoints, client);
   const entries = new Map<string, Entry>();
 
   const read = async (ferretId: string, entry: Entry): Promise<void> => {
     try {
-      const table = PackTableSchema.parse(
-        await client.call('GET /v1/ferrets/:ferretId/pack', { params: { ferretId } }),
-      );
+      const table = await api.table({ params: { ferretId } });
       entry.rows = table.rows;
       for (const listener of entry.listeners) listener();
     } catch {

@@ -22,6 +22,7 @@ const LATER = '2026-12-18T10:00:00.000Z';
 const SI = (n: number): string => `si_${n.toString(16).padStart(16, '0')}`;
 const site = (...domains: string[]): Place => ({ kind: 'site', domains, match: domains });
 const account = (id: string, signIns: string[]) => ({
+  kind: 'login',
   id,
   label: id.toLowerCase(),
   fields: { password: true },

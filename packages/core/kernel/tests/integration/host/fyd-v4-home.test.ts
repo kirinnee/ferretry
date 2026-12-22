@@ -1,6 +1,6 @@
 /**
  * The real `fyd` `main()` (a child process) on a Ferretry 4 home that was never carried over: it refuses with 78,
- * names the carry-over prompt, and leaves every entry as it was — mode, size, mtime and content hash. Under launchd
+ * says Ferretry 5 does not read it, and leaves every entry as it was — mode, size, mtime and content hash. Under launchd
  * (`KeepAlive`) an exit means a respawn every 10 s into the v4 log, so there it says the sentence once and stays idle.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -11,7 +11,7 @@ import { snapshotTree, writeV4Home } from './fixtures/v4-home.ts';
 import { testDaemon } from '../../../testing/test-daemon.ts';
 
 const FYD = join(import.meta.dir, '../../../host/fyd.ts');
-const PROMPT = 'docs/migration/v4-to-v5-prompt.md';
+const PROMPT = 'Ferretry 5 does not read an older Ferretry';
 const parents: string[] = [];
 afterEach(() => {
   for (const parent of parents.splice(0)) rmSync(parent, { recursive: true, force: true });

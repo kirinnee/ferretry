@@ -7,7 +7,7 @@ describe('conversation manifest', () => {
     // Today's 38, the composer's reference menus (lead decision Q6), and the ferret's hypermedia switch
     // (GET /v1/ferrets/:ferretId/hypermedia) as the 40th, less the twelve send, queue and composer routes the Mailbox serves,
     // plus the fork and current log-row reads, minus the exclusive old page route.
-    expect(routes).toHaveLength(31);
+    expect(routes).toHaveLength(29);
     expect(manifest.actions.sockets).toHaveLength(1);
     for (const route of routes) {
       expect(['operator', 'authenticated']).toContain(route.minimum);

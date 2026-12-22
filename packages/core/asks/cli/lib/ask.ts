@@ -10,7 +10,7 @@ import {
 import { MAX_OPTION } from '@ferretry/core-asks/contract/v2';
 
 /**
- * The kinds a task is raised as, keyed by the names `--kind` accepts — the older spellings included. A to-do is
+ * The kinds a task is raised as, keyed by the names `--kind` accepts. A to-do is
  * `todo`, because "task" means a board task (`fy task`, `--task <task>`); `task` stays the wire value so a released
  * daemon's strict add schema keeps accepting it.
  */
@@ -19,14 +19,10 @@ const KINDS = new Map<string, AgendaKind>([
   ['yesno', 'yesno'],
   ['permission', 'permission'],
   ['choice', 'choice'],
-  ['multiple-choice', 'choice'],
   ['review', 'review'],
-  ['answer-review', 'review'],
   ['info', 'info'],
   ['reply', 'reply'],
   ['form', 'form'],
-  ['open', 'reply'],
-  ['open-question', 'reply'],
 ]);
 
 /** The names `--kind` is documented with, for help text and error messages. */
