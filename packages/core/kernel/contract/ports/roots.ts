@@ -173,6 +173,18 @@ export interface RootWriteOptions {
    * under the name and keeps the old file's mode unless `mode` is given.
    */
   readonly replaceExisting?: boolean;
+  /**
+   * With `replaceExisting` only: the caller's LAST LOOK. Asked once the new file is written and synced, and RIGHT BEFORE it is
+   * renamed over the name; no check can sit closer to the rename.
+   *
+   * The terms, each tested (`tests/integration/host/roots.test.ts`):
+   * - Optional. A write without it behaves exactly as it did before it existed.
+   * - Sync or async: its result is awaited, so either works.
+   * - A throw, or a rejection, drops the new file and nothing is replaced; the caller's own error is raised as it is.
+   * - It takes NO arguments and is given no handle, so it cannot change the target path or the bytes: it can only say no.
+   * - Ignored without `replaceExisting` (`exclusive` never replaces anything).
+   */
+  readonly beforeReplace?: () => void | Promise<void>;
 }
 
 /** Which object a name reaches: the device and inode, so a caller can prove a path still names what it checked. */
