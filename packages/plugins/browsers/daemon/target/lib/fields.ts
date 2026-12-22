@@ -47,7 +47,7 @@ import {
  * Machine password changes check account, document and focus and insert or submit in one synchronous isolated-world
  * call. The page's own input/submit handlers still run inside that action. Owner writes keep the native input path.
  *
- * A VALUE NEVER LEAVES. It reaches {@link typeInputFields} and goes to `Input.insertText`; it is not logged, not
+ * A VALUE NEVER LEAVES. It reaches {@link typeInputFields} and goes only as an input command argument; it is not logged, not
  * in any error this file throws or returns, and not in the answer, which is one of four words.
  */
 
@@ -1117,8 +1117,9 @@ async function pressEnter(session: InputCdpSession): Promise<void> {
  * expected node answering with the same tag and attributes — and NOTHING is written if anything differs
  * (`target_changed`, or `target_gone` for a closed page). Then, for each value in order: resolve the node in
  * an isolated world of its frame, focus it, select what it holds with the browser's own `select`, prove from
- * that world that the document is unchanged and the focus is on the node, and insert the text. Enter goes to
- * the last field when `submit`.
+ * that world that the document is unchanged and the focus is on the node, and insert the text. Owner writes use
+ * native input and Enter; machine password changes bind the account/document/focus check and insert or form submit
+ * into one synchronous isolated-world call.
  *
  * A failure before the first text is inserted writes nothing (`target_changed`); one at or after it may have
  * written part of the values (`uncertain`). Nothing is retried, and no error leaves this function: the answer

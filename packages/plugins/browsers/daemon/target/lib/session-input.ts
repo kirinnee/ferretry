@@ -32,7 +32,7 @@ export class SessionInput {
   /** Account, document and focus proof and the action are one synchronous isolated-world browser call. */
   async perform(session: InputCdpSession, field: TrustedField, value?: string): Promise<ActionResult> {
     // An out-of-process frame cannot share the root document's proof or its remote objects.
-    if (session !== this.session) return 'refused';
+    if (session !== this.session || field.contextId !== field.rootContextId) return 'refused';
     const inserting = value !== undefined;
     const source = `function (approvedDocument, origin, value) {
       /* session-bound ${inserting ? 'insert' : 'submit'} */

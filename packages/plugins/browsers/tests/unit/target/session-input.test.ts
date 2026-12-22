@@ -37,7 +37,12 @@ it('refuses an out-of-process session before sending any credential action', asy
       throw new Error('must not reach another session');
     },
   };
-  expect(await bound?.perform(other, { objectId: 'field', rootContextId: 1 }, 'fixture-value')).toBe('refused');
+  expect(await bound?.perform(other, { objectId: 'field', rootContextId: 1, contextId: 1 }, 'fixture-value')).toBe(
+    'refused',
+  );
+  expect(await bound?.perform(w.session, { objectId: 'field', rootContextId: 1, contextId: 2 }, 'fixture-value')).toBe(
+    'refused',
+  );
 });
 
 for (const reply of ['acted', 'refused', 'uncertain', 'malformed', 'transport-error'])

@@ -437,9 +437,10 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     await raw.locator('body').evaluate(node => {
       node.insertAdjacentHTML(
         'beforeend',
-        '<nav aria-label="Account"><p>Signed in as octo</p><a href="/logout">Sign out</a></nav>',
+        '<nav aria-label="Account"><p>Signed in as octo</p><a href="/logout">Sign out</a></nav><form id="guarded-change"></form>',
       );
     });
+    await field.evaluate(node => node.setAttribute('form', 'guarded-change'));
     const observed = await client.inputObserve(pageId, [{ id: 'value', target: FIELD }]);
     if (!observed.ok) throw new Error('the synthetic field was not observed');
     const expected = { ...observed.facts, sessionAccount: 'octo' };

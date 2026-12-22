@@ -28,6 +28,7 @@ function frameIdsOf(tree: unknown): string[] {
 export interface TrustedField {
   readonly objectId: string;
   readonly rootContextId: number;
+  readonly contextId: number;
 }
 
 /** The isolated worlds made for one write, one per session and frame, so a card of several fields makes each once. */
@@ -67,7 +68,8 @@ export class IsolatedWorlds {
         const resolved = objectOf(
           objectOf(await ask(session, 'DOM.resolveNode', { backendNodeId, executionContextId })).object,
         );
-        if (typeof resolved.objectId === 'string') return { objectId: resolved.objectId, rootContextId };
+        if (typeof resolved.objectId === 'string')
+          return { objectId: resolved.objectId, rootContextId, contextId: executionContextId };
       } catch {
         // This frame cannot hold the node (or is gone); the next may.
       }
