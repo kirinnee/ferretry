@@ -477,6 +477,7 @@ const WardenBlessingViewSchema = z.object({
 });
 export type WardenBlessingView = z.infer<typeof WardenBlessingViewSchema>;
 export const WardenStatusViewSchema = z.object({
+  mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
