@@ -42,6 +42,7 @@ function world() {
     } as never,
     vault: { mintedValue: async () => 'fake' } as never,
     execPath: '/bin/fyd',
+    enabled: () => true,
     credential: () => String(++n).padStart(43, 'k'),
     launcher: new FakeLauncher(),
   });
