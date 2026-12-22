@@ -229,8 +229,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'MCP token expires',
     test: 'a token expires mid-session. Calls keep working.',
-    status: 'pending',
-    slice: 'slice 34 (MCP gateway)',
+    status: 'scenario',
   },
   {
     id: 'limits-12',
@@ -238,7 +237,7 @@ export const CASES: readonly ProofCase[] = [
     title: 'Older ferrets miss sign-in',
     test: 'sign in while a ferret runs. It can call the server within one quiet moment.',
     status: 'pending',
-    slice: 'slice 36 (MCP switch-over)',
+    slice: 'MCP catch-up restart (later piece)',
   },
   {
     id: 'limits-13',

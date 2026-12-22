@@ -46,6 +46,21 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
+  // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    toPkg.name === '@ferretry/plugin-mcp' &&
+    [
+      ['tests/support/mcp-wrapper.ts', 'daemon/adapters/wrapper-process.ts', 'daemon'],
+      ['tests/support/mcp-wrapper.ts', 'daemon/lib/wrapper/lane.ts', 'daemon'],
+    ].some(
+      ([source, target, area]) =>
+        inside(edge) === source &&
+        to === area &&
+        resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target!),
+    ),
   // FT-13: one linked native-key proof needs the actual Claude translator, never a guessed transcript key.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&
