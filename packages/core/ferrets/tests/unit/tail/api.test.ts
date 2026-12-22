@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TailRecord } from '../../../contract/index.ts';
+import { MAX_RECORD_IMAGES, RecordFieldsSchema } from '../../../contract/tail/record-fields.ts';
 import { AttachSchema, WireRecordSchema, fromWire, toWire } from '../../../tail/lib/api.ts';
 
 const full: TailRecord = {
@@ -95,6 +96,12 @@ describe('the tail wire shapes', () => {
     expect(
       refused({ app: { server: 'x', tool: 'y', resourceUri: 'https://x', sha256: 'a'.repeat(64), bytes: 1 } }),
     ).toBe(false);
+  });
+
+  test('a line names at most as many pictures as a handle can count', () => {
+    const images = Array.from({ length: MAX_RECORD_IMAGES + 1 }, () => 'image/png');
+    expect(RecordFieldsSchema.shape.images.safeParse(images).success).toBe(false);
+    expect(RecordFieldsSchema.shape.images.safeParse(images.slice(1)).success).toBe(true);
   });
 
   test('a wire record with a bad kind or a negative version is refused', () => {
