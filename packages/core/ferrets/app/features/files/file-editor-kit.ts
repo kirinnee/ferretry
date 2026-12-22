@@ -164,11 +164,8 @@ export const languageFor = async (path: string): Promise<Extension | null> => {
     case 'jsonc':
       return (await import('@codemirror/lang-json')).json();
     case 'yaml':
-    case 'yml': {
-      // Named apart: this is a code-editing grammar, not a YAML reader (a-no-raw-yaml looks for the call).
-      const { yaml: grammar } = await import('@codemirror/lang-yaml');
-      return grammar();
-    }
+    case 'yml':
+      return (await import('@codemirror/lang-yaml')).yaml();
     case 'md':
     case 'mdx':
     case 'markdown':
