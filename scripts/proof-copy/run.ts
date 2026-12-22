@@ -30,8 +30,9 @@ const SECRET_A = 'PROOF_ALPHA';
 const SECRET_B = 'PROOF_BRAVO';
 const ACCT_1 = 'PROOF_BANK';
 const ACCT_2 = 'PROOF_MAIL';
+const ACCT_3 = 'PROOF_NOTE'; // a third made-up account, only for the cancelled-passkey run
 const VALUES = { [SECRET_A]: rnd(), [SECRET_B]: rnd() } as Record<string, string>;
-const PASSWORDS = { [ACCT_1]: rnd(), [ACCT_2]: rnd() } as Record<string, string>;
+const PASSWORDS = { [ACCT_1]: rnd(), [ACCT_2]: rnd(), [ACCT_3]: rnd() } as Record<string, string>;
 const SENSITIVE = [...Object.values(VALUES), ...Object.values(PASSWORDS)];
 const scrub = (text: string): string => SENSITIVE.reduce((out, value) => out.split(value).join('[value]'), text);
 
@@ -361,18 +362,37 @@ async function chooseStep(p: Phone, target: Daemon, tick: { secrets: string[]; a
   if (pics !== '') await shot(p, `${pics}-2-choose`);
 }
 
+/** The passkey prompt of an act ("Confirm it's you" → "Use passkey"): pressed while `until` is not yet there. */
+async function answerPrompts(p: Phone, until: string, name: string, pics: string): Promise<void> {
+  const endAt = Date.now() + 90_000;
+  let shown = false;
+  while (Date.now() < endAt) {
+    if (await p.page.locator(until).first().isVisible().catch(() => false)) return;
+    const use = p.page.getByRole('button', { name: 'Use passkey' });
+    if (await use.isVisible().catch(() => false)) {
+      if (!shown && pics !== '') await shot(p, `${pics}-${name}-prompt`);
+      shown = true;
+      log(`[${p.tag}] passkey prompt for ${name}: "${flat(await p.page.getByRole('dialog').last().innerText().catch(() => '')).slice(0, 200)}" → Use passkey`);
+      await use.click().catch(() => undefined);
+      await sleep(1500);
+    }
+    await sleep(300);
+  }
+  throw new Error(`${name}: neither the passkey prompt nor the result showed in 90 s`);
+}
+
 async function sendStep(p: Phone, target: Daemon, pics: string): Promise<void> {
   await p.page.getByRole('button', { name: 'Next', exact: true }).click();
   await p.page.locator('[data-copy-step="send"]').waitFor({ timeout: 30_000 });
   await p.page.getByRole('button', { name: '1. Send from this machine' }).click();
-  await p.page.locator('[data-copy-sent]').waitFor({ timeout: 60_000 });
+  await answerPrompts(p, '[data-copy-sent]', 'send', pics);
   await sleep(500);
   if (pics !== '') await shot(p, `${pics}-3-after-send`);
 }
 
 async function saveStep(p: Phone, target: Daemon, pics: string): Promise<string> {
   await p.page.getByRole('button', { name: new RegExp(`^2\\. Save on `) }).click();
-  await p.page.locator('[data-copy-step="done"], [data-copy-step="partway"], [data-copy-step="unknown"], [data-copy-notice]').first().waitFor({ timeout: 90_000 });
+  await answerPrompts(p, '[data-copy-step="done"], [data-copy-step="partway"], [data-copy-step="unknown"], [data-copy-notice]', 'save', pics);
   await sleep(800);
   if (pics !== '') await shot(p, `${pics}-4-done`);
   return await dialogText(p);
@@ -455,7 +475,7 @@ async function main(): Promise<void> {
     const put = await call(A, 'POST', '/v1/secrets', { name, value });
     if (put.status >= 300) throw new Error(`creating ${name} answered ${put.status}: ${scrub(put.text.slice(0, 200))}`);
   }
-  for (const [id, label] of [[ACCT_1, 'Proof bank (made up)'], [ACCT_2, 'Proof mail (made up)']] as const) {
+  for (const [id, label] of [[ACCT_1, 'Proof bank (made up)'], [ACCT_2, 'Proof mail (made up)'], [ACCT_3, 'Proof note (made up)']] as const) {
     const put = await call(A, 'PUT', `/v1/accounts/${id}`, { label, username: `${id.toLowerCase()}-user`, password: PASSWORDS[id] });
     if (put.status >= 300) throw new Error(`creating account ${id} answered ${put.status}: ${scrub(put.text.slice(0, 300))}`);
   }
@@ -531,18 +551,23 @@ async function main(): Promise<void> {
   const dupes = afterTwice.accounts.filter(id => id.startsWith('PROOF_')).length;
   verdict(7, 'a second copy of the same things: what the screen says', /already there/iu.test(rowNote + second), `the secret row said "${rowNote}"; after the second send+save the screen said: "${second.slice(0, 400)}"; B holds ${dupes} PROOF_ accounts (was 2)`);
 
-  // (8) the passkey cancelled at Save: copy BRAVO (not on B yet)
+  // (8) the passkey cancelled at Save (a copy with an account asks B for a passkey at Save): BRAVO + the third account
   await openSecrets(phone, A);
-  await chooseStep(phone, B, { secrets: [SECRET_B], accounts: [] }, 'cancel');
+  await chooseStep(phone, B, { secrets: [SECRET_B], accounts: [ACCT_3] }, 'cancel');
   await sendStep(phone, B, 'cancel');
-  await phone.cdp.send('WebAuthn.setUserVerified', { authenticatorId: phone.authenticatorId, isUserVerified: false });
   await phone.page.getByRole('button', { name: /^2\. Save on / }).click();
-  await sleep(6000);
-  const cancelText = await dialogText(phone);
-  await shot(phone, 'cancel-4-after-cancelled-save');
+  const useKey = phone.page.getByRole('button', { name: 'Use passkey' });
+  await useKey.waitFor({ timeout: 60_000 });
+  await phone.cdp.send('WebAuthn.setUserVerified', { authenticatorId: phone.authenticatorId, isUserVerified: false });
+  await shot(phone, 'cancel-4-prompt-then-cancelled');
+  await useKey.click();
+  await sleep(7000);
+  const cancelText = flat(await phone.page.locator('[role="dialog"]').evaluateAll(nodes => nodes.map(n => (n as HTMLElement).innerText).join(' || ')).catch(() => ''));
+  await shot(phone, 'cancel-5-after-cancelled-save');
   await phone.cdp.send('WebAuthn.setUserVerified', { authenticatorId: phone.authenticatorId, isUserVerified: true });
   const afterCancel = await names(B);
-  verdict(8, 'passkey cancelled at Save: nothing saved, the words are right', !afterCancel.secrets.includes(SECRET_B), `B's secrets after the cancelled Save: [${afterCancel.secrets.join(',')}] (${SECRET_B} absent: ${!afterCancel.secrets.includes(SECRET_B)}); the screen said: "${cancelText.slice(0, 500)}"`);
+  const nothing = !afterCancel.secrets.includes(SECRET_B) && !afterCancel.accounts.includes(ACCT_3);
+  verdict(8, 'passkey cancelled at Save: nothing saved, the words are right', nothing, `B after the cancelled Save: secrets [${afterCancel.secrets.join(',')}], accounts [${afterCancel.accounts.join(',')}] (${SECRET_B} and ${ACCT_3} absent: ${nothing}); the screens said: "${cancelText.slice(0, 700)}"`);
   await phone.page.getByRole('button', { name: 'Close' }).first().click().catch(() => undefined);
 
   // 1280 dark: a second paired browser, the same copy for BRAVO with pictures
@@ -550,7 +575,7 @@ async function main(): Promise<void> {
   await pairAndUnlock(desk, A);
   await pairAndUnlock(desk, B);
   await openSecrets(desk, A);
-  await chooseStep(desk, B, { secrets: [SECRET_B], accounts: [] }, 'desk');
+  await chooseStep(desk, B, { secrets: [SECRET_B], accounts: [ACCT_3] }, 'desk');
   await sendStep(desk, B, 'desk');
   const deskDone = await saveStep(desk, B, 'desk');
   log(`desk screen after Save: ${deskDone.slice(0, 300)}`);
