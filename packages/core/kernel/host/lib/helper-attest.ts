@@ -53,5 +53,7 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   if (helper === undefined || peerFirst.executable === undefined || peerAgain.executable === undefined)
     return 'unreadable';
   if (!same(helper, peerFirst.executable) || !same(helper, peerAgain.executable)) return 'executable';
+  // 5. A wrapper that sets LD_PRELOAD and then runs the right file would match everything above.
+  if (peerFirst.loader || peerAgain.loader) return 'loader';
   return undefined;
 }
