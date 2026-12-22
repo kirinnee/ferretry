@@ -434,12 +434,12 @@
   border: 0;
   min-inline-size: 0;
 }
-.tm-ticks {
+.tm-kindpicks {
   display: flex;
   flex-wrap: wrap;
   gap: var(--gap-xs);
 }
-.tm-tick {
+.tm-kindpick {
   min-height: 36px;
   padding: 0 var(--gap-md);
   border: 1px solid var(--border);
@@ -450,14 +450,14 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
-.tm-tick[aria-pressed='true'] {
+.tm-kindpick[aria-pressed='true'] {
   border-width: 2px;
   border-color: var(--accent);
   background: var(--surface-2);
   color: inherit;
   font-weight: var(--weight-strong);
 }
-.tm-tick[aria-pressed='true']::before {
+.tm-kindpick[aria-pressed='true']::before {
   content: '✓ ';
 }
 .tm-find {
