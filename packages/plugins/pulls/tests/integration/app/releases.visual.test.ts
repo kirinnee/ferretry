@@ -6,61 +6,18 @@
  *
  * Set `FY_RELEASES_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-import type { Browser } from 'playwright-core';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { join } from 'node:path';
+import { cells, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
-const packageRoot = import.meta.dir;
+const visual = visualScene({ entry: 'fixtures/releases-scene.tsx', from: import.meta.dir, shots: 'RELEASES' });
+/** The page's own rules, added to every page the way the scene's html used to carry them. */
+const PAGE_CSS = 'html, body, #root { height: 100%; margin: 0; }';
+const FILL_PAGE = `const style = document.createElement('style'); style.textContent = ${JSON.stringify(PAGE_CSS)}; document.documentElement.append(style);`;
+
 const shotsDir = process.env.FY_RELEASES_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-releases-'));
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      sceneBuilder,
-      '--out',
-      directory,
-      '--entry',
-      resolve(packageRoot, 'fixtures/releases-scene.tsx'),
-    ],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the releases scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>html, body, #root { height: 100%; margin: 0; }</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 240_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
 
 const VARIANTS = [
   { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
@@ -68,23 +25,26 @@ const VARIANTS = [
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
+/** The sample: phone-light and desktop-dark. FY_VISUAL_GRID=full runs every cell. Every state still runs in each. */
+const CELLS = cells(VARIANTS);
 
 describe('Releases section', () => {
   for (const kind of ['states', 'long'] as const) {
-    for (const variant of VARIANTS) {
+    for (const variant of CELLS) {
       it(`${kind} at ${variant.name}: draws, never scrolls sideways, no stray errors`, async () => {
-        const context = await browser.newContext({
+        const context = await (await sharedChromium()).newContext({
           viewport: { width: variant.width, height: variant.height },
           deviceScaleFactor: variant.phone ? 2 : 1,
           hasTouch: variant.phone,
           isMobile: variant.phone,
           colorScheme: variant.scheme,
         });
+        await context.addInitScript(FILL_PAGE);
         const tab = await context.newPage();
         const problems: string[] = [];
         tab.on('pageerror', error => problems.push(error.message));
         try {
-          await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&case=${kind}`);
+          await tab.goto(`${visual.origin()}/?theme=studio-${variant.scheme}&case=${kind}`);
           await tab.waitForSelector('[data-releases]');
           const measured = await tab.evaluate(() => ({
             panels: document.querySelectorAll('[data-release-repo]').length,

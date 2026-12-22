@@ -9,53 +9,18 @@
  * at 1280 (a popover under the box) and at 390 with touch (a CENTRED dialog with a focused search field, even for three
  * options), light and dark. Both scenes hold 0 `select` elements. Set `FY_WARDEN_SELECT_SHOTS_DIR` to keep the pictures.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import type { Page } from 'playwright-core';
+import { cells, settled, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
-const packageRoot = import.meta.dir;
+
+const visual = visualScene({ entry: 'fixtures/select-box-scene.tsx', from: import.meta.dir, shots: 'WARDEN_SELECT' });
+/** The page's own rules, added to every page the way the scene's html used to carry them. */
+const PAGE_CSS = 'html, body, #root { height: 100%; margin: 0; }';
+const FILL_PAGE = `const style = document.createElement('style'); style.textContent = ${JSON.stringify(PAGE_CSS)}; document.documentElement.append(style);`;
 const shotsDir = process.env.FY_WARDEN_SELECT_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  browser = await sharedChromium();
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-warden-select-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/select-box-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the Warden select scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>html, body, #root { height: 100%; margin: 0; }</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
 
 const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
@@ -68,14 +33,15 @@ const openScene = async (
   viewport: (typeof VIEWPORTS)[number],
   theme: (typeof THEMES)[number],
 ) => {
-  const context = await browser.newContext({
+  const context = await (await sharedChromium()).newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.phone ? 2 : 1,
     hasTouch: viewport.phone,
     isMobile: viewport.phone,
     colorScheme: theme,
   });
-  const origin = server?.url.origin ?? '';
+  await context.addInitScript(FILL_PAGE);
+  const origin = visual.origin();
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
@@ -107,7 +73,7 @@ const listing = async (tab: Page) =>
 
 const shoot = async (tab: Page, viewport: string, theme: string, name: string): Promise<void> => {
   if (shotsDir === '') return;
-  await tab.waitForTimeout(450);
+  await settled(tab);
   await tab.screenshot({ animations: 'disabled', path: join(shotsDir, `${viewport}-${theme}-${name}.png`) });
 };
 
@@ -115,8 +81,10 @@ const closed = async (tab: Page): Promise<unknown> =>
   await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
 
 describe('the Warden picks from lists with the app’s select box', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES) {
+  for (const viewport of cells(
+    VIEWPORTS.flatMap(v => THEMES.map(theme => ({ ...v, theme, scheme: theme.endsWith('dark') ? 'dark' : 'light' }))),
+  ))
+    for (const theme of THEMES.filter(item => item === viewport.theme)) {
       it(`Ask the Warden: open the focus list, pick, Send sends that focus (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await openScene('ask', viewport, theme);
         try {

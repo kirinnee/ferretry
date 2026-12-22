@@ -5,54 +5,16 @@
  *
  * Set `FY_MERGE_SHOTS_DIR` to keep `<viewport>-<theme>-<step>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { cells, settled, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
+import type { BrowserContext, Page } from 'playwright-core';
 
 setDefaultTimeout(90_000);
 
-const packageRoot = import.meta.dir;
+const visual = visualScene({ entry: 'fixtures/merge-order-scene.tsx', from: import.meta.dir, shots: 'MERGE' });
+
 const shotsDir = process.env.FY_MERGE_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-merge-order-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/merge-order-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the merge scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(html, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
 
 const VARIANTS = [
   { name: '1280-light', width: 1_280, phone: false, scheme: 'light' },
@@ -60,19 +22,21 @@ const VARIANTS = [
   { name: '390-light', width: 390, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, phone: true, scheme: 'dark' },
 ] as const;
+/** The sample: phone-light and desktop-dark. FY_VISUAL_GRID=full runs every cell. Every state still runs in each. */
+const CELLS = cells(VARIANTS);
 
 async function open(
   variant: (typeof VARIANTS)[number],
   state: string,
 ): Promise<{ context: BrowserContext; tab: Page; problems: string[] }> {
-  const context = await browser.newContext({
+  const context = await (await sharedChromium()).newContext({
     viewport: { width: variant.width, height: 700 },
     deviceScaleFactor: variant.phone ? 2 : 1,
     hasTouch: variant.phone,
     isMobile: variant.phone,
     colorScheme: variant.scheme,
   });
-  const origin = server?.url.origin ?? '';
+  const origin = visual.origin();
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
@@ -89,7 +53,7 @@ async function open(
 
 const shot = async (tab: Page, variant: (typeof VARIANTS)[number], step: string) => {
   await tab.mouse.move(0, 0);
-  await tab.waitForTimeout(300);
+  await settled(tab);
   if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${step}.png`), fullPage: true });
 };
 const noSideways = async (tab: Page) =>
@@ -135,7 +99,7 @@ const inline = async (tab: Page, variant: (typeof VARIANTS)[number], state: stri
   if (shotsDir === '') return;
   // Let the button's colour transition finish: a shot taken straight after a click shows it half-way, which looks disabled.
   await tab.mouse.move(0, 0);
-  await tab.waitForTimeout(400);
+  await settled(tab);
   const box = await tab.locator('[data-merge-scene]').boundingBox();
   if (box === null) return;
   const clip = { x: 0, y: Math.max(0, box.y - 8), width: variant.width, height: Math.ceil(box.height) + 16 };
@@ -149,7 +113,7 @@ const inline = async (tab: Page, variant: (typeof VARIANTS)[number], state: stri
 };
 
 describe('the merge bar and the project’s repo order', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of CELLS) {
     it(`${variant.name}: the wait in words, the ask with "Not now", and the plain bar beside it`, async () => {
       const held = await open(variant, 'held');
       try {

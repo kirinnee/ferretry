@@ -8,57 +8,13 @@
  *
  * Set `FY_FERRET_WHY_SHOTS_DIR` to keep `<case>-<viewport>-<scheme>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm as removeTree } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
-import { readCssWithImports, themeStylesDir } from '@ferretry/app/testing';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-import type { Browser } from 'playwright-core';
+import { cells, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
-const packageRoot = import.meta.dir;
+const visual = visualScene({ entry: 'fixtures/ferret-why-scene.tsx', from: import.meta.dir, shots: 'FERRET_WHY' });
+
 const shotsDir = process.env.FY_FERRET_WHY_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let built = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  built = await mkdtemp(join(tmpdir(), 'ferretry-ferret-why-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', built, '--entry', 'fixtures/ferret-why-scene.tsx'],
-    {
-      cwd: packageRoot,
-      stderr: 'pipe',
-      stdout: 'pipe',
-    },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the ferret why scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = `${await readFile(manifest.css, 'utf8')}\n${readCssWithImports(join(themeStylesDir, 'shell.css'))}`;
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 240_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (built !== '') await removeTree(built, { force: true, recursive: true });
-});
 
 const VARIANTS = [
   { name: '1280', width: 1_280, height: 240, phone: false },
@@ -75,18 +31,18 @@ const CASES = [
 ] as const;
 
 describe('The ferret toolbar says why', () => {
-  for (const variant of VARIANTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const variant of cells(VARIANTS.flatMap(v => (['light', 'dark'] as const).map(scheme => ({ ...v, scheme })))))
+    for (const scheme of (['light', 'dark'] as const).filter(item => item === variant.scheme))
       for (const scene of CASES)
         it(`reads "${scene.id}" in full, inside the screen (${variant.name}, ${scheme})`, async () => {
-          const context = await browser.newContext({
+          const context = await (await sharedChromium()).newContext({
             viewport: { width: variant.width, height: variant.height },
             colorScheme: scheme,
             deviceScaleFactor: variant.phone ? 2 : 1,
             hasTouch: variant.phone,
             isMobile: variant.phone,
           });
-          const origin = server?.url.origin ?? '';
+          const origin = visual.origin();
           await context.route('**/*', async route =>
             new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
           );

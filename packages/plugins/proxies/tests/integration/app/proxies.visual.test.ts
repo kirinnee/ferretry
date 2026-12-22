@@ -3,59 +3,15 @@
  * (`fixtures/proxies-scene.tsx`): approved and unapproved workers with a 64-character name, without sideways scrolling.
  * Set `FY_PROXIES_SHOTS_DIR` to keep `<viewport>-<scheme>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
-import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
-const packageRoot = import.meta.dir;
+const visual = visualScene({ entry: 'fixtures/proxies-scene.tsx', from: import.meta.dir, shots: 'PROXIES' });
+
 const shotsDir = process.env.FY_PROXIES_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-proxies-scene-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/proxies-scene.tsx'],
-    {
-      cwd: packageRoot,
-      stderr: 'pipe',
-      stdout: 'pipe',
-    },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const built = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(built.css, 'utf8');
-  const js = await readFile(built.js, 'utf8');
-  // This scene has no fixed app shell: let the document scroll as Settings' content pane does in the app.
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}\nhtml,body{height:auto;min-height:100%;overflow:auto}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
 
 const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 900, phone: false },
@@ -63,16 +19,16 @@ const VIEWPORTS = [
 ] as const;
 
 describe('Settings › Proxies worker approval', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of cells(VIEWPORTS.flatMap(v => (['light', 'dark'] as const).map(scheme => ({ ...v, scheme })))))
+    for (const scheme of (['light', 'dark'] as const).filter(item => item === viewport.scheme))
       it(`draws approval states without sideways scrolling (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
+        const context = await (await sharedChromium()).newContext({
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: scheme,
         });
         try {
           const tab = await context.newPage();
-          await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}`);
+          await tab.goto(`${visual.origin()}/?theme=studio-${scheme}`);
           await tab.waitForSelector('[data-proxy-workers]');
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('Approved for home');
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('Not approved for home');

@@ -5,79 +5,38 @@
  *
  * Set `FY_PROMPT_CARDS_SHOTS_DIR` to keep a screenshot of each case.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import type { BrowserContext, Page } from 'playwright-core';
+import { cells, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
-const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_PROMPT_CARDS_SHOTS_DIR ?? '';
-
-const SCENE_CSS = `
+const visual = visualScene({ entry: 'fixtures/prompt-cards-scene.tsx', from: import.meta.dir, shots: 'PROMPT_CARDS' });
+/** The page's own rules, added to every page the way the scene's html used to carry them. */
+const PAGE_CSS = `
   html, body, #root { height: 100%; margin: 0; }
   .scene-chat { box-sizing: border-box; display: flex; flex-direction: column; inset: 0; position: fixed; }
   .scene-log { flex: 1 1 auto; margin: 0 auto; max-width: 760px; padding: 16px; width: 100%; box-sizing: border-box; }
   .fy-chat-input__column { margin: 0 auto; max-width: 760px; padding: 0 16px 16px; width: 100%; box-sizing: border-box; }
   .scene-composer { border: 1px solid var(--border); border-radius: 12px; color: var(--muted); min-height: 52px; padding: 14px; }
 `;
+const FILL_PAGE = `const style = document.createElement('style'); style.textContent = ${JSON.stringify(PAGE_CSS)}; document.documentElement.append(style);`;
+
+const shotsDir = process.env.FY_PROMPT_CARDS_SHOTS_DIR ?? '';
 
 const VIEWPORTS = [
   { name: 'phone-390', width: 390, height: 844, phone: true },
   { name: 'desktop-1440', width: 1_440, height: 900, phone: false },
 ] as const;
 
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-const build = async (): Promise<{ readonly css: string; readonly js: string }> => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-prompt-cards-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/prompt-cards-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the prompt-cards scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  return { css: await readFile(manifest.css, 'utf8'), js: await readFile(manifest.js, 'utf8') };
-};
-
-beforeAll(async () => {
-  const { css, js } = await build();
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>${SCENE_CSS}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      if (path === '/') return new Response(html, { headers: { 'content-type': 'text/html' } });
-      return new Response('not here', { status: 404 });
-    },
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
-
 const newContext = async (viewport: (typeof VIEWPORTS)[number], mode: 'light' | 'dark'): Promise<BrowserContext> => {
-  const context = await browser.newContext({
+  const context = await (await sharedChromium()).newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: mode,
     deviceScaleFactor: viewport.phone ? 2 : 1,
     ...(viewport.phone ? { isMobile: true, hasTouch: true } : {}),
   });
-  const origin = server?.url.origin ?? '';
+  await context.addInitScript(FILL_PAGE);
+  const origin = visual.origin();
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
@@ -86,14 +45,18 @@ const newContext = async (viewport: (typeof VIEWPORTS)[number], mode: 'light' | 
 
 const open = async (context: BrowserContext, card: string, mode: 'light' | 'dark'): Promise<Page> => {
   const tab = await context.newPage();
-  await tab.goto(`${server?.url.origin ?? ''}/?card=${card}&theme=studio-${mode}`);
+  await tab.goto(`${visual.origin()}/?card=${card}&theme=studio-${mode}`);
   await tab.waitForSelector('.fy-prompt-card');
   return tab;
 };
 
 describe('the permission and dialog cards above the composer', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
+  for (const viewport of cells(
+    VIEWPORTS.flatMap(v =>
+      (['light', 'dark'] as const).map(mode => ({ ...v, mode, scheme: mode.endsWith('dark') ? 'dark' : 'light' })),
+    ),
+  ))
+    for (const mode of (['light', 'dark'] as const).filter(item => item === viewport.mode))
       it(`keep every answer a 44px target inside the screen at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, 'both', mode);

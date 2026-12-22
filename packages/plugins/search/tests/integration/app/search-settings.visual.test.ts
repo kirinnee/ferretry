@@ -41,6 +41,11 @@ const open = async (viewport: Viewport, scheme: 'light' | 'dark', query: string)
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
+  // The bundle scene answers the page at '/' only; the app's own paths (/d/...) are the same page.
+  await context.route(
+    url => url.pathname.startsWith('/d/'),
+    async route => await route.fulfill({ response: await route.fetch({ url: `${origin}/` }) }),
+  );
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
   const problems: string[] = [];

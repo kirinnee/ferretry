@@ -4,52 +4,17 @@
  *
  * Set `FY_SHELLS_SETTINGS_SHOTS_DIR` to keep `<viewport>-<scheme>-shells.png`.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm as removeTree } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-import type { Browser } from 'playwright-core';
+import { cells, settled, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
-const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_SHELLS_SETTINGS_SHOTS_DIR ?? '';
-
-let browser: Browser;
-let built = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  built = await mkdtemp(join(tmpdir(), 'ferretry-shells-settings-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', built, '--entry', 'fixtures/shells-settings-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the shells settings scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 240_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (built !== '') await removeTree(built, { force: true, recursive: true });
+const visual = visualScene({
+  entry: 'fixtures/shells-settings-scene.tsx',
+  from: import.meta.dir,
+  shots: 'SHELLS_SETTINGS',
 });
+
+const shotsDir = process.env.FY_SHELLS_SETTINGS_SHOTS_DIR ?? '';
 
 /** `panel` is how wide Settings' panel really is at that window (496 at 768, 724 at 1280, the screen at 390). */
 const VARIANTS = [
@@ -59,17 +24,17 @@ const VARIANTS = [
 ] as const;
 
 describe('The Shells Settings tab', () => {
-  for (const variant of VARIANTS)
-    for (const scheme of ['dark', 'light'] as const)
+  for (const variant of cells(VARIANTS.flatMap(v => (['dark', 'light'] as const).map(scheme => ({ ...v, scheme })))))
+    for (const scheme of (['dark', 'light'] as const).filter(item => item === variant.scheme))
       it(`lines Remove up on every row and keeps each label by its input (${variant.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
+        const context = await (await sharedChromium()).newContext({
           viewport: { width: variant.width, height: variant.height },
           colorScheme: scheme,
           deviceScaleFactor: variant.phone ? 2 : 1,
           hasTouch: variant.phone,
           isMobile: variant.phone,
         });
-        const origin = server?.url.origin ?? '';
+        const origin = visual.origin();
         await context.route('**/*', async route =>
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
@@ -126,17 +91,17 @@ describe('The Shells Settings tab', () => {
       }, 60_000);
 
   // r11 S3a: "Made from" is the app's SelectBox, not the browser's select.
-  for (const variant of VARIANTS)
-    for (const scheme of ['dark', 'light'] as const)
+  for (const variant of cells(VARIANTS.flatMap(v => (['dark', 'light'] as const).map(scheme => ({ ...v, scheme })))))
+    for (const scheme of (['dark', 'light'] as const).filter(item => item === variant.scheme))
       it(`"Made from" is a SelectBox (no native select; ${variant.phone ? 'a centred dialog' : 'a listbox under it, or a dialog in a narrow panel'}) and picking a flake reveals the flake fields (${variant.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
+        const context = await (await sharedChromium()).newContext({
           viewport: { width: variant.width, height: variant.height },
           colorScheme: scheme,
           deviceScaleFactor: variant.phone ? 2 : 1,
           hasTouch: variant.phone,
           isMobile: variant.phone,
         });
-        const origin = server?.url.origin ?? '';
+        const origin = visual.origin();
         await context.route('**/*', async route =>
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
@@ -151,7 +116,7 @@ describe('The Shells Settings tab', () => {
           expect((await box.innerText()).trim()).toBe('A package list');
           expect(await page.getByText('Floating', { exact: true }).count()).toBe(0);
           await box.click();
-          await page.waitForTimeout(600);
+          await settled(page);
           const open = await page.evaluate(() => {
             const panel = document.querySelector('[role="dialog"], [data-select-popover]') as HTMLElement | null;
             const at = panel?.getBoundingClientRect();

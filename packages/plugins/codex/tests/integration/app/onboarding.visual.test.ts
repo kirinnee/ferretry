@@ -13,17 +13,17 @@
  *
  * Set `FY_O5_SHOTS_DIR` to keep a screenshot of each case.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import type { BrowserContext, Page } from 'playwright-core';
+import { cells, settled, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
-const packageRoot = import.meta.dir;
+const visual = visualScene({ entry: 'fixtures/onboarding-scene.tsx', from: import.meta.dir, shots: 'O5' });
+/** The page's own rules, added to every page the way the scene's html used to carry them. */
+const PAGE_CSS = 'html, body, #root { min-height: 100%; margin: 0; }';
+const FILL_PAGE = `const style = document.createElement('style'); style.textContent = ${JSON.stringify(PAGE_CSS)}; document.documentElement.append(style);`;
+
 const shotsDir = process.env.FY_O5_SHOTS_DIR ?? '';
-
-const SCENE_CSS = 'html, body, #root { min-height: 100%; margin: 0; }';
 
 const VIEWPORTS = [
   { name: 'phone-390', width: 390, height: 844, phone: true },
@@ -34,56 +34,15 @@ type Viewport = (typeof VIEWPORTS)[number];
 /** Every page, with whether it has cards, a demo, and a button of its own. */
 const PAGES = [{ page: 'installed', cards: 0, demo: true }] as const;
 
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-const build = async (): Promise<{ readonly css: string; readonly js: string }> => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-o5-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/onboarding-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the onboarding scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  return { css: await readFile(manifest.css, 'utf8'), js: await readFile(manifest.js, 'utf8') };
-};
-
-beforeAll(async () => {
-  const { css, js } = await build();
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>${SCENE_CSS}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-      if (path === '/') return new Response(html, { headers: { 'content-type': 'text/html' } });
-      return new Response('not here', { status: 404 });
-    },
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
-
 const newContext = async (viewport: Viewport, mode: 'light' | 'dark'): Promise<BrowserContext> => {
-  const context = await browser.newContext({
+  const context = await (await sharedChromium()).newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: mode,
     deviceScaleFactor: viewport.phone ? 2 : 1,
     ...(viewport.phone ? { isMobile: true, hasTouch: true } : {}),
   });
-  const origin = server?.url.origin ?? '';
+  await context.addInitScript(FILL_PAGE);
+  const origin = visual.origin();
   await context.route('**/*', async route =>
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
@@ -92,10 +51,10 @@ const newContext = async (viewport: Viewport, mode: 'light' | 'dark'): Promise<B
 
 const open = async (context: BrowserContext, page: string, mode: 'light' | 'dark', extra = ''): Promise<Page> => {
   const tab = await context.newPage();
-  await tab.goto(`${server?.url.origin ?? ''}/?page=${page}&theme=studio-${mode}${extra}`);
+  await tab.goto(`${visual.origin()}/?page=${page}&theme=studio-${mode}${extra}`);
   await tab.waitForSelector('[data-codex-step]');
   // Let the card animation and the demo (about 1.5 s) finish: a shot shows the last frame.
-  await tab.waitForTimeout((await tab.locator('[data-demo]').count()) > 0 ? 1_700 : 600);
+  await settled(tab);
   return tab;
 };
 
@@ -139,8 +98,12 @@ const measure = async (tab: Page) =>
   });
 
 describe('r11 O5: every Codex page, laid out as the owner asked', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
+  for (const viewport of cells(
+    VIEWPORTS.flatMap(v =>
+      (['light', 'dark'] as const).map(mode => ({ ...v, mode, scheme: mode.endsWith('dark') ? 'dark' : 'light' })),
+    ),
+  ))
+    for (const mode of (['light', 'dark'] as const).filter(item => item === viewport.mode))
       for (const { page, cards, demo } of PAGES) {
         it(`${page}: stacked, demo ${viewport.phone ? 'above' : 'right'}, footer 136, no Claude, at ${viewport.name}, ${mode}`, async () => {
           const context = await newContext(viewport, mode);

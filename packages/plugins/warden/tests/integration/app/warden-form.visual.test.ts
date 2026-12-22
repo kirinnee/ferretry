@@ -8,53 +8,20 @@
  *  - nothing scrolls sideways.
  * Set `FY_WARDEN_FORM_SHOTS_DIR` to keep the pictures.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
-const packageRoot = import.meta.dir;
+const visual = visualScene({ entry: 'fixtures/warden-form-scene.tsx', from: import.meta.dir, shots: 'WARDEN_FORM' });
+
+/** The page's own rules, added to every page the way the scene's html used to carry them. */
+const PAGE_CSS =
+  'html, body, #root { height: auto !important; min-height: 0 !important; overflow: visible !important; margin: 0; }';
+const FILL_PAGE = `const style = document.createElement('style'); style.textContent = ${JSON.stringify(PAGE_CSS)}; document.documentElement.append(style);`;
+
 const shotsDir = process.env.FY_WARDEN_FORM_SHOTS_DIR ?? '';
-
-let browser: Awaited<ReturnType<typeof sharedChromium>>;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  browser = await sharedChromium();
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-warden-form-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/warden-form-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the Warden form scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>html, body, #root { height: auto !important; min-height: 0 !important; overflow: visible !important; margin: 0; }</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 240_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
 
 const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 1_000, phone: false },
@@ -65,16 +32,19 @@ const THEMES = ['studio-light', 'studio-dark'] as const;
 const STATES = ['all', 'rules'] as const;
 
 describe('the Investigation login names itself whole (L215a)', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of cells(
+    VIEWPORTS.flatMap(v => THEMES.map(theme => ({ ...v, theme, scheme: theme.endsWith('dark') ? 'dark' : 'light' }))),
+  )) {
+    for (const theme of THEMES.filter(item => item === viewport.theme)) {
       it(`a long login name wraps and the box grows to hold it (${viewport.name}, ${theme})`, async () => {
-        const context = await browser.newContext({
+        const context = await (await sharedChromium()).newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
           hasTouch: viewport.phone,
           isMobile: viewport.phone,
         });
-        const origin = server?.url.origin ?? '';
+        await context.addInitScript(FILL_PAGE);
+        const origin = visual.origin();
         await context.route('**/*', async route =>
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
@@ -116,17 +86,20 @@ describe('the Investigation login names itself whole (L215a)', () => {
 });
 
 describe('the Warden settings form, over a fake config', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of cells(
+    VIEWPORTS.flatMap(v => THEMES.map(theme => ({ ...v, theme, scheme: theme.endsWith('dark') ? 'dark' : 'light' }))),
+  )) {
+    for (const theme of THEMES.filter(item => item === viewport.theme)) {
       for (const state of STATES) {
         it(`lays out ${state} (${viewport.name}, ${theme})`, async () => {
-          const context = await browser.newContext({
+          const context = await (await sharedChromium()).newContext({
             viewport: { width: viewport.width, height: viewport.height },
             deviceScaleFactor: viewport.phone ? 2 : 1,
             hasTouch: viewport.phone,
             isMobile: viewport.phone,
           });
-          const origin = server?.url.origin ?? '';
+          await context.addInitScript(FILL_PAGE);
+          const origin = visual.origin();
           await context.route('**/*', async route =>
             new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
           );

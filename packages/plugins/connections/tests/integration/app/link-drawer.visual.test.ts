@@ -4,12 +4,11 @@
  * (between the toolbar and the list), so every list filter and the list options button is still the thing under its own centre
  * (`elementFromPoint`), and at phone width the (i) is reached with Tab inside the drawer's focus trap and opens its details with Enter.
  */
-import { describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { settled, visualScene } from '@ferretry/app/testing/browser';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { settled, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 import type { Page } from 'playwright-core';
 
-// The first page of a cold scene server compiles the whole app: that is why the budget is long.
-setDefaultTimeout(300_000);
+setDefaultTimeout(120_000);
 
 const scene = visualScene({
   entry: '../../../../../app/tests/integration/fixtures/link-drawer-scene.tsx',
@@ -17,6 +16,18 @@ const scene = visualScene({
   server: true,
 });
 const PAGE = '/d/ws/projects?theme=studio-light';
+
+// The first page of a cold scene server compiles the whole app (it runs after the scene's own start hook): warm it up here.
+beforeAll(async () => {
+  const warm = await (await sharedChromium()).newContext({ viewport: { width: 1_440, height: 900 } });
+  try {
+    const page = await warm.newPage();
+    await page.goto(`${scene.origin()}${PAGE}`, { timeout: 180_000 });
+    await page.waitForSelector('.fy-drawer [data-ferret-new]', { timeout: 180_000 });
+  } finally {
+    await warm.close();
+  }
+}, 400_000);
 const VIEWPORTS = [
   { name: '884', width: 884, height: 1_000, phone: false, scheme: 'light' },
   { name: '390', width: 390, height: 844, phone: true, scheme: 'light' },
@@ -31,8 +42,8 @@ const noticeOpener = (phone: boolean) => {
   return (tab: Page, origin: string): Promise<void> => {
     opened ??= (async () => {
       await tab.context().addInitScript(SAVING_DATA);
-      tab.setDefaultTimeout(180_000);
-      await tab.goto(`${origin}${PAGE}`, { timeout: 180_000 });
+      tab.setDefaultTimeout(30_000);
+      await tab.goto(`${origin}${PAGE}`);
       if (phone) {
         await tab.click('button[aria-label="Menu"]');
         await tab.waitForSelector('.fy-drawer--overlay');
@@ -41,7 +52,6 @@ const noticeOpener = (phone: boolean) => {
       await tab.click('.fy-drawer [data-link-indicator-button]');
       await tab.waitForSelector('[data-link-indicator-panel]');
       await settled(tab);
-      tab.setDefaultTimeout(30_000);
     })();
     return opened;
   };

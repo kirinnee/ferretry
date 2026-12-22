@@ -10,60 +10,25 @@
  *
  * Set `FY_PACK_VIEW_SHOTS_DIR` to keep `workspace-<width>-<scheme>-<state>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { fullGrid, sharedChromium, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(90_000);
 
-const packageRoot = import.meta.dir;
+const visual = visualScene({ entry: 'fixtures/pack-workspace-scene.tsx', from: import.meta.dir, shots: 'PACK_VIEW' });
+
 const shotsDir = process.env.FY_PACK_VIEW_SHOTS_DIR ?? '';
 
-let browser: Awaited<ReturnType<typeof sharedChromium>>;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-pack-workspace-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/pack-workspace-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 240_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
-
 const SCHEMES = ['light', 'dark'] as const;
+/** The sample: desktop-dark and phone-light; FY_VISUAL_GRID=full runs both schemes at both widths. Every state runs. */
+const DESKTOP_SCHEMES = fullGrid() ? SCHEMES : (['dark'] as const);
+const PHONE_SCHEMES = fullGrid() ? SCHEMES : (['light'] as const);
 type Page = Awaited<ReturnType<typeof open>>['tab'];
 
 const open = async (scheme: (typeof SCHEMES)[number], width: number, side: number | undefined) => {
   const phone = width < 600;
-  const context = await browser.newContext({
+  const context = await (await sharedChromium()).newContext({
     viewport: { width, height: phone ? 844 : 800 },
     colorScheme: scheme,
     deviceScaleFactor: phone ? 2 : 1,
@@ -73,7 +38,7 @@ const open = async (scheme: (typeof SCHEMES)[number], width: number, side: numbe
   const tab = await context.newPage();
   const errors: string[] = [];
   tab.on('pageerror', error => errors.push(error.message));
-  await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${scheme}${side === undefined ? '' : `&side=${side}`}`);
+  await tab.goto(`${visual.origin()}/?theme=studio-${scheme}${side === undefined ? '' : `&side=${side}`}`);
   await tab.waitForSelector('[data-scene-ready]');
   await tab.evaluate(() => (window as unknown as { __pack: { open: () => void } }).__pack.open());
   await tab.waitForSelector('[data-pack-panel]');
@@ -93,7 +58,7 @@ const columnWidth = async (tab: Page): Promise<number> =>
   Math.round((await tab.locator('[data-ferret-side]').boundingBox())?.width ?? 0);
 
 describe('Pack in the real ferret workspace at 1280', () => {
-  for (const scheme of SCHEMES) {
+  for (const scheme of DESKTOP_SCHEMES) {
     it(`at the column's default 400 px it is the list (${scheme})`, async () => {
       const { context, tab, errors } = await open(scheme, 1_280, undefined);
       try {
@@ -198,7 +163,7 @@ describe('Pack in the real ferret workspace at 1280', () => {
 });
 
 describe('Pack in the real ferret workspace on a 390 px phone', () => {
-  for (const scheme of SCHEMES)
+  for (const scheme of PHONE_SCHEMES)
     it(`is the list in the chip row's own screen, with no Expand button and nothing sideways (${scheme})`, async () => {
       const { context, tab } = await open(scheme, 390, undefined);
       try {

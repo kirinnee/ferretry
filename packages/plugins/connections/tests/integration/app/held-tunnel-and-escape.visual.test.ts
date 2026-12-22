@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import { TUNNEL_HELD_TITLE, TUNNEL_OFF_SENTENCE } from '../../../contract/index.ts';
 
 setDefaultTimeout(90_000);
@@ -84,6 +84,12 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+/** Width x theme: the sample is phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four. Every case runs in each. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(theme => ({ ...viewport, theme, scheme: theme === 'studio-dark' ? 'dark' : 'light' })),
+  ),
+);
 
 async function open(
   scene: keyof typeof SCENES,
@@ -111,71 +117,65 @@ async function open(
 }
 
 describe('a HELD tunnel switch, through the real introducer', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`shows "${TUNNEL_HELD_TITLE}" and no error (${viewport.name}, ${theme})`, async () => {
-        puts.length = 0;
-        await open('held', `theme=${theme}`, viewport, async tab => {
-          await tab.getByRole('button', { name: 'Turn on' }).click();
-          await tab.locator('[data-tunnel-offer="held"]').waitFor({ state: 'visible' });
-          expect(await tab.locator('[data-tunnel-held]').innerText()).toBe(TUNNEL_HELD_TITLE);
-          // The red line the owner saw: no alert, and not a word of "no status".
-          expect(await tab.locator('[role="alert"]').count()).toBe(0);
-          expect(await tab.locator('body').innerText()).not.toContain('no status');
-          expect(puts).toEqual([{ enabled: true }]);
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `held-${viewport.name}-${theme}.png`) });
-        });
+  for (const { theme, ...viewport } of CELLS)
+    it(`shows "${TUNNEL_HELD_TITLE}" and no error (${viewport.name}, ${theme})`, async () => {
+      puts.length = 0;
+      await open('held', `theme=${theme}`, viewport, async tab => {
+        await tab.getByRole('button', { name: 'Turn on' }).click();
+        await tab.locator('[data-tunnel-offer="held"]').waitFor({ state: 'visible' });
+        expect(await tab.locator('[data-tunnel-held]').innerText()).toBe(TUNNEL_HELD_TITLE);
+        // The red line the owner saw: no alert, and not a word of "no status".
+        expect(await tab.locator('[role="alert"]').count()).toBe(0);
+        expect(await tab.locator('body').innerText()).not.toContain('no status');
+        expect(puts).toEqual([{ enabled: true }]);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `held-${viewport.name}-${theme}.png`) });
       });
+    });
 });
 
 describe('"Tunnel only" while the machine publishes no tunnel', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`is greyed with its reason and is not saved (${viewport.name}, ${theme})`, async () => {
-        await open('escape', `scene=select&theme=${theme}`, viewport, async tab => {
-          const option = tab.locator('[data-carrier-preference-option="tunnel"]');
-          const radio = option.locator('input');
-          expect(await radio.isDisabled()).toBe(true);
-          expect(await option.getAttribute('data-carrier-preference-refused')).toBe('');
-          expect(await option.locator('[data-carrier-preference-note]').innerText()).toBe(
-            'This machine has no tunnel yet.',
-          );
-          // Pressing it (a real click on the card) saves nothing: the choice is still the default, and storage is empty.
-          await option.click({ force: true });
-          expect(await tab.locator('[data-carrier-preference]').getAttribute('data-carrier-preference')).toBe(
-            'default',
-          );
-          expect(await tab.evaluate(() => localStorage.getItem('fy-carrier-preference-v1'))).toBeNull();
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `refused-${viewport.name}-${theme}.png`) });
-          // The other carriers still save.
-          await tab.locator('[data-carrier-preference-option="relay"]').click();
-          expect(await tab.evaluate(() => localStorage.getItem('fy-carrier-preference-v1'))).toBe('{"d1":"relay"}');
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        });
+  for (const { theme, ...viewport } of CELLS)
+    it(`is greyed with its reason and is not saved (${viewport.name}, ${theme})`, async () => {
+      await open('escape', `scene=select&theme=${theme}`, viewport, async tab => {
+        const option = tab.locator('[data-carrier-preference-option="tunnel"]');
+        const radio = option.locator('input');
+        expect(await radio.isDisabled()).toBe(true);
+        expect(await option.getAttribute('data-carrier-preference-refused')).toBe('');
+        expect(await option.locator('[data-carrier-preference-note]').innerText()).toBe(
+          'This machine has no tunnel yet.',
+        );
+        // Pressing it (a real click on the card) saves nothing: the choice is still the default, and storage is empty.
+        await option.click({ force: true });
+        expect(await tab.locator('[data-carrier-preference]').getAttribute('data-carrier-preference')).toBe('default');
+        expect(await tab.evaluate(() => localStorage.getItem('fy-carrier-preference-v1'))).toBeNull();
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `refused-${viewport.name}-${theme}.png`) });
+        // The other carriers still save.
+        await tab.locator('[data-carrier-preference-option="relay"]').click();
+        expect(await tab.evaluate(() => localStorage.getItem('fy-carrier-preference-v1'))).toBe('{"d1":"relay"}');
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       });
+    });
 });
 
 describe('a device stuck on a carrier it cannot reach over', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`is offered "Use the default", which clears the choice (${viewport.name}, ${theme})`, async () => {
-        await open('escape', `scene=stuck&theme=${theme}`, viewport, async tab => {
-          const line = tab.locator('[data-carrier-escape="d1"]');
-          await line.waitFor({ state: 'visible' });
-          expect(await line.innerText()).toContain('This device can’t reach Studio laptop over “Tunnel only”.');
-          const action = tab.getByRole('button', { name: 'Use the default' });
-          expect((await action.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `escape-${viewport.name}-${theme}.png`) });
-          await action.click();
-          expect(await tab.locator('[data-carrier-escape]').count()).toBe(0);
-          expect(
-            await tab.evaluate(
-              () =>
-                (window as unknown as { __store: { snapshot: () => Record<string, string> } }).__store.snapshot().d1,
-            ),
-          ).toBeUndefined();
-        });
+  for (const { theme, ...viewport } of CELLS)
+    it(`is offered "Use the default", which clears the choice (${viewport.name}, ${theme})`, async () => {
+      await open('escape', `scene=stuck&theme=${theme}`, viewport, async tab => {
+        const line = tab.locator('[data-carrier-escape="d1"]');
+        await line.waitFor({ state: 'visible' });
+        expect(await line.innerText()).toContain('This device can’t reach Studio laptop over “Tunnel only”.');
+        const action = tab.getByRole('button', { name: 'Use the default' });
+        expect((await action.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `escape-${viewport.name}-${theme}.png`) });
+        await action.click();
+        expect(await tab.locator('[data-carrier-escape]').count()).toBe(0);
+        expect(
+          await tab.evaluate(
+            () => (window as unknown as { __store: { snapshot: () => Record<string, string> } }).__store.snapshot().d1,
+          ),
+        ).toBeUndefined();
       });
+    });
 });
