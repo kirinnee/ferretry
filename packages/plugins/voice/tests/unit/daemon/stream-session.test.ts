@@ -1508,6 +1508,64 @@ describe('the voice stream: interim decodes are best-effort on a busy machine (e
     expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
   });
 
+  /**
+   * The speech engine on a machine with no native library (WebAssembly): the pause check and the live-words decode share ONE thread, so a
+   * decode that is running holds the pause check back until it is done. The decode only answers the live words; the sound is all in the buffer.
+   */
+  const oneThread = (decodeMs: number) => {
+    let thread: Promise<void> = Promise.resolve();
+    let clock: { after: (delay: never, fn: () => void) => () => void } | undefined;
+    const onThread = <T>(ms: number, work: () => T): Promise<T> => {
+      const run = thread.then(async () => {
+        if (ms > 0)
+          await new Promise<void>(resolve => (clock as NonNullable<typeof clock>).after(ms as never, resolve));
+        return work();
+      });
+      thread = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    };
+    const engine: NonNullable<Parameters<typeof rig>[0]>['engine'] = {
+      detectSpeech: async samples => onThread(0, () => fakeSpans(samples)),
+      openTurn: async () => {
+        let heard = 0;
+        let words = '';
+        return {
+          // Best-effort live words: the decode is queued on the one thread and the caller does not wait for it.
+          push: async samples => {
+            heard += samples.length;
+            const upTo = heard;
+            void onThread(decodeMs, () => {
+              words = WORDS.slice(0, Math.max(1, Math.min(WORDS.length, Math.floor(upTo / 8_000)))).join(' ');
+            });
+            return words === '' ? undefined : words;
+          },
+          finish: async () =>
+            onThread(100, () => ({ text: 'please check the build', decodeMs: 100, realTimeFactor: 0.02 })),
+          cancel: () => undefined,
+        };
+      },
+    };
+    return { engine, bind: (c: unknown) => (clock = c as NonNullable<typeof clock>) };
+  };
+
+  test('RED→GREEN: a live-words decode that holds the one engine thread for 3 s delays the send, it does not lose the turn', async () => {
+    const shared = oneThread(3_000);
+    const r = await rig({ engine: shared.engine });
+    shared.bind(r.clock);
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(5_000, { loud: true }); // a live-words decode of the sound so far takes 3 s of the engine's one thread
+    await r.talk(14_000); // the person stops: the pause check waits for the decode, then sees the whole turn
+    expect(
+      r.snapshots().some(item => item.last?.code === 'engine_behind' || item.error?.code === 'engine_behind'),
+    ).toBe(false);
+    expect(r.sent).toHaveLength(1);
+    expect(r.snapshot().last).toMatchObject({ turn: 1, outcome: 'sent' });
+  });
+
   test('a turn is lost only when the FINAL decode cannot finish within its own deadline', async () => {
     const { r } = await slowRig(30_000);
     r.start(test_);
