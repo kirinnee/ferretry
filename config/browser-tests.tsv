@@ -11,3 +11,4 @@
 2026-12-22	87	280	499	two onboarding browser tests removed (permissions-step, sign-in-step): proved by happy-dom page tests and the e2e walk
 2026-12-22	88	281	438	loaders: ONE geometric test (a loader's middle is its box's middle at 390 and 1280) asked for by jamila/owner 2026-12-22; a middle can only be measured in a browser, the rules around it are unit tests
 2026-12-22	89	282	435	Pack page: ONE test on ONE page (Chrome starts once) that measures what only a real browser sees: no card's words cut or pushed out, no connector line through a word, no text under 12 px, at 390 / 600 / 700 / 1280, light and dark, with 4 / 7 / 20 helpers and with long names; a unit test has no boxes to measure (jsdom gives every box zero size). It also takes the pictures.
+2026-12-22	89	282	449	plus the 15 s measured for the Pack page test above (13 s in one Chrome page); the cap row only moves with the file

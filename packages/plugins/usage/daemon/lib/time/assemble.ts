@@ -7,6 +7,7 @@ import {
   type TimeTurn,
 } from '../../../contract/index.ts';
 import type { FoldSnapshot } from '../context/fold-state.ts';
+import { breakdownRows } from './breakdown.ts';
 import { type BesideRow, splitTotalKey, type TimeFold } from './fold.ts';
 import { foldSpans, isWaitingKind, type Span } from './spans.ts';
 
@@ -108,6 +109,8 @@ export function assembleTime(input: {
   readonly note: string | undefined;
   readonly cost: CostRead | undefined;
   readonly computedAt: TimeAnalysis['computedAt'];
+  /** The exact sum by what the ferret did is sent only when asked. */
+  readonly breakdown?: boolean;
 }): TimeAnalysis {
   const { fold } = input;
   const startedAt = fold.startedAt;
@@ -175,6 +178,7 @@ export function assembleTime(input: {
     helpers: input.helpers,
     window: { from, to },
     totals,
+    ...(input.breakdown === true ? { breakdown: breakdownRows(fold.breakdown) } : {}),
     main,
     beside,
     besideTotal: fold.besideTotal,

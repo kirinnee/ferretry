@@ -72,7 +72,8 @@ describe('the Permissions row of a step left for later', () => {
       { label: 'Codex', standing: WAITS },
     ]);
     expect(await draw(row)).toEqual({
-      words: 'Claude Code stays within limits. Codex waits for your OK. Until then the old setting applies.',
+      words:
+        'Claude Code stays within limits. The change for Codex waits for your OK. Until then the old setting applies.',
       state: 'later',
       action: 'Change',
     });

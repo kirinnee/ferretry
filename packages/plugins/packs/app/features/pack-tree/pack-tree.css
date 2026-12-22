@@ -456,3 +456,7 @@
   font-weight: 500;
   margin: 6px 0 2px;
 }
+
+.fy-pk-above-note {
+  color: var(--muted);
+}

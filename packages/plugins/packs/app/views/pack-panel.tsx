@@ -201,7 +201,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 ) : null}
               </span>
               {above.length === 0 ? null : (
-                <span className="fy-pk-floor" data-pack-above-note="">
+                <span className="fy-pk-above-note" data-pack-above-note="">
                   {above.length === 1 ? '1 ferret above is' : `${above.length} ferrets above are`} not counted
                 </span>
               )}

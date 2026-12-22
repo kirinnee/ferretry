@@ -91,7 +91,12 @@ export function DecideLaterButton({ show }: { readonly show: boolean }): ReactNo
   const ways = useContext(DecideLaterContext);
   if (!show || ways === null) return null;
   return (
-    <button type="button" className="fy-inline-action" data-permissions-decide-later="" onClick={ways.later}>
+    <button
+      type="button"
+      className="fy-inline-action fy-decide-later"
+      data-permissions-decide-later=""
+      onClick={ways.later}
+    >
       Decide later
     </button>
   );
