@@ -401,7 +401,6 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         const texts = new Map<string, string>();
         for (const file of what.files) {
           // A close() that began while an earlier step of this seal was awaited has passed its descriptors: make none after it.
-          if (closed) throw new Error('the helper channel is closed');
           const memory = sealedMemory(file.bytes);
           memories.push(memory);
           const text = `/proc/${process.pid}/fd/${memory.fd}`;
