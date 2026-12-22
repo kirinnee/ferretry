@@ -33,6 +33,14 @@ export interface TailProcess {
   processOf(ferret: FerretId, record: Pick<TailRecord, 'version' | 'source'>): string | undefined;
 }
 
+/** Whether the Tail host answers at all: the difference between a conversation with no words yet and one nobody can read now. */
+export interface TailHostStanding {
+  /** `true` from the moment the host is parked (it kept ending) until it is up again. */
+  down(): boolean;
+  /** Hears each time it becomes down, until the returned function is called. */
+  onDown(listener: () => void): () => void;
+}
+
 /** The conversation, published to the plugins that read a ferret's conversation as it grows (Voice, Conversation, Device Sync). */
 export interface TailApi {
   /**
@@ -81,6 +89,8 @@ export interface TailApi {
    * echo) and a ferret placed on another machine. It is in memory: a restart forgets it, and later rows are proved again.
    */
   readonly tailProcess?: TailProcess;
+  /** Additive: whether the Tail host is down now. Absent until the daemon has wired its mirror. */
+  readonly tailHost?: TailHostStanding;
   /** Additive (FT-25): one record whole by id, from the log; the stored words, which may be a cut text (it says so). */
   readonly tailRecord?: (ferret: FerretId, recordId: string) => Promise<TailOlderResult<TailRecordView>>;
   /**

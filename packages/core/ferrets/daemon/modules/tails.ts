@@ -108,7 +108,13 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
   });
   // The roster is looked at again every 5 s only while the host is up.
   const sweep = sweepWhileUp({ clock: kernel.clock, everyMs: TAIL_ROSTER_SWEEP_MS, job: () => void roster.tick() });
+  /** Parked, and not up again since: the slow retries in between pass through other states and change nothing for a reader. */
+  let down = false;
+  const downListeners = new Set<() => void>();
   const stopState = kernel.hosted.onState('tails', state => {
+    const was = down;
+    down = state === 'parked' || (down && state !== 'up');
+    if (down && !was) for (const listener of [...downListeners]) listener();
     supervisor.onState(state);
     sweep.onState(state);
     delivery.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
@@ -142,6 +148,13 @@ export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: Ta
       tailProcess: {
         observe: ferret => spans.observe(ferret),
         processOf: (ferret, record) => spans.processOf(ferret, record),
+      },
+      tailHost: {
+        down: () => down,
+        onDown: listener => {
+          downListeners.add(listener);
+          return () => void downListeners.delete(listener);
+        },
       },
     },
   };

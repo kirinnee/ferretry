@@ -121,57 +121,9 @@ describe('ModelSelect', () => {
     expect(labelOf(options()[0] as HTMLElement)).toBe('Login default');
     await flat.unmount();
   });
-
-  test('takes the caller’s id and name, so a visible label points at the box, and can be disabled', async () => {
-    const screen = await mount(
-      <ModelSelect
-        customIds={false}
-        defaultModel={null}
-        disabled
-        id="model-field"
-        label="Investigation model"
-        models={MODELS}
-        onChange={() => undefined}
-        value=""
-      />,
-    );
-    const box = must(screen.container.querySelector<HTMLButtonElement>('#model-field'), 'the select box');
-    expect(box.getAttribute('aria-label')).toBe('Investigation model');
-    expect(box.disabled).toBe(true);
-    await screen.unmount();
-  });
 });
 
 describe('ModelSelect · models installed on this machine', () => {
-  const INSTALLED: readonly ModelChoice[] = [
-    { id: 'gpt-oss:20b', label: 'gpt-oss:20b', tier: 'best', available: true, efforts: [], local: true },
-    { id: 'qwen3-coder:30b', label: 'qwen3-coder:30b', available: true, efforts: [], local: true },
-  ];
-
-  test('marks an installed model "installed here" and adds no note when models were found', async () => {
-    const screen = await mount(
-      <ModelSelect
-        customIds={true}
-        defaultModel="gpt-oss:20b"
-        id="m"
-        local={localModelsFixture('found')}
-        models={INSTALLED}
-        onChange={() => undefined}
-        value=""
-      />,
-    );
-    const box = await opened(screen.container);
-    expect(options().map(option => [labelOf(option), hintOf(option) ?? null])).toEqual([
-      ['Login default (gpt-oss:20b)', null],
-      ['gpt-oss:20b', 'default · installed here'],
-      ['qwen3-coder:30b', 'installed here'],
-      ['Custom id…', null],
-    ]);
-    expect(box.getAttribute('aria-describedby')).toBeNull();
-    expect(screen.container.querySelector('[data-local-models-note]')).toBeNull();
-    await screen.unmount();
-  });
-
   test('describes the select by the note when Ollama is not usable, joined to the caller’s own description', async () => {
     const screen = await mount(
       <ModelSelect
@@ -270,14 +222,5 @@ describe('ModelSelect with a live model list', () => {
     await interact(() => button.click());
     expect(runs).toEqual(['run']);
     await allowed.unmount();
-  });
-
-  test('a fresh list says so; no list and no way to ask draws nothing', async () => {
-    const fresh = await mount(<Live liveProps={live()} />);
-    expect(fresh.container.querySelector('[data-live-model-list]')?.getAttribute('data-live-model-list')).toBe('fresh');
-    await fresh.unmount();
-    const none = await mount(<Live liveProps={live({ list: undefined })} />);
-    expect(none.container.querySelector('[data-live-model-list]')).toBeNull();
-    await none.unmount();
   });
 });

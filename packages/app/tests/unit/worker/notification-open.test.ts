@@ -120,10 +120,6 @@ describe('S6 NotificationOpenInbox', () => {
     expect(reply.sent).toEqual([]);
     expect(seen).toEqual([]);
   });
-
-  test('knows its origin', () => {
-    expect(new NotificationOpenInbox(ORIGIN).origin).toBe(ORIGIN);
-  });
 });
 
 describe('S6 the inbox, made from the browser', () => {

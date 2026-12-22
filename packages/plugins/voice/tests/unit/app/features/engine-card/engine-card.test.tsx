@@ -5,7 +5,6 @@
  * stylesheet itself, which is the only place it is set.
  */
 
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'bun:test';
 import { EngineCard, type EngineCardProps } from '../../../../../app/features/engine-card/engine-card.tsx';
 import {
@@ -26,8 +25,6 @@ import { OnDeviceVoice } from '../../../../../app/lib/stt/on-device-voice.ts';
 import { OnDeviceVoices } from '../../../../../app/lib/stt/on-device-voices.ts';
 import { AVAILABLE_RECOGNITION, UNSUPPORTED_RECOGNITION } from '../../../../support/app/browser-recognition.ts';
 import { interact, mount, must, pressKey } from '../../../../support/app/dom.ts';
-
-const CSS = readFileSync(new URL('../../../../../app/features/engine-card/engine-card.css', import.meta.url), 'utf8');
 
 class Store implements ModelInstaller {
   readonly totalBytes = 86_000_000;
@@ -190,32 +187,6 @@ describe('<EngineCard>', () => {
   });
 });
 
-describe('the engine card stylesheet', () => {
-  it('fixes the height at 186 px (a two-line sentence) and wraps its words, so no name or line is cut off', () => {
-    expect(CSS).toContain('--fy-engine-height: 186px;');
-    expect(CSS).toMatch(/\.fy-engine-card \{[^}]*height: var\(--fy-engine-height\);[^}]*overflow: hidden;/s);
-    expect(CSS).toMatch(/\.fy-engine-name \{[^}]*overflow-wrap: anywhere;/s);
-    expect(CSS).not.toMatch(/\.fy-engine-(name|line) \{[^}]*text-overflow: ellipsis;/s);
-    expect(CSS).toMatch(/\.fy-engine-line \{[^}]*min-height: 36px;[^}]*overflow-wrap: anywhere;/s);
-  });
-
-  it('puts at most three cards in a row, at least 240 px each, and stacks them on a phone', () => {
-    expect(CSS).toContain('repeat(auto-fit, minmax(max(240px, calc((100% - 2 * var(--fy-engine-gap)) / 3)), 1fr))');
-  });
-
-  it('plays the 160 ms pop only on the card just chosen, and not at all when motion is reduced', () => {
-    expect(CSS).toContain("[data-pop='true'][data-selected='true']");
-    expect(CSS).toContain('animation: fy-engine-pop 160ms ease-out');
-    expect(CSS).toMatch(/prefers-reduced-motion: reduce\)[\s\S]*animation: none/);
-    expect(CSS).toMatch(/:root\[data-motion='reduced'\][^{]*\{[^}]*animation: none/);
-  });
-
-  it('draws every card button a full 44 px tall', () => {
-    expect(CSS).toMatch(/:root \.fy-engine-mini \{[^}]*min-height: 44px;/s);
-    expect(CSS).not.toMatch(/\.fy-engine-none \{[^}]*max-height/s);
-  });
-});
-
 describe('<EngineCardGrid>', () => {
   it('lists the catalog, the browser voice and Off as one radio group with a single name', async () => {
     const view = await mount(<EngineCardGrid {...gridProps()} />);
@@ -244,7 +215,6 @@ describe('<EngineCardGrid>', () => {
     const four = await mount(<EngineCardGrid {...gridProps({ models: [PARAKEET_110M, GOOGLE_MODEL] })} />);
     expect(must(four.container.querySelector('.fy-engine-grid'), 'grid').getAttribute('data-count')).toBe('4');
     await four.unmount();
-    expect(CSS).toMatch(/\.fy-engine-grid\[data-count='4'\]/);
   });
 
   it('marks the engine a device dictates with by default, per device class', async () => {

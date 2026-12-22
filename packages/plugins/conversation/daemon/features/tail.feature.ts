@@ -19,6 +19,11 @@ export default {
     const source = conversationSource({
       tail: ferret => f.ferrets.tailView?.(ferret as FerretId),
       mayRead: (_ferret, request) => deviceAudience(request),
+      // Read at each use: until Ferrets has wired its mirror there is no standing, and no tail either.
+      host: {
+        down: () => f.ferrets.tailHost?.down() === true,
+        onDown: listener => f.ferrets.tailHost?.onDown(listener) ?? (() => undefined),
+      },
     });
     // Scroll back: the rows before the ones the chat holds, and one whole record, from the Tail's log. The ports are read at the
     // moment of use: until Ferrets has wired its mirror there is none, and the answer says the host is not answering.

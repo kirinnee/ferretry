@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { type LaunchSpec, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor, state } from '@ferretry/kernel/host';
+import { ownTranscriptRoots } from '../../../../core/kernel/host/hosted/adapters/real.ts';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import { CODEX_AGENT_HOMES, CODEX_HISTORY_ENTRIES, CODEX_HISTORY_POOL, CODEX_ROLLOUTS } from '../../contract/index.ts';
@@ -107,7 +108,7 @@ async function world(options: { historyHome?: () => Promise<string | undefined> 
     await mkdir(join(agent(ferret), relative, '..'), { recursive: true });
     await writeFile(join(agent(ferret), relative), text);
   };
-  return { rollouts, kernel, agent, pool, owner, specOf, pooled, write, time };
+  return { rollouts, kernel, home, agent, pool, owner, specOf, pooled, write, time };
 }
 
 describe('Codex rollouts through the shared pool', () => {
@@ -164,6 +165,12 @@ describe('Codex rollouts through the shared pool', () => {
     expect(await w.rollouts.provedConversation('f2' as FerretId)).toMatchObject({ id: B });
     expect((await w.rollouts.transcript.read('f1' as FerretId)).map(entry => entry.text)).toEqual(['from f1']);
     expect((await w.rollouts.transcript.read('f2' as FerretId)).map(entry => entry.text)).toEqual(['from f2']);
+    // The Tail host (the chat and voice read from it) may open the very file the roster names, and nothing else of the pool.
+    const stamp = await w.rollouts.stamp('f1' as FerretId);
+    const readable = (file: string): boolean =>
+      ownTranscriptRoots(join(w.owner, '..'), w.home).some(root => file.startsWith(`${root}/`));
+    expect(readable(stamp?.file ?? '')).toBe(true);
+    expect(readable(w.pool('history.jsonl'))).toBe(false);
   });
 
   test('a rollout that existed before the launch, even one carrying the marker, is the baseline and not this launch’s', async () => {

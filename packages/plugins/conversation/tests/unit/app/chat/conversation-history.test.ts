@@ -36,6 +36,16 @@ describe('log history joined with the shared sync store', () => {
     expect(history.get().rows).toEqual([]);
     expect(history.get().heldAt).toBeUndefined();
   });
+  test('a log asked for again while it is gone keeps saying gone until there is an answer', () => {
+    const history = new ConversationHistory({ page: async () => page([]) });
+    const missing = { ...view([], 0), value: undefined, version: undefined };
+    history.accept({ ...missing, status: 'gone' });
+    history.accept({ ...missing, status: 'loading' });
+    expect(history.get()).toMatchObject({ status: 'gone', history: 'unavailable' });
+    history.accept(view(['a']));
+    expect(history.get()).toMatchObject({ status: 'live' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a']);
+  });
   test('an ended ferret opens from the newest log page without a live window', async () => {
     const queries: unknown[] = [];
     const history = new ConversationHistory({
