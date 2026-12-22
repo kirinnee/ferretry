@@ -312,7 +312,11 @@ export class RegistryRunService {
         outcome: outcome.outcome,
         ...(outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode }),
         stdout: outcome.stdout,
-        stderr: outcome.stderr,
+        // The kernel refused the helper because docker's environment held a name nobody gave it: say so in plain words, so the
+        // ferret and the person do not read a bare "credentials not found" (the check itself is not loosened).
+        stderr: refusals.has('environment')
+          ? `${outcome.stderr}${outcome.stderr === '' || outcome.stderr.endsWith('\n') ? '' : '\n'}${DOCKER_SIGN_IN_WORDS.refusedAddsSettings}\n`
+          : outcome.stderr,
         truncated: outcome.truncated,
         account: label,
       };

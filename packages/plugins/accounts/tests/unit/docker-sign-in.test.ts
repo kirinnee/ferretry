@@ -56,6 +56,12 @@ describe('the file line and the words', () => {
       'Another program running as your user could catch the login while docker signs in.',
     );
     expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('Linux only for now');
+    expect(DOCKER_SIGN_IN_WORDS.addsSettings).toBe(
+      'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
+    );
+    expect(DOCKER_SIGN_IN_WORDS.refusedAddsSettings).toBe(
+      "Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Sign in with docker's own login in a terminal on this machine instead.",
+    );
     expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('on a Mac'.replace('on', 'On'));
   });
 });
@@ -70,6 +76,8 @@ describe('the docs say what the screen says', () => {
     expect(secrets).toContain('Linux only for now');
     expect(secrets).toContain('/proc/<pid>/fd');
     expect(secrets).toContain('Not proved with a real Docker Engine');
+    expect(secrets).toContain(DOCKER_SIGN_IN_WORDS.addsSettings);
+    expect(secrets).toContain(DOCKER_SIGN_IN_WORDS.refusedAddsSettings);
   });
   test('docs/config-files.md names the dockerSignIn line and its default', () => {
     const config = docs('docs/config-files.md');
@@ -79,6 +87,8 @@ describe('the docs say what the screen says', () => {
   test('docs/security/known-gaps.md: the ptrace and run-folder rows describe the held program, the sealed memfd and the declared names', () => {
     const gaps = docs('docs/security/known-gaps.md');
     expect(gaps).toContain('/proc/<pid>/fd');
+    expect(gaps).toContain('adds settings of its own');
+    expect(gaps).toContain('The Nix package of docker');
     expect(gaps).toContain('sealed memory file');
     expect(gaps).toContain('exact value for every environment name');
     expect(gaps).toContain("channel's read-only descriptor of the bound program");

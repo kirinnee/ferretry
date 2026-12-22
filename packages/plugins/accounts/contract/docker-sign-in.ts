@@ -43,6 +43,11 @@ export const DOCKER_SIGN_IN_WORDS = {
   refusedOff: 'Docker sign-in is off. Turn it on in Settings › Accounts.',
   /** What a run, or a change, says on a machine that is not Linux. */
   refusedLinuxOnly: "Docker sign-in works on Linux only for now. On this machine, use docker's own login.",
+  /** Beside the switch: a docker that adds settings of its own gets no login. */
+  addsSettings: 'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
+  /** Added to a run's error text when the kernel refused the helper because docker added settings of its own. */
+  refusedAddsSettings:
+    "Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Sign in with docker's own login in a terminal on this machine instead.",
   waiting: 'Waiting for your OK. Confirm it to turn docker sign-in on.',
 } as const;
 

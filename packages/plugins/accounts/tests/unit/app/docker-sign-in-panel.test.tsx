@@ -50,12 +50,17 @@ describe('the docker sign-in switch', () => {
       'Another program running as your user could catch the login while docker signs in.',
     );
     expect(shown.text('[data-accounts-docker-sign-in-linux]')).toBe(DOCKER_SIGN_IN_WORDS.linuxOnly);
+    expect(shown.text('[data-accounts-docker-sign-in-settings]')).toBe(
+      'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
+    );
     expect(shown.puts()).toEqual([]);
   });
   it('is a switch with a 44 px target, described by both lines', async () => {
     const shown = await draw({ enabled: false, supported: true });
     expect(shown.box().getAttribute('role')).toBe('switch');
-    expect(shown.box().getAttribute('aria-describedby')).toBe('docker-sign-in-limit docker-sign-in-linux');
+    expect(shown.box().getAttribute('aria-describedby')).toBe(
+      'docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings',
+    );
     expect(shown.box().className).toContain('min-h-[44px]');
   });
   it('is disabled on a machine that is not Linux, with the Linux-only sentence beside it, and sends nothing', async () => {

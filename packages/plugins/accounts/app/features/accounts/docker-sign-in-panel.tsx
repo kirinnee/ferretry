@@ -64,7 +64,7 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
       <h4 className="m-0 text-cell font-medium text-fg">{DOCKER_SIGN_IN_WORDS.title}</h4>
       <button
         aria-checked={on}
-        aria-describedby="docker-sign-in-limit docker-sign-in-linux"
+        aria-describedby="docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings"
         className={`flex min-h-[44px] w-full items-center gap-3 border-0 bg-transparent p-0 text-left text-cell text-fg ${locked ? 'cursor-not-allowed opacity-60' : ''}`}
         data-accounts-docker-sign-in-switch=""
         disabled={locked}
@@ -87,6 +87,9 @@ export function DockerSignInPanel({ client }: { readonly client: AccountsClient 
       </p>
       <p className="m-0 text-meta text-muted" data-accounts-docker-sign-in-linux="" id="docker-sign-in-linux">
         {DOCKER_SIGN_IN_WORDS.linuxOnly}
+      </p>
+      <p className="m-0 text-meta text-muted" data-accounts-docker-sign-in-settings="" id="docker-sign-in-settings">
+        {DOCKER_SIGN_IN_WORDS.addsSettings}
       </p>
       {note === null ? null : (
         <p

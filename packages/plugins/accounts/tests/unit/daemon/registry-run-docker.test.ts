@@ -382,6 +382,40 @@ describe('a docker run', () => {
     expect(w.audits[0]).toMatchObject({ deliveries: 0, helperRefusals: 'parent:1,executable:1' });
   });
 
+  test('docker that adds settings of its own (the kernel refused "environment"): the answer says so in plain words, and no other refusal does', async () => {
+    const run1 = async (reasons: HelperRefusal[]) => {
+      const w = world({
+        overrides: {
+          use: async () => {
+            for (const reason of reasons) w.specs[0]?.refused(reason, 1);
+            return {
+              outcome: 'exited',
+              exitCode: 1,
+              stdout: '',
+              stderr: 'credentials not found',
+              truncated: false,
+              used: [],
+            };
+          },
+        },
+      });
+      return await w.service.run('f1', run(['pull', 'alpine']));
+    };
+    const said = await run1(['environment']);
+    expect(said).toMatchObject({ status: 'ran', exitCode: 1 });
+    if (said.status !== 'ran') throw new Error('did not run');
+    expect(said.stderr).toBe(`credentials not found\n${DOCKER_SIGN_IN_WORDS.refusedAddsSettings}\n`);
+    expect(said.stderr).toContain('adds settings of its own');
+    expect(said.stderr).toContain('Nix');
+    expect(said.stderr).toContain('no login');
+    expect(said.stderr).toContain("docker's own login");
+    for (const other of [[], ['parent'], ['folder', 'executable']] as HelperRefusal[][]) {
+      const quiet = await run1(other);
+      if (quiet.status !== 'ran') throw new Error('did not run');
+      expect(quiet.stderr).toBe('credentials not found');
+    }
+  });
+
   test('a seal that fails means docker is never started, and the channel and the folder are closed', async () => {
     const w = world({ sealFails: true });
     const answer = await w.service.run('f1', run(['pull', 'alpine']));
