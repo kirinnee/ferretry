@@ -989,3 +989,91 @@ button.kt-fs-row:active {
     transform: translate(-50%, -50%);
   }
 }
+
+/* ---- editing ---------------------------------------------------------------
+   The editor (file-editor-kit.ts) takes its font, line height, gutter and padding from the SAME `.kt-fs-code` variables the
+   reading view uses, so pressing Edit moves no line of text. The vertical scroll stays the pane's own (`.kt-fs-scroll`);
+   the editor grows to its text and only a long line scrolls sideways, inside it. */
+.kt-fs-code[data-edit-frame] {
+  overflow: visible;
+}
+
+.kt-fs-editor {
+  min-width: 0;
+}
+
+.kt-fs-edit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  padding-inline: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+/* Words AND weight, never colour alone: an unsaved draft is the loud one, a saved one is quiet. */
+.kt-fs-edit-status[data-phase='dirty'],
+.kt-fs-edit-status[data-phase='refused'],
+.kt-fs-edit-status[data-phase='offline'] {
+  color: var(--fg);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-edit-status[data-phase='conflict'] {
+  color: var(--warn);
+  font-weight: var(--weight-strong);
+}
+
+.kt-fs-edit-status[data-phase='gone'] {
+  color: var(--err);
+  font-weight: var(--weight-strong);
+}
+
+/* A worded button on the bar keeps the 44px target, like Reload. */
+.kt-fs-actions .kt-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.kt-fs-conflict {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.kt-fs-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm);
+  border-block-end: var(--stroke) solid var(--border-soft);
+}
+
+.kt-fs-conflict-actions .kt-btn {
+  min-height: 44px;
+}
+
+/* Both versions: side by side, and stacked on a phone. Each says which it is, above its text. */
+.kt-fs-merge .cm-mergeViewEditors {
+  flex-direction: row;
+}
+
+.kt-fs-merge .cm-mergeViewEditor::before {
+  content: attr(data-label);
+  display: block;
+  padding: var(--gap-xs) var(--gap-md);
+  border-block-end: var(--stroke) solid var(--border-soft);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-strong);
+}
+
+@media (max-width: 767px) {
+  .kt-fs-merge .cm-mergeViewEditors {
+    flex-direction: column;
+  }
+}

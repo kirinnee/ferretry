@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { fileKindOf } from '../../../src/shell/file-kind.ts';
+import { statusOf, statusWord } from '../../../src/shell/tab-glyphs.tsx';
 import { closeTargets, splitForQuestion } from '../../../src/shell/tab-close-plan.ts';
 import { arrowScrollBy, scrollEdges, wheelScrollDelta } from '../../../src/shell/tab-row-scroll.ts';
 import { WorkspaceInstances } from '../../../src/shell/workspace-instances.ts';
@@ -78,6 +79,15 @@ describe('what the close menu closes', () => {
       ['a', 'c'],
       ['b', 'd'],
     ]);
+  });
+});
+describe('a tab holding text nobody saved', () => {
+  it('is named by the one question, and has its own mark and words (not the working spinner)', () => {
+    const unsaved = { key: 'e', label: 'e', status: 'unsaved' as const };
+    expect(splitForQuestion([...tabs, unsaved], ['b', 'e']).named.map(tab => tab.key)).toEqual(['e']);
+    expect(statusOf(unsaved)).toBe('unsaved');
+    expect(statusWord('unsaved')).toBe('Unsaved changes');
+    expect(statusWord('working')).not.toBe(statusWord('unsaved'));
   });
 });
 describe('closing several tabs', () => {

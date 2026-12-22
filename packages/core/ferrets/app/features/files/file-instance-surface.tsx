@@ -11,9 +11,12 @@
  */
 
 import { ArrowLeft, Code2, GitCompareArrows, X } from 'lucide-react';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatCodeReference } from '@ferretry/app';
 import { useInputModality } from '@ferretry/app/ui';
+import type { DraftRegistry } from './file-drafts.ts';
+import { editOffer } from './file-edit-model.ts';
+import { type DiscardAsk, EditActions, EditBody, EditButton, useDraft } from './file-edit-panel.tsx';
 import { fsApi } from './files-api.ts';
 import { baseName, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
@@ -43,6 +46,10 @@ export interface FileInstanceSurfaceOptions {
   focusRequest: number;
   /** The newest request already acted on: remounting for an EXISTING tab carries the same number and pulls no focus. */
   focusedRequest: { current: number };
+  /** What this ferret's files hold unsaved: the editor reads and writes its drafts here, and they outlive this pane. */
+  drafts: DraftRegistry;
+  /** The question before typed text is thrown away. */
+  discardAsk: DiscardAsk;
 }
 
 /**
@@ -69,6 +76,8 @@ export const useFileInstanceSurface = ({
   onClearSelection,
   focusRequest,
   focusedRequest,
+  drafts,
+  discardAsk,
 }: FileInstanceSurfaceOptions): FileInstanceParts | null => {
   const key = scopeKey(scope);
   const { touchAffected } = useInputModality();
@@ -112,6 +121,9 @@ export const useFileInstanceSurface = ({
   // DiffBody actually renders.
   const diffHasBody = useMemo(() => (parsedDiff ? renderableDiffLines(parsedDiff).length > 0 : false), [parsedDiff]);
 
+  const draft = useDraft(drafts, tab?.path ?? '');
+  const [whyOpen, setWhyOpen] = useState(false);
+  const offer = editOffer(file.data);
   const resource = diffActive ? diff : file;
   const reload = () => {
     onReloadProbe();
@@ -120,6 +132,12 @@ export const useFileInstanceSurface = ({
 
   if (tab === null) return null;
   const title = formatCodeReference({ path: tab.path, ...tab.selection });
+
+  const startEdit = (): void => {
+    if (offer.kind !== 'edit') return;
+    drafts.begin(scope, tab.path, offer.content, offer.version);
+  };
+  const leaveEditor = (): void => file.refresh();
 
   const bar = (
     <div className="kt-fs-bar">
@@ -136,7 +154,16 @@ export const useFileInstanceSurface = ({
         <span className="kt-fs-title-path">{title}</span>
       </span>
       <span className="kt-fs-actions">
-        {tab.selection && (
+        {draft !== undefined && (
+          <EditActions registry={drafts} path={tab.path} state={draft} onLeave={leaveEditor} discardAsk={discardAsk} />
+        )}
+        {draft === undefined && !diffActive && offer.kind !== 'none' && (
+          <EditButton
+            onPress={() => (offer.kind === 'edit' ? startEdit() : setWhyOpen(open => !open))}
+            why={offer.kind === 'read-only' ? offer.why : undefined}
+          />
+        )}
+        {draft === undefined && tab.selection && (
           <button
             type="button"
             className="kt-fs-icon-button"
@@ -147,18 +174,20 @@ export const useFileInstanceSurface = ({
             <X size={16} aria-hidden="true" />
           </button>
         )}
-        <button
-          type="button"
-          className="kt-fs-icon-button"
-          data-active={rawActive || undefined}
-          aria-pressed={rawActive}
-          onClick={() => onViewChange(rawActive ? 'normal' : 'raw')}
-          aria-label={rawActive ? `Show ${tab.path} normally` : `Show raw bytes for ${tab.path}`}
-          title={rawActive ? 'Show normally' : 'Show raw'}
-        >
-          <Code2 size={17} aria-hidden="true" />
-        </button>
-        {repo && (
+        {draft === undefined && (
+          <button
+            type="button"
+            className="kt-fs-icon-button"
+            data-active={rawActive || undefined}
+            aria-pressed={rawActive}
+            onClick={() => onViewChange(rawActive ? 'normal' : 'raw')}
+            aria-label={rawActive ? `Show ${tab.path} normally` : `Show raw bytes for ${tab.path}`}
+            title={rawActive ? 'Show normally' : 'Show raw'}
+          >
+            <Code2 size={17} aria-hidden="true" />
+          </button>
+        )}
+        {draft === undefined && repo && (
           <button
             type="button"
             className="kt-fs-icon-button"
@@ -171,22 +200,36 @@ export const useFileInstanceSurface = ({
             <GitCompareArrows size={17} aria-hidden="true" />
           </button>
         )}
-        <ReloadAction what={tab.path} busy={resource.refreshing || probeRefreshing} onReload={reload} />
+        {draft === undefined && (
+          <ReloadAction what={tab.path} busy={resource.refreshing || probeRefreshing} onReload={reload} />
+        )}
       </span>
     </div>
   );
 
   // Directly above the content it is about, and OUTSIDE the scroller: the reading position is part of what a reload
   // preserves.
-  const notice = (
-    <StaleNotice dismissible what={diffActive ? 'the diff' : baseName(tab.path)} status={resource} onRetry={reload} />
-  );
+  const notice =
+    draft !== undefined ? null : (
+      <>
+        {whyOpen && offer.kind === 'read-only' && <Note role="status">{offer.why}</Note>}
+        <StaleNotice
+          dismissible
+          what={diffActive ? 'the diff' : baseName(tab.path)}
+          status={resource}
+          onRetry={reload}
+        />
+      </>
+    );
 
   const body = (
     <>
+      {draft !== undefined ? (
+        <EditBody registry={drafts} path={tab.path} state={draft} autoFocus={!touchAffected} onLeave={leaveEditor} />
+      ) : null}
       {/* Retained content is checked FIRST: the reader keeps the bytes and the scroll offset while a reload runs
               or after it fails. */}
-      {diffActive ? (
+      {draft !== undefined ? null : diffActive ? (
         // Two answers, not three: a settled successful diff read is never null (`fsApi.diff` resolves a string),
         // so there is no fourth state to describe.
         parsedDiff === null ? (

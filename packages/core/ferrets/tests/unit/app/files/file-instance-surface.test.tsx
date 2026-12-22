@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { useRef } from 'react';
+import { draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { useFileInstanceSurface } from '../../../../app/features/files/file-instance-surface.tsx';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
 import { type OpenFileTab, resetFilesTabStates } from '../../../../app/features/files/files-tab-model.ts';
@@ -64,6 +65,8 @@ describe('the file instance surface', () => {
         onClearSelection: () => undefined,
         focusRequest: 0,
         focusedRequest: useRef(0),
+        drafts: draftsFor(view, null),
+        discardAsk: { ask: async () => true, element: null },
       });
       return null;
     };
@@ -91,6 +94,8 @@ describe('the file instance surface', () => {
         onClearSelection: () => undefined,
         focusRequest: 0,
         focusedRequest: useRef(0),
+        drafts: draftsFor(view, null),
+        discardAsk: { ask: async () => true, element: null },
       });
       return (
         <div className="kt-fs">

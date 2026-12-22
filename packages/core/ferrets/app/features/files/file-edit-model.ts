@@ -1,0 +1,216 @@
+/**
+ * EDITING ONE FILE: the state machine, and nothing that draws or reaches a daemon.
+ *
+ * A person presses Edit on a file the daemon sent a `version` for, types, and presses Save. The daemon writes only when the
+ * file still has that version; otherwise it answers `409 changed` with the file as it is now, and NOTHING is written. This
+ * module is the one place that says what each answer does to the person's text, and the rule it keeps is the owner's:
+ * **text a person typed is never dropped by any event here except one they chose** (`use-theirs`, a discard). Every failure
+ * (conflict, a deleted file, a refusal, a lost connection) keeps `text` exactly as it was and says why in `phase`.
+ *
+ *   clean ─type→ dirty ─save→ saving ─ok→ saved ─type→ dirty
+ *                  │            ├─ changed ─→ conflict ─use-mine→ dirty (against THEIR version) ─save→ …
+ *                  │            │                      ├─use-theirs→ clean (their text)
+ *                  │            │                      └─merged→ dirty (the merged text, against their version)
+ *                  │            ├─ gone ────→ gone (text kept; copy it)
+ *                  │            ├─ refused ─→ refused (text kept; try again)
+ *                  │            └─ offline ─→ offline (text kept; try again: the version check makes a repeat safe)
+ */
+import type { FsFile } from './wire.ts';
+
+export type EditPhase = 'clean' | 'dirty' | 'saving' | 'saved' | 'conflict' | 'gone' | 'refused' | 'offline';
+
+/** The file as the daemon has it now, shown in a conflict. */
+export interface Theirs {
+  readonly content: string;
+  readonly version: string;
+}
+
+export interface EditState {
+  readonly path: string;
+  /** The text the file had when `version` was read (or last saved): what this draft was made from. */
+  readonly base: string;
+  /** The version a save sends back. */
+  readonly version: string;
+  /** What the person has now. */
+  readonly text: string;
+  readonly phase: EditPhase;
+  /** While saving: the text that was sent, so a save that lands knows what is now on disk. */
+  readonly sent?: string;
+  /** In a conflict: the file as it is now. `null`: the daemon could not hand it over, so it is being read again. */
+  readonly theirs?: Theirs | null;
+  /** A sentence for `refused` and `offline`. */
+  readonly note?: string;
+}
+
+export type EditEvent =
+  | { readonly type: 'type'; readonly text: string }
+  | { readonly type: 'save-start' }
+  | { readonly type: 'saved'; readonly version: string }
+  | { readonly type: 'changed'; readonly current: Theirs | null }
+  | { readonly type: 'theirs-read'; readonly current: Theirs }
+  | { readonly type: 'gone' }
+  | { readonly type: 'refused'; readonly note: string }
+  | { readonly type: 'offline'; readonly note: string }
+  | { readonly type: 'use-mine' }
+  | { readonly type: 'use-theirs' }
+  | { readonly type: 'merged'; readonly text: string };
+
+/** Starts a draft on a file read just now: nothing typed yet. */
+export const startEdit = (path: string, content: string, version: string): EditState => ({
+  path,
+  base: content,
+  version,
+  text: content,
+  phase: 'clean',
+});
+
+/** Whether anything would be lost by leaving: text that is not on disk, or a text whose file is gone. Total on every phase. */
+export const hasUnsaved = (state: EditState): boolean => state.text !== state.base || state.phase === 'gone';
+
+/** Whether a save can be started now: something to save, and no save already on its way. */
+export const canSave = (state: EditState): boolean =>
+  state.phase !== 'saving' &&
+  state.phase !== 'gone' &&
+  // A conflict is settled by a choice, not by pressing Save over it.
+  state.phase !== 'conflict' &&
+  state.text !== state.base;
+
+const afterTyping = (state: EditState, text: string): EditState => {
+  switch (state.phase) {
+    case 'saving':
+      return { ...state, text };
+    case 'conflict':
+    case 'gone':
+      return { ...state, text };
+    case 'saved':
+      return text === state.base ? { ...state, text } : { ...state, text, phase: 'dirty' };
+    default: {
+      const { note: _note, ...rest } = state;
+      return { ...rest, text, phase: text === state.base ? 'clean' : 'dirty' };
+    }
+  }
+};
+
+/** The one transition function. Pure and total: an event that does not apply to the phase leaves the state as it was. */
+export const reduceEdit = (state: EditState, event: EditEvent): EditState => {
+  switch (event.type) {
+    case 'type':
+      return event.text === state.text ? state : afterTyping(state, event.text);
+    case 'save-start': {
+      if (!canSave(state)) return state;
+      const { note: _note, ...rest } = state;
+      return { ...rest, phase: 'saving', sent: state.text };
+    }
+    case 'saved': {
+      if (state.phase !== 'saving') return state;
+      const { sent, note: _note, theirs: _theirs, ...rest } = state;
+      const written = sent ?? state.text;
+      // Typing while the save was on its way is not lost: it is what the file now differs from.
+      return { ...rest, base: written, version: event.version, phase: state.text === written ? 'saved' : 'dirty' };
+    }
+    case 'changed': {
+      if (state.phase !== 'saving') return state;
+      const { sent: _sent, note: _note, ...rest } = state;
+      return { ...rest, phase: 'conflict', theirs: event.current };
+    }
+    case 'theirs-read':
+      return state.phase === 'conflict' && state.theirs === null ? { ...state, theirs: event.current } : state;
+    case 'gone': {
+      if (state.phase !== 'saving') return state;
+      const { sent: _sent, note: _note, theirs: _theirs, ...rest } = state;
+      return { ...rest, phase: 'gone' };
+    }
+    case 'refused':
+    case 'offline': {
+      if (state.phase !== 'saving' && !(event.type === 'refused' && state.phase === 'conflict')) return state;
+      const { sent: _sent, theirs: _theirs, ...rest } = state;
+      return { ...rest, phase: event.type, note: event.note };
+    }
+    case 'use-mine': {
+      // Mine goes against THEIR version, so another change made in between conflicts again instead of being overwritten.
+      if (state.phase !== 'conflict' || !state.theirs) return state;
+      const { theirs, note: _note, ...rest } = state;
+      return {
+        ...rest,
+        base: theirs.content,
+        version: theirs.version,
+        phase: state.text === theirs.content ? 'clean' : 'dirty',
+      };
+    }
+    case 'use-theirs': {
+      if (state.phase !== 'conflict' || !state.theirs) return state;
+      const { theirs, note: _note, ...rest } = state;
+      return { ...rest, base: theirs.content, version: theirs.version, text: theirs.content, phase: 'clean' };
+    }
+    case 'merged': {
+      if (state.phase !== 'conflict' || !state.theirs) return state;
+      const { theirs, note: _note, ...rest } = state;
+      return {
+        ...rest,
+        base: theirs.content,
+        version: theirs.version,
+        text: event.text,
+        phase: event.text === theirs.content ? 'clean' : 'dirty',
+      };
+    }
+  }
+};
+
+/** Why a shown text file has no Edit button, in the words the button's tooltip uses. */
+const READ_ONLY_WORDS: Readonly<Record<string, string>> = {
+  masked: 'This file holds a private value, so it is shown masked and cannot be edited here.',
+  'not-text': 'This file is not plain text the editor can save back exactly.',
+  'too-large': 'This file is too large to edit here (over 1 MB).',
+  linked: 'This file has more than one name (a hard link), so a save could change another file too.',
+};
+
+/** What the file bar offers for this file: an Edit button with the version a save must send, or the reason there is none. */
+export type EditOffer =
+  | { readonly kind: 'edit'; readonly version: string; readonly content: string }
+  | { readonly kind: 'read-only'; readonly why: string }
+  | { readonly kind: 'none' };
+
+export const editOffer = (file: FsFile | null): EditOffer => {
+  if (file === null) return { kind: 'none' };
+  if (file.version !== undefined && file.content !== undefined && file.redacted !== true)
+    return { kind: 'edit', version: file.version, content: file.content };
+  if (file.redacted === true) return { kind: 'read-only', why: READ_ONLY_WORDS.masked ?? '' };
+  if (file.readOnly !== undefined) return { kind: 'read-only', why: READ_ONLY_WORDS[file.readOnly] ?? '' };
+  // A refused, ignored, binary or denied file already says why in its own notice; a revision view has no version either.
+  return { kind: 'none' };
+};
+
+/** The line the person sees for a draft's state, or `null` when there is nothing to say. */
+export const phaseWords = (state: EditState): string | null => {
+  switch (state.phase) {
+    case 'saving':
+      return 'Saving…';
+    case 'saved':
+      return 'Saved';
+    case 'dirty':
+      return 'Unsaved changes';
+    case 'conflict':
+      return 'This file changed while you were editing. Nothing was overwritten.';
+    case 'gone':
+      return 'This file was deleted while you were editing. Your text is still here.';
+    case 'refused':
+    case 'offline':
+      return state.note ?? null;
+    case 'clean':
+      return null;
+  }
+};
+
+/** The words of the question that guards leaving with unsaved text, for one file or several. */
+export const unsavedQuestion = (paths: readonly string[]): { readonly title: string; readonly message: string } => {
+  const names = paths.slice(0, 5).join(', ') + (paths.length > 5 ? ` and ${String(paths.length - 5)} more` : '');
+  return paths.length === 1
+    ? {
+        title: 'Discard your changes?',
+        message: `${names} has changes that are not saved. If you leave now they are lost.`,
+      }
+    : {
+        title: 'Discard your changes?',
+        message: `${String(paths.length)} files have changes that are not saved: ${names}. If you leave now they are lost.`,
+      };
+};

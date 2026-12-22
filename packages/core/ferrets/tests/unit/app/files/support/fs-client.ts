@@ -17,6 +17,8 @@ export interface FsFixture {
   /** The same, for the bounded byte representation (`format=base64`). */
   previews?: Record<string, (Omit<FsFile, 'size'> & { size?: number }) | Error>;
   diffs?: Record<string, string | Error>;
+  /** A person's save (`PUT .../fs/file`): what it answers, or the refusal it throws. Absent: no such route. */
+  save?: (input: { path: string; content: string; version: string }) => { version: string } | Error;
 }
 
 export interface FsCall {
@@ -38,6 +40,7 @@ export const fsClient = (fixture: () => FsFixture, calls: FsCall[] = []): Ferret
       readonly params?: Readonly<Record<string, string>>;
       readonly query?: Readonly<Record<string, string>>;
       readonly quiet?: false;
+      readonly body?: unknown;
     },
   ): Promise<Answer> => {
     const query = init?.query ?? {};
@@ -49,6 +52,12 @@ export const fsClient = (fixture: () => FsFixture, calls: FsCall[] = []): Ferret
     });
     const path = query.path ?? '';
     const current = fixture();
+    if (route.startsWith('PUT ') && route.endsWith('/fs/file')) {
+      const answer = current.save?.({ path, ...(init?.body as { content: string; version: string }) });
+      if (answer === undefined) throw new Error(`no route ${route}`);
+      if (answer instanceof Error) throw answer;
+      return answer as Answer;
+    }
     const settle = (value: unknown): Answer => {
       if (value instanceof Error) throw value;
       return value as Answer;
