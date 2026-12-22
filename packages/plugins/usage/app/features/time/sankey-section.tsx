@@ -9,7 +9,7 @@ import { useMemo, useState } from 'react';
 import type { TimeKind } from '../../../contract/index.ts';
 import { FlameFilters } from './flame-filters.tsx';
 import { commandsPresent, type Filters, kindsWithOther } from './flame-model.ts';
-import { buildSankey, buildSankeyTree, type SankeyInput } from './sankey-model.ts';
+import { buildSankey, buildSankeyTree, revealMore, type SankeyInput } from './sankey-model.ts';
 import { SankeyView, type SankeyLook } from './sankey-view.tsx';
 
 /** `set` with `item` in it if it was not, without it if it was. */
@@ -65,11 +65,11 @@ function Body({
   readonly onLeft: (next: Filters) => void;
   readonly scope: string | undefined;
 }) {
-  const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
+  const [listShown, setListShown] = useState(false);
   const [look, setLook] = useState<SankeyLook | undefined>(undefined);
   const [openParents, setOpenParents] = useState<ReadonlySet<string>>(new Set());
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
-  const graph = useMemo(() => buildSankey(inputs, left, open), [inputs, left, open]);
+  const graph = useMemo(() => buildSankey(inputs, left), [inputs, left]);
   const rows = useMemo(() => buildSankeyTree(inputs, left, openParents, toggled), [inputs, left, openParents, toggled]);
   // what the filter lists and weighs: every cell of the sum, left out or not
   const cells = useMemo(() => inputs.flatMap(input => input.rows), [inputs]);
@@ -107,7 +107,16 @@ function Body({
         graph={graph}
         look={look}
         onLook={setLook}
-        onOpen={column => setOpen(previous => flipped(previous, column))}
+        listShown={listShown}
+        onListShown={setListShown}
+        onShowInList={node => {
+          // the list opens with what the "N more" node folds visible: its parents in full, and every row above them open
+          const next = revealMore(inputs, left, node.column, openParents, toggled);
+          setOpenParents(next.open);
+          setToggled(next.toggled);
+          setListShown(true);
+          setLook('list');
+        }}
         onToggleParent={parent => setOpenParents(previous => flipped(previous, parent))}
         onToggleRow={row => setToggled(previous => flipped(previous, row))}
         rows={rows}

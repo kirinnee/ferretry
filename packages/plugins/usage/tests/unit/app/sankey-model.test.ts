@@ -10,6 +10,7 @@ import {
   fitLabel,
   introLine,
   scopeWords,
+  revealMore,
   layoutSankey,
   leftOutLine,
   linkKey,
@@ -29,6 +30,8 @@ import {
   spreadLabels,
   wantedAcross,
   type SankeyGraph,
+  type SankeyInput,
+  type SankeyLink,
   type SankeyNode,
   shadeOf,
   traceOf,
@@ -42,8 +45,8 @@ const row = (extra: Partial<TimeBreakdownRow> & Pick<TimeBreakdownRow, 'kind' | 
   ...extra,
 });
 const all: Filters = { kinds: new Set(), commands: new Set() };
-const one = (rows: readonly TimeBreakdownRow[], left = all, open: ReadonlySet<number> = new Set()) =>
-  buildSankey([{ ferret: undefined, name: 'This ferret', rows }], left, open);
+const one = (rows: readonly TimeBreakdownRow[], left = all) =>
+  buildSankey([{ ferret: undefined, name: 'This ferret', rows }], left);
 
 /** The column with this real number (a graph draws only the columns that have something in them). */
 const col = (graph: SankeyGraph, column: number) => graph.columns.find(each => each[0]?.column === column) ?? [];
@@ -97,7 +100,7 @@ describe('the sankey graph', () => {
   });
 
   it('puts programs and tools always in the last column, types of command in the third', () => {
-    const graph = one(ROWS, all, new Set([0, 1, 2, 3]));
+    const graph = one(ROWS, all);
     expect(names(graph, 2).sort()).toEqual(['Commands', 'Tests', 'Type check']);
     expect(names(graph, 3).sort()).toEqual(['Other names', 'Read', 'bun', 'gh', 'git', 'tsc']);
     // a flow with no type to say (gh under Waiting for CI, git, Read) passes the third column in an invisible place of its own
@@ -243,6 +246,73 @@ describe('the sankey graph', () => {
     );
   });
 
+  it('names a band that skips a column on its whole length, and says "at least" on flows and amounts by the rule of the labels', () => {
+    const graph = one([
+      row({ kind: 'ci', command: 'ci', target: 'gh', ms: 59 * MIN }),
+      row({ kind: 'build', command: 'test', target: 'bun', ms: 10 * MIN }),
+      row({ kind: 'build', other: true, ms: MIN }),
+    ]);
+    const place = graph.columns.flat().find(node => node.through === true);
+    // before the invisible place and after it, the same name: "Waiting for CI to gh"
+    for (const link of graph.links.filter(each => each.from === place?.id || each.to === place?.id))
+      expect(linkSentence(graph, link)).toMatch(/^Waiting for CI to gh: 59 min, \d+%\.$/);
+    // a flow into a floor says so; one into an exact node does not
+    const into = graph.links.find(each => each.to === 'w:build:c:test') as SankeyLink;
+    expect(linkSentence(graph, into)).toContain('Tests: at least 10 min');
+    // the amounts in a sentence follow the node: where it went on to, who spent it
+    const kind = col(graph, 1).find(node => node.name === KIND_WORD.build) as SankeyNode;
+    expect(nodeSentence(graph, kind)).toContain('Tests at least 10 min');
+  });
+
+  it('says the most used program from every cell, folded ones too, and never a tool or "Other names"', () => {
+    const many = Array.from({ length: 12 }, (_, n) =>
+      row({
+        kind: 'command',
+        command: 'lint',
+        target: `prog${String(n).padStart(2, '0')}`,
+        ms: n === 11 ? 40 * MIN : 10 * MIN,
+      }),
+    );
+    // prog11 is the biggest, but a tool and "Other names" are bigger than any program
+    const graph = one([
+      ...many,
+      row({ kind: 'command', tool: 'Edit', ms: 200 * MIN }),
+      row({ kind: 'command', other: true, ms: 300 * MIN }),
+    ]);
+    const kind = col(graph, 1).find(node => node.name === KIND_WORD.command) as SankeyNode;
+    expect(nodeSentence(graph, kind)).toContain('Most used program: prog11.');
+    // only tools: no sentence at all
+    const tools = one([
+      row({ kind: 'command', tool: 'Edit', ms: MIN }),
+      row({ kind: 'command', tool: 'Read', ms: MIN }),
+    ]);
+    const only = col(tools, 1)[0] as SankeyNode;
+    expect(nodeSentence(tools, only)).not.toContain('program');
+  });
+
+  it('shows a "N more" node in the list: opens the parents that fold, and every row above them', () => {
+    const rows = Array.from({ length: 20 }, (_, n) =>
+      row({ kind: 'command', tool: `tool${String(n).padStart(2, '0')}`, ms: 100 + n }),
+    );
+    const input: SankeyInput[] = [{ ferret: undefined, name: 'x', rows }];
+    const closed = buildSankeyTree(input, all);
+    expect(closed.some(each => each.more !== undefined)).toBe(false);
+    const next = revealMore(input, all, 3, new Set(), new Set());
+    expect([...next.open]).toEqual(['/k:command']);
+    const shown = buildSankeyTree(input, all, next.open, next.toggled);
+    expect(shown.filter(each => each.parent === '/k:command').length).toBe(20);
+    // over a pack, the ferret above it is opened too (every one but the biggest starts closed)
+    const pack: SankeyInput[] = [
+      { ferret: 'a', name: 'milo', rows },
+      { ferret: 'b', name: 'tess', rows: rows.map(each => ({ ...each, ms: 1 })) },
+    ];
+    const both = revealMore(pack, all, 3, new Set(), new Set());
+    const list = buildSankeyTree(pack, all, both.open, both.toggled);
+    expect(list.filter(each => each.column === 3).length).toBe(40);
+    // a column with nothing folded changes nothing
+    expect(revealMore(input, all, 1, new Set(), new Set()).open.size).toBe(0);
+  });
+
   it('says what it covers: the whole time, or only what was read so far, and how many ferrets of a pack are shown', () => {
     expect(scopeWords(false)).toBe('Covers the whole time, not the part you zoomed to.');
     expect(scopeWords(true)).toBe('Read so far, not the whole time.');
@@ -288,16 +358,13 @@ describe('the sankey graph', () => {
     const more = column.at(-1);
     expect(more?.more).toBe(20 - (MAX_NODES - 1));
     expect(more?.name).toBe(`${String(20 - (MAX_NODES - 1))} more`);
-    expect(folded.closable).toEqual([]);
     expect(column.reduce((sum, node) => sum + node.ms, 0)).toBe(folded.total);
     expect(folded.links.filter(link => link.to === 'more:3').length).toBe(1);
     expect(folded.links.find(link => link.to === 'more:3')?.from).toBe('k:command');
-    const opened = one(many, all, new Set([3]));
-    expect(col(opened, 3).length).toBe(20);
-    expect(col(opened, 3).some(node => node.more !== undefined)).toBe(false);
-    // an open column can be closed again; one that has nothing to fold cannot
-    expect(opened.closable).toEqual([3]);
-    expect(one(many, all, new Set([1])).closable).toEqual([]);
+    // the node knows what it folds, largest first, so a sentence can name them
+    expect(more?.members?.length).toBe(13);
+    expect(more?.members?.[0]?.name).toBe('tool12');
+    expect(more?.members?.reduce((sum, member) => sum + member.ms, 0)).toBe(more?.ms);
   });
 
   it('puts a pack in one column of ferrets, and counts their time side by side', () => {
@@ -448,7 +515,6 @@ describe('the sankey layout', () => {
         row({ kind: 'command', tool: `tool${String(n)}`, ms: n === 0 ? 1_000_000 : 100 }),
       ),
       all,
-      new Set([3]),
     );
     const layout = layoutSankey(crowded, 640, 400);
     const last = layout.nodes.filter(placed => placed.node.column === 3).sort((a, b) => a.b - b.b);
@@ -708,13 +774,15 @@ describe('following a path', () => {
     expect(nodeSentence(four, col(four, 2)[0] as SankeyNode)).toContain('a 4 min, b 3 min, c 2 min, 1 more 1 min.');
   });
 
-  it('says a "N more" node opens, a flow in words, and nothing for what is no longer there', () => {
+  it('says a "N more" node by what is in it, a flow in words, and nothing for what is no longer there', () => {
     const many = Array.from({ length: 20 }, (_, n) =>
       row({ kind: 'command', tool: `tool${String(n).padStart(2, '0')}`, ms: 100 + n }),
     );
     const folded = one(many);
     const more = col(folded, 3).at(-1) as SankeyNode;
-    expect(nodeSentence(folded, more)).toContain('Tap to open each one.');
+    const said = nodeSentence(folded, more);
+    expect(said.startsWith('13 more programs or tools, ')).toBe(true);
+    expect(said).toContain(': tool12 under 1 s, tool11 under 1 s, tool10 under 1 s and 10 others.');
     expect(linkSentence(graph, { from: 'k:build', to: 'w:build:c:test', ms: 49 * MIN })).toBe(
       'Builds and tests here to Tests: 49 min, 75%.',
     );

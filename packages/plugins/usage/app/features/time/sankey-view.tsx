@@ -8,7 +8,7 @@
  * It covers the whole time, not the part zoomed to, and says so; over a pack the time of ferrets side by side adds up to more
  * than the clock, and says that too.
  */
-import { type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { SegmentedChoice } from '@ferretry/app/ui';
 import { useBoxWidth } from './use-box-width.ts';
 import { percentOf } from './flame-model.ts';
@@ -34,8 +34,8 @@ import {
   pickSentence,
   type PlacedNode,
   ribbonPath,
-  COLUMN_WORDS,
   type SankeyGraph,
+  type SankeyNode,
   type SankeyRow,
   shadeOf,
   traceOf,
@@ -54,6 +54,8 @@ const DESKTOP_GAP_PX = 8;
 const LABEL_BLOCK_PX = 2 * LINE_PX;
 /** The room for the column headings over the picture (on a phone, over each level). */
 const HEAD_PX = 22;
+/** On a phone, the room over the first level when it is the kinds: their short words hang over their bars. */
+const ABOVE_PX = 18;
 /** How long the picture is along the flow on a phone, and the band kept under its last column for that column's labels. */
 const FLOW_PHONE = 600;
 const PHONE_TAIL = 36;
@@ -73,7 +75,9 @@ export function SankeyView({
   rows,
   onToggleParent,
   onToggleRow,
-  onOpen,
+  onShowInList,
+  listShown,
+  onListShown,
   look,
   onLook,
   scope,
@@ -86,8 +90,11 @@ export function SankeyView({
   readonly onToggleParent: (parent: string) => void;
   /** Opens or closes one row of the list. */
   readonly onToggleRow: (id: string) => void;
-  /** Opens a column of the diagram, or closes it again. */
-  readonly onOpen: (column: number) => void;
+  /** "Show them in the list": opens the list with the nodes a "N more" node folds visible. */
+  readonly onShowInList: (node: SankeyNode) => void;
+  /** Whether the list under the diagram is open (a desktop), and its switch. */
+  readonly listShown: boolean;
+  readonly onListShown: (shown: boolean) => void;
   /** `undefined` chooses by width: the list on a phone (the diagram is one tap away), the diagram with the list under it elsewhere. */
   readonly look: SankeyLook | undefined;
   readonly onLook: (look: SankeyLook) => void;
@@ -113,7 +120,8 @@ export function SankeyView({
     () => layoutSankey(graph, flow, across, tail, down ? undefined : DESKTOP_GAP_PX),
     [graph, flow, across, tail, down],
   );
-  const head = down ? 0 : HEAD_PX;
+  const kindsFirst = down && (graph.columns[0] ?? []).some(node => shortKindWord(node) !== undefined);
+  const head = down ? (kindsFirst ? ABOVE_PX : 0) : HEAD_PX;
   // desktop: each label wants its node's middle and gives way to its neighbours, so a thin node may have a label a little lower
   const tops = useMemo(() => {
     const out = new Map<string, { top: number; label: Label | undefined }>();
@@ -170,7 +178,43 @@ export function SankeyView({
     return out;
   }, [graph]);
   // what is followed: a pointer or focus on it for a moment, or a tap that holds it
-  const on = point ?? picked;
+  // only what is still in the picture is followed: after a filter, a refresh or a fold a gone pick lights nothing and fades nothing
+  const exists = (pick: Picked | undefined): Picked | undefined => {
+    if (pick === undefined) return undefined;
+    if ('node' in pick) {
+      const placed = layout.byId.get(pick.node);
+      return placed !== undefined && placed.node.through !== true ? pick : undefined;
+    }
+    return graph.links.some(each => linkKey(each) === pick.link) ? pick : undefined;
+  };
+  const livePicked = exists(picked);
+  const livePoint = exists(point);
+  const on = livePoint ?? livePicked;
+  // where the pick was, so focus can go to the nearest thing that still exists when it is gone
+  const lastAt = useRef<{ column: number; b: number } | undefined>(undefined);
+  useEffect(() => {
+    if (livePicked !== undefined && 'node' in livePicked) {
+      const placed = layout.byId.get(livePicked.node);
+      if (placed !== undefined) lastAt.current = { column: placed.node.column, b: placed.b };
+    }
+    if (picked !== undefined && livePicked === undefined) {
+      setPicked(undefined);
+      const from = lastAt.current;
+      const active = document.activeElement;
+      if (from !== undefined && (active === null || active === document.body)) {
+        const near = layout.nodes
+          .filter(each => each.node.through !== true)
+          .sort(
+            (a, b) =>
+              Math.abs(a.node.column - from.column) - Math.abs(b.node.column - from.column) ||
+              Math.abs(a.b - from.b) - Math.abs(b.b - from.b),
+          )[0];
+        if (near !== undefined)
+          (host.current?.querySelector(`[data-node="${near.node.id}"]`) as HTMLElement | null)?.focus();
+      }
+    }
+    if (point !== undefined && livePoint === undefined) setPoint(undefined);
+  }, [picked, point, livePicked, livePoint, layout]);
   const trace = useMemo(() => (on === undefined ? undefined : traceOf(graph, on)), [graph, on]);
   const sentence = on === undefined ? undefined : pickSentence(graph, on);
   const chosen: SankeyLook = look ?? (phone ? 'list' : 'diagram');
@@ -204,6 +248,12 @@ export function SankeyView({
     return node;
   };
   const flowKey = (link: { from: string; to: string }): string => linkKey(link);
+  const pickedMore =
+    livePicked !== undefined && 'node' in livePicked
+      ? layout.byId.get(livePicked.node)?.node.more === undefined
+        ? undefined
+        : layout.byId.get(livePicked.node)?.node
+      : undefined;
   return (
     <div
       className="fy-sk"
@@ -323,11 +373,9 @@ export function SankeyView({
                             label={labelOf(placed)}
                             labelTop={tops.get(node.id)?.top}
                             onActivate={() => {
-                              if (node.more !== undefined) onOpen(node.column);
-                              else
-                                setPicked(previous =>
-                                  samePick(previous, { node: node.id }) ? undefined : { node: node.id },
-                                );
+                              setPicked(previous =>
+                                samePick(previous, { node: node.id }) ? undefined : { node: node.id },
+                              );
                             }}
                             onPoint={on => setPoint(on ? { node: node.id } : undefined)}
                             placed={placed}
@@ -355,13 +403,16 @@ export function SankeyView({
                   </pattern>
                 </defs>
               </svg>
-              {graph.closable.length === 0 ? null : (
+              {pickedMore === undefined ? null : (
                 <p className="fy-sk-close">
-                  {graph.closable.map(column => (
-                    <button className="tm-link" key={column} onClick={() => onOpen(column)} type="button">
-                      Show fewer in “{COLUMN_WORDS[column]}”
-                    </button>
-                  ))}
+                  <button
+                    className="tm-link"
+                    data-sankey-show-list=""
+                    onClick={() => onShowInList(pickedMore)}
+                    type="button"
+                  >
+                    Show them in the list
+                  </button>
                 </p>
               )}
             </>
@@ -371,7 +422,15 @@ export function SankeyView({
               (phone && chosen === 'list' ? 'Tap a row to open it.' : 'Tap or focus a node or a flow to follow it.')}
           </p>
           {phone ? null : (
-            <SankeyTree collapsed graph={graph} onToggleParent={onToggleParent} onToggleRow={onToggleRow} rows={rows} />
+            <SankeyTree
+              collapsed
+              graph={graph}
+              onShown={onListShown}
+              onToggleParent={onToggleParent}
+              onToggleRow={onToggleRow}
+              rows={rows}
+              shown={listShown}
+            />
           )}
         </>
       )}
@@ -494,6 +553,8 @@ function SankeyTree({
   onToggleParent,
   onToggleRow,
   collapsed = false,
+  shown: open = true,
+  onShown = () => undefined,
 }: {
   readonly graph: SankeyGraph;
   readonly rows: readonly SankeyRow[];
@@ -501,8 +562,11 @@ function SankeyTree({
   readonly onToggleRow: (id: string) => void;
   /** Under the diagram it is a closed table, for a screen reader and for anyone who wants figures. */
   readonly collapsed?: boolean;
+  /** Whether the closed table is open, and its switch (so a button elsewhere can open it). */
+  readonly shown?: boolean;
+  readonly onShown?: (shown: boolean) => void;
 }) {
-  const [shown, setShown] = useState(!collapsed);
+  const shown = open;
   const body = (
     <ul className="fy-sk-tree" data-sankey-list="">
       {rows.map(row => {
@@ -570,7 +634,11 @@ function SankeyTree({
   );
   if (!collapsed) return body;
   return (
-    <details className="fy-fl-table" onToggle={event => setShown((event.currentTarget as HTMLDetailsElement).open)}>
+    <details
+      className="fy-fl-table"
+      onToggle={event => onShown((event.currentTarget as HTMLDetailsElement).open)}
+      open={shown}
+    >
       <summary>As a list</summary>
       {shown ? body : null}
     </details>

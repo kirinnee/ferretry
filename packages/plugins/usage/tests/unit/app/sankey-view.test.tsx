@@ -10,6 +10,7 @@ import {
   nodeSentence,
   pickSentence,
   type SankeyInput,
+  type SankeyNode,
 } from '../../../app/features/time/sankey-model.ts';
 import { SankeyView, type SankeyLook } from '../../../app/features/time/sankey-view.tsx';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
@@ -35,7 +36,7 @@ const pack3: readonly SankeyInput[] = [
   { ferret: 'b', name: 'tess', rows: rows.map(row => ({ ...row, ms: Math.max(1, Math.round(row.ms / 4)) })) },
   { ferret: 'c', name: 'otto', rows: rows.map(row => ({ ...row, ms: Math.max(1, Math.round(row.ms / 9)) })) },
 ];
-const graphOf = (left = startFilters(), open: ReadonlySet<number> = new Set()) => buildSankey(inputs, left, open);
+const graphOf = (left = startFilters()) => buildSankey(inputs, left);
 
 // the window of a test file is made by its first mount, so the real measure is taken when a width is first set
 let realRect: typeof Element.prototype.getBoundingClientRect | undefined;
@@ -58,33 +59,39 @@ const render = async (
     left?: Filters;
     openParents?: ReadonlySet<string>;
     toggled?: ReadonlySet<string>;
-    open?: ReadonlySet<number>;
   } = {},
 ) => {
   const looks: SankeyLook[] = [];
-  const opened: number[] = [];
+  const shows: SankeyNode[] = [];
   const parents: string[] = [];
   const toggles: string[] = [];
   const from = props.from ?? inputs;
   const left = props.left ?? startFilters();
-  const view = await mount(
-    <SankeyView
-      graph={buildSankey(from, left, props.open)}
-      look={props.look}
-      onLook={look => looks.push(look)}
-      onOpen={column => opened.push(column)}
-      onToggleParent={parent => parents.push(parent)}
-      onToggleRow={id => toggles.push(id)}
-      rows={buildSankeyTree(from, left, props.openParents, props.toggled)}
-      filters={
-        <button data-test-filters="" type="button">
-          Filter
-        </button>
-      }
-      scope="Covers the whole time."
-    />,
-  );
-  return { view, looks, opened, parents, toggles };
+  function Harness() {
+    // the list under the diagram is opened by the view's own switch, as the section does
+    const [listShown, setListShown] = useState(false);
+    return (
+      <SankeyView
+        filters={
+          <button data-test-filters="" type="button">
+            Filter
+          </button>
+        }
+        graph={buildSankey(from, left)}
+        listShown={listShown}
+        look={props.look}
+        onListShown={setListShown}
+        onLook={look => looks.push(look)}
+        onShowInList={node => shows.push(node)}
+        onToggleParent={parent => parents.push(parent)}
+        onToggleRow={id => toggles.push(id)}
+        rows={buildSankeyTree(from, left, props.openParents, props.toggled)}
+        scope="Covers the whole time."
+      />
+    );
+  }
+  const view = await mount(<Harness />);
+  return { view, looks, shows, parents, toggles };
 };
 
 describe('the sankey view', () => {
@@ -155,7 +162,7 @@ describe('the sankey view', () => {
     await view.unmount();
   });
 
-  it('opens a column of "N more" on a tap or Enter, in the diagram and in the list', async () => {
+  it('picks a "N more" node like any other, says what is in it, and has one button that shows them in the list', async () => {
     const crowded: SankeyInput[] = [
       {
         ferret: undefined,
@@ -169,19 +176,21 @@ describe('the sankey view', () => {
         })),
       },
     ];
-    const { view, opened, parents } = await render({ from: crowded });
+    const { view, shows, parents } = await render({ from: crowded, look: 'diagram' });
     const more = view.container.querySelector('[data-node="more:3"]') as Element;
     expect(more.getAttribute('aria-label')).toContain(`${String(20 - (MAX_NODES - 1))} more`);
+    // no button until it is picked; a tap picks it (its path lights), the sentence names what is in it
+    expect(view.container.querySelector('[data-sankey-show-list]')).toBeNull();
     await interact(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await interact(() => pressKey(more, 'Enter'));
-    await interact(() => pressKey(more, ' '));
-    await interact(() => pressKey(more, 'a'));
-    expect(opened).toEqual([3, 3, 3]);
-    // a node that is not a "more" opens nothing
+    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toContain('13 more programs or tools');
+    expect(view.container.querySelector('[data-following]')).not.toBeNull();
+    expect(more.getAttribute('data-faded')).toBeNull();
+    await interact(() => (view.container.querySelector('[data-sankey-show-list]') as HTMLElement).click());
+    expect(shows.map(node => node.id)).toEqual(['more:3']);
+    // a node that is not a "more" has no such button
     const plain = view.container.querySelector('[data-node="k:command"]') as Element;
     await interact(() => plain.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await interact(() => pressKey(plain, 'Enter'));
-    expect(opened.length).toBe(3);
+    expect(view.container.querySelector('[data-sankey-show-list]')).toBeNull();
     const details = view.container.querySelector('details.fy-fl-table') as HTMLDetailsElement;
     await interact(() => {
       details.open = true;
@@ -244,7 +253,9 @@ describe('the sankey view', () => {
             graph={buildSankey(inputs, left)}
             look="diagram"
             onLook={() => undefined}
-            onOpen={() => undefined}
+            listShown={false}
+            onListShown={() => undefined}
+            onShowInList={() => undefined}
             onToggleParent={() => undefined}
             onToggleRow={() => undefined}
             rows={buildSankeyTree(inputs, left)}
@@ -356,16 +367,11 @@ describe('the sankey view', () => {
     const closed = await render({ from: crowded, look: 'diagram' });
     expect(closed.view.container.querySelector('.fy-sk-close')).toBeNull();
     await closed.view.unmount();
-    const { view, opened, parents } = await render({
+    const { view, parents } = await render({
       from: crowded,
       look: 'diagram',
-      open: new Set([3]),
       openParents: new Set(['/k:command']),
     });
-    const button = view.container.querySelector('.fy-sk-close button') as HTMLElement;
-    expect(button.textContent).toBe('Show fewer in “Program or tool”');
-    await interact(() => button.click());
-    expect(opened).toEqual([3]);
     const details = view.container.querySelector('details.fy-fl-table') as HTMLDetailsElement;
     await interact(() => {
       details.open = true;
@@ -377,6 +383,79 @@ describe('the sankey view', () => {
     await interact(() => fewer.click());
     expect(parents).toEqual(['/k:command']);
     await view.unmount();
+  });
+
+  it('follows only what is still in the picture: a pick that a filter takes away lights nothing and fades nothing, and focus goes to the nearest node', async () => {
+    widthOf(1000);
+    function Filtering() {
+      const [left, setLeft] = useState<Filters>(startFilters());
+      return (
+        <>
+          <button data-leave="" onClick={() => setLeft(withKind(left, 'build', false))} type="button">
+            leave out
+          </button>
+          <SankeyView
+            filters={null}
+            graph={buildSankey(inputs, left)}
+            listShown={false}
+            look="diagram"
+            onListShown={() => undefined}
+            onLook={() => undefined}
+            onShowInList={() => undefined}
+            onToggleParent={() => undefined}
+            onToggleRow={() => undefined}
+            rows={buildSankeyTree(inputs, left)}
+            scope={undefined}
+          />
+        </>
+      );
+    }
+    const view = await mount(<Filtering />);
+    const build = view.container.querySelector('[data-node="k:build"]') as HTMLElement;
+    build.focus();
+    await interact(() => build.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(view.container.querySelector('[data-following]')).not.toBeNull();
+    expect(view.container.querySelectorAll('[data-faded]').length).toBeGreaterThan(0);
+    await interact(() => (view.container.querySelector('[data-leave]') as HTMLElement).click());
+    // the node is gone: nothing is followed, nothing is faded, the readout is the plain one
+    expect(view.container.querySelector('[data-node="k:build"]')).toBeNull();
+    expect(view.container.querySelector('[data-following]')).toBeNull();
+    expect(view.container.querySelectorAll('[data-faded]').length).toBe(0);
+    expect(view.container.querySelector('[data-sankey-readout]')?.textContent).toBe(
+      'Tap or focus a node or a flow to follow it.',
+    );
+    // focus is on something that exists
+    expect((document.activeElement as HTMLElement | null)?.closest('[data-node]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('puts every word inside the picture, for one ferret and a pack, from 320 to 1280 px', async () => {
+    for (const width of [320, 390, 559, 560, 700, 1280]) {
+      for (const from of [inputs, pack3]) {
+        widthOf(width);
+        const { view } = await render({ from, look: 'diagram' });
+        const svg = view.container.querySelector('svg') as SVGSVGElement;
+        const [, , boxW, boxH] = (svg.getAttribute('viewBox') ?? '0 0 0 0').split(' ').map(Number) as [
+          number,
+          number,
+          number,
+          number,
+        ];
+        for (const text of svg.querySelectorAll('text')) {
+          const x = Number(text.getAttribute('x'));
+          const y = Number(text.getAttribute('y'));
+          expect(x).toBeGreaterThanOrEqual(0);
+          expect(x).toBeLessThanOrEqual(boxW);
+          // the middle of a line of text is inside the box: its top is a little above it
+          expect(y - 7).toBeGreaterThanOrEqual(-0.5);
+          expect(y + 7).toBeLessThanOrEqual(boxH + 0.5);
+          // a name drawn left of its x does not run past the right edge
+          const name = [...text.childNodes].find(child => child.nodeType === 3)?.textContent ?? '';
+          expect(x + name.length * 6.4).toBeLessThanOrEqual(boxW + 1);
+        }
+        await view.unmount();
+      }
+    }
   });
 
   it('runs top to bottom on a phone, the list first and the diagram one tap away', async () => {
