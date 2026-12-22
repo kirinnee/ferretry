@@ -6,9 +6,9 @@ import { daemonEnd } from '../support/phone-lane.ts';
 
 /**
  * THE CALLS IN FLIGHT BELONG TO THE WORKER, NOT TO A LINK, as `phoneLane` (the one composition `fyw run` calls) builds it: every link
- * it serves is given the SAME `Flights`, which `phoneLane` made itself. (A real child that outlives its link cannot be made here:
- * Bun reports a killed call at the child's exit, so the count is freed at once; the behaviour over a redial is proved in
- * `phone-serve.test.ts` with a `Flights` shared by two links.)
+ * it serves is given the SAME `Flights`, which `phoneLane` made itself. (A call that outlives its link cannot be made here: on Bun
+ * a killed call settles when the kill is SENT, so the count is freed at once while the child ends a moment later; the behaviour over a
+ * redial is proved in `phone-serve.test.ts` with a `Flights` shared by two links. What protects a close or a redial is the kill.)
  */
 describe('one set of calls in flight for the whole worker, through the composition', () => {
   test('every link gets the same Flights, made by the composition; another worker has its own', () => {

@@ -28,7 +28,7 @@ describe('the calls in flight, counted outside any phone', () => {
     expect([flights.count('a'), flights.count('b'), flights.total]).toEqual([2, 1, 3]);
   });
 
-  test('a call is counted until it SETTLES (its child has ended), then freed; a call that throws is freed too', async () => {
+  test('a call is counted until it SETTLES, then freed; a call that throws is freed too', async () => {
     const flights = new Flights(1, 5);
     const one = hung();
     const running = flights.start('a', () => one.promise);

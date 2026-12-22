@@ -18,8 +18,9 @@ export interface Listed extends Phone {
  * this; the worker (`serve.ts`) knows nothing of adb or idb. Every call returns the value or ONE sentence and never throws. Every
  * phone id the worker passes was listed by `list` and opened by this link: the worker checks that before it calls.
  *
- * EVERY CALL TAKES A `signal`: when it fires (the phone was closed, the link ended) the tool call is KILLED, and the call settles
- * only once its child process has ended, which is what the worker's count of calls in flight waits for.
+ * EVERY CALL TAKES A `signal`: when it fires (the phone was closed, the link ended) the tool call is KILLED. The call settles when the
+ * kill is SENT (under 1 ms on Bun 1.4.4) and its child ends a moment later: what protects a close or a redial is the kill, not the count
+ * of calls in flight, which waits for the call to settle.
  */
 export interface PhoneBackend {
   /** The phones that are running and ready now (a stopped emulator or simulator is not here). */

@@ -2,8 +2,8 @@
  * THE CALLS IN FLIGHT, counted OUTSIDE any open phone. A call to a tool (`adb`) is a child process that can run for 10 to 20 s, and a
  * daemon can open, ask and close the same phone as fast as it likes: limits that live on an open phone's own record are thrown away
  * with it by `close` while its child still runs. So the count is kept here, by phone id and for the whole worker, and a call is
- * counted until its promise SETTLES, which for a driver is when the child has ended (an aborted call settles when its child is
- * killed). One `Flights` belongs to the worker (`phoneLane`), not to one link: after a redial the next link starts over the old
+ * counted until its promise SETTLES (a killed call settles when the kill is SENT and its child ends a moment later: what protects a
+ * close or a redial is the kill, not this count). One `Flights` belongs to the worker (`phoneLane`), not to one link: after a redial the next link starts over the old
  * children, never fresh.
  */
 export const MAX_FLIGHTS_PER_PHONE = 4;
@@ -18,7 +18,7 @@ export class Flights {
     private readonly inAll: number = MAX_FLIGHTS_IN_ALL,
   ) {}
 
-  /** Calls running now for one phone (a call that was aborted still counts until its child has ended). */
+  /** Calls running now for one phone (a call that was aborted still counts until it has settled). */
   count(phone: string): number {
     return this.#byPhone.get(phone) ?? 0;
   }

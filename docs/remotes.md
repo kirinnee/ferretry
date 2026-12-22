@@ -273,9 +273,9 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
   position is ever logged. A phone whose screenshots fail three times in a row is `ended` for that phone only; the other phones and the
   browsers on the same link go on. A frame the daemon sends that the channel cannot read, or a lane that ends while the link is up,
   is a link fault (the loop dials again), exactly as for the `processes` lane. **Tool calls are counted outside any open phone**: at most
-  4 `adb` calls run for one phone and 24 for the whole worker, a call counts until its child process has **ended**, a new `open` of a
+  4 `adb` calls run for one phone and 24 for the whole worker, a call counts until it has **settled**, a new `open` of a
   phone whose last calls are still ending is refused with a sentence, and the count belongs to the worker, not to a link, so a redial
-  starts over the old children, never fresh. A close and the end of the link **kill** the `adb` children made for them (SIGKILL), and a call counts until its child has ended.
+  starts over the old children, never fresh. A close and the end of the link **kill** the `adb` children made for them (SIGKILL). **A killed call settles when the kill is sent, and its child ends a moment later (on Bun 1.4.4 under 1 ms apart): what protects a close or a redial is the kill, not the count.**
   **That does not call back what the phone already has**: a tap or a key already handed to the phone may still happen, and a screen dump
   already started on the phone may keep running there for a moment, so a text-tree read straight after can be refused by the phone ("could
   not get idle state") and a second try some seconds later works. A tree read is given up after 9 s, before the daemon's own 10 s wait, so
@@ -303,7 +303,8 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
   (a corner and a size, never two corners; Android's `[l,t][r,b]` is converted). Labels are cleaned and cut like names, at most 500 rows,
   and the whole message is cut to fit 64 KiB (a tree is read from the top).
 - **Declared gaps of the Android driver.** Typed text stands in `adb`'s arguments for a moment, where other users of the worker machine
-  can see it (`ps`); use a machine nobody else uses, and never type a secret into a phone from here.
+  can see it (`ps`); use a machine nobody else uses, and never type a secret into a phone from here. If `adb` on the worker is a wrapper
+  script that starts another program, only the script is killed, not what it started.
 - **Proof.** Unit tests of the worker's parts and a **real-daemon integration test** (`packages/plugins/devices/tests/integration/worker-phones.test.ts`:
   the real Remotes and Devices plugins, the real phones lane of the worker, `androidSystem` running real programs, only `adb` a small shell
   script that records its argv). **Proved on a real emulator on GitHub's standard Linux runner, not on a real phone**: a workflow that exists only
