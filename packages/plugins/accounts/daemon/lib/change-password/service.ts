@@ -106,6 +106,7 @@ const HOW_TO = 'Open the request and choose Change it or Not now. Nothing change
 const LIMIT_WORDS = 'You have asked for a password change 10 times in the last hour. Wait, or ask the owner.';
 const NO_ACCOUNT = 'No account like that is saved on this machine. Ask the owner which account to change.';
 const NEVER_WORDS = 'The owner set this account to Never for ferrets, so nothing was asked.';
+const NOT_A_SITE_WORDS = 'An SSH key account is not a website sign-in, so there is no website password to change.';
 const NO_PASSWORD_WORDS = 'This account holds no password, so there is nothing to change.';
 const BUSY_WORDS = 'A change of this account is already running. Wait for it to end.';
 const READ_WORDS = 'The accounts cannot be read right now; ask the owner to check Settings.';
@@ -268,6 +269,8 @@ export class PasswordChanges {
     if ((await this.deps.switchOf(account.id)) === 'never') return { ok: false, why: NEVER_WORDS };
     const key = list.keys.get(account.id);
     if (key === undefined) return { ok: false, why: NO_ACCOUNT };
+    // Only a login account has a website password; an SSH key account never does, whatever else it holds. (A Git account is not on this list at all.)
+    if (account.kind === 'ssh-key') return { ok: false, why: NOT_A_SITE_WORDS };
     if (!account.fields.password) return { ok: false, why: NO_PASSWORD_WORDS };
     const host = hostOf(
       list.signIns.filter(signIn => signIn.account === account.id),
