@@ -117,6 +117,22 @@ describe('what a tab says it is doing', () => {
     }
   });
 
+  it('says in the tab’s tooltip why a page has a globe and not its own icon', async () => {
+    const { tabNote } = await import('../../../src/shell/ferret-workspace-model.ts');
+    expect(tabNote({ key: 'k', label: 'Docs', iconNote: 'page icon not shown: over 8 KiB' } as never)).toBe(
+      'page icon not shown: over 8 KiB',
+    );
+    expect(
+      tabNote({
+        key: 'k',
+        label: 'Docs',
+        opener: 'Kit',
+        inUse: true,
+        iconNote: 'no page icon (the page names none)',
+      } as never),
+    ).toBe('Opened by Kit · in use · no page icon (the page names none)');
+  });
+
   it('falls back to the globe when the favicon will not decode', async () => {
     const view = await mount(render());
     try {

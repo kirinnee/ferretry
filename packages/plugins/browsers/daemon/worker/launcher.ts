@@ -36,6 +36,7 @@ import type { ListenerProverPort } from './control/adapters/listener-prover.ts';
 import type { BrowserDisplayPort } from './control/adapters/login-runtime.ts';
 import { ProxySignInRelay } from '../proxy/adapters/sign-in-relay.ts';
 import { BrowserWorkerClient, type StartWorker, type WorkerClientOptions } from './client.ts';
+import type { IconMemory } from './icon-memory.ts';
 
 /** Launches ONE identity's Chrome — in the machine's Browser mode (headless by default; a real
  * window when the owner asked for one), over that identity's own profile, shared by every session that uses the
@@ -81,6 +82,8 @@ export interface SessionBrowserModeOptions {
    * BEFORE the profile is leased like today's `worker.kind === 'missing'`; `undefined` when it can.
    */
   readonly workerRefusal?: () => string | undefined;
+  /** This identity's memory of page icons (kept per identity, beside its profile): the same memory for every launch of it. Absent: no icon is remembered. */
+  readonly icons?: (identity: string) => IconMemory;
   /** Scope-mode wrappers exec in place, preserving Chrome's PID, lease and DevTools fds 3/4. */
   readonly limits?: { browserCommand(command: readonly string[]): Promise<readonly string[]> };
   /** This machine's Browser mode right now. Absent means headless, which is what every daemon ran before. */
@@ -188,6 +191,12 @@ export interface LauncherPorts {
   readonly fetch: FetchPort;
   readonly host: Pick<BrowserHost, 'platform' | 'arch' | 'exists' | 'which'>;
 }
+
+/** The icon memory option for a worker of `identity`, when the daemon keeps one. */
+const iconsOf = (modes: SessionBrowserModeOptions, identity: string): { readonly icons?: IconMemory } => {
+  const icons = modes.icons?.(identity);
+  return icons === undefined ? {} : { icons };
+};
 
 export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
   private readonly remoteLaunches: RemoteLaunches;
@@ -320,6 +329,7 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
           // Two Chromes number their pages alike: another identity's ids carry its name, so they never meet.
           ...(identity === DEFAULT_BROWSER_IDENTITY ? {} : { pagePrefix: `${identity}-` }),
           readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
+          ...iconsOf(this.modes, identity),
           ...(this.modes.stageDirectory === undefined ? {} : { stageDirectory: this.modes.stageDirectory }),
         });
       } catch (error) {
@@ -444,6 +454,7 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
           clock: this.ports.clock,
           endpoint: 'remote',
           readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
+          ...iconsOf(this.modes, identity),
           lostSentence: `The machine "${machine}" went offline, so its browser ended.`,
         });
       } catch (error) {

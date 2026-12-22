@@ -991,12 +991,13 @@ export class TmuxRunner implements Runner {
         );
       return;
     }
-    const pane = await this.guardedPane(handle, ferret);
-    // The caller's last word, synchronous, after every read of this binding and with nothing awaited before the send.
-    if (options?.last?.() === false) throw new PaneNotReadyError('the key was called off at the last moment', 'busy');
+    // The caller's last word is run by the binding itself, inside its write, after EVERY read the write makes (the pane
+    // metadata is read again there) and immediately before tmux gets the key, with nothing awaited between.
+    const pane = await this.guardedPane(handle, ferret, undefined, options?.last);
     try {
       await this.controller(pane.port, handle).sendKey(pane.session, key);
     } catch (error) {
+      if (pane.calledOff()) throw new PaneNotReadyError('the key was called off at the last moment', 'busy');
       throw typedNotLost(error, { ...pane.written(), typings: 0 });
     }
   }
@@ -1093,8 +1094,12 @@ export class TmuxRunner implements Runner {
     ferret?: FerretId,
     /** Text every write of this binding requires to still be on the screen, re-proved by tmux in the write itself. */
     onScreen?: readonly string[],
+    /** A synchronous last word on a write: run right before tmux gets it, after every read of the write; `false` sends nothing. */
+    last?: () => boolean,
   ): Promise<{
     readonly port: TmuxCommandPort;
+    /** Whether the `last` look called a write off (it was not sent). */
+    readonly calledOff: () => boolean;
     /** Whole rows every LATER write of this binding requires on screen too, learned from the frame that recognised the dialog. */
     readonly expectRows: (rows: readonly string[]) => void;
     readonly session: string;
@@ -1132,6 +1137,7 @@ export class TmuxRunner implements Runner {
     let typings = 0;
     let refused: RefusalCode | undefined;
     let blocked: BindingBlock | undefined;
+    let calledOff = false;
     let onScreenRows: readonly string[] = [];
     /** After the server's guard refused a write: `moved` when only the cursor row differs from the bound pane. */
     const whyRefused = async (): Promise<BindingBlock> => {
@@ -1180,6 +1186,11 @@ export class TmuxRunner implements Runner {
             ),
           );
           if (guarded === undefined) return { code: 1, stdout: '', stderr: 'the ferret pane binding changed' };
+          // THE last step: the caller's synchronous look, after the metadata read above, with nothing awaited before the send.
+          if (last?.() === false) {
+            calledOff = true;
+            return { code: 1, stdout: '', stderr: 'the write was called off at the last moment' };
+          }
           const result = await this.options.tmux.execute(guarded);
           if (result.stdout.includes(GUARD_REFUSED)) {
             blocked ??= await whyRefused();
@@ -1210,6 +1221,7 @@ export class TmuxRunner implements Runner {
       },
       session: original.session,
       sleep: guard.sleep,
+      calledOff: () => calledOff,
       written: () => ({ typings, refused, blocked }),
     };
   }

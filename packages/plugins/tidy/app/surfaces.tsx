@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type ScratchPlanView, type ScratchSweepView, SCRATCH_PATH } from '../contract/index.ts';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
+import { type ScratchPlanView, type ScratchSweepView, TidyEndpoints } from '../contract/index.ts';
 import { TidyView } from './view.tsx';
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Settings › Tidy: reads the plan once, and clears on the owner's word (a sweep that ignores the automatic switch). */
 export function tidySettings(client: PluginClient) {
+  const api = endpointsClient(TidyEndpoints, client);
   return function TidySettings() {
     const [plan, setPlan] = useState<readonly ScratchPlanView[] | undefined>(undefined);
     const [error, setError] = useState<string | undefined>(undefined);
@@ -15,7 +16,7 @@ export function tidySettings(client: PluginClient) {
 
     const read = useCallback(async () => {
       try {
-        setPlan(await client.call<readonly ScratchPlanView[]>(`GET ${SCRATCH_PATH}`));
+        setPlan(await api.scratchPlan());
         setError(undefined);
       } catch (cause) {
         setError(messageOf(cause));
@@ -26,7 +27,7 @@ export function tidySettings(client: PluginClient) {
     const sweep = useCallback(async () => {
       setSweeping(true);
       try {
-        setLast(await client.call<ScratchSweepView>(`POST ${SCRATCH_PATH}`, { body: { force: true } }));
+        setLast(await api.sweep({ body: { force: true } }));
         await read();
       } catch (cause) {
         setError(messageOf(cause));

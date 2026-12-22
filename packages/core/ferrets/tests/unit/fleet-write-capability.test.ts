@@ -55,8 +55,6 @@ const RULING: Readonly<Record<string, 'use' | 'configure'>> = {
   'POST /v1/ferrets/:ferretId/fork': 'configure',
   'POST /v1/ferrets/:ferretId/move': 'configure',
   'POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs': 'configure',
-  'POST /v1/ferrets/:ferretId/handover': 'configure',
-  'POST /v1/ferrets/:ferretId/handover/cancel': 'configure',
   'POST /v1/ferrets/:ferretId/conversion-preview': 'configure',
   'POST /v1/ferrets/:ferretId/revoke-credential': 'configure',
   'POST /v1/restarts': 'configure',
@@ -125,9 +123,7 @@ const GAP = (proposed: string) => `GAP for the owner: not named by the ruling; p
 const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda': AGENDA,
-  'POST /v1/ferrets/:ferretId/agenda/replies': AGENDA,
   'PUT /v1/ferrets/:ferretId/agenda/:id': AGENDA,
-  'PUT /v1/ferrets/:ferretId/agenda/:id/seen': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),
   'POST /v1/ferrets/:ferretId/attachments': GAP('fleet.use (an attachment is part of a send)'),

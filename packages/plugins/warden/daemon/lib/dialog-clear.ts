@@ -149,6 +149,12 @@ export interface DialogClearPorts {
   screenState?(sessionId: string): Promise<ScreenState>;
   /** `[dialogId]` per ferret already keyed this episode. */
   readonly memory: MachineMembersStore;
+  /**
+   * The receipts ANOTHER clearer kept before this one existed (the shared one's, under its own ref), read and never written: a screen
+   * it keyed is a screen this clearer must not key again, whether it holds the episode or the bare dialog id. When they cannot be read,
+   * nothing new is pressed (unsure: a missed key is acceptable, a second one is not). Absent: there are none.
+   */
+  readonly inherited?: Pick<MachineMembersStore, 'read'>;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
 
@@ -185,6 +191,9 @@ export class WardenDialogClear {
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: dialogs, cleared: 0 };
       const rules = await this.ports.rules();
       const memory = await this.ports.memory.read();
+      // What another clearer keyed before this one (one read per look); `undefined`: it could not be read, so nothing new is pressed.
+      const earlier = await this.ports.inherited?.read().catch((): undefined => undefined);
+      const earlierUnknown = this.ports.inherited !== undefined && earlier === undefined;
       // What is on disk NOW: the write-ahead of a receipt (before its keys) moves it, and the last write is compared with it.
       let onDisk: Record<string, readonly string[]> = memory;
       const next: Record<string, readonly string[]> = {};
@@ -237,7 +246,9 @@ export class WardenDialogClear {
         // A receipt is the screen's episode, or the BARE dialog id an older clearer wrote before the episode was keyed by its words:
         // that one names the same screen, and when unsure the screen is taken as keyed already (a missed key, never a second one).
         const receipt = memory[sessionId]?.[0];
-        if ((receipt === episode && !toldBefore) || receipt === dialog.id) {
+        // ...or what another clearer left for it, by the same comparison (this one's own record of it is written below).
+        const older = earlier?.[sessionId]?.[0];
+        if ((receipt === episode && !toldBefore) || receipt === dialog.id || older === episode || older === dialog.id) {
           // Keyed already. Still on screen: the keys failed, and the owner is told once. Gone from it: they worked.
           const frame = await this.ports.frame(sessionId);
           const reported = memory[sessionId]?.[1] === FAILED;
@@ -255,6 +266,11 @@ export class WardenDialogClear {
             toTell.push(watched);
           }
           completed[sessionId] = next[sessionId]!;
+          continue;
+        }
+        if (earlierUnknown) {
+          // Unsure whether the older clearer keyed this screen: nothing is pressed, and the owner is told.
+          toTell.push(watched);
           continue;
         }
         if (driven) {

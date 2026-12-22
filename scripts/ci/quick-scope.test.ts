@@ -36,7 +36,15 @@ const workspace = (): { fx: Fixture; base: string } => {
     { id: 'kern', core: true, ...withTest() },
   ]);
   fixtures.push(fx);
-  fx.write('config/test-groups.json', JSON.stringify({ unit: [{ name: 'all', prefixes: ['packages/'] }], int: [] }));
+  fx.write(
+    'config/test-groups.json',
+    JSON.stringify({ unit: [{ name: 'all', prefixes: ['packages/'] }], scripts: [{ name: 'scripts-1' }], int: [] }),
+  );
+  // group-files.sh holds a group to its measured seconds: an empty table weighs every file nothing.
+  fx.write(
+    'config/test-seconds.tsv',
+    '# one row per tier so no tier reads as unmeasured\nunit\t1\tdummy.test.ts\nint\t1\tdummy.test.ts\nscripts\t1\tdummy.test.ts\n',
+  );
   fx.write('docs/note.md', 'x\n');
   git(fx.root, 'init', '--quiet', '--initial-branch=main');
   // The real scripts, reached through a link the fixture repository does not track.
@@ -107,9 +115,8 @@ test('a SCOPED run lists the changed plugin, what mentions it and the platform t
   expect(has(lines, 'DRY RUN unit test files: 3')).toBe(true);
   // Everything that judges the whole repository still runs, and the proofs say what they are.
   expect(has(lines, 'DRY RUN scope mode: scoped')).toBe(true);
-  expect(has(lines, 'DRY RUN always-run parts: format gates build guards scripts')).toBe(true);
+  expect(has(lines, 'DRY RUN always-run parts: format gates typecheck build guards scripts-1')).toBe(true);
   expect(has(lines, 'DRY RUN check.ts guarantees --strict --tier unit --existence-only')).toBe(true);
-  expect(has(lines, 'DRY RUN check.ts parity-ticks --tier unit')).toBe(true);
   expect(has(lines, 'coverage ledger: SCOPED')).toBe(true);
   expect(has(lines, 'NOT the complete unit production ledger')).toBe(true);
   expect(has(lines, 'complete unit production ledger') && !has(lines, 'ledger: complete')).toBe(true);
@@ -135,9 +142,6 @@ test('a change outside the plugins is FULL: every unit test, the complete ledger
   expect(has(lines, 'DRY RUN scope mode: full')).toBe(true);
   expect(
     has(lines, 'DRY RUN check.ts guarantees --strict --tier unit --results coverage/unit --results coverage/scripts'),
-  ).toBe(true);
-  expect(
-    has(lines, 'DRY RUN check.ts parity-ticks --tier unit --results coverage/unit --results coverage/scripts'),
   ).toBe(true);
   expect(has(lines, 'DRY RUN coverage ledger: complete unit production ledger')).toBe(true);
   expect(has(lines, 'SCOPED')).toBe(false);
@@ -225,6 +229,7 @@ test('a SCOPED run that skips every plugin of a group plans the other groups and
         { name: 'c-only', prefixes: ['packages/plugins/c/'] },
         { name: 'rest', prefixes: ['packages/'] },
       ],
+      scripts: [{ name: 'scripts-1' }],
       int: [],
     }),
   );
@@ -265,6 +270,7 @@ test('a group with no test file at all still fails, scoped or not', () => {
         { name: 'nothing', prefixes: ['packages/plugins/zz/'] },
         { name: 'rest', prefixes: ['packages/'] },
       ],
+      scripts: [{ name: 'scripts-1' }],
       int: [],
     }),
   );

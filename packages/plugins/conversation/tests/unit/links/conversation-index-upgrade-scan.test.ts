@@ -38,8 +38,8 @@ function fixture() {
   return { sqlite, history, make };
 }
 
-/** A cached /rename in the middle of a long transcript, and an index made before the title rule changed. */
-async function upgraded() {
+/** A cached /rename in the middle of a long transcript, and an index waiting for a complete read. */
+async function incomplete() {
   const f = fixture();
   const seed = f.make();
   f.history.set(path, talk('Why do Mac builds fail after upgrading Xcode?') + pad + talk('Check this build'));
@@ -49,7 +49,7 @@ async function upgraded() {
   f.history.append(path, pad + talk('Follow up on this build', later));
   await seed.refresh();
   expect(seed.get('claude-code', id)?.row.title).toBe(custom);
-  f.sqlite.run("DELETE FROM meta WHERE k = 'title_rule'");
+  f.sqlite.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
   return f;
 }
 
@@ -57,7 +57,7 @@ const stamp = (f: ReturnType<typeof fixture>) =>
   f.sqlite.query<{ size: number }>('SELECT size FROM conv').map(row => row.size === -1);
 
 test('a full scan that ends early keeps the cached /rename and leaves the row for the next refresh', async () => {
-  const f = await upgraded();
+  const f = await incomplete();
   const size = f.history.files.get(path)!.bytes.length;
   const cut = 20_000;
   const real = f.history.read.bind(f.history);
@@ -82,7 +82,7 @@ test('a full scan that ends early keeps the cached /rename and leaves the row fo
 });
 
 test('a full scan of a file that changed while it was read keeps the cached /rename and leaves the row stale', async () => {
-  const f = await upgraded();
+  const f = await incomplete();
   const size = f.history.files.get(path)!.bytes.length;
   const real = f.history.read.bind(f.history);
   f.history.read = async (p, offset, length) => {
@@ -106,7 +106,7 @@ test('a whole scan that completes still remakes the fallback title', async () =>
   f.history.set(path, talk('Why do Mac builds fail after upgrading Xcode?') + pad + talk('Check this build'));
   await seed.refresh();
   f.sqlite.run('UPDATE conv SET file_title = ?', ['Why Do Mac Builds Fail']);
-  f.sqlite.run("DELETE FROM meta WHERE k = 'title_rule'");
+  f.sqlite.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
   const next = f.make();
   await next.refresh();
   expect(next.get('claude-code', id)?.row.title).toBe(fallback);
@@ -119,7 +119,7 @@ test('a stale transcript whose widened tail already holds the whole file is read
   const quiet = (claudeRecord('assistant', 'Padding '.repeat(1000), at) + '\n').repeat(100);
   f.history.set(path, talk('Why do Mac builds fail after upgrading Xcode?') + quiet);
   await seed.refresh();
-  f.sqlite.run("DELETE FROM meta WHERE k = 'title_rule'");
+  f.sqlite.run('UPDATE conv SET size = -1, mtime_ms = -1, scanned = 0');
   f.history.resetReads();
   const next = f.make();
   await next.refresh();

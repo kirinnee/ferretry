@@ -18,6 +18,23 @@ guesswork.
 
 ---
 
+## Start with behaviour
+
+- **Test at the door first.** Exercise the package's public entry point before testing each internal file separately;
+  add a lower-level case when it proves a distinct behaviour or failure.
+- **One test world per package.** Share the package's setup and collaborators instead of building a new rig in every file.
+- **A review finding becomes a case in the existing file.** Extend the behaviour's suite rather than creating a file
+  named after a review round.
+- **A line counts if any blocking test runs it** is the target rule; the ledgers still judge per tier until changed.
+
+**Keep test additions proportionate.** On pull requests into `rebuild/5.0-after`, `scripts/ci/size-churn.ts` requires a
+non-empty explanation under `## Test size` in the PR body when added test lines exceed added product lines and at least
+200 test lines are added (`TEST_ADDED_FLOOR`). Below 200 added test lines the rule does not apply. These are additions,
+not net changes: deletions do not offset them, and unchanged renames add no lines. Both counts use the size/churn source classifier: `.ts`/`.tsx` files in
+`test`/`tests`, `testing`, `__tests__` and `fixture`/`fixtures` paths, plus `.test.ts(x)`/`.spec.ts(x)`, count as tests (including support code);
+the remaining source files count as product. Generated files, `node_modules`, `migration/`, declarations and non-source
+files count toward neither side. The existing node proof and CI Folder Checks run this rule.
+
 ## The Test Pyramid
 
 ```text
@@ -105,7 +122,7 @@ blocking file names what it dropped. The first one is `nav-cache` (Back, reload 
 `tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix. The same shape (the rig takes the part of
 the matrix a file runs, so both files assert the same things) holds `packages/app`'s `round-safe-settings` (blocking: Gen Z and Neumorphism, 390, light; ~1,690 s down to ~300 s) and
 `step-frame-centred` (blocking: 1440, light; ~700 s down to ~110 s), measured 2026-12-08 for the nightly's 60-minute cap.
-The onboarding step pages follow it too: `packages/plugins/onboarding`'s `agents-step` (~1,450 s under CI load, blocking: every state at 390 light and 1440 dark in Studio and Gen Z, ~50 s) and `packages/plugins/projects`'s `first-ferret-step` (~1,270 s, the same shape, ~50 s) keep the FULL matrix (every style x default palette x light + dark x four widths, and every palette on one style) in `tests/realworld/`, which the Realworld workflow runs nightly (~09:17 UTC) and on a manual dispatch; their shared rigs are `tests/integration/support/*-rig.ts`. `packages/plugins/onboarding`'s `sign-in-step` (the Sign in page, its Antigravity row and its built-in row: three matrices, 28 tests, ~1,800 s and the file timeout in the six-shard verdict run 48298861982) is moved the same way: blocking = every state at 390 light and 1440 dark in Studio and Gen Z (26 tests, ~120 s), full matrix in `tests/realworld/sign-in-step.visual.test.ts`, rig `tests/integration/support/sign-in-step-rig.ts`.
+The onboarding step pages follow it too: `packages/plugins/onboarding`'s `agents-step` (~1,450 s under CI load, blocking: every state at 390 light and 1440 dark in Studio and Gen Z, ~50 s) keeps the FULL matrix (every style x default palette x light + dark x four widths, and every palette on one style) in `tests/realworld/`, which the Realworld workflow runs nightly (~09:17 UTC) and on a manual dispatch; their shared rigs are `tests/integration/support/*-rig.ts`. (`packages/plugins/projects`'s `first-ferret-step`, the same shape, was deleted with its rig and its nightly copy on 2026-12-21: visual-cut-1.) `packages/plugins/onboarding`'s `sign-in-step` (the Sign in page, its Antigravity row and its built-in row: three matrices, 28 tests, ~1,800 s and the file timeout in the six-shard verdict run 48298861982) is moved the same way: blocking = every state at 390 light and 1440 dark in Studio and Gen Z (26 tests, ~120 s), full matrix in `tests/realworld/sign-in-step.visual.test.ts`, rig `tests/integration/support/sign-in-step-rig.ts`.
 
 **A fixture never hands a daemon a port it guessed.** Probing a free port, closing it and passing the number
 on is a check-then-use race: a parallel test file or the kernel's outgoing-connection ports can take the
@@ -119,13 +136,13 @@ reads `.port`. `scripts/validate/test-tiers.sh` refuses a `freeLoopbackPort`/`fr
 `task test` runs the three blocking tiers; `task test:realworld` runs the fourth on request. `task test:coverage` runs every coverage-capable suite and writes
 lcov + text reports under `coverage/<tier>/`.
 
-**The ledgers are disjoint on purpose.** Each `bunfig.*.toml` sets
-`coveragePathIgnorePatterns` so a tier is only ever credited for the code it is responsible for:
+**The ledgers currently judge each tier separately.** Until the target rule above is implemented, each `bunfig.*.toml` sets
+`coveragePathIgnorePatterns` so a tier is only credited for the code it is responsible for:
 the unit config ignores `src/adapters/**`, the integration config ignores `src/lib/**`, and
-every config ignores `bin/**` and `tests/**`. This means a number cannot be inflated by
-accident — you cannot reach 100% on the domain by exercising it through an adapter test, and an
-adapter cannot borrow coverage from the domain. If a line is uncovered in its own ledger, it is
-genuinely untested.
+every config ignores `bin/**` and `tests/**`. A domain line exercised through an adapter test still does not satisfy
+the unit ledger, and an adapter cannot borrow coverage from the domain. A line uncovered in its tier's ledger still
+fails that ledger, even when another blocking tier runs it. These checks have not changed. An adapter's cases live in
+the integration tier only; never copy them to unit.
 
 **CI runs the unit and integration tiers in test groups, judged per file.** `config/test-groups.json`
 splits each tier into shares that run as isolated parallel processes in one job (`./scripts/ci/test.sh <unit|int> <group>`); each test
@@ -142,12 +159,21 @@ it. Locally, `task test` still runs each tier serially and judges it the same wa
 **A new plugin's integration tests need no edit to `config/test-groups.json`.** A file's group is decided by
 `scripts/ci/test-group-owners.ts`, the one answer both `scripts/ci/group-files.sh` (the runner) and
 `scripts/validate/test-tiers.sh` (the gate) read: (1) a **pin**, a group `prefixes` entry the file starts with
-(kept where measured test time balanced the shards); else (2) for an **int** file under `packages/core/<id>/` or
+(kept where measured test time balanced the shards; in the **int** tier the LONGEST matching prefix owns the file, so one slow
+file can be placed by name inside a folder pin, and two groups pinning the same longest prefix is the gate's failure; the unit
+tier still nests, first owner wins); else (2) for an **int** file under `packages/core/<id>/` or
 `packages/plugins/<id>/`, the **folder's stable hash**: the first four bytes of `sha256("packages/plugins/<id>")`
 mod the number of groups that set `"folderDefault": true` (their names sorted, so file order never moves a folder).
 The whole plugin lands in one group, as the ledger needs. To put a folder somewhere on purpose, add a pin. A file
 no pin claims outside those folders (`packages/app`, `packages/std`, …) is in no group and the gate fails it, so
 does a file two pins claim.
+
+**A group has a wall-time budget: 780 s of measured test time.** A group is one bun process (or one pool slot), so its wall time is the
+sum of its files' seconds. `config/test-seconds.tsv` holds those seconds per file (unit, int and scripts rows, from real runs;
+`bun scripts/ci/test-seconds.ts refresh <table> <tier> <junit.xml…>` rewrites a tier), `group-files.sh` FAILS a group whose files add
+up past 780 s and names the group, and `bun scripts/ci/test-seconds.ts budget <unit|int|scripts>` prints every group with its seconds
+and each CI job's total. A file with no row weighs the tier's mean, so a new file is counted, never free. Drift is therefore a red with a
+name the day a group crosses the line, and the fix is a move in `config/test-groups.json` (or a refreshed table), not a slow train.
 
 **A pull request into `rebuild/5.0-after` that only touches plugins runs a SCOPED unit tier** (the changed plugins, their dependents and
 every platform package; `scripts/ci/scope.ts`, [CI/CD](../ci-cd/index.md)). The ledger is then judged for the packages that ran and says

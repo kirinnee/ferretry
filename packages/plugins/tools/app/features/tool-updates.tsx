@@ -4,10 +4,18 @@
  * that. Undo needs no look: it goes back to what ran before. The row changes at once; the daemon's answer corrects it.
  */
 import { SettingGroup } from '@ferretry/app';
+import { endpointsClient } from '@ferretry/kernel/manifest';
 import { Badge, browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
-import { buildWords, type ToolApproval, type ToolBuild, type ToolUpdateRow } from '../../contract/index.ts';
-import { readOffer, reasonOf, type ToolsClient, undoTool, updateTool } from '../lib/tools-api.ts';
+import {
+  buildWords,
+  isToolHeld,
+  ToolsEndpoints,
+  type ToolApproval,
+  type ToolBuild,
+  type ToolUpdateRow,
+} from '../../contract/index.ts';
+import { reasonOf, type ToolsClient } from '../lib/tools-api.ts';
 import { type UpdateAct as Act, updateView } from '../lib/tools-model.ts';
 import { Row } from './tool-row.tsx';
 import { useUpdates } from './use-updates.ts';
@@ -21,6 +29,7 @@ export function ToolUpdates({
   readonly project: string;
   readonly titleOf: (tool: string) => string;
 }) {
+  const api = endpointsClient(ToolsEndpoints, client);
   const { updates, reload } = useUpdates(client, project);
   const [acts, setActs] = useState<Readonly<Record<string, Act>>>({});
   const rows = (updates?.rows ?? []).filter(
@@ -37,7 +46,7 @@ export function ToolUpdates({
   const look = async (row: ToolUpdateRow) => {
     setAct(row.tool, { state: 'looking', kind: 'update' });
     try {
-      const offer = await readOffer(client, project, row.tool);
+      const offer = await api.offer({ quiet: true, query: { project, tool: row.tool } });
       setAct(row.tool, { state: 'confirm', kind: 'update', offer });
     } catch (reason) {
       setAct(row.tool, { state: 'failed', kind: 'update', words: reasonOf(reason) });
@@ -48,11 +57,11 @@ export function ToolUpdates({
     setAct(row.tool, { state: 'going', kind });
     let after: Act | undefined;
     try {
-      const held =
+      const answer =
         approve === undefined
-          ? await undoTool(client, { project, tool: row.tool })
-          : await updateTool(client, { project, tool: row.tool, approve });
-      if (held !== undefined) after = { state: 'held', kind, words: held };
+          ? await api.undo({ body: { project, tool: row.tool } })
+          : await api.update({ body: { project, tool: row.tool, approve } });
+      if (isToolHeld(answer)) after = { state: 'held', kind, words: answer.sentence };
     } catch (reason) {
       after = { state: 'failed', kind, words: reasonOf(reason) };
     }

@@ -45,17 +45,28 @@ type Node = { type: string; [key: string]: unknown };
 const isNode = (value: unknown): value is Node =>
   typeof value === 'object' && value !== null && typeof (value as Node).type === 'string';
 
-/** Every child node of `node`, in any property. */
-function* children(node: Node): Generator<Node> {
-  for (const [key, value] of Object.entries(node)) {
+/** Every child node of `node`, in any property, in order. */
+function childList(node: Node): Node[] {
+  const out: Node[] = [];
+  for (const key of Object.keys(node)) {
     if (key === 'parent') continue;
-    if (Array.isArray(value)) for (const item of value) if (isNode(item)) yield item;
-    if (isNode(value)) yield value;
+    const value = node[key];
+    if (Array.isArray(value)) for (const item of value) if (isNode(item)) out.push(item);
+    if (isNode(value)) out.push(value);
   }
+  return out;
 }
-function* descend(node: Node): Generator<Node> {
-  yield node;
-  for (const child of children(node)) yield* descend(child);
+function* children(node: Node): Generator<Node> {
+  yield* childList(node);
+}
+/** The node and everything under it, parents before children, in source order: a stack, so a deep tree costs no nested generators. */
+function* descend(root: Node): Generator<Node> {
+  const stack: Node[] = [root];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    yield node;
+    const kids = childList(node);
+    for (let index = kids.length - 1; index >= 0; index -= 1) stack.push(kids[index] as Node);
+  }
 }
 
 // Names that read the file system wherever they appear (the `.scan()` of a Bun.Glob included).

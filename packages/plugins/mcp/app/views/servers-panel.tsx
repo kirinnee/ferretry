@@ -9,18 +9,17 @@
  * It offers two slots (contract/slots.ts): `mcp.row` after each row's Check and Sign in, and `mcp.install` beside "Add…"
  * — where Catalogs draws "from Ines · v2", Share / Uninstall, and "Install from a file…".
  */
-import { daemonOfClient, PanelSlot } from '@ferretry/app';
+import { daemonOfClient, PanelSlot, useRead } from '@ferretry/app';
 import {
   ContextFailure,
   ContextFilterBar,
   contextEmptyCopy,
   ContextNote,
   Loading,
-  type ReadPress,
-  useContextRead,
+  loadFailureReason,
 } from '@ferretry/app/ui';
 import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   MCP_INSTALL_SLOT,
   MCP_ROW_SLOT,
@@ -70,24 +69,24 @@ export function McpServersPanel({
   searchDebounceMs,
   focusServer,
 }: McpServersPanelProps) {
-  const loader = useCallback(
-    async (_signal: AbortSignal, press: ReadPress) => await readFerretMcpServers(client, ferretId, press),
-    [client, ferretId],
-  );
-  const read = useContextRead(loader, true);
-  const { load, reload, refresh } = read;
-  const actions = useMcpServerActions({ client, machineName: MACHINE_NAME, ferretId, now }, refresh);
+  const {
+    value: inventory,
+    error,
+    reload,
+    refresh,
+  } = useRead(call => readFerretMcpServers(client, ferretId, call), [client, ferretId]);
+  const actions = useMcpServerActions({ client, machineName: MACHINE_NAME, ferretId, now }, () => void refresh());
   const daemon = daemonOfClient(client);
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<McpChip>('all');
   const [adding, setAdding] = useState(false);
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    if (focusServer === undefined || load.kind !== 'ready') return;
-    const server = load.value.servers.find(server => server.name === focusServer);
+    if (focusServer === undefined || inventory === undefined) return;
+    const server = inventory.servers.find(server => server.name === focusServer);
     if (server !== undefined)
       setShown(previous => (previous.has(server.id) ? previous : new Set([...previous, server.id])));
-  }, [load, focusServer]);
+  }, [inventory, focusServer]);
   // "Seen by" names runtimes in words: read their names once a details block is first opened.
   const runtimeNames = useRuntimeNames(client, shown.size > 0);
   const toggleDetails = (id: string): void =>
@@ -103,23 +102,23 @@ export function McpServersPanel({
       ferretId={ferretId}
       canControl={canControl}
       machineName={MACHINE_NAME}
-      onApproved={refresh}
+      onApproved={() => void refresh()}
     />
   );
 
-  if (load.kind === 'failed')
+  if (error !== undefined)
     return (
       <div className="flex min-w-0 flex-col gap-sm" data-mcp-panel="">
         {repoFilesBanner}
         <ContextFailure
           machineName={MACHINE_NAME}
           what="read this ferret’s MCP servers"
-          reason={load.reason}
-          onRetry={reload}
+          reason={loadFailureReason(error)}
+          onRetry={() => void reload()}
         />
       </div>
     );
-  if (load.kind !== 'ready')
+  if (inventory === undefined)
     return (
       <div className="flex min-w-0 flex-col gap-sm" data-mcp-panel="">
         {repoFilesBanner}
@@ -128,7 +127,6 @@ export function McpServersPanel({
     );
 
   const nowMs = now();
-  const inventory = load.value;
   const servers = sortedMcpServers(inventory.servers);
   const chips = mcpChips(servers, query, actions.checks, nowMs);
   const visible = visibleMcpServers(servers, query, chip, actions.checks, nowMs).filter(

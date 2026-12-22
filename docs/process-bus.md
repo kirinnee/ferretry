@@ -181,7 +181,8 @@ A process run without a jail is not sandboxed by these types.
 
 - A crash is an exit the host did not ask for, missed beats, or `unwell`.
 - **3 crashes in 10 minutes** → the host **parks** the process.
-  It is not restarted until the owner starts it, and every request to it answers `parked`.
+  It rests 5 minutes and is then tried again with a clean slate, for as long as it takes (an owner start tries at once).
+  While it is parked every request to it answers `parked`, the daemon log says so once per park, and `fy doctor` shows it as failing.
 - A drain, idle stop or owner stop never counts.
 - `ProcessStatus` gives the state, the budget and the last exit (a host sentence, never the process's output).
 
@@ -345,7 +346,8 @@ its wrappers there.
   is there for the doctor to show.
 - **Crashes.** Every end the host did not ask for counts: an exit, missed beats (the hello timeout too), `unwell`, `overflow`, a refused
   hello and a broken wire. A stop on request never counts. A restart waits 1 s, doubling to 30 s, and **waits for the old process to exit first**
-  (a new Tail host started while the old one was being torn down died on a locked database). The third crash in ten minutes parks it.
+  (a new Tail host started while the old one was being torn down died on a locked database). The third crash in ten minutes parks it;
+  it is tried again every 5 minutes.
   A pipe close gets a 1 s grace for the real exit code; a child still alive after that is ended and reaped as a counted `pipe-closed` crash.
 - **Numbers (S4).** The Tail host's slice: `MemoryHigh` 1.5 GiB and `MemoryMax` 2 GiB (G: one worst-case probe-load peak was 1.31 GB, never run
   in a slice), the default beat (the longest loop stall seen was ~110 ms, M). Lanes `translate 5, send 5, approval 2, mcp 3, stop 4` (G): the lanes

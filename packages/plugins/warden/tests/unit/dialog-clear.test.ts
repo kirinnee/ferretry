@@ -1987,3 +1987,92 @@ describe('a key is never sent twice: unknown reads, write-ahead receipts, older 
     should(source.match(/await commit\(\)/gu)).have.length(1);
   });
 });
+
+describe('a screen the shared clearer keyed before the upgrade is never keyed again by another feature’s clearer', () => {
+  const screen = SCREENS.find(value => value.rule === 'codex-hooks-review')!;
+
+  /** The first clearer's receipt for the screen (what `080-prompts` left under `warden:dialog-clear`). */
+  async function oldReceipt(): Promise<Record<string, readonly string[]>> {
+    const first = stand(fakePane(screen).ports);
+    await first.clear.clear([watched(screen)]);
+    return first.memory();
+  }
+
+  it('should press nothing for a screen the older clearer keyed (episode receipt), and keep its own record of it', async () => {
+    const before = await oldReceipt();
+    should(before.f1).not.equal(undefined);
+    const pane = fakePane(screen, { stuck: true });
+    const { clear, memory } = stand(pane.ports, BUILT_IN, { inherited: { read: async () => before } });
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed).eql([]);
+    should(memory().f1?.[0]).equal(before.f1?.[0]);
+  });
+
+  it('should press nothing for a screen the older clearer keyed under the BARE dialog id', async () => {
+    const pane = fakePane(screen, { stuck: true });
+    const { clear } = stand(pane.ports, BUILT_IN, { inherited: { read: async () => ({ f1: [screen.dialog.id] }) } });
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed).eql([]);
+  });
+
+  it('should press nothing, and tell the owner, when the older receipts cannot be read (unsure: never a second key)', async () => {
+    const pane = fakePane(screen, { stuck: true });
+    const { clear } = stand(pane.ports, BUILT_IN, {
+      inherited: {
+        read: async () => {
+          throw new Error('the older memory is unreadable');
+        },
+      },
+    });
+    const result = await clear.clear([watched(screen)]);
+    should(pane.state.pressed).eql([]);
+    should(result.toTell).eql([watched(screen)]);
+  });
+
+  it('should still key a screen the older clearer holds no receipt for (another ferret’s, or another screen’s)', async () => {
+    const pane = fakePane(screen);
+    const { clear } = stand(pane.ports, BUILT_IN, {
+      inherited: { read: async () => ({ f2: [screen.dialog.id], f1: ['someothersreen#1'] }) },
+    });
+    await clear.clear([watched(screen)]);
+    should(pane.state.pressed).eql(['Down', 'Down', 'Enter']);
+  });
+});
+
+describe('the dialog watch hands the clearer the ferrets whose screen it could not read', () => {
+  const screen = SCREENS.find(value => value.rule === 'codex-update')!;
+
+  it('should keep a receipt through a look on which that ferret’s prompt read failed, and not key the same screen again after', async () => {
+    const pane = fakePane(screen, { stuck: true });
+    const { clear, memory } = stand(pane.ports);
+    let unreadable: readonly string[] = [];
+    let shown: readonly WatchedDialog[] = [watched(screen)];
+    let remembered: Record<string, readonly string[]> = {};
+    const watch = new WardenDialogWatch({
+      dialogs: async () => ({ dialogs: shown, unreadable }),
+      memory: {
+        read: async () => remembered,
+        write: async next => {
+          remembered = next;
+        },
+      },
+      notices: { raise: async () => 'created', clear: async () => undefined },
+      clear,
+      record: () => undefined,
+    });
+    await watch.look(true);
+    const keys = pane.state.pressed.length;
+    const receipt = memory().f1;
+    should(receipt).not.equal(undefined);
+    // The next look could not read f1's prompt at all (`{ unreadable: true }`): it stands in neither list.
+    shown = [];
+    unreadable = ['f1'];
+    await watch.look(true);
+    should(memory().f1).eql(receipt);
+    // The good read after it shows the very same, unchanged screen: no second key.
+    shown = [watched(screen)];
+    unreadable = [];
+    await watch.look(true);
+    should(pane.state.pressed).have.length(keys);
+  });
+});

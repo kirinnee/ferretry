@@ -5,7 +5,8 @@ import type {
   PackCleanUpSuggestion,
   PackRecommendRequest,
 } from '../../contract/index.ts';
-import type { IPackGateway } from './gateway.ts';
+import type { EndpointsClient } from '@ferretry/kernel/manifest';
+import type { PacksEndpoints } from '../../contract/endpoints.ts';
 import { renderCleanUp, renderInventory } from './guide-render.ts';
 import { renderGuide, renderPackRecommendation } from './render.ts';
 
@@ -56,7 +57,7 @@ export interface PackWriteOptions {
 export const GUIDE_POLL = { intervalMs: 3_000, attempts: 400 } as const;
 
 export interface PackControllerDeps {
-  readonly gateway: IPackGateway;
+  readonly api: EndpointsClient<typeof PacksEndpoints>;
   readonly out: IPackIo;
   readonly readFile: (path: string) => Promise<string>;
   readonly binaryName: string;
@@ -77,7 +78,7 @@ export class PackController {
   async recommend(words: readonly string[], options: PackRecommendOptions): Promise<void> {
     const task = joined(words);
     const request: PackRecommendRequest = task === '' ? {} : { task };
-    const recommendation = await this.deps.gateway.recommend(request);
+    const recommendation = await this.deps.api.recommend({ body: request });
     this.deps.out.success(
       options.json === true ? JSON.stringify(recommendation, null, 2) : renderPackRecommendation(recommendation),
     );
@@ -85,7 +86,7 @@ export class PackController {
 
   /** `guide show`: the routing prompt in effect, where it came from, and whether a clean-up can be undone. */
   async showGuide(options: PackGuideShowOptions): Promise<void> {
-    const view = await this.deps.gateway.view();
+    const view = await this.deps.api.view();
     this.deps.out.success(
       options.json === true
         ? JSON.stringify({ routing: view.routing, ...(view.undo === undefined ? {} : { undo: view.undo }) }, null, 2)
@@ -95,7 +96,7 @@ export class PackController {
 
   /** `guide inventory`: what Clean up is shown. */
   async showInventory(options: PackGuideShowOptions): Promise<void> {
-    const inventory = await this.deps.gateway.inventory();
+    const inventory = await this.deps.api.inventory();
     this.deps.out.success(options.json === true ? JSON.stringify(inventory, null, 2) : renderInventory(inventory));
   }
 
@@ -130,7 +131,7 @@ export class PackController {
   private async build(mode: PackBuilderMode, options: PackWriteOptions, request: PackCleanUpRequest): Promise<void> {
     const bin = this.deps.binaryName;
     const verb = mode === 'generate' ? 'write' : 'clean-up';
-    const started = await this.deps.gateway.cleanUp(request);
+    const started = await this.deps.api.cleanUp({ body: request });
     if (started.outcome === 'refused') {
       this.deps.out.error(`${bin} guide ${verb}: ${started.message}`);
       this.deps.out.setExitCode(PACK_REFUSED_EXIT_CODE);
@@ -155,7 +156,7 @@ export class PackController {
 
   /** `guide accept <run>`: write a checked rewrite as the routing prompt. */
   async accept(jobId: string): Promise<void> {
-    const result = await this.deps.gateway.job(jobId);
+    const result = await this.deps.api.job({ params: { jobId } });
     if (result.suggestion === undefined) {
       this.deps.out.error(
         `${this.deps.binaryName} guide accept: run ${jobId} is ${result.job.status}${result.job.message === undefined ? '' : ` (${result.job.message})`}, with no rewrite to accept`,
@@ -168,7 +169,7 @@ export class PackController {
 
   /** `guide undo`: put back the prompt the last accept replaced. */
   async undo(): Promise<void> {
-    this.deps.out.success((await this.deps.gateway.undo()).message);
+    this.deps.out.success((await this.deps.api.undo()).message);
   }
 
   /** The rough prompt typed or filed; absent when neither was given, so the daemon uses the one in effect. */
@@ -190,19 +191,19 @@ export class PackController {
 
   /** Looks at a run until it is no longer running, or the wait is up. */
   private async settled(jobId: string): Promise<PackCleanUpJobResult> {
-    let result = await this.deps.gateway.job(jobId);
+    let result = await this.deps.api.job({ params: { jobId } });
     const sleep = this.deps.sleep;
     // No sleep, no loop: asking again at once would only hammer the daemon.
     if (sleep === undefined) return result;
     for (let attempt = 1; result.job.status === 'running' && attempt < GUIDE_POLL.attempts; attempt += 1) {
       await sleep(GUIDE_POLL.intervalMs);
-      result = await this.deps.gateway.job(jobId);
+      result = await this.deps.api.job({ params: { jobId } });
     }
     return result;
   }
 
   private async acceptSuggestion(suggestion: PackCleanUpSuggestion): Promise<void> {
-    const written = await this.deps.gateway.accept({ prompt: suggestion.after, suggested: suggestion.suggested });
+    const written = await this.deps.api.accept({ body: { prompt: suggestion.after, suggested: suggestion.suggested } });
     this.deps.out.success(written.message);
   }
 }

@@ -3,9 +3,6 @@ import { describe, expect, it } from 'bun:test';
 import { ensureDom, interact, mount, must, runAsync, settleUntil } from '@ferretry/app/testing';
 import { LimitsSurface, limitsBadge } from '../../../../../app/features/settings/limits-settings.tsx';
 import { LIMITS_COMMAND, limitsCommands } from '../../../../../app/features/settings/limits-command.ts';
-import type { TerminalSlotsClient } from '../../../../../app/features/settings/terminal-slots-api.ts';
-import { pluginTerminalSlotsClient } from '../../../../../app/lib/plugin-client.ts';
-import { daemonConnection } from '../../../../../app/shell.ts';
 
 ensureDom();
 
@@ -36,15 +33,13 @@ const view = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const clientOf = (answer: unknown | Error, calls: string[] = []): (() => Promise<TerminalSlotsClient>) => {
-  return async () => ({
-    request: (async (path: string, _schema: unknown, init?: RequestInit) => {
-      calls.push(`${init?.method ?? 'GET'} ${path}`);
-      if (answer instanceof Error) throw answer;
-      return answer;
-    }) as TerminalSlotsClient['request'],
-  });
-};
+const apiOf = (answer: unknown | Error, calls: string[] = []) => ({
+  limits: async () => {
+    calls.push('GET /v1/cgroups/config');
+    if (answer instanceof Error) throw answer;
+    return answer as never;
+  },
+});
 
 const settled = async (root: HTMLElement, selector: string): Promise<void> => {
   await settleUntil(() => root.querySelector(selector) !== null, selector, runAsync);
@@ -62,9 +57,7 @@ describe('S-0137 the badge', () => {
 describe('S-0137 Settings › Ferret limits', () => {
   it('S-0137 draws the daemon’s own lines, its warnings and where to change it, with no editor', async () => {
     const calls: string[] = [];
-    const shown = await mount(
-      <LimitsSurface connection={daemonConnection('alpha')} createClient={clientOf(view(), calls)} />,
-    );
+    const shown = await mount(<LimitsSurface api={apiOf(view(), calls)} />);
     await settled(shown.container, '[data-testid="limits-card"]');
     const root = shown.container;
     expect(calls).toEqual(['GET /v1/cgroups/config']);
@@ -82,28 +75,10 @@ describe('S-0137 Settings › Ferret limits', () => {
   });
 
   it('S-0137 says it will not assume when the daemon did not answer', async () => {
-    const shown = await mount(
-      <LimitsSurface connection={daemonConnection('alpha')} createClient={clientOf(new Error('daemon down'))} />,
-    );
+    const shown = await mount(<LimitsSurface api={apiOf(new Error('daemon down'))} />);
     await settled(shown.container, '[aria-label="Ferret limits unavailable"]');
     expect(shown.container.textContent).toContain('will not assume they are on or off');
     expect(shown.container.textContent).toContain('daemon down');
-    await shown.unmount();
-  });
-
-  it('S-0137 reads through the shell client by the declared route, parsing the view', async () => {
-    const seen: string[] = [];
-    const slots = pluginTerminalSlotsClient({
-      call: async (route: string) => {
-        seen.push(route);
-        return view();
-      },
-    } as never);
-    const shown = await mount(
-      <LimitsSurface connection={daemonConnection('alpha')} createClient={async () => slots} />,
-    );
-    await settled(shown.container, '[data-testid="limits-card"]');
-    expect(seen).toEqual(['GET /v1/cgroups/config']);
     await shown.unmount();
   });
 });

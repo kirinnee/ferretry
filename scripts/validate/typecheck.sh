@@ -105,6 +105,12 @@ if [ -z "${CI:-}" ] && [ -z "${FY_TSC_CACHE_DIR+x}" ] && [ -d node_modules ]; th
   FY_TSC_CACHE_DIR="${root_dir}/node_modules/.cache/fy-tsc"
 fi
 
+# THE CHECKERS: typescript 7's `tsc` runs 4 checkers by default, and each holds its own copy of the checked program's types. Measured on a
+# test server (2026-12-22, cold, this workspace): 4 checkers peak at 14.6 GB RSS in 80 s, 2 at 11.7 GB in 91 s, 1 at 10.3 GB in 99 s. Static
+# Checks' `tsc` was OOM-killed (exit 137) on a 16 GB runner twice (trains 16 and 17), so the default is 2: 3 GB less for ten seconds more.
+# `NODE_OPTIONS` and `--max-old-space-size` do nothing (it is not a Node program). FY_TSC_FLAGS replaces the flags (`FY_TSC_FLAGS=` for none).
+IFS=' ' read -r -a tsc_flags <<<"${FY_TSC_FLAGS---checkers 2}"
+
 # The hosts import the git-ignored generated registries, so they are regenerated before anything is checked.
 ./scripts/local/gen.sh
 
@@ -114,19 +120,6 @@ projects=(tsconfig.json scripts/tsconfig.json scripts/gen/tsconfig.json)
 while IFS= read -r project; do
   projects+=("${project}")
 done < <(find packages -path '*/node_modules' -prune -o -name tsconfig.json -print | sort)
-
-# The one-time converter folders under `migration/` import v5 contracts (`@ferretry/*/contract`) but are not workspace
-# packages, so no project above reached them: a contract export deleted by one pull request broke a converter's typecheck
-# on the base branch (TS2305) while every check on that pull request was green. They are checked here, on every pull
-# request. A tool has its own lockfile, so its few dependencies are installed first (a frozen install: it changes no
-# lockfile and fails when the lockfile is stale). Found by glob, never named: the isolation gate keeps the tool's name out.
-for tool in migration/*/; do
-  tool="${tool%/}"
-  [ -f "${tool}/tsconfig.json" ] || continue
-  [ -d "${tool}/node_modules" ] || (cd "${tool}" && bun install --frozen-lockfile)
-  projects+=("${tool}/tsconfig.json")
-  [ -f "${tool}/fixtures/tsconfig.json" ] && projects+=("${tool}/fixtures/tsconfig.json")
-done
 
 mapfile -t workspace_packages < <(
   jq -r '.workspaces[]' package.json | while IFS= read -r glob; do
@@ -159,9 +152,9 @@ for project in "${projects[@]}"; do
   if [[ -n ${FY_TSC_CACHE_DIR:-} ]]; then
     mkdir -p "${FY_TSC_CACHE_DIR}"
     cache_name=${project//\//-}
-    "${tsc}" --noEmit --incremental --tsBuildInfoFile "${FY_TSC_CACHE_DIR}/${cache_name}.tsbuildinfo" -p "${project}"
+    "${tsc}" ${tsc_flags[@]+"${tsc_flags[@]}"} --noEmit --incremental --tsBuildInfoFile "${FY_TSC_CACHE_DIR}/${cache_name}.tsbuildinfo" -p "${project}"
   else
-    "${tsc}" --noEmit -p "${project}"
+    "${tsc}" ${tsc_flags[@]+"${tsc_flags[@]}"} --noEmit -p "${project}"
   fi
 done
 

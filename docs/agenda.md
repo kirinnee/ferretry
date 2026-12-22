@@ -455,27 +455,13 @@ UTF-8 characters included), so history reads stop at the cursor and the next app
 writes: a retried command's records land once, and a different command never adopts another's. Before it writes,
 an append puts down a `agenda-history.jsonl.pending` mark saying where it began, and every successful ledger write
 lifts it, so a mark on disk means "this append was not committed". The cursor decides wherever there is one; the
-mark matters to a ledger with none (below). Existing in-ledger `ownerHistory` records move here on the next
-transaction, including an unchanged one, with the same rule: a migration whose ledger write fails is cut and
-written again, never twice.
+mark records an append that did not commit.
 
 **One writer, one reader rule per file.** This sidecar is the hot ledger's history and nothing else: only the
-ledger write appends to it, and every read (`readArchive`, the version-4 migration's seed of archived owner words,
-and the fallback that finds a pruned item's last snapshot) stops at the committed cursor. Full versions and full
+ledger write appends to it, and every read (`readArchive` and the fallback that finds a pruned item's last snapshot)
+stops at the committed cursor. Full versions and full
 conversations are not kept here; they live in the per-item version store ([versions](#versions)), which reads
 this file but never writes it.
-
-**A ledger with no cursor** reads as version 1 (no `version`, or 1): one a daemon before the cursor wrote, or one an
-older daemon rewrote after a downgrade. Its sidecar's complete lines are adopted as committed history (the cursor
-then covers them), stopping at the mark when one is down, so an append whose ledger write failed is never
-served or adopted, and a torn last line is left out and cut by the next append. The conversation migration seeds
-from exactly those adopted lines, in the same read. A ledger of version 2 or later with no cursor has no history
-yet and adopts nothing.
-
-**Older ledgers are decoded before today's wire budgets are applied.** An old-valid item whose escaped versions
-exceed the transport bound keeps its complete original snapshot as a sidecar `version`; its served view sheds
-the oldest versions to fit. Its current words stay readable and actionable. Read-time normalization is
-idempotent, and the sidecar is committed before the migrated view replaces the old file.
 
 **An item can always be closed, rested, edited shorter and answered.** What the item says (its fields; `MAX_AGENDA_CONTENT_LENGTH`,
 560,000) is bounded well under the transport bound. A response alone is at most 70,000 characters of JSON, and the
@@ -496,18 +482,6 @@ owner responses and notes remain durable.
 
 An owner's earlier answers are kept: each `replied` history entry carries the `response` (the choice or typed
 answer) next to its note, because `ownerAnswer` keeps only the latest.
-
-### The migration (ledger version 2)
-
-The board file says its shape (`version`; absent reads as 1). The channel migration introduced version 2;
-the conversation migration now brings it to version 4 as it is read
-(`toChannel`, pure, total and idempotent: a board already in the shape is the same object), and the next write
-persists it; nothing on an item is dropped.
-
-- An open item parked as `replied` rests as **waiting on the ferret**, its reply time the nudge clock. One from a
-  version-1 file is marked `migrated`: the Warden nudges it **once** after the upgrade and never again, and every
-  item of one ferret goes in one message, so a backlog of old replies is never a burst.
-- An item with no stage gets the one its kind says (`done` once closed), as the first of its stages.
 
 ## Turns
 
@@ -587,17 +561,6 @@ Every path that carries words writes the conversation in the same transaction as
 `[re ^A5 …]` reply, the Inbox composer, textual owner answers (including free text without a note), optional notes,
 `fy agenda answer`, gate notes and closing notes.
 
-**Migration.** Earlier ledgers read as version 4. A stored embedded conversation is moved intact into the full-thread
-map; otherwise the migration seeds both archived owner-history records and live history notes and textual responses,
-the owner's answer and note, the ferret's
-answer and the closing note. The resulting current item is bounded and validated before it is returned. Migration is
-pure, lossless and idempotent; the next atomic write persists both the thread and the item. If new metadata
-displaces bounded history or revisions at the transport limit, `carriedEntries` retains the original valid snapshot
-in the ledger, and it becomes the first carried version on the next change. History already dropped
-by an earlier daemon cannot be recovered. The existing PWA `item-conversation.ts` continues reading session transcripts;
-the item view draws the stored thread (see [The item view](#the-item-view)).
-`agenda.conversation.1` stays the health flag the CLI checks, and the new fields are optional.
-
 ### Versions
 
 Every change that writes an item keeps the **whole item** as it was left, numbered from 1, in a sidecar beside the
@@ -665,12 +628,6 @@ no archive text; changing versions releases that cached thread. Listing reads on
 the new snapshot and its ordered references in one SQLite transaction, with new words inserted once. Its work depends
 on the current thread, not the number or size of historical versions; unchanged words take no additional text storage.
 This avoids repeated full-archive scans while keeping independently readable complete snapshots and uncapped words.
-
-Earlier draft sidecars (`<id>.jsonl`), both bare snapshots and snapshot/conversation envelopes, import once inside
-the database's initialization transaction. The old file stays untouched. Complete records survive, including a final
-record without a newline; malformed records and torn tails are skipped. The next append numbers from the durable
-imported records, so it cannot join onto a torn tail or swallow the next version. Interrupted database writes roll
-back as a unit; a failed import is retried on the next open. These earlier files were never deployed.
 
 Pruning a closed item cold-archives its complete thread, final snapshot and any carried legacy snapshot before
 removing its `conversations` and `carriedEntries` keys from the hot ledger. Previously orphaned keys follow the same
@@ -742,7 +699,7 @@ ferret's turn. When a board is read, an item still waiting on the ferret only be
 parked as `replied` at the reply, and an item closed as `replied` is open again, parked as `replied` at its
 close — newest first, and only while the board has room (the per-session cap, and the agent cap for a ferret's
 item); the rest stay closed. It is pure and idempotent
-(`parkOwnerReplies`), and the next write persists it. Every item it parks then rests, as the [ledger version 2 migration](#the-migration-ledger-version-2) says.
+(`parkOwnerReplies`), and the next write persists it. Every item it parks then rests, waiting on the ferret.
 
 ## What an item blocks
 
@@ -1652,9 +1609,7 @@ restart is a replay and never "moved on".
 damage sentence every worker store gives, never deleted or rebuilt: the rows it holds may be the only record of an effect in
 flight. Every `via: 'kernel'` mutating call then answers `503` `receipts_unavailable` (nothing applied), the cause is logged
 once, and the doctor says a line naming `state/kernel/receipts.db`; stop the daemon, move the file (and its `-wal` and `-shm`)
-aside and start it again, and the requests that were in flight are unknown. The doctor also warns when the file passes 1 GiB. The
-file the previous model used, `state/kernel/receipts.sqlite`, is never opened or converted (there is no migration): the doctor and
-`fyd --check` say it is unused and may be deleted.
+aside and start it again, and the requests that were in flight are unknown. The doctor also warns when the file passes 1 GiB.
 
 **Send now.** The id is the call's own: a resend flushes nothing, whatever was queued since — a reply queued after the first Send
 now keeps its own settle window and the ferret's turn — because the repeat is answered from its receipt and never reaches the outbox.
@@ -1844,57 +1799,8 @@ know, and the handover counts are a strict object an older reader refuses an unk
 
 ### On disk
 
-A ferret's session directory holds the agenda as `agenda.json` and its held answers as `agenda-replies.json`; releases
-before the rename called them `attention.json` and `attention-replies.json`. The daemon **reads the new name, else the
-old one, and always writes the new one**, so a daemon upgraded or downgraded in between never loses an item.
-
-- **Once, at start**, the daemon moves each session's old file to the new name: it writes the new file whole, reads it
-  back and requires it equal, and only then renames the old file to `*.migrated`. A crash at any step leaves a file the
-  reader still understands; the next start finishes it.
-- **Both files present** (a crash between the two steps, or a downgrade and an upgrade): the newer document stays and the
-  other becomes `*.migrated`. A ledger is newer by its `updatedAt`, then its `nextId`; an outbox has no clock, so it is
-  dated by the latest instant of any answer in it. A tie keeps the new name.
-- **A damaged old file is left exactly where it is** and the session counts as failed: the reader still reads or sets it
-  aside as before, and the next start tries again. The marker `agenda-files-migration.json` in the daemon's home is
-  written only when every session succeeded, and the migration never stops the daemon starting.
-- **`*.migrated` files are kept for one release.** The release after the one that migrated may delete them.
-- **The ledger says its shape** (`version`, 4 since stored conversations): it is read as 1 when absent and brought to
-  4 as it is read ([the channel migration](#the-migration-ledger-version-2) and [the conversation
-  migration](#the-conversation)).
-- **Downgrading** goes to the previous release (the rollback target, "2a"). It reads a version-4 file as version 2
-  and keeps the `version` and the `archive` cursor, but drops everything it does not know on its next write: the
-  `conversations` map, `carriedEntries`, each item's `conversation`, `conversationCount` and `conversationLastAt`,
-  and `relatedTasks`. It also
-  ignores `agenda-versions/` and `agenda-versions.pending.json`. What it keeps writing — owner replies in each
-  item's history, owner-history lines in the sidecar under its cursor — is read back on the way up.
-- **Coming back up** loses no owner word and repeats none (the declared limits below say where this stops). Each item resumes from its **latest recorded version**
-  in the version store, which holds the whole tagged thread (verbatim, in order, chat tags included, and chat text
-  over the history bound too) and the links 2a stripped, so related tasks return. Only what the
-  item's history says was said after that version is added, once, after the thread; a word already in the thread
-  (same chat message, or same time, speaker and text) is never added again, and a second read finds nothing new.
-  The ferret's answer to the owner's question has no time of its own: it is dated by the latest edit that changed it
-  (2a keeps those edits), so an answer given on 2a comes after the owner words it answers, and never before the version's own time whenever that
-  version's thread holds any words, even when the edit that dated the answer has since left the revisions. An
-  item with no recorded version is seeded from its history and the sidecar only. Owner history that rejoining the
-  thread makes fit under the item bound is queued to the sidecar first, so 2a dropping its copy loses nothing.
-- **Declared limits.** An item with no versions is seeded from history only, so chat text over 64,000 characters is
-  verbatim only where a version exists. A set-aside intent's versions are voided as above, but only while they are the
-  item's latest; a version a later change recorded on top of one is kept. A set-aside intent whose changes did reach the
-  file 2a wrote is not voided at all (see Versions), judged from marks that are present in the file; if 2a rewrote the
-  item so that no mark survives, those versions are voided although the change committed, and the item reads from its
-  earlier version. The ferret's answer is dated by the edit that wrote it, which
-  lives among the 10 revisions an item keeps: once more than ten later edits push it out, the answer is dated by the
-  ferret's last update instead.
-  A `agenda-seen.json` that cannot be understood is set aside as `agenda-seen.json.corrupt-<id>` with a warning and the
-  marks start empty (they are display hints); one that cannot be read at all still refuses a mark. A ledger that reads as version 1 with no cursor (an older
-  rewrite) is upgraded by adopting the sidecar's complete lines as committed history up to any mark ([a ledger with
-  no cursor](#no-size-limit)). An uncommitted tail a later commit outlived (it lifted the mark, and its cursor went
-  with the downgrade) is adopted too, and a crash between a commit and the lifting of its mark, followed by a
-  downgrade before that session's next write, leaves that last append out.
-- Records already in `notifications.jsonl` keep their `attention:` keys, their `attention` origin and their
-  `attentionId` field; new ones are written `agenda:` with `agendaId`, a repeat check treats the two key spellings as
-  one key, and `attentionId` is read as `agendaId`. A daemon-written send id is read the same
-  way: `attention-…` and `agenda-…` name one send.
+The machine agenda lives in `state/asks/asks.sqlite`, owned by Asks. Its schema is declared in
+`packages/core/asks/daemon/lib/store/schema.ts`; 5.0 starts with an empty store and imports no v4 ledger.
 
 ### One bad entry
 

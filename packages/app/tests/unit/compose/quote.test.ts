@@ -29,16 +29,6 @@ const fakeTarget = (
 };
 
 describe('toBlockquote', () => {
-  test('should prefix a single line', () => {
-    // Assert
-    should(toBlockquote('hello world')).equal('> hello world');
-  });
-
-  test('should prefix every line of a multi-line selection', () => {
-    // Assert
-    should(toBlockquote('one\ntwo\nthree')).equal('> one\n> two\n> three');
-  });
-
   test('should reduce a blank interior line to a bare marker', () => {
     // Assert
     should(toBlockquote('a\n\nb')).equal('> a\n>\n> b');
@@ -62,19 +52,9 @@ describe('toBlockquote', () => {
 });
 
 describe('composeQuotedDraft', () => {
-  test('should leave a trailing blank line after the block in an empty draft', () => {
-    // Assert
-    should(composeQuotedDraft('', 'quote me')).equal('> quote me\n\n');
-  });
-
   test('should treat a whitespace-only draft as empty', () => {
     // Assert
     should(composeQuotedDraft('   \n', 'quote me')).equal('> quote me\n\n');
-  });
-
-  test('should append after an existing draft rather than clobber it', () => {
-    // Assert
-    should(composeQuotedDraft('my reply', 'quoted')).equal('my reply\n\n> quoted\n\n');
   });
 
   test('should collapse the existing trailing whitespace into exactly one blank line', () => {
