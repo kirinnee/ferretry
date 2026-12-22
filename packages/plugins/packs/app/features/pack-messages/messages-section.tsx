@@ -19,7 +19,7 @@ import { MessageDiagram, type MessagesRead, messagesOpenPreference } from './mes
 /** How long after one read finishes the next starts, while the section is open and on screen, in milliseconds. */
 const REFRESH_MS = 10_000;
 /** How many messages the diagram asks for (the daemon cuts to the newest and says how many it left out). */
-export const MESSAGES_ASKED = 200;
+const MESSAGES_ASKED = 200;
 
 /** The one route this section reads: the Packs endpoints client, narrowed to it. */
 export type MessagesApi = Pick<ReturnType<typeof endpointsClient<typeof PacksEndpoints>>, 'messages'>;

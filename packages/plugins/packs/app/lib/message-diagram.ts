@@ -10,7 +10,7 @@
 import type { PackMessage, PackMessageOutcome, PackMessages, PackSender } from '../../contract/index.ts';
 
 /** The design system's series colours, in the order they are handed out. */
-export const LIFELINE_COLOURS: readonly string[] = [
+const LIFELINE_COLOURS: readonly string[] = [
   'var(--viz-1)',
   'var(--viz-2)',
   'var(--viz-3)',
@@ -20,8 +20,8 @@ export const LIFELINE_COLOURS: readonly string[] = [
 ];
 
 /** Lifeline ids for the two senders that are not ferrets. */
-export const OWNER_LINE = '@owner';
-export const FERRETRY_LINE = '@ferretry';
+const OWNER_LINE = '@owner';
+const FERRETRY_LINE = '@ferretry';
 
 export interface Lifeline {
   readonly id: string;
@@ -39,11 +39,11 @@ export interface DiagramFilter {
 }
 
 /** The lifeline a sender sits on. */
-export const lineOfSender = (sender: PackSender): string =>
+const lineOfSender = (sender: PackSender): string =>
   sender.kind === 'ferret' ? sender.id : sender.kind === 'owner' ? OWNER_LINE : FERRETRY_LINE;
 
 /** The words a person reads for a sender; Ferretry's notices name the part that wrote them when the daemon said so. */
-export const senderName = (sender: PackSender): string =>
+const senderName = (sender: PackSender): string =>
   sender.kind === 'ferret' ? sender.name : sender.kind === 'owner' ? 'You' : (sender.feature ?? 'Ferretry');
 
 /** Messages kept by the filter: one ferret on either end; two ferrets, only between them (either direction). */
