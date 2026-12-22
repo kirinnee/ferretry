@@ -139,7 +139,7 @@ export interface BootOptions {
  */
 let pageClock: ManualClock | undefined;
 let bootedApps = 0;
-export const advancePageClock = (milliseconds: number): void => pageClock?.advance(milliseconds);
+const advancePageClock = (milliseconds: number): void => pageClock?.advance(milliseconds);
 
 export async function bootApp(options: BootOptions) {
   // A surface a test passes replaces the stock core entry of the same id (the Ferrets list screen, for one).
