@@ -37,7 +37,7 @@ import {
 import { componentPartialSupport, describePartialSupport, runtimeKitRefusal } from '../account/adapt.ts';
 import { freeName } from '../account/import.ts';
 import { looksSecret, SECRET_TOKEN_SOURCE, unnamedSecretRanges } from '@ferretry/std/credential-words';
-import { componentSecret } from './sealed-field.ts';
+import { componentSecret, listSecret } from './sealed-field.ts';
 import { HIDDEN_TEXT, netTextLines, type TextMode } from './text-lines-net.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -973,7 +973,10 @@ const settingsValueText = (value: unknown): string => (typeof value === 'string'
 function settingsEntries(settings: SettingsObject): SettingsEntry[] {
   return flattenSettings(settings).map(([key, value]) => {
     const text = settingsValueText(value);
-    return componentSecret(key, text) || valueWithheld(key, value) || unnamedSecretRanges(text).length > 0
+    return componentSecret(key, text) ||
+      valueWithheld(key, value) ||
+      listSecret(value) ||
+      unnamedSecretRanges(text).length > 0
       ? { key, hidden: true as const }
       : { key, value: text };
   });
