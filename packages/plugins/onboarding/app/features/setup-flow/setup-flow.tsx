@@ -11,7 +11,7 @@ import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
-import { readStandingWithin } from '../permissions/permissions-panel.tsx';
+import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
 import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
@@ -64,7 +64,8 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       let current = true;
       // An earlier reading is never left standing while a new one is taken; a daemon that does not answer is said after 10 s.
       setStanding(CHECKING);
-      void readStandingWithin(client, STANDING_WAIT_MS).then(row => current && setStanding(row));
+      // A write the page left out is waited for (the row says "Checking" until it has ended, landed or failed), then the files are read.
+      void readStandingAfterWrites(client, STANDING_WAIT_MS).then(row => current && setStanding(row));
       return () => {
         current = false;
       };

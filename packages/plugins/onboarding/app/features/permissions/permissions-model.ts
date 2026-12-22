@@ -145,6 +145,8 @@ export interface Item {
   readonly outcome: Outcome;
   /** Why the write was refused (the daemon's sentence), when it was. */
   readonly reason?: string | undefined;
+  /** The write call broke off with no answer: the file read afterwards is all that is known. */
+  readonly unanswered?: boolean | undefined;
   /** Trying again can help: the daemon failed or was silent, or a write was lost; not a refusal, a held change or a file that does not check. */
   readonly retry: boolean;
 }
@@ -169,7 +171,9 @@ export function wordsOf(items: readonly Item[], verdict: Verdict, heldWords: str
       : item.outcome === 'held'
         ? `${item.label} waits for your OK.`
         : item.outcome === 'unchanged'
-          ? `${item.label} was not changed${reasonOf(item.reason)}.`
+          ? item.unanswered === true
+            ? `No answer for ${item.label}.`
+            : `${item.label} was not changed${reasonOf(item.reason)}.`
           : `Could not read what applies for ${item.label}.`,
   );
   if (items.some(item => item.outcome === 'held')) parts.push(heldWords);
@@ -186,7 +190,9 @@ export function wordsOf(items: readonly Item[], verdict: Verdict, heldWords: str
         : 'Next goes on; until then nothing changes for your ferrets.',
     );
   }
-  if (verdict === 'retry') parts.push(!changed && !unread ? 'Nothing was changed. Try Next again.' : 'Try Next again.');
+  const silent = items.some(item => item.unanswered === true);
+  if (verdict === 'retry')
+    parts.push(!changed && !unread && !silent ? 'Nothing was changed. Try Next again.' : 'Try Next again.');
   return parts.join(' ');
 }
 

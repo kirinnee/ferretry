@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { defaultPick, type Harness, segmentsOf } from '../agents/agents-model.ts';
-import { DecideLaterButton, useStuck } from '../setup-flow/decide-later.tsx';
+import { DecideLaterButton, PassOverButton, useStuck } from '../setup-flow/decide-later.tsx';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import {
   coveredBy,
@@ -16,7 +16,14 @@ import {
   UNREAD,
   UNREADABLE,
 } from './permissions-model.ts';
-import { FileRefused, type PermissionsFiles, PermissionsPage, type ReadFile, within } from './permissions-page.tsx';
+import {
+  FileRefused,
+  FileUnanswered,
+  type PermissionsFiles,
+  PermissionsPage,
+  type ReadFile,
+  within,
+} from './permissions-page.tsx';
 
 const READ = 'GET /v1/config/file' as const;
 const WRITE = 'PUT /v1/config/file' as const;
@@ -52,7 +59,22 @@ const refusalWords = (cause: unknown): string =>
         ? cause.message
         : 'the machine refused it';
 
+/** The writes still out per machine client (a page left with a write out leaves it here), so every read and the closing row wait for them. */
+const outBy = new WeakMap<object, Set<Promise<unknown>>>();
+const outOf = (client: PluginClient): Set<Promise<unknown>> => {
+  const known = outBy.get(client);
+  if (known !== undefined) return known;
+  const made = new Set<Promise<unknown>>();
+  outBy.set(client, made);
+  return made;
+};
+const endedFor = async (client: PluginClient): Promise<void> => {
+  const out = outOf(client);
+  while (out.size > 0) await Promise.allSettled([...out]);
+};
+
 export const filesOf = (client: PluginClient): PermissionsFiles => ({
+  ended: () => endedFor(client),
   read: async (file): Promise<ReadFile> => {
     const got = FileSchema.parse(await client.call(READ, { quiet: true, query: { path: file } }));
     const text = got.text ?? '';
@@ -65,17 +87,33 @@ export const filesOf = (client: PluginClient): PermissionsFiles => ({
       invalid: got.state === 'invalid',
     };
   },
-  write: async (file, text, etag) => {
-    try {
-      return WroteSchema.parse(await client.call(WRITE, { body: { path: file, text, etag } })).outcome === 'pending'
-        ? 'held'
-        : 'applied';
-    } catch (cause) {
-      if (refusal(cause)) throw new FileRefused(refusalWords(cause), isStepUpRefusal(cause));
-      throw cause;
-    }
+  write: (file, text, etag) => {
+    const sent = sendWrite(client, file, text, etag);
+    const out = outOf(client);
+    out.add(sent);
+    const forget = (): void => void out.delete(sent);
+    sent.then(forget, forget);
+    return sent;
   },
 });
+
+const sendWrite = async (
+  client: PluginClient,
+  file: string,
+  text: string,
+  etag: string,
+): Promise<'applied' | 'held'> => {
+  try {
+    return WroteSchema.parse(await client.call(WRITE, { body: { path: file, text, etag } })).outcome === 'pending'
+      ? 'held'
+      : 'applied';
+  } catch (cause) {
+    if (refusal(cause)) throw new FileRefused(refusalWords(cause), isStepUpRefusal(cause));
+    // A call that broke off with no answer from the machine (no status) says nothing about the file: the read after says.
+    if (typeof failureOf(cause).status !== 'number' || failureOf(cause).carrier === true) throw new FileUnanswered();
+    throw cause;
+  }
+};
 
 /** The harnesses installed on this machine (`GET /v1/onboarding` `harnesses`), read quietly. */
 const readInstalled = async (client: PluginClient): Promise<readonly Harness[]> =>
@@ -118,6 +156,12 @@ export const readStandingWithin = (client: PluginClient, ms: number): Promise<St
     });
   });
 
+/** The row, after every write this client has sent has ended (landed or failed): nothing is said about a file a write is still changing. */
+export const readStandingAfterWrites = async (client: PluginClient, ms: number): Promise<StandingRow> => {
+  await endedFor(client);
+  return readStandingWithin(client, ms);
+};
+
 type Installed = readonly Harness[] | 'failed' | null;
 
 /** How soon the list is asked again while a covered tool still has no install fact (the agents page does the same, once more shortly after). */
@@ -131,7 +175,7 @@ export function createPermissionsPanel(client: PluginClient, options: { readonly
     const [again, setAgain] = useState(0);
     /** How many reads of the list in a row failed: twice offers "Decide later". */
     const [listFailures, setListFailures] = useState(0);
-    /** The panel has lifted the loading cover itself (a failed list is shown with Try again): a page that passes itself over must then SKIP, not ask the cover. */
+    /** The panel has lifted the loading cover itself (a failed list is drawn with Try again): a page that finds nothing to ask then asks the person to pass it over. */
     const shown = useRef(false);
     const host = useRef(step);
     host.current = step;
@@ -178,12 +222,11 @@ export function createPermissionsPanel(client: PluginClient, options: { readonly
     // footer is never left as it was. The failed list is shown (ready) so Try again can be pressed.
     const holding = harnesses === null;
     const stuck = useStuck(holding, listFailures);
-    // A KNOWN list with no covered tool picked has nothing to ask: the page goes on (also after a failed read, when the cover is already up).
+    // A KNOWN list with no covered tool picked has nothing to ask. A page not yet shown passes itself over; one the person is already
+    // looking at (a failed read came first) says so and offers "Go on" (the frame's own pass over: never a skip of ours).
     const empty = harnesses !== null && harnesses.length === 0;
     useEffect(() => {
-      if (!empty) return;
-      if (shown.current) host.current?.skip('not-needed');
-      else host.current?.notNeeded();
+      if (empty && !shown.current) host.current?.notNeeded();
     }, [empty]);
     useEffect(() => {
       if (!holding) return;
@@ -219,7 +262,12 @@ export function createPermissionsPanel(client: PluginClient, options: { readonly
           <DecideLaterButton show={stuck} />
         </>
       );
-    if (empty) return null;
+    if (empty)
+      return shown.current ? (
+        <p className="m-0 text-cell text-muted" data-permissions-nothing="">
+          None of the AI tools you picked has a permission setting to choose. <PassOverButton />
+        </p>
+      ) : null;
     return <PermissionsPage step={step} harnesses={harnesses} files={files} />;
   };
 }

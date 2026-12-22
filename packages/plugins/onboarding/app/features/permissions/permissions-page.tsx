@@ -45,6 +45,8 @@ export interface PermissionsFiles {
    * `FileRefused` for an answer that trying again will not change (no right to configure, a file that does not check).
    */
   readonly write: (file: string, text: string, etag: string) => Promise<'applied' | 'held'>;
+  /** Settles when every write this machine's client has sent (this visit's or an earlier one's) has ended: nothing true is said about a file before. */
+  readonly ended?: () => Promise<void>;
 }
 
 /** The daemon answered and said no: asking again with the same words changes nothing. */
@@ -85,11 +87,14 @@ const sentenceOf = (cause: unknown): string => {
   return said === '' ? 'This machine did not answer.' : said;
 };
 
-/** How long one read or write may take before it counts as "the machine did not answer": a request that never ends is a failure, not a lock. */
-const REQUEST_WAIT_MS = 8_000;
+/**
+ * How long one READ may take before it counts as "the machine did not answer" (the app itself gives a link it does not know yet 30 s).
+ * A WRITE has no timer: it ends when its call ends (the passkey prompt is inside the same call); "Decide later" is the way out meanwhile.
+ */
+const READ_WAIT_MS = 30_000;
 export const within = <T,>(work: Promise<T>): Promise<T> =>
   new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('This machine did not answer.')), REQUEST_WAIT_MS);
+    const timer = setTimeout(() => reject(new Error('This machine did not answer.')), READ_WAIT_MS);
     work.then(
       value => {
         clearTimeout(timer);
@@ -102,8 +107,15 @@ export const within = <T,>(work: Promise<T>): Promise<T> =>
     );
   });
 
-const readAll = async (harnesses: readonly PermissionHarness[], files: PermissionsFiles): Promise<Reads> =>
-  Object.fromEntries(
+/** The call itself broke off with no answer from the machine (nothing says whether the file changed): the read after it says. */
+export class FileUnanswered extends Error {
+  override readonly name = 'FileUnanswered';
+}
+
+/** Nothing true can be said about a file while a write to it is still out (this visit's or an earlier one's): the read waits for it. */
+const readAll = async (harnesses: readonly PermissionHarness[], files: PermissionsFiles): Promise<Reads> => {
+  await files.ended?.();
+  return Object.fromEntries(
     await Promise.all(
       harnesses.map(async (harness): Promise<readonly [string, Read]> => {
         try {
@@ -115,6 +127,7 @@ const readAll = async (harnesses: readonly PermissionHarness[], files: Permissio
       }),
     ),
   );
+};
 
 export function PermissionsPage({
   step,
@@ -181,6 +194,16 @@ export function PermissionsPage({
   const remembered = host.current?.segment.permissionAnswer;
   const answered: Mode | null = common != null && remembered === common ? common : null;
   const shown = picked ?? answered;
+  // What the run remembers as answered must be what is in effect: when it no longer is (a tool was added, a file changed), the answer is dropped
+  // and Back records later instead of leaving an old done standing.
+  const forTools = harnesses.map(harness => harness.key).join(',');
+  const answeredFor = host.current?.segment.permissionFor;
+  useEffect(() => {
+    // A tool added or removed since the answer: that answer is not about these tools.
+    if (remembered !== undefined && answeredFor !== forTools) host.current?.remember?.({ permissionAnswer: undefined });
+    else if (reads !== null && !checking && remembered !== undefined && answered === null)
+      host.current?.remember?.({ permissionAnswer: undefined });
+  }, [reads, checking, remembered, answered, answeredFor, forTools]);
   const canGo = reads !== null && (shown !== null || allBlocked);
 
   // The footer's Next waits for the answer (a disabled act that says Next); the ordinary Next comes back with the choice.
@@ -199,17 +222,19 @@ export function PermissionsPage({
     setChecking(true);
     try {
       const before = await readAll(tools, api);
-      const refused: Record<string, { readonly words: string; readonly again: boolean }> = {};
+      const refused: Record<string, { readonly words: string; readonly again: boolean; readonly unanswered: boolean }> =
+        {};
       for (const tool of tools) {
         const read = before[tool.key] as Read;
         if (read.file === null || planFor(read.standing, heldWith.current[tool.key], pick) !== 'write') continue;
         try {
-          const outcome = await within(api.write(tool.file, withMode(read.file.text, pick), read.file.etag));
+          const outcome = await api.write(tool.file, withMode(read.file.text, pick), read.file.etag);
           if (outcome === 'held') heldWith.current[tool.key] = pick;
         } catch (cause) {
           refused[tool.key] = {
             words: sentenceOf(cause),
             again: !(cause instanceof FileRefused) || cause.again,
+            unanswered: cause instanceof FileUnanswered,
           };
         }
       }
@@ -229,6 +254,7 @@ export function PermissionsPage({
           after: now.standing,
           outcome,
           reason: said?.words,
+          unanswered: said?.unanswered === true,
           // Trying again can help only when the daemon failed or was silent, or a write was lost; not for an answer that says no.
           retry: now.failed !== null || (outcome === 'unchanged' && (said === undefined || said.again)),
         };
@@ -237,9 +263,11 @@ export function PermissionsPage({
       if (verdict === 'done') {
         told.current = null;
         failedWith.current = null;
-        host.current?.remember?.({ permissionAnswer: pick });
+        host.current?.remember?.({ permissionAnswer: pick, permissionFor: tools.map(tool => tool.key).join(',') });
         return;
       }
+      // This pick did not take: what the run remembers as answered is no longer in effect (Back then records later).
+      host.current?.remember?.({ permissionAnswer: undefined });
       const words = wordsOf(items, verdict, HELD_SAVE_WORDS);
       const outcomeKey = `${pick}|${items.map(item => `${item.label}:${item.outcome}:${item.reason ?? ''}`).join(',')}`;
       if (verdict === 'retry') {
