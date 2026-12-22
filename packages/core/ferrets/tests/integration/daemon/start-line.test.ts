@@ -84,7 +84,9 @@ test('a helper the machine cannot take waits in line, the line keeps its order w
     await host.runJob(START_QUEUE_JOB);
     expect(runner.starts).toBe(2);
     expect((await port.get(first.value))?.waiting).toBeUndefined();
-    expect((await port.get(second.value))?.waiting?.condition).toBe('waiting for memory: 1 ahead of you');
+    // the first left the line: the second is now at its head, the third behind it
+    expect((await port.get(second.value))?.waiting?.condition).toBe('waiting for memory: you are next');
+    expect((await port.get(third.value))?.waiting?.condition).toBe('waiting for memory: 1 ahead of you');
     await host.runJob(START_QUEUE_JOB);
     await host.runJob(START_QUEUE_JOB);
     expect(runner.starts).toBe(4);

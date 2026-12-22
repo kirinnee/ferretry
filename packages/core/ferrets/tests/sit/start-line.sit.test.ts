@@ -53,13 +53,17 @@ beforeAll(async () => {
         await write(id, record(folder, id, { role: 'helper', parent: lead, state: 'starting' }));
         await write(
           id,
-          QueuedStartSchema.parse({
-            since: AT,
-            waitingFor: 'memory',
-            name: id,
-            origin: AGENT_ORIGIN,
-            request: { folder, by: 'ferret', parent: lead, prompt: 'do it' },
-          }),
+          // (the store stamps its own `format` on a write; a seeded file carries it by hand)
+          {
+            format: 1,
+            ...QueuedStartSchema.parse({
+              since: AT,
+              waitingFor: 'memory',
+              name: id,
+              origin: AGENT_ORIGIN,
+              request: { folder, by: 'ferret', parent: lead, prompt: 'do it' },
+            }),
+          },
           'start-queue.json',
         );
       }
