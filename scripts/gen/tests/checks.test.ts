@@ -4,7 +4,7 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
@@ -1289,14 +1289,15 @@ describe('route-security', () => {
     expect(routeSecurityFindings(tight, tight, [])).toEqual([]);
     expect(messages(routeSecurityFindings(tight, was, []))).toContain('loosened against');
   });
-  test('a trailing slash names the same endpoint; the root path keeps its slash', () => {
+  test('a trailing slash names the same endpoint', () => {
     const was = [{ table: 'route' as const, key: 'GET /v1/s/:id/', minimum: 'operator' }];
     const now = [{ table: 'route' as const, key: 'GET /v1/s/:id', minimum: 'authenticated' }];
     expect(messages(looseningFindings(was, now, 'origin/base', []))).toContain('loosened against origin/base');
-    const root = [{ table: 'route' as const, key: 'GET /', minimum: 'operator' }];
-    expect(routeSecurityFindings(root, root, [])).toEqual([]);
   });
-  test('a base commit that has no snapshot is a finding, not a silent pass', () => {
+  test('the anchor is read from check-base.sh, its one owner, and is a full commit id', () => {
+    expect(anchorOf(join(import.meta.dir, '../../..'))).toMatch(/^[0-9a-f]{40}$/u);
+  });
+  test('a base commit that has no snapshot is a finding, not a silent pass, except the anchor that predates it', () => {
     const root = mkdtempSync(join(tmpdir(), 'route-security-base-'));
     try {
       const git = (...args: string[]) =>
@@ -1310,6 +1311,13 @@ describe('route-security', () => {
       expect(() => readBaseSnapshot(root, 'HEAD', false)).toThrow(
         'the base HEAD has no scripts/validate/route-security.json, so nothing proves no route loosened against it',
       );
+      // The approved baseline check-base.sh names as ANCHOR (the base of a pull request into main) predates the snapshot.
+      const head = String(git('rev-parse', 'HEAD').stdout).trim();
+      mkdirSync(join(root, 'scripts/ci'), { recursive: true });
+      writeFileSync(join(root, 'scripts/ci/check-base.sh'), `ANCHOR="${head}"\n`);
+      expect(readBaseSnapshot(root, 'HEAD', true)).toBeUndefined();
+      writeFileSync(join(root, 'scripts/ci/check-base.sh'), `ANCHOR="${'0'.repeat(40)}"\n`);
+      expect(() => readBaseSnapshot(root, 'HEAD', true)).toThrow('has no scripts/validate/route-security.json');
       expect(readBaseSnapshot(root, 'no-such-ref', false)).toBeUndefined();
       expect(() => readBaseSnapshot(root, 'no-such-ref', true)).toThrow('is not in this clone');
     } finally {

@@ -199,18 +199,31 @@ interface Snapshot {
   readonly rows: readonly DescriptorRow[];
 }
 
+/** The approved baseline commit `scripts/ci/check-base.sh` names as `ANCHOR` (its one owner); undefined when unreadable. */
+export function anchorOf(root: string): string | undefined {
+  const script = join(root, 'scripts/ci/check-base.sh');
+  if (!existsSync(script)) return undefined;
+  return /^ANCHOR="([0-9a-f]{40})"$/mu.exec(readFileSync(script, 'utf8'))?.[1];
+}
+
 /**
  * The BASE's committed snapshot, so a change cannot loosen a route and rewrite the snapshot in the same diff: `ref`'s
  * file. A base that has no snapshot throws: the snapshot is committed, so its absence means nothing proves no route
- * loosened. A base that was NAMED (`--base`, CI's `FY_CHECK_BASE`) but is not in this clone throws, as `after-merge` does.
+ * loosened. The one exception is the fixed approved baseline `scripts/ci/check-base.sh` falls back to (its `ANCHOR`, the
+ * base of a pull request into main), which predates the snapshot: that base has nothing to compare and nothing can add it.
+ * A base that was NAMED (`--base`, CI's `FY_CHECK_BASE`) but is not in this clone throws, as `after-merge` does.
  */
 export function readBaseSnapshot(root: string, ref: string, named: boolean): Snapshot | undefined {
-  const known = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: root });
+  const known = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
+    cwd: root,
+    encoding: 'utf8',
+  });
   if (known.status !== 0) {
     if (named) throw new Error(`the base ${ref} is not in this clone, so nothing proves no route loosened; fetch it`);
     return undefined;
   }
   const shown = spawnSync('git', ['show', `${ref}:${SNAPSHOT}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (shown.status !== 0 && String(known.stdout).trim() === anchorOf(root)) return undefined;
   if (shown.status !== 0)
     throw new Error(`the base ${ref} has no ${SNAPSHOT}, so nothing proves no route loosened against it`);
   return JSON.parse(shown.stdout) as Snapshot;
