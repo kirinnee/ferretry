@@ -12,7 +12,7 @@
  *   list         the browser test files, one per line (for a measuring run of just the browser group).
  *   update <reason>   append a row with today's counts and the reason: the only way the cap moves, up or down.
  *
- * A BROWSER TEST FILE is an integration test file that imports `playwright-core` or the browser test kit (`/support/browser`): the
+ * A BROWSER TEST FILE is an integration test file that imports `playwright-core` or the browser test kit (`/support/browser`, or the app's `@ferretry/app/testing/browser`): the
  * import is what launches Chrome, so no name or folder convention can hide one. A TEST is a line that opens an `it(` or `test(` (also
  * `.each`, `.only`, `.skip`, `.concurrent`): a count of cases written, a ratchet, not a runtime total.
  */
@@ -24,7 +24,7 @@ export const CAP_PATH = 'config/browser-tests.tsv';
 export const BROWSER_SECONDS = 180;
 
 const BROWSER_IMPORT =
-  /(?:from|import\s*\(|require\s*\()\s*['"](?:playwright-core|[^'"]*\/support\/browser(?:\/[^'"]*)?)['"]/;
+  /(?:from|import\s*\(|require\s*\()\s*['"](?:playwright-core|[^'"]*\/(?:support|testing)\/browser(?:\/[^'"]*)?)['"]/;
 const TEST_OPEN = /^\s*(?:it|test)(?:\.(?:only|skip|concurrent|each|todo))*\s*[(`]/;
 
 export const isBrowserFile = (source: string): boolean => BROWSER_IMPORT.test(source);

@@ -112,7 +112,8 @@ const open = async (viewport: Viewport, mode: Mode, path = 'ferrets/zoe/chat') =
   }
   if (!viewport.phone && !list) {
     await tab.locator('[data-side-toggle]:visible').click();
-    await tab.waitForSelector(`${ASIDE} [role="tab"]`);
+    // The column starts on the Console; its panel draws after the tabs, so what is on show is read only once it is there.
+    await tab.waitForSelector(`${ASIDE} [data-panel="terminals.console"][data-phone-shown]`, { state: 'visible' });
   }
   // The shell connects, then the listener attaches: wait for the feed before the first event.
   await settled(tab, { loading: true });
@@ -148,7 +149,7 @@ describe('a page the agent opens, at a desk', () => {
       const { tab, problems, close } = await open(DESK, mode);
       try {
         const before = await shown(tab);
-        expect(before).not.toContain('browsers.browser');
+        expect(before, 'the column starts on the Console').toEqual(['terminals.console']);
         await opened(tab, 'kai', 'p1');
         expect(await shown(tab), 'another ferret does not move the panel').toEqual(before);
         await opened(tab, 'zoe', 'p2');
