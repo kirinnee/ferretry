@@ -1447,7 +1447,7 @@ it('drops a pending base report with a receipt when a fresh judgement proves it 
   should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
 });
 it('an explicit offline send refusal returns the teller claim without a failed-send journal', async () => {
-  const { OfflineSend } = await import('../../daemon/lib/lead-teller.ts');
+  const { OfflineRefusedError } = await import('../../daemon/lib/offline-guard.ts');
   const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
   await h.teller.tell(request({ cause: { kind: 'prompt_stuck', why: { code: 'standing' } } }));
   const before = structuredClone(h.stored());
@@ -1456,7 +1456,7 @@ it('an explicit offline send refusal returns the teller claim without a failed-s
     events.push(type);
   };
   h.ports.nudge = async () => {
-    throw new OfflineSend('internet offline');
+    throw new OfflineRefusedError();
   };
   await h.teller.reconcile();
   should(h.stored()).eql(before);

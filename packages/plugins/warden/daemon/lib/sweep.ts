@@ -2170,6 +2170,8 @@ export class WardenSweepService {
           });
         }
       } catch (error) {
+        // The link went between the check and the close: nothing was closed. Not a failure, nothing recorded: it is tried again online.
+        if (error instanceof OfflineRefusedError) continue;
         next = this.recordAction(next, {
           ...base,
           outcome: 'failed',
@@ -2650,6 +2652,8 @@ export class WardenSweepService {
     readonly at: string;
     readonly force: boolean;
   }): Promise<WardenRuntimeState> {
+    // The internet is down: nothing is told, listed or remembered, so the next online sweep still finds every orphan new.
+    if (await this.down()) return input.state;
     const plan = planOrphanEscalations({
       orphans: input.orphans,
       board: input.board,
@@ -2673,10 +2677,19 @@ export class WardenSweepService {
     const listed: OrphanedTask[] = [...plan.list];
     let state = input.state;
     for (const tell of plan.tell) {
+      let refused = false;
       const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message).then(
         () => true,
-        () => false,
+        (error: unknown) => {
+          refused = error instanceof OfflineRefusedError;
+          return false;
+        },
       );
+      // Refused at the call because the link went: nothing was told, so neither the owner's list nor the memory hears of it.
+      if (refused) {
+        delete memory[tell.taskId];
+        continue;
+      }
       if (typed) {
         memory[tell.taskId] = { assignee: tell.assignee, via: 'owner', to: tell.sessionId, at: input.at };
         this.ports.journal.record('fleet.warden_orphan_told', {
@@ -2843,6 +2856,8 @@ export class WardenSweepService {
         detail: 'A message typed into its box was never sent; Enter did not submit it.',
       });
       state = heard.state;
+      // Refused at the call because the link went: no notice, no memory; the next online sweep tells the lead.
+      if (heard.refused === true) return;
       const posted =
         heard.told ||
         (await port
@@ -3042,6 +3057,7 @@ export class WardenSweepService {
         detail: 'Its messages wait in the queue long past due; the safe re-check did not move them.',
       });
       state = heard.state;
+      if (heard.refused === true) continue;
       const posted =
         heard.told ||
         (await port
@@ -3095,19 +3111,31 @@ export class WardenSweepService {
     readonly at: string;
     readonly message: string;
     readonly detail: string;
-  }): Promise<{ readonly state: WardenRuntimeState; readonly told: boolean; readonly lead?: string }> {
+  }): Promise<{
+    readonly state: WardenRuntimeState;
+    readonly told: boolean;
+    readonly lead?: string;
+    /** The send was refused at the call because the internet went: nothing happened, so the owner's list must not stand in for the lead. */
+    readonly refused?: true;
+  }> {
     const lead = leadOf(input.sessionId, new Map(input.fleet.map(session => [session.config.id, session])));
     if (lead === undefined) return { state: input.state, told: false };
     // The one send path (`lead-teller.ts`): the same one the revive and the mover tell a lead through.
-    const typed = await sendToLead(
-      {
-        nudge: async (to, message) => {
-          await this.ports.remedies.nudge(to, message, 'live-lead');
+    let typed: boolean;
+    try {
+      typed = await sendToLead(
+        {
+          nudge: async (to, message) => {
+            await this.ports.remedies.nudge(to, message, 'live-lead');
+          },
+          journal: this.ports.journal,
         },
-        journal: this.ports.journal,
-      },
-      { sessionId: input.sessionId, lead, message: input.message, anomalyKind: input.anomalyKind },
-    );
+        { sessionId: input.sessionId, lead, message: input.message, anomalyKind: input.anomalyKind },
+      );
+    } catch (error) {
+      if (error instanceof OfflineRefusedError) return { state: input.state, told: false, refused: true };
+      throw error;
+    }
     if (!typed) return { state: input.state, told: false };
     return {
       state: this.recordAction(input.state, {
@@ -3151,12 +3179,22 @@ export class WardenSweepService {
     });
     const memory: Record<string, OverdueTold> = { ...plan.memory };
     for (const tell of plan.tell) {
+      let refused = false;
       const typed = await this.ports.remedies.nudge(tell.sessionId, tell.message).then(
         () => true,
-        () => false,
+        (error: unknown) => {
+          refused = error instanceof OfflineRefusedError;
+          return false;
+        },
       );
       const child = tell.kind === 'nudge' ? tell.sessionId : tell.child;
       const previous = memory[child]?.asked === tell.asked ? memory[child] : undefined;
+      // Refused at the call because the link went: nothing was tried, so nothing is remembered as tried.
+      if (refused) {
+        if (input.state.overdue?.[child] === undefined) delete memory[child];
+        else memory[child] = input.state.overdue[child];
+        continue;
+      }
       if (!typed) {
         memory[child] =
           tell.kind === 'nudge'

@@ -3,7 +3,8 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateLeadTold } from '../adapters/index.ts';
 import { stillFailingOnBase } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
-import { OfflineSend, WardenLeadTeller } from '../lib/lead-teller.ts';
+import { WardenLeadTeller } from '../lib/lead-teller.ts';
+import { gated } from '../lib/offline-guard.ts';
 import { type WardenContext, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -28,11 +29,14 @@ function register({
       // Accounts' owner hold includes handed-over surfaces and pending owner input. Unknown is held, never typed blind.
       if (host.accounts?.()?.ownerHold?.(lead) !== false)
         throw new Error('lead surface held or hold check unavailable');
-      if ((await late.outage?.offlineNow().catch(() => false)) === true) throw new OfflineSend('internet offline');
-      const sent = await conversation.send(
-        lead as FerretId,
-        { kind: 'warden', delivery: 'live-lead' },
-        { message, ...(sendId === undefined ? {} : { sendId }), label: 'action' },
+      const sent = await gated(
+        late.outage,
+        async () =>
+          await conversation.send(
+            lead as FerretId,
+            { kind: 'warden', delivery: 'live-lead' },
+            { message, ...(sendId === undefined ? {} : { sendId }), label: 'action' },
+          ),
       );
       if (!sent.ok || sent.value.fate !== 'delivered')
         throw new Error('lead notice has no confirmed passive inbox receipt');

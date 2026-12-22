@@ -1,3 +1,4 @@
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import type { WardenJevCheck } from '../../daemon/lib/protocol.ts';
 import {
   type JevJudgement,
@@ -325,6 +326,8 @@ export function harness(
     readonly onFleetRead?: () => void;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
+    /** The action a gated port refuses at the call because the internet went (an OfflineRefusedError, not a failure). */
+    readonly remedyRefusedOffline?: string;
     /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
     readonly receipt?: { readonly delivered: boolean; readonly sendId?: string } | false;
     /** What a leftover close does; one closed, none left alone, by default. */
@@ -384,6 +387,7 @@ export function harness(
   let guardCall = 0;
   const receipt = options.receipt;
   const remedy = (action: string, sessionId: string, detail: string): void => {
+    if (options.remedyRefusedOffline === action) throw new OfflineRefusedError();
     if (options.remedyFails === action) throw new Error(`${action} refused`);
     remedies.push({ action, sessionId, detail });
   };

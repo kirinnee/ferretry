@@ -45,6 +45,7 @@ export type TokenAnswer =
  * else is an error: its code when the body names one in the RFC shape, `unreadable` when it does not.
  */
 export function tokenAnswer(status: number, text: string): TokenAnswer {
+  if (status >= 500 || status === 429 || status === 408) return { kind: 'error', error: 'temporarily_unavailable' };
   const body = parseJson(text);
   if (status === 200) {
     const parsed = TokenResponseSchema.safeParse(body);
@@ -59,7 +60,13 @@ export function tokenAnswer(status: number, text: string): TokenAnswer {
     return { kind: 'error', error: 'unreadable' };
   }
   const error = ErrorResponseSchema.safeParse(body);
-  return { kind: 'error', error: error.success ? error.data.error : 'unreadable' };
+  return {
+    kind: 'error',
+    error:
+      error.success && (error.data.error !== 'invalid_grant' || status === 400 || status === 401)
+        ? error.data.error
+        : 'unreadable',
+  };
 }
 
 const TOKEN_ERRORS: Readonly<Record<string, string>> = {
