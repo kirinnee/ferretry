@@ -756,6 +756,19 @@ describe('the sealed run folder', () => {
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
+  test('seal(): a name that cannot be unsealed is a type error, and a file declared twice or a seal after close is refused', async () => {
+    const r = await rig({ sealed: false });
+    const base = { directories: ['bin', 'docker-config'], helper: `bin/${NAME}` };
+    for (const unsealed of [[''], ['h.sock'], ['a/b'], ['bin']])
+      await expect(r.channel.seal({ ...base, files: [], unsealed })).rejects.toThrow(TypeError);
+    const file = { rel: 'docker-config/config.json', bytes: new Uint8Array(1) };
+    await expect(r.channel.seal({ ...base, files: [file, file], unsealed: ['home'] })).rejects.toThrow(
+      /not what was sealed/u,
+    );
+    await r.channel.close();
+    await expect(seal(r.channel)).rejects.toThrow(/closed/u);
+  });
+
   test('seal(): a link to another program or a missing folder are refused', async () => {
     const wrongLink = await rig({ sealed: false });
     unlinkSync(`${wrongLink.folder.path}/bin/${NAME}`);
