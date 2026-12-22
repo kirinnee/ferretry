@@ -246,6 +246,47 @@ describe('usage#0 Context panel (ferret.side)', () => {
     }
   });
 
+  it('the first read is a loader in the middle of the panel; a refresh and a refusal never leave one behind', async () => {
+    const waiting = await mount(
+      <ContextPanel
+        client={fakeClient({ [ROUTE]: () => new Promise(() => undefined) })}
+        subject={IDS.mara}
+        initialScope="self"
+        now={() => NOW}
+      />,
+    );
+    try {
+      const loader = waiting.container.querySelector('[data-loading="panel"]');
+      expect(loader?.textContent).toContain('Reading the transcripts…');
+      // The scope switch above it stays put: the loader is the panel's own part, not a replacement of the panel.
+      expect(loader?.parentElement?.hasAttribute('data-context-panel')).toBe(true);
+    } finally {
+      waiting.unmount();
+    }
+    // A refresh (Recompute) behind figures that stand is the header's own "reading…", never a loader over them.
+    const { view } = await open(() => contextAnalysis('self'), 'self');
+    try {
+      const recompute = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        b => text(b) === 'Recompute',
+      );
+      await interact(() => recompute?.click());
+      expect(view.container.querySelector('[data-loading="panel"]')).toBeNull();
+      expect(text(view.container)).toContain('$19.57');
+    } finally {
+      view.unmount();
+    }
+    // A read that is refused ends the loader and says why.
+    const refused = await mount(
+      <ContextPanel client={refusingClient(429, 'context_busy', 'Busy.')} subject={IDS.mara} now={() => NOW} />,
+    );
+    try {
+      expect(refused.container.querySelector('[data-loading="panel"]')).toBeNull();
+      expect(refused.container.querySelector('[role=alert]')?.textContent).toContain('Busy.');
+    } finally {
+      refused.unmount();
+    }
+  });
+
   it('draws nothing but a sentence without a ferret', async () => {
     const view = await mount(<ContextPanel client={refusingClient(500, 'x', 'x')} subject={undefined} />);
     try {

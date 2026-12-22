@@ -6,7 +6,7 @@
  *
  * Every state has a sentence: reading, partial, unreadable, no events yet, refused. Nothing is drawn for a number that is not known.
  */
-import { DataViewSwitch, isWhole, SegmentedChoice, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
+import { DataViewSwitch, isWhole, Loading, SegmentedChoice, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
 import { useFerretWorkspace } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CallRow, TimeAnalysis, TimeSpan, TimeTurn } from '../../../contract/index.ts';
@@ -247,9 +247,7 @@ export function TimePanel({
           </button>
         </div>
       ) : analysis === undefined || headline === undefined ? (
-        <p className="tm-cap" role="status">
-          Reading the transcript…
-        </p>
+        <Loading kind="panel" label="Reading the transcript…" />
       ) : sentence !== undefined ? (
         <p className="tm-cap" data-time-state="">
           {sentence}

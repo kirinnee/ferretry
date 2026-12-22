@@ -41,6 +41,37 @@
   text-align: center;
 }
 
+/* THE PANEL LOADER (kind="panel"): the first read of a part. It FILLS the box that waits and sits in its middle, both ways: in a column
+   box it takes what is left (`flex: 1`), so the mark's middle is the box's middle with a header above it or none. A box with no height
+   of its own gets the small minimum below, and it goes away with the loader. It never asks for a share of the viewport or of its parent
+   (a percentage of an unsized parent is nothing), so it cannot make the box scroll. Border-box, so its padding is inside. */
+.fy-loading--panel {
+  align-self: stretch;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  gap: 10px;
+  min-height: 6.5rem;
+  min-width: 0;
+  padding: 20px 16px;
+}
+.fy-loading--panel.fy-loading--compact {
+  min-height: 0;
+  padding: 12px;
+}
+/* The part that holds a panel loader is a column, so the loader's `flex: 1` has a box to fill: a plugin's panel root is a plain
+   `<section>` or `<div>`, and asking each of them to be a column would be one invention per panel. A part that already lays itself
+   out (a grid, a flex row) is left as it is. */
+:where(section, div, article, aside, form, ul):not([class*='grid'], [class*='flex-row'], [class*='inline']):has(
+  > .fy-loading--panel
+) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+:where(section, div, article, aside, form):has(> .fy-loading--panel) {
+  flex: 1 1 auto;
+}
+
 /* The shell's own loader, drawn straight in the page area (nothing above it): it fills that area so the mark sits in its vertical
    middle. Border-box, so its padding is inside the area and adds no height of its own. */
 .fy-loading--fill {

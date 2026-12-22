@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useState } from 'react';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
-import { Loading, LoadingBarHost, useBackgroundLoad, useHeldLoading } from '../../../src/ui/loading.tsx';
+import { Loading, LoadingBarHost, LoadingGroup, useBackgroundLoad, useHeldLoading } from '../../../src/ui/loading.tsx';
 import { Spinner } from '../../../src/ui/spinner.tsx';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
 
@@ -138,5 +138,130 @@ describe('Spinner wait', () => {
     expect(view.container.querySelectorAll('.fy-spinner').length).toBe(3);
     expect(view.container.querySelector('.fy-spinner')?.parentElement?.classList.contains('fy-wait-gate')).toBe(true);
     expect(view.container.lastElementChild?.classList.contains('fy-spinner')).toBe(true);
+  });
+});
+
+describe('Loading kind="panel"', () => {
+  test('a first read draws a loader of its own with its words, in the part it loads', async () => {
+    view = await mount(
+      <section aria-label="Helpers">
+        <Loading kind="panel" label="Reading helpers…" />
+        <LoadingBarHost />
+      </section>,
+    );
+    const loader = view.container.querySelector('[data-loading="panel"]');
+    expect(loader?.getAttribute('role')).toBe('status');
+    expect(loader?.classList.contains('fy-loading--panel')).toBe(true);
+    expect(loader?.textContent).toContain('Reading helpers…');
+    // One wait, one loader: the loader in place is the indicator, so the shell's top bar stays down.
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(0);
+  });
+
+  test('it waits the one 300 ms threshold, and a custom delay is honoured', async () => {
+    view = await mount(
+      <>
+        <Loading kind="panel" label="a" />
+        <Loading delayMs={120} kind="panel" label="b" />
+      </>,
+    );
+    const [first, second] = [...view.container.querySelectorAll<HTMLElement>('[data-loading="panel"]')];
+    expect(first?.style.getPropertyValue('--loading-delay')).toBe('300ms');
+    expect(second?.style.getPropertyValue('--loading-delay')).toBe('120ms');
+  });
+
+  test('the outer loader wins: under a page loader a panel draws nothing of its own', async () => {
+    view = await mount(
+      <>
+        <Loading kind="page" label="Reading the page…" />
+        <Loading kind="panel" label="Reading the panel…" />
+        <Loading kind="panel" label="Reading the other panel…" />
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="page"]').length).toBe(1);
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    // Still announced to a screen reader, as a background wait.
+    expect(view.container.querySelectorAll('[data-loading="background"]').length).toBe(2);
+  });
+
+  test('a refresh behind content that stands is the bar, never a loader in place', async () => {
+    view = await mount(
+      <>
+        <p>Content that stands</p>
+        <Loading kind="bar" label="Refreshing…" />
+        <LoadingBarHost />
+      </>,
+    );
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.querySelectorAll('[data-loading="bar"]').length).toBe(1);
+  });
+
+  test('it leaves with its read: nothing of it is left over the content', async () => {
+    let finish: () => void = () => {};
+    function Part() {
+      const [reading, set] = useState(true);
+      finish = () => set(false);
+      return reading ? <Loading kind="panel" label="Reading…" /> : <p>Here it is</p>;
+    }
+    view = await mount(<Part />);
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    await interact(() => finish());
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.textContent).toBe('Here it is');
+  });
+});
+
+describe('LoadingGroup: the parts of one panel that wait together', () => {
+  const setters: Record<string, (value: boolean) => void> = {};
+  function Part({ name }: { readonly name: string }) {
+    const [reading, set] = useState(true);
+    setters[name] = set;
+    return reading ? <Loading kind="panel" label={`Reading ${name}…`} /> : <p data-part={name}>{name} is here</p>;
+  }
+  const words = (): string[] =>
+    [...(view?.container.querySelectorAll('[data-loading="panel"]') ?? [])].map(node => node.textContent ?? '');
+
+  test('one loader for the panel until a part can be shown, then each part its own small one', async () => {
+    view = await mount(
+      <LoadingGroup>
+        <Part name="usage" />
+        <Part name="context" />
+        <Part name="turns" />
+      </LoadingGroup>,
+    );
+    // Three parts wait: ONE wheel, never three in a column.
+    expect(words()).toEqual(['Reading usage…']);
+    expect(view.container.querySelector('.fy-loading--compact')).toBeNull();
+    // The lead part is shown: the ones still waiting each draw a small loader of their own.
+    await interact(() => setters.usage?.(false));
+    expect(words()).toEqual(['Reading context…', 'Reading turns…']);
+    expect(view.container.querySelectorAll('.fy-loading--compact').length).toBe(2);
+    await interact(() => {
+      setters.context?.(false);
+      setters.turns?.(false);
+    });
+    expect(words()).toEqual([]);
+    expect(view.container.querySelectorAll('[data-part]').length).toBe(3);
+  });
+
+  test('a part that fails or answers nothing ends its loader: its sentence stands where it was', async () => {
+    function Answer({ outcome }: { readonly outcome: 'failed' | 'empty' | 'waiting' }) {
+      if (outcome === 'waiting') return <Loading kind="panel" label="Reading…" />;
+      return outcome === 'failed' ? <p role="alert">This could not be read.</p> : <p>Nothing here yet.</p>;
+    }
+    let answer: (value: 'failed' | 'empty' | 'waiting') => void = () => {};
+    function Host() {
+      const [outcome, set] = useState<'failed' | 'empty' | 'waiting'>('waiting');
+      answer = set;
+      return <Answer outcome={outcome} />;
+    }
+    view = await mount(<Host />);
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(1);
+    await interact(() => answer('failed'));
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe('This could not be read.');
+    await interact(() => answer('waiting'));
+    await interact(() => answer('empty'));
+    expect(view.container.querySelectorAll('[data-loading="panel"]').length).toBe(0);
+    expect(view.container.textContent).toBe('Nothing here yet.');
   });
 });

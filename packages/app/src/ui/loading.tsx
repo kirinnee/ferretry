@@ -1,6 +1,16 @@
 /**
- * THE ONE LOADING SYSTEM. Every "this is not here yet" the reader watches is one of two things, and this file owns both:
+ * THE ONE LOADING SYSTEM. Every "this is not here yet" the reader watches is one of three things, and this file owns all of them.
+ * THE RULE (owner, 2026-12-22: "center the loader so it makes sense that each component is properly loading"):
+ *  - the FIRST read of a part — a panel, card, tab or dialog with nothing to show yet — draws a loader in the MIDDLE of that part,
+ *    both ways, with its few words ({@link Loading} `kind="panel"`);
+ *  - a REFRESH behind content that stands there is the bar (`kind="bar"`): nothing jumps, nothing is drawn in place;
+ *  - ONE wait, ONE loader: a page whose parts all wait shows the outer one (a `page` loader wins over every panel), and
+ *    parts that wait together inside one panel share a {@link LoadingGroup}: one loader for the panel until its first part can be
+ *    shown, then each remaining part its own small one — never five wheels in one column.
+ * A read that FAILS or answers "nothing" ends its loader: the caller draws the sentence or the empty page in its place.
  *
+ *  - PANEL — {@link Loading} `kind="panel"`: fills and centres in the box that is waiting. It needs no fixed height (it holds a
+ *    small minimum, taken away with the loader) and never makes the box scroll.
  *  - INTRUSIVE — {@link Loading} `kind="page"`: a full-area animation for a change the person is waiting on (a page, a
  *    machine switch, the first load). It REPLACES the content, so draw it once per page, never once per panel.
  *  - NON-INTRUSIVE — a thin bar across the very top of the window for work that does NOT replace anything (a refresh,
@@ -12,7 +22,17 @@
  * visible and stills the movement. A loader leaves WITH its read: nothing of it is ever left drawn over the content that
  * replaced it (a page that has drawn shows no blocking loader). The mark and the bar read colour from the theme's tokens, light and dark alike.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS, loadingGateStyle } from './loading-gate.ts';
 import { Spinner } from './spinner.tsx';
 
@@ -73,15 +93,17 @@ const delayStyle = loadingGateStyle();
 export interface LoadingProps {
   /**
    * `page`: the full-area animation, which REPLACES what is being waited for (draw it once per page).
+   * `panel`: the FIRST read of a part (a panel, card, tab, dialog): fills that part and centres in it, both ways. Under a `page` loader it
+   * draws nothing of its own; among the parts of one {@link LoadingGroup} only the lead part draws until a part has been shown.
    * `bar`: a non-intrusive wait — draws nothing in place and puts the shell's one top bar up while it is mounted.
    */
-  readonly kind: 'page' | 'bar';
+  readonly kind: 'page' | 'panel' | 'bar';
   /** What is being waited for, in the reader's words ("Checking what this daemon offers…"). */
   readonly label?: string;
   readonly className?: string;
   /**
-   * `page` only: a small loader with no minimum height, for a small container (a popover, a dialog, a card, a panel inside
-   * a page) that must not jump tall while it waits. A page-sized wait leaves this off.
+   * `page` and `panel`: a small loader with no minimum height, for a small container (a popover, a card, a row) that must not jump
+   * tall while it waits. A page-sized wait leaves this off.
    */
   readonly compact?: boolean;
   /** `page` only: how long the loader stays invisible before it fades in, in ms (default: the one 300 ms threshold). A wait the person is HELD on (a setup step) asks for less. */
@@ -92,7 +114,121 @@ export interface LoadingProps {
 
 export function Loading({ kind, label, className, compact = false, delayMs, marks }: LoadingProps) {
   if (kind === 'bar') return <BackgroundLoading label={label} marks={marks} />;
+  if (kind === 'panel')
+    return <PanelLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
   return <PageLoading className={className} compact={compact} delayMs={delayMs} label={label} marks={marks} />;
+}
+
+/**
+ * The first read of one part. It is drawn only when nothing outer is already showing the wait (a page loader) and, inside a
+ * {@link LoadingGroup}, only as the lead part or once a part has been shown (then small, so five parts are never five wheels).
+ * Drawn or not, it keeps the screen-reader words; a part that yields is a background wait, so the bar rules still hold.
+ */
+function PanelLoading({
+  label,
+  className,
+  compact,
+  delayMs,
+  marks,
+}: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
+  const outer = useSyncExternalStore(
+    subscribe,
+    () => pages > 0,
+    () => false,
+  );
+  const group = useContext(GroupContext);
+  const id = useId();
+  const turn = useGroupTurn(group, id, !outer);
+  if (outer || turn === 'wait') return <BackgroundLoading label={label} marks={marks} />;
+  return (
+    <PanelBody
+      className={className}
+      compact={compact || turn === 'small'}
+      delayMs={delayMs}
+      label={label}
+      marks={marks}
+    />
+  );
+}
+
+function PanelBody({
+  label,
+  className,
+  compact,
+  delayMs,
+  marks,
+}: Omit<LoadingProps, 'kind'> & { readonly compact: boolean }) {
+  useEffect(() => {
+    panels += 1;
+    for (const listener of [...listeners]) listener();
+    return () => {
+      panels -= 1;
+      for (const listener of [...listeners]) listener();
+    };
+  }, []);
+  const extra = (compact ? ' fy-loading--compact' : '') + (className === undefined ? '' : ` ${className}`);
+  return (
+    <div
+      aria-live="polite"
+      className={`fy-loading fy-loading--panel${extra}`}
+      data-loading="panel"
+      role="status"
+      style={delayMs === undefined ? delayStyle : loadingGateStyle(delayMs)}
+      {...marks}
+    >
+      <span aria-hidden="true" className="fy-loading__orb">
+        <span className="fy-loading__ring" />
+        <span className="fy-loading__ring fy-loading__ring--late" />
+        <Spinner className="fy-loading__spin" size={compact ? 24 : 38} />
+      </span>
+      <span className="fy-loading__label">{label ?? 'Loading…'}</span>
+    </div>
+  );
+}
+
+// ---- parts that wait together inside one panel --------------------------------------------------------------------
+
+interface Group {
+  /** The parts waiting now, in the order they began. */
+  readonly waiting: string[];
+  /** Whether some part of the group has been shown (its read ended): the others may then draw their own small loader. */
+  shown: boolean;
+  readonly listeners: Set<() => void>;
+}
+const GroupContext = createContext<Group | null>(null);
+
+/**
+ * The parts of ONE panel that wait at once (Info beside a ferret has many cards). The first part to wait is the panel's loader;
+ * the others stay quiet until a part has been shown, and each then draws its own small loader. Wrap the panel's parts once.
+ */
+export function LoadingGroup({ children }: { readonly children: ReactNode }) {
+  const group = useMemo<Group>(() => ({ waiting: [], shown: false, listeners: new Set() }), []);
+  return <GroupContext.Provider value={group}>{children}</GroupContext.Provider>;
+}
+
+type Turn = 'lead' | 'small' | 'wait';
+
+function useGroupTurn(group: Group | null, id: string, live: boolean): Turn {
+  const [, bump] = useState(0);
+  // Registered when the part is in the document, not while it renders (a render is never a side effect).
+  useEffect(() => {
+    if (group === null || !live) return undefined;
+    group.waiting.push(id);
+    const tell = (): void => bump(n => n + 1);
+    group.listeners.add(tell);
+    for (const other of [...group.listeners]) other();
+    return () => {
+      group.waiting.splice(group.waiting.indexOf(id), 1);
+      group.shown = true;
+      group.listeners.delete(tell);
+      for (const other of [...group.listeners]) other();
+    };
+  }, [group, id, live]);
+  if (group === null) return 'lead';
+  if (group.shown) return 'small';
+  const first = group.waiting[0];
+  // Before this part has registered (its first render) it is the lead only when nobody else waits.
+  return first === undefined || first === id ? 'lead' : 'wait';
 }
 
 function PageLoading({
@@ -159,6 +295,7 @@ function TopBar() {
 
 let busy = 0;
 let pages = 0;
+let panels = 0;
 const listeners = new Set<() => void>();
 
 function change(by: 1 | -1): void {
@@ -173,8 +310,8 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-// One indicator at a time: while a page loader is up the page already shows the wait, so the bar is for side-only reads.
-const barWanted = (): boolean => busy > 0 && pages === 0;
+// One indicator at a time: while a page or panel loader is up the screen already shows the wait, so the bar is for side-only reads.
+const barWanted = (): boolean => busy > 0 && pages === 0 && panels === 0;
 
 /**
  * Says this view is doing background work while `active` is true (a refresh, a poll, a read behind content that is
@@ -199,7 +336,7 @@ export function LoadingBarHost() {
   // The hold keeps a bar steady while its read goes quiet, but a page loader that has started IS the one indicator now: the bar goes at once.
   const pageUp = useSyncExternalStore(
     subscribe,
-    () => pages > 0,
+    () => pages > 0 || panels > 0,
     () => false,
   );
   return held && !pageUp ? <TopBar /> : null;

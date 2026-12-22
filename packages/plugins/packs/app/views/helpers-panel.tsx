@@ -51,7 +51,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     if (subject === undefined) return null;
     return (
       <section aria-label="Helpers" data-panel="helpers">
-        {read.kind === 'loading' ? <Loading kind="bar" label="Reading helpers…" /> : null}
+        {read.kind === 'loading' ? <Loading kind="panel" label="Reading helpers…" /> : null}
         {read.kind === 'failed' ? <p role="alert">{read.message}</p> : null}
         {read.kind === 'ready' ? (
           <HelpersPack

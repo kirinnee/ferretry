@@ -1,0 +1,122 @@
+/**
+ * A LOADER SITS IN THE MIDDLE OF THE PART IT LOADS, in a real browser over fake data (`fixtures/loading-in-place-scene.tsx`): the
+ * owner's "when loading context etc, can you center the loader so it makes sense that each component is properly loading?".
+ * ONE test (the browser-test brake allows no more): it walks three boxes at 390 and at 1280, because only a browser can measure a middle.
+ *
+ *   side    the shown panel of the side column: the loader's middle is the middle of the box, both ways, within 4px; it starts under the
+ *           panel's header and fills down to the box's end; the box does not scroll; when the content comes the header stays put
+ *   free    a box with no height of its own: the loader holds a small minimum (and no more), is centred across the box, and the box
+ *           does not scroll
+ *   group   three parts waiting at once: ONE loader, in the middle
+ *
+ * Set `FY_LOADERS_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
+ */
+import { expect, it, setDefaultTimeout } from 'bun:test';
+import type { Page } from 'playwright-core';
+import { visualScene } from '../support/browser/index.ts';
+
+setDefaultTimeout(180_000);
+
+const scene = visualScene({ entry: 'fixtures/loading-in-place-scene.tsx', from: import.meta.dir, shots: 'LOADERS' });
+
+const LOOKS = [
+  { name: '390-light', width: 390, height: 844, scheme: 'light' as const },
+  { name: '1280-dark', width: 1280, height: 800, scheme: 'dark' as const },
+];
+const TOLERANCE_PX = 4;
+
+interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+interface Measured {
+  readonly loader: Box;
+  readonly orb: Box;
+  readonly words: Box;
+  readonly box: Box;
+  readonly head: Box | null;
+  readonly count: number;
+  readonly scrolls: boolean;
+}
+/** The loader's own content (orb and words), the box it fills, and what else is in it. */
+const measure = async (page: Page): Promise<Measured> => {
+  const got = await page.evaluate(() => {
+    const rect = (element: Element | null) => {
+      const r = element?.getBoundingClientRect();
+      return r === undefined ? null : { x: r.x, y: r.y, w: r.width, h: r.height };
+    };
+    const loader = document.querySelector('[data-loading="panel"]');
+    const box = document.querySelector('[data-box]');
+    return {
+      loader: rect(loader),
+      orb: rect(loader?.querySelector('.fy-loading__orb') ?? null),
+      words: rect(loader?.querySelector('.fy-loading__label') ?? null),
+      box: rect(box),
+      head: rect(document.querySelector('[data-head]')),
+      count: document.querySelectorAll('[data-loading="panel"]').length,
+      scrolls: box === null ? false : box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1,
+    };
+  });
+  if (got.loader === null || got.orb === null || got.words === null || got.box === null) throw new Error('no loader');
+  return { ...got, loader: got.loader, orb: got.orb, words: got.words, box: got.box };
+};
+const middleOf = (orb: Box, words: Box) => ({
+  x: (Math.min(orb.x, words.x) + Math.max(orb.x + orb.w, words.x + words.w)) / 2,
+  y: (orb.y + Math.max(orb.y + orb.h, words.y + words.h)) / 2,
+});
+
+it('a first read is a loader in the middle of its part, at 390 and 1280', async () => {
+  for (const look of LOOKS) {
+    const url = (name: string, extra = '') => `/?theme=studio-${look.scheme}&case=${name}${extra}`;
+    await scene.open(look, async (page, run) => {
+      // side: the panel of the side column, with a header above the loader.
+      await run.goto(url('side'));
+      await page.waitForSelector('[data-loading="panel"]');
+      const side = await measure(page);
+      const middle = middleOf(side.orb, side.words);
+      expect(Math.abs(middle.x - (side.box.x + side.box.w / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(Math.abs(middle.y - (side.loader.y + side.loader.h / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(side.head).not.toBeNull();
+      expect(side.loader.y).toBeGreaterThanOrEqual((side.head?.y ?? 0) + (side.head?.h ?? 0));
+      expect(side.loader.y + side.loader.h).toBeGreaterThan(side.box.y + side.box.h - 24);
+      expect(side.scrolls).toBe(false);
+      await page.waitForTimeout(700);
+      await run.shot(page, `${look.name}-side-loading`);
+      await run.goto(url('side', '&done=1'));
+      await page.waitForSelector('[data-content]');
+      const after = await measure(page).catch(() => null);
+      expect(after).toBeNull();
+      const headAfter = await page.evaluate(() => {
+        const r = document.querySelector('[data-head]')?.getBoundingClientRect();
+        return r === undefined ? null : { x: r.x, y: r.y };
+      });
+      expect(headAfter).toEqual({ x: side.head?.x, y: side.head?.y });
+
+      // free: no height of its own.
+      await run.goto(url('free'));
+      await page.waitForSelector('[data-loading="panel"]');
+      const free = await measure(page);
+      expect(free.loader.h).toBeGreaterThanOrEqual(100);
+      expect(free.loader.h).toBeLessThanOrEqual(180);
+      const freeMiddle = middleOf(free.orb, free.words);
+      expect(Math.abs(freeMiddle.x - (free.loader.x + free.loader.w / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(Math.abs(freeMiddle.y - (free.loader.y + free.loader.h / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(free.scrolls).toBe(false);
+      await page.waitForTimeout(700);
+      await run.shot(page, `${look.name}-free-loading`);
+
+      // group: three parts, one loader.
+      await run.goto(url('group'));
+      await page.waitForSelector('[data-loading="panel"]');
+      const group = await measure(page);
+      expect(group.count).toBe(1);
+      const groupMiddle = middleOf(group.orb, group.words);
+      expect(Math.abs(groupMiddle.y - (group.loader.y + group.loader.h / 2))).toBeLessThanOrEqual(TOLERANCE_PX);
+      expect(group.scrolls).toBe(false);
+      await page.waitForTimeout(700);
+      await run.shot(page, `${look.name}-group-loading`);
+    });
+  }
+});

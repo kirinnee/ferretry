@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
-import { DataViewSwitch } from '@ferretry/app/ui';
+import { DataViewSwitch, Loading } from '@ferretry/app/ui';
 import type { UsageClient } from '../../shell.ts';
 import { agoText } from './format.ts';
 import { CompareTable } from './compare-table.tsx';
@@ -134,9 +134,7 @@ export function ContextPanel({
           </button>
         </div>
       ) : analysis === undefined ? (
-        <p className="ctx-cap" role="status">
-          Reading the transcripts…
-        </p>
+        <Loading kind="panel" label="Reading the transcripts…" />
       ) : (
         <>
           <Header analysis={analysis} now={now()} busy={read.kind === 'loading'} onReload={() => reload(true)} />
