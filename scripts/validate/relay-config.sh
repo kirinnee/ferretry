@@ -67,7 +67,16 @@ if ((relay_ported)); then
   # and the failure would be an opaque curl error rather than anything naming the cause.
   assert_hosted '.name == "ferretry-hosted-relay"' 'name is the origin the deploy workflow derives; it cannot drift alone'
   assert_hosted '.workers_dev == true' 'workers.dev must stay enabled; it is the origin discovery falls back to'
-  assert_hosted '.observability.enabled == true' 'observability is how an operator sees a failing deployment at all'
+  # Workers Logs ingestion is billed per event and the hosted relay serves every connected daemon, so observability
+  # stays OFF (owner cost decision, v4 #3172). Turning it back on is a deliberate, reviewed edit to this one value.
+  assert_hosted '.observability.enabled == false' 'observability must stay disabled to avoid Workers Logs ingestion costs'
+  # The capability gate (docs/relay-protocol.md §5, §13) is ON: the hosted relay refuses a daemon that does not announce
+  # hibernate-v1 with close code 4434 (owner decision 2026-12-11: "refuse it"). Changing it is a deliberate, reviewed edit
+  # to this one value, never a side effect of some other change to the file.
+  assert_hosted '.vars.REQUIRE_DAEMON_CAPS == "hibernate-v1"' 'vars.REQUIRE_DAEMON_CAPS must be "hibernate-v1" (the capability gate is on)'
+  # The self-hosted template turns Workers Logs off too: that operator's own account would pay for ingestion.
+  rg -q '"observability": \{ "enabled": false \}' "${byo_config}" ||
+    fail "${byo_config} must keep observability disabled (Workers Logs ingestion costs)"
 
   # Three bindings, exactly. `RENDEZVOUS` carries sessions; `RELAY_CONTROL` is the single global meter,
   # kill switch and admission controller. Without it every hosted request refuses with "hosted relay
