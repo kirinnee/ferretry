@@ -95,6 +95,9 @@
   transform: translateX(-50%);
   white-space: nowrap;
 }
+.fy-tl-axis span[data-hidden] {
+  visibility: hidden;
+}
 .fy-tl-axis span[data-edge='start'] {
   transform: none;
 }
@@ -140,6 +143,7 @@
   flex: 0 0 var(--lab);
   width: auto;
   padding: var(--gap-xs) var(--gap-sm) 0 0;
+  padding-inline-start: calc(var(--indent, 0) * var(--gap-md));
   font-weight: var(--weight-medium);
   font-size: var(--text-xs);
   color: var(--fg-soft);
@@ -251,4 +255,19 @@
 }
 .fy-tl-legend li[data-mark='failed'] {
   color: var(--err);
+}
+
+/* A lane name that opens something: it reads as text, with the underline of a link. */
+.fy-tl-name-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
 }
