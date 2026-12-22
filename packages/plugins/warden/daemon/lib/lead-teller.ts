@@ -64,7 +64,7 @@ const leadOnly = (payload: { readonly anomalyKind: string; readonly leadOnly?: t
  * It is read at planning AND again as the last step before the mailbox call, because the
  * persist and the masking before it await: a Warden switched off meanwhile leaves the row pending, untouched.
  */
-const WARDEN_ON_KINDS: ReadonlySet<string> = new Set(['lead_stop_unfinished']);
+const WARDEN_ON_KINDS: ReadonlySet<string> = new Set(['lead_stop_unfinished', 'lead_slow_start']);
 const needsWardenOn = (payload: { readonly anomalyKind: string }): boolean => WARDEN_ON_KINDS.has(payload.anomalyKind);
 
 /** Masked report retained for delivery recovery and handoff when its recipient finishes. */
@@ -649,11 +649,12 @@ export class WardenLeadTeller {
       // The persist and the mask above awaited: what the report says must still be true NOW (a ferret that started in the meantime is not slow),
       // then the link, then "the Warden is on", in that order, with nothing awaited between the last read and the send (the nudge reads the
       // link once more, synchronously, and refuses as offline).
-      if (!(await holds())) return await drop();
+      const stillNow = await holds();
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
         await release();
         return 'unsent';
       }
+      if (!stillNow) return await drop();
       if (await this.warden(payload, previous ?? { at, to: 'lead', lead, pending: true, payload }, remember))
         return 'pending';
       let sent: boolean;
