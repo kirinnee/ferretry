@@ -6,10 +6,11 @@
  */
 import { useViewPlace } from '@ferretry/app';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type FerretPullClient, useFerretPull } from './use-ferret-pull.ts';
+import type { PullsClient } from '../../lib/client.ts';
+import { useFerretPull } from './use-ferret-pull.ts';
 import { FerretPrStrip } from './strip.tsx';
 
-export const createPanel = (client: FerretPullClient): AppComponent<PanelProps> =>
+export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
   function FerretPrPanel({ subject }: PanelProps) {
     const answer = useFerretPull(client, subject);
     const place = useViewPlace();

@@ -39,6 +39,8 @@ import {
   RegistryShareCodeSchema,
   type RegistryMemberList,
   type RegistryMemberView,
+  REGISTRY_SHARE_HISTORY_MAX,
+  type RegistryShareIdentitiesRemoved,
   type RegistryShareList,
   type RegistryShareMintRequest,
   type RegistryShareMintResponse,
@@ -53,6 +55,7 @@ import { secretsMatch } from '../secrets-match.ts';
 import {
   admitJoin,
   admitRedeem,
+  exchanged,
   type Admitted,
   joinNeed,
   type JoinNeed,
@@ -76,7 +79,7 @@ import {
   type StoredMemberKey,
   type StoredShare,
 } from './document.ts';
-import { freeMemberName, type MemberRename } from './names.ts';
+import { exchangeName, freeMemberName, type MemberRename } from './names.ts';
 import type {
   RegistryDirectory,
   RegistryMembersStore,
@@ -219,7 +222,17 @@ export class RegistryMemberService {
    * that long, and nothing a page can write says otherwise.
    */
   readonly #window: LiveWindowLedger;
+  /** The shares {@link RegistryMemberService.#open} opened and no committed write has shown to be over yet. */
+  readonly #windowOpen = new Set<string>();
   readonly #unfinishedRemovals = new Set<string>();
+  /**
+   * People whose removal was asked for and has NOT reached the disk, though their record is back in memory so the owner still sees
+   * them and can retry. They are denied for as long as they are here: a failed write never gives access back. Set BEFORE the record
+   * is put back, so it also covers the sessions being closed; cleared only by the removal finishing.
+   */
+  readonly #removalPending = new Set<string>();
+  /** A person whose removal was part of "remove all" for one code and has not reached the disk: asking again finishes it. */
+  readonly #unfinishedOf = new Map<string, string>();
   readonly #compare: DigestComparison;
 
   constructor(private readonly deps: RegistryMemberDeps) {
@@ -278,15 +291,25 @@ export class RegistryMemberService {
     const now = this.deps.now();
     for (const share of shares.shares) {
       if (shareState(share, now) !== 'live') continue;
-      const deadline = Date.parse(share.expiresAt);
+      const deadline = share.expiresAt === undefined ? Number.POSITIVE_INFINITY : Date.parse(share.expiresAt);
       this.#window.open(share.shareId, Number.isFinite(deadline) ? deadline : Number.POSITIVE_INFINITY);
+      this.#windowOpen.add(share.shareId);
     }
   }
 
-  /** Closes the ledger for every share `committed` (a document that is on disk) says is not live. */
-  #closeEnded(committed: SharesDocument): void {
+  /**
+   * THE ONE PLACE A SHARE'S INTERVAL IS CLOSED: a document that has been WRITTEN says each share still open here is over (spent,
+   * ended, expired) or is gone altogether (forgotten 30 days on). Every write of the shares ends here, whichever act made it,
+   * so a code with no time limit can never leave the agent browser shut out for as long as the daemon runs.
+   */
+  #wrote(committed: SharesDocument): void {
     const now = this.deps.now();
-    for (const share of committed.shares) if (shareState(share, now) !== 'live') this.#window.close(share.shareId);
+    for (const id of this.#windowOpen) {
+      const share = committed.shares.find(entry => entry.shareId === id);
+      if (share !== undefined && shareState(share, now) === 'live') continue;
+      this.#window.close(id);
+      this.#windowOpen.delete(id);
+    }
   }
 
   async #renamed(rename: MemberRename): Promise<void> {
@@ -382,7 +405,9 @@ export class RegistryMemberService {
 
   #persistShares(): Promise<void> {
     const written = this.#serially(async () => {
-      await this.deps.shares.write(this.#loaded().shares);
+      const document = this.#loaded().shares;
+      await this.deps.shares.write(document);
+      this.#wrote(document);
     });
     written.catch(() => undefined);
     return written;
@@ -435,12 +460,15 @@ export class RegistryMemberService {
         passkeyCount: 0,
         passkeyWindowEndsAt: windowEnds,
       };
-      // A name is free by construction: it was reserved at mint. Only a share minted before names were IDs can
+      // A named invitation's name is free by construction: it was reserved at mint. Only a share minted before names were IDs can
       // find it taken now, and that person is then given a free name rather than a second copy of someone's ID.
-      const label =
-        existing === undefined
-          ? freeMemberName(reservation.memberLabel, this.#nameKeys(state.members))
-          : reservation.memberLabel;
+      const sharing = share?.uses.kind === 'multi';
+      // A sharing code names the CODE: this exchange's person is "‹code› 3", the next free number, and the owner may rename them.
+      // The number is the whole count, not how much history is kept. A name another invitation has RESERVED is never taken: a
+      // stranger's identity must not stand where the person the owner named is about to be.
+      const wanted = sharing ? exchangeName(reservation.memberLabel, (share?.used ?? 0) + 1) : reservation.memberLabel;
+      const taken = new Set([...this.#nameKeys(state.members), ...this.#reservedKeys(now, reservation.memberId)]);
+      const label = existing === undefined ? freeMemberName(wanted, taken) : reservation.memberLabel;
       const member: StoredMember =
         existing === undefined
           ? {
@@ -448,6 +476,7 @@ export class RegistryMemberService {
               label,
               registryIds,
               createdAt: instant(now),
+              ...(sharing ? { viaShareId: reservation.shareId } : {}),
               keys: [stored],
             }
           : {
@@ -462,20 +491,26 @@ export class RegistryMemberService {
             ? [...state.members.members, member]
             : this.#membersWith(state.members, member).members,
       };
-      const shares = this.#usedBy(state.shares, reservation.shareId, {
-        clientName: key.clientName,
-        keyId,
-        at: instant(now),
-      });
+      // A sharing code counts this exchange HERE, now that nothing can refuse the join any more (a refusal above spends nothing).
+      const shares = this.#usedBy(
+        state.shares,
+        reservation.shareId,
+        { clientName: key.clientName, keyId, at: instant(now) },
+        now,
+      );
       this.#state = { members, shares };
+      let sharesWritten = false;
       try {
         await this.deps.shares.write(shares);
+        sharesWritten = true;
+        this.#wrote(shares);
         await this.deps.members.write(members);
       } catch (error) {
-        this.#revert(members, shares, state);
+        // The spend is on disk once the shares are: it stays spent in memory too (burn first), and only the member goes back.
+        this.#revert(members, sharesWritten ? undefined : shares, state);
         throw error;
       }
-      if (existing === undefined && label !== reservation.memberLabel) {
+      if (existing === undefined && !sharing && label !== reservation.memberLabel) {
         const rename = { memberId: member.memberId, from: reservation.memberLabel, to: label };
         await this.#renamed(rename);
         this.deps.onRenamed?.([rename]);
@@ -509,17 +544,21 @@ export class RegistryMemberService {
         ...member,
         registryIds: [...new Set([...member.registryIds, ...added])],
       });
-      const shares = this.#usedBy(state.shares, reservation.shareId, {
-        clientName: by.clientName,
-        keyId: by.keyId,
-        at: instant(this.deps.now()),
-      });
+      const shares = this.#usedBy(
+        state.shares,
+        reservation.shareId,
+        { clientName: by.clientName, keyId: by.keyId, at: instant(this.deps.now()) },
+        this.deps.now(),
+      );
       this.#state = { members, shares };
+      let sharesWritten = false;
       try {
         await this.deps.shares.write(shares);
+        sharesWritten = true;
+        this.#wrote(shares);
         await this.deps.members.write(members);
       } catch (error) {
-        this.#revert(members, shares, state);
+        this.#revert(members, sharesWritten ? undefined : shares, state);
         throw error;
       }
     });
@@ -532,9 +571,10 @@ export class RegistryMemberService {
    */
   async release(reservation: Reservation): Promise<void> {
     this.#held.delete(reservation.reservationId);
-    const state = this.#state;
-    if (state === undefined) return;
-    await this.deps.shares.write(state.shares).catch(() => undefined);
+    if (this.#state === undefined) return;
+    // Through the queue, like every other write of the shares, and of what memory holds NOW: a write of a document
+    // captured earlier could land after a mint and switch off the guard for the code that mint made.
+    await this.#persistShares().catch(() => undefined);
   }
 
   // ── The owner: shares ────────────────────────────────────────────────────────────────────────────
@@ -588,7 +628,9 @@ export class RegistryMemberService {
         memberKind: who.kind,
         registryIds: [...request.registryIds],
         createdAt: instant(now),
-        expiresAt: instant(now + REGISTRY_SHARE_EXPIRY_SECONDS[request.expiresIn] * 1_000),
+        ...(request.expiresIn === undefined
+          ? {}
+          : { expiresAt: instant(now + REGISTRY_SHARE_EXPIRY_SECONDS[request.expiresIn] * 1_000) }),
         uses: request.uses,
         used: 0,
         state: 'live',
@@ -598,7 +640,12 @@ export class RegistryMemberService {
       };
       const before = state.shares;
       const shares: SharesDocument = { ...before, shares: [...before.shares, share] };
-      await this.#applyShares(shares, before);
+      try {
+        await this.#applyShares(shares, before);
+      } catch (error) {
+        this.#withdraw(share.shareId);
+        throw error;
+      }
       return {
         share: shareView(share, now),
         code,
@@ -653,7 +700,7 @@ export class RegistryMemberService {
       if (share === undefined) throw new RegistryMemberRefusal('share_unknown', 'There is no such share.');
       this.#void(reservation => reservation.shareId === shareId);
       if (shareState(share, now) !== 'live') return shareView(share, now);
-      const ended: StoredShare = { ...share, state: 'ended' };
+      const ended: StoredShare = { ...share, state: 'ended', endedAt: instant(now) };
       await this.#applyShares(this.#sharesWith(state.shares, ended), state.shares);
       return shareView(ended, now);
     });
@@ -701,10 +748,57 @@ export class RegistryMemberService {
    */
   async revokeMember(memberId: string): Promise<RevokedMember> {
     await this.ready();
-    const revoked = await this.#serially(async () => {
+    return await this.#serially(async () => await this.#revokeNow(memberId));
+  }
+
+  /**
+   * Removes every identity ONE sharing code made, in the same queue as the joins that make them, so one made a moment ago is
+   * removed too and one still in flight is refused when it commits. A person who cannot be removed is named and the rest still
+   * go; asking again finishes the ones that failed. The code itself is left as it is (ending it is its own act).
+   */
+  async removeIdentitiesOf(shareId: string): Promise<RegistryShareIdentitiesRemoved> {
+    await this.ready();
+    return await this.#serially(async () => {
+      const state = this.#loaded();
+      const unfinished = [...this.#unfinishedOf].filter(([, code]) => code === shareId).map(([person]) => person);
+      const ids = [
+        ...new Set([
+          ...state.members.members.filter(member => member.viaShareId === shareId).map(member => member.memberId),
+          ...unfinished,
+        ]),
+      ];
+      if (ids.length === 0 && !state.shares.shares.some(share => share.shareId === shareId))
+        throw new RegistryMemberRefusal('share_unknown', 'There is no such share.');
+      // A join that was admitted but has not committed must not make an identity after this answer.
+      this.#void(reservation => reservation.shareId === shareId);
+      const failed: { memberId: string; message: string }[] = [];
+      let removed = 0;
+      for (const memberId of ids) {
+        try {
+          await this.#revokeNow(memberId, { keepIfUnsaved: true });
+          this.#unfinishedOf.delete(memberId);
+          removed += 1;
+        } catch {
+          this.#unfinishedOf.set(memberId, shareId);
+          failed.push({ memberId, message: 'The machine could not save that removal. Try again.' });
+        }
+      }
+      return { shareId, removed, failed };
+    });
+  }
+
+  /**
+   * {@link RegistryMemberService.revokeMember} inside the queue. `keepIfUnsaved` is for a removal in bulk: a person whose
+   * members write failed STAYS in memory (and so in the owner's list), because the disk still has them and memory must
+   * match it; their sessions are closed either way, and asking again finishes the job.
+   */
+  async #revokeNow(memberId: string, options: { readonly keepIfUnsaved?: boolean } = {}): Promise<RevokedMember> {
+    {
       const state = this.#loaded();
       const member = state.members.members.find(entry => entry.memberId === memberId);
-      const named = state.shares.shares.filter(share => share.memberId === memberId && share.state === 'live');
+      const named = state.shares.shares.filter(
+        share => share.uses.kind === 'single' && share.memberId === memberId && share.state === 'live',
+      );
       // Removal is final in memory at once, so a write that failed is finished by asking again, not by a restart.
       const unfinished = this.#unfinishedRemovals.has(memberId);
       if (member === undefined && named.length === 0 && !unfinished)
@@ -714,28 +808,37 @@ export class RegistryMemberService {
         ...state.members,
         members: state.members.members.filter(entry => entry.memberId !== memberId),
       };
-      const shares = this.#ended(state.shares, share => share.memberId === memberId);
+      const shares = this.#ended(state.shares, share => share.uses.kind === 'single' && share.memberId === memberId);
       this.#state = { members, shares };
       let failure: unknown;
       let removedKeys: readonly string[] = [];
+      let membersSaved = false;
       try {
         if (member !== undefined || unfinished) {
           await this.deps.members.write(members);
           removedKeys = member?.keys.map(key => key.keyId) ?? [];
         }
-        if (shares !== state.shares || unfinished) await this.deps.shares.write(shares);
+        membersSaved = true;
+        if (shares !== state.shares || unfinished) {
+          await this.deps.shares.write(shares);
+          this.#wrote(shares);
+        }
         this.#unfinishedRemovals.delete(memberId);
+        this.#removalPending.delete(memberId);
       } catch (error) {
         failure = error;
-        this.#unfinishedRemovals.add(memberId);
+        if (options.keepIfUnsaved === true && !membersSaved) {
+          // The record goes back so the owner sees it and can retry, but the person stays denied: the denial comes first.
+          this.#removalPending.add(memberId);
+          this.#revert(members, shares, state);
+        } else this.#unfinishedRemovals.add(memberId);
       }
       // Closing what is open does not wait on a write: the person's access is already gone in memory.
       await this.deps.sessions.closeMember(memberId);
       for (const keyId of removedKeys) await this.deps.sessions.closeKey(memberId, keyId);
       if (failure !== undefined) throw failure;
       return { memberId, keysRemoved: member?.keys.length ?? 0, sharesEnded: named.length };
-    });
-    return revoked;
+    }
   }
 
   /** Removes one browser of a member; the member and the other browsers stay. */
@@ -817,6 +920,7 @@ export class RegistryMemberService {
     if (this.#state === undefined) return undefined;
     const now = this.deps.now();
     for (const member of this.#loaded().members.members) {
+      if (this.#removalPending.has(member.memberId)) continue;
       const key = member.keys.find(entry => entry.keyId === keyId);
       if (key !== undefined && keyExpired(key, now)) return undefined;
       if (key !== undefined)
@@ -922,29 +1026,40 @@ export class RegistryMemberService {
    * holds is free.
    */
   #nameHolder(key: string, now: number, except?: string): { memberId: string; label: string } | undefined {
-    const state = this.#loaded();
-    const member = state.members.members.find(entry => entry.memberId !== except && memberNameKey(entry.label) === key);
-    if (member !== undefined) return member;
-    const joined = new Set(state.members.members.map(entry => entry.memberId));
-    const waiting = state.shares.shares.find(
-      share =>
-        share.memberId !== except &&
-        !joined.has(share.memberId) &&
-        shareState(share, now) === 'live' &&
-        memberNameKey(share.memberLabel) === key,
+    // A reservation is the person the owner NAMED and is waiting for: it wins over a member that happens to hold the same name.
+    const reserved = this.#reservations(now, except).find(entry => memberNameKey(entry.label) === key);
+    if (reserved !== undefined) return reserved;
+    return this.#loaded().members.members.find(
+      entry => entry.memberId !== except && memberNameKey(entry.label) === key,
     );
-    if (waiting !== undefined) return { memberId: waiting.memberId, label: waiting.memberLabel };
-    for (const held of this.#held.values()) {
-      const reservation = held.reservation;
-      if (
-        reservation.kind === 'join' &&
-        reservation.memberId !== except &&
-        !joined.has(reservation.memberId) &&
-        memberNameKey(reservation.memberLabel) === key
+  }
+
+  /** The user IDs reserved for people who have not joined yet: a live named invitation, or a join of one in flight. */
+  #reservations(now: number, except?: string): readonly { memberId: string; label: string }[] {
+    const state = this.#loaded();
+    const joined = new Set(state.members.members.map(entry => entry.memberId));
+    const waiting = state.shares.shares
+      .filter(
+        share =>
+          share.uses.kind === 'single' &&
+          share.memberId !== except &&
+          !joined.has(share.memberId) &&
+          shareState(share, now) === 'live',
       )
-        return { memberId: reservation.memberId, label: reservation.memberLabel };
-    }
-    return undefined;
+      .map(share => ({ memberId: share.memberId, label: share.memberLabel }));
+    const inFlight = [...this.#held.values()].flatMap(({ reservation }) =>
+      reservation.kind === 'join' &&
+      reservation.sharing !== true &&
+      reservation.memberId !== except &&
+      !joined.has(reservation.memberId)
+        ? [{ memberId: reservation.memberId, label: reservation.memberLabel }]
+        : [],
+    );
+    return [...waiting, ...inFlight];
+  }
+
+  #reservedKeys(now: number, except?: string): ReadonlySet<string> {
+    return new Set(this.#reservations(now, except).map(entry => memberNameKey(entry.label)));
   }
 
   #taken(name: string, memberId: string): RegistryMemberRefusal {
@@ -952,14 +1067,6 @@ export class RegistryMemberService {
       'member_exists',
       `Someone here already has the user ID ${name}. Pick another.`,
       memberId,
-    );
-  }
-
-  #reservedForOne(holder: { memberId: string; label: string }): RegistryMemberRefusal {
-    return new RegistryMemberRefusal(
-      'member_exists',
-      `${holder.label} has an invite that nobody has used yet. A code for many people can't name them; use a single-use code, or pick a name nobody holds.`,
-      holder.memberId,
     );
   }
 
@@ -979,6 +1086,14 @@ export class RegistryMemberService {
     readonly existing: StoredMember | undefined;
   } {
     const state = this.#loaded();
+    if (uses.kind === 'multi') {
+      // SHARING MODE: the name is the CODE's, not a person's. Nobody holds or reserves it, and every exchange makes its own
+      // person named after it, so there is no one for the code to be "for" (the schema already refuses an existing member).
+      if ('kind' in member && member.kind === 'existing')
+        throw new RegistryMemberRefusal('share_refused', 'A sharing code makes a new identity for each person.');
+      const label = 'kind' in member ? member.label : member.name;
+      return { kind: 'new', memberId: `mbr_${randomText(this.deps.crypto)}`, label, existing: undefined };
+    }
     if ('kind' in member && member.kind === 'existing') {
       const found = state.members.members.find(entry => entry.memberId === member.memberId);
       if (found === undefined) throw new RegistryMemberRefusal('member_unknown', 'There is no such member.');
@@ -990,9 +1105,6 @@ export class RegistryMemberService {
       return { kind: 'new', memberId: `mbr_${randomText(this.deps.crypto)}`, label: name, existing: undefined };
     if ('kind' in member) throw this.#taken(name, holder.memberId);
     const found = state.members.members.find(entry => entry.memberId === holder.memberId);
-    // A reserved name IS the person (docs/registry.md § People): a code for many people would let every stranger who
-    // held it join as them before they have a passkey to prove, so only a name nobody holds or reserves gets one.
-    if (found === undefined && uses.kind === 'multi') throw this.#reservedForOne(holder);
     return { kind: found === undefined ? 'new' : 'existing', ...holder, existing: found };
   }
 
@@ -1031,7 +1143,9 @@ export class RegistryMemberService {
     return {
       ...document,
       shares: document.shares.map(share =>
-        share.state === 'live' && which(share) ? { ...share, state: 'ended' } : share,
+        share.state === 'live' && which(share)
+          ? { ...share, state: 'ended', endedAt: instant(this.deps.now()) }
+          : share,
       ),
     };
   }
@@ -1051,7 +1165,9 @@ export class RegistryMemberService {
         return {
           ...share,
           registryIds,
-          state: registryIds.length === 0 && share.state === 'live' ? 'ended' : share.state,
+          ...(registryIds.length === 0 && share.state === 'live'
+            ? { state: 'ended' as const, endedAt: instant(this.deps.now()) }
+            : {}),
         };
       }),
     };
@@ -1069,13 +1185,27 @@ export class RegistryMemberService {
     }
   }
 
+  /**
+   * A mint whose write failed takes ITS share out of the document memory holds NOW, found by id. A write that overlapped it may
+   * already have swapped the document (an admission on an earlier share), and the next queued write saves whatever memory holds:
+   * the failed share must not be in it, and what else changed meanwhile must stay.
+   */
+  #withdraw(shareId: string): void {
+    const current = this.#loaded();
+    if (!current.shares.shares.some(entry => entry.shareId === shareId)) return;
+    this.#state = {
+      ...current,
+      shares: { ...current.shares, shares: current.shares.shares.filter(entry => entry.shareId !== shareId) },
+    };
+  }
+
   async #applyShares(requested: SharesDocument, before: SharesDocument): Promise<void> {
     const state = this.#loaded();
     const next = pruneShares(requested, this.deps.now());
-    // Opening is before the write, and so before any answer that carries a link. CLOSING is after it and only once it has
-    // committed: memory says "ended" while the write is pending or failing, and a failure puts the share back to joinable,
-    // so the link a page held stays known about the whole time (a failed or never-finishing write keeps it open until its deadline).
-    this.#open(requested);
+    // A share already live was opened when it was made or loaded, and is only CLOSED once a write has committed: memory says
+    // "ended" while the write is pending or failing, and a failure puts the share back to joinable, so a link a page held
+    // stays known about the whole time. A NEW share is opened only once its write has succeeded, and before the answer that
+    // carries its link: a failed mint hands out no link and so leaves no interval behind.
     this.#state = { ...state, shares: next };
     try {
       await this.deps.shares.write(next);
@@ -1083,24 +1213,35 @@ export class RegistryMemberService {
       if (this.#state.shares === next) this.#state = { ...this.#state, shares: before };
       throw error;
     }
-    this.#closeEnded(next);
+    this.#open(next);
+    this.#wrote(next);
   }
 
-  #usedBy(document: SharesDocument, shareId: string, use: StoredShare['usedBy'][number]): SharesDocument {
+  /**
+   * A use filed: a sharing code COUNTS the exchange now (see {@link exchanged}); a single-use code was burned at admission and
+   * only lists who used it. The history is a window of the latest few, so it can never outgrow the schema.
+   */
+  #usedBy(document: SharesDocument, shareId: string, use: StoredShare['usedBy'][number], now: number): SharesDocument {
     return {
       ...document,
-      shares: document.shares.map(share =>
-        share.shareId === shareId ? { ...share, usedBy: [...share.usedBy, use] } : share,
-      ),
+      shares: document.shares.map(share => {
+        if (share.shareId !== shareId) return share;
+        return share.uses.kind === 'multi'
+          ? exchanged(share, use, now)
+          : { ...share, usedBy: [...share.usedBy, use].slice(-REGISTRY_SHARE_HISTORY_MAX) };
+      }),
     };
   }
 
-  /** Puts `before` back for each side that is still what a failed write set, so a later change is not undone. */
-  #revert(members: MembersDocument, shares: SharesDocument, before: State): void {
+  /**
+   * Puts `before` back for each side that is still what a failed write set, so a later change is not undone. `shares` is
+   * `undefined` when the shares reached the disk: that spend stays (burn first) and only the member goes back.
+   */
+  #revert(members: MembersDocument, shares: SharesDocument | undefined, before: State): void {
     const current = this.#loaded();
     this.#state = {
       members: current.members === members ? before.members : current.members,
-      shares: current.shares === shares ? before.shares : current.shares,
+      shares: shares !== undefined && current.shares === shares ? before.shares : current.shares,
     };
   }
 

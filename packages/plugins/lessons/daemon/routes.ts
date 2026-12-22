@@ -3,11 +3,10 @@ import {
   type ApiResponse,
   type CallContext,
   type ConfigWriteOutcome,
-  decodeParameter,
   jsonResponse,
   queryValue,
-  type RouteHandler,
 } from '@ferretry/kernel/contract';
+import { type RawAnswer, rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   CAPABILITIES,
   OWNER_ONLY_CODE,
@@ -18,32 +17,20 @@ import {
 } from '@ferretry/core-gate/contract';
 import type { StepUpRequiredBody } from '@ferretry/core-gate/contract';
 import {
-  AgentLessonToolCallSchema,
-  type AgentLessonToolResult,
-  ProposalFromEvidenceRequestSchema,
-  type FerretLessonsPatchResult,
   LESSONS_APPLY_CONFLICT_CODE,
   LESSONS_MINER_GAP_CODE,
+  LessonsEndpoints,
   type LessonsActionRequest,
-  LessonsActionRequestSchema,
-  LessonsApplyRequestSchema,
-  type LessonsConfigPatch,
-  LessonsConfigPatchSchema,
-  type LessonsGlobalDocument,
-  LessonsGlobalWriteSchema,
   type LessonsConfig,
   type LessonsConfigAnswer,
-  LessonsRunRequestSchema,
+  type LessonsConfigPatch,
   type LessonsPatchResponse,
-  LessonsScanRequestSchema,
-  type LessonsScanView,
   type LessonsStatus,
-  FerretLessonsPatchSchema,
   type ProposalState,
   type ProposalView,
+  type RunManifest,
   RunManifestSchema,
 } from '../contract/index.ts';
-import { parseBody } from './lib/body.ts';
 import {
   LessonsError,
   type LessonsService,
@@ -71,7 +58,7 @@ export interface LessonsSubsystem {
   /** The instant a verdict is stamped with. */
   now(): string;
   /** Runs an ingest pass and, when requested, starts a bounded miner batch. */
-  run(spawn: boolean): Promise<import('../contract/index.ts').RunManifest>;
+  run(spawn: boolean): Promise<RunManifest>;
   /** Passive lessons, the per-ferret switch, Apply and the explicit scan. */
   readonly lessons: LessonsService;
   /** Tells the app the board changed. */
@@ -97,14 +84,6 @@ function requestedState(call: CallContext): ProposalState | undefined {
   return known;
 }
 
-/** A decoded path parameter. `decodeParameter` refuses a traversal or a separator. */
-function pathParameter(call: CallContext, name: string, what: string, code: string): string {
-  const decoded = decodeParameter(call.params.get(name) ?? '');
-  if (decoded === undefined || decoded === '') throw new ApiError(400, `the ${what} in the path is not usable`, code);
-  return decoded;
-}
-const pathProposalId = (call: CallContext): string => pathParameter(call, 'id', 'proposal id', 'invalid_proposal_id');
-
 /**
  * One proposal with the evidence a human reads before judging it. Counters are RECOMPUTED from the observations that
  * still exist; `undefined` when not one quote survives.
@@ -129,7 +108,7 @@ function proposalView(proposal: Proposal, observations: ReadonlyMap<string, Obse
 }
 
 /** Whether mining is enabled, what is waiting for a verdict, and how the last run went. */
-async function status(subsystem: LessonsSubsystem): Promise<ApiResponse> {
+async function status(subsystem: LessonsSubsystem): Promise<LessonsStatus> {
   const config = await subsystem.config();
   const [state, observations, proposals, tombstones, manifest] = await Promise.all([
     subsystem.store.loadState(),
@@ -142,7 +121,7 @@ async function status(subsystem: LessonsSubsystem): Promise<ApiResponse> {
   const pending = proposals.filter(entry => entry.state === 'pending').map(entry => recomputeProposal(entry, index));
   const strong = pending.filter(entry => strengthOf(entry.occurrences) === 'strong').length;
   const lastRun = manifest === undefined ? undefined : RunManifestSchema.safeParse(manifest).data;
-  const response: LessonsStatus = {
+  return {
     enabled: config.enabled,
     intervalMinutes: config.intervalMinutes,
     ...(instantOrUndefined(state.watermarkAt) === undefined ? {} : { watermarkAt: state.watermarkAt as string }),
@@ -153,21 +132,19 @@ async function status(subsystem: LessonsSubsystem): Promise<ApiResponse> {
     ...(lastRun === undefined ? {} : { lastRun }),
     passiveDefault: config.passiveDefault,
   };
-  return jsonResponse(response);
 }
 
 /** The proposal board, optionally narrowed to one lifecycle state. */
-async function listProposals(subsystem: LessonsSubsystem, call: CallContext): Promise<ApiResponse> {
+async function listProposals(subsystem: LessonsSubsystem, call: CallContext): Promise<ProposalView[]> {
   const state = requestedState(call);
   const [proposals, observations] = await Promise.all([
     subsystem.store.loadProposals(),
     subsystem.store.observationsById(),
   ]);
-  const views = proposals
+  return proposals
     .filter(proposal => state === undefined || proposal.state === state)
     .map(proposal => proposalView(proposal, observations))
     .filter((view): view is ProposalView => view !== undefined);
-  return jsonResponse(views);
 }
 
 /** The proposal the id names, or a 404 that says so. */
@@ -217,22 +194,11 @@ const LESSONS_REFUSALS: Readonly<Record<LessonsError['reason'], { readonly statu
   unavailable: { status: 503, code: LESSONS_MINER_GAP_CODE },
 };
 
-/** Restates a lessons refusal in the HTTP vocabulary; anything else is rethrown untouched. */
-function lessonsRefusal(error: unknown): never {
-  if (error instanceof LessonsError) {
-    const refusal = LESSONS_REFUSALS[error.reason];
-    throw new ApiError(refusal.status, error.message, refusal.code);
-  }
-  throw error;
-}
-
-/** Runs a synchronous lessons decision, restating its refusal. */
-function refuseLessons<T>(work: () => T): T {
-  try {
-    return work();
-  } catch (error) {
-    return lessonsRefusal(error);
-  }
+/** Restates a lessons refusal in the HTTP vocabulary; anything else is left as it was. */
+function lessonsRefusal(error: unknown): unknown {
+  if (!(error instanceof LessonsError)) return error;
+  const refusal = LESSONS_REFUSALS[error.reason];
+  return new ApiError(refusal.status, error.message, refusal.code);
 }
 
 /** The proposal as the verdict leaves it, plus the tombstone a rejection adds. */
@@ -267,7 +233,7 @@ function decide(
   }
   if (request.action === 'reopen') return { next: { ...proposal, state: 'pending', history: history('reopened') } };
   if (request.action === 'categorize') {
-    const moved = refuseLessons(() => lessons.categorize(proposal, request.category));
+    const moved = lessons.categorize(proposal, request.category);
     return { next: { ...moved, history: history(`categorized:${request.category}`) } };
   }
   return { next: { ...proposal, ruleText: request.ruleText, history: history('edited') } };
@@ -277,9 +243,7 @@ function decide(
  * Accept, reject or reword one proposal, in one transaction. An ACCEPT also records the rendered patch under the state
  * folder's `patches/`: the durable answer to "what did I agree to, and when".
  */
-async function act(subsystem: LessonsSubsystem, call: CallContext): Promise<ApiResponse> {
-  const id = pathProposalId(call);
-  const request = await parseBody(call.request, LessonsActionRequestSchema);
+async function judge(subsystem: LessonsSubsystem, id: string, request: LessonsActionRequest): Promise<ProposalView> {
   const at = subsystem.now();
   const next = await subsystem.serial.run(async () => {
     const proposals = await subsystem.store.loadProposals();
@@ -297,7 +261,7 @@ async function act(subsystem: LessonsSubsystem, call: CallContext): Promise<ApiR
   const view = proposalView(next, await subsystem.store.observationsById());
   if (view === undefined)
     throw new ApiError(409, `proposal ${next.id} has no surviving evidence to render`, 'evidence-missing');
-  return jsonResponse(view);
+  return view;
 }
 
 /**
@@ -313,26 +277,6 @@ function callingFerret(call: CallContext): string {
       'forbidden',
     );
   return ferret;
-}
-
-async function suggest(subsystem: LessonsSubsystem, call: CallContext): Promise<ApiResponse> {
-  const ferret = callingFerret(call);
-  const body = await parseBody(call.request, AgentLessonToolCallSchema);
-  const result = await subsystem.serial
-    .run(async () => await subsystem.lessons.suggest(ferret, body.rule, body.scope))
-    .catch(lessonsRefusal);
-  subsystem.changed();
-  return jsonResponse(result);
-}
-
-/** `PATCH /v1/ferrets/:ferretId/lessons`: switch one ferret, re-instructing it if it is running. */
-async function setPassive(subsystem: LessonsSubsystem, call: CallContext): Promise<ApiResponse> {
-  const id = pathParameter(call, 'ferretId', 'ferret id', 'invalid_ferret_id');
-  const request = await parseBody(call.request, FerretLessonsPatchSchema);
-  const result = await subsystem.serial
-    .run(async () => await subsystem.lessons.setPassive(id, request.passive))
-    .catch(lessonsRefusal);
-  return jsonResponse(result satisfies FerretLessonsPatchResult);
 }
 
 /** The `403 grant_step_up_required` body for a write into a project's own files. */
@@ -379,26 +323,22 @@ function applyRefusal(call: CallContext, capability: 'fleet' | 'filesystem'): Ap
  * `POST …/apply {etag}`: writes the lesson into its file, only if the file is still what the preview showed. Never for
  * a ferret: applying is the owner's act.
  */
-async function apply(subsystem: LessonsSubsystem, call: CallContext): Promise<ApiResponse> {
-  const id = pathProposalId(call);
-  const request = await parseBody(call.request, LessonsApplyRequestSchema);
+async function apply(
+  subsystem: LessonsSubsystem,
+  call: CallContext,
+  id: string,
+  etag: string,
+): Promise<ProposalView | RawAnswer> {
   if (isFerretCall(call)) throw new ApiError(403, 'a ferret cannot apply a lesson; the owner applies it', 'forbidden');
-  const capability = await subsystem.lessons.applyCapability(id).catch(lessonsRefusal);
+  const capability = await subsystem.lessons.applyCapability(id);
   const refused = applyRefusal(call, capability);
-  if (refused !== undefined) return refused;
-  const applied = await subsystem.serial
-    .run(async () => await subsystem.lessons.apply(id, request.etag))
-    .catch(lessonsRefusal);
+  if (refused !== undefined) return rawAnswer(refused);
+  const applied = await subsystem.serial.run(async () => await subsystem.lessons.apply(id, etag));
   subsystem.changed();
   const view = proposalView(applied, await subsystem.store.observationsById());
   if (view === undefined)
     throw new ApiError(409, `lesson ${applied.id} has no surviving evidence to render`, 'evidence-missing');
-  return jsonResponse(view);
-}
-
-async function scanView(subsystem: LessonsSubsystem): Promise<ApiResponse> {
-  const scan = await subsystem.serial.run(async () => await subsystem.lessons.scanProgress());
-  return jsonResponse((scan === undefined ? {} : { scan }) satisfies LessonsScanView);
+  return view;
 }
 
 /**
@@ -407,12 +347,12 @@ async function scanView(subsystem: LessonsSubsystem): Promise<ApiResponse> {
  * refusal names what was wrong by the kernel's own sentences, which never quote a value (a pasted secret goes no further
  * than its file).
  */
-function configWritten(outcome: ConfigWriteOutcome, inEffect: LessonsConfig): ApiResponse {
+function configWritten(outcome: ConfigWriteOutcome, inEffect: LessonsConfig): LessonsConfigAnswer {
   switch (outcome.kind) {
     case 'written':
-      return jsonResponse(inEffect);
+      return inEffect;
     case 'held':
-      return jsonResponse({ ...inEffect, held: [...outcome.sentences] } satisfies LessonsConfigAnswer);
+      return { ...inEffect, held: [...outcome.sentences] };
     case 'conflict':
       throw new ApiError(409, 'config/lessons.yaml changed while it was being written; try again', 'conflict');
     case 'refused': {
@@ -443,84 +383,74 @@ function capabilityRef(name: 'fleet' | 'filesystem') {
 }
 
 /**
- * The route handlers, keyed by the manifest's route keys. `noStore` throughout (the manifest's flag): a cached board
- * shows a rule somebody has already judged.
+ * The route handlers: one per row of {@link LessonsEndpoints}. `noStore` throughout (the manifest's flag): a cached board shows a
+ * rule somebody has already judged.
  */
 export function lessonsRoutes(subsystem: LessonsSubsystem) {
-  const handlers = {
-    'GET /v1/lessons/status': async () => await status(subsystem),
-    'GET /v1/lessons/config': async () => jsonResponse(await subsystem.config()),
-    'GET /v1/lessons/proposals': async call => await listProposals(subsystem, call),
-    'POST /v1/lessons/proposals/from-evidence': async call => {
-      if (isFerretCall(call))
-        throw new ApiError(
-          403,
-          'a ferret files a lesson with lessons_suggest; a lesson from evidence is a person’s act',
-          'forbidden',
-        );
-      const request = await parseBody(call.request, ProposalFromEvidenceRequestSchema);
-      const result = await subsystem.serial
-        .run(async () => await subsystem.lessons.proposeFromEvidence(request))
-        .catch(lessonsRefusal);
-      subsystem.changed();
-      return jsonResponse(result satisfies AgentLessonToolResult);
+  const { lessons, serial, store } = subsystem;
+  /** A change to the board, in the one critical section; the app is told once it has landed. */
+  const change = async <Answer>(work: () => Promise<Answer>): Promise<Answer> => {
+    const answer = await serial.run(work);
+    subsystem.changed();
+    return answer;
+  };
+  return serveEndpoints(
+    LessonsEndpoints,
+    {
+      status: async () => await status(subsystem),
+      config: async () => await subsystem.config(),
+      list: async ({ call }) => await listProposals(subsystem, call),
+      fromEvidence: async ({ call, body }) => {
+        if (isFerretCall(call))
+          throw new ApiError(
+            403,
+            'a ferret files a lesson with lessons_suggest; a lesson from evidence is a person’s act',
+            'forbidden',
+          );
+        return await change(async () => await lessons.proposeFromEvidence(body));
+      },
+      judge: async ({ params, body }) => await judge(subsystem, params.id, body),
+      patch: async ({ params }) => renderPatch(locate(await store.loadProposals(), params.id)),
+      global: async () => await lessons.globalDocument(),
+      // A PERSON'S ACT (`fleet.configure`, Gate): the owner rewrites the Global document — edits or removes an applied rule.
+      writeGlobal: async ({ call, body }) => {
+        if (isFerretCall(call))
+          throw new ApiError(403, 'a ferret cannot change the Global lessons; the owner does', 'forbidden');
+        return await change(async () => await lessons.writeGlobalDocument(body.text, body.etag));
+      },
+      run: async ({ call, body }) => {
+        // A run that LAUNCHES miners starts ferrets with no parent, so only a person asks for one; a ferret may still ask
+        // for the run's manifest. No ferret starts a ferret that is not its own child.
+        if (body.spawn && isFerretCall(call))
+          throw new ApiError(403, 'a ferret cannot launch lesson miners; ask the owner', OWNER_ONLY_CODE);
+        return await serial.run(async () => await subsystem.run(body.spawn));
+      },
+      // `lessons.yaml` is the one source of truth: the switch is written there, key by key, through the kernel's writer.
+      configure: async ({ body }) => {
+        if (subsystem.configHeld()) throw new ApiError(409, LESSONS_CONFIG_HELD, 'config_held');
+        const outcome = await subsystem.writeConfig(body);
+        return configWritten(outcome, await subsystem.config());
+      },
+      applyPreview: async ({ params }) => await lessons.applyPreview(params.id),
+      apply: async ({ call, params, body }) => await apply(subsystem, call, params.id, body.etag),
+      directory: async () => [...(await lessons.directory())],
+      ferrets: async () => [...(await lessons.ferretLessons())],
+      setPassive: async ({ params, body }) =>
+        await serial.run(async () => await lessons.setPassive(params.ferretId, body.passive)),
+      estimate: async ({ body }) => await lessons.estimate(body),
+      cancelScan: async () => await serial.run(async () => await lessons.cancelScan()),
+      scan: async () => {
+        const scan = await serial.run(async () => await lessons.scanProgress());
+        return scan === undefined ? {} : { scan };
+      },
+      // A PERSON'S ACT: a scan launches one miner ferret per batch, each with no parent, on the agent and model the body
+      // names.
+      startScan: async ({ body }) => await serial.run(async () => await lessons.startScan(body)),
+      suggest: async ({ call, body }) => {
+        const ferret = callingFerret(call);
+        return await change(async () => await lessons.suggest(ferret, body.rule, body.scope));
+      },
     },
-    'POST /v1/lessons/proposals/:id': async call => await act(subsystem, call),
-    'GET /v1/lessons/proposals/:id/patch': async call => {
-      const proposal = locate(await subsystem.store.loadProposals(), pathProposalId(call));
-      return jsonResponse(renderPatch(proposal));
-    },
-    'GET /v1/lessons/global': async () =>
-      jsonResponse((await subsystem.lessons.globalDocument().catch(lessonsRefusal)) satisfies LessonsGlobalDocument),
-    // A PERSON'S ACT (`fleet.configure`, Gate): the owner rewrites the Global document — edits or removes an applied rule.
-    'PUT /v1/lessons/global': async call => {
-      if (isFerretCall(call))
-        throw new ApiError(403, 'a ferret cannot change the Global lessons; the owner does', 'forbidden');
-      const request = await parseBody(call.request, LessonsGlobalWriteSchema);
-      const written = await subsystem.serial
-        .run(async () => await subsystem.lessons.writeGlobalDocument(request.text, request.etag))
-        .catch(lessonsRefusal);
-      subsystem.changed();
-      return jsonResponse(written satisfies LessonsGlobalDocument);
-    },
-    'POST /v1/lessons/run': async call => {
-      const { spawn } = await parseBody(call.request, LessonsRunRequestSchema);
-      // A run that LAUNCHES miners starts ferrets with no parent, so only a person asks for one; a ferret may still ask
-      // for the run's manifest. No ferret starts a ferret that is not its own child.
-      if (spawn && isFerretCall(call))
-        throw new ApiError(403, 'a ferret cannot launch lesson miners; ask the owner', OWNER_ONLY_CODE);
-      return jsonResponse(await subsystem.serial.run(async () => await subsystem.run(spawn)).catch(lessonsRefusal));
-    },
-    // `lessons.yaml` is the one source of truth: the switch is written there, key by key, through the kernel's writer.
-    'PATCH /v1/lessons/config': async call => {
-      const patch = await parseBody(call.request, LessonsConfigPatchSchema);
-      if (subsystem.configHeld()) throw new ApiError(409, LESSONS_CONFIG_HELD, 'config_held');
-      const outcome = await subsystem.writeConfig(patch);
-      return configWritten(outcome, await subsystem.config());
-    },
-    'GET /v1/lessons/proposals/:id/apply-preview': async call =>
-      jsonResponse(await subsystem.lessons.applyPreview(pathProposalId(call)).catch(lessonsRefusal)),
-    'POST /v1/lessons/proposals/:id/apply': async call => await apply(subsystem, call),
-    'GET /v1/lessons/directory': async () => jsonResponse(await subsystem.lessons.directory()),
-    'GET /v1/lessons/ferrets': async () => jsonResponse(await subsystem.lessons.ferretLessons()),
-    'PATCH /v1/ferrets/:ferretId/lessons': async call => await setPassive(subsystem, call),
-    'POST /v1/lessons/scan/estimate': async call =>
-      jsonResponse(
-        await subsystem.lessons.estimate(await parseBody(call.request, LessonsScanRequestSchema)).catch(lessonsRefusal),
-      ),
-    'POST /v1/lessons/scan/cancel': async () =>
-      jsonResponse(await subsystem.serial.run(async () => await subsystem.lessons.cancelScan()).catch(lessonsRefusal)),
-    'GET /v1/lessons/scan': async () => await scanView(subsystem),
-    // A PERSON'S ACT: a scan launches one miner ferret per batch, each with no parent, on the agent and model the body
-    // names.
-    'POST /v1/lessons/scan': async call => {
-      const request = await parseBody(call.request, LessonsScanRequestSchema);
-      return jsonResponse(
-        await subsystem.serial.run(async () => await subsystem.lessons.startScan(request)).catch(lessonsRefusal),
-        201,
-      );
-    },
-    'POST /v1/lessons/suggest': async call => await suggest(subsystem, call),
-  } satisfies Record<string, RouteHandler>;
-  return handlers;
+    lessonsRefusal,
+  );
 }

@@ -311,6 +311,7 @@ export class AccessRuntime {
         failures: sentence => kernel.log.warn(sentence),
       },
       (deviceId, change) => {
+        gate.ownerValues?.revoke(deviceId);
         this.#revoked.add(deviceId);
         this.#changed(deviceId, change);
       },
@@ -451,6 +452,7 @@ export class AccessRuntime {
           at: this.#deps.kernel.clock.now(),
         });
       },
+      this.#deps.gate.ownerValues,
     );
   }
 
@@ -638,6 +640,7 @@ export class AccessRuntime {
       const result = await push.notify(
         {
           payload: buzzPayload(buzz),
+          ...(buzz.exceptDevice === undefined ? {} : { exceptDevice: buzz.exceptDevice }),
           ...(slot?.high === true ? { urgency: 'high' as const } : {}),
           ...(buzz.ttlSeconds === undefined ? {} : { ttlSeconds: Math.min(buzz.ttlSeconds, PUSH_URGENT_TTL_SECONDS) }),
         },

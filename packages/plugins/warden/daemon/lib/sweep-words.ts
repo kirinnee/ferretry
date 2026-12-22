@@ -1,17 +1,9 @@
 /**
  * The sweep's pure wording and wire helpers, moved out of `sweep.ts` whole: the unwatched-fleet collapse, the words a clear and an
- * investigation cap are told in, the flags as the wire declares them, and two one-line readers. Nothing here reads a port or a clock.
+ * investigation cap are told in, and two one-line readers. Nothing here reads a port or a clock.
  */
 import type { WardenAnomaly } from './detect.ts';
-import type {
-  WardenCap,
-  WardenLayerStatus,
-  WardenLeaveDuration,
-  WardenSpend,
-  WardenAnomaly as WireWardenAnomaly,
-  WardenStuckInboxFlag as WireWardenStuckInboxFlag,
-  WardenStuckInputFlag as WireWardenStuckInputFlag,
-} from './protocol.ts';
+import type { WardenCap, WardenLayerStatus, WardenLeaveDuration, WardenSpend } from './protocol.ts';
 import { BACKOFF_CEILING_MS } from './backoff.ts';
 import type { WardenLeftAlone } from './remedy.ts';
 import type { WardenLayersInEffect } from './triage.ts';
@@ -128,48 +120,6 @@ export function investigationsOffMessage(
     default:
       return `investigations are off: ${flags} ${wait} for you and nothing is spent on ${waiting === 1 ? 'it' : 'them'}`;
   }
-}
-
-/**
- * An anomaly as the wire declares it.
- *
- * The domain's own arrays are `readonly`, because a detector result must not be
- * editable by whoever reads it; the protocol's are not. Copying at the boundary
- * is the whole conversion — one place, so nothing downstream is tempted to widen
- * the domain type to match a serialization detail.
- */
-/**
- * A view's flags on the wire: `input_stuck` and `inbox_stuck` each in its own optional field, never in
- * `anomalies`, which an older app parses against a closed list of kinds (`WardenStuckInputFlagSchema`,
- * `WardenStuckInboxFlagSchema`).
- */
-export function wireFlags(anomalies: readonly WardenAnomaly[]): {
-  readonly anomalies: WireWardenAnomaly[];
-  readonly stuckInput?: WireWardenStuckInputFlag[];
-  readonly stuckInbox?: WireWardenStuckInboxFlag[];
-} {
-  const stuck = anomalies.filter(anomaly => anomaly.kind === 'input_stuck');
-  const inbox = anomalies.filter(anomaly => anomaly.kind === 'inbox_stuck');
-  return {
-    anomalies: anomalies
-      .filter(anomaly => anomaly.kind !== 'input_stuck' && anomaly.kind !== 'inbox_stuck')
-      .map(wireAnomaly),
-    ...(stuck.length === 0
-      ? {}
-      : { stuckInput: stuck.map(anomaly => ({ ...wireAnomaly(anomaly), kind: 'input_stuck' as const })) }),
-    ...(inbox.length === 0
-      ? {}
-      : { stuckInbox: inbox.map(anomaly => ({ ...wireAnomaly(anomaly), kind: 'inbox_stuck' as const })) }),
-  };
-}
-
-function wireAnomaly(anomaly: WardenAnomaly): WireWardenAnomaly {
-  const { affectedSessionIds, ledger, ...rest } = anomaly;
-  return {
-    ...rest,
-    ...(affectedSessionIds === undefined ? {} : { affectedSessionIds: [...affectedSessionIds] }),
-    ...(ledger === undefined ? {} : { ledger: { ...ledger } }),
-  };
 }
 
 /** Whether the owner switched Jev on and its cap — the day's, or this hour's share — has switched it off. */

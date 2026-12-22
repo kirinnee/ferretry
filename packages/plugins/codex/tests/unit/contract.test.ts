@@ -28,6 +28,7 @@ describe('codex contract', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'harnesses',
       'start.decide',
+      'conversation.launch-record',
       'runtimes.components.settings.codex',
       'runtimes.components.hooks.codex',
       'warden.dialog-rules.codex',

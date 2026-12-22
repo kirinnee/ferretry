@@ -10,6 +10,7 @@ import { type WardenRemedyPort } from './remedy.ts';
 import { clampRetry, clampRestarts, recordTry, restartAllowed, withRestart, waitLeftMs } from './fix-ladder.ts';
 import { type PickupNudge, runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
 import { LadderClock } from './fix-ladder-clock.ts';
+import { type ActGate, OfflineRefusedError } from './offline-guard.ts';
 export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 export type LadderAct = 'nudge' | 'interrupt' | 'message' | 'restart' | 'stop';
 /** A gate also accepts a not-yet-persisted nudge proof. Recovery rows themselves are strict. */
@@ -45,6 +46,8 @@ export interface StuckLadderPorts {
     message: string | undefined,
   ): Promise<{ kind: 'started' | 'running' | 'refused' | 'failed' | 'unknown'; reason?: string }>;
   readonly lead: TellLead;
+  /** The outage gate, read when an act is made (bound late). Absent: nothing is refused. */
+  readonly outage?: () => ActGate | undefined;
   readonly journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
   nowMs(): number;
   monotonicMs(): number;
@@ -55,7 +58,11 @@ export interface LadderPass {
 }
 type Write = (state: WardenRuntimeState) => Promise<void>;
 type Why = NonNullable<InterruptEpisode['leadOwed']>;
-type Pass = { state: WardenRuntimeState; act?: WardenAction };
+type Pass = {
+  state: WardenRuntimeState;
+  act?: WardenAction /** The internet was down BEFORE the stop: nothing was stopped, started or charged. */;
+  offline?: true;
+};
 type StopReading = Awaited<ReturnType<StuckLadderPorts['stopped']>>;
 export class WardenStuckLadder {
   private readonly timer: LadderClock;
@@ -415,6 +422,11 @@ export class WardenStuckLadder {
       act: this.act(id, 'stop', 'done', stopped.stopResult),
     };
   }
+  /** Whether the internet is definitely down: a test at most 30 s old, then the shared verdict read once more. */
+  private async offline(): Promise<boolean> {
+    const gate = this.ports.outage?.();
+    return gate !== undefined && ((await gate.offlineNow().catch(() => false)) || gate.offlineKnown());
+  }
   /** Investigation verdicts use the same expected launch, live gate and budget, never the bare restart remedy. */
   async restartReviewed(
     id: string,
@@ -478,6 +490,8 @@ export class WardenStuckLadder {
           write,
         ),
       };
+    // BEFORE anything is recorded or stopped: the restart budget is not charged for a restart the internet refuses, and the stop is not sent.
+    if (await this.offline()) return { state, offline: true };
     const at = isoFromMs(this.ports.nowMs()),
       oldCounts = state.recoveryRestarts;
     const intent: InterruptEpisode = { ...row, phase: 'restarting', restartAt: at, lastActAt: at, stopBefore };
@@ -491,6 +505,9 @@ export class WardenStuckLadder {
     try {
       stopped = late === undefined && (await this.ports.stop(id, LADDER_STOP_REASON, intent, 'restart'));
     } catch (error) {
+      // Refused at the stop itself (the link went after the check above): nothing was stopped, and no start is attempted.
+      if (error instanceof OfflineRefusedError)
+        return await this.refused(recorded, id, 'restart', 'Refused restart: the internet is down.', write);
       return {
         state: await this.tell(recorded, id, { ...intent, restartWhy: reasonOf(error) }, 'restart-unknown', write),
         act: this.act(

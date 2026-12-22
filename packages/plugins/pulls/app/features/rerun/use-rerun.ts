@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CiRun } from '../../../contract/wire.ts';
 import type { CiScope } from '../ci-run/ci-api.ts';
 import { failureOf, isReceiptUnsure } from '../compose/api.ts';
-import { type RerunClient, sendRerun } from './api.ts';
+import { type PullsClient, pullsApi, repoParams } from '../../lib/client.ts';
 
 /** One phase at a time: the screen draws exactly this. `attempt` is the attempt that was red when it was sent. */
 export type RerunPhase =
@@ -33,7 +33,7 @@ export const shownPhase = (phase: RerunPhase, run: Pick<CiRun, 'attempt'>): Reru
  * the id. Only GitHub's own answer is `started`; a call that may have reached it is `unknown`, never "failed".
  */
 export function useRerun(
-  client: RerunClient,
+  client: PullsClient,
   scope: CiScope,
   run: Pick<CiRun, 'id' | 'attempt'>,
   hooks: { readonly onSent: () => void },
@@ -61,7 +61,11 @@ export function useRerun(
       if (alive.current) setPhase(next);
     };
     try {
-      const answer = await sendRerun(client, scope, runId, held.current.id);
+      const answer = await pullsApi(client).rerun({
+        params: { ...repoParams(scope), runId: String(runId) },
+        body: {},
+        headers: { 'x-fy-request-id': held.current.id },
+      });
       settle(answer.kind === 'sent' ? { status: 'started', attempt } : { status: 'unknown', attempt });
       onSent();
     } catch (cause) {

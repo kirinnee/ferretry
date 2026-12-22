@@ -8,11 +8,8 @@ import { PRODUCT_BINARIES } from './binaries.ts';
 import { checkHost, EXIT_CHECK_FAILED, processAlive, tcpProbe } from './check.ts';
 import { inEffectConfigReader } from './check-config.ts';
 import { checkDeadlineMs, loadRegistry, runPluginChecks } from './check-plugins.ts';
-import { OLD_RECEIPT_FILE_NAME, oldReceiptsSentence } from './receipts/receipts-db.ts';
 import { type CoreDumpState } from './adapters/core-dumps.ts';
 import { coreDumpCheckLine } from './core-dump-line.ts';
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
 
 export interface CheckRun {
   readonly home: string;
@@ -72,13 +69,6 @@ export async function runCheck(run: CheckRun): Promise<number> {
     say: line => void process.stdout.write(`${line}\n`),
     plugins: async (say, verdict) => {
       if (run.coreDumps !== undefined) say(coreDumpCheckLine(run.coreDumps()));
-      // The file the previous receipt model left is never opened or converted: said once, with what it means. The home and
-      // address verdict stands.
-      const left = await stat(join(home, OLD_RECEIPT_FILE_NAME)).then(
-        () => true,
-        () => false,
-      );
-      if (left) say(`receipts     ! ${oldReceiptsSentence(OLD_RECEIPT_FILE_NAME)}`);
       // Armed BEFORE the plugins are imported or asked anything, so `--check` can never hang on one of them.
       // A check that did not finish failed: its exit is the home and address verdict, or EXIT_CHECK_FAILED over a 0.
       const failedExit = verdict === 0 ? EXIT_CHECK_FAILED : verdict;

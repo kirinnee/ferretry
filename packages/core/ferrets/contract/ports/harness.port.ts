@@ -1,5 +1,6 @@
 import type { FerretId, RefusalCode } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
+import type { ChannelKind } from '../tail/send.ts';
 import type {
   DeliveryOutcome,
   FormKey,
@@ -69,13 +70,6 @@ export interface HarnessQueueOptions {
 /** How an interrupt is asked: `refuseOverPrompt` presses nothing at a pane showing a blocking prompt (see `RunnerStop`). */
 export interface HarnessInterruptOptions {
   readonly refuseOverPrompt?: true;
-  /**
-   * A SYNCHRONOUS last look, run by the runner after EVERY read it makes (the pane binding, its metadata) and immediately before it
-   * sends the key, with nothing awaited in between: `false` sends nothing. Where `confirm` is the bounded last read before the runner
-   * prepares, this is the very last word before the write, for a caller that must send nothing once it has been disarmed. A runner
-   * that cannot run it must refuse the key rather than ignore it.
-   */
-  readonly last?: () => boolean;
 }
 
 /**
@@ -151,6 +145,8 @@ export interface HarnessForm {
  * value — only `composer_occupied` carries the person's own draft, as today's refusal does.
  */
 export interface FerretHarness {
+  /** Admission only: how this running process was launched. Unknown never supplies evidence or permission to retry. */
+  deliveryChannel?(): Promise<ChannelKind | undefined>;
   /** The current runner process (handle, pid, process start). Unknown is never proof of the same process. */
   processIdentity?(): Promise<string | undefined>;
   /** One protocol attempt on this ferret, with its proof key. Uncertain is never a reason to type it again. */

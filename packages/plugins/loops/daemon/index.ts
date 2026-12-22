@@ -21,14 +21,10 @@ import { RoundAuthority } from './lib/round-authority.ts';
 import { RoundStore } from './lib/round-store.ts';
 import { RoundsService } from './lib/rounds-service.ts';
 import { LoopsStore } from './lib/store.ts';
-import { loopRoutes } from './routes.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
 import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
 import { workDispatchTaker } from './lib/rounds/work-dispatch-taker.ts';
-import { roundRoutes } from './routes-rounds.ts';
-import { roundRunRoutes } from './routes-round-runs.ts';
-import { detailRoutes } from './routes-detail.ts';
-import { watchRoutes } from './routes-watch.ts';
+import { loopRoutes } from './routes.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
 
 /** The loops database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -126,18 +122,16 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
 
       const api = createLoopsApi(service, store, nowMs, runner.judged);
       return {
-        routes: {
-          ...loopRoutes({
-            service,
-            settings,
-            brake,
-            runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
-          }),
-          ...roundRoutes(roundsService),
-          ...roundRunRoutes(runner.service),
-          ...detailRoutes(runner.detail),
-          ...watchRoutes(watches.service),
-        },
+        routes: loopRoutes({
+          service,
+          settings,
+          brake,
+          runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
+          rounds: roundsService,
+          roundRuns: runner.service,
+          detail: runner.detail,
+          watches: watches.service,
+        }),
         provides: { loops: api },
         hooks: {
           'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(rounds) }],

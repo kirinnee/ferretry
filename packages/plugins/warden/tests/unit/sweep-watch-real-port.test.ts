@@ -72,3 +72,24 @@ describe('the sweep-stuck notice through the real Asks port', () => {
     should(await w.open()).have.length(0);
   });
 });
+
+describe('a retry of the same hang whose words moved (the quiet minutes grew)', () => {
+  it('should be answered with the ask the key already holds, not refused, and open no second notice', async () => {
+    const { asks } = wardenAsks();
+    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices({
+      read: async () => new Set<string>(),
+      write: async () => undefined,
+      forget: async () => undefined,
+    });
+    const words = (minutes: number) => ({
+      title: 'Warden has made no progress',
+      subject: `Warden has made no progress for ${minutes} min.`,
+      why: 'A Warden sweep has not finished a single step.',
+      howToResolve: 'Restart the daemon if it stays stuck.',
+      notice: true as const,
+    });
+    await notices.raiseOnce('warden:sweep-stuck', words(5), '1.0');
+    await notices.raiseOnce('warden:sweep-stuck', words(6), '1.0');
+    should(await findAll(asks, { in: 'machine', state: ['open', 'answered', 'dismissed', 'archived'] })).have.length(1);
+  });
+});

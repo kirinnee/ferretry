@@ -1,10 +1,11 @@
-import { ApiError, decodeParameter, jsonResponse, queryValues, type RouteHandler } from '@ferretry/kernel/contract';
+import { ApiError, queryValues } from '@ferretry/kernel/contract';
+import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/contract';
 import {
-  BranchPullsAnswerSchema,
   isUsableBranch,
   MAX_BRANCH_PULLS,
   PULLS_CODES,
+  type PullEndpoints,
   type PullsApi,
 } from '../../../contract/index.ts';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
@@ -19,15 +20,14 @@ export interface BranchesDeps {
 }
 
 /** `GET /v1/pulls/:project/:repo/branches?branch=<name>` (repeat `branch`): the latest PR of each branch, any state. */
-export const branchesRoutes = (
-  deps: BranchesDeps,
-): Readonly<Record<'GET /v1/pulls/:project/:repo/branches', RouteHandler>> => ({
-  'GET /v1/pulls/:project/:repo/branches': async call => {
+export const branchesHandler =
+  (deps: BranchesDeps): EndpointHandler<typeof PullEndpoints.branches> =>
+  async ({ call, params }) => {
     for (const name of call.request.query.keys())
       if (name !== 'branch') throw new ApiError(400, `unknown parameter ${name}`, 'unknown_parameter');
-    const project = ProjectIdSchema.safeParse(decodeParameter(call.params.get('project') ?? ''));
+    const project = ProjectIdSchema.safeParse(params.project);
     if (!project.success) throw new ApiError(400, 'the project id in the path is not usable', 'invalid_project_id');
-    const repo = parseRepoSegment(decodeParameter(call.params.get('repo') ?? '') ?? '');
+    const repo = parseRepoSegment(params.repo);
     if (repo === undefined)
       throw new ApiError(400, 'the repository in the path is not owner~name', 'invalid_repository');
     const branches = queryValues(call.request, 'branch');
@@ -50,15 +50,8 @@ export const branchesRoutes = (
       { project: resolved.project.id, account: resolved.account, repo: resolved.repo },
       branches,
     );
-    return jsonResponse(
-      BranchPullsAnswerSchema.parse({
-        repo: resolved.repo,
-        branches: results,
-        fetchedAt: new Date(deps.nowMs()).toISOString(),
-      }),
-    );
-  },
-});
+    return { repo: resolved.repo, branches: [...results], fetchedAt: new Date(deps.nowMs()).toISOString() };
+  };
 
 /** The same read for another plugin (Tidy): a project, repository or account that cannot be resolved is all `unknown`. */
 export const branchPullsPort = (deps: BranchesDeps): Pick<PullsApi, 'branchPulls'> => ({

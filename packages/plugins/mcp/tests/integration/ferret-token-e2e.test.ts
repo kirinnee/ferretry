@@ -54,7 +54,7 @@ beforeAll(async () => {
     ],
     {
       'config/logins/claude-you.yaml': 'harness: claude-code\nstore: ferretry\n',
-      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\nagent: true\n',
+      'config/runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\n',
       'config/profiles/default.yaml': 'contents:\n  - mcp/linear\n',
       'config/mcp/linear.yaml': `url: ${provider.serverUrl}\nauth: oauth\n`,
     },

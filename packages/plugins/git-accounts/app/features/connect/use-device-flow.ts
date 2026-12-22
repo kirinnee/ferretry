@@ -12,9 +12,14 @@
  * polling resumes on the SAME flow. Nothing opens a passkey dialog without a press.
  */
 import { isStepUpRefusal, useDocumentVisible } from '@ferretry/app/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GitDeviceFlow, GitDeviceFlowStatus, GitKeyFormat } from '../../../contract/index.ts';
-import { pollFlow, startFlow } from '../../lib/accounts-api.ts';
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  GitAccountEndpoints,
+  type GitDeviceFlow,
+  type GitDeviceFlowStatus,
+  type GitKeyFormat,
+} from '../../../contract/index.ts';
 import { explainFailure, remainingMs } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 
@@ -60,6 +65,12 @@ export function useDeviceFlow({
   pollDelay = s => s * SECOND,
   now = Date.now,
 }: DeviceFlowOptions) {
+  const api = useMemo(() => endpointsClient(GitAccountEndpoints, client), [client]);
+  /** One poll of a flow. Only the person's press may open the passkey prompt; every poll the timer makes is quiet. */
+  const poll = useCallback(
+    (flowId: string, pressed: boolean) => api.pollFlow({ params: { provider: 'github', flowId }, quiet: !pressed }),
+    [api],
+  );
   const [state, setState] = useState<ConnectState>({ step: 'idle' });
   const visible = useDocumentVisible();
   const connected = useRef(onConnected);
@@ -108,7 +119,7 @@ export function useDeviceFlow({
         setState({ step: 'expired' });
         return;
       }
-      void pollFlow(client, flow.flowId).then(
+      void poll(flow.flowId, false).then(
         status => {
           if (live) settle(flow, status);
         },
@@ -124,7 +135,7 @@ export function useDeviceFlow({
       live = false;
       clearTimeout(timer);
     };
-  }, [waiting, visible, client, pollDelay, settle]);
+  }, [waiting, visible, poll, pollDelay, settle]);
 
   const ask = useCallback(() => setState({ step: 'consent' }), []);
   const cancel = useCallback(() => setState({ step: 'idle' }), []);
@@ -132,13 +143,20 @@ export function useDeviceFlow({
     async (format: GitKeyFormat = 'ssh', webhooks = false) => {
       setState({ step: 'starting' });
       try {
-        const flow = await startFlow(client, format, expectedLogin, 'github', webhooks);
+        const flow = await api.startFlow({
+          params: { provider: 'github' },
+          body: {
+            signingFormat: format,
+            ...(expectedLogin === undefined ? {} : { expectedLogin }),
+            ...(webhooks ? { webhooks: true } : {}),
+          },
+        });
         setState({ step: 'waiting', flow, interval: flow.interval, slow: false, needsStepUp: false });
       } catch (cause) {
         setState({ step: 'error', message: explainFailure(cause) });
       }
     },
-    [client, expectedLogin],
+    [api, expectedLogin],
   );
 
   /** The person's press: runs the step-up with one pressed poll of the SAME flow, then carries on from its answer. */
@@ -149,7 +167,7 @@ export function useDeviceFlow({
         return now.step === 'waiting' && now.flow === flow;
       };
       try {
-        const status = await pollFlow(client, flow.flowId, true);
+        const status = await poll(flow.flowId, true);
         if (stillThis()) settle(flow, status);
       } catch (cause) {
         if (!stillThis()) return;
@@ -158,7 +176,7 @@ export function useDeviceFlow({
         else setState({ step: 'error', message: explainFailure(cause) });
       }
     },
-    [client, settle],
+    [poll, settle],
   );
 
   return { state, ask, cancel, proceed, confirmStepUp };

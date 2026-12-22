@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  CAPABILITIES,
   CAPABILITY_AXES,
   CAPABILITY_NAMES,
   GRANT_REFUSALS,
   type GrantRefusal,
+  STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
 } from '@ferretry/core-gate/contract';
 import type { CapabilityGrantView, GrantsView } from '../../../contract/index.ts';
@@ -90,6 +92,9 @@ describe('grant vocabulary', () => {
       CAPABILITY_NAMES.length,
     );
     expect(stepUpAct({ capability: 'terminal', axis: 'use' })).toBe('open a terminal');
+    expect(stepUpAct({ capability: CAPABILITIES.sharing, axis: 'use', act: STEP_UP_ACTS.publishRegistry })).toBe(
+      'make a registry public so anyone can read and install it',
+    );
     // An act that adds access is named as itself, never as the capability's general use.
     expect(stepUpAct({ capability: 'pairing', axis: 'use', act: 'add-device' })).toBe('add a device');
     expect(stepUpAct({ capability: 'pairing', axis: 'use', act: 'widen-device' })).toBe(

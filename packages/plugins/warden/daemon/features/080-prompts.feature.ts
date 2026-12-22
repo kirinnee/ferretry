@@ -84,9 +84,10 @@ function register({
     memory: new StateMachineMembers(kernel.state, 'warden:mechanical-prompts'),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
   });
-  const newDialogClear = (ref: string, armed?: () => boolean): WardenDialogClear =>
+  const newDialogClear = (ref: string, armed?: () => boolean, inheritedRef?: string): WardenDialogClear =>
     new WardenDialogClear({
       ...(armed === undefined ? {} : { armed }),
+      ...(inheritedRef === undefined ? {} : { inherited: new StateMachineMembers(kernel.state, inheritedRef) }),
       rules: dialogRules.rules,
       builtIn: dialogRules.isBuiltIn,
       screenState: screenStateOf,

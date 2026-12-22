@@ -62,7 +62,7 @@ export const compareCells = (before: Cell | undefined, after: Cell | undefined):
 };
 
 /** The chat tables with both columns: BEFORE and AFTER cells, each naming its evidence file, and the AFTER ÷ BEFORE of the medians. */
-export const renderChatCompare = (
+const renderChatCompare = (
   before: Readonly<Record<string, ProfileResults>>,
   beforeSource: Readonly<Record<string, string>>,
   after: Readonly<Record<string, ProfileResults>>,

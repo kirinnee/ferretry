@@ -1,3 +1,4 @@
+import { credentialRecord } from './session-credential.ts';
 /**
  * THE BROWSER'S HALF OF A RENDEZVOUS SESSION.
  *
@@ -44,8 +45,6 @@ import {
   decodeCreditPayload,
   decodeDaemonHello,
   decodeFrame,
-  deviceAuthMessage,
-  devicePairMessage,
   deviceRenewMessage,
   deviceRotateMessage,
   encodeCreditPayload,
@@ -60,9 +59,6 @@ import {
   MAX_PLAINTEXT_BYTES,
   MemberJoinOutcomeSchema,
   maySend,
-  memberAuthMessage,
-  memberJoinMessage,
-  memberJoinOptionsMessage,
   memberRenewMessage,
   newReceiveWindow,
   newSendWindow,
@@ -304,6 +300,7 @@ export type RelayTunnelDaemonMessage = z.infer<typeof RelayTunnelDaemonMessageSc
 
 /** What this side sends. Exactly the shapes §14 defines for a client, across all three modes. */
 export type RelayTunnelClientMessage =
+  | import('./wire/guest-session.ts').GuestRecord
   | {
       readonly t: 'auth';
       readonly protocol: typeof SESSION_PROTOCOL_ID;
@@ -427,7 +424,7 @@ export interface RelayTunnelAnswer {
  * stream modes sign this session's transcript to say which grant they hold, and the pairing mode signs
  * it to prove possession of the public key it is registering.
  */
-type RelaySessionMode =
+export type RelaySessionMode =
   /** A request session: any number of `req`, each answered by its own `id`. */
   | { readonly kind: 'auth'; readonly device: SessionDeviceClaim }
   /** A pairing session: one redemption attempt, one sealed outcome, then the session closes. */
@@ -470,6 +467,8 @@ type RelaySessionMode =
     }
   /** A member request session: the member route table (`/v1/shared/*`) and nothing else. */
   | { readonly kind: 'member'; readonly member: SessionMemberClaim }
+  /** A keyless request session bound to one public registry; never renewed. */
+  | { readonly kind: 'guest'; readonly guest: { readonly registryId: string; readonly appSession: string } }
   /** A stream session: exactly one protocol-switching stream, opened by the credential record itself. */
   | {
       readonly kind: 'stream';
@@ -635,76 +634,6 @@ interface QueuedRecord {
 /** What a thrown value says about itself, without pretending an unknown one is an `Error`. */
 const failureReason = (reason: unknown): string =>
   `this session's consumer refused a record: ${reason instanceof Error ? reason.message : String(reason)}`;
-
-/**
- * The record at sequence 1, which is this session's mode expressed on the wire.
- *
- * SIGNED OVER THIS SESSION'S TRANSCRIPT, which is why it can only be built after keying: the proof
- * names the session it was made for, so a carrier that kept it would hold something no other session
- * accepts — and it never sees it, because this record is sealed.
- */
-const credentialRecord = async (
-  crypto: RelayCrypto,
-  mode: RelaySessionMode,
-  transcript: Uint8Array,
-): Promise<RelayTunnelClientMessage> => {
-  if (mode.kind === 'join')
-    return {
-      t: 'join',
-      protocol: SESSION_PROTOCOL_ID,
-      code: mode.code,
-      clientName: mode.clientName,
-      memberKey: mode.memberKey,
-      boxKey: mode.boxKey,
-      proof: await signDeviceProof(crypto, mode.key, memberJoinMessage(transcript, mode.memberKey, mode.boxKey)),
-      ...(mode.passkey === undefined ? {} : { passkey: mode.passkey }),
-    };
-  if (mode.kind === 'join-options')
-    return {
-      t: 'join-options',
-      protocol: SESSION_PROTOCOL_ID,
-      code: mode.code,
-      memberKey: mode.memberKey,
-      origin: mode.origin,
-      proof: await signDeviceProof(crypto, mode.key, memberJoinOptionsMessage(transcript, mode.memberKey, mode.origin)),
-    };
-  if (mode.kind === 'member')
-    return {
-      t: 'member',
-      protocol: SESSION_PROTOCOL_ID,
-      keyId: mode.member.keyId,
-      appSession: mode.member.appSession,
-      proof: await signDeviceProof(
-        crypto,
-        mode.member.key,
-        memberAuthMessage(transcript, mode.member.keyId, mode.member.appSession),
-      ),
-    };
-  if (mode.kind === 'pair')
-    return {
-      t: 'pair',
-      protocol: SESSION_PROTOCOL_ID,
-      code: mode.code,
-      deviceName: mode.deviceName,
-      ...(mode.machineName === undefined ? {} : { machineName: mode.machineName }),
-      deviceKey: mode.publicKey,
-      proof: await signDeviceProof(crypto, mode.key, devicePairMessage(transcript, mode.publicKey)),
-    };
-  const { deviceId, appSession, key } = mode.device;
-  const claim = {
-    protocol: SESSION_PROTOCOL_ID,
-    deviceId,
-    appSession,
-    proof: await signDeviceProof(crypto, key, deviceAuthMessage(transcript, mode.kind, deviceId, appSession)),
-  } as const;
-  if (mode.kind === 'auth') return { t: 'auth', ...claim };
-  return {
-    t: 'stream',
-    ...claim,
-    path: mode.path,
-    ...(mode.query === undefined || mode.query.length === 0 ? {} : { query: mode.query }),
-  };
-};
 
 /** The widest `req-more` envelope, so a request part is cut to fit beside it. */
 const REQ_MORE_ENVELOPE = utf8Bytes(
@@ -1393,7 +1322,8 @@ export class RelayClientSession {
     const mode = this.deps.mode;
     // Unreachable rather than refused: only a serving or streaming session reads a `renew`, and both
     // are keyed and hold a device. The guard is the type system's, so nothing below assumes it.
-    const unkeyed = mode.kind === 'pair' || mode.kind === 'join' || mode.kind === 'join-options';
+    const unkeyed =
+      mode.kind === 'guest' || mode.kind === 'pair' || mode.kind === 'join' || mode.kind === 'join-options';
     if (transcript === undefined || unkeyed) return;
     const proof =
       mode.kind === 'member'
@@ -1487,7 +1417,7 @@ export class RelayClientSession {
       this.#fail(RELAY_CLOSE_CODES.protocolError, 'the publisher did not answer this join-options');
       return;
     }
-    if (mode === 'auth' || mode === 'member') {
+    if (mode === 'auth' || mode === 'member' || mode === 'guest') {
       if (message.t !== 'authenticated') {
         this.#fail(RELAY_CLOSE_CODES.protocolError, 'the daemon did not accept this device before answering');
         return;

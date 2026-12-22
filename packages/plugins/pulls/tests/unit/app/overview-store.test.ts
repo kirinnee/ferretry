@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { ListClient } from '../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { overviewStoreOf } from '../../../app/features/list/overview-store.ts';
 import { overview } from '../../fixtures/pulls-list-views.ts';
 
@@ -11,13 +11,13 @@ const settle = async (): Promise<void> => {
 const daemon = () => {
   const reads: Array<'active' | 'passive'> = [];
   let failing = false;
-  const client: ListClient = {
+  const client: PullsClient = {
     call: (async (route: string, init?: { query?: Record<string, string> }) => {
       if (route === 'GET /v1/projects') return [];
       reads.push(init?.query?.passive === '1' ? 'passive' : 'active');
       if (failing) throw new Error('daemon unreachable');
       return overview();
-    }) as ListClient['call'],
+    }) as PullsClient['call'],
   };
   return {
     client,

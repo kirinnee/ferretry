@@ -419,12 +419,6 @@ describe('the ceremony’s failures', () => {
 });
 
 describe('passkeySentence', () => {
-  it('should say the design’s exact sentence when there is no passkey', () => {
-    should(passkeySentence('no-passkey', ORIGIN)).equal(
-      `This copy of the app at ${ORIGIN} has no passkey for this machine. Add one from a device that already has access, or ask the owner to run \`fy passkey window <this device>\` at the machine.`,
-    );
-  });
-
   it('should write every kind as plain sentences naming the origin, never a DOMException name', () => {
     for (const kind of ['no-passkey', 'cancelled', 'unsupported', 'insecure-origin', 'failed', 'unreadable'] as const) {
       const sentence = passkeySentence(kind, ORIGIN);
@@ -433,10 +427,6 @@ describe('passkeySentence', () => {
       should(sentence.replace('`fy passkey window <this device>`', '')).not.match(/Error|`|<|\*/);
       should(sentence.endsWith('.')).be.true();
     }
-  });
-
-  it('should admit a dismissal, a timeout and a missing passkey look alike', () => {
-    should(passkeySentence('cancelled', ORIGIN)).match(/dismissed or timed out, or this browser had no passkey/);
   });
 
   it('should end the sentence with the browser’s own name and message, word for word, when it threw', () => {

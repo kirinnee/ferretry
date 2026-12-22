@@ -70,7 +70,7 @@ export const pushMachineOf = (scope: string, scriptUrl: string): PushMachine | n
 export const UNVERIFIED_LABEL = 'Unverified';
 
 /** What a push nobody composed is shown as, so a subscription is never punished for a silent push. */
-export const unreadablePushTitle = (machine: PushMachine | null): string =>
+const unreadablePushTitle = (machine: PushMachine | null): string =>
   machine === null ? `${UNVERIFIED_LABEL} · Ferretry` : `${machine.label} · Ferretry`;
 
 /** The body of that notification. */

@@ -38,7 +38,7 @@ import { DEFAULT_BROWSER_IDENTITY, type SurfaceControlRequest } from '../../cont
 import type { AgentSurface, SurfaceControlView, SurfaceController } from '../../contract/wire/control.ts';
 import type { BrowserFiles } from './files.ts';
 import { sizeWords } from './files-policy.ts';
-import { AGENT_TOOL_MAX_OUTPUT_CHARS } from './limits.ts';
+import { AGENT_TOOL_MAX_OUTPUT_CHARS } from '../../contract/wire/tool-limits.ts';
 import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
 import { pairingScreenGuard } from './pairing-screen.ts';
 import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/solver.ts';
@@ -49,7 +49,7 @@ import { settledWhen } from './settle.ts';
 import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
 import { maskedPageText } from '../masked-text.ts';
-import type { BrowserToolCall } from './wire.ts';
+import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
 
 /**
  * THE BROWSER TOOLS: today's `AgentToolService`, its `browser.*` half, moved.

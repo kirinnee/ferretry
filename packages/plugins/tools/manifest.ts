@@ -130,14 +130,6 @@ export default definePlugin({
           none: 'ask ids and tool, project and ferret names; never the words of the ask or a secret value',
         },
       }),
-      route('GET /v1/tools/sign-ins', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: use,
-        noStore: true,
-        audit: READ,
-        guard: TEXT,
-      }),
       route('GET /v1/tools/:tool/package', {
         minimum: 'operator',
         caller: 'any',

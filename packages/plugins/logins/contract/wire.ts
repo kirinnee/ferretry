@@ -24,6 +24,9 @@ import { HarnessKeyOnWireSchema } from './harness-words.ts';
 import { RegisteredToolSchema } from './registered-tool.ts';
 import { nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
 import { LocalModelsSchema, ModelTierSchema } from './model-catalog-wire.ts';
+import { CatalogPriceSchema } from './catalog-price-wire.ts';
+
+export { CatalogPriceSchema } from './catalog-price-wire.ts';
 
 // The model-catalog and installed-model schemas live in './model-catalog-wire.ts'; re-exported so no importer changes.
 export {
@@ -1469,22 +1472,7 @@ export const ModelIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}$/u, 'letters, digits and . _ : ~ / @ + -, without spaces');
 
-const UsdPerMillionSchema = z.number().nonnegative().max(10_000);
 const EffortSchema = z.string().regex(/^[a-z]{2,12}$/u);
-
-/** List price in dollars per million tokens, as today's catalog states it (cache-write rules are the port's). */
-export const CatalogPriceSchema = z.strictObject({
-  provider: z.enum(['openai', 'anthropic', 'deepseek', 'moonshot', 'zai', 'minimax', 'alibaba']),
-  input: UsdPerMillionSchema,
-  output: UsdPerMillionSchema,
-  cacheRead: UsdPerMillionSchema,
-  cacheWrite: UsdPerMillionSchema.optional(),
-  cacheWrite5m: UsdPerMillionSchema.optional(),
-  cacheWrite1h: UsdPerMillionSchema.optional(),
-  reasoning: UsdPerMillionSchema.optional(),
-  source: z.url(),
-  verified: z.string().regex(YYYY_MM_DD),
-});
 
 /**
  * What Usage reads to price a session at list price (`LoginsApi.modelPrices`): each catalog in effect, each half's models THAT STATE
