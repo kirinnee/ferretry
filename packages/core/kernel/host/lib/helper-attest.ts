@@ -58,7 +58,7 @@ export function environmentAllowed(entries: readonly string[], allowed: readonly
     if (seen.has(name)) return false;
     seen.add(name);
     const rule = allowed.find(candidate => candidate.name === name);
-    if (rule === undefined) return false;
+    if (rule === undefined) continue; // MUTATION 4
     if (rule.value !== undefined && entry.slice(at + 1) !== rule.value) return false;
   }
   return true;
