@@ -575,10 +575,17 @@ describe('the Codex harness', () => {
         const auto = await launch('auto');
         should(interactive.records.length).equal(1);
         should(auto.records.length).equal(1);
-        const { launchId: interactiveId, ...interactiveSettings } = CodexLaunchSettingsRecordSchema.parse(
-          interactive.records[0],
-        );
-        const { launchId: autoId, ...autoSettings } = CodexLaunchSettingsRecordSchema.parse(auto.records[0]);
+        // The launch's own identity (id and position) differs by design; every setting of it does not.
+        const {
+          launchId: interactiveId,
+          rollout: _interactiveRollout,
+          ...interactiveSettings
+        } = CodexLaunchSettingsRecordSchema.parse(interactive.records[0]);
+        const {
+          launchId: autoId,
+          rollout: _autoRollout,
+          ...autoSettings
+        } = CodexLaunchSettingsRecordSchema.parse(auto.records[0]);
         should(interactiveSettings).eql(autoSettings);
         should(typeof interactiveId).equal('string');
         should(interactiveId).not.equal(autoId);
@@ -1022,6 +1029,33 @@ describe('the Codex harness: the channel a launch runs on', () => {
       ]);
       if (name === 'start') should(scriptOf(run.seen[0]?.spec.command ?? [])).containEql('app-server');
       should(run.seen[1]?.spec.command).not.containEql('sh');
+    });
+  }
+
+  for (const call of ['start', 'resume'] as const) {
+    it(`a ${call} records its launch BEFORE the process starts, a new identity at every launch`, async () => {
+      const world = harnessOver(LOCATED, 'auto');
+      const recordedWhenStarted: number[] = [];
+      const started = { handle: '%1', startedAt: '2026-10-20T09:00:00.000Z' };
+      const runner = {
+        key: 'tmux',
+        start: async () => (recordedWhenStarted.push(world.records.length), ok(started)),
+        resume: async () => (recordedWhenStarted.push(world.records.length), ok(started)),
+        stop: async () => undefined,
+      } as unknown as Runner;
+      const run = async () =>
+        call === 'start'
+          ? await world.harness.start(specOf(), runner, ENV)
+          : await world.harness.resume(specOf(), runner, ENV, 'conv-1');
+      await run();
+      await run();
+
+      // Each record was already written when its process was started: what the process writes is after its position.
+      should(recordedWhenStarted).eql([1, 2]);
+      const [first, second] = world.records.map(record => CodexLaunchSettingsRecordSchema.parse(record));
+      should(first?.launchId).not.equal(second?.launchId);
+      // A fresh start begins at the start of the file it creates; a resume whose file cannot be measured names no position.
+      should(first?.rollout).eql(call === 'start' ? { position: 0 } : undefined);
     });
   }
 

@@ -307,6 +307,7 @@ describe('browser schemas', () => {
       { action: 'activate-page', pageId: docsPage.id },
       { action: 'close-page', pageId: docsPage.id },
       { action: 'resize', width: browser.BROWSER_MIN_WIDTH, height: browser.BROWSER_MIN_HEIGHT },
+      { action: 'resize', width: 390, height: 700, scale: 2 },
       { action: 'human-activity', kind: 'pointer' },
       { action: 'human-activity', kind: 'keyboard' },
       { action: 'human-activity', kind: 'paste' },

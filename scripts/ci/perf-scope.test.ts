@@ -264,7 +264,13 @@ const gate = (env: Record<string, string>): { out: Record<string, string>; log: 
   writeFileSync(output, '');
   const result = spawnSync('bash', [join(REPO, 'scripts/ci/perf-scope-gate.sh')], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, 'summary'), ...env },
+    env: {
+      PATH: process.env.PATH ?? '',
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+      FY_TRAIN_PERF_BLOCKING: 'true',
+      ...env,
+    },
   });
   expect(result.status).toBe(0);
   const out = Object.fromEntries(
@@ -288,6 +294,33 @@ test.each([
   const { out, log } = gate(env);
   expect(out).toEqual({ scopable: 'false', run: 'true' });
   expect(log).toContain('Perf scope: FULL');
+});
+
+test.each([['false'], [''], ['TRUE']])(
+  'the gate skips the perf tier on a pull request while FY_TRAIN_PERF_BLOCKING is %j (report-only)',
+  blocking => {
+    for (const base of [SCOPED_BASE_REF, 'main'])
+      for (const labels of ['[]', '["full-ci"]']) {
+        const { out, log } = gate({
+          FY_SCOPE_EVENT: 'pull_request',
+          FY_SCOPE_BASE_REF: base,
+          FY_SCOPE_LABELS: labels,
+          FY_TRAIN_PERF_BLOCKING: blocking,
+        });
+        expect(out).toEqual({ scopable: 'false', run: 'false' });
+        expect(log).toContain('Perf skipped: the perf tier is report-only');
+      }
+  },
+);
+
+test('the gate never skips a push to main for the report-only switch', () => {
+  const { out } = gate({
+    FY_SCOPE_EVENT: 'push',
+    FY_SCOPE_BASE_REF: '',
+    FY_SCOPE_LABELS: 'null',
+    FY_TRAIN_PERF_BLOCKING: 'false',
+  });
+  expect(out).toEqual({ scopable: 'false', run: 'true' });
 });
 
 test('the gate hands a pull request into rebuild/5.0-after to the deciding steps, and fails open on a doubt', () => {

@@ -1,5 +1,6 @@
 /** Accounts' route bodies and words, shared by the daemon, app and CLI halves (today's `@ferretry/protocol` parts). */
 export * from './account-ids.ts';
+export * from './account-import.ts';
 export * from './account-kinds.ts';
 export * from './account-hints.ts';
 export * from './account-organise.ts';
@@ -25,3 +26,7 @@ export * from './sign-in-rules.ts';
 export * from './sign-in-stop.ts';
 export * from './sign-in-tree.ts';
 export * from './two-factor.ts';
+
+export * from './reveal.ts';
+
+export * from './export.ts';

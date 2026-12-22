@@ -198,15 +198,15 @@ at most **1,200 characters**. Both deciders read the same text, in either mode:
 ```yaml
 # yaml-language-server: $schema=.schema/modelsGuide.json
 prompt: |
-  Planning, review and security-sensitive code: claude-opus-5-5 at max; gpt-6-astra for a second opinion.
+  Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
   Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
   When claude-work is low on quota, prefer glm-5.3.
 ```
 
-- **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-5`, `Claude Opus 5.5` —
+- **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-6`, `Claude Opus 5.6` —
   exactly as the editor highlights it (`packages/protocol/src/lib/pack-mentions.ts` is the one recogniser both
   use), so the highlighter and the router never disagree about which word named which model. An **effort**
-  written right after a name — `claude-opus-5-5 at max`, `@max`, `(max)` — is that model's effort for
+  written right after a name — `claude-opus-5-6 at max`, `@max`, `(max)` — is that model's effort for
   `--auto`, when it is one of the model's own.
 - **No `prompt`: the default.** A machine that never wrote one gets one rendered from the catalogs in effect:
   the strongest tier at its highest effort for planning, review and the hardest code (with another family's
@@ -302,7 +302,7 @@ from a person's shell — under `/tmp`, `/private/tmp`, `/var/tmp`, `/var/folder
 refused `scratch_cwd` unless `--allow-scratch` says it is meant. A parent's own folder is never refused.
 
 ```text
-fy new --runtime claude-auto-work --model claude-opus-5-5 --effort high --name "Fix Login Redirect" "<complete brief>"
+fy new --runtime claude-auto-work --model claude-opus-5-6 --effort high --name "Fix Login Redirect" "<complete brief>"
 fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mode picks
 ```
 
@@ -602,7 +602,7 @@ are kept out of the session list and the palette, though a link to one still ope
   is pruned after five newer runs, but the session itself is kept like any stopped ferret, only hidden from the
   list.
 - **`--auto` reads names, not meaning.** It tries the models the prompt names in the order they first appear;
-  "never use claude-opus-5-5 for chores" still names Opus first. Write the prompt in the order to try, or let
+  "never use claude-opus-5-6 for chores" still names Opus first. Write the prompt in the order to try, or let
   Clean up reorder it; Jev and the asking ferret read the meaning.
 - **No burn rate.** Headroom is what is left now; how fast a login is spending is not measured, so two logins
   with the same share left rank alike however fast one is draining.

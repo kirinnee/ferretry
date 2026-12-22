@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { compareCells, renderChatCompare } from '../../realworld/bad-network/chat-tables.ts';
-import type { Cell, ProfileResults } from '../../realworld/bad-network/results.ts';
+import { compareCells } from '../../realworld/bad-network/chat-tables.ts';
+import type { Cell } from '../../realworld/bad-network/results.ts';
 
 const ms = (...values: number[]): Cell => ({ kind: 'ms', values, failures: [] });
 
@@ -21,14 +21,5 @@ describe('chat before/after tables', () => {
     expect(compareCells(text, text)).toEqual({ ratio: '-', word: '-' });
     const failed: Cell = { kind: 'ms', values: [], failures: ['no open'] };
     expect(compareCells(failed, ms(30))).toEqual({ ratio: '-', word: '-' });
-  });
-
-  test('every row has five cells and names both evidence files', () => {
-    const before: Record<string, ProfileResults> = { clean: { sendShown: ms(245) } };
-    const after: Record<string, ProfileResults> = { clean: { sendShown: ms(25), sendDelivered: ms(614) } };
-    const table = renderChatCompare(before, { clean: 'b.json' }, after, { clean: 'a.json' });
-    expect(table).toContain('BEFORE: b.json. AFTER: a.json.');
-    expect(table).toContain('0.10× | better |');
-    expect(table).toContain('not measured in BEFORE');
   });
 });

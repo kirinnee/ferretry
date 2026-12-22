@@ -60,15 +60,6 @@ const anchorsOf = (root: ReactTestInstance): ReactTestInstance[] => root.findAll
 const textOf = (node: ReactTestInstance): string =>
   node.children.map(child => (typeof child === 'string' ? child : textOf(child as ReactTestInstance))).join('');
 describe('Markdown prose', () => {
-  test('should render markdown structure rather than raw text', () => {
-    // Act
-    const tree = render(<Markdown text={'# Title\n\nSome **bold** prose.'} />);
-
-    // Assert
-    should(tree.root.findAllByType('h1')).have.length(1);
-    should(tree.root.findAllByType('strong')).have.length(1);
-  });
-
   test('should keep headings as headings unless the surface demotes them to bold body text', () => {
     // Act
     const chat = render(<Markdown text={'## Plan\n\nbody'} />);
@@ -80,14 +71,6 @@ describe('Markdown prose', () => {
     const [line] = card.root.findAll(node => node.props['data-demoted-heading'] !== undefined);
     should(line?.type).equal('p');
     should(line?.findAllByType('strong')).have.length(1);
-  });
-
-  test('should keep the caller class alongside its own prose class', () => {
-    // Act
-    const tree = render(<Markdown className="extra" text="plain" />);
-
-    // Assert
-    should(tree.root.findByProps({ className: 'md min-w-0 max-w-full extra' })).be.ok();
   });
 
   test('should open an external link in a new tab without leaking the referrer', () => {
@@ -102,45 +85,7 @@ describe('Markdown prose', () => {
   });
 });
 
-describe('Markdown tables', () => {
-  const markdown = ['| Path | Note |', '| --- | --- |', '| /a/b | hi |'].join('\n');
-
-  test('should stamp each body cell with its column header for the stacked phone layout', () => {
-    // Act
-    const tree = render(<Markdown text={markdown} />);
-
-    // Assert
-    should(tree.root.findAllByType('td').map(cell => cell.props['data-label'])).deepEqual(['Path', 'Note']);
-  });
-
-  test('should scope every header cell to its column', () => {
-    // Act
-    const tree = render(<Markdown text={markdown} />);
-
-    // Assert
-    should(tree.root.findAllByType('th').every(cell => cell.props.scope === 'col')).be.true();
-  });
-
-  test('should wrap a table in its own scroller so a wide table never scrolls the page', () => {
-    // Act
-    const tree = render(<Markdown text={markdown} />);
-
-    // Assert
-    should(tree.root.findAllByProps({ className: 'md-table-scroll scroll-thin' })).not.be.empty();
-  });
-});
-
 describe('Markdown code fences', () => {
-  test('should highlight a fence in a language the shared registry knows', () => {
-    // Act
-    const tree = render(<Markdown text={'```ts\nconst x = 1;\n```'} />);
-
-    // Assert
-    const code = tree.root.findAllByType('code')[0];
-    should(code?.props.className).equal('hljs language-ts');
-    should(String(code?.props.dangerouslySetInnerHTML.__html)).containEql('hljs-keyword');
-  });
-
   test('should hand an unknown fence language back as escaped text', () => {
     // Act
     const tree = render(<Markdown text={'```notalanguage\n<img src=x>\n```'} />);

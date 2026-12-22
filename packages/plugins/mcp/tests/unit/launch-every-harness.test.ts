@@ -7,7 +7,7 @@ import { NEUTRAL_SCRIPT } from '../../daemon/lib/catalog/neutral-launch.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import { mcpGapOf } from '../../daemon/lib/inventory/harness-gaps.ts';
 import { McpInventoryService } from '../../daemon/lib/inventory/service.ts';
-import { FILES, world } from './catalog/service.test.ts';
+import { FILES, world } from '../support/catalog-world.ts';
 import { inventoryWorld } from './inventory/support.ts';
 
 /**

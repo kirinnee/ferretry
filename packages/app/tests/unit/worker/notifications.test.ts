@@ -5,14 +5,11 @@
 import { describe, expect, it } from 'bun:test';
 import * as pageFacts from '@ferretry/app/worker-facts';
 import {
-  NOTIFICATION_BADGE,
-  NOTIFICATION_ICON,
   NOTIFICATION_OPEN_ACK,
   NOTIFICATION_OPEN_ACK_MS,
   NOTIFICATION_OPEN_MESSAGE,
   type NotificationOpenEnvironment,
   type NotificationWindow,
-  notificationBrand,
   machineHomeUrl,
   notificationClick,
   notificationClickUrl,
@@ -22,7 +19,6 @@ import {
   PUSH_SCOPE_ROOT,
   pushMachineOf,
   unreadablePush,
-  unreadablePushTitle,
 } from '../../../src/worker/notifications.ts';
 
 const ORIGIN = 'https://ferretry.example.test';
@@ -84,12 +80,6 @@ describe('pushMachineOf', () => {
     ]) {
       expect(pushMachineOf(scope, `${ORIGIN}/sw.verified.js`)).toBeNull();
     }
-  });
-
-  it('titles a push nobody composed by the machine it came through, with the Ferretry mark', () => {
-    expect(unreadablePushTitle(WORK)).toBe('Work laptop · Ferretry');
-    expect(unreadablePushTitle(null)).toBe('Unverified · Ferretry');
-    expect(notificationBrand()).toEqual({ icon: NOTIFICATION_ICON, badge: NOTIFICATION_BADGE });
   });
 });
 

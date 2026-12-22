@@ -321,6 +321,26 @@ describe('Undo', () => {
     ).be.undefined();
   });
 
+  it('should withdraw, never retract, in a public registry, even when nobody was seen to read it', async () => {
+    const r = await rig();
+    const answer = added(await r.service.quickAdd(ME, { source: SKILL }));
+    await r.service.setVisibility(answer.registry.registryId, 'public');
+    const document = stored(r);
+    const registry = document.registries[0];
+    if (registry === undefined) throw new Error('no registry');
+    // Undo's own check is by revision: put the registry back on the revision the add made so only visibility decides.
+    r.documents.document = {
+      ...document,
+      registries: [{ ...registry, revision: 2 }],
+    };
+
+    const undone = await r.service.undoQuickAdd(ME, answer.undo.token);
+
+    should(undone.mode).equal('withdrawn');
+    should(stored(r).registries[0]?.entries[0]?.withdrawnAt).be.a.String();
+    should(stored(r).items.map(item => item.itemId)).containEql(answer.itemId);
+  });
+
   it('should withdraw once a member has read the manifest', async () => {
     const r = await rig();
     const answer = added(await r.service.quickAdd(ME, { source: SKILL }));

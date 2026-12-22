@@ -1,3 +1,0 @@
-"golden":
-  "type": "sse"
-  "url": "https://feed.example.test/sse"

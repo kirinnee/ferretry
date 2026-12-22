@@ -219,6 +219,15 @@ export const AnalyticsPricingSourceSchema = z.discriminatedUnion('kind', [
     kind: z.literal('model_catalog'),
     catalog: AnalyticsPricingCatalogIdSchema,
     sourceUrl: AnalyticsPricingSourceUrlSchema,
+    /**
+     * What a request above a size costs, when the maker charges more for one (GPT-6: over 272,000 input tokens, cache
+     * included, the WHOLE request is priced at these rates). Carried here and not on the rate because only a daemon reading
+     * a model catalog can state it: an operator's file cannot, since it refuses this source. The live cost prices each call
+     * at its tier; a whole-session price (Insights) still uses `rates`.
+     */
+    longContext: z
+      .strictObject({ aboveInputTokens: z.number().int().positive(), rates: AnalyticsPricingRatesSchema })
+      .optional(),
   }),
 ]);
 export type AnalyticsPricingSource = z.infer<typeof AnalyticsPricingSourceSchema>;

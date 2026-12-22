@@ -1,0 +1,35 @@
+# Test files over 30 s of measured test time when scripts/ci/slow-files.ts landed: <seconds it may NOT grow past><TAB><file>.
+# A ratchet. A cut or a fake clock deletes a line; nothing is ever added (split the file instead). Refresh the seconds from a real run with
+# scripts/ci/test-seconds.ts refresh; a file that fell under 30 s is a warning until its line is gone.
+44	packages/core/ferrets/tests/integration/daemon/ferret-auth/ferret-auth.test.ts
+35	packages/core/ferrets/tests/integration/daemon/worktrees/project-move.test.ts
+32	packages/core/ferrets/tests/integration/daemon/worktrees/quarantine.test.ts
+34	packages/core/ferrets/tests/unit/daemon/ferrets/helper-admission.test.ts
+54	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts
+62	packages/core/kernel/tests/integration/host/secure-copy-pipeline.test.ts
+54	packages/core/kernel/tests/unit/host/private-files-pinned.test.ts
+33	packages/plugins/accounts/tests/integration/daemon/identity-recovery-chrome.test.ts
+93	packages/plugins/board/tests/integration/board/clash-invariant.property.test.ts
+76	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
+338	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
+77	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
+45	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
+58	packages/plugins/codex/tests/integration/fork-rollouts.test.ts
+96	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+33	packages/plugins/terminals/tests/integration/daemon/jobs/job-hardening.test.ts
+58	packages/plugins/voice/tests/unit/app/use-auto-read.test.tsx
+36	packages/plugins/voice/tests/unit/daemon/stream-reply.test.ts
+125	packages/plugins/voice/tests/unit/daemon/stream-session.test.ts
+32	packages/plugins/voice/tests/unit/daemon/stream-speaker.test.ts
+50	packages/plugins/voice/tests/unit/daemon/stream-stop-never-lost.test.ts
+52	scripts/validate/repo-move.test.ts
+43	scripts/validate/release-guards.test.ts
+# Added 2026-12-22 at the visual cut: two browsers-plugin Chrome files that were not in the table before it (measured in the one browser process on a
+# server). They are the longest files left in the repo; the browsers owner should cut or split them, then delete these lines.
+36	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
+# GitHub's own seconds + 25% (run 50971932819, 2026-12-22; owner order: limits come from GitHub, the test servers are faster). Each line is a file a
+# GitHub run measured over 30 s; the browsers owner (device-scale-chrome, nella), ferrets (trash, maryan) and the others cut or split them and delete the line.
+322	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
+50	packages/plugins/warden/tests/integration/done-check.test.ts
+45	packages/app/tests/integration/mobile-pages.visual.test.ts
+40	packages/plugins/browsers/tests/integration/worker/agent-browser-dialog-chrome.test.ts
