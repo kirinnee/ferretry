@@ -188,12 +188,12 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     if (recordReads > 1 && setup.laterId === 'none') return undefined;
     return {
       ...(setup.launch === undefined ? {} : { launch: setup.launch }),
-      provenance: setup.provenance ?? (setup.codex === true ? 'pane' : 'transcript'),
+      provenance: setup.provenance ?? 'transcript',
       ...(setup.codex === true ? { harness: 'codex' as const } : {}),
       id: recordReads > 1 && setup.laterId !== undefined ? setup.laterId : ID,
       tool: setup.tool,
       ...(setup.toolUseId === undefined ? {} : { toolUseId: setup.toolUseId }),
-      question: `${QUESTION}${setup.countdown === undefined ? '' : ` (auto-refuse in ${setup.countdown})`}`,
+      question: `${setup.codex === true ? CODEX_QUESTION : QUESTION}${setup.countdown === undefined ? '' : ` (auto-refuse in ${setup.countdown})`}`,
       ...(setup.command === undefined ? {} : { command: setup.command }),
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
       ...(setup.selected === 'none' ? {} : { selected: setup.selected ?? setup.cursor }),
@@ -1180,11 +1180,85 @@ describe('Activity says who decided', () => {
   });
 });
 
-describe('a Codex shell prompt is read, and only ever declined', () => {
-  const codex = (over: Partial<Setup> = {}) => stand({ codex: true, tool: 'Shell', ...over });
+describe('a Codex shell prompt: Yes on a command the fixed rules allow, declined otherwise', () => {
+  const codex = (
+    over: Partial<Setup> = {},
+    extra: Partial<ConstructorParameters<typeof WardenCommandPrompts>[0]> = {},
+  ) => stand({ codex: true, tool: 'Shell', launch: 'L1', ...over }, extra);
+  const readOf = (command: string): CommandPromptRead => ({
+    id: ID,
+    harness: 'codex',
+    provenance: 'transcript',
+    tool: 'Shell',
+    question: CODEX_QUESTION,
+    command,
+  });
   const codexWatched = watched({ harness: 'codex', dialog: { id: ID, harness: 'codex', kind: 'permission' } });
+  const pane = (
+    rows: readonly string[],
+    body = ['  Environment: local', '  $ ls -la'],
+  ): ((command: string) => string) => {
+    return () => ['  ' + CODEX_QUESTION, '', ...body, '', ...rows].join('\n');
+  };
+  const YES_ROWS = [
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again (p)",
+    '  3. No, and tell Codex what to do differently (esc)',
+  ];
 
-  it('presses Escape and sends the hint of its own kind on a delete, and records a refusal', async () => {
+  it('presses Enter once on a safe command read from the rollout, through the launch-bound key, and says who decided', async () => {
+    const run = codex({ command: 'ls -la', toolUseId: 'call_1' });
+    const result = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Enter']);
+    should(result).eql({ toTell: [], pressed: 1 });
+    should(run.conditional).eql(['L1']);
+    should(run.keys[0]?.required).equal(true);
+    should(run.nudges).eql([]);
+    should(run.acts).eql([
+      {
+        action: 'approve_command',
+        outcome: 'done',
+        detail: 'Pressed Yes on a command prompt: a command allowed by the local rules.',
+      },
+    ]);
+    should(run.events.map(event => event.type)).eql(['fleet.warden_command_approved']);
+    should(run.memory()).eql({});
+  });
+
+  it('writes its receipt BEFORE the key and clears it once the prompt is gone', async () => {
+    const writes: { readonly pressedBefore: number; readonly next: Record<string, readonly string[]> }[] = [];
+    let store: Record<string, readonly string[]> = {};
+    const run = codex(
+      { command: 'ls -la' },
+      {
+        memory: {
+          read: async () => store,
+          write: async next => {
+            writes.push({ pressedBefore: run.pressed.length, next: { ...next } });
+            store = next;
+          },
+        },
+      },
+    );
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Enter']);
+    should(writes).eql([
+      { pressedBefore: 0, next: { s1: [await episodeOf(readOf('ls -la'), fingerprint), 'sent'] } },
+      { pressedBefore: 1, next: {} },
+    ]);
+  });
+
+  it('never presses on a command read off the pane: it waits one look, then declines the gentle way', async () => {
+    const run = codex({ command: 'ls -la', provenance: 'pane' });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql([]);
+    should(run.nudges).eql([]);
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
+  });
+
+  it('declines a command the rules refuse (a delete) with the hint of its own kind', async () => {
     const run = codex({ command: 'rm -rf build' });
     const result = await run.prompts.handle([codexWatched]);
     should(run.pressed).eql(['Escape']);
@@ -1193,19 +1267,15 @@ describe('a Codex shell prompt is read, and only ever declined', () => {
     should(run.acts.map(act => `${act.action}/${act.outcome}`)).eql(['refuse_command/done']);
   });
 
-  it('never presses Yes on a command the rules would allow: its source is the pane, so it is declined the gentle way, at once', async () => {
-    const run = codex({ command: 'ls -la' });
-    await run.prompts.handle([codexWatched]);
-    should(run.pressed).eql(['Escape']);
-    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
-    should(run.memory()).eql({});
-  });
-
-  it('declines a prompt with a Reason line, whose description is read as the second line', async () => {
-    const run = codex({ command: 'ls', detail: 'Look at the folder' });
-    await run.prompts.handle([codexWatched]);
-    should(run.pressed).eql(['Escape']);
-    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
+  it('declines a prompt with a Reason line and a command with a byte outside plain ASCII', async () => {
+    const reason = codex({ command: 'ls', detail: 'Look at the folder' });
+    await reason.prompts.handle([codexWatched]);
+    should(reason.pressed).eql(['Escape']);
+    should(reason.nudges[0]?.text).match(/no description/u);
+    const tab = codex({ command: 'ls\t-la' });
+    await tab.prompts.handle([codexWatched]);
+    should(tab.pressed).eql(['Escape']);
+    should(tab.nudges).have.length(1);
   });
 
   it('declines a prompt whose command could not be read, and says to send it again', async () => {
@@ -1220,6 +1290,143 @@ describe('a Codex shell prompt is read, and only ever declined', () => {
     const result = await run.prompts.handle([codexWatched]);
     should(run.pressed).eql([]);
     should(result.toTell).have.length(1);
+  });
+
+  const neverYes = async (name: string, over: Partial<Setup>): Promise<void> => {
+    const run = codex({ command: 'ls -la', ...over });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed.includes('Enter')).equal(false);
+    should([name, run.acts.filter(act => act.action === 'approve_command')]).eql([name, []]);
+  };
+
+  it('never presses Enter on a frame that is not exactly the one proved: extra lines, rows or cursors', async () => {
+    const q = CODEX_QUESTION;
+    const cases: Record<string, (command: string) => string> = {
+      'a second question line': () =>
+        [`  ${q}`, '  $ ls -la', '', ...YES_ROWS, `  ${q}`, '  $ ls -la', '', ...YES_ROWS].join('\n'),
+      'a wrapped command': pane(YES_ROWS, ['  $ ls -la', '  rm -rf ~']),
+      'a Reason line': pane(YES_ROWS, ['  Environment: local', '  Reason: because', '  $ ls -la']),
+      'a second command line': pane(YES_ROWS, ['  $ ls -la', '  $ rm x']),
+      'a different command': pane(YES_ROWS, ['  $ ls -lah']),
+      'no command line': pane(YES_ROWS, ['  Environment: local']),
+      'the cursor on row 2': pane(['  1. Yes, proceed (y)', "› 2. Yes, and don't ask again (p)", '  3. No (esc)']),
+      'two cursor rows': pane(['› 1. Yes, proceed (y)', "› 2. Yes, and don't ask again (p)", '  3. No (esc)']),
+      'a Yes that is not the plain one': pane(["› 1. Yes, and don't ask again for this command (p)", '  2. No (esc)']),
+      'no rows': pane([]),
+    };
+    for (const [name, layout] of Object.entries(cases)) await neverYes(name, { layout });
+  });
+
+  it('never presses Enter when Ferrets recorded the cursor elsewhere or a first row that is not a plain allow', async () => {
+    await neverYes('selected 2', { selected: 2 });
+    await neverYes('no cursor', { selected: 'none' });
+    await neverYes('first row is not allow', { firstKind: 'allow-always' });
+  });
+
+  it('presses nothing while a person holds the screen, or when whether one does cannot be read', async () => {
+    for (const state of ['held', 'typing', 'unknown'] as const) {
+      const run = codex({ command: 'ls -la' }, { screenState: async () => state });
+      await run.prompts.handle([codexWatched]);
+      should(run.pressed).eql([]);
+    }
+  });
+
+  it('presses nothing without a launch to bind the key to', async () => {
+    const run = codex({ command: 'ls -la' });
+    delete run.setup.launch;
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql([]);
+  });
+
+  it('presses nothing when the prompt changes between the judgement and the key', async () => {
+    const run = codex({ command: 'ls -la' });
+    run.setup.beforeKey = setup => {
+      setup.paneCommand = 'ls -la; rm -rf ~';
+    };
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql([]);
+    const moved = codex({ command: 'ls -la', laterId: 'bbbbbbbbbbbbbbbb' });
+    await moved.prompts.handle([codexWatched]);
+    should(moved.pressed).eql([]);
+    const other = codex({ command: 'ls -la', toolUseId: 'call_1' });
+    other.setup.onRead = (setup, read) => {
+      if (read > 1) setup.toolUseId = 'call_2';
+    };
+    await other.prompts.handle([codexWatched]);
+    should(other.pressed).eql([]);
+  });
+
+  it('types ONE key per prompt: one that does not take is never repeated and the prompt is handed back', async () => {
+    const run = codex({ command: 'ls -la', stuck: true });
+    const first = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Enter']);
+    should(first.toTell).have.length(1);
+    should(run.acts.map(act => act.outcome)).eql(['failed']);
+    const second = await run.prompts.handle([codexWatched]);
+    const third = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Enter']);
+    should(second.toTell).have.length(1);
+    should(third.toTell).have.length(1);
+  });
+
+  it('types nothing on a prompt that already has a receipt, handing it back', async () => {
+    const episode = await episodeOf(readOf('ls -la'), fingerprint);
+    let store: Record<string, readonly string[]> = { s1: [episode, 'sent'] };
+    const run = codex(
+      { command: 'ls -la' },
+      {
+        memory: {
+          read: async () => store,
+          write: async next => {
+            store = next;
+          },
+        },
+      },
+    );
+    const outcome = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql([]);
+    should(outcome.toTell).have.length(1);
+    should(store).eql({ s1: [episode, 'sent'] });
+  });
+
+  it('types nothing when the receipt cannot be written', async () => {
+    const run = codex(
+      { command: 'ls -la' },
+      {
+        memory: {
+          read: async () => ({}),
+          write: async () => {
+            throw new Error('disk full');
+          },
+        },
+      },
+    );
+    await run.prompts.handle([codexWatched]).catch(() => undefined);
+    should(run.pressed).eql([]);
+  });
+
+  it('never offers or takes an owner overrule on a Codex prompt', async () => {
+    let asked = 0;
+    const run = codex(
+      { command: 'rm -rf build' },
+      {
+        overrule: {
+          matching: async () => {
+            asked += 1;
+            return 'allow-1';
+          },
+          take: async () => true,
+          remember: async () => {
+            asked += 1;
+          },
+          generation: () => 1,
+          pressed: async () => undefined,
+        },
+      },
+    );
+    await run.prompts.handle([codexWatched]);
+    should(asked).equal(0);
+    should(run.pressed).eql(['Escape']);
   });
 
   it('presses nothing when the pane shows no Codex approval, or a reason the record does not have', async () => {
@@ -1274,6 +1481,24 @@ describe('a Codex shell prompt is read, and only ever declined', () => {
         { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
       ),
     ).equal(false);
+  });
+
+  it('proves a Yes only for the transcript command, on the exact prompt (direct reads of the proof)', () => {
+    const frame = (rows: readonly string[]): ClearFrame => ({
+      visible: ['  ' + CODEX_QUESTION, '', '  Environment: local', '  $ ls', '', ...rows].join('\n'),
+      blocking: 'permission',
+    });
+    const good = frame(YES_ROWS);
+    const read = readOf('ls');
+    should(showsPrompt(good, read, true)).equal(true);
+    should(yesIsSelected(good, read)).equal(true);
+    should(showsPrompt({ ...good, blocking: false }, read, true)).equal(false);
+    should(showsPrompt(good, { ...read, provenance: 'pane' }, true)).equal(false);
+    should(showsPrompt(good, { ...read, detail: 'why' }, true)).equal(false);
+    const { command: _none, ...unread } = read;
+    should(showsPrompt(good, unread, true)).equal(false);
+    should(showsPrompt(frame(YES_ROWS.slice(1)), read, true)).equal(false);
+    should(yesIsSelected(frame(['  1. Yes, proceed (y)', '› 2. No (esc)']), read)).equal(false);
   });
 
   it("does not take a Claude ferret's Bash record for a Codex prompt, nor a Codex one for Claude", async () => {

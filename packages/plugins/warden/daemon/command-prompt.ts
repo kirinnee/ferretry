@@ -1,5 +1,10 @@
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { type FerretId, type FerretsApi, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import {
+  byRecordedHarness,
+  type FerretId,
+  type FerretsApi,
+  recordedFamilyOfKey,
+} from '@ferretry/core-ferrets/contract';
 import {
   COMMAND_SHOWN_LIMIT,
   type CommandPromptPorts,
@@ -59,7 +64,9 @@ export async function recordedCommandPrompt(
  * engine can see it change between judging and pressing. The command is the raw tool input, never anything derived from the
  * screen: it is compared with the screen by the engine (`showsPrompt`), so a prompt that is not for this call is never answered.
  *
- * Codex has no trusted source yet (its rollout names no message), so a Codex shell prompt is read as `pane` and only ever declined.
+ * A Codex PANE ferret is read the same way: its recorded tool is `Shell` and Conversation's call is the `exec_command` of the
+ * current turn (proved by turn and by this launch's own position in its rollout, see `pendingToolUseIn`). A call that is not that
+ * tool, or that Conversation cannot prove, leaves the prompt `pane`, which is only ever declined.
  */
 export async function transcriptCommandPrompt(
   ferrets: Pick<FerretsApi, 'prompt'>,
@@ -67,9 +74,15 @@ export async function transcriptCommandPrompt(
   sessionId: string,
 ): Promise<CommandPromptRead | undefined> {
   const recorded = await recordedCommandPrompt(ferrets, sessionId);
-  if (recorded === undefined || !hasTranscriptSource(recorded) || recorded.tool !== 'Bash') return recorded;
+  if (recorded === undefined || !hasTranscriptSource(recorded)) return recorded;
+  // The tool the harness records its shell prompt under, and the tool of the transcript call that is that prompt.
+  const [shown, called] = byRecordedHarness<readonly [string, string]>(recorded.harness ?? 'claude', {
+    claude: () => ['Bash', 'Bash'],
+    codex: () => ['Shell', 'exec_command'],
+  });
+  if (recorded.tool !== shown) return recorded;
   const pending = await conversation.pendingToolUse?.(sessionId as FerretId).catch(() => undefined);
-  if (pending === undefined || pending.tool !== 'Bash') return recorded;
+  if (pending === undefined || pending.tool !== called) return recorded;
   const { command: _pane, ...dialog } = recorded;
   return { ...dialog, provenance: 'transcript', toolUseId: pending.toolUseId, command: pending.input.command };
 }

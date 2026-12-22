@@ -459,27 +459,49 @@ describe('an interactive ferret is never typed into without a screen it can prov
     should(run.acts).eql([]);
   });
 
-  it('does not even read a transcript for another harness: a Codex request is read as the pane, whatever tool it names', async () => {
-    let reads = 0;
-    const conversation = {
-      pendingToolUse: async () => {
-        reads += 1;
-        return { toolUseId: 'x', tool: 'Bash', input: { command: 'ls' } };
-      },
-    };
-    for (const tool of ['Shell', 'Bash'])
-      should(
-        await transcriptCommandPrompt(
-          {
-            prompt: async () => ({
-              permissionRequest: { id: 'a'.repeat(16), harness: 'codex', tool, what: 'ls', question: 'Q?' },
-            }),
-          } as never,
-          conversation as never,
-          's1',
-        ),
-      ).containEql({ provenance: 'pane', harness: 'codex', command: 'ls' });
-    should(reads).equal(0);
+  it("reads a Codex request's transcript only for its own shell tool and call: any other pairing stays the pane", async () => {
+    const codexPrompt = (tool: string) => ({
+      prompt: async () => ({
+        permissionRequest: { id: 'a'.repeat(16), harness: 'codex', tool, what: 'ls', question: 'Q?' },
+      }),
+    });
+    const waiting = (tool: string) => ({
+      pendingToolUse: async () => ({ toolUseId: 'call_1', tool, input: { command: 'ls -la' } }),
+    });
+    const readOf = async (recordedTool: string, calledTool: string) =>
+      await transcriptCommandPrompt(codexPrompt(recordedTool) as never, waiting(calledTool) as never, 's1');
+    // Codex's Shell prompt and its exec_command call: the transcript's own command, with the call's id.
+    should(await readOf('Shell', 'exec_command')).containEql({
+      provenance: 'transcript',
+      harness: 'codex',
+      toolUseId: 'call_1',
+      command: 'ls -la',
+    });
+    // A Claude call under a Codex prompt, a Codex call under a Claude-named tool, or a tool that is not the shell: pane.
+    for (const [recorded, called] of [
+      ['Shell', 'Bash'],
+      ['Bash', 'exec_command'],
+      ['Bash', 'Bash'],
+      ['Shell', 'apply_patch'],
+    ] as const)
+      should(await readOf(recorded, called)).containEql({ provenance: 'pane', harness: 'codex', command: 'ls' });
+    // Conversation offers nothing: pane.
+    should(await transcriptCommandPrompt(codexPrompt('Shell') as never, {} as never, 's1')).containEql({
+      provenance: 'pane',
+      command: 'ls',
+    });
+    // And a Claude prompt is not answered with a Codex call.
+    should(
+      await transcriptCommandPrompt(
+        {
+          prompt: async () => ({
+            permissionRequest: { id: 'b'.repeat(16), harness: 'claude-code', tool: 'Bash', what: 'ls', question: 'Q?' },
+          }),
+        } as never,
+        waiting('exec_command') as never,
+        's1',
+      ),
+    ).containEql({ provenance: 'pane', command: 'ls' });
   });
 });
 
