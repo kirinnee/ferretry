@@ -9,10 +9,27 @@ import { chromeLaunchArguments } from '../../../daemon/worker/control/policy.ts'
 import { type IconSession, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
 
 setDefaultTimeout(120_000);
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAIUlEQVR4nGP8z8Dwn4ECwESJ5lEDRg0YNWDUgFEDBgcAAMn6AQ8mRdgvAAAAAElFTkSuQmCC',
-  'base64',
-);
+import { crc32, deflateSync } from 'node:zlib';
+/** A real, decodable 32x32 RGBA PNG (a red disc on blue): a corrupt stand-in is never stored by Chrome. */
+function makePng(size: number): Buffer {
+  const raw = Buffer.alloc((size * 4 + 1) * size);
+  for (let y = 0; y < size; y += 1) {
+    raw[y * (size * 4 + 1)] = 0;
+    for (let x = 0; x < size; x += 1) {
+      const inside = (x - size / 2) ** 2 + (y - size / 2) ** 2 < (size / 3) ** 2;
+      const at = y * (size * 4 + 1) + 1 + x * 4;
+      raw[at] = inside ? 200 : 30; raw[at + 1] = 40; raw[at + 2] = inside ? 40 : 200; raw[at + 3] = 255;
+    }
+  }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const head = Buffer.alloc(8); head.writeUInt32BE(data.length, 0); head.write(type, 4, 'latin1');
+    const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+    return Buffer.concat([head, data, tail]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const PNG = makePng(32);
 const hits: string[] = [];
 const server = Bun.serve({
   port: 0,
