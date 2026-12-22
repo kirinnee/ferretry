@@ -98,7 +98,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0;
+  /* No padding of its own: `fy-outer-room` (styles/outer-room.css) gives it the room a style paints beyond a row, inside itself. */
 }
 .fy-sbar__list ul {
   margin: 0;
