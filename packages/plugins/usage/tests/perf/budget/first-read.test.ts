@@ -6,7 +6,7 @@
  * answers.
  *
  * It asserts only that the budget becomes whole and says what it measured: `FY_BUDGET_FERRETS` (200), `FY_BUDGET_MIN_MB` (5),
- * `FY_BUDGET_MAX_MB` (30). The bytes are made on demand (fixed-width lines), so no file is written; the time to make them is
+ * `FY_BUDGET_MAX_MB` (30), `FY_BUDGET_LINE` (8192 bytes a line). The bytes are made on demand (fixed-width lines), so no file is written; the time to make them is
  * measured apart and said, since a real read is from disk.
  */
 import { expect, test } from 'bun:test';
@@ -23,13 +23,14 @@ import { instantFromEpochMs } from '@ferretry/std';
 import usage from '../../../daemon/index.ts';
 
 const MiB = 1024 * 1024;
-const LINE = 1_024;
 const DAY_START = Date.UTC(2026, 11, 20, 0);
 const NOW = Date.UTC(2026, 11, 20, 9, 1);
 const env = (name: string, fallback: number): number => {
   const given = Number(process.env[name]);
   return Number.isFinite(given) && given > 0 ? given : fallback;
 };
+/** Bytes of one transcript line: real lines carry the text of a reply or a tool result, about 8 KiB, so 30 MB is about 1,900 requests. */
+const LINE = env('FY_BUDGET_LINE', 8_192);
 
 const CATALOGS: readonly ModelPriceCatalog[] = [
   {
