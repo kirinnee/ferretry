@@ -754,11 +754,9 @@ and `GET …/versions/:version` are `operator`, `caller: 'any'`, no capability; 
 opened) is `operator`, `caller: 'person'`, no capability, and keys the mark by the credential's device (`host` for the
 local one). `log`, `merge` and `split` are actions of the existing agenda `POST`, gated by who acts: a ferret may touch
 only its own items (and a lead its sub-ferrets'), the owner any.
-The one governed act inside the agenda is an answer that **confirms a held configuration change**
-([agenda.md](agenda.md#confirming-a-configuration-change)): it asks that file's grant, exactly as
-`POST /v1/config/confirm` does. The answer route therefore declares `consultsGrants` — no demand of its own,
-but the boundary hands the handler the caller's grant standing, so the question can be asked. A route that
-asks a grant question without one can only refuse every caller.
+In 4.x an agenda answer could **confirm a held configuration change**; in 5.0 none does: the owner confirms one only
+through `POST /v1/config/confirm` (Settings › Files or `fy config confirm`), which asks that file's grant itself
+([agenda.md](agenda.md#confirming-a-configuration-change)).
 
 ## Permissive by default; LOCALITY is the layer
 

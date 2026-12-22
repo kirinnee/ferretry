@@ -1901,8 +1901,8 @@ programs: [curl]
   secret in it is refused like in any config file). A broken edit keeps the last good version.
 - **Widening is held for the owner, narrowing is free** ([config files, rule 2](config-files.md)). Adding a host or a
   program, clearing a non-empty list to "any", or deleting the file is a widening: it is written but **held**, the tighter
-  limits stay in effect, and the owner confirms it with `fy config confirm vault-limits/<NAME>.yaml`, in Settings ›
-  Secrets, or by answering Allow on the agenda item. Narrowing, and a first limit on a secret that had none, take effect at
+  limits stay in effect, and the owner confirms it with `fy config confirm vault-limits/<NAME>.yaml` or in Settings ›
+  Files (Settings › Secrets only says it waits). Narrowing, and a first limit on a secret that had none, take effect at
   once. A ferret cannot widen its own secret's limits.
 - **Fail closed.** If a limited secret's file does not check and no earlier version stands, that secret is refused and the
   refusal says why. A program limit with no way to prove the program refuses.
