@@ -149,13 +149,13 @@ describe('what the panel puts on the wire', () => {
   });
 
   it('a 403 is a refusal: said once, and the next Next goes on later (nobody is stuck)', async () => {
-    const w = world({ put: { status: 403, message: 'this device may not change harness-claude-code.yaml' } });
+    const w = world({ put: { status: 403, message: 'The daemon answered 403.' } });
     await open(w, 'claude-code');
     await interact(async () => radio('auto').click());
     const out = await press();
     expect(out).toBeInstanceOf(HeldSave);
     expect((out as Error).message).toContain(
-      'Claude Code was not changed: this device may not change harness-claude-code.yaml.',
+      'Claude Code was not changed: this device may not change how your AI tools are set up.',
     );
     expect(await press()).toBeInstanceOf(GoOnLater);
   });

@@ -32,6 +32,14 @@ const refusal = (cause: unknown): boolean => {
   return carrier !== true && typeof status === 'number' && status >= 400 && status < 500 && status !== 409;
 };
 
+/** Why the machine said no, in a sentence: a 403 is this device, anything else keeps the machine's own words. */
+const refusalWords = (cause: unknown): string =>
+  failureOf(cause).status === 403
+    ? 'this device may not change how your AI tools are set up'
+    : cause instanceof Error && cause.message.trim() !== ''
+      ? cause.message
+      : 'the machine refused it';
+
 export const filesOf = (client: PluginClient): PermissionsFiles => ({
   read: async (file): Promise<ReadFile> => {
     const got = FileSchema.parse(await client.call(READ, { quiet: true, query: { path: file } }));
@@ -51,7 +59,7 @@ export const filesOf = (client: PluginClient): PermissionsFiles => ({
         ? 'held'
         : 'applied';
     } catch (cause) {
-      if (refusal(cause)) throw new FileRefused(cause instanceof Error ? cause.message : 'The machine refused it.');
+      if (refusal(cause)) throw new FileRefused(refusalWords(cause));
       throw cause;
     }
   },
