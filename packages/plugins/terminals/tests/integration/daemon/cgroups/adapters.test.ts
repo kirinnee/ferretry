@@ -687,4 +687,18 @@ describe('the slices an ended ferret leaves behind', () => {
       'gone',
     ]);
   });
+
+  it('should not believe a slice is gone when the fleet’s own folder is missing too', async () => {
+    // Arrange — no fleet slice folder at all under this cgroup root
+    const root = await mkdtemp(join(tmpdir(), 'ferretry-leftover-nofleet-'));
+    try {
+      const host = { ...unmeasuredHostFacts(), platform: 'linux', ownCgroup: `${MANAGER}/app.slice/fyd.service` };
+      const slices = new HostLeftoverSlices(host, join(root, 'run'), join(root, 'cgroup'));
+
+      // Act / Assert
+      should(await slices.look(ferretSliceName('ended') as string)).equal('unknown');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
