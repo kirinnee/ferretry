@@ -22,7 +22,7 @@ import { recordRun } from '../../../daemon/lib/time/calls.ts';
 import { TimeCallsAnalyzer } from '../../../daemon/lib/time/calls-analyzer.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { emptyTime, finishedTime, foldTime } from '../../../daemon/lib/time/fold.ts';
-import { TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
+import { LaneCache, TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
 import { contextHandler } from '../../../daemon/routes/context.ts';
 import { timePackHandler } from '../../../daemon/routes/time.ts';
 import { call, CATALOG, message, result, T0, turn, usage } from '../../support/context-fixtures.ts';
@@ -483,4 +483,14 @@ test('a fold written again without a page weighs what weighing it would say, wha
   fold.launchesWhy = 'why not';
   fold.attributedWith = '["work",[],1]';
   expect(weighFold(held, fold, false).bytes).toBe(estimatedFoldBytes(fold));
+});
+
+test('a lane kept after a restart never carries the serial of one kept before it', () => {
+  const lane = { spans: [], breakdown: [] } as never;
+  const before = new LaneCache();
+  const after = new LaneCache();
+  before.set('a', 'key', lane);
+  after.set('a', 'key', lane);
+  expect(before.serial('a')).not.toBe(after.serial('a'));
+  expect(new LaneCache().serial('a')).toBe('');
 });

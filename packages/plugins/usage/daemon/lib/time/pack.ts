@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import {
@@ -51,10 +52,13 @@ export class LaneCache {
   readonly #entries = new Map<string, { key: string; lane: Lane; bytes: number; serial: number }>();
   #bytes = 0;
   #serials = 0;
+  /** A cache made after a restart keeps lanes of its own: its serials never repeat those of the one before. */
+  readonly #boot = randomUUID();
 
-  /** Which kept lane answers for a ferret (0: none): a lane kept before a ferret's sign-ins moved still answers until it is dropped, so a tag names it. */
-  serial(ferret: string): number {
-    return this.#entries.get(ferret)?.serial ?? 0;
+  /** Which kept lane answers for a ferret (empty: none): a lane kept before a ferret's sign-ins moved still answers until it is dropped, so a tag names it. */
+  serial(ferret: string): string {
+    const entry = this.#entries.get(ferret);
+    return entry === undefined ? '' : `${this.#boot}.${String(entry.serial)}`;
   }
 
   get(ferret: string, key: string): Lane | undefined {
