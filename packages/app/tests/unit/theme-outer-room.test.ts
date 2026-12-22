@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'bun:test';
 import { PALETTES, STYLES } from '../../src/theme/catalog.ts';
 import { readPaletteCss, readStyleFile, readStylePackCss } from '../../src/testing/theme-css.ts';
-import { lengthPx, ringRoom, shadowRoom, SIDES, widest } from '../support/outer-room.ts';
+import { hoverLift, lengthPx, ringRoom, shadowRoom, SIDES, widest } from '../support/outer-room.ts';
 import { drawnRoom, type RoomKind } from '../support/outer-room-tokens.ts';
 import { resolveToken, tokenMap, type ThemeMode } from '../support/theme-tokens.ts';
 
@@ -74,6 +74,20 @@ describe('measuring what a shadow and a ring draw outside the box', () => {
     expect(ringRoom('2px', '2px')).toEqual({ ok: true, room: { top: 4, right: 4, bottom: 4, left: 4 } });
     expect(ringRoom('3px', 'calc(-1 * 3px)')).toEqual({ ok: true, room: { top: 0, right: 0, bottom: 0, left: 0 } });
     expect(ringRoom('thick', '2px').ok).toBe(false);
+  });
+
+  it('reads a hover that lifts a box up and left, per kind of box, and ignores a rule without :hover', () => {
+    const css = `
+      .kt-btn:hover { translate: -2px -2px; box-shadow: none; }
+      .fy-cc__card:not([aria-disabled='true']):hover { transform: translate(-3px, 1px); }
+      .kt-btn:active { translate: -9px -9px; }
+      /* .kt-btn:hover { translate: -7px -7px; } */
+      .kt-btn:hover { color: red; }
+    `;
+    expect(hoverLift(css)).toEqual({
+      control: { top: 2, right: 0, bottom: 0, left: 2 },
+      panel: { top: 0, right: 0, bottom: 0, left: 3 },
+    });
   });
 
   it('takes the widest of several rooms side by side', () => {

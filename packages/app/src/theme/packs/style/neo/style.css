@@ -13,10 +13,10 @@
   --room-control-right: 3px;
   --room-control-bottom: 3px;
   --room-control-left: 0px;
-  --room-panel-top: 0px;
+  --room-panel-top: 2px;
   --room-panel-right: 4px;
   --room-panel-bottom: 4px;
-  --room-panel-left: 0px;
+  --room-panel-left: 2px;
   /* ═══ structural token layer ═══ */
   --ghost-bg: var(--surface);
   --ghost-edge: var(--border);
