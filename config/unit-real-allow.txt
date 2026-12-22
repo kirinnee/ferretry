@@ -1,5 +1,4 @@
 # Unit test files that still use a real process, server or wait: <kinds><TAB><file>. The list only shrinks (scripts/ci/unit-real-allow.ts).
-wait	packages/core/asks/tests/unit/daemon/topics/closed-at.test.ts
 wait	packages/core/gate/tests/unit/daemon/build.test.ts
 wait	packages/core/kernel/tests/unit/app/plugins/plugins-settings.test.tsx
 process	packages/core/kernel/tests/unit/contract/test-build-skips-passkey.test.ts

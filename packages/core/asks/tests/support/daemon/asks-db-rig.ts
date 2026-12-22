@@ -1,5 +1,4 @@
 /** A real `asks.sqlite` on a real worker thread, wired the way the daemon wires it: the state grant, then the worker. */
-import { milliseconds } from '@ferretry/std';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
@@ -113,7 +112,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
         now,
         nowMs: () => clock.nowMs(),
         after: (ms, fn) => (options.after ?? inLoopTurns)(ms, fn),
-        yieldToLoop: () => clock.sleep(milliseconds(0)),
+        yieldToLoop: () => new Promise<void>(resolve => setImmediate(resolve)),
       },
       publish: {
         answered: payload => void published.answered.push(payload),
