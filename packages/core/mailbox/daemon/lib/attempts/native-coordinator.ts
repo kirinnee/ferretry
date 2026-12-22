@@ -43,6 +43,9 @@ const queued = (ferret: SessionId, sendId: string): SendResult => ({
   waitReason: 'busy',
 });
 
+/** Looks for a window after a boot look found none: 1, 2, 4 … 128 s, about four minutes in all. */
+const LATER_LOOKS = 8;
+
 interface Cell {
   readonly serial: KeyedSerialExecutor;
   /** Owner facts only: never cache the public ledger's message bodies. Ownership cannot return to Tail. */
@@ -53,6 +56,8 @@ interface Cell {
   graph?: Promise<Graph>;
   running?: Promise<void>;
   timer?: Cancel;
+  /** The next look for a Tail window that was not there yet when unconfirmed rows were read. */
+  later?: Cancel | undefined;
   hostDownSince?: number;
   wanted: boolean;
   stopped: boolean;
@@ -151,6 +156,20 @@ export class NativeCoordinator implements TailRouting {
     return { ferret, sendId: row.sendId, disposition: 'sent', fate: 'accepted', path: row.path };
   }
 
+  /**
+   * The boot look runs before the Tail host is up. A message whose record was written while the daemon was down has its proof in the
+   * window that host brings, and with nothing open no later work would read it: following the window once is what reads it. A ferret
+   * that ended never gets a window, so the look is given up after {@link LATER_LOOKS} tries, each twice as far off.
+   */
+  private lookLater(ferret: SessionId, cell: Cell, tries = 0): void {
+    if (cell.later !== undefined || cell.stopped || tries === LATER_LOOKS) return;
+    cell.later = this.deps.clock.after(milliseconds(1_000 * 2 ** tries), () => {
+      cell.later = undefined;
+      if (this.deps.ferrets.tailView?.(ferret) === undefined) this.lookLater(ferret, cell, tries + 1);
+      else void this.graph(ferret, cell).catch(() => this.lookLater(ferret, cell, tries + 1));
+    });
+  }
+
   readonly acceptMailbox: SendLedger['accept'] = async (ferret, row) => {
     const cell = this.cell(ferret);
     return await cell.serial.runExclusive(async () => {
@@ -184,6 +203,7 @@ export class NativeCoordinator implements TailRouting {
         entries = (await (await this.graph(ferret, cell)).store.snapshot()).entries;
       } catch {
         /* An unavailable store grants no old-path delivery for its Tail rows. */
+        if (rows.some(row => row.owner === 'tail' && row.fate === 'unaccounted')) this.lookLater(ferret, cell);
       }
     }
     this.changed(ferret);
@@ -261,6 +281,7 @@ export class NativeCoordinator implements TailRouting {
     if (cell === undefined) return;
     cell.stopped = true;
     cell.timer?.();
+    cell.later?.();
     void cell.graph?.then(
       graph => graph.session.dispose(),
       () => {},

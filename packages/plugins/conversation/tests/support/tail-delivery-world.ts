@@ -73,6 +73,7 @@ export function tailDeliveryWorld(
   let launch: 'typed' | 'app-server' = 'app-server';
   let identity: string | undefined = 'invented-live-process';
   let linked = true;
+  let followed = true;
   let currentPhysical: TailDeliveryRequest | undefined;
   let sequence = 0;
   let wired: ReturnType<typeof buildNativeSendHalf> | undefined;
@@ -125,7 +126,7 @@ export function tailDeliveryWorld(
       ...(options.remote === false ? {} : { machine: 'invented-other-host' }),
     }),
     list: async () => [],
-    tailView: () => view,
+    tailView: () => (followed ? view : undefined),
     tailSend: () => ({
       up: () => linked,
       onDrained: () => () => {},
@@ -300,6 +301,10 @@ export function tailDeliveryWorld(
     host: (up: boolean) => {
       linked = up;
       wired?.coordinator.changed(id);
+    },
+    /** Whether the Tail host is up and has this ferret's window: a daemon's boot look runs before it is. */
+    follow: (up: boolean) => {
+      followed = up;
     },
     restoreIdentity: () => {
       identity = 'invented-live-process';
