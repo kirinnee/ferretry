@@ -11,6 +11,12 @@ import type { ReactNode } from 'react';
 import { foldRows, MetricSplit, type MetricSplitProps, splitReading } from './analytics-cost-rows.tsx';
 import { formatUsd, type AnalyticsModelShare } from './analytics-overview.ts';
 
+/** The colour of "other N" and of a part with no figure: neutral, so no chart colour stands for them. */
+export const NEUTRAL_TONE = 'var(--fg-soft)';
+
+/** The most parts a ring colours: the rest fold into "other N" (the theme has six chart colours, and they would repeat). */
+const MAX_PARTS = 6;
+
 /** The box a ring or a radar measures its own width in: beside its list when this wide, above it when narrow. */
 export function ChartBox({ children }: { readonly children: ReactNode }) {
   return <div className="min-w-0 [container-type:inline-size]">{children}</div>;
@@ -29,9 +35,11 @@ export function SplitDonut({ label, rows, format, unknownWord, limit, total }: S
     return <MetricSplit {...{ label, rows, format, unknownWord }} {...(limit === undefined ? {} : { limit })} />;
   const left = shown.reduce((sum, row) => sum + row.unknown, 0);
   const sessions = shown.reduce((sum, row) => sum + row.sessions, 0);
+  const foldedAt = limit !== undefined && rows.length > limit ? shown.length - 1 : -1;
   const slices: DonutSlice[] = shown.map((row, index) => {
     const { none, amount } = splitReading(row, format, unknownWord);
     return {
+      ...(none || index === foldedAt ? { tone: NEUTRAL_TONE } : {}),
       key: `${String(index)}:${row.key}`,
       label: row.key,
       value: none ? 0 : row.value,
@@ -68,12 +76,27 @@ export function CostDonut({
   readonly label: string;
 }) {
   if (shares.length === 0) return null;
+  const folded = shares.length > MAX_PARTS ? shares.slice(MAX_PARTS - 1) : [];
+  const parts = [
+    ...shares.slice(0, folded.length > 0 ? MAX_PARTS - 1 : shares.length).map(share => ({ ...share, other: false })),
+    ...(folded.length > 0
+      ? [
+          {
+            model: `other ${String(folded.length)}`,
+            costMicros: folded.reduce((sum, share) => sum + share.costMicros, 0),
+            sessions: folded.reduce((sum, share) => sum + share.sessions, 0),
+            other: true,
+          },
+        ]
+      : []),
+  ];
   const slices: DonutSlice[] = [
-    ...shares.map(share => ({
-      key: share.model,
-      label: share.model,
-      value: share.costMicros,
-      text: formatUsd(share.costMicros),
+    ...parts.map(part => ({
+      key: part.model,
+      label: part.model,
+      value: part.costMicros,
+      text: formatUsd(part.costMicros),
+      ...(part.other ? { tone: NEUTRAL_TONE } : {}),
     })),
     ...(unpriced > 0
       ? [
@@ -83,6 +106,7 @@ export function CostDonut({
             value: 0,
             text: `${String(unpriced)} ${unpriced === 1 ? 'session' : 'sess.'}`,
             share: '—',
+            tone: NEUTRAL_TONE,
           },
         ]
       : []),
@@ -128,7 +152,7 @@ export function TokensDonut({ parts }: { readonly parts: readonly TokenPart[] })
           label: part.label,
           value: part.value ?? 0,
           text: part.value === null ? 'not recorded' : count.format(part.value),
-          ...(part.value === null ? { share: '—' } : {}),
+          ...(part.value === null ? { share: '—', tone: NEUTRAL_TONE } : {}),
         }))}
         title="Tokens by kind"
       />

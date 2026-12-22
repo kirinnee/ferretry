@@ -12,7 +12,7 @@ import {
   type MetricChartPoint,
   useDataView,
 } from '@ferretry/app/ui';
-import { ChartBox } from './analytics-cool.tsx';
+import { ChartBox, NEUTRAL_TONE } from './analytics-cool.tsx';
 import { isTrend, trendChartModel } from './analytics-trend-points.ts';
 import { durationAxisTicks, formatAxisDuration } from './analytics-overview.ts';
 import {
@@ -50,7 +50,11 @@ const QUERY_DONUT_MAX_SLICES = 6;
 const figureOf = (measure: AnalyticsMeasure): number | null =>
   measure.known === 0 && measure.total > 0 ? null : (measure.value ?? measure.knownSum ?? null);
 
-/** Whether Cool draws this result as a donut: a total that adds up, split one way, not over time, in 2 or more groups. */
+/**
+ * Whether Cool draws this result as a donut: a total that adds up, split one way, not over time, in 2 or more groups.
+ * "Not truncated" holds by construction: an AGGREGATE answer is never cut short (only a raw answer carries `truncated`);
+ * a query with more groups than the daemon allows is refused with `too_many_groups` and has no result to draw.
+ */
 export const queryDonutApplies = (response: AnalyticsAggregateResponse): boolean => {
   const metric = queryChartMetric(response);
   const adds =
@@ -70,6 +74,8 @@ export const queryDonutApplies = (response: AnalyticsAggregateResponse): boolean
 interface DonutPart {
   readonly label: string;
   readonly measure: AnalyticsMeasure;
+  /** The "other N" part. */
+  readonly other?: true;
 }
 
 const foldParts = (parts: readonly DonutPart[]): readonly DonutPart[] => {
@@ -83,6 +89,7 @@ const foldParts = (parts: readonly DonutPart[]): readonly DonutPart[] => {
   return [
     ...shown,
     {
+      other: true,
       label: `other ${String(folded.length)}`,
       measure: { value: known < total ? null : sum, known, total, knownSum: sum },
     },
@@ -112,6 +119,7 @@ function QueryDonut({
       value: figure ?? 0,
       text: formatMetricMeasure(metric, part.measure),
       ...(figure === null ? { share: '—' } : {}),
+      ...(figure === null || part.other === true ? { tone: NEUTRAL_TONE } : {}),
     };
   });
   return (

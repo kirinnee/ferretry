@@ -103,6 +103,31 @@ describe('usage#0 the ferret panel, Cool', () => {
   });
 });
 
+describe('usage#0 the ferret panel folds a long list', () => {
+  it('keeps at most six colours: the rest are one neutral "other N"', async () => {
+    const shares = Array.from({ length: 8 }, (_, index) => ({
+      model: `m${String(index)}`,
+      costMicros: (9 - index) * 1_000_000,
+      sessions: 1,
+    }));
+    const view = await mount(<CostDonut label="cost" shares={shares} />);
+    try {
+      expect(texts(view.container, '[data-donut-row] > span:nth-child(2)')).toEqual([
+        'm0',
+        'm1',
+        'm2',
+        'm3',
+        'm4',
+        'other 3',
+      ]);
+      // 4 + 3 + 2 of the 8 models are folded: $9.00 of a $44.00 total.
+      expect(view.container.querySelector('[data-donut-row$="other 3"]')?.textContent).toContain('$9.00');
+    } finally {
+      await view.unmount();
+    }
+  });
+});
+
 describe('usage#0 Query chart, Cool', () => {
   const byModel = (metric: string | undefined, aggregation: 'sum' | 'avg' | 'count', groups = 3) =>
     agg(

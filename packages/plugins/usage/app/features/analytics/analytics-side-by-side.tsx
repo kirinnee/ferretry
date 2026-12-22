@@ -198,7 +198,7 @@ export function SideBySide({ rows }: { readonly rows: readonly OverviewRow[] }) 
           hideNames
           hideTitle
           items={items}
-          lit={hover}
+          lit={hover !== null && chosen.includes(hover) ? hover : null}
           note={`Each measure is per session, averaged only over the sessions that have it (the table says when that is fewer). Each axis ends at the largest of all ${String(groups.length)} ${word}s listed. Sessions: ${items
             .map(item => `${item.label} ${String(groups.find(group => group.key === item.key)?.totals.sessions ?? 0)}`)
             .join(', ')}.`}
