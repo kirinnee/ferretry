@@ -30,7 +30,7 @@ export interface RunFolder {
   readFile(rel: string): Promise<Uint8Array>;
   close(): Promise<void>;
 }
-export interface DockerDeps {
+interface DockerDeps {
   /** `DOCKER_HOST`: the one local Engine socket this build runs against. */
   readonly engine: string;
   /** The product client binary name: the helper is `docker-credential-<client>` and `credHelpers` names `<client>`. */
