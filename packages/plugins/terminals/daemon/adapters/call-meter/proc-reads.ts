@@ -1,7 +1,8 @@
 /**
  * The meter's one read of the machine (Linux): `stat`, `statm` and `task/<tid>/children` per process, and `uptime`; no other
- * file (never `cmdline`, `environ`, `exe`, `cwd` or `fd`), and the name inside `stat` is skipped, never kept. The reads are
- * blocking on purpose and only on the meter's own thread (4x cheaper in CPU than async); a look is stamped AFTER its reads.
+ * file (never `cmdline`, `environ`, `exe`, `cwd` or `fd`). The name inside `stat` is read by `parseStat` and turned there into
+ * one word of a closed list (else `other`); the name itself is not kept, logged or passed on. The reads are blocking on purpose and
+ * only on the meter's own thread (4x cheaper in CPU than async); a look is stamped AFTER its reads.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import type { MeterReads, Root } from '../../lib/call-meter/meter.ts';
@@ -46,7 +47,7 @@ export function procReads(procRoot = '/proc'): MeterReads {
         const s = parseStat(read(`${pid}/stat`) ?? '');
         const pages = parseResident(read(`${pid}/statm`) ?? '');
         if (s === undefined || pages === undefined) continue;
-        raw.push({ pid, start: s.start, ppid: s.ppid, sid: s.sid, cpu: s.cpu, kids: s.kids, pages });
+        raw.push({ pid, start: s.start, ppid: s.ppid, sid: s.sid, cpu: s.cpu, kids: s.kids, pages, word: s.word });
         const kids = childrenOf(pid);
         if (kids === undefined || raw.length > MAX_PROCS) return undefined;
         for (const kid of kids.filter(k => !seen.has(k))) {
