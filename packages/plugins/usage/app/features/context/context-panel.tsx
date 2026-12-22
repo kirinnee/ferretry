@@ -10,6 +10,8 @@ import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
 import { DataViewSwitch, Fold, FoldControls, FoldPage, Loading } from '@ferretry/app/ui';
 import type { UsageClient } from '../../shell.ts';
+import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
+import { clockText } from '../time/format.ts';
 import { agoText } from './format.ts';
 import {
   commandsSummary,
@@ -137,6 +139,7 @@ export function ContextPanel({
   const scope: ContextScope = chosen === undefined ? 'pack' : 'self';
   const { ref, shown } = useContextPanelVisible(ferret);
   const { read, reload } = useContextAnalysis(client, ferret, scope, shown);
+  const { zone } = useInsightsTimeZone();
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   // The chips are the PACK's ferrets: kept while one of them is chosen, whose own answer names only itself.
   useEffect(() => {
@@ -172,6 +175,12 @@ export function ContextPanel({
             onReload={() => reload(true)}
             upToDate={read.kind === 'ready' && read.unchanged ? read.readAt : undefined}
           />
+          {read.kind === 'ready' && read.since !== undefined ? (
+            <p className="ctx-cap" data-context-stale="">
+              Not updated since {clockText(read.since, zone, { seconds: false, day: false })}: the last read failed, so
+              these figures are the ones from then.
+            </p>
+          ) : null}
           <Notes analysis={analysis} />
           <KpiStrip analysis={analysis} />
           {analysis.kpis.calls === 0 && analysis.growth.series.every(series => series.points.length === 0) ? (

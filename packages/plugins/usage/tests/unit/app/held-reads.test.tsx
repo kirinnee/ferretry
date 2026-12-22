@@ -113,6 +113,66 @@ describe('usage#0 Context and Pack ask "did anything change?"', () => {
   });
 });
 
+describe('usage#0 Context keeps its numbers when a background read fails', () => {
+  const opened = async () => {
+    const client = daemon();
+    const view = await mountOpened(<ContextPanel client={client} subject={IDS.mara} initialScope="pack" />);
+    await clock.wait(50);
+    return { client, view };
+  };
+  const text = (view: { container: HTMLElement }): string => view.container.textContent ?? '';
+
+  it('read, fail: the figures and the open sections are still there, it says since when, and a good read clears it', async () => {
+    const { client, view } = await opened();
+    expect(text(view)).toContain('$19.57');
+    expect(view.container.querySelector('[data-context-stale]')).toBeNull();
+    client.state.refuse = new DaemonCallError(500, 'daemon_broke', 'The daemon broke.');
+    await clock.wait(5_100);
+    expect(text(view)).toContain('$19.57');
+    expect(view.container.querySelector('[data-fold][data-open]')).not.toBeNull();
+    expect(view.container.querySelector('[data-context-stale]')?.textContent).toMatch(
+      /^Not updated since \d{1,2}:\d{2} [AP]M: /u,
+    );
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    // The next good read, a 304 here, clears it.
+    client.state.refuse = undefined;
+    await clock.wait(5_100);
+    expect(view.container.querySelector('[data-context-stale]')).toBeNull();
+    expect(text(view)).toContain('$19.57');
+    view.unmount();
+  });
+
+  it('read, the right taken away: the figures are gone, and the sentence says why', async () => {
+    for (const refusal of [
+      new DaemonCallError(403, 'grant_not_granted', 'This device may not read this.'),
+      new DaemonCallError(401, 'unlock_required', 'Unlock this machine first.'),
+    ]) {
+      const { client, view } = await opened();
+      expect(text(view)).toContain('$19.57');
+      client.state.refuse = refusal;
+      await clock.wait(5_100);
+      expect(text(view)).not.toContain('$19.57');
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain(refusal.message);
+      view.unmount();
+    }
+  });
+
+  it('a busy daemon is asked again and the page stays, unmarked; nothing read yet is still the sentence', async () => {
+    const { client, view } = await opened();
+    client.state.refuse = new DaemonCallError(503, 'context_busy', 'Busy reading another ferret.');
+    await clock.wait(5_100);
+    expect(text(view)).toContain('$19.57');
+    expect(view.container.querySelector('[data-context-stale]')).toBeNull();
+    view.unmount();
+    const never = daemon();
+    never.state.refuse = new DaemonCallError(500, 'daemon_broke', 'The daemon broke.');
+    const empty = await mountOpened(<ContextPanel client={never} subject={IDS.mara} initialScope="pack" />);
+    await clock.wait(50);
+    expect(empty.container.querySelector('[role="alert"]')?.textContent).toContain('The daemon broke.');
+    empty.unmount();
+  });
+});
+
 describe('usage#0 a pack that is still running keeps growing after a 304', () => {
   const live = (elapsedMinutes = 0) => {
     const base = timePack();

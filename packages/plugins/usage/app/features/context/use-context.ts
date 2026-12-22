@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDocumentVisible } from '@ferretry/app/ui';
+import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import type { ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
 import { fetchContext } from './context-api.ts';
@@ -10,7 +11,17 @@ export type ContextRead =
    * `unchanged`: the daemon said this is the answer already held (the same object), and `readAt` is when THIS page last heard it, on its
    * own clock: the page says "up to date" from that, since the answer's own `computedAt` is old after a 304.
    */
-  | { readonly kind: 'ready'; readonly analysis: ContextAnalysis; readonly unchanged: boolean; readonly readAt: number }
+  /**
+   * `since`, set only when a later read FAILED and this is the last good answer of the same ferret and scope: when it was heard
+   * (the page's clock). The next good read, whole or unchanged, clears it.
+   */
+  | {
+      readonly kind: 'ready';
+      readonly analysis: ContextAnalysis;
+      readonly unchanged: boolean;
+      readonly readAt: number;
+      readonly since?: number;
+    }
   | { readonly kind: 'refused'; readonly why: string; readonly busy: boolean };
 
 /** Why a read failed, in a sentence a person can act on. */
@@ -30,7 +41,10 @@ export function refusalSentence(error: unknown): { why: string; busy: boolean } 
  */
 export function useContextAnalysis(client: UsageClient, ferret: string, scope: ContextScope, shown = true) {
   const [read, setRead] = useState<ContextRead>({ kind: 'loading', previous: undefined });
-  const latest = useRef<{ readonly key: string; readonly analysis: ContextAnalysis } | undefined>(undefined);
+  const latest = useRef<
+    | { readonly key: string; readonly analysis: ContextAnalysis; readonly unchanged: boolean; readonly readAt: number }
+    | undefined
+  >(undefined);
   const [round, setRound] = useState({ n: 0, fresh: false });
   const freshRound = useRef(0);
   // The round whose first read was made: a round the person started (Try again, Recompute) is read whole, once; polls are tagged.
@@ -52,12 +66,30 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
         .then(
           ({ value: analysis, unchanged }) => {
             if (controller.signal.aborted) return;
-            latest.current = { key, analysis };
-            setRead({ kind: 'ready', analysis, unchanged, readAt: Date.now() });
+            const readAt = Date.now();
+            latest.current = { key, analysis, unchanged, readAt };
+            setRead({ kind: 'ready', analysis, unchanged, readAt });
           },
           (error: unknown) => {
             if (controller.signal.aborted) return;
-            setRead({ kind: 'refused', ...refusalSentence(error) });
+            const refusal = refusalSentence(error);
+            const page = latest.current?.key === key ? latest.current : undefined;
+            // A right taken away (the grant, an unlock) means these numbers may not stay on screen; anything else keeps them.
+            if (isGrantRefusal(error) || callRefusal(error)?.code === 'unlock_required') latest.current = undefined;
+            else if (page !== undefined) {
+              // A busy daemon is asked again and the page stays up, unmarked: a moment, not a fault. Any other failure keeps the page
+              // and says since when it is old.
+              const { unchanged, readAt } = page;
+              setRead({
+                kind: 'ready',
+                analysis: page.analysis,
+                unchanged,
+                readAt,
+                ...(refusal.busy ? {} : { since: readAt }),
+              });
+              return;
+            }
+            setRead({ kind: 'refused', ...refusal });
           },
         )
         .finally(() => {
