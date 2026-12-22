@@ -38,7 +38,7 @@ import { HomeProfileSection } from './sections/home-profile-section.tsx';
 import { homeProfileSummary, profileProblem } from './home-profile-model.ts';
 import { MergingSection } from './sections/merging-section.tsx';
 import { heldWords, mergeSummary } from './merging-model.ts';
-import { useMergeConsent } from './use-merge-consent.ts';
+import { inForceOf, useMergeConsent, waitingOf } from './use-merge-consent.ts';
 import { useConfigFileChanges } from '../../lib/use-config-file-changes.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
@@ -86,8 +86,8 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const reloadConsent = consent.reload;
   const onCopiedApplied = useCallback(() => {
     reloadSaved();
-    // Copied settings applied here may have changed the consent too: what is in force is read again.
-    reloadConsent();
+    // Copied settings applied here may have changed the consent too: what is in force is read again, the old answer forgotten.
+    reloadConsent(true);
     setAppliedCopies(known => known + 1);
   }, [reloadSaved, reloadConsent]);
   const toggle = (id: string) => () => setOpenId(known => (known === id ? null : id));
@@ -184,45 +184,39 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     });
   };
 
-  // MERGING (owner, Q4). The radios start from what is IN FORCE (the daemon's answer, read by this screen), never from the file: a
-  // choice that waits for the owner's confirm is in the file and not in force, and stands BESIDE the radios as "Waiting for you".
-  // `choice` is only what the person clicked since: null follows what is in force, a click is never set back by a read.
-  const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
-  const inForce = consent.reading.phase === 'ready' ? consent.reading.answer.setting : undefined;
-  const waitingMerge = fileMerge !== undefined && inForce !== undefined && fileMerge !== inForce ? fileMerge : null;
+  // MERGING (owner, Q4). What is in force and what the file says are read as ONE round (use-merge-consent.ts), so "waiting" only ever
+  // compares two answers of the same round. The radios start from what is IN FORCE and choose nothing while that is unknown; a choice
+  // that waits for the owner's confirm stands BESIDE them as "Waiting for you". `choice` is only what the person clicked or just
+  // saved: a read never sets it back.
+  const inForce = inForceOf(consent.round);
+  const waitingMerge = waitingOf(consent.round);
   const [choice, setChoice] = useState<MergeConsentSetting | null>(null);
-  // Where the radios start: what is in force; when it cannot be read (Git accounts off, GitHub out of reach) the file's choice, with the
-  // folded line and "In force now" saying nothing about it.
-  const baseline = inForce ?? fileMerge;
-  const merge: MergeConsentSetting = choice ?? baseline ?? 'ask';
-  // A choice equal to where the radios start is not a click any more (a save landed, or it was clicked back): it follows again.
-  // While a choice WAITS, a click on the one in force is still a click: saving it takes the waiting one out of the file.
+  const merge: MergeConsentSetting | null = choice ?? inForce ?? null;
+  // A choice that is what is in force, with nothing waiting, is not a click any more (a save landed, or it was clicked back).
   useEffect(() => {
-    if (choice !== null && choice === baseline && waitingMerge === null) setChoice(null);
-  }, [choice, baseline, waitingMerge]);
+    if (choice !== null && choice === inForce && waitingMerge === null) setChoice(null);
+  }, [choice, inForce, waitingMerge]);
   // The choice a held save was made with, for the words under the bar.
   const [heldChoice, setHeldChoice] = useState<MergeConsentSetting | null>(null);
   const mergeSave = useSave();
   const resetMergeSave = mergeSave.reset;
   const mergeSaveState = mergeSave.state;
-  const saveMerge = (): void =>
+  const saveMerge = (pick: MergeConsentSetting): void =>
     mergeSave.run(async () => {
-      const mine = merge;
-      const written = await saveMergeSetting(client, project.id, mine);
-      setHeldChoice(written === 'held' ? mine : null);
-      // A held choice is not in force: the radios go back to what is, and the waiting one stands beside them. An applied one stays
-      // as the click until the read says it is in force.
-      if (written === 'held') setChoice(null);
-      consent.reload();
+      const written = await saveMergeSetting(client, project.id, pick);
+      setHeldChoice(written === 'held' ? pick : null);
+      // Held: not in force, so the radios go back to what is. Applied: the choice is what the PUT said, and "In force now" says
+      // "Checking…" (never the old value) until the round has been read again.
+      setChoice(written === 'held' ? null : pick);
+      reloadConsent(written !== 'held');
       saved.reload();
       return written;
     });
-  // The file moved (a confirm made elsewhere, `fy`, a ferret, another device): what is in force and what waits are read again, and
-  // the words of an old save go. A failed save keeps its sentence until the next save or a click.
+  // The file moved (a confirm made elsewhere, `fy`, a ferret, another device): the round is read again. The words of this page's own
+  // save ("Saved", the held words) stay until the next click or save, whenever the frame arrives.
   useConfigFileChanges(client, projectSettingsPath(project.id), () => {
-    consent.reload();
+    reloadConsent(false);
     saved.reload();
-    if (mergeSaveState.phase === 'held' || mergeSaveState.phase === 'saved') resetMergeSave();
   });
 
   // ARCHIVE. Cleaning merged worktrees first is Tidy's act on the rows it listed; a failed cleanup stops before anything is archived.
@@ -393,21 +387,25 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                   setChoice(pick);
                   if (mergeSaveState.phase !== 'saving') resetMergeSave();
                 }}
-                reading={consent.reading}
+                round={consent.round}
                 waiting={waitingMerge}
                 inForce={inForce}
                 onKeep={() => {
-                  if (inForce !== undefined) setChoice(inForce);
-                  if (mergeSaveState.phase !== 'saving') resetMergeSave();
+                  if (inForce !== undefined) saveMerge(inForce);
                 }}
                 disabled={mergeSaveState.phase === 'saving'}
               />
               <SaveBar
                 section="merging"
                 state={mergeSaveState}
-                heldNote={heldWords(heldChoice ?? merge)}
-                changed={choice !== null && baseline !== undefined && (merge !== baseline || waitingMerge !== null)}
-                onSave={saveMerge}
+                heldNote={heldWords(heldChoice ?? merge ?? 'ask')}
+                changed={
+                  consent.round.phase === 'ready' &&
+                  choice !== null &&
+                  choice !== waitingMerge &&
+                  (inForce === undefined || choice !== inForce || waitingMerge !== null)
+                }
+                onSave={() => (merge === null ? undefined : saveMerge(merge))}
               />
             </>,
           )}
