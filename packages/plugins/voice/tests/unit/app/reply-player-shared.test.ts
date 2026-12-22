@@ -23,7 +23,7 @@ const open = async (): Promise<PacketDecoder> => ({
   close: () => undefined,
 });
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve));
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 const unit = () => Array.from({ length: framesFor(640) }, () => Uint8Array.of(1));
 

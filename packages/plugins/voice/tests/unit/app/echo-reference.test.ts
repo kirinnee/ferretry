@@ -225,7 +225,7 @@ describe('who notes into the timeline', () => {
     close: () => undefined,
   });
   const flush = async (): Promise<void> => {
-    for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve));
+    for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
   };
   const spyReference = () => {
     const log = { bound: 0, noted: [] as { samples: Float32Array; at: number }[], cuts: [] as number[] };

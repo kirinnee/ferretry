@@ -30,7 +30,7 @@ const sound = (samples: number, level = 0): Uint8Array[] =>
 
 /** Lets what is being decoded be scheduled: decoding is one packet at a time, in order. */
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve));
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 
 function fakeContext() {
