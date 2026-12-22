@@ -33,7 +33,12 @@ printf '%s\\n' "$line" >> "$S/adb.log"
 case "$*" in
   *"shell wm size") cat "$S/wm-size.txt" ;;
   *"exec-out screencap -p") cat "$S/screen.png" ;;
-  *"uiautomator dump"*) cat "$S/tree.xml" ;;
+  *"uiautomator dump"*)
+    case "$(cat "$S/tree-mode.txt" 2>/dev/null)" in
+      refuse) echo "ERROR: could not get idle state." >&2; exit 1 ;;
+      never) exec sleep 598 ;;
+      *) cat "$S/tree.xml" ;;
+    esac ;;
   "devices -l") cat "$S/devices.txt" ;;
 esac
 exit 0
@@ -75,6 +80,7 @@ async function machine() {
     screen: join(state, 'screen.png'),
     tree: join(state, 'tree.xml'),
     log: join(state, 'adb.log'),
+    treeMode: join(state, 'tree-mode.txt'),
   };
   writeFileSync(files.devices, DEVICES);
   writeFileSync(files.size, 'Physical size: 360x720\n');
@@ -118,7 +124,20 @@ async function machine() {
         magic: [...chunk.subarray(PICTURE_CHUNK_HEADER_BYTES, PICTURE_CHUNK_HEADER_BYTES + 3)],
         size: new DataView(chunk.buffer, chunk.byteOffset).getUint32(9, false),
       }));
-  return { host, link, files, said, calls, acts, shots, phones, closed, started, dropLink: worker.dropLink };
+  return {
+    host,
+    link,
+    files,
+    said,
+    calls,
+    acts,
+    shots,
+    phones,
+    closed,
+    started,
+    dropLink: worker.dropLink,
+    stopWorker: worker.stop,
+  };
 }
 
 const openIt = async (m: Awaited<ReturnType<typeof machine>>) => {
@@ -133,6 +152,52 @@ const openIt = async (m: Awaited<ReturnType<typeof machine>>) => {
   expect(stream.response).toBeUndefined();
   return stream;
 };
+
+/** The `adb` programs this test process started that are still running (the fake one that never answers is `sleep 598`). */
+const hungChildren = (): string[] => {
+  const ran = Bun.spawnSync(['ps', '-eo', 'pid=,ppid=,args='], { stdout: 'pipe' });
+  return new TextDecoder()
+    .decode(ran.stdout)
+    .split('\n')
+    .map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
+    .filter(
+      (found): found is RegExpExecArray =>
+        found !== null && Number(found[2]) === process.pid && /sleep 598/.test(found[3] ?? ''),
+    )
+    .map(found => found[1] ?? '');
+};
+
+describe('stopping while a screen is open and the phone will not read its tree', () => {
+  for (const mode of ['refuse', 'never'] as const) {
+    for (const streamOpen of [true, false]) {
+      test(`the tree is ${mode === 'refuse' ? 'refused ("could not get idle state")' : 'never answered'}; the stream is ${streamOpen ? 'still open' : 'closed first'}: the worker and the daemon both stop, fast, and no adb child is left`, async () => {
+        const m = await machine();
+        const stream = await openIt(m);
+        await until('a picture arrives', async () => {
+          await m.host.clock.advance(250);
+          return m.started(stream).length >= 1;
+        });
+        writeFileSync(m.files.treeMode, mode);
+        const asked = m.host.request('GET', `${base}/tree`, { as: SEER });
+        asked.catch(() => undefined);
+        await until('the tree was asked of adb', () => m.calls().some(line => line.includes('uiautomator dump')));
+        if (mode === 'refuse') {
+          const answer = await asked;
+          expect(answer.status).toBeGreaterThanOrEqual(400);
+        }
+        if (!streamOpen) stream.handler?.close();
+        const started = performance.now();
+        m.stopWorker();
+        await pause(300);
+        expect(hungChildren(), 'the worker killed the adb call that never answered').toEqual([]);
+        await m.host.stop();
+        const seconds = (performance.now() - started) / 1000;
+        // Said, not raced: a stop that takes seconds is the finding.
+        expect(seconds, `stop took ${seconds.toFixed(1)} s`).toBeLessThan(5);
+      }, 60_000);
+    }
+  }
+});
 
 describe('a worker’s phones over the real daemon side', () => {
   test('listed, opened, a picture that changes, tap, swipe, long press, text, keys, the tree, close', async () => {

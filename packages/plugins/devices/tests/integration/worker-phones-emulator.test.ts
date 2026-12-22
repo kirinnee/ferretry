@@ -86,6 +86,7 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
   test('listed, opened, a picture that changes, a tap and a swipe that do something, text typed and read back, keys, close', async () => {
     mkdirSync(proof, { recursive: true });
     const w = await workerOnRealLink({ ANDROID_HOME: sdk, PATH: process.env.PATH });
+    let failure: unknown;
     try {
       // Setup of the EMPTY emulator: awake, no animations, the Settings app up.
       adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP');
@@ -195,10 +196,22 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
       expect(w.said.filter(line => line.includes('did not work'))).toEqual([]);
 
       expect((await w.host.request('POST', `${base}/close`, { as: VIEWER })).status).toBe(200);
+    } catch (error) {
+      failure = error;
+      throw error;
     } finally {
+      // A stop that does not end in 10 s is SAID, and fails the test when nothing else failed; when something did, both are printed.
       w.stop();
-      // A stop that hangs must never hide the failure above it (a masked failure looks like a 300 s hang).
-      await Promise.race([w.host.stop(), sleep(10_000)]);
+      const began = Date.now();
+      const stopped = await Promise.race([
+        w.host.stop().then(() => 'stopped' as const),
+        sleep(10_000).then(() => 'late' as const),
+      ]);
+      if (stopped === 'late') {
+        const said = 'THE STOP DID NOT END IN 10 s: the daemon side (host.stop) was still waiting.';
+        console.error(`${said}${failure === undefined ? '' : ` The test had already failed: ${String(failure)}`}`);
+        if (failure === undefined) throw new Error(said);
+      } else console.log(`stop: ended in ${String(Date.now() - began)} ms`);
     }
   }, 300_000);
 });

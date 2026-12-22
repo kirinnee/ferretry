@@ -178,6 +178,35 @@ describe('the phone tab', () => {
       }
     });
 
+    it(`${variant.name}: a button the phone cannot press is grey with its reason in words, and the empty panel says what to do`, async () => {
+      const live = await open(variant, 'kind=android&holder=person');
+      try {
+        if (variant.phone) await live.tab.getByRole('button', { name: 'Phone controls' }).click();
+        const rotate = live.tab.getByRole('button', { name: 'Rotate' });
+        expect(await rotate.isDisabled()).toBe(true);
+        const why = (await rotate.getAttribute('title')) ?? '';
+        expect(why).toMatch(/Rotate is not built yet/);
+        expect(why).not.toMatch(/`|adb|driver/i);
+        await live.tab.getByText('Why are some buttons grey?').click();
+        await shot(live.tab, variant, 'grey');
+      } finally {
+        await live.close();
+      }
+      const empty = await open(variant, 'empty=1', '[data-phones-state="empty"]');
+      try {
+        const words = (await empty.tab.locator('[data-phones-state="empty"]').textContent()) ?? '';
+        expect(words).toContain('No phones yet');
+        expect(words).toContain('start the worker (fyw run) again');
+        expect(words).not.toMatch(/`|within about ten seconds/);
+        expect(
+          await empty.tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+        ).toBeLessThanOrEqual(0);
+        await shot(empty.tab, variant, 'empty');
+      } finally {
+        await empty.close();
+      }
+    });
+
     it(`${variant.name}: no device grant and a dropped stream each say why, in a sentence`, async () => {
       const refused = await open(variant, 'refused=1', '[data-phones-state]');
       try {
