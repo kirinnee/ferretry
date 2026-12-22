@@ -55,13 +55,17 @@ A folded span lost its tool and command, so the spans on the wire cannot be adde
 
 - **It adds up.** Its cells add up to the whole timeline (`wallMs`; a lane's length in Pack), exactly, and to `totals` whenever the window
   is the whole timeline. It always covers the whole timeline, whatever the window: a narrower window cannot be summed from folded spans.
-- **Bounded.** At most 200 cells name a tool or a target (a path a ferret touched); the rest are poured into ONE `other` cell per
+- **Bounded.** At most 200 cells over all kinds name a tool or a target (a file NAME a ferret touched, never a path); the rest are poured into ONE `other` cell per
   (kind, waiting), exact in time and count and marked `other`. A request or a gap has no name and is never poured (at most one cell per
-  kind and waiting). The fold holds up to 400 named cells between prunes, so a name that is only starting to grow is not lost the moment it appears.
+  kind and waiting). The fold holds up to 400 named cells between prunes, so a name that is only starting to grow is not lost the moment it appears
+  (the cell just written is never poured). **A named cell is "at least this much"** once an `other` cell of its kind exists: what was poured never
+  comes back, so a name poured early and used again shows only its time since. The SUM stays exact; only the split between a name and `other` is
+  approximate. A name can also go into `other` between two reads (another name overtook the 200th place, the 32nd in a pack), and come back: a page
+  keeps a name it has open on screen when that happens.
 - **Count** is the number of stretches written: a call that went on across a seam counts once.
 - **In a pack** each lane carries at most 32 named cells (the rest in the same one `other` cell per kind and waiting, still adding up), so a
   lane is about 6 KB (50 cells, long names, measured) and a pack of 40 about 240 KB at the very most (285 KB by construction).
-- **Size.** A fold's cells measured at about 400 bytes each on the heap (168 KB at 407 cells), counted in the fold cache's own estimate; on
+- **Size.** A fold's cells measured at about 583 bytes each on the heap with the longest names, counted at 600 in the fold cache's own estimate (245 KB at 407 cells), counted in the fold cache's own estimate; on
   the wire one ferret's own Time answer is about 31 KB at the very most (long names, 218 cells; typical rows are 100 to 150 bytes).
 - Only fixed words, numbers and the masked names Time already sends. No command line, no path.
 
@@ -79,8 +83,7 @@ already sends reach the screen: no command line, no path, no message text.
   a light outline with its number ("28", never half a word); a folded piece takes the colour of its longest kind and a dashed edge. A name is
   drawn once: no file name as a program under Edit or Read (the bar stops at the tool), and nothing is repeated under a parent that says it
   already (`sleep` under Sleep, "Waiting for CI" under Waiting for CI).
-- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline, the flame chart and the
-  Sankey all read it. They sit behind one button ("Filter, 2 left out"), closed at first. Idle and "nothing recorded" start left out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
+- **Filters** are one set for the page (the kinds in `left-out.ts`, plus command words): "Where it went", the headline, the flame chart read it. They sit behind one button ("Filter, 2 left out"), closed at first. Idle and "nothing recorded" start left out, and Longest waits leaves them out too, with one line that says how many waits it did not list. In order, a left-out stretch is CUT OUT of the axis, so the time kept gets the
   whole width; a cut wide enough to matter (at least 1% of the time kept, the largest twelve) leaves a thin mark, and one line under the chart
   says every cut, marked or not ("Left out: 43 h in 312 stretches (12 marked on the chart, the other 300 too short to mark)").
 - **Thin neighbours** (under 3 px) are folded into one frame with a count, never dropped. A tap or Enter zooms (the zoom is the Time window, so the
@@ -213,11 +216,12 @@ contract for each page:
   are counted, and says nothing of the model when the model is left out. Choosing a row dims the other bars only while its row can be
   seen and undone: leaving the kind out or hiding the list clears it.
 - **Colours and form.** No kind of time uses `--accent`. Idle is `--fg-soft` and "Nothing recorded" is `--border-strong`, and both
-  are drawn HOLLOW (an outline, never filled) in every theme, so the difference is a form and not only a colour.
+  are drawn HOLLOW (an outline, never filled; idle solid, nothing recorded dashed) in every theme, so the difference is a form and not only a colour.
   `tests/unit/app/time-kind-colours.test.ts` resolves every kind in every palette and both schemes (the colours of the palette; one
   style is read, because a style changes shapes and type, not the colours of the palette) and fails when two kinds are closer than
-  0.04 in OKLab distance, or when a hollow kind is closer than 0.08 to a kind of work. Measured: the nearest hollow-against-work
-  pair is 0.084 and the nearest pair of work colours is 0.059.
+  0.04 in OKLab distance, or when a hollow kind is closer than 0.08 to a kind of work (the two hollow kinds, idle and "Nothing recorded",
+  may be as close as 0.02 because one outline is solid and the other dashed). Measured over every palette and mode: the nearest hollow-against-work
+  pair is 0.082, the nearest pair of work colours is 0.059 and the two hollow kinds are at least 0.028 apart.
 - **A failed command** is told at the end of the plain closed line ("…, 1 failed"): it is a normal part of a ferret's day, so it
   does not shout. `summaryTone: 'problem'` of the fold part (the closed line in the problem colour, with a mark) is kept for real
   problems.

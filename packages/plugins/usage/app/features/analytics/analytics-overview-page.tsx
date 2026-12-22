@@ -559,6 +559,7 @@ function OverviewSections({
 
       <Fold
         className="border-t border-border"
+        level={3}
         id="over-time"
         summary={overTimeSummary(overview.totals, metric, overview.days.length)}
         title="Over time"
@@ -588,6 +589,7 @@ function OverviewSections({
       {OVERVIEW_SPLITS.map(split => (
         <Fold
           className="border-t border-border"
+          level={3}
           id={`split-${split}`}
           key={split}
           summary={splitSummary(overview.rows, split, metric)}
@@ -604,7 +606,13 @@ function OverviewSections({
         </Fold>
       ))}
       {commands === undefined ? null : (
-        <Fold className="border-t border-border" id="commands" summary={COMMANDS_CLOSED_LINE} title="Commands">
+        <Fold
+          className="border-t border-border"
+          id="commands"
+          level={3}
+          summary={COMMANDS_CLOSED_LINE}
+          title="Commands"
+        >
           <div className="grid min-w-0 content-start gap-sm pb-md" data-analytics-split="commands">
             <p className="m-0 text-meta text-muted">what running things cost</p>
             {commands}
@@ -615,6 +623,7 @@ function OverviewSections({
       {cool && (
         <Fold
           className="border-t border-border"
+          level={3}
           id="side-by-side"
           summary={SIDE_BY_SIDE_CLOSED_LINE}
           title="Side by side"
@@ -655,6 +664,7 @@ function TopSessions({
   return (
     <Fold
       className="border-t border-border"
+      level={3}
       id="top-sessions"
       summary={topSessionsSummary(sessions)}
       title="Top sessions"

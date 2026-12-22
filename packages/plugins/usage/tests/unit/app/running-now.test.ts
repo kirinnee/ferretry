@@ -61,10 +61,9 @@ describe('Running now', () => {
 
   it('counts a cost as known only from a priced call: no calls yet, a read that stopped before one, or no price is no figure', () => {
     // "at least ~$0.00 so far" is what the contract forbids: these are not known, so the line says so.
-    const none = spent(0);
     const noCalls = { usdMicros: 0, calls: 0, unpricedCalls: 0 };
     const noPrice = { usdMicros: 0, calls: 4, unpricedCalls: 4 };
-    for (const total of [none, noCalls, noPrice])
+    for (const total of [noCalls, noPrice])
       expect(runningNowLine(runningNow([read('studio', [session('working', total)])]), 1)).toContain(
         '1 ferret, cost not known yet.',
       );

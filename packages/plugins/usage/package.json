@@ -17,6 +17,7 @@
     "./cli": "./cli/index.ts"
   },
   "dependencies": {
+    "@ferretry/core-asks": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
@@ -33,7 +34,6 @@
   },
   "sideEffects": false,
   "devDependencies": {
-    "@ferretry/core-asks": "workspace:*",
     "@ferretry/core-mailbox": "workspace:*",
     "@happy-dom/global-registrator": "^20.11.1",
     "@types/react": "^19.0.0",

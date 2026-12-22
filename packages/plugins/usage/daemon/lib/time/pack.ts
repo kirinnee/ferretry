@@ -43,7 +43,7 @@ interface Lane {
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
 const SPAN_BYTES = 120;
-const CELL_BYTES = 300;
+const CELL_BYTES = 600;
 
 /** Finished lanes, memory only, least recently asked for first out. The key is every fact that changes when the ferret runs again. */
 export class LaneCache {

@@ -7,8 +7,10 @@ import type { z } from 'zod';
  * the time and the number of stretches per (kind, waiting, command word, tool, masked target). Every written millisecond lands in
  * exactly one cell, so the cells add up to the fold's `totals` (and so to the wall).
  *
- * BOUNDED. At most {@link BREAKDOWN_LIMITS}.named cells name a tool or a target (a path a ferret touched); the rest are poured into
- * ONE "other" cell per (kind, waiting) that says so (`other`), keeping time and count exact. The cells with neither a tool nor a
+ * BOUNDED. At most {@link BREAKDOWN_LIMITS}.named cells name a tool or a target (a file NAME a ferret touched, never a path); the rest are poured into
+ * ONE "other" cell per (kind, waiting) that says so (`other`), keeping the SUM, in time and count, exact. A named cell is therefore "at
+ * least this much" once an `other` cell of its kind exists: what was poured never comes back, so a name poured early and used again
+ * shows only its time since. Only the split between a name and `other` is approximate, never the sum. The cells with neither a tool nor a
  * target (a model request, a gap) are at most one per (kind, waiting) and are never poured. Between prunes the fold holds up to
  * {@link BREAKDOWN_LIMITS}.pruneAt named cells so that a name that is only beginning to grow is not lost the moment it appears.
  *
@@ -17,7 +19,7 @@ import type { z } from 'zod';
 
 type Command = z.infer<typeof TimeCommandSchema>;
 
-export interface BreakdownCell {
+interface BreakdownCell {
   readonly kind: TimeKind;
   readonly waiting: boolean;
   readonly command?: Command;
@@ -79,13 +81,14 @@ export function addStretch(map: Breakdown, stretch: Stretch, continued: boolean)
   });
   let named = 0;
   for (const other of map.values()) if (isNamed(other)) named += 1;
-  if (named > BREAKDOWN_LIMITS.pruneAt) prune(map);
+  // The cell just written is never poured: the next piece of the same call comes with `continued` and must land in it, not start a cell at count 0.
+  if (named > BREAKDOWN_LIMITS.pruneAt) prune(map, BREAKDOWN_LIMITS.named, key);
 }
 
 /** Keeps the largest {@link BREAKDOWN_LIMITS}.named named cells; the rest go into one "other" cell per (kind, waiting). Exact in time and count. */
-function prune(map: Breakdown, keep: number = BREAKDOWN_LIMITS.named): void {
+function prune(map: Breakdown, keep: number = BREAKDOWN_LIMITS.named, written?: string): void {
   const named = [...map.entries()]
-    .filter(([, cell]) => isNamed(cell))
+    .filter(([key, cell]) => key !== written && isNamed(cell))
     .sort(([, a], [, b]) => b.ms - a.ms || b.count - a.count);
   for (const [key, cell] of named.slice(keep)) {
     map.delete(key);

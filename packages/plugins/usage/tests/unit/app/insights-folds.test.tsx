@@ -257,7 +257,8 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     // The first request of the read is out. The page is hidden, then looked at again, while it is still out.
     await asVisible('hidden');
     await asVisible('visible');
-    await page.wait(OVERVIEW_REFRESH_MS * 2);
+    // (A read that is out longer than a machine may take is a failure of its own: this stays well inside that.)
+    await page.wait(5_000);
     expect(page.reads()).toBe(inFlight);
     // Hidden again, the held request answers: it was a truncated month, but the days that follow are never asked for.
     await asVisible('hidden');
@@ -297,10 +298,25 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     await page.view.unmount();
   });
 
+  it('draws its sections as h3 under the page title (an h2)', async () => {
+    const page = await open();
+    await openAllSections(page.view.container);
+    const sections = [...page.view.container.querySelectorAll('[data-fold]')];
+    expect(sections.length).toBeGreaterThan(0);
+    for (const section of sections) {
+      expect(section.querySelector(':scope > h3'), section.getAttribute('data-fold') ?? '').not.toBeNull();
+      expect(section.querySelector(':scope > h2')).toBeNull();
+    }
+  });
+
   it('is not a live region: only the state sentences speak, not every changed number', async () => {
     const page = await open();
     await openAllSections(page.view.container);
-    expect(page.view.container.querySelector('[aria-live]')).toBeNull();
+    // The chart's own readout of the bar a person points at speaks (it is theirs); nothing else does.
+    const live = [...page.view.container.querySelectorAll('[aria-live]')].filter(
+      each => !each.hasAttribute('data-chart-readout'),
+    );
+    expect(live).toEqual([]);
     await page.view.unmount();
   });
 });

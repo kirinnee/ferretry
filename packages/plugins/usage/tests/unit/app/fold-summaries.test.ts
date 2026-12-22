@@ -16,6 +16,7 @@ import { handoffSummary, packTableSummary, packTimelineSummary } from '../../../
 import { fetchRunningCost } from '../../../app/features/analytics/running-now-api.ts';
 import { GROUP_LABELS } from '../../../app/features/commands/commands-model.ts';
 import { tokensText, usdText } from '../../../app/features/context/format.ts';
+import { commandCost, SEVEN_KINDS } from './support/command-cost.ts';
 import { contextAnalysis } from './support/context-analysis.ts';
 import { fakeClient } from './support/client.ts';
 import { timeCalls } from './support/time-calls.ts';
@@ -37,8 +38,9 @@ describe('usage#0 the closed line of a Context section', () => {
     expect(turnsSummary(analysis)).toBe(
       `${String(analysis.turnsTotal)} turns, the dearest ${usdText(analysis.costliest[0]?.costUsdMicros ?? 0)}`,
     );
-    expect(commandsSummary(analysis)).toBe(
-      `${String(analysis.commands.rows.length)} kinds of command, the dearest: ${GROUP_LABELS[analysis.commands.rows[0]!.group]}`,
+    const withCommands = { ...analysis, commands: commandCost(SEVEN_KINDS) };
+    expect(commandsSummary(withCommands)).toBe(
+      `${String(withCommands.commands.rows.length)} kinds of command, the dearest: ${GROUP_LABELS[withCommands.commands.rows[0]!.group]}`,
     );
     const heaviest = [...analysis.tools].sort((x, y) => y.returned.tokens - x.returned.tokens)[0];
     expect(contextToolsSummary(analysis)).toBe(

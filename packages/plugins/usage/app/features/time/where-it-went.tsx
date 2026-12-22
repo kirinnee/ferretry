@@ -13,6 +13,7 @@ const Swatch = ({ row }: { readonly row: BreakdownRow }) => (
   <span
     aria-hidden="true"
     className="tm-sw"
+    data-dashed={row.dashed === true ? '' : undefined}
     data-hollow={row.hollow === true ? '' : undefined}
     data-striped={row.striped ? '' : undefined}
     style={{ ['--c' as string]: row.tone }}
@@ -171,6 +172,7 @@ export function WhereItWent({
                 <span aria-hidden="true" className="tm-track">
                   <span
                     className="tm-fill"
+                    data-dashed={row.dashed === true ? '' : undefined}
                     data-hollow={row.hollow === true ? '' : undefined}
                     data-striped={row.striped ? '' : undefined}
                     style={{ width: `${String((row.value / top) * 100)}%`, ['--c' as string]: row.tone }}

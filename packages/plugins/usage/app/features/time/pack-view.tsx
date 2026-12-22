@@ -22,7 +22,7 @@ import { usdText } from '../context/format.ts';
 import type { UsageClient } from '../../shell.ts';
 import { FlameChart, type FlameView } from './flame-chart.tsx';
 import { FlameFilters } from './flame-filters.tsx';
-import { buildPackAddedUp, commandsPresent, type Filters } from './flame-model.ts';
+import { buildPackAddedUp, commandsPresent, type Filters, keepLaneNames } from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { packInputs, scopeWords } from './sankey-model.ts';
 import { SankeySection } from './sankey-section.tsx';
@@ -41,6 +41,7 @@ import {
   packTimelineSummary,
 } from './pack-model.ts';
 import type { TimeUnit } from './time-model.ts';
+import { useKeptNames } from './use-kept-names.ts';
 import { usePackAnalysis } from './use-time.ts';
 
 const MIN_SPAN_MS = 1_000;
@@ -200,14 +201,21 @@ export function PackView({
   );
   const time = useMemo(() => (pack === undefined ? [] : durationLanes(pack, clock, open)), [pack, clock, open]);
   const cost = useMemo(() => (pack === undefined ? undefined : costLanes(pack)), [pack]);
+  // a name the reader has zoomed to stays on screen when a later read pours it into "other" (the sum does not change)
+  const keep = useCallback(
+    (next: TimePack['lanes'] | undefined, previous: TimePack['lanes'] | undefined) =>
+      next === undefined ? next : keepLaneNames(next, previous, zoomId),
+    [zoomId],
+  );
+  const lanes = useKeptNames(pack?.lanes, keep);
   const added = useMemo(
-    () => (pack === undefined || how !== 'added' ? undefined : buildPackAddedUp(pack.lanes, left)),
-    [pack, how, left],
+    () => (lanes === undefined || how !== 'added' ? undefined : buildPackAddedUp(lanes, left)),
+    [lanes, how, left],
   );
   const addedFrame = zoomId === undefined ? undefined : added?.byId.get(zoomId);
   const addedView: FlameView | undefined =
     added === undefined ? undefined : { lo: addedFrame?.from ?? added.from, hi: addedFrame?.to ?? added.to };
-  const cells = useMemo(() => pack?.lanes.flatMap(lane => lane.breakdown ?? []) ?? [], [pack]);
+  const cells = useMemo(() => lanes?.flatMap(lane => lane.breakdown ?? []) ?? [], [lanes]);
   const kindMs = useMemo(() => {
     const out = new Map<TimeKind, number>();
     for (const row of cells) out.set(row.kind, (out.get(row.kind) ?? 0) + row.ms);

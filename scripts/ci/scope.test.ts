@@ -697,15 +697,20 @@ const realGraph = readGraph(REPO);
 test.each([
   ['Lessons', 'packages/plugins/lessons/contract/suggest.ts'],
   ['Accounts', 'packages/plugins/accounts/contract/routes/login-recipes.ts'],
-])('the real workspace: a %s contract change keeps the MCP limits test that imports it', async (_, changed) => {
-  const result = await realGraph;
-  const decision = choose(result, [changed]);
-  expect(filterFiles(decision, [MCP_LIMITS])).toEqual([MCP_LIMITS]);
-  // MCP depends on this plugin, and Catalogs depends on MCP (its row slots), so the change travels on through
-  // Browsers, Logins, Runtimes and Claude Code to Conversation, a plugin the app depends on: FULL, which runs every
-  // test. Either way MCP's limits test runs; a SCOPED run must name MCP.
-  if (decision.mode === 'scoped') expect(ran(decision)).toContain('mcp');
-});
+])(
+  'the real workspace: a %s contract change keeps the MCP limits test that imports it',
+  async (_, changed) => {
+    const result = await realGraph;
+    const decision = choose(result, [changed]);
+    expect(filterFiles(decision, [MCP_LIMITS])).toEqual([MCP_LIMITS]);
+    // MCP depends on this plugin, and Catalogs depends on MCP (its row slots), so the change travels on through
+    // Browsers, Logins, Runtimes and Claude Code to Conversation, a plugin the app depends on: FULL, which runs every
+    // test. Either way MCP's limits test runs; a SCOPED run must name MCP.
+    if (decision.mode === 'scoped') expect(ran(decision)).toContain('mcp');
+    // The first case waits for the whole graph of the real workspace: about a second alone, over 5 s in a full shard.
+  },
+  30_000,
+);
 
 // ─── tests that READ the source tree (scope-readers.ts): the graph sees imports only ────────────────────────────
 

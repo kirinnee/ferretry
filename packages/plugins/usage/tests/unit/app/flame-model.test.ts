@@ -4,6 +4,9 @@ import {
   buildBeside,
   buildInOrder,
   buildPackAddedUp,
+  frameIdsOfRow,
+  keepLaneNames,
+  keepNames,
   chainOf,
   commandsPresent,
   CUT_PX,
@@ -584,5 +587,71 @@ describe('the commands left in the background', () => {
     expect(buildBeside(beside, withCommand(none, 'test', false), { from: 0, to: 1_000 })).toHaveLength(2);
     expect(buildBeside(beside, withKind(none, 'sleep', false), { from: 0, to: 1_000 })).toHaveLength(2);
     expect(buildBeside(beside, none, { from: 4_000, to: 7_000 }).map(bar => bar.name)).toEqual(['ls']);
+  });
+});
+
+describe('keeping a zoomed name when the daemon pours it into "other"', () => {
+  const row = (extra: Record<string, unknown>, ms = 100, count = 2) =>
+    ({ kind: 'command' as const, waiting: false, ms, count, ...extra }) as never;
+  const bun = row({ tool: 'Bash', command: 'test', target: 'bun' });
+  const gh = row({ tool: 'Bash', command: 'ci', target: 'gh' }, 50, 1);
+  const read = row({ tool: 'Read', target: 'a.ts' }, 30, 3);
+  const otherOf = (ms: number, count: number) => row({ other: true }, ms, count);
+  const sum = (rows: readonly { ms: number }[]): number => rows.reduce((total, each) => total + each.ms, 0);
+
+  it('says where a cell sits in the same ids the tree uses, with and without a lane', () => {
+    const rows = [bun, gh, read, row({ other: true }), { kind: 'model', waiting: false, ms: 5, count: 1 } as never];
+    const tree = buildAddedUp(rows, none);
+    const made = new Set(rows.flatMap(each => frameIdsOfRow(each)));
+    for (const frame of tree.frames) expect(made.has(frame.id)).toBe(true);
+    expect(frameIdsOfRow(bun)).toEqual(['k:command', 'k:command/w:c:test', 'k:command/w:c:test/n:bun']);
+    expect(frameIdsOfRow(read)).toEqual(['k:command', 'k:command/w:t:Read']);
+    expect(frameIdsOfRow({ kind: 'model', waiting: false, ms: 5, count: 1 } as never, 'f:a/')).toEqual(['f:a/k:model']);
+  });
+
+  it('gives a zoomed name back what it had, out of "other", and the sum stays the same', () => {
+    const before = [bun, gh, read];
+    const after = [gh, read, otherOf(120, 3)];
+    const kept = keepNames(after, before, 'k:command/w:c:test/n:bun');
+    expect(sum(kept)).toBe(sum(after));
+    expect(kept.find(each => each.target === 'bun')).toMatchObject({ ms: 100, count: 2 });
+    expect(kept.find(each => each.other === true)).toMatchObject({ ms: 20, count: 1 });
+    // a parent frame holds it too: zoomed to the command word, the name stays
+    expect(keepNames(after, before, 'k:command/w:c:test').some(each => each.target === 'bun')).toBe(true);
+  });
+
+  it('takes no more than "other" holds now, drops an empty "other", and does nothing when there is nothing to keep', () => {
+    const after = [gh, otherOf(40, 1)];
+    const kept = keepNames(after, [bun, gh], 'k:command/w:c:test');
+    expect(kept.find(each => each.target === 'bun')).toMatchObject({ ms: 40, count: 1 });
+    expect(kept.some(each => each.other === true)).toBe(false);
+    expect(sum(kept)).toBe(40 + 50);
+    // nothing zoomed, nothing before, the name still there, another name, another kind of "other": the read is returned as it is
+    expect(keepNames(after, [bun], undefined)).toBe(after);
+    expect(keepNames(after, undefined, 'k:command')).toBe(after);
+    expect(keepNames([bun, otherOf(10, 1)], [bun], 'k:command')).toEqual([bun, otherOf(10, 1)]);
+    expect(keepNames(after, [read], 'k:command/w:c:test')).toEqual(after);
+    expect(keepNames([gh], [bun], 'k:command/w:c:test')).toEqual([gh]);
+    expect(keepNames([gh, row({ other: true, kind: 'build' }, 9, 1)], [bun], 'k:command/w:c:test')).toHaveLength(2);
+    expect(keepNames([gh, otherOf(0, 0)], [bun], 'k:command')).toEqual([gh]);
+  });
+
+  it('keeps a name in its own lane of a pack and leaves the others alone', () => {
+    const lanes = (breakdown: unknown, other: unknown): never =>
+      [{ ferret: 'a', breakdown }, { ferret: 'b', breakdown: other }, { ferret: 'c' }] as never;
+    const before = lanes([bun], [bun]);
+    const after = lanes([otherOf(100, 2)], [otherOf(100, 2)]);
+    const kept = keepLaneNames(after, before, 'f:a/k:command/w:c:test') as unknown as {
+      ferret?: string;
+      breakdown?: { target?: string }[];
+    }[];
+    expect(kept[0]?.breakdown?.some(each => each.target === 'bun')).toBe(true);
+    expect(kept[1]?.breakdown?.some(each => each.target === 'bun')).toBe(false);
+    expect(kept[2]).toEqual({ ferret: 'c' });
+    expect(keepLaneNames(after, before, undefined)).toBe(after);
+    expect(keepLaneNames(after, undefined, 'f:a/k:command')).toBe(after);
+    // a lane the zoom is not in is the same object; a lane with no earlier read has nothing to keep
+    expect(keepLaneNames(after, before, 'f:a/k:command')[1]).toBe((after as never as unknown[])[1] as never);
+    expect(keepLaneNames(after, [{ ferret: 'z' }] as never, 'f:a/k:command')[0]).toEqual((after as never)[0]);
   });
 });

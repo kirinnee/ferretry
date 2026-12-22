@@ -11,7 +11,9 @@ import {
   commandsPresent,
   type FlameMode,
   type Filters,
+  keepNames,
 } from './flame-model.ts';
+import { useKeptNames } from './use-kept-names.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { costTimeline, overviewOf, timeLanes } from './time-model.ts';
 import type { TimeUnit } from './time-model.ts';
@@ -97,12 +99,16 @@ export function TimeTimeline({
     () => (isTime ? buildInOrder(picture.main, left, part, { from: 0, to: analysis.wallMs }) : undefined),
     [isTime, picture.main, left, part, analysis.wallMs],
   );
+  // a name the reader has zoomed to stays on screen when a later read pours it into "other" (the sum does not change)
+  const keep = useCallback(
+    (next: TimeAnalysis['breakdown'], previous: TimeAnalysis['breakdown'] | undefined) =>
+      next === undefined ? next : [...keepNames(next, previous, zoomId)],
+    [zoomId],
+  );
+  const breakdown = useKeptNames(analysis.breakdown, keep);
   const added = useMemo(
-    () =>
-      isTime && mode === 'added' && analysis.breakdown !== undefined
-        ? buildAddedUp(analysis.breakdown, left)
-        : undefined,
-    [isTime, mode, analysis.breakdown, left],
+    () => (isTime && mode === 'added' && breakdown !== undefined ? buildAddedUp(breakdown, left) : undefined),
+    [isTime, mode, breakdown, left],
   );
   const addedFrame = zoomId === undefined ? undefined : added?.byId.get(zoomId);
   const addedView: FlameView | undefined =
@@ -113,25 +119,21 @@ export function TimeTimeline({
         : { lo: addedFrame.from, hi: addedFrame.to };
   const beside = useMemo(() => buildBeside(picture.beside, left, part), [picture.beside, left, part]);
   const kindMs = useMemo(
-    () => (mode === 'added' && analysis.breakdown !== undefined ? sumBy(analysis.breakdown) : sumBy(picture.totals)),
-    [mode, analysis.breakdown, picture.totals],
+    () => (mode === 'added' && breakdown !== undefined ? sumBy(breakdown) : sumBy(picture.totals)),
+    [mode, breakdown, picture.totals],
   );
   const commands = useMemo(
     () =>
-      commandsPresent(
-        mode === 'added' && analysis.breakdown !== undefined
-          ? analysis.breakdown
-          : [...picture.main, ...picture.beside],
-      ),
-    [mode, analysis.breakdown, picture.main, picture.beside],
+      commandsPresent(mode === 'added' && breakdown !== undefined ? breakdown : [...picture.main, ...picture.beside]),
+    [mode, breakdown, picture.main, picture.beside],
   );
   const commandMs = useMemo(() => {
     const out = new Map<string, number>();
     if (mode === 'added')
-      for (const row of analysis.breakdown ?? [])
+      for (const row of breakdown ?? [])
         if (row.command !== undefined) out.set(row.command, (out.get(row.command) ?? 0) + row.ms);
     return out;
-  }, [mode, analysis.breakdown]);
+  }, [mode, breakdown]);
   const filters = (
     <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
   );

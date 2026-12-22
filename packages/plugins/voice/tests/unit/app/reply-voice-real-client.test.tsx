@@ -28,6 +28,16 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
   const calls: string[] = [];
   let failReads = false;
   let invalid = false;
+  let failStatus = false;
+  let failPut = false;
+  /** Set to make every read of the file AFTER the next PUT wait (a slow file read); `releaseFile` lets them through. */
+  let slowAfterPut = false;
+  let fileHold: Promise<void> | null = null;
+  let releaseFile: () => void = () => undefined;
+  /** While set, a read of the status waits (a slow answer); released by `release`. */
+  let held: Promise<void> | null = null;
+  let release: () => void = () => undefined;
+  let noProvider = false;
   const pluginClient = {
     subscribe: (_event: unknown, listener: (frame: unknown) => void) => {
       listeners.add(listener);
@@ -36,6 +46,7 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
     call: async (route: string, init?: { body?: { text?: string } }) => {
       calls.push(route);
       if (route === 'GET /v1/config/file') {
+        if (fileHold !== null) await fileHold;
         if (failReads) throw new Error('network');
         return {
           path: 'voice.yaml',
@@ -46,6 +57,14 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
         };
       }
       if (route === 'PUT /v1/config/file') {
+        if (failPut) throw new Error('no answer');
+        if (slowAfterPut)
+          fileHold = new Promise<void>(resolve => {
+            releaseFile = () => {
+              fileHold = null;
+              resolve();
+            };
+          });
         const text = init?.body?.text ?? '';
         file.etag += 1;
         file.text = text;
@@ -63,8 +82,17 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
         inEffect = text;
         return { outcome: 'applied' };
       }
-      if (route === 'GET /v1/voice/reply-voice/elevenlabs')
-        return { usage: { day: '2026-12-22', usedChars: 0, dailyChars: 20_000 }, keySet: false, model: 'm' };
+      if (route === 'GET /v1/voice/reply-voice/elevenlabs') {
+        if (held !== null) await held;
+        if (failStatus) throw new Error('status down');
+        return {
+          usage: { day: '2026-12-22', usedChars: 0, dailyChars: 20_000 },
+          keySet: false,
+          model: 'm',
+          // The provider IN EFFECT (the last good version), never the file's text.
+          ...(noProvider ? {} : { provider: inEffect.includes('provider: elevenlabs') ? 'elevenlabs' : 'kokoro' }),
+        };
+      }
       throw new Error(`not in this fake: ${route}`);
     },
   };
@@ -85,6 +113,30 @@ function machine(start: { text: string; waiting?: readonly string[] }) {
     failReads: (on: boolean) => {
       failReads = on;
     },
+    failPut: (on: boolean) => {
+      failPut = on;
+    },
+    /** The file read that follows the next PUT waits until `releaseFile`. */
+    slowFileAfterPut: () => {
+      slowAfterPut = true;
+    },
+    releaseFile: () => releaseFile(),
+    holdStatus: () => {
+      held = new Promise<void>(resolve => {
+        release = () => {
+          held = null;
+          resolve();
+        };
+      });
+    },
+    releaseStatus: () => release(),
+    failStatus: (on: boolean) => {
+      failStatus = on;
+    },
+    /** An older daemon: the status does not say which voice is in effect. */
+    noProvider: (on: boolean) => {
+      noProvider = on;
+    },
   };
 }
 
@@ -99,6 +151,8 @@ function Probe({ client, onOutcome }: { readonly client: never; readonly onOutco
         kokoro
       </button>
       <p data-provider>{state.choice.provider}</p>
+      <p data-in-effect>{state.inEffect ?? 'none'}</p>
+      <p data-reading>{String(state.reading)}</p>
       <p data-file-pending>{String(state.filePending)}</p>
       <p data-file-known>{String(state.fileKnown)}</p>
       <p data-pending>{state.pending}</p>
@@ -136,6 +190,77 @@ describe('the reply-voice form over the real client and the real route list', ()
     await settle();
     expect(q('[data-file-known]')).toBe('true');
     expect(q('[data-read-problem]')).toBe('');
+  });
+
+  test("the voice IN EFFECT is the machine's own answer, not the file: ElevenLabs waits, the free voice is in effect", async () => {
+    const world = machine({ text: ELEVEN, waiting: [ELEVENLABS_HELD_CHANGE] });
+    await mountProbe(world);
+    expect([q('[data-provider]'), q('[data-in-effect]'), q('[data-reading]')]).toEqual([
+      'elevenlabs',
+      'kokoro',
+      'false',
+    ]);
+  });
+
+  test('an older daemon that does not say it, or a status that cannot be read: none is in effect (no voice is named)', async () => {
+    const old = machine({ text: ELEVEN });
+    old.noProvider(true);
+    await mountProbe(old);
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'false']);
+    await mounted?.unmount();
+    const down = machine({ text: ELEVEN });
+    down.failStatus(true);
+    await mountProbe(down);
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'false']);
+  });
+
+  test("after the kernel's frame no voice is named until the new answer is there; then it is the new one", async () => {
+    const world = machine({ text: ELEVEN, waiting: [ELEVENLABS_HELD_CHANGE] });
+    await mountProbe(world);
+    expect(q('[data-in-effect]')).toBe('kokoro');
+    world.holdStatus();
+    await interact(async () => {
+      world.confirmElsewhere();
+    });
+    // The frame has arrived and the answer has not: the row says it is checking and names nothing.
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'true']);
+    world.releaseStatus();
+    await settle();
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['elevenlabs', 'false']);
+  });
+
+  test('AFTER A SAVE no voice is named from the moment the PUT has answered, and the status is read beside the file (a slow file read does not keep the old voice highlighted)', async () => {
+    const world = machine({ text: KOKORO });
+    await mountProbe(world);
+    expect(q('[data-in-effect]')).toBe('kokoro');
+    world.slowFileAfterPut();
+    world.holdStatus();
+    const before = world.calls.length;
+    await press('[data-eleven]');
+    await settle();
+    // The PUT has answered, the file read is still out: the old voice is dropped and the status was asked for in the meantime.
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'true']);
+    expect(world.calls.slice(before)).toContain('GET /v1/voice/reply-voice/elevenlabs');
+    world.releaseStatus();
+    world.releaseFile();
+    await settle();
+    expect(q('[data-in-effect]')).toBe('kokoro');
+  });
+
+  test('a save that was refused or got no answer drops the highlighted voice too, and the status is read again', async () => {
+    const world = machine({ text: KOKORO });
+    const outcomes = await mountProbe(world);
+    world.failPut(true);
+    const before = world.calls.length;
+    world.holdStatus();
+    await press('[data-eleven]');
+    await settle();
+    expect(outcomes).toEqual([false]);
+    expect([q('[data-in-effect]'), q('[data-reading]')]).toEqual(['none', 'true']);
+    world.releaseStatus();
+    await settle();
+    expect(q('[data-in-effect]')).toBe('kokoro');
+    expect(world.calls.slice(before).filter(call => call === 'GET /v1/voice/reply-voice/elevenlabs')).toHaveLength(1);
   });
 
   test('a file read as waiting says so with the shared held words, also after a reload; nothing is called on', async () => {
