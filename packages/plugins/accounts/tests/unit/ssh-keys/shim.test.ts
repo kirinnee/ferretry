@@ -121,7 +121,11 @@ describe('installing the shim and handing it to a ferret', () => {
 });
 
 describe('fy ssh-plan', () => {
-  const run = async (answer: unknown, args: readonly string[]) => {
+  const run = async (
+    answer: unknown,
+    args: readonly string[],
+    options: Readonly<Record<string, string | boolean>> = {},
+  ) => {
     const out: string[] = [];
     const err: string[] = [];
     const calls: unknown[] = [];
@@ -134,7 +138,7 @@ describe('fy ssh-plan', () => {
         },
       },
     } as never);
-    const status = await verb({ args, words: args, options: {} } as never);
+    const status = await verb({ args, words: args, options } as never);
     return { status, out: out.join(''), err: err.join(''), calls };
   };
 
@@ -151,6 +155,18 @@ describe('fy ssh-plan', () => {
   test('prints the words as typed for a pass, so plain ssh is exactly what the ferret asked for', async () => {
     const ran = await run({ kind: 'pass', program: '/usr/bin/ssh' }, ['-v', 'host', 'ls -l']);
     expect(ran.out).toBe(`'/usr/bin/ssh' '-v' 'host' 'ls -l'\n`);
+  });
+
+  test.each([
+    [{ zz: 'x' }, '--zz'],
+    [{ v: true }, '-v'],
+    [{ color: false }, '--no-color'],
+  ])('refuses an option typed before -- itself, naming it, and asks the daemon nothing: %p', async (options, named) => {
+    const ran = await run({ kind: 'pass', program: '/usr/bin/ssh' }, ['--', 'box'], options);
+    expect(ran.status).toBe(2);
+    expect(ran.err).toContain(`unknown option '${named}'`);
+    expect(ran.out).toBe('');
+    expect(ran.calls).toEqual([]);
   });
 
   test('prints a refusal as a sentence on stderr and exits 1', async () => {

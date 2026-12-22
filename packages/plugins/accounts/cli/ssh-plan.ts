@@ -12,6 +12,15 @@ export const shellWord = (text: string): string => `'${text.replaceAll("'", "'\\
  */
 export function sshPlanVerb(context: CliContext<typeof manifest>): VerbHandler {
   return async invocation => {
+    // Everything after `--` is ssh's own and never an option of this verb: an option here was typed before it.
+    const [option] = Object.entries(invocation.options);
+    if (option !== undefined) {
+      const [name, value] = option;
+      context.io.err(
+        `error: unknown option '${value === false ? '--no-' : name.length === 1 ? '-' : '--'}${name}'; ssh's own arguments go after --\n`,
+      );
+      return 2;
+    }
     const words = invocation.words ?? invocation.args;
     const argv = words[0] === '--' ? words.slice(1) : words;
     const request = SshPlanRequestSchema.safeParse({ argv });
