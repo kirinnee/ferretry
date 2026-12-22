@@ -207,3 +207,19 @@ describe('the owner’s yes on a spec', () => {
     expect(approveButtons(helper)).toEqual([]);
   });
 });
+
+it('puts the daemon’s reason below the state when a find-out waits for its lead', async () => {
+  const root = await open(specTask(), {
+    specState: async () =>
+      specState({
+        state: 'waiting-lead',
+        approver: 'lead',
+        canApprove: false,
+        reasons: [{ code: 'unbounded', text: 'The Bound is not in the Time: … form.' }],
+      }) as never,
+  });
+  const reasons = must(root.querySelector('[aria-label="Why approval is needed"]'), 'approval reasons');
+  expect(reasons.textContent).toContain('The Bound is not in the Time: … form.');
+  expect(reasons.previousElementSibling?.className).toBe('fy-work-state');
+  expect(approveButtons(root)).toHaveLength(0);
+});

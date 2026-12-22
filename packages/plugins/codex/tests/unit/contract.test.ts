@@ -27,6 +27,7 @@ describe('codex contract', () => {
     expect(manifest.actions.routes.map(route => route.key)).toEqual(['GET /v1/codex/update', 'POST /v1/codex/update']);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'harnesses',
+      'mcp.launch-names',
       'start.decide',
       'conversation.launch-record',
       'runtimes.components.settings.codex',

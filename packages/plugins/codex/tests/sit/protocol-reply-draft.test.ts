@@ -10,8 +10,8 @@ import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
 import { CodexProtocolConnections } from '../../daemon/adapters/protocol-threads.ts';
 import { appServerSocketPath, protocolPaneCommand, remoteAddress } from '../../daemon/lib/app-server/launch.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
+import { binary, skipSit } from '../support/sit-binary.ts';
 
-const binary = process.env.CODEX_SIT_BINARY;
 async function until(what: string, condition: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = AbortSignal.timeout(30_000);
   while (!(await condition())) {
@@ -89,10 +89,11 @@ function reply(number: number): Response {
   );
 }
 
-test.skipIf(binary === undefined)(
+test.skipIf(skipSit)(
   'pinned 0.170 streams through the pane app-server into the harness draft, then ends it',
   async () => {
     if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name pinned Codex 0.170.0');
+    const pinned: string = binary; // The closures below run later, where the check above no longer narrows the import.
     expect(Bun.spawnSync([binary, '--version']).stdout.toString()).toContain('0.170.0');
     const root = await mkdtemp(join(tmpdir(), 'codex-draft-sit-'));
     const home = join(root, 'home');
@@ -190,12 +191,12 @@ screen_reader_detection_done = true
       const threadId = meta!.payload.id;
       threads = new CodexProtocolConnections({
         generation: async () => 'sit-launch',
-        resolve: async () => ({ threadId, home, binary }),
+        resolve: async () => ({ threadId, home, binary: pinned }),
         open: binding =>
           new CodexAppServerLink({
             spawn: spawned.port,
             clock,
-            binary,
+            binary: pinned,
             socketPath: appServerSocketPath(home),
             threadId: binding.threadId,
             env: { HOME: root, CODEX_HOME: home, PATH: process.env.PATH ?? '' },

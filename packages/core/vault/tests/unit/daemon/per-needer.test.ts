@@ -729,6 +729,15 @@ describe('secure copy’s reach through the Vault is by name', () => {
  */
 const IMPORTING: Permissions = { network: [], spawn: [], secrets: [], secretNamePicker: true, createSecrets: true };
 
+test('a create-only prefix is enforced at the Vault boundary, independently of routes', async () => {
+  const { core, of } = await world({ proxies: { ...IMPORTING, createSecretPrefixes: ['PROXY_POOL_'] } as Permissions });
+  for (const name of ['PROXY_USER', 'PROXY_PASSWORD', 'GITHUB_TOKEN', 'PROXY_POOL_']) {
+    await expect(of('proxies').putNew!(name as SecretName, 'synthetic-value')).rejects.toThrow(/may not write/u);
+    expect(await core.has(name as SecretName)).toBe(false);
+  }
+  expect(await of('proxies').putNew!('PROXY_POOL_US1_USER' as SecretName, 'synthetic-value')).toBe('stored');
+});
+
 describe('a plugin that declares createSecrets may create a secret and never replace one', () => {
   test('creates a name the Vault does not hold, and the owner can see it listed', async () => {
     const { core, of } = await world({ runtimes: IMPORTING });
@@ -945,4 +954,21 @@ describe('a plugin port never takes a stored scoped key as a name', () => {
       /not a secret name/u,
     );
   });
+});
+
+test('restricted filing grants have no delete or equality member, and retry uses only an exact-write request receipt', async () => {
+  const { core, of } = await world({ proxies: { ...IMPORTING, createSecretPrefixes: ['PROXY_POOL_'] } });
+  const api = of('proxies'),
+    name = 'PROXY_POOL_RECEIPT' as SecretName;
+  const receipt = '00000000-0000-4000-8000-000000000001';
+  expect(api.takeBackNew).toBeUndefined();
+  expect(api.filedSame).toBeUndefined();
+  await expect(api.put(name, 'not permitted')).rejects.toThrow();
+  await expect(api.remove(name)).rejects.toThrow();
+  expect(await api.putNew!(name, 'first-value', receipt)).toBe('stored');
+  expect(await api.putNew!(name, 'different-value', receipt)).toBe('stored');
+  expect(await api.putNew!(name, 'first-value', '00000000-0000-4000-8000-000000000002')).toBe('exists');
+  await core.put(name, 'owner-rotation');
+  expect(await api.putNew!(name, 'different-value', receipt)).toBe('exists');
+  await expect(api.putNew!('PROXY_POOL_BAD' as SecretName, 'value', 'not-a-uuid')).rejects.toThrow();
 });

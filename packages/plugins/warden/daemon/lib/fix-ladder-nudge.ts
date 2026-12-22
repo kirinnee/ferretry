@@ -1,5 +1,6 @@
 /** The one durable nudge record: each attempt has one mailbox id; an unknown send is never retyped. */
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { OfflineRefusedError } from './offline-guard.ts';
 import type { LadderNudge } from '../../contract/state.ts';
 import type { NudgeStatus, NudgeReceipt } from './remedy.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
@@ -189,7 +190,14 @@ export async function runLadderNudge(
       receipt: { ...receipt, sendId: row.sendId, state: delivery },
       act: { ...base, outcome: 'done', detail: 'Nudged once under the episode budget.' },
     };
-  } catch {
+  } catch (error) {
+    // Refused at the call because the internet went: nothing was sent, so no try is spent; restore the preceding proof (the retry delay stays).
+    if (error instanceof OfflineRefusedError) {
+      const { [id]: _intent, ...rest } = state.recoveryNotes ?? {};
+      state = { ...state, recoveryNotes: { ...rest, [id]: planned } };
+      await write(state);
+      return { state };
+    }
     // Intent is unknown, not proof of non-delivery. Never spend another send id for this attempt.
     state = await put(state, id, { ...row, phase: 'sent', delivery: 'unknown', delivered: false }, write);
     return {

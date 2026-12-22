@@ -70,6 +70,7 @@ function register({
     | 'inboxFix'
     | 'loop'
     | 'outage'
+    | 'mcpOutdated'
   >;
 }) {
   /** The board as the Warden reads it (the sweep and the done check): off, no port. */
@@ -184,7 +185,8 @@ function register({
   const port: Partial<WardenApi> = {
     status: async scope => {
       const due = late.loop.nextDueAtMs();
-      return await service.status(due === undefined ? undefined : isoFromMs(due), scope);
+      const status = await service.status(due === undefined ? undefined : isoFromMs(due), scope);
+      return scope === undefined ? { ...status, mcpOutdated: [...(await late.mcpOutdated())] } : status;
     },
 
     run: async spawn => await late.loop.run(spawn),
