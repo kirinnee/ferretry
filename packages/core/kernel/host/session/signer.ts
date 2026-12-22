@@ -133,8 +133,10 @@ export function createIdentitySigner(
         request.scope,
       ])
         if (typeof field !== 'string' || field === '') throw new TypeError('every offer field must be named');
-      if (request.names.length === 0 || request.names.some(name => typeof name !== 'string' || name === ''))
-        throw new TypeError('an offer must name the secrets it is for');
+      if (request.names.some(name => typeof name !== 'string' || name === ''))
+        throw new TypeError(
+          'every name an offer is for must be a non-empty string (the list itself may be empty: a copy of accounts alone)',
+        );
       if (!Number.isInteger(request.v)) throw new TypeError('the offer version must be a whole number');
       const identityKey = toBase64Url(key.publicKeySpki);
       const fields = {

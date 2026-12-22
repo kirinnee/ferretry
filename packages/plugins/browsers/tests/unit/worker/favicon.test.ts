@@ -635,6 +635,84 @@ describe('the background look at a page’s icon', () => {
     expect(looks).toBe(3);
   });
 
+  it('says so when a look ends with another icon (or reason) than the one shown, and not when it ends the same', async () => {
+    const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
+    let now = 0;
+    let told = 0;
+    const answers: { faviconWhy?: 'unavailable'; favicon?: string }[] = [
+      { faviconWhy: 'unavailable' },
+      { faviconWhy: 'unavailable' },
+      { favicon: 'data:image/png;base64,AAAA' },
+    ];
+    const cache = new FaviconCache(
+      () => now,
+      () => {
+        told += 1;
+      },
+    );
+    const read = async (): Promise<{ faviconWhy?: 'unavailable'; favicon?: string }> => answers.shift() ?? {};
+    cache.of(A, read);
+    await settle();
+    // The first look shows a reason where nothing was shown: that is news.
+    expect(told).toBe(1);
+    now += FAVICON_EARLY_RETRY_MS + 1;
+    cache.of(A, read);
+    await settle();
+    expect(told).toBe(1);
+    now += FAVICON_EARLY_RETRY_MS + 1;
+    cache.of(A, read);
+    await settle();
+    expect(told).toBe(2);
+  });
+
+  it('tells when an icon finished during a look that found nothing new, so that wake-up is not lost', async () => {
+    const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
+    let told = 0;
+    const cache = new FaviconCache(
+      () => 0,
+      () => {
+        told += 1;
+      },
+    );
+    let finish: (reading: { faviconWhy: 'unavailable' }) => void = () => undefined;
+    const read = () =>
+      new Promise<{ faviconWhy: 'unavailable' }>(resolve => {
+        finish = resolve;
+      });
+    cache.of(A, read);
+    cache.expire();
+    finish({ faviconWhy: 'unavailable' });
+    await settle();
+    // The reading shown went from nothing to a reason (one tell); a second look that ends the same, with an expiry during it, tells again.
+    expect(told).toBe(1);
+    cache.of(A, read);
+    cache.expire();
+    finish({ faviconWhy: 'unavailable' });
+    await settle();
+    expect(told).toBe(2);
+  });
+
+  it('looks again at once when Chrome has just fetched an icon, whatever the gap since the last look', async () => {
+    const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
+    let looks = 0;
+    const cache = new FaviconCache(() => 0);
+    const read = async (): Promise<{ faviconWhy: 'unavailable' }> => {
+      looks += 1;
+      return { faviconWhy: 'unavailable' };
+    };
+    cache.of(A, read);
+    await settle();
+    cache.of(A, read);
+    expect(looks).toBe(1);
+    cache.expire();
+    cache.of(A, read);
+    expect(looks).toBe(2);
+    // One look per expiry: the next ask is back to the gap.
+    await settle();
+    cache.of(A, read);
+    expect(looks).toBe(2);
+  });
+
   it('after the first moments a page with no icon is looked at once a minute, not every few seconds', async () => {
     const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
     let now = 0;
