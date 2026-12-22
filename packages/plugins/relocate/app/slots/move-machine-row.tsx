@@ -3,7 +3,7 @@
  * Relocate's. The panel draws nothing of its own: it offers the row only while this connection may change the ferret AND
  * the source is reachable. With no available target it opens recovery only, so an interrupted export can still be released.
  */
-import { daemonOfClient, useEveryDaemon, useScreenHref, type DaemonReach } from '@ferretry/app';
+import { daemonOfClient, useEveryDaemon, useOptionalRouter, useScreenHref, type DaemonReach } from '@ferretry/app';
 import { type ActionsRowOffer, isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -66,6 +66,7 @@ function MoveMachineRow({
   // A ferret that moved away: the stub's row says where, in text only (a link on a clipped line would be a hidden focusable),
   // so the way there is a row of the ⋯ menu, which is always reachable.
   const hrefOf = useScreenHref();
+  const router = useOptionalRouter();
   const gone = ledger.moved[ferret];
   const thereHref =
     gone === undefined ? undefined : hrefOf(gone.daemonId, 'conversation', 'chat', { ferret: gone.ferretId });
@@ -81,10 +82,11 @@ function MoveMachineRow({
       label: `Open on ${thereName}`,
       group: 'move',
       order: 20,
-      run: () => window.location.assign(thereHref),
+      // The other machine is a page of THIS app: the router opens it without a reload. Only with no router mounted (a harness) is it a new page load.
+      run: () => (router === null ? window.location.assign(thereHref) : router.navigate(thereHref)),
     });
     return () => offer(OPEN_MOVED_ROW_ID, null);
-  }, [offer, thereHref, thereName]);
+  }, [offer, router, thereHref, thereName]);
   const offered = offersMove(
     canControl && ledger.moved[ferret] === undefined && from !== undefined && mayMove(from),
     others.length + 1,
