@@ -255,7 +255,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
             expire();
           },
         };
-        connection.timer = setTimeout(() => connection.expire(), host.connectionMs ?? CONNECTION_MS);
+        connection.timer = setTimeout(() => connection.expire(), 30_000 /* MUTATION 9 */);
         connections.add(connection);
         try {
           await run(connection);
