@@ -5,12 +5,28 @@
  * owner their draft: it stays in the editor, the text stored now is shown beside it, and they retry or take it. A save
  * that is HELD says the old prompt is still in effect. Running ferrets are told a saved prompt; new ones read it at launch.
  */
-import { SettingGroup } from '@ferretry/app';
+import { SettingGroup, useRead, useAction } from '@ferretry/app';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { RotateCcw, Save } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import type { WritingDocument } from '../contract/index.ts';
-import { fetchWriting, putWriting, type WritingConnection, writingErrorMessage } from './api.ts';
+import { useMemo, useState } from 'react';
+import { type WritingDocument, WritingEndpoints } from '../contract/index.ts';
+/** The client bound to the daemon on screen. */
+interface WritingConnection {
+  /** A stable identity for the daemon on screen: a switch of daemon starts a view from nothing. */
+  readonly key: string;
+  readonly client: Pick<PluginClient, 'call'>;
+}
+
+/**
+ * A daemon sentence can open lower case ("changing the settings … needs a passkey confirmation"): it is shown on its own
+ * line, so it starts a sentence. A file name ("writing.yaml changed …") is left as written.
+ */
+const asSentence = (text: string): string =>
+  /^[a-z]+\s/u.test(text) ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+
+const writingErrorMessage = (reason: unknown): string =>
+  reason instanceof Error ? asSentence(reason.message) : 'The writing prompt is unavailable on this daemon.';
 
 /** What waits, as one sentence: the daemon's fragments joined, with a full stop unless one is already there. */
 const sentenceOf = (parts: readonly string[]): string => {
@@ -19,45 +35,37 @@ const sentenceOf = (parts: readonly string[]): string => {
 };
 
 export function WritingSettings({ connection }: { readonly connection: WritingConnection }) {
-  const [document, setDocument] = useState<WritingDocument | null>(null);
-  const [draft, setDraft] = useState('');
+  const api = useMemo(() => endpointsClient(WritingEndpoints, connection.client), [connection.client]);
+  const read = useRead(call => api.read(call), [api, connection.key]);
+  const document = read.value ?? null;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [draftFor, setDraftFor] = useState(connection);
+  if (draftFor.client !== connection.client || draftFor.key !== connection.key) {
+    setDraftFor(connection);
+    setDraft(null);
+  }
+  const text = draft ?? document?.text ?? '';
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
   /** The text stored now, shown beside the draft after a refused save (the owner's draft is never replaced by it). */
   const [stored, setStored] = useState<string | null>(null);
   /** A save that went in as a HELD edit: the old prompt is still the one in effect. */
   const [held, setHeld] = useState(false);
 
-  const show = useCallback((next: WritingDocument) => {
-    setDocument(next);
+  const show = (next: WritingDocument) => {
+    read.set(() => next);
     setDraft(next.text);
-  }, []);
+  };
 
-  useEffect(() => {
-    let current = true;
-    fetchWriting(connection).then(
-      next => {
-        if (current) show(next);
-      },
-      (reason: unknown) => {
-        if (current) setError(writingErrorMessage(reason));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [connection, show]);
-
-  const save = async (text: string) => {
+  const save = useAction(async (text: string) => {
     if (document === null) return;
-    setSaving(true);
+    setDraft(current => current ?? document.text);
     setError(null);
     setSaved(false);
     setHeld(false);
     setStored(null);
     try {
-      const next = await putWriting(connection, text, document.etag);
+      const next = await api.write({ body: { text, etag: document.etag } });
       const tookEffect = next.inEffect;
       show(next);
       // A held save keeps what the owner wrote in the editor: it is on disk, waiting for them.
@@ -69,18 +77,18 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
       // The file moved, or the save was refused: keep the owner's draft and take the new etag so a retry is a choice they
       // make. Show what is stored now beside it only when the file MOVED; a refusal that left it as it was (the passkey
       // sheet closed, a raw secret) has nothing new to show, and the editor's own words were the stored ones.
-      await fetchWriting(connection).then(
+      await api.read().then(
         next => {
           const moved = next.etag !== document.etag;
-          setDocument(next);
+          read.set(() => next);
           if (moved) setStored(next.text);
         },
         () => undefined,
       );
-    } finally {
-      setSaving(false);
     }
-  };
+  });
+  const saving = save.busy;
+  const failure = error ?? (read.error === undefined ? null : writingErrorMessage(read.error));
 
   return (
     <div className="min-w-0" data-writing-prompt="">
@@ -97,7 +105,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
             // `!` because `.kt-input` sets its own min-height. The size is the shared input size: never under 16px on a phone.
             className="!min-h-[280px]"
             disabled={document === null || saving}
-            value={draft}
+            value={text}
             onChange={event => {
               setDraft(event.target.value);
               setSaved(false);
@@ -109,8 +117,8 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
               busy={saving}
               busyLabel="Saving…"
               icon={<Save size={16} aria-hidden="true" />}
-              disabled={document === null || draft === document.text}
-              onClick={() => void save(draft)}
+              disabled={document === null || text === document.text}
+              onClick={() => void save.run(text)}
             >
               Save
             </Button>
@@ -118,7 +126,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
               type="button"
               icon={<RotateCcw size={16} aria-hidden="true" />}
               disabled={document === null || saving || document.isDefault}
-              onClick={() => void save('')}
+              onClick={() => void save.run('')}
             >
               Use the built-in prompt
             </Button>
@@ -128,9 +136,9 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
               </span>
             )}
           </div>
-          {error !== null && (
+          {failure !== null && (
             <p role="alert" className="m-0 text-meta text-err">
-              {error}
+              {failure}
             </p>
           )}
           {document !== null && document.held.length > 0 && (
@@ -156,7 +164,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
                 >
                   Use the stored text
                 </Button>
-                <Button type="button" disabled={saving} onClick={() => void save(draft)}>
+                <Button type="button" disabled={saving} onClick={() => void save.run(text)}>
                   Save my draft over it
                 </Button>
               </div>

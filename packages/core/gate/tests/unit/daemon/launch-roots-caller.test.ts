@@ -56,7 +56,7 @@ test('B2 the admin token on the host is local (ungoverned); the same token carri
 });
 
 /**
- * The proof `scripts/validate/descriptor-parity.ts` (`RESTORED_ACTS`) names for the `consultsGrants` addition on
+ * The proof for the `consultsGrants` field on
  * `POST /v1/ferrets`. Adding that field is NOT refusal-only in general (it hands the handler a standing it can act on), so it
  * passes the validator only here, for this one route: it restores v4, where a governed start asked the grant decision itself.
  * Granted device → the decision is reachable and says yes; ungranted device → it says no; relayed admin token → still

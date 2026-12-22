@@ -14,7 +14,7 @@ import {
   SurfaceOpenedSchema,
   type SurfaceTakeover,
   SurfaceTakeoverSchema,
-} from '../protocol/surface-control.ts';
+} from '../../../contract/index.ts';
 import type { AgentToolClock, ResolvedSurface, SurfaceEventSink } from './types.ts';
 
 /**

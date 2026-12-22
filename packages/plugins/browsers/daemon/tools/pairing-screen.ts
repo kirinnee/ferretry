@@ -2,7 +2,7 @@ import { APP_EVAL_REFUSAL, PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-
 import { type ProtectionWindows, pairingScreenGuard as guardWith } from '../pages/pairing-screen-guard.ts';
 import type { BrowserActGuard } from '../pages/service.ts';
 import { BrowserToolError } from './service.ts';
-import type { BrowserToolCall } from './wire.ts';
+import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
 
 /**
  * Page tools that hand an AGENT what a page shows (its words, markup, picture, log, dialog text or script result): refused

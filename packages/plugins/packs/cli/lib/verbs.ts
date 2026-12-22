@@ -1,6 +1,7 @@
 import type { TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import { type IPackIo, PackController } from './controller.ts';
-import { ClientPackGateway, type IPackGateway, type PackClient } from './gateway.ts';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
+import { PacksEndpoints } from '../../contract/endpoints.ts';
 import { absoluteOf, ambientFerret, type PackHost } from './host.ts';
 import { type ICellColour, PackCommandError, PackTableController } from './pack-table.ts';
 
@@ -59,10 +60,9 @@ const run =
   };
 
 export interface PackVerbParts {
-  readonly client: PackClient;
+  readonly client: Pick<PluginClient, 'call'>;
   readonly io: TerminalIo;
   readonly host: PackHost;
-  readonly gateway?: IPackGateway;
 }
 
 const GUIDE_HELP = [
@@ -81,7 +81,7 @@ const GUIDE_HELP = [
 /** Every verb of the manifest, keyed by its line. */
 export function packVerbs(parts: PackVerbParts) {
   const { io, host } = parts;
-  const gateway = parts.gateway ?? new ClientPackGateway(parts.client);
+  const api = endpointsClient(PacksEndpoints, parts.client);
   const absolute = absoluteOf(host);
   const readFile = async (path: string): Promise<string> => {
     if (host.readFile === undefined)
@@ -93,7 +93,7 @@ export function packVerbs(parts: PackVerbParts) {
   };
   const controller = (out: IPackIo): PackController =>
     new PackController({
-      gateway,
+      api,
       out,
       readFile: async path => await readFile(absolute(path)),
       binaryName: BINARY,
@@ -113,7 +113,7 @@ export function packVerbs(parts: PackVerbParts) {
       await controller(out).recommend(args, flag(options, 'json') ? { json: true } : {});
     }),
     'pack [id]': run(io, async (out, { args, options }) => {
-      await new PackTableController(gateway, out, ambientFerret(host), host.nowMs, colour).execute(
+      await new PackTableController(api, out, ambientFerret(host), host.nowMs, colour).execute(
         args[0],
         flag(options, 'json') ? { json: true } : {},
       );

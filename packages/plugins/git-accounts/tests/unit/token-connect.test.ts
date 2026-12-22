@@ -124,7 +124,7 @@ describe('connecting with a token', () => {
     const github = new FakeGithub();
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.host.clock.advance(5000);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     const list = (await world.request('GET', '/v1/git-accounts')).json<Array<{ connectedBy?: string }>>();
@@ -174,9 +174,11 @@ describe('what the route refuses, with a sentence and nothing stored', () => {
       { token: 5 },
       { token: CLASSIC, extra: 1 },
       { token: CLASSIC, replace: 'yes' },
+      { [CLASSIC]: true },
     ]) {
       const answer = await world.connect(body);
       expect([answer.status, answer.json<{ code: string }>().code]).toEqual([400, 'invalid_request']);
+      expect(JSON.stringify(answer.json())).not.toContain(CLASSIC);
     }
     const huge = await world.connect({ token: 'x'.repeat(5000) });
     expect(huge.status).toBeGreaterThanOrEqual(400);
@@ -277,7 +279,7 @@ describe('an account that is already connected', () => {
     const github = new FakeGithub();
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.host.clock.advance(5000);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     classic(github);

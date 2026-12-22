@@ -10,9 +10,10 @@
 import { Button, SelectBox, Spinner, useHeldLoading } from '@ferretry/app/ui';
 import { Check, GitMerge, ListOrdered, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { MergeMethod, MergeState, PosterAnswer, PullDetail } from '../../../contract/index.ts';
+import type { MergeMethod, MergeState, PullDetail } from '../../../contract/index.ts';
 import { MERGE_METHODS } from '../../../contract/index.ts';
-import { type PullAddress, type PullsClient, readPoster } from '../compose/api.ts';
+import { type PullAddress, type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
+import { usePoster } from '../compose/use-poster.ts';
 import {
   canOfferMerge,
   MERGED_WORDS,
@@ -33,7 +34,6 @@ import {
   SENDING_WORDS,
   UNKNOWN_WORDS,
 } from './merge-model.ts';
-import { readMergeState } from './api.ts';
 import { useMerge } from './use-merge.ts';
 
 export function MergeBar({
@@ -49,19 +49,7 @@ export function MergeBar({
 }) {
   const repo = `${address.owner}/${address.name}`;
   const [method, setMethod] = useState<MergeMethod>(() => rememberedMethod(repo));
-  const [poster, setPoster] = useState<PosterAnswer | null | undefined>(undefined);
-  const [again, setAgain] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is read nowhere inside, on purpose: it asks for another read.
-  useEffect(() => {
-    let live = true;
-    readPoster(client, address).then(
-      answer => live && setPoster(answer),
-      () => live && setPoster(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [client, address, again]);
+  const { poster, recheck } = usePoster(client, address);
   // What GitHub says about the branch: a queue, a spot in it, a review this account cannot give. `null`: it could not be read,
   // and the bar is the plain merge it always was.
   const [mergeState, setMergeState] = useState<MergeState | null | undefined>(undefined);
@@ -71,10 +59,12 @@ export function MergeBar({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stateAgain` and the head and review words are read nowhere inside, on purpose: each asks for another read.
   useEffect(() => {
     let live = true;
-    readMergeState(client, address).then(
-      answer => live && setMergeState(answer),
-      () => live && setMergeState(null),
-    );
+    pullsApi(client)
+      .state({ params: pullParams(address) })
+      .then(
+        answer => live && setMergeState(answer),
+        () => live && setMergeState(null),
+      );
     return () => {
       live = false;
     };
@@ -84,7 +74,7 @@ export function MergeBar({
       setStateAgain(count => count + 1);
       onChanged();
     },
-    onAccountChanged: () => setAgain(count => count + 1),
+    onAccountChanged: recheck,
   });
   const mode = modeOf(mergeState);
   const order = orderOf(mergeState);

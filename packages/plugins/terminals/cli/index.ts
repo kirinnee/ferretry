@@ -1,4 +1,5 @@
-import { implementCli } from '@ferretry/kernel/manifest';
+import { endpointsClient, implementCli } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { ambientTmuxEnvironment, BunTmuxAttachProcess, ExactTmuxAttacher } from './adapters/attach/tmux-attacher.ts';
 import { TerminalToolsClient } from './lib/agent-tools/client.ts';
@@ -15,16 +16,17 @@ import { TerminalSlotsController } from './lib/terminal-slots/controller.ts';
  */
 export default implementCli(manifest, {
   build: ({ client, io, env }) => {
-    const jobs = new JobVerbs(client, io, {
+    const api = endpointsClient(TerminalsEndpoints, client);
+    const jobs = new JobVerbs(api, io, {
       self: new RealJobProcess(),
       signals: new RealJobSignals(),
       timers: new RealJobTimers(),
       sessionId: env?.FY_SESSION_ID,
     });
-    const verbs = new TerminalVerbs(new TerminalToolsClient(client), io);
-    const slots = new TerminalSlotsController(client, io);
+    const verbs = new TerminalVerbs(new TerminalToolsClient(api, client), io);
+    const slots = new TerminalSlotsController(api, io);
     const attach = new AttachController(
-      client,
+      api,
       new ExactTmuxAttacher(new BunTmuxAttachProcess(), ambientTmuxEnvironment(), message => io.err(`${message}\n`)),
       io,
     );

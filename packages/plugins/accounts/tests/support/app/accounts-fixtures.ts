@@ -33,6 +33,7 @@ const app = {
 };
 
 const account = (id: string, label: string, over: object = {}) => ({
+  kind: 'login',
   id,
   label,
   fields: { password: true },

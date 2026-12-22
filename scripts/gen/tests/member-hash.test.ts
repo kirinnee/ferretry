@@ -45,6 +45,18 @@ const hashesOf = async (packages: readonly FixturePackage[]) => {
   return await buildModel(f.root);
 };
 
+test('an endpoint row’s schemas and status count in the contract hash, as a member route’s do', async () => {
+  const rows = (row: string): FixturePackage => ({
+    id: 'alpha',
+    contract: `import { z } from '${ZOD}';\nexport const AlphaApi = { list: { kind: 'endpoint', ${row} } };\n`,
+  });
+  const hash = async (row: string) => (await hashesOf([rows(row)])).hashes.get('alpha')?.canonical;
+  const before = await hash('response: z.array(z.string()), status: 200');
+  expect(await hash('response: z.array(z.string()), status: 200')).toBe(before);
+  expect(await hash('response: z.array(z.number()), status: 200')).not.toBe(before);
+  expect(await hash('response: z.array(z.string()), status: 201')).not.toBe(before);
+});
+
 describe('member-surface hash', () => {
   test('guest standing changes the member surface hash even when the path and bodies stay the same', async () => {
     const source = alpha();

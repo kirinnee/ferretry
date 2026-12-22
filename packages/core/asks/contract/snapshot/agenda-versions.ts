@@ -4,7 +4,7 @@
  * it got there, with no cap, so "what changed since I last looked" can be drawn from any two versions.
  */
 import { z } from 'zod';
-import { AgendaConversationEntrySchema, AgendaIdSchema, AgendaItemSchema, ResolvedAgendaItemSchema } from './agenda.ts';
+import { AgendaConversationEntrySchema, AgendaIdSchema } from './agenda.ts';
 import { InstantSchema, PositiveIntegerSchema } from './common.ts';
 
 const VersionHeadShape = {
@@ -21,14 +21,6 @@ export const AgendaVersionSummarySchema = z.strictObject({
   ...VersionHeadShape,
   lifecycle: z.enum(['active', 'addressed']),
 });
-export type AgendaVersionSummary = z.infer<typeof AgendaVersionSummarySchema>;
-
-/** One version in full: the item exactly as that change left it. */
-export const AgendaVersionSchema = z.union([
-  z.strictObject({ ...VersionHeadShape, lifecycle: z.literal('active'), item: AgendaItemSchema }),
-  z.strictObject({ ...VersionHeadShape, lifecycle: z.literal('addressed'), item: ResolvedAgendaItemSchema }),
-]);
-export type AgendaVersion = z.infer<typeof AgendaVersionSchema>;
 
 /** `GET /v1/sessions/:sessionId/agenda/:id/versions`. */
 export const AgendaVersionListSchema = z.strictObject({
@@ -41,11 +33,6 @@ export const AgendaVersionListSchema = z.strictObject({
   versions: z.array(AgendaVersionSummarySchema),
 });
 export type AgendaVersionList = z.infer<typeof AgendaVersionListSchema>;
-
-/** `PUT /v1/sessions/:sessionId/agenda/:id/seen`: the app opened the item at this version. */
-export const AgendaSeenRequestSchema = z.strictObject({ version: PositiveIntegerSchema });
-export const AgendaSeenResponseSchema = z.strictObject({ seen: PositiveIntegerSchema });
-export type AgendaSeenResponse = z.infer<typeof AgendaSeenResponseSchema>;
 
 /** Maximum text in one wire fragment, measured in UTF-16 code units. */
 export const MAX_AGENDA_CONVERSATION_FRAGMENT_LENGTH = 16384;
@@ -64,7 +51,6 @@ export const AgendaConversationPageSchema = z.strictObject({
   /** Present when the thread is longer than a count is willing to walk: `total` is then a floor, not the length. */
   truncated: z.literal(true).optional(),
 });
-export type AgendaConversationPage = z.infer<typeof AgendaConversationPageSchema>;
 
 /** Query for the bounded conversation read, optionally at a frozen item version. */
 export const AgendaConversationQuerySchema = z.strictObject({
