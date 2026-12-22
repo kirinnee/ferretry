@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AuthorizedOutcome, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 import { ferret, owner, warden } from '@ferretry/kernel/testing';
 import {
+  ELEVENLABS_COST_SENTENCE,
   ElevenLabsStatusSchema,
   ElevenLabsVoicesSchema,
   SpeedupTestResultSchema,
@@ -126,13 +127,27 @@ describe('what loosens in the reply voice is held for the owner', () => {
 
   test('moving the spoken lines to ElevenLabs is held; moving back, or choosing another voice, is not', () => {
     const on = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE } });
+    // The held change says WHAT CHANGES first and then the cost sentence, word for word: what a person who confirms reads in
+    // the Files panel, `fy config confirm` and a ferret's answer is exactly what Settings showed.
     expect(voiceLoosens(undefined, on)).toEqual([
-      'a ferret’s spoken lines now go to ElevenLabs to be read aloud, billed per character',
+      'turning on ElevenLabs to read a ferret’s spoken lines aloud. ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat',
     ]);
+    // The list entry is the cost sentence without its final full stop: the reader of the list adds one.
+    expect(`${voiceLoosens(undefined, on)[0]}.`).toEndWith(ELEVENLABS_COST_SENTENCE);
     expect(voiceLoosens(on, undefined)).toEqual([]);
     expect(voiceLoosens(on, voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: 'a'.repeat(20) } }))).toEqual(
       [],
     );
+  });
+
+  test('turning it on with a higher cap too: the list joins with "; " and has no double full stop', () => {
+    const both = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 50_000 } });
+    const held = voiceLoosens(undefined, both);
+    expect(held).toHaveLength(2);
+    expect(held[0]).toBe('the most ElevenLabs may speak in a day rises to 50,000 characters');
+    expect(`${held[1]}.`).toEndWith(ELEVENLABS_COST_SENTENCE);
+    expect(held[1]?.endsWith('.')).toBe(false);
+    expect(`${held.join('; ')}.`).not.toContain('..');
   });
 
   test('a pricier model and a higher daily cap are held; a lower cap is not', () => {
@@ -145,9 +160,50 @@ describe('what loosens in the reply voice is held for the owner', () => {
         base,
         voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
       ),
-    ).toEqual(['spoken lines now use the ElevenLabs model eleven_v3']);
+    ).toEqual(['ElevenLabs would use the model eleven_v3']);
     expect(
       voiceLoosens(base, voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } })),
+    ).toEqual([]);
+  });
+
+  test('the cap and the model are judged whatever the provider is: taking the provider away never lets a higher limit through', () => {
+    const inEffect = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 10_000 } });
+    // A ferret's edit raises the cap to 200,000 and takes ElevenLabs away in the same text: the cap still waits.
+    const away = voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 200_000 } });
+    expect(voiceLoosens(inEffect, away)).toEqual([
+      'the most ElevenLabs may speak in a day rises to 200,000 characters',
+    ]);
+    // The same from a machine that has no voice.yaml yet: a higher cap than the default is held even on Kokoro.
+    expect(voiceLoosens(undefined, voiceWith({ elevenlabs: { voiceId: VOICE, dailyChars: 200_000 } }))).toEqual([
+      'the most ElevenLabs may speak in a day rises to 200,000 characters',
+    ]);
+    // A pricier model on Kokoro is named too.
+    expect(
+      voiceLoosens(
+        inEffect,
+        voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
+      ),
+    ).toEqual(['ElevenLabs would use the model eleven_v3']);
+    // A move to ElevenLabs names its model beside the cost sentence.
+    const off = voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 10_000 } });
+    const moved = voiceLoosens(
+      off,
+      voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
+    );
+    expect(moved[0]).toBe('ElevenLabs would use the model eleven_v3');
+    expect(moved).toHaveLength(2);
+    // A STOP is never held: under the free voice, the shipped default limit or model is a stop (somebody took the whole replyVoice block
+    // out of a file that had ElevenLabs with a cap of 5,000 or another model), while any other higher cap or model still waits.
+    const small = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } });
+    expect(voiceLoosens(small, undefined)).toEqual([]);
+    const other = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, model: 'eleven_v3' } });
+    expect(voiceLoosens(other, undefined)).toEqual([]);
+    expect(
+      voiceLoosens(small, voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 30_000 } })),
+    ).toEqual(['the most ElevenLabs may speak in a day rises to 30,000 characters']);
+    // Lowering the cap, or going back to Kokoro with nothing higher, never loosens.
+    expect(
+      voiceLoosens(inEffect, voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } })),
     ).toEqual([]);
   });
 });

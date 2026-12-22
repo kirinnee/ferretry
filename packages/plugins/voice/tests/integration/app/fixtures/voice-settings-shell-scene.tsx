@@ -153,6 +153,8 @@ const cleanupState = {
     useConversation: true,
   },
   loaded: true,
+  waiting: null,
+  readProblem: null,
   save: async () => ({ kind: 'applied' as const }),
 };
 
