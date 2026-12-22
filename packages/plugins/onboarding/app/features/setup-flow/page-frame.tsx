@@ -347,7 +347,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
                     {' '}
                     <button
                       type="button"
-                      className="fy-inline-action"
+                      className="fy-inline-action fy-decide-later"
                       data-flow-decide-later=""
                       onClick={() => latest.current.onLater()}
                     >

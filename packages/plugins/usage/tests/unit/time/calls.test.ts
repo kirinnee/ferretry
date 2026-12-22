@@ -81,6 +81,8 @@ const reading = (offset: number, extra: Partial<CallMeterRow>): CallMeterRow =>
     seenMs: null,
     how: 'none',
     why: null,
+    tree: null,
+    away: null,
     ...extra,
   }) as CallMeterRow;
 
@@ -233,7 +235,10 @@ describe('heaviest, waiting and what was left out', () => {
   const shell = (offset: number, ms: number, extra: object = {}) =>
     ({ tool: 'Bash', group: 'build', from: offset, ms, failed: false, offset, waiting: false, ...extra }) as const;
   const seen = (offset: number, cpuMs: number, peakBytes: number) =>
-    [offset, { offset, start: 0, end: 1, seenMs: 1, how: 'seen', cpuMs, peakBytes, why: null }] as const;
+    [
+      offset,
+      { offset, start: 0, end: 1, seenMs: 1, how: 'seen', cpuMs, peakBytes, why: null, tree: [], away: false },
+    ] as const;
 
   test('a short heavy run is not lost behind 60 longer runs that have no number', () => {
     const runs = emptyRuns();
@@ -251,7 +256,21 @@ describe('heaviest, waiting and what was left out', () => {
     for (let at = 0; at < 100; at += 1) recordRun(runs, shell(at, 20_000 + at));
     const readings = new Map<number, CallMeterRow>([
       ...Array.from({ length: 99 }, (_, at) => seen(at, at, 99 - at)),
-      [99, { offset: 99, start: 0, end: 1, seenMs: null, how: 'shared', cpuMs: null, peakBytes: null, why: 'other' }],
+      [
+        99,
+        {
+          offset: 99,
+          start: 0,
+          end: 1,
+          seenMs: null,
+          how: 'shared',
+          cpuMs: null,
+          peakBytes: null,
+          why: 'other',
+          tree: null,
+          away: null,
+        },
+      ],
     ]);
     const heaviest = heaviestRows(runs, 0, readings);
     expect(heaviest).toHaveLength(50);

@@ -1,6 +1,6 @@
 /** The call meter's adapters, whole: the reader on a made-up /proc folder, the worker's loop with a real sqlite file in a temp folder, and the client with made-up ports. */
 import { Database } from 'bun:sqlite';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +22,7 @@ const SECRET = 'sk-live-TOPSECRET-4242';
 const FILE = 'c'.repeat(16);
 const dirs: string[] = [];
 afterEach(() => {
+  setSystemTime(); // the real clock again
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const tmp = (): string => {
@@ -113,9 +114,11 @@ describe('what the call meter reads', () => {
 describe('what the worker does with what it is told', () => {
   it('measures a command on a made-up /proc, keeps its row in a real file, and drops what it cannot write or answer', async () => {
     const root = tmp();
-    const skew = { ms: 0 }; // the test moves the worker's clock; a look still stamps with the real one
-    const reads = { ...procReads(root), clock: () => Date.now() + skew.ms };
+    // The clock stands still: the made-up uptime does too, so a look on a busy computer still finds the command where it began.
     const now = Date.now();
+    setSystemTime(new Date(now));
+    const skew = { ms: 0 }; // the test moves the worker's clock; a look stamps with the standing one
+    const reads = { ...procReads(root), clock: () => Date.now() + skew.ms };
     // the uptime and the start ticks put the command's start 9.9 s ago; the agent is pid 1
     writeFileSync(join(root, 'uptime'), '1000.00 5.00');
     const begin = (1000 - 9.9) * 100;
@@ -131,19 +134,23 @@ describe('what the worker does with what it is told', () => {
       }
       out.push(m);
     });
+    // The worker takes one message at a time, in order: its answer means that everything sent before it is done.
+    const asked = async (req: number): Promise<FromMeter | undefined> => {
+      const answer = () => out.find(m => m.t === 'rows' && m.req === req);
+      handle({ t: 'rows', req, ferret: 'f', file: FILE });
+      while (answer() === undefined) await settle(1);
+      return answer();
+    };
     handle({ t: 'root', ferret: 'f', pid: 1, start: 100 });
     handle({ t: 'root', ferret: 'g' }); // a pane that is unknown
     handle({ t: 'start', ferret: 'f', id: SECRET, file: FILE, offset: 3, at: now - 10_000, mode: 'stamped' });
     handle({ t: 'end', ferret: 'f', id: SECRET, at: now - 100, startedAt: now - 9_920 });
-    await settle(60);
+    await asked(0);
     proc(root, 1, 0, 100, [], { sid: 1 }); // the command is over
     writeFileSync(join(root, '50', 'stat'), 'gone');
     skew.ms += 1_000; // a look is due
     handle({ t: 'tick', shed: false });
-    handle({ t: 'rows', req: 1, ferret: 'f', file: FILE });
-    await settle(60);
-    const answer = out.find(m => m.t === 'rows');
-    expect(answer).toMatchObject({
+    expect(await asked(1)).toMatchObject({
       t: 'rows',
       req: 1,
       rows: [{ offset: 3, how: 'seen', why: null, cpuMs: 7_000, peakBytes: 50 * 4096 }],
@@ -159,8 +166,7 @@ describe('what the worker does with what it is told', () => {
     blow = 1; // a post that throws is answered once more
     skew.ms += 100_000;
     handle({ t: 'tick', shed: false });
-    handle({ t: 'rows', req: 2, ferret: 'f', file: FILE });
-    await settle(60);
+    await asked(2);
     expect(out.filter(m => m.t === 'dropped').length).toBeGreaterThan(0);
     // a removed ferret's rows go, a step at a time; a store that cannot read answers nothing
     handle({ t: 'ended', ferret: 'f', gone: true });
@@ -171,9 +177,7 @@ describe('what the worker does with what it is told', () => {
     store.rows = () => {
       throw new Error('disk');
     };
-    handle({ t: 'rows', req: 3, ferret: 'f', file: FILE });
-    await settle(60);
-    expect(out.filter(m => m.t === 'rows').at(-1)).toEqual({ t: 'rows', req: 3, rows: [] });
+    expect(await asked(3)).toEqual({ t: 'rows', req: 3, rows: [] });
     expect(store.removeFerret('f')).toBe(false);
   });
 });

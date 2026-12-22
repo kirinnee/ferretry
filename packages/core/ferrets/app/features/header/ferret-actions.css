@@ -646,3 +646,38 @@
   font-size: var(--text-sm);
   white-space: normal;
 }
+
+/* "Started by <parent>" beside a helper's title: the words say it (never colour alone), and it is the part that gives way — its link
+   ends in an ellipsis — before the title does. The phone's short form is an arrow and a shorter link. */
+.fy-ferret-startedby {
+  align-items: baseline;
+  color: var(--muted);
+  display: inline-flex;
+  flex: 0 1 auto;
+  font-size: var(--text-xs);
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fy-ferret-startedby__auto {
+  color: var(--fg);
+  font-weight: 600;
+}
+.fy-ferret-startedby__link {
+  color: var(--accent);
+  max-width: 16ch;
+  min-width: 0;
+  overflow: hidden;
+  text-decoration: underline;
+  text-overflow: ellipsis;
+}
+/* The phone's short form keeps a width of its own (an arrow and about nine letters), so the parent is always named; the title beside
+   it is what gives way. */
+.fy-ferret-startedby[data-compact] {
+  flex-shrink: 0;
+  max-width: 12ch;
+}
+.fy-ferret-startedby[data-compact] .fy-ferret-startedby__link {
+  max-width: 9ch;
+}
