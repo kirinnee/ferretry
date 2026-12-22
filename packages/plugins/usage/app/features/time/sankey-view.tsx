@@ -104,11 +104,17 @@ export function SankeyView({
         <SankeyList graph={graph} onOpen={onOpen} open={open} />
       ) : (
         <>
-          <div className="fy-sk-cols" data-down={down ? '' : undefined}>
-            {COLUMN_WORDS.map(word => (
-              <span key={word}>{word}</span>
-            ))}
-          </div>
+          {down ? (
+            <p className="tm-mut" data-sankey-order="">
+              Top to bottom: {COLUMN_WORDS.join(', then ')}.
+            </p>
+          ) : (
+            <div className="fy-sk-cols">
+              {COLUMN_WORDS.map(word => (
+                <span key={word}>{word}</span>
+              ))}
+            </div>
+          )}
           <svg
             aria-label="Where the time went, as flows"
             height={down ? flow : across}

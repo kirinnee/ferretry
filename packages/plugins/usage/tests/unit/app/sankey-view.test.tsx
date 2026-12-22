@@ -7,7 +7,7 @@ import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { fakeClient } from './support/client.ts';
 import { pageClock } from './support/page-clock.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
-import { breakdownOfSpans, richSpans } from './support/time-rich.ts';
+import { breakdownOfSpans, richPack, richSpans } from './support/time-rich.ts';
 
 const clock = pageClock();
 const rows = breakdownOfSpans(richSpans().main);
@@ -54,6 +54,7 @@ describe('the sankey view', () => {
       nodeReadout(graph, first),
     );
     expect(view.container.querySelectorAll('[data-sankey-list] li').length).toBe(0);
+    expect(view.container.querySelectorAll('.fy-sk-cols span').length).toBe(4);
     expect(view.container.querySelector('[data-sankey-left-out]')?.textContent).toContain('Left out:');
     // the readout follows focus, and clears again
     const node = view.container.querySelector(`[data-node="${first.id}"]`) as Element;
@@ -105,14 +106,14 @@ describe('the sankey view', () => {
     const { view, opened } = await render({ graph });
     const more = view.container.querySelector('[data-node="more:2"]') as Element;
     expect(more.getAttribute('aria-label')).toContain('9 more');
-    await interact(() => (more as unknown as HTMLElement).click());
+    await interact(() => more.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     await interact(() => pressKey(more, 'Enter'));
     await interact(() => pressKey(more, ' '));
     await interact(() => pressKey(more, 'a'));
     expect(opened).toEqual([2, 2, 2]);
     // a node that is not a "more" opens nothing
     const plain = view.container.querySelector('[data-node="k:command"]') as Element;
-    await interact(() => (plain as unknown as HTMLElement).click());
+    await interact(() => plain.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     await interact(() => pressKey(plain, 'Enter'));
     expect(opened.length).toBe(3);
     await view.unmount();
@@ -121,7 +122,10 @@ describe('the sankey view', () => {
   it('runs top to bottom on a phone, with a list to choose', async () => {
     widthOf(390);
     const { view, looks } = await render();
-    expect(view.container.querySelector('[data-down]')).not.toBeNull();
+    expect(view.container.querySelector('[data-sankey-order]')?.textContent).toBe(
+      'Top to bottom: Ferrets, then Kind of work, then Command or tool, then Program.',
+    );
+    expect(view.container.querySelector('.fy-sk-cols')).toBeNull();
     const buttons = [...view.container.querySelectorAll('.fy-fl-modes button')] as HTMLElement[];
     expect(buttons.map(button => button.textContent)).toEqual(['Diagram', 'List']);
     expect(view.container.querySelector('[data-sankey-list]')).toBeNull();
@@ -232,6 +236,37 @@ describe('the Time page with the Sankey', () => {
     await interact(() => (fold.querySelector('[data-fold-toggle]') as HTMLElement).click());
     await clock.wait(20);
     expect(client.calls.at(-1)?.query?.breakdown).toBeUndefined();
+    await view.unmount();
+  });
+
+  it('over a pack, says it is ferret time, longer than the clock, and asks the pack for the sum only while open', async () => {
+    const client = fakeClient({
+      'GET /v1/ferrets/:ferretId/time': () => ({ ...timeAnalysis(), helpers: 5 }),
+      'GET /v1/ferrets/:ferretId/time/pack': (call: { query?: Readonly<Record<string, string>> | undefined }) => {
+        const pack = richPack();
+        return call.query?.breakdown === '1'
+          ? pack
+          : { ...pack, lanes: pack.lanes.map(({ breakdown: _sum, ...lane }) => lane) };
+      },
+    });
+    const view = await mount(<TimePanel client={client} subject={FERRET} />);
+    await clock.wait(20);
+    const pack = [...view.container.querySelectorAll('[role="radio"], button')].find(
+      each => each.textContent === 'Pack',
+    ) as HTMLElement;
+    await interact(() => pack.click());
+    await clock.wait(20);
+    const packCalls = () => client.calls.filter(call => call.route.endsWith('/time/pack'));
+    expect(packCalls().every(call => call.query?.breakdown === undefined)).toBe(true);
+    const fold = view.container.querySelector('[data-fold="pack-sankey"]') as Element;
+    expect(fold.querySelector('[data-sankey]')).toBeNull();
+    await interact(() => (fold.querySelector('[data-fold-toggle]') as HTMLElement).click());
+    await clock.wait(20);
+    expect(packCalls().at(-1)?.query?.breakdown).toBe('1');
+    expect(view.container.querySelector('[data-sankey-scope]')?.textContent).toContain(
+      'ferret time, longer than the clock',
+    );
+    expect(view.container.querySelectorAll('[data-node]').length).toBeGreaterThan(6);
     await view.unmount();
   });
 });

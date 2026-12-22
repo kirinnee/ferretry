@@ -607,3 +607,84 @@
     transition: fill-opacity 0.12s;
   }
 }
+
+/* The Sankey of time (sankey-view.tsx). Colour is the kind's token; waiting is also told by stripes, and every figure is in the list. */
+.fy-sk {
+  display: grid;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-sk svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.fy-sk-cols {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap-xs);
+  font-size: var(--text-meta, 12px);
+  color: var(--fg-soft);
+}
+.fy-sk-cols > span:nth-child(n + 2):nth-child(-n + 3) {
+  text-align: center;
+}
+.fy-sk-cols > span:last-child {
+  text-align: right;
+}
+.fy-sk-link {
+  fill: color-mix(in srgb, var(--c) 38%, transparent);
+  stroke: none;
+  transition: fill-opacity 0.12s;
+}
+.fy-sk-link[data-active] {
+  fill: color-mix(in srgb, var(--c) 70%, transparent);
+}
+.fy-sk-node {
+  cursor: pointer;
+}
+.fy-sk-node:focus-visible {
+  outline: none;
+}
+.fy-sk-node:focus-visible rect,
+.fy-sk-node[data-active] rect {
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+.fy-sk-label {
+  fill: var(--fg);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+.fy-sk-list {
+  display: grid;
+  gap: var(--gap-md);
+}
+.fy-sk-list h4 {
+  margin: 0 0 var(--gap-xs);
+  font-size: var(--text-meta, 12px);
+  color: var(--fg-soft);
+  font-weight: 600;
+}
+.fy-sk-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--gap-xs);
+}
+.fy-sk-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  min-height: 24px;
+}
+@media (pointer: coarse) {
+  .fy-sk-list li button,
+  .fy-sk-node {
+    min-height: 44px;
+  }
+}
