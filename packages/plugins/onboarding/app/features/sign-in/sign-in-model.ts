@@ -14,7 +14,7 @@
  *                    no Sign in is offered. An API key still is.
  *
  * Whether the page is needed and whether Next is held both follow from the rows: the page is passed over when nothing is left to
- * sign in, and Next is refused while any ticked tool has no login that works (Later is the shell's and never asks).
+ * sign in, and Next is refused while any ticked tool has no login that works (Skip for now is the frame's and never asks).
  */
 import { HARNESS_SIGN_IN_SLOTS, type LoginList, type LoginView, loginWayOf } from '@ferretry/plugin-logins/contract';
 import type { HarnessView } from '../../../contract/index.ts';
@@ -193,5 +193,5 @@ export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-
 export function holdWords(rows: readonly SignInRow[]): string {
   const names = rows.filter(blocksNext).map(row => row.label);
   const list = names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
-  return `Sign in to ${list}, or press Later.`;
+  return `Sign in to ${list}, or press Skip for now.`;
 }

@@ -25,6 +25,7 @@
 .fy-pair-main {
   display: flex;
   flex-direction: column;
+  isolation: isolate;
   min-height: 100%;
 }
 .fy-pair-main > .fy-spf {
@@ -57,6 +58,29 @@
     inset-block-start: calc(max(0px, env(safe-area-inset-top)) + 52px);
   }
 }
+/* On a step page (the setup, the pairing pages) and on the setup's loading cover (which has no step page yet) the toast is NOT drawn: it lay over the question, the ferret and the bar, and the flow itself shows it
+   worked. It stays in the page as a status line for a screen reader (one pixel, clipped), without its close button. */
+body:has([data-step-page]) .fy-pair-toast,
+body:has([data-setup-flow]) .fy-pair-toast {
+  border: 0;
+  box-shadow: none;
+  clip: rect(0 0 0 0);
+  height: 1px;
+  inset: auto;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  pointer-events: none;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+body:has([data-step-page]) .fy-pair-toast svg,
+body:has([data-step-page]) .fy-pair-toast__close,
+body:has([data-setup-flow]) .fy-pair-toast svg,
+body:has([data-setup-flow]) .fy-pair-toast__close {
+  display: none;
+}
 .fy-pair-toast svg {
   flex: none;
   color: var(--ok);
@@ -79,4 +103,10 @@
 }
 .fy-pair-toast__close:hover {
   color: var(--fg);
+}
+
+/* The passkey page says its own, more precise line ("You can add one later in Settings › Security while the window is open."): the frame's general
+   "You can do this later in Settings." under Skip for now would disagree with it, so it is not drawn on this page. */
+.fy-spf:has([data-passkey-step]) .fy-spf__means {
+  display: none;
 }
