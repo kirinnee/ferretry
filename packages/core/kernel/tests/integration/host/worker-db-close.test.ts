@@ -13,7 +13,8 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
-const ROUNDS = 200;
+/** The full count is the nightly run (FY_TEST_FULL=1); the blocking run keeps the same promise on fewer rounds. */
+const ROUNDS = process.env.FY_TEST_FULL === '1' ? 200 : 25;
 
 describe('close() resolves only once the file is released', () => {
   test(`${ROUNDS} open-then-close rounds, each followed at once by a raw writer: none is locked`, async () => {

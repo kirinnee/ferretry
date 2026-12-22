@@ -4,7 +4,7 @@
  *    guard's own record of every attempt (and the same boot WITHOUT the switch is recorded, so the guard is not blind);
  * 2. it dies with the test process that started it, even when that process is killed with SIGKILL and no teardown runs.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +14,7 @@ const FYD = join(import.meta.dir, '../../../host/fyd.ts');
 const PARENT = join(import.meta.dir, 'fixtures/daemon-parent.ts');
 const roots: string[] = [];
 const spawned: Array<{ kill(signal?: number | NodeJS.Signals): void }> = [];
-afterEach(() => {
+afterAll(() => {
   for (const child of spawned.splice(0)) child.kill('SIGKILL');
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -33,7 +33,11 @@ function freshRoot(): { root: string; home: string } {
 }
 
 /** Boots a real `fyd`, waits for ready, lets it run `settleMs`, stops it, and returns what the guard recorded. */
-async function hostsAttempted(directorySwitch: string, settleMs: number): Promise<readonly string[]> {
+async function hostsAttempted(
+  directorySwitch: string,
+  settleMs: number,
+  stopOnFirst = false,
+): Promise<readonly string[]> {
   const { root, home } = freshRoot();
   const violations = join(root, 'violations.txt');
   const launch = testDaemon(FYD);
@@ -68,18 +72,21 @@ async function hostsAttempted(directorySwitch: string, settleMs: number): Promis
     await Bun.sleep(100);
   }
   expect(said).toMatch(/\bfyd \S+ ready \(/u);
-  await Bun.sleep(settleMs);
+  // A boot that is expected to reach out is read as soon as the guard records it; one that must not is watched the whole window.
+  const settled = Date.now() + settleMs;
+  while (Date.now() < settled && !(stopOnFirst && existsSync(violations) && readFileSync(violations, 'utf8') !== ''))
+    await Bun.sleep(50);
   child.kill('SIGTERM');
   await Promise.race([child.exited, Bun.sleep(10_000)]);
   return existsSync(violations) ? readFileSync(violations, 'utf8').split('\n').filter(Boolean) : [];
 }
 
-test('FY_RELAY_DIRECTORY_ORIGIN=off: a real fyd boot makes no fetch and opens no socket to the hosted relay', async () => {
+test.concurrent('FY_RELAY_DIRECTORY_ORIGIN=off: a real fyd boot makes no fetch and opens no socket to the hosted relay', async () => {
   expect(await hostsAttempted('off', 4000)).toEqual([]);
 }, 90_000);
 
-test('control: the same boot without the switch IS recorded reaching for the hosted relay (the guard sees it, and stops it)', async () => {
-  const attempted = await hostsAttempted('', 8000);
+test.concurrent('control: the same boot without the switch IS recorded reaching for the hosted relay (the guard sees it, and stops it)', async () => {
+  const attempted = await hostsAttempted('', 8000, true);
   expect(attempted.length).toBeGreaterThan(0);
   expect(attempted.every(host => /^ferretry-hosted-relay\..+\.workers\.dev$/u.test(host))).toBe(true);
 }, 90_000);
@@ -101,8 +108,10 @@ test('a test daemon is gone within seconds of its test process being killed with
       return false;
     }
   };
-  // Booted and serving before its parent dies, so what is proved is a RUNNING daemon dying, not one that never started.
-  await Bun.sleep(4000);
+  // Booted and serving before its parent dies (its run file is written once it listens), so what is proved is a RUNNING
+  // daemon dying, not one that never started.
+  const serving = Date.now() + 30_000;
+  while (!existsSync(join(root, 'fy-home', 'run', 'daemon.json')) && Date.now() < serving) await Bun.sleep(50);
   expect(alive()).toBe(true);
   parent.kill('SIGKILL');
   await parent.exited;
