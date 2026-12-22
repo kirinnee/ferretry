@@ -10,7 +10,7 @@
  *   partition scripts <parts> <part>            stdin: every scripts test. The files of part `<part>` (1-based), dealt
  *                                               longest-first to the lightest part. The same input gives every job the same
  *                                               answer, so no list of files lives in a config file.
- *   refresh <table> <tier> <junit.xml...>       rewrite the tier's rows of the table from JUnit reports (per-file sum of the
+ *   refresh <table> <tier> <junit.xml...>       (FY_REFRESH_MERGE=1 keeps the rows the reports do not cover) rewrite the tier's rows of the table from JUnit reports (per-file sum of the
  *                                               tests' own seconds, the number a CI log's `[123ms]` lines add up to).
  *
  * WHY A COMMITTED TABLE: a group's wall time is the sum of its files' test seconds (one bun process runs its files one after
@@ -183,7 +183,9 @@ const main = async (): Promise<number> => {
       .filter(line => line.startsWith('#'))
       .join('\n');
     const table = new Map(parseTable(text));
-    writeFileSync(path, renderTable(header, new Map([...table, [tier, fresh]])));
+    // FY_REFRESH_MERGE=1: the reports cover only SOME files (a measuring run of one group): their rows replace the old ones, every other row stays.
+    const next = process.env.FY_REFRESH_MERGE === '1' ? new Map([...(table.get(tier) ?? []), ...fresh]) : fresh;
+    writeFileSync(path, renderTable(header, new Map([...table, [tier, next]])));
     console.log(
       `${path}: ${tier} now has ${fresh.size} rows, ${[...fresh.values()].reduce((a, b) => a + b, 0).toFixed(0)} s`,
     );
