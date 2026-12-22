@@ -160,6 +160,12 @@ export async function asksHalf(
     readonly provides: { readonly asksV2: unknown };
   };
   type AsksV2 = import('../../../contract/v2/index.ts').AsksApiV2;
+  /** Stops the half as the host does (its index job is waited for, its worker is ended) and leaves the home on disk. */
+  const stop = async (): Promise<void> => {
+    for (const each of stops.splice(0)) await each();
+    await Promise.allSettled(started.map(async handle => await handle.terminate()));
+    await drain();
+  };
   /** The v2 view the kernel hands the plugin with this id (`tell` only on the Vault's and Accounts'). */
   const asksV2For = (id: string): AsksV2 =>
     providedFor(half.provides.asksV2, {
@@ -175,10 +181,9 @@ export async function asksHalf(
     /** The one sqlite file the half's store opens, for a test that looks at it from outside. */
     databasePath: () => stored.sqliteGrant(AsksDbFile).path,
     asksV2For,
+    stop,
     restart: async () => {
-      for (const stop of stops) await stop();
-      await Promise.allSettled(started.map(async handle => await handle.terminate()));
-      await drain();
+      await stop();
       return asksHalf(providers, { home });
     },
     async call(
@@ -219,9 +224,7 @@ export async function asksHalf(
       return { status, body: text, json: <T>() => JSON.parse(text) as T };
     },
     close: async () => {
-      for (const stop of stops) await stop();
-      await Promise.allSettled(started.map(async handle => await handle.terminate()));
-      await drain();
+      await stop();
       closed = true;
       await rm(home, { recursive: true, force: true });
     },
