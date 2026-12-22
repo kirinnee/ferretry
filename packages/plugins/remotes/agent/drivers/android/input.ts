@@ -1,3 +1,5 @@
+import type { KeyOf } from '../../../contract/index.ts';
+
 /**
  * What may be typed, tapped and pressed on a phone, as ARGV WORDS. Nothing here builds a shell string for THIS machine (adb is run with
  * an argv array); the one place a shell does read our words is the phone's own `sh`, which `adb shell` hands the joined words to, so
@@ -34,6 +36,7 @@ export const KEYS = {
   home: 3,
   recents: 187,
   enter: 66,
+  backspace: 67,
   delete: 67,
   tab: 61,
   escape: 111,
@@ -45,7 +48,7 @@ export const KEYS = {
   down: 20,
   left: 21,
   right: 22,
-} as const;
+} as const satisfies { readonly [K in KeyOf<'android'>]: number } & Readonly<Record<string, number>>;
 
 export function keyWord(name: string): Done<string> {
   const code = Object.entries(KEYS).find(([key]) => key === name)?.[1];

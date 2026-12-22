@@ -25,8 +25,8 @@ describe('listing what exists', () => {
     expect(await createAndroidDriver(ports).phones()).toEqual({
       ok: true,
       value: [
-        { serial: 'emulator-5554', state: 'device', emulator: true },
-        { serial: 'R5CT123ABC', state: 'device', emulator: false },
+        { serial: 'emulator-5554', state: 'device', emulator: true, model: 'Pixel_8' },
+        { serial: 'R5CT123ABC', state: 'device', emulator: false, model: 'SM_G991B' },
         { serial: '0123456789', state: 'unauthorized', emulator: false },
       ],
     });

@@ -16,7 +16,7 @@ import { PhonesPanel } from '../../../../app/features/phones-panel.tsx';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const kind = (params.get('kind') ?? 'android') as PhoneView['kind'];
-const SHAPES = { android: [360, 720], ios: [390, 844], watchos: [184, 224] } as const;
+const SHAPES = { android: [360, 720], ios: [390, 844], ipados: [410, 570], watchos: [184, 224] } as const;
 const [width, height] = SHAPES[kind];
 
 const phone: PhoneView = {

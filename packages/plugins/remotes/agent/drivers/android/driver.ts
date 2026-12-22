@@ -1,3 +1,4 @@
+import { DRIVER_PICTURE_MAX_BYTES } from '../../../contract/index.ts';
 import {
   avdNameOf,
   done,
@@ -23,7 +24,7 @@ import { readTree, TREE_MAX_BYTES, type TreeNode } from './tree.ts';
  * serial adb itself listed the shape of, or text quoted for the phone's own shell (`input.ts`).
  */
 
-const SCREENSHOT_MAX_BYTES = 16 * 1_048_576;
+const SCREENSHOT_MAX_BYTES = DRIVER_PICTURE_MAX_BYTES;
 export const APK_MAX_BYTES = 200 * 1_048_576;
 const SHORT_MS = 10_000;
 const INSTALL_MS = 120_000;
@@ -59,6 +60,8 @@ export interface Phone {
   /** `device` is ready; anything else (`offline`, `unauthorized`) is adb's word for why it is not. */
   readonly state: string;
   readonly emulator: boolean;
+  /** adb's own `model:` word for it (`Pixel_8`), when it said one. */
+  readonly model?: string;
 }
 
 export interface Avd {
@@ -135,9 +138,15 @@ export function createAndroidDriver(ports: AndroidPorts) {
     const found: Phone[] = [];
     for (const line of text(listed.value.stdout).split('\n')) {
       if (line.startsWith('List of devices')) continue;
-      const [serial, state] = line.trim().split(/\s+/);
+      const [serial, state, ...words] = line.trim().split(/\s+/);
       if (serial === undefined || state === undefined || !serialOf(serial).ok) continue;
-      found.push({ serial, state, emulator: isEmulatorSerial(serial) });
+      const model = words.find(word => word.startsWith('model:'))?.slice(6);
+      found.push({
+        serial,
+        state,
+        emulator: isEmulatorSerial(serial),
+        ...(model === undefined || model === '' ? {} : { model }),
+      });
     }
     return done(found);
   }
@@ -160,6 +169,21 @@ export function createAndroidDriver(ports: AndroidPorts) {
       }
     }
     return done(names.map(name => ({ name, ...(serialByName.has(name) ? { serial: serialByName.get(name) } : {}) })));
+  }
+
+  /** The screen's size in pixels now (`wm size`: an override wins over the physical size), or one sentence. */
+  async function size(serial: string): Promise<Done<{ readonly width: number; readonly height: number }>> {
+    const asked = await onPhone(serial, ['shell', 'wm', 'size'], 'Reading the screen size');
+    if (!asked.ok) return asked;
+    const lines = text(asked.value.stdout).split('\n');
+    const read = (word: string) =>
+      lines
+        .map(line => new RegExp(`^\\s*${word} size:\\s*(\\d{1,5})x(\\d{1,5})\\s*$`).exec(line))
+        .find(found => found !== null);
+    const found = read('Override') ?? read('Physical');
+    const width = Number(found?.[1]);
+    const height = Number(found?.[2]);
+    return width >= 1 && height >= 1 ? done({ width, height }) : refuse('The phone did not say how big its screen is.');
   }
 
   async function startAvd(name: string): Promise<Done<void>> {
@@ -206,6 +230,7 @@ export function createAndroidDriver(ports: AndroidPorts) {
 
   return {
     phones,
+    size,
     avds,
     startAvd,
     stopAvd,

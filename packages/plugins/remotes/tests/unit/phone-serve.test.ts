@@ -1,0 +1,302 @@
+import { describe, expect, test } from 'bun:test';
+import { type ServePhonesConfig, MAX_QUEUE, servePhones } from '../../agent/phones/serve.ts';
+import type { Listed } from '../../agent/phones/backend.ts';
+import { png } from '../support/png.ts';
+import { clock, daemonEnd } from '../support/phone-lane.ts';
+import { PIXEL, SECOND, fakeBackend } from '../support/fake-backend.ts';
+
+function machine(listed: Listed[] = [PIXEL], offers: ServePhonesConfig['offers'] = ['android']) {
+  const time = clock();
+  const backend = fakeBackend(listed);
+  const end = daemonEnd();
+  const said: string[] = [];
+  const stop = servePhones(
+    { backends: [backend.backend], offers, timer: time.timer, now: time.now, say: line => void said.push(line) },
+    end.worker,
+  );
+  return { time, backend, end, said, stop };
+}
+const open = async (m: ReturnType<typeof machine>, id = PIXEL.id, req = 1) => {
+  m.end.send({ t: 'open', req, phone: id });
+  await m.time.advance(0);
+};
+
+describe('listing', () => {
+  test('the list is sent at once, only for running phones of a kind the hello offered, and again only when it changes', async () => {
+    const ipad: Listed = {
+      id: 'AAAAAAAA-0000-0000-0000-000000000000',
+      kind: 'ipados',
+      name: 'iPad',
+      width: 2048,
+      height: 2732,
+    };
+    const m = machine([PIXEL, ipad], ['android']);
+    await m.time.advance(0);
+    expect(m.end.messages).toEqual([{ t: 'phones', phones: [PIXEL] }]);
+    await m.time.advance(30_000);
+    expect(m.end.messages.length).toBe(1);
+    m.backend.state.listed = [PIXEL, SECOND];
+    await m.time.advance(10_000);
+    expect(m.end.last('phones')?.phones.map(phone => phone.id)).toEqual([PIXEL.id, SECOND.id]);
+    expect(m.end.messages.length).toBe(2);
+  });
+
+  test('a stopped emulator leaves the list; its open screen is ended for that phone only', async () => {
+    const m = machine([PIXEL, SECOND]);
+    await m.time.advance(0);
+    await open(m, PIXEL.id, 1);
+    await open(m, SECOND.id, 2);
+    m.backend.state.listed = [SECOND];
+    await m.time.advance(10_000);
+    expect(m.end.messages.filter(message => message.t === 'ended')).toEqual([{ t: 'ended', phone: PIXEL.id }]);
+    expect(m.end.closed).toBe(false);
+    m.end.send({ t: 'touch', phone: SECOND.id, action: 'down', pointer: 0, x: 5, y: 5 });
+    m.end.send({ t: 'touch', phone: SECOND.id, action: 'up', pointer: 0, x: 5, y: 5 });
+    await m.time.advance(0);
+    expect(m.backend.calls).toContain(`tap ${SECOND.id} 5,5`);
+  });
+
+  test('a phone name made of hostile text is cleaned before it is listed; the link lives', async () => {
+    const m = machine([{ ...PIXEL, name: `\u0000evil\u202e${'n'.repeat(500)}` }]);
+    await m.time.advance(0);
+    const listed = m.end.last('phones')?.phones[0];
+    expect(listed?.name.length).toBeLessThanOrEqual(64);
+    expect(listed?.name.startsWith('evil')).toBe(true);
+    expect(m.end.failed).toBeUndefined();
+  });
+});
+
+describe('open, and what only an opened phone may be asked', () => {
+  test('open answers yes, and a picture arrives, newest first, unchanged screens not sent again', async () => {
+    const m = machine();
+    m.backend.state.screens = [
+      png(8, 16, { color: [1, 2, 3] }),
+      png(8, 16, { color: [1, 2, 3] }),
+      png(8, 16, { color: [200, 0, 0] }),
+    ];
+    await m.time.advance(0);
+    await open(m);
+    expect(m.end.last('result')).toEqual({ t: 'result', req: 1, ok: true });
+    await m.time.advance(2_000);
+    // Three screenshots, the second the same as the first: two pictures.
+    expect(m.end.pictures.length).toBe(2);
+    expect(m.end.pictures[0]?.phone).toBe(PIXEL.id);
+    expect(m.end.pictures[0]?.jpeg[0]).toBe(0xff);
+    expect(m.end.pictures.map(picture => picture.serial)).toEqual([1, 2]);
+    expect([m.end.pictures[0]?.width, m.end.pictures[0]?.height]).toEqual([8, 16]);
+    expect(m.backend.state.maxCapturing).toBe(1);
+  });
+
+  test('a phone that was never opened cannot be touched, typed on, pressed or read', async () => {
+    const m = machine([PIXEL, SECOND]);
+    await m.time.advance(0);
+    await open(m, PIXEL.id, 1);
+    m.backend.calls.length = 0;
+    for (const id of [SECOND.id, 'not-listed']) {
+      m.end.send({ t: 'touch', phone: id, action: 'down', pointer: 0, x: 1, y: 1 });
+      m.end.send({ t: 'touch', phone: id, action: 'up', pointer: 0, x: 1, y: 1 });
+      m.end.send({ t: 'text', phone: id, text: 'secret' });
+      m.end.send({ t: 'key', phone: id, key: 'home' });
+      m.end.send({ t: 'tree', req: 9, phone: id });
+    }
+    await m.time.advance(1_000);
+    expect(m.backend.calls.filter(call => !call.startsWith('screenshot'))).toEqual([]);
+    expect(m.end.messages.filter(message => message.t === 'result' && !message.ok).length).toBe(2);
+    expect(m.backend.calls.some(call => call.includes(SECOND.id))).toBe(false);
+  });
+
+  test('a phone not listed is refused with the driver’s kind of sentence, and a driver that refuses is the answer', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m, 'nope', 4);
+    expect(m.end.last('result')).toMatchObject({ req: 4, ok: false });
+    m.backend.state.openAnswer = { ok: false, sentence: 'The phone is locked.' };
+    await open(m, PIXEL.id, 5);
+    expect(m.end.last('result')).toEqual({ t: 'result', req: 5, ok: false, sentence: 'The phone is locked.' });
+    m.backend.calls.length = 0;
+    await m.time.advance(1_000);
+    expect(m.backend.calls).toEqual([]);
+  });
+
+  test('an open that never answers is answered inside the daemon’s 10 seconds, and nothing is captured afterwards', async () => {
+    const m = machine();
+    m.backend.state.openAnswer = new Promise(() => undefined);
+    await m.time.advance(0);
+    await open(m);
+    await m.time.advance(8_100);
+    expect(m.end.last('result')).toMatchObject({ req: 1, ok: false });
+    m.backend.calls.length = 0;
+    await m.time.advance(2_000);
+    expect(m.backend.calls).toEqual([]);
+  });
+});
+
+describe('input', () => {
+  test('a tap, a swipe, a long press, text, a key and the tree reach the driver in order', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    m.backend.state.tree = {
+      ok: true,
+      value: [{ role: 'Button', label: 'OK', x: 1, y: 2, width: 3, height: 4, tappable: true }],
+    };
+    const touch = (action: 'down' | 'move' | 'up', x: number, y: number, pointer = 0) =>
+      m.end.send({ t: 'touch', phone: PIXEL.id, action, pointer, x, y });
+    touch('down', 540, 1200);
+    touch('up', 540, 1200);
+    touch('down', 540, 1800);
+    await m.time.advance(200);
+    touch('up', 540, 600);
+    touch('down', 100, 100, 1); // a second finger is ignored
+    touch('up', 100, 100, 1);
+    m.end.send({ t: 'text', phone: PIXEL.id, text: 'hi' });
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'back' });
+    await m.time.advance(500);
+    m.end.send({ t: 'tree', req: 7, phone: PIXEL.id });
+    await m.time.advance(500);
+    const acts = m.backend.calls.filter(
+      call => !call.startsWith('screenshot') && !call.startsWith('open') && !call.startsWith('resized'),
+    );
+    expect(acts).toEqual([
+      `tap ${PIXEL.id} 540,1200`,
+      `swipe ${PIXEL.id} 540,1800>540,600 200`,
+      `type ${PIXEL.id} hi`,
+      `key ${PIXEL.id} back`,
+      `tree ${PIXEL.id}`,
+    ]);
+    expect(m.end.last('tree')).toEqual({
+      t: 'tree',
+      req: 7,
+      nodes: [{ ref: 'e1', role: 'Button', label: 'OK', bounds: [1, 2, 3, 4], actions: ['tap'] }],
+    });
+  });
+
+  test('a key this kind of phone cannot press is not sent to the driver', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'rotate' });
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'shake' });
+    await m.time.advance(500);
+    expect(m.backend.calls.some(call => call.startsWith('key'))).toBe(false);
+  });
+
+  test('typed characters that queue up while the phone is busy are one act; a full queue drops the NEWEST act and says so once, without the text', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    let release = (): void => undefined;
+    m.backend.state.hold = new Promise<void>(done => {
+      release = done;
+    });
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'home' }); // starts and waits
+    await m.time.advance(0);
+    for (const letter of 'abc') m.end.send({ t: 'text', phone: PIXEL.id, text: letter });
+    for (let at = 0; at < MAX_QUEUE + 4; at += 1)
+      m.end.send({ t: 'key', phone: PIXEL.id, key: at % 2 === 0 ? 'back' : 'home' });
+    await m.time.advance(0);
+    release();
+    await m.time.advance(1_000);
+    const typed = m.backend.calls.filter(call => call.startsWith('type'));
+    expect(typed).toEqual([`type ${PIXEL.id} abc`]);
+    const keys = m.backend.calls.filter(call => call.startsWith('key'));
+    // One started + the text + at most MAX_QUEUE - 1 more keys: the rest were dropped.
+    expect(keys.length).toBeLessThanOrEqual(1 + MAX_QUEUE);
+    expect(m.said.filter(line => line.includes('busy')).length).toBe(1);
+    expect(m.said.join('\n')).not.toContain('abc');
+  });
+
+  test('a failed act is one generic line: never the text, never a position', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    m.backend.state.act = { ok: false, sentence: 'secret-typed-text 123,456' };
+    m.end.send({ t: 'text', phone: PIXEL.id, text: 'hunter2' });
+    m.end.send({ t: 'touch', phone: PIXEL.id, action: 'down', pointer: 0, x: 123, y: 456 });
+    m.end.send({ t: 'touch', phone: PIXEL.id, action: 'up', pointer: 0, x: 123, y: 456 });
+    await m.time.advance(500);
+    const log = m.said.join('\n');
+    expect(log).toContain('did not work');
+    for (const secret of ['hunter2', '123', '456', 'secret-typed-text']) expect(log).not.toContain(secret);
+  });
+});
+
+describe('screens that fail, and the end of everything', () => {
+  test('a phone whose screenshots keep failing is ended for that phone only; the other one keeps going', async () => {
+    const m = machine([PIXEL, SECOND]);
+    await m.time.advance(0);
+    await open(m, PIXEL.id, 1);
+    m.backend.state.screens = [{ ok: false, sentence: 'The phone did not give a picture.' }];
+    await m.time.advance(3_000);
+    expect(m.end.messages.some(message => message.t === 'ended' && message.phone === PIXEL.id)).toBe(true);
+    expect(m.end.closed).toBe(false);
+    m.backend.state.screens = [png(8, 16)];
+    await open(m, SECOND.id, 2);
+    await m.time.advance(1_000);
+    expect(m.end.pictures.some(picture => picture.phone === SECOND.id)).toBe(true);
+  });
+
+  test('close stops its capture and forgets it; the daemon is answered', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    m.end.send({ t: 'close', req: 3, phone: PIXEL.id });
+    await m.time.advance(0);
+    expect(m.end.last('result')).toEqual({ t: 'result', req: 3, ok: true });
+    m.backend.calls.length = 0;
+    await m.time.advance(5_000);
+    expect(m.backend.calls.filter(call => call.startsWith('screenshot'))).toEqual([]);
+    m.end.send({ t: 'text', phone: PIXEL.id, text: 'late' });
+    await m.time.advance(500);
+    expect(m.backend.calls).toEqual([]);
+  });
+
+  test('when the link’s lane ends: every capture stops, every waiting act is dropped, every phone is forgotten, and nothing survives into the next link', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    let release = (): void => undefined;
+    m.backend.state.hold = new Promise<void>(done => {
+      release = done;
+    });
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'home' });
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'back' });
+    m.end.send({ t: 'key', phone: PIXEL.id, key: 'recents' });
+    await m.time.advance(0);
+    m.end.close();
+    await m.time.advance(0);
+    release();
+    m.backend.calls.length = 0;
+    await m.time.advance(30_000);
+    expect(m.backend.calls.some(call => call.startsWith('screenshot') || call.startsWith('key'))).toBe(false);
+    // A second link gets a fresh worker part: nothing is open until its daemon opens it.
+    const next = machine();
+    await next.time.advance(0);
+    next.end.send({ t: 'text', phone: PIXEL.id, text: 'x' });
+    await next.time.advance(500);
+    expect(next.backend.calls).toEqual([]);
+  });
+
+  test('a stopped serve ends the same way', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    m.stop();
+    m.backend.calls.length = 0;
+    await m.time.advance(10_000);
+    expect(m.backend.calls.some(call => call.startsWith('screenshot'))).toBe(false);
+  });
+
+  test('a frame the daemon could not have meant closes the lane, and a lane fault is what the link hears', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    await open(m);
+    m.end.raw(new Uint8Array([0, 0, 0, 0]));
+    await m.time.advance(0);
+    expect(m.end.closed).toBe(true);
+    m.backend.calls.length = 0;
+    await m.time.advance(5_000);
+    expect(m.backend.calls.some(call => call.startsWith('screenshot'))).toBe(false);
+    expect(m.said.some(line => line.includes('did not read'))).toBe(true);
+  });
+});
