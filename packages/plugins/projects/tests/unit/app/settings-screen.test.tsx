@@ -1303,6 +1303,98 @@ describe('ProjectSettings: the home profile', () => {
       await second.unmount();
     });
 
+    it('a stricter choice can be saved while what is in force is still being read: Never during "Checking…" is ONE write and says Saved', async () => {
+      const hold = gate();
+      const puts: string[] = [];
+      const { client, state } = daemon({
+        [CONSENT]: async () => {
+          await hold.opened;
+          return { setting: 'ask', repos: [] };
+        },
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          puts.push(text);
+          state.text = text;
+          state.exists = true;
+          return { path, etag: 'e2', outcome: 'applied' };
+        },
+      });
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(
+        () => radio(c, 2) !== null && c.querySelector('[data-merging-checking]') !== null,
+        'Checking…',
+        interact,
+      );
+      await press(must(radio(c, 2), 'the never choice'));
+      expect(radio(c, 2)?.checked).toBe(true);
+      expect(byLabel(c, 'Save merging').disabled).toBe(false);
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-saved="merging"]') !== null, 'the tick', interact);
+      expect(puts).toHaveLength(1);
+      expect(puts[0]).toContain('never');
+      expect(byLabel(c, 'Save merging').disabled).toBe(true);
+      hold.open();
+      await mounted.unmount();
+    });
+
+    it('while the consent read FAILS, an applied save is one write and "Saved", and a second press sends nothing', async () => {
+      const puts: string[] = [];
+      const { client, state } = daemon({
+        [CONSENT]: refusal(503, 'Git accounts is off'),
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          puts.push(text);
+          state.text = text;
+          state.exists = true;
+          return { path, etag: 'e2', outcome: 'applied' };
+        },
+      });
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => c.querySelector('[data-merging-error]') !== null, 'the failure', interact);
+      await press(must(radio(c, 2), 'the never choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-saved="merging"]') !== null, 'the tick', interact);
+      await settleUntil(() => c.querySelector('[data-merging-error]') !== null, 'the failure again', interact);
+      expect(byLabel(c, 'Save merging').disabled).toBe(true);
+      await press(byLabel(c, 'Save merging'));
+      expect(puts).toHaveLength(1);
+      await mounted.unmount();
+    });
+
+    it('a held Always clicked again before the round has been read again makes no second save', async () => {
+      const hold = gate();
+      let held = false;
+      const puts: string[] = [];
+      const { client, state } = daemon({
+        [CONSENT]: async () => {
+          if (held) await hold.opened;
+          return { setting: 'ask', repos: [] };
+        },
+        [PUT]: (call: Call) => {
+          const { path, text } = call.body as { path: string; text: string };
+          puts.push(text);
+          state.text = text;
+          state.exists = true;
+          state.pending = true;
+          held = true;
+          return { path, etag: 'e2', outcome: 'pending' };
+        },
+      });
+      const mounted = await mount(screen(client));
+      const c = mounted.container;
+      await settleUntil(() => radio(c, 0)?.checked === true, 'ask in force', interact);
+      await press(must(radio(c, 1), 'the always choice'));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(() => c.querySelector('[data-save-held="merging"]') !== null, 'the held words', interact);
+      await press(must(radio(c, 1), 'the always choice again'));
+      expect(byLabel(c, 'Save merging').disabled).toBe(true);
+      expect(puts).toHaveLength(1);
+      hold.open();
+      await mounted.unmount();
+    });
+
     it('"Keep Ask me" saves by itself, ONE write', async () => {
       const puts: string[] = [];
       const { client, state } = daemon({

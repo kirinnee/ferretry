@@ -198,6 +198,9 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   }, [choice, inForce, waitingMerge]);
   // The choice a held save was made with, for the words under the bar.
   const [heldChoice, setHeldChoice] = useState<MergeConsentSetting | null>(null);
+  // The choice an APPLIED save sent: while what is in force is unknown (slow, or its read failed) it is the one thing known, so
+  // saving it again is no change, and any other choice can still be saved.
+  const [appliedChoice, setAppliedChoice] = useState<MergeConsentSetting | null>(null);
   const mergeSave = useSave();
   const resetMergeSave = mergeSave.reset;
   const mergeSaveState = mergeSave.state;
@@ -205,6 +208,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     mergeSave.run(async () => {
       const written = await saveMergeSetting(client, project.id, pick);
       setHeldChoice(written === 'held' ? pick : null);
+      setAppliedChoice(written === 'held' ? null : pick);
       // Held: not in force, so the radios go back to what is. Applied: the choice is what the PUT said, and "In force now" says
       // "Checking…" (never the old value) until the round has been read again.
       setChoice(written === 'held' ? null : pick);
@@ -385,6 +389,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 value={merge}
                 onChange={pick => {
                   setChoice(pick);
+                  if (pick !== heldChoice) setHeldChoice(null);
                   if (mergeSaveState.phase !== 'saving') resetMergeSave();
                 }}
                 round={consent.round}
@@ -400,9 +405,10 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 state={mergeSaveState}
                 heldNote={heldWords(heldChoice ?? merge ?? 'ask')}
                 changed={
-                  consent.round.phase === 'ready' &&
                   choice !== null &&
                   choice !== waitingMerge &&
+                  choice !== heldChoice &&
+                  !(inForce === undefined && choice === appliedChoice) &&
                   (inForce === undefined || choice !== inForce || waitingMerge !== null)
                 }
                 onSave={() => (merge === null ? undefined : saveMerge(merge))}
