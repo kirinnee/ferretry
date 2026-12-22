@@ -85,7 +85,7 @@ describe('a run assigned to a credential name is never left readable', () => {
     });
   }
   it('leaves the same kebab words readable when nothing assigns them to a credential name', () => {
-    expect(hiddenValue('note', `use these words: ${PASSPHRASE}`, 'settings')).toBe(false);
+    expect(hiddenValue('note', `use these words: ${PASSPHRASE}`, 'words')).toBe(false);
   });
 });
 

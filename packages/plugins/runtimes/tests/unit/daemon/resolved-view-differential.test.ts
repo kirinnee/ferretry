@@ -419,11 +419,17 @@ describe('resolvedEntries — today differential for command lines (ruling #37)'
     let harmlessMembers = 0;
     let asWritten = 0;
     let nettedWords = 0;
+    let listsWithheld = 0;
     let ruleHidden = 0;
 
     // Act
     for (const { words, harmless } of lines) {
       const five = shownFlags(words);
+      // A list the net refuses is withheld whole in every view (round 3): nothing of it is shown, which hides at least what today hides.
+      if (five.every(flag => flag.value === WITHHELD_WORDS_TEXT && flag.hidden === true)) {
+        listsWithheld += 1;
+        continue;
+      }
       const ruled37 = flags37(words);
       const ruledR2 = shownWordsR2(words);
       const ruledR3 = shownWordsR3(words);
@@ -488,6 +494,7 @@ describe('resolvedEntries — today differential for command lines (ruling #37)'
     should(members).be.above(0);
     should(differed).be.above(0);
     should(nettedWords).be.above(0);
+    should(listsWithheld).be.above(0);
     should(ruleHidden).be.above(0);
     if (process.env.REDACT_NETTED_REPORT !== undefined) console.info('netted words', nettedWords);
     should(nestedMembers).be.above(CASES / 10);

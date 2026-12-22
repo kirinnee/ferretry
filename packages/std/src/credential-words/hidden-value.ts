@@ -116,7 +116,7 @@ const SHORT_WORDS: ReadonlySet<string> = new Set([
     'mcp',
   ],
   ...['no', 'not', 'npm', 'of', 'on', 'or', 'os', 'pnpm', 'run', 'sdk', 'set', 'sql', 'ssh', 'the', 'tls', 'to', 'ts'],
-  ...['ui', 'uri', 'url', 'use', 'v', 'with', 'x', 'yaml'],
+  ...['ui', 'uri', 'url', 'use', 'v', 'with', 'x', 'yaml', 'com', 'org', 'net', 'www', 'co'],
 ]);
 
 /** A word of four or more letters that reads as one: lowercase or Capitalised, a vowel in a fifth of it, no run of five consonants. */
@@ -175,6 +175,14 @@ export const unnamedRanges = (
     ({ start, end }) => !readable(text.slice(start, end), publicIds) || assignedToCredential(text, start),
   );
 
+/** Whether any string inside a list or an object has a run the reading does not leave readable: each string is read on its own, as written. */
+const holdsHiddenRun = (value: unknown, publicIds: PublicIds): boolean => {
+  if (typeof value === 'string') return unnamedRanges(value, publicIds).length > 0;
+  if (Array.isArray(value)) return value.some(item => holdsHiddenRun(item, publicIds));
+  if (typeof value !== 'object' || value === null) return false;
+  return Object.values(value).some(child => holdsHiddenRun(child, publicIds));
+};
+
 /** A value in words: a string as it is, anything else as its JSON text. */
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : (JSON.stringify(value) ?? ''));
 
@@ -192,6 +200,7 @@ export function hiddenValue(name: string, value: unknown, publicIds: PublicIds =
     namesAToken(text) ||
     refusedByWriteRule(name, value) ||
     holdsNamedSecret(value) ||
-    unnamedRanges(text, publicIds).length > 0
+    unnamedRanges(text, publicIds).length > 0 ||
+    (typeof value !== 'string' && holdsHiddenRun(value, publicIds))
   );
 }
