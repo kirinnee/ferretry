@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -153,7 +153,8 @@ const demoSettles = async (tab: Page): Promise<number> => {
 };
 
 describe('r11 O11: the first-run Layout page', () => {
-  for (const variant of VARIANTS) {
+  // The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four.
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: stacked cards, the demo on the right, short words, nothing to press but the footer`, async () => {
       const { tab, problems, close } = await open(variant);
       try {

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const shots = process.env.FY_TEST_DOWNLOAD_LINK_SHOTS_DIR ?? '';
 let browser: Browser;
@@ -117,75 +117,75 @@ async function capture(tab: Page, name: string, main?: string): Promise<void> {
   if (shots !== '') await tab.screenshot({ path: join(shots, `${name}.png`) });
 }
 describe('download-link owner flow', () => {
-  for (const width of [390, 1280])
-    for (const scheme of ['light', 'dark'] as const)
-      it(`preview, copy/share, live counts and End now (${width}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width, height: width === 390 ? 844 : 900 },
-          colorScheme: scheme,
-          isMobile: width === 390,
-          hasTouch: width === 390,
-        });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?theme=studio-${scheme}`);
-          expect(await tab.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(width === 390);
-          await tab.waitForSelector('[data-download-link-row]');
-          expect(await tab.locator('[data-download-links]').textContent()).toContain('Opened 3 times');
-          await capture(tab, `${width}-${scheme}-links`);
-          await tab.locator('[data-registry-open]').click();
-          await tab.locator('[data-registry-share]').click();
-          expect(await tab.locator('[data-share-send-copy]').count()).toBe(0);
-          await capture(tab, `${width}-${scheme}-registry-share`, '[data-share-invite-registry]');
-          await tab.locator('[data-sheet-swipe][aria-label="Close sharing choices"]').click();
-          await tab.locator('[data-registry-item-share]').click();
-          await capture(tab, `${width}-${scheme}-item-share`, '[data-share-send-copy]');
-          await tab.locator('[data-share-send-copy]').click();
-          await tab.waitForSelector('[data-download-preview]');
-          await capture(tab, `${width}-${scheme}-preview`, '[data-download-make]');
-          expect(
-            await tab.evaluate(
-              () =>
-                (window as unknown as { __linkCalls: { path: string; method: string }[] }).__linkCalls.filter(
-                  call => call.method === 'POST' && call.path === '/v1/registry-links',
-                ).length,
-            ),
-          ).toBe(0);
-          await tab.locator('[data-download-kind="public"]').check();
-          await tab.getByRole('combobox').click();
-          await tab.getByRole('option', { name: 'Never ends' }).click();
-          await tab.locator('[data-download-cap]').fill('50');
-          await capture(tab, `${width}-${scheme}-anyone`, '[data-download-make]');
-          await tab.locator('[data-download-make]').click();
-          await tab.waitForSelector('[data-download-result]');
-          await capture(tab, `${width}-${scheme}-result`, '[data-download-copy]');
-          expect(await tab.locator('[data-download-qr] svg').count()).toBe(1);
-          await tab.locator('[data-download-address]').focus();
-          expect(
-            await tab
-              .locator('[data-download-address]')
-              .evaluate(
-                (node: HTMLInputElement) => node.selectionStart === 0 && node.selectionEnd === node.value.length,
-              ),
-          ).toBe(true);
-          await tab.locator('[data-download-native-share]').click();
-          expect(await tab.evaluate(() => (window as unknown as { __shares: string[] }).__shares.length)).toBe(1);
-          expect(await tab.title()).not.toContain('#v1');
-          await tab.locator('[data-sheet-swipe][aria-label="Close the link sheet"]').click();
-          await tab.locator('[data-download-end]').click();
-          await capture(tab, `${width}-${scheme}-end`, '[data-download-end-confirm]');
-          await tab.locator('[data-download-end-confirm]').click();
-          await tab.waitForFunction(() =>
-            [...document.querySelectorAll('[data-download-link-row] .kt-badge')].some(
-              badge => badge.textContent?.trim() === 'Ended',
-            ),
-          );
-        } finally {
-          await context.close();
-        }
-      }, 60_000);
+  // The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four.
+  for (const { width, scheme } of cells(
+    [390, 1280].flatMap(width => (['light', 'dark'] as const).map(scheme => ({ width, scheme }))),
+  ))
+    it(`preview, copy/share, live counts and End now (${width}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width, height: width === 390 ? 844 : 900 },
+        colorScheme: scheme,
+        isMobile: width === 390,
+        hasTouch: width === 390,
+      });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-${scheme}`);
+        expect(await tab.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(width === 390);
+        await tab.waitForSelector('[data-download-link-row]');
+        expect(await tab.locator('[data-download-links]').textContent()).toContain('Opened 3 times');
+        await capture(tab, `${width}-${scheme}-links`);
+        await tab.locator('[data-registry-open]').click();
+        await tab.locator('[data-registry-share]').click();
+        expect(await tab.locator('[data-share-send-copy]').count()).toBe(0);
+        await capture(tab, `${width}-${scheme}-registry-share`, '[data-share-invite-registry]');
+        await tab.locator('[data-sheet-swipe][aria-label="Close sharing choices"]').click();
+        await tab.locator('[data-registry-item-share]').click();
+        await capture(tab, `${width}-${scheme}-item-share`, '[data-share-send-copy]');
+        await tab.locator('[data-share-send-copy]').click();
+        await tab.waitForSelector('[data-download-preview]');
+        await capture(tab, `${width}-${scheme}-preview`, '[data-download-make]');
+        expect(
+          await tab.evaluate(
+            () =>
+              (window as unknown as { __linkCalls: { path: string; method: string }[] }).__linkCalls.filter(
+                call => call.method === 'POST' && call.path === '/v1/registry-links',
+              ).length,
+          ),
+        ).toBe(0);
+        await tab.locator('[data-download-kind="public"]').check();
+        await tab.getByRole('combobox').click();
+        await tab.getByRole('option', { name: 'Never ends' }).click();
+        await tab.locator('[data-download-cap]').fill('50');
+        await capture(tab, `${width}-${scheme}-anyone`, '[data-download-make]');
+        await tab.locator('[data-download-make]').click();
+        await tab.waitForSelector('[data-download-result]');
+        await capture(tab, `${width}-${scheme}-result`, '[data-download-copy]');
+        expect(await tab.locator('[data-download-qr] svg').count()).toBe(1);
+        await tab.locator('[data-download-address]').focus();
+        expect(
+          await tab
+            .locator('[data-download-address]')
+            .evaluate((node: HTMLInputElement) => node.selectionStart === 0 && node.selectionEnd === node.value.length),
+        ).toBe(true);
+        await tab.locator('[data-download-native-share]').click();
+        expect(await tab.evaluate(() => (window as unknown as { __shares: string[] }).__shares.length)).toBe(1);
+        expect(await tab.title()).not.toContain('#v1');
+        await tab.locator('[data-sheet-swipe][aria-label="Close the link sheet"]').click();
+        await tab.locator('[data-download-end]').click();
+        await capture(tab, `${width}-${scheme}-end`, '[data-download-end-confirm]');
+        await tab.locator('[data-download-end-confirm]').click();
+        await tab.waitForFunction(() =>
+          [...document.querySelectorAll('[data-download-link-row] .kt-badge')].some(
+            badge => badge.textContent?.trim() === 'Ended',
+          ),
+        );
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
 });

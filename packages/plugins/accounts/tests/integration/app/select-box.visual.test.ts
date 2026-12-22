@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
@@ -142,7 +142,8 @@ const VIA = '[data-method-scene] [role=combobox][aria-label="Through which accou
 const FORM = '[data-accounts-panel=method]';
 const FORM_VIA = `${FORM} [role=combobox][aria-label="Through which account"]`;
 
-for (const variant of VARIANTS)
+// The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four.
+for (const variant of cells(VARIANTS))
   describe(`Accounts' select boxes (${variant.name})`, () => {
     it('draws no native select, only select boxes', async () => {
       const { tab, problems, close } = await open(variant);
@@ -263,6 +264,9 @@ for (const variant of VARIANTS)
         await tab.waitForSelector('[role=listbox]', { state: 'detached' });
         expect(await tab.textContent(FORM_VIA)).toContain('GitHub (work)');
         await hit(tab, variant, `${FORM} [data-accounts-method-save]`);
+        // Wait for the save itself (the route handler records it), not a fixed sleep.
+        for (let tries = 0; signInWrites.length === 0 && tries < 400; tries += 1)
+          await new Promise(resolve => setTimeout(resolve, 10));
         await settled(tab);
         expect(signInWrites, 'one save, with the picked account id').toEqual([
           { id: 'SIGNIN_1', body: { method: { kind: 'sso', name: 'Google', via: 'ACCOUNT_3' } } },

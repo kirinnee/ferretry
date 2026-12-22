@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, fullGrid, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -64,13 +64,15 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VARIANTS = [
+const ALL_VARIANTS = [
   { name: '390-light', width: 390, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, phone: true, scheme: 'dark' },
-  { name: '768-dark', width: 768, phone: false, scheme: 'dark' },
   { name: '1280-dark', width: 1_280, phone: false, scheme: 'dark' },
+  { name: '768-dark', width: 768, phone: false, scheme: 'dark' },
   { name: '1280-light', width: 1_280, phone: false, scheme: 'light' },
 ] as const;
+// Phone-light and desktop-dark, plus the 768 breakpoint (a width of its own, not a look); FY_VISUAL_GRID=full runs all five.
+const VARIANTS = fullGrid() ? ALL_VARIANTS : [...cells(ALL_VARIANTS), ALL_VARIANTS[3]];
 
 describe('the layout page groups', () => {
   for (const variant of VARIANTS) {

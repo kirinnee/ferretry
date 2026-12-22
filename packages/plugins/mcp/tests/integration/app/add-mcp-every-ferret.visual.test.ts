@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_ADD_MCP_EVERY_SHOTS_DIR ?? '';
@@ -22,6 +22,13 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 900, phone: true, modes: ['light', 'dark'] },
   { name: '1440', width: 1_440, height: 900, phone: false, modes: ['light'] },
 ] as const;
+/** The default run samples phone-light and the desktop; FY_VISUAL_GRID=full runs every width x mode. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport => viewport.modes.map(mode => ({ viewport, mode, width: viewport.width }))),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const modesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.mode);
 
 let browser: Browser;
 let directory = '';
@@ -104,8 +111,8 @@ const shoot = async (tab: Page, name: string): Promise<void> => {
 };
 
 describe('Add MCP server: Every ferret', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of viewport.modes) {
+  for (const viewport of VIEWPORTS_RUN)
+    for (const mode of modesFor(viewport)) {
       it(`default scope, a command server, at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, mode, 'default');

@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Locator } from 'playwright-core';
-import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -75,7 +75,8 @@ const keysOf = (list: Locator): Promise<string[]> =>
     .evaluateAll(rows => rows.map(row => (row as HTMLElement).dataset.sortableKey ?? ''));
 
 describe('the layout lists', () => {
-  for (const variant of VARIANTS) {
+  // The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four.
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: a row lifts under the pointer, drops in its new place, and no list is a text box`, async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: 900 },

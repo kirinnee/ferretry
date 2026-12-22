@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_ADD_MCP_RELOAD_SHOTS_DIR ?? '';
@@ -22,6 +22,10 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 900, phone: true },
   { name: '1280', width: 1_280, height: 800, phone: false },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x mode. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport => (['light', 'dark'] as const).map(mode => ({ viewport, mode, width: viewport.width }))),
+);
 
 let browser: Browser;
 let directory = '';
@@ -103,22 +107,21 @@ const insideTheScreen = async (tab: Page, selector: string, width: number): Prom
 };
 
 describe('Add MCP server: reload now or when each ferret is idle', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`shows the choice, then the question before restarting now, at ${viewport.name}, ${mode}`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await added(context, mode);
-        expect(await tab.locator('input[value="now"]').isChecked()).toBe(true);
-        await insideTheScreen(tab, '[data-add-mcp-when] .fy-choice-card, .fy-action-form__foot button', viewport.width);
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}.png`), fullPage: true });
-        await tab.locator('[data-add-mcp-reload]').click();
-        await tab.waitForSelector('[data-add-mcp-confirm]');
-        await insideTheScreen(tab, '[data-add-mcp-confirm], .fy-action-form__foot button', viewport.width);
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-confirm.png`), fullPage: true });
-        await context.close();
-      }, 60_000);
+  for (const { viewport, mode } of CELLS)
+    it(`shows the choice, then the question before restarting now, at ${viewport.name}, ${mode}`, async () => {
+      const context = await newContext(viewport, mode);
+      const tab = await added(context, mode);
+      expect(await tab.locator('input[value="now"]').isChecked()).toBe(true);
+      await insideTheScreen(tab, '[data-add-mcp-when] .fy-choice-card, .fy-action-form__foot button', viewport.width);
+      if (shotsDir !== '')
+        await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}.png`), fullPage: true });
+      await tab.locator('[data-add-mcp-reload]').click();
+      await tab.waitForSelector('[data-add-mcp-confirm]');
+      await insideTheScreen(tab, '[data-add-mcp-confirm], .fy-action-form__foot button', viewport.width);
+      if (shotsDir !== '')
+        await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-confirm.png`), fullPage: true });
+      await context.close();
+    }, 60_000);
 
   it('when idle there is no question', async () => {
     const context = await newContext(VIEWPORTS[0], 'light');
@@ -132,24 +135,23 @@ describe('Add MCP server: reload now or when each ferret is idle', () => {
 });
 
 describe('Add MCP server: the login preview speaks in names (L231a)', () => {
-  for (const viewport of VIEWPORTS)
-    for (const mode of ['light', 'dark'] as const)
-      it(`names the runtime and the profile, not their ids, at ${viewport.name}, ${mode}`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await context.newPage();
-        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${mode}`);
-        await tab.getByRole('textbox', { name: 'Name' }).fill('sentry');
-        await tab.getByRole('textbox', { name: 'Command' }).fill('npx -y @example/mcp-server');
-        await tab.waitForSelector('[data-add-mcp-preview="login"]');
-        await settled(tab);
-        const preview = (await tab.locator('[data-add-mcp-preview="login"]').innerText()).replaceAll('\n', ' ');
-        expect(preview).toContain('Your Claude setup');
-        expect(preview).toContain('Claude · signed in on this machine');
-        expect(preview).not.toContain('claude-default');
-        expect(preview).not.toContain('claude-you');
-        await insideTheScreen(tab, '[data-add-mcp-preview="login"]', viewport.width);
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-preview.png`), fullPage: true });
-        await context.close();
-      }, 60_000);
+  for (const { viewport, mode } of CELLS)
+    it(`names the runtime and the profile, not their ids, at ${viewport.name}, ${mode}`, async () => {
+      const context = await newContext(viewport, mode);
+      const tab = await context.newPage();
+      await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${mode}`);
+      await tab.getByRole('textbox', { name: 'Name' }).fill('sentry');
+      await tab.getByRole('textbox', { name: 'Command' }).fill('npx -y @example/mcp-server');
+      await tab.waitForSelector('[data-add-mcp-preview="login"]');
+      await settled(tab);
+      const preview = (await tab.locator('[data-add-mcp-preview="login"]').innerText()).replaceAll('\n', ' ');
+      expect(preview).toContain('Your Claude setup');
+      expect(preview).toContain('Claude · signed in on this machine');
+      expect(preview).not.toContain('claude-default');
+      expect(preview).not.toContain('claude-you');
+      await insideTheScreen(tab, '[data-add-mcp-preview="login"]', viewport.width);
+      if (shotsDir !== '')
+        await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-preview.png`), fullPage: true });
+      await context.close();
+    }, 60_000);
 });

@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -71,7 +71,8 @@ const VARIANTS = [
 ] as const;
 
 describe('the Layout page says where a change is saved once', () => {
-  for (const variant of VARIANTS) {
+  // The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four.
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: the nav files Layout with this device's look and the page saves on this device first`, async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: variant.height },
