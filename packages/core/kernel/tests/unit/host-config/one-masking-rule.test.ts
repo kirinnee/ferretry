@@ -20,7 +20,7 @@ import { createConfigFiles } from '../../../host/config/service.ts';
 import { shownConfigText } from '../../../host/config/shown-text.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
-import { HIDDEN, fileDef, mcpDef } from './masked-support.ts';
+import { HIDDEN, fileDef, mcpDef, openDef } from './masked-support.ts';
 import { captureLog, HOME, manualClock, TEST_ETAG_KEY } from './support.ts';
 
 const FILE = `${HOME}/config/mcp/srv.yaml`;
@@ -220,14 +220,29 @@ describe('ids follow the one rule at the doors', () => {
 describe('a cut value still written elsewhere withholds the file (the net under the mask)', () => {
   const ID = '0b6c1a52-9f0e-4d7a-8c3b-5e2f1a9d7c40';
   const V = PLANTS.second;
+  const R = PLANTS.first;
+  /** 30 characters: shorter than a key-like run, longer than the part a net needs to find. */
+  const L = 'Tq8Wd3Yx6Kb1Vn5Gs9Jf2Mh7Rc4Pz0';
+  const quoted = (text: string): string => JSON.stringify(text);
+  /** A value with no blank in it that the mask cuts whole: a URL with a password and an id in its path. */
+  const url = `https://user:${V}@example.org/${ID}`;
   const cases: Readonly<Record<string, string>> = {
-    'a comment holds it': `# kept: ${V}\ncommand: srv\nnote: srv --token ${V} --id ${ID}\n`,
-    'another key holds it': `command: srv\nnote: srv --token ${V} --id ${ID}\nurl: https://example.org/${V}\n`,
-    'a URL holds it with an id in its path': `# kept: ${V}\ncommand: srv\nurl: https://user:${V}@example.org/${ID}\n`,
+    // The cut value is also written elsewhere, and what the mask cut it from is cut whole: only the cutter's own part is left to search.
+    'a comment holds it': `# kept: ${V}\ncommand: srv\nurl: ${url}\n`,
+    'another key holds it': `command: srv\nurl: ${url}\nnote: https://example.org/${V}\n`,
+    'a list item holds it': `args:\n  - ${url}\n  - ${V}\n`,
+    // A part of 30 characters stays readable once the run in the text with blanks is cut: the net still sees it whole.
+    'a flag value is repeated in a text with blanks': `note: srv --token ${L}.${R}\nother: ${quoted(`use ${L}.${R} here`)}\n`,
+    'a password with a blank is repeated': `env:\n  DB_PASSWORD: ${quoted(`${L.slice(0, 20)} ${R}`)}\nother: ${quoted(`it is ${L.slice(0, 20)} ${R} ok`)}\n`,
+    'a URL password is repeated': `url: ${quoted(`https://u:${L}.${R}@example.org/x`)}\nother: ${quoted(`use ${L}.${R} here`)}\n`,
+    'a list flag value is repeated': `args: [--token, ${L}.${R}]\nother: ${quoted(`use ${L}.${R} here`)}\n`,
+    // A value the write rule still calls a raw flag secret after the one predicate cut the run in it.
+    'a glued value is cut short': `note: ${quoted(`srv API_KEY=a,Qx7!${R} x`)}\n`,
+    'a value with a low-entropy part is cut short': `note: ${quoted(`srv API_KEY=a,hunterhunter22,${R} x`)}\n`,
   };
   for (const [which, text] of Object.entries(cases))
     test(`the mask withholds the file when ${which}`, () => {
-      const result = shownConfigText(fileDef, 'servers.yaml', text, 'fy');
+      const result = shownConfigText(openDef, 'open.yaml', text, 'fy');
       expect([which, result]).toEqual([which, { kind: 'withheld', reason: 'unmaskable' }]);
     });
 });

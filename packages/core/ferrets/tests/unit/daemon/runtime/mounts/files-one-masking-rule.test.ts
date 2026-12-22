@@ -116,7 +116,14 @@ describe('ids and hashes follow the one rule on the Files page', () => {
 });
 
 describe('a source file that names a sealed field stays readable and editable', () => {
-  for (const line of ['iv: Uint8Array;', 'ciphertext: Uint8Array', 'ciphertext: Base64Schema', 'const iv = 12;'])
+  for (const line of [
+    'iv: Uint8Array;',
+    'ciphertext: Uint8Array',
+    'ciphertext: Base64Schema',
+    'iv: initializationVector,',
+    'iv: InitializationVector;',
+    'const iv = 12;',
+  ])
     test(`the read of "${line}" is not masked`, async () => {
       const text = `type Sealed = {\n  ${line}\n};\n`;
       const body = await mount(text).read();
@@ -124,4 +131,13 @@ describe('a source file that names a sealed field stays readable and editable', 
       expect(body.readOnly).toBeUndefined();
       expect(typeof body.version).toBe('string');
     });
+});
+
+describe('a sealed field name in front of another assignment', () => {
+  test('a chained assignment still hides the last value', async () => {
+    const value = 'Zk3pQ9vXw2LmN7rT';
+    const body = await mount(`iv = Database16Password = "${value}"\n`).read();
+    expect(JSON.stringify(body).includes(value)).toBe(false);
+    expect(body.readOnly).toBe('masked');
+  });
 });

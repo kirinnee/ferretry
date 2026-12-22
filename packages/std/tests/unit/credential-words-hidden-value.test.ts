@@ -73,6 +73,12 @@ describe('the readable-names option', () => {
     ])
       expect([value, hiddenValue('note', value, 'show', 'show')]).toEqual([value, true]);
   });
+  it('judges the rest of a store path after its hash', () => {
+    expect(hiddenValue('note', '/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-python3-3.13.7', 'show', 'show')).toBe(
+      false,
+    );
+    expect(hiddenValue('note', `/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-${KEYLIKE}`, 'show', 'show')).toBe(true);
+  });
   it('does not leave a hash readable by showing names alone', () =>
     expect(hiddenValue('note', HASH40, 'hide', 'show')).toBe(true));
   it('does not leave a name readable by showing ids alone', () =>
