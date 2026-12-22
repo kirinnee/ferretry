@@ -10,13 +10,16 @@ import type { CommandGroup, CommandTree } from '../../../contract/index.ts';
 import {
   awayLine,
   EMPTY_TEXT,
-  filterLine,
+  filterSummary,
   filterTree,
   firstOpen,
+  kindIsOn,
   kindName,
   legendLine,
   NO_FILTER,
+  numbersLine,
   programTable,
+  toggleKind,
   type TreeFilter,
   type TreeOrder,
   type TreeRow,
@@ -58,7 +61,7 @@ function Row({
   readonly withTime: boolean;
   readonly toggle: () => void;
 }) {
-  const toggles = row.kind !== 'not-told';
+  const toggles = row.openable;
   return (
     <tr data-depth={row.depth} data-open={row.open ? '' : undefined} data-tree-kind={row.kind} data-tree-row={row.id}>
       <td style={{ '--indent': row.depth } as CSSProperties}>
@@ -71,21 +74,18 @@ function Row({
           ) : (
             <span className="tm-plain">{row.label}</span>
           )}
-          {row.away === undefined ? null : (
-            <span className="tm-mark" data-tree-away="" title={row.away}>
-              outside work
-              <span className="sr-only">. {row.away}</span>
-            </span>
-          )}
           <small className="tm-share">{row.sharePct}</small>
         </span>
         <span aria-hidden="true" className="tm-bar">
           <i className="tm-bar-own" style={{ width: pctWidth(row.ownFrac) }} />
           <i className="tm-bar-wait" style={{ width: pctWidth(row.waitFrac) }} />
         </span>
+        <span className="tm-line" data-tree-line="">
+          {numbersLine(row)}
+        </span>
       </td>
       {withTime ? <Cell label="Time">{row.time}</Cell> : null}
-      <Cell label="On its own">{row.own}</Cell>
+      <Cell label="Itself">{row.own}</Cell>
       <Cell label="Processor">{row.cpu}</Cell>
       <Cell label="Memory">{row.memory}</Cell>
       <Cell label="Runs">{row.runs}</Cell>
@@ -108,7 +108,7 @@ function Table({
   const heads = [
     view === 'kind' ? 'Kind of work' : 'Program',
     ...(withTime ? ['Time'] : []),
-    'On its own',
+    'Itself',
     'Processor',
     'Memory',
     'Runs',
@@ -148,20 +148,15 @@ function Filter({
   readonly filter: TreeFilter;
   readonly change: (next: TreeFilter) => void;
 }) {
-  const tick = (kind: CommandGroup): void => {
-    const next = new Set(filter.kinds);
-    if (!next.delete(kind)) next.add(kind);
-    change({ ...filter, kinds: next });
-  };
   return (
     <div className="tm-filter" data-tree-filter="" role="group" aria-label="Filter">
       <div className="tm-ticks">
         {kinds.map(kind => (
           <button
-            aria-pressed={filter.kinds.has(kind)}
+            aria-pressed={kindIsOn(filter, kind)}
             className="tm-tick"
             key={kind}
-            onClick={() => tick(kind)}
+            onClick={() => change(toggleKind(filter, kind, kinds))}
             type="button"
           >
             {kindName(kind)}
@@ -188,6 +183,7 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
   const [view, setView] = useState<TreeView>('kind');
   const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => firstOpen(tree));
+  const [panel, setPanel] = useState(false);
   const shown = useMemo(() => filterTree(tree, filter), [tree, filter]);
   const typed = filter.program.trim() !== '';
   const rows = useMemo(
@@ -212,7 +208,6 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
     );
   const sentence = treeSentence(shown, filter);
   const away = awayLine(shown);
-  const line = filterLine(filter);
   return (
     <div data-command-tree="">
       {sentence === undefined ? null : (
@@ -223,13 +218,22 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
       <div className="tm-controls">
         <SegmentedChoice label="View" layout="fit" onChange={setView} options={VIEW} size="sm" value={view} />
         <SegmentedChoice label="Order" layout="fit" onChange={setOrder} options={ORDER} size="sm" value={order} />
+        <button
+          aria-controls="tm-filter-panel"
+          aria-expanded={panel}
+          className="tm-filter-toggle"
+          data-tree-filter-toggle=""
+          onClick={() => setPanel(!panel)}
+          type="button"
+        >
+          {filterSummary(filter)}
+        </button>
       </div>
-      <Filter change={setFilter} filter={filter} kinds={tree.groups.map(group => group.group)} />
-      {line === undefined ? null : (
-        <p className="tm-cap" data-tree-filter-line="">
-          {line}
-        </p>
-      )}
+      {panel ? (
+        <div id="tm-filter-panel">
+          <Filter change={setFilter} filter={filter} kinds={tree.groups.map(group => group.group)} />
+        </div>
+      ) : null}
       {away === undefined ? null : (
         <p className="tm-cap tm-away" data-tree-away-line="">
           {away}
@@ -246,7 +250,12 @@ export function CommandTreeBody({ tree }: { readonly tree: CommandTree }) {
           </button>
         </p>
       ) : (
-        <Table flip={flip} order={order} rows={rows} view={view} />
+        <>
+          <p aria-hidden="true" className="tm-timehead">
+            {view === 'kind' ? 'Time' : 'Itself'}
+          </p>
+          <Table flip={flip} order={order} rows={rows} view={view} />
+        </>
       )}
       {note === undefined ? null : <p className="tm-cap">{note}</p>}
     </div>

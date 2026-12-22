@@ -88,10 +88,11 @@ for (const width of [390, 1_280] as const)
             );
             await picture(page, name('5-by-program'), scale);
             await page.getByRole('radio', { name: 'By kind of work' }).click();
-            await page.locator('[data-tree-filter] button:has-text("Tests")').click();
+            await page.locator('[data-tree-filter-toggle]').click();
+            await page.locator('[data-tree-filter] button:has-text("Type checks")').click();
             await settled(page);
             await picture(page, name('6-filter-kind'), scale);
-            await page.locator('[data-tree-filter] button:has-text("Tests")').click();
+            await page.locator('[data-tree-filter] button:has-text("Type checks")').click();
             await page.locator('[data-tree-filter] input').fill('nix');
             await settled(page);
             expect(await sideways(page)).toBe(0);

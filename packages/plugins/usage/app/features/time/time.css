@@ -465,8 +465,9 @@
   color: var(--muted);
 }
 .tm-find input {
-  flex: 1;
-  min-width: 0;
+  flex: none;
+  width: 240px;
+  max-width: 100%;
   min-height: 36px;
   padding: 0 var(--gap-md);
   border: 1px solid var(--border);
@@ -485,7 +486,7 @@
   cursor: pointer;
 }
 .tm-away {
-  color: var(--warn);
+  color: var(--muted);
 }
 .tm-tname {
   display: flex;
@@ -529,13 +530,24 @@
 .tm-chev[data-open] {
   transform: rotate(90deg);
 }
-.tm-mark {
-  flex: none;
-  padding: 0 var(--gap-xs);
-  border: 1px solid var(--warn);
+.tm-filter-toggle {
+  min-height: 36px;
+  padding: 0 var(--gap-md);
+  border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  color: var(--warn);
-  font-size: var(--text-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.tm-filter-toggle[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.tm-line,
+.tm-timehead {
+  display: none;
 }
 .tm-bar {
   display: flex;
@@ -589,10 +601,23 @@
     align-self: center;
     text-align: right;
   }
-  .tm-pt.tm-tree tr:not([data-open]) td:nth-child(n + 3) {
+  .tm-pt.tm-tree td:nth-child(n + 3) {
     display: none;
   }
-  .tm-pt.tm-tree tr[data-open] td:nth-child(n + 3) {
-    padding-top: var(--gap-xs);
+  .tm-pt.tm-tree td:nth-child(2)::before {
+    display: none;
+  }
+  .tm-line {
+    display: block;
+    margin: 0 0 var(--gap-xs) 22px;
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+  .tm-timehead {
+    display: block;
+    margin: var(--gap-sm) 0 0;
+    text-align: right;
+    color: var(--muted);
+    font-size: var(--text-xs);
   }
 }

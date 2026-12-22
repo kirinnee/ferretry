@@ -55,7 +55,7 @@ export const TREE: CommandTree = {
       runs: 12,
       wallMs: min(48),
       cpuMs: sec(1_460),
-      away: 3,
+      away: 12,
       nodes: [
         node(['direnv'], 2, 47, 4, 40_000_000, 12),
         node(['direnv', 'bash'], 1, 46, 1, 30_000_000, 12),

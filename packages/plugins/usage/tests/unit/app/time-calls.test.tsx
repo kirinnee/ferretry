@@ -180,6 +180,18 @@ describe('usage#0 Time: the command tree', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
   const say = (view: Held): string => nbsp(view.container.querySelector('[data-tree-say]')?.textContent);
+  const panel = (view: Held) =>
+    interact(() => (view.container.querySelector('[data-tree-filter-toggle]') as HTMLElement).click());
+  const tick = (view: Held, kind: string) =>
+    interact(() =>
+      (
+        [...view.container.querySelectorAll('[data-tree-filter] button')].find(
+          each => each.textContent === kind,
+        ) as HTMLElement
+      ).click(),
+    );
+  const toggleText = (view: Held): string | undefined =>
+    view.container.querySelector('[data-tree-filter-toggle]')?.textContent ?? undefined;
 
   it('starts closed with one line that says the answer, and mounts nothing of the tree', async () => {
     fresh();
@@ -187,7 +199,7 @@ describe('usage#0 Time: the command tree', () => {
     const fold = view.container.querySelector('[data-fold="command-tree"]') as HTMLElement;
     expect(fold.querySelector('[data-fold-toggle]')?.getAttribute('aria-expanded')).toBe('false');
     expect(nbsp(fold.querySelector('[data-fold-summary]')?.textContent)).toBe(
-      'Type checks took 48 min. bun itself: about 31 min of it.',
+      'Type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.',
     );
     expect(view.container.querySelector('[data-command-tree]')).toBeNull();
     await view.unmount();
@@ -197,22 +209,26 @@ describe('usage#0 Time: the command tree', () => {
     fresh();
     const { view } = await opened(timeCalls({ tree: TREE }));
     await toggle(view);
-    expect(say(view)).toBe('Type checks took 48 min. bun itself: about 31 min of it.');
+    expect(say(view)).toBe('Type checks took 48 min: bun itself about 31 min, nix 8 min, direnv 4 min.');
     expect(view.container.querySelectorAll('[data-tree-table]')).toHaveLength(1);
     expect(rowIds(view)).toEqual(['kind:typecheck', 'typecheck|direnv', 'typecheck|#told', 'kind:test']);
     expect([...view.container.querySelectorAll('[data-tree-table] th')].map(each => each.textContent)).toEqual([
       'Kind of work',
       'Time',
-      'On its own',
+      'Itself',
       'Processor',
       'Memory',
       'Runs',
     ]);
     expect(view.container.querySelector('[data-tree-away-line]')?.textContent).toBe(
-      'In 3 of 17 runs nix, docker, ssh or aws did work outside the ferret. That work is not measured here.',
+      'nix, docker, ssh and aws can have work done outside the ferret (12 of 17 runs used one of them). That part is not measured.',
     );
-    expect(row(view, 'kind:typecheck').querySelector('[data-tree-away]')?.textContent).toContain('outside work');
-    expect(row(view, 'kind:test').querySelector('[data-tree-away]')).toBeNull();
+    expect(view.container.querySelector('[data-tree-away]')).toBeNull(); // never an alarm on a row
+    expect(nbsp(row(view, 'typecheck|direnv').querySelector('[data-tree-line]')?.textContent)).toContain(
+      'processor 2 s',
+    );
+    expect(view.container.querySelector('[data-tree-filter]')).toBeNull(); // the filter is closed at first
+    expect(toggleText(view)).toBe('Filter');
     expect(view.container.querySelector('[data-tree-legend]')?.textContent).toContain('Solid bar');
     expect(opener(view, 'kind:typecheck').getAttribute('aria-expanded')).toBe('true');
     expect(opener(view, 'kind:test').getAttribute('aria-expanded')).toBe('false');
@@ -235,6 +251,7 @@ describe('usage#0 Time: the command tree', () => {
     expect(rowIds(view)).toContain('test|bash');
     await interact(() => opener(view, 'kind:typecheck').click());
     expect(rowIds(view)).not.toContain('typecheck|direnv');
+    expect(row(view, 'kind:test').querySelector('button')).not.toBeNull();
     await view.unmount();
   });
 
@@ -244,7 +261,7 @@ describe('usage#0 Time: the command tree', () => {
     await toggle(view);
     await choose(view.container, 'By processor');
     expect(rowIds(view).filter(id => id.startsWith('kind:'))).toEqual(['kind:test', 'kind:typecheck']);
-    expect(view.container.querySelector('[data-tree-legend]')?.textContent).toStartWith('Bar: processor time');
+    expect(view.container.querySelector('[data-tree-legend]')?.textContent).toStartWith('Solid bar: processor time');
     await view.unmount();
   });
 
@@ -256,7 +273,7 @@ describe('usage#0 Time: the command tree', () => {
     expect(rowIds(view)[0]).toBe('word:bun');
     expect(
       [...view.container.querySelectorAll('[data-tree-table="program"] th')].map(each => each.textContent),
-    ).toEqual(['Program', 'On its own', 'Processor', 'Memory', 'Runs']);
+    ).toEqual(['Program', 'Itself', 'Processor', 'Memory', 'Runs']);
     await interact(() => opener(view, 'word:bun').click());
     expect(rowIds(view).slice(0, 3)).toEqual(['word:bun', 'word:bun|typecheck', 'word:bun|test']);
     expect(view.container.querySelector('[data-tree-legend]')?.textContent).toContain('over all kinds of work');
@@ -267,13 +284,19 @@ describe('usage#0 Time: the command tree', () => {
     fresh();
     const { view } = await opened(timeCalls({ tree: TREE }));
     await toggle(view);
-    await choose(view.container.querySelector('[data-tree-filter]') as HTMLElement, 'Tests');
-    expect(say(view)).toStartWith('Tests took 21 min.');
-    expect(view.container.querySelector('[data-tree-filter-line]')?.textContent).toContain('Showing tests.');
+    await panel(view);
+    expect(
+      [...view.container.querySelectorAll('[data-tree-filter] button')].map(each => each.getAttribute('aria-pressed')),
+    ).toEqual(['true', 'true']); // every kind starts on
+    await tick(view, 'Type checks'); // switched off: tests are what is left
+    expect(say(view)).toStartWith('Tests took 21 min');
+    expect(toggleText(view)).toBe('Filter: tests');
     expect(rowIds(view).filter(id => id.startsWith('kind:'))).toEqual(['kind:test']);
     expect(view.container.querySelector('[data-tree-away-line]')).toBeNull();
-    await choose(view.container.querySelector('[data-tree-filter]') as HTMLElement, 'Tests'); // ticked again: all kinds
-    expect(view.container.querySelector('[data-tree-filter-line]')).toBeNull();
+    await tick(view, 'Tests'); // the last one on stays on
+    expect(rowIds(view).filter(id => id.startsWith('kind:'))).toEqual(['kind:test']);
+    await tick(view, 'Type checks'); // all on again: no filter
+    expect(toggleText(view)).toBe('Filter');
     await type(view, 'nix');
     expect(rowIds(view)).toEqual([
       'kind:typecheck',
@@ -281,8 +304,8 @@ describe('usage#0 Time: the command tree', () => {
       'typecheck|direnv>bash',
       'typecheck|direnv>bash>nix',
     ]);
-    expect(view.container.querySelector('[data-tree-filter-line]')?.textContent).toContain('programs named “nix”');
-    expect(say(view)).toContain('nix itself');
+    expect(toggleText(view)).toBe('Filter: nix');
+    expect(say(view)).toContain('nix itself about 8 min');
     await type(view, 'zzz');
     expect(view.container.querySelector('[data-tree-none]')?.textContent).toContain('Nothing matches this filter.');
     await interact(() => (view.container.querySelector('.tm-clear') as HTMLElement).click());
