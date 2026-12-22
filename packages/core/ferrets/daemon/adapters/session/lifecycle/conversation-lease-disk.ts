@@ -7,6 +7,7 @@ import {
   type ConversationLeaseDisk,
   type HistoryHarness,
   MAX_LEASE_BYTES,
+  type ProcessProbe,
 } from '../../../../contract/conversation-lease.ts';
 import { ConversationLeaseFiles } from '../../../../contract/state.ts';
 import { type ConversationLeaseLock, loadConversationLeaseLock } from './conversation-lease-lock.ts';
@@ -23,6 +24,8 @@ export interface LeaseWaitClock {
 /** Tells one run of a pid apart from a later process that reuses the number; `undefined` when the pid is gone. */
 export interface LeaseProcessStarts {
   startOf(pid: number): Promise<number | undefined>;
+  /** `gone` only when the host answered there is no such process; an error is `unknown`. */
+  probe(pid: number): Promise<ProcessProbe>;
 }
 
 export interface ConversationLeaseDiskOptions {
@@ -168,6 +171,10 @@ export class ConversationLeaseStateDisk implements ConversationLeaseDisk {
 
   startOf(pid: number): Promise<number | undefined> {
     return this.processes.startOf(pid);
+  }
+
+  probe(pid: number): Promise<ProcessProbe> {
+    return this.processes.probe(pid);
   }
 
   /**

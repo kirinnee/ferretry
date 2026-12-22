@@ -7,6 +7,7 @@ import {
   type ConversationLeaseDisk,
   type HistoryHarness,
   MAX_LEASE_BYTES,
+  type ProcessProbe,
 } from '../../../contract/conversation-lease.ts';
 import { ConversationLeaseFiles } from '../../../contract/state.ts';
 import { type FileLock, loadFileLock } from './file-lock.ts';
@@ -134,6 +135,10 @@ export class StateLeaseDisk implements ConversationLeaseDisk {
 
   startOf(pid: number): Promise<number | undefined> {
     return this.processes.startOf(pid);
+  }
+
+  probe(pid: number): Promise<ProcessProbe> {
+    return this.processes.probe(pid);
   }
 
   private leasePath(harness: HistoryHarness, conversation: ConversationId): string {

@@ -429,6 +429,33 @@ describe('HostProcessStarts', () => {
     should(ended).be.undefined();
   });
 
+  it('should probe: running with its start for a live process, gone once it has ended', async () => {
+    // Arrange
+    const child = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' });
+    const running = await real.probe(child.pid);
+    child.kill();
+    await child.exited;
+
+    // Act
+    const ended = await real.probe(child.pid);
+
+    // Assert
+    should(running.state).equal('running');
+    should(ended).eql({ state: 'gone' });
+  });
+
+  it('should probe unknown, not gone, when the process table cannot be read or the pid is not a pid', async () => {
+    // Arrange: a /proc root that is a file, so every stat read fails with something other than "no such process".
+    const folder = await temp('fy-proc-');
+    await writeFile(join(folder, 'proc'), 'x');
+    const broken = new HostProcessStarts('linux', join(folder, 'proc'));
+
+    // Assert
+    if (process.platform === 'linux') should(await broken.probe(process.pid)).eql({ state: 'unknown' });
+    should(await real.probe(0)).eql({ state: 'unknown' });
+    should(await real.probe(1.5)).eql({ state: 'unknown' });
+  });
+
   it('should answer nothing for a pid that is not a pid', async () => {
     // Assert
     should(await real.startOf(0)).be.undefined();

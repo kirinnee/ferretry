@@ -91,3 +91,58 @@ describe('processIncarnationFor', () => {
     await should(subject.startOf(1)).rejectedWith(/sessions cannot start on freebsd/u);
   });
 });
+
+describe('processIncarnationFor probe', () => {
+  const failing = (code: string) => ({
+    platform: 'linux',
+    procFile: async () => {
+      throw Object.assign(new Error(code), { code });
+    },
+  });
+
+  it('should say a Linux process is running, with its start, or running with none when the start cannot be read', async () => {
+    // Arrange
+    const readable = { platform: 'linux', procFile: async () => STAT };
+    const unreadable = { platform: 'linux', procFile: async () => 'garbage' };
+
+    // Act / Assert
+    should(await processIncarnationFor(readable, never).probe(4242)).eql({ state: 'running', start: 987654 });
+    should(await processIncarnationFor(unreadable, never).probe(4242)).eql({ state: 'running', start: undefined });
+  });
+
+  it('should say gone only when the host says there is no such process, and unknown for any other error', async () => {
+    // Act / Assert
+    should(await processIncarnationFor(failing('ENOENT'), never).probe(4242)).eql({ state: 'gone' });
+    should(await processIncarnationFor(failing('ESRCH'), never).probe(4242)).eql({ state: 'gone' });
+    should(await processIncarnationFor(failing('EACCES'), never).probe(4242)).eql({ state: 'unknown' });
+    should(await processIncarnationFor(failing('EMFILE'), never).probe(4242)).eql({ state: 'unknown' });
+    should(await processIncarnationFor(failing('ENOENT'), never).probe(-1)).eql({ state: 'unknown' });
+  });
+
+  it('should read ps on macOS: a start when it answers, gone when ps says nothing is there, unknown otherwise', async () => {
+    // Arrange
+    const ps = (result: { exitCode: number; stdout: string } | Error): IncarnationSpawn => ({
+      run: (async () => {
+        if (result instanceof Error) throw result;
+        return result;
+      }) as never,
+    });
+    const host = { platform: 'darwin', procFile: never.run as never };
+
+    // Act / Assert
+    should(await processIncarnationFor(host, ps({ exitCode: 0, stdout: 'Sat Sep  6 18:48:09 2026\n' })).probe(77)).eql({
+      state: 'running',
+      start: Date.parse('2026-09-06T18:48:09Z') / 1000,
+    });
+    should(await processIncarnationFor(host, ps({ exitCode: 1, stdout: '' })).probe(77)).eql({ state: 'gone' });
+    should(await processIncarnationFor(host, ps({ exitCode: 2, stdout: '' })).probe(77)).eql({ state: 'unknown' });
+    should(await processIncarnationFor(host, ps(new Error('no ps'))).probe(77)).eql({ state: 'unknown' });
+  });
+
+  it('should confirm nothing on a platform it cannot prove processes on', async () => {
+    // Act / Assert
+    should(await processIncarnationFor({ platform: 'freebsd', procFile: never.run as never }, never).probe(1)).eql({
+      state: 'unknown',
+    });
+  });
+});

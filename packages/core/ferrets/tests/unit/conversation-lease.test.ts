@@ -12,13 +12,16 @@ import {
   type ConversationLeaseRecord,
   ConversationLeaseRecordSchema,
   ConversationLeaseStore,
+  sweepVerdict,
   conversationFromArguments,
   conversationLeaseRefusal,
   decideConversationLease,
   HISTORY_CLAIM_HELD_EXIT_CODE,
   type HistoryHarness,
+  type ProcessProbe,
   MAX_LEASE_BYTES,
-  type ConversationStanding,
+  type SweepStanding,
+  type SweepStandingOf,
 } from '../../contract/conversation-lease.ts';
 
 const CONVERSATION = ConversationIdSchema.parse('0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21');
@@ -377,6 +380,11 @@ class FakeDisk implements ConversationLeaseDisk {
   private readonly hold = new AsyncLocalStorage<{ reads: number }>();
   private queue: Promise<unknown> = Promise.resolve();
 
+  /** Whether the running code is inside a hold of the lock (not merely while another claimant holds it). */
+  insideHold(): boolean {
+    return this.hold.getStore() !== undefined;
+  }
+
   /** Holds are one at a time, as the real lock makes them. */
   async exclusive<T>(harness: HistoryHarness, work: () => Promise<T>): Promise<T> {
     this.beforeLock?.();
@@ -396,8 +404,17 @@ class FakeDisk implements ConversationLeaseDisk {
     return await turn;
   }
 
+  /** Keys (`harness/conversation`) whose read or removal throws, as a disk that fails on one file would. */
+  readonly failingReads = new Set<string>();
+  readonly failingRemovals = new Set<string>();
+  /** What a probe answers for a pid, over the default (the `running` table). */
+  readonly probes = new Map<number, ProcessProbe>();
+  /** How many probes were made while a hold of the lock was open: a sweep may make none. */
+  probesUnderLock = 0;
+
   async read(harness: HistoryHarness, conversation: ConversationId): Promise<string | undefined> {
     this.calls.push(`read ${harness}/${conversation} locked=${String(this.locks)}`);
+    if (this.failingReads.has(`${harness}/${conversation}`)) throw new Error('the lease could not be read');
     const counter = this.hold.getStore();
     if (counter !== undefined) counter.reads += 1;
     return this.files.get(`${harness}/${conversation}`);
@@ -410,6 +427,7 @@ class FakeDisk implements ConversationLeaseDisk {
 
   async remove(harness: HistoryHarness, conversation: ConversationId): Promise<void> {
     this.calls.push(`remove ${harness}/${conversation} locked=${String(this.locks)}`);
+    if (this.failingRemovals.has(`${harness}/${conversation}`)) throw new Error('the lease could not be removed');
     this.files.delete(`${harness}/${conversation}`);
   }
 
@@ -424,6 +442,13 @@ class FakeDisk implements ConversationLeaseDisk {
   async modifiedAt(harness: HistoryHarness, conversation: ConversationId): Promise<number | undefined> {
     const key = `${harness}/${conversation}`;
     return this.files.has(key) ? (this.modified.get(key) ?? NOW.getTime()) : undefined;
+  }
+  async probe(pid: number): Promise<ProcessProbe> {
+    if (this.insideHold()) this.probesUnderLock += 1;
+    const answer = this.probes.get(pid);
+    if (answer !== undefined) return answer;
+    const start = this.running.get(pid);
+    return start === undefined ? { state: 'gone' } : { state: 'running', start };
   }
   async startOf(pid: number): Promise<number | undefined> {
     return this.running.get(pid);
@@ -618,8 +643,9 @@ const idOf = (n: number): ConversationId => ConversationIdSchema.parse(`c${Strin
 const yieldTurn = async (): Promise<void> => {
   await Bun.sleep(0);
 };
+const daysAgo = (days: number): number => NOW.getTime() - days * DAY_MS;
 
-/** A lease for `conversation` in the pool, written `modified` ms (epoch) ago-or-so. */
+/** A lease for `conversation` in the pool, last written at `modified` (epoch ms). */
 function put(
   disk: FakeDisk,
   conversation: ConversationId,
@@ -630,8 +656,14 @@ function put(
   disk.modified.set(`claude/${conversation}`, modified);
 }
 
+/** What this home says of each session; one it does not name has no record. */
+const standingOf =
+  (answers: Record<string, SweepStanding>): SweepStandingOf =>
+  async session =>
+    answers[session] ?? 'no-record';
+
 describe('ConversationLeaseStore.releaseSession with a large pool', () => {
-  it('should hold the lock for a few reads at most, and let a claim in, while 15,000 leases are released and swept', async () => {
+  it('should hold the lock for a batch of reads at most, with no lookup under it, while 15,000 leases are released and swept', async () => {
     // Arrange
     const disk = new FakeDisk();
     for (let n = 0; n < 15_000; n += 1) put(disk, idOf(n), { pid: 4_000_000 + n }, TWO_DAYS_AGO);
@@ -646,7 +678,7 @@ describe('ConversationLeaseStore.releaseSession with a large pool', () => {
       finished.push('release');
       return released;
     });
-    const sweeping = store.sweep(unknown, { pause: yieldTurn }).then(removed => {
+    const sweeping = store.sweep(standingOf({ 's-1': 'ended' }), { pause: yieldTurn }).then(removed => {
       finished.push('sweep');
       return removed;
     });
@@ -664,7 +696,8 @@ describe('ConversationLeaseStore.releaseSession with a large pool', () => {
     should(finished.indexOf('claim')).be.below(finished.indexOf('sweep'));
     should([...released].sort()).eql([...own].sort());
     should(removed).equal(15_000);
-    should(Math.max(...disk.readsPerHold)).be.belowOrEqual(50);
+    should(Math.max(...disk.readsPerHold)).be.belowOrEqual(20);
+    should(disk.probesUnderLock).equal(0);
   });
 
   it('should free only the leases the session holds, one short hold of the lock each', async () => {
@@ -699,31 +732,112 @@ describe('ConversationLeaseStore.releaseSession with a large pool', () => {
     should(released).eql([]);
     should(stored(disk).holder.session).equal('s-2');
   });
+
+  it('should release the rest, and answer what it released, when one lease cannot be read or removed', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(idOf);
+    for (const id of ids) put(disk, id, { pid: 10, session: 's-1' }, NOW.getTime());
+    disk.failingReads.add(`claude/${ids[2]}`);
+    disk.failingRemovals.add(`claude/${ids[6]}`);
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const released = await store.releaseSession('s-1');
+
+    // Assert
+    should([...released].sort()).eql(ids.filter((_, index) => index !== 2 && index !== 6).sort());
+    should(disk.files.has(`claude/${ids[2]}`)).be.true();
+    should(disk.files.has(`claude/${ids[6]}`)).be.true();
+  });
+});
+
+describe('sweepVerdict', () => {
+  const holder = { pid: 10, start: 5 };
+  const dead = { state: 'gone' } as const;
+
+  it('should keep a lease whose session this home knows to be live, however old', () => {
+    // Assert
+    should(sweepVerdict(lease({ ...holder, session: 's' }), 400 * DAY_MS, 'live', dead)).be.false();
+  });
+
+  it('should remove a lease of an ended session once it is a day old, and not before', () => {
+    // Assert
+    should(sweepVerdict(lease({ ...holder, session: 's' }), 2 * DAY_MS, 'ended', undefined)).be.true();
+    should(sweepVerdict(lease({ ...holder, session: 's' }), DAY_MS / 2, 'ended', undefined)).be.false();
+  });
+
+  it('should never remove a lease whose session this home has no record of, whatever its age and process', () => {
+    // Assert
+    should(sweepVerdict(lease({ ...holder, session: 's' }), 31 * DAY_MS, 'no-record', dead)).be.false();
+  });
+
+  it('should keep a lease whose session record could not be read', () => {
+    // Assert
+    should(sweepVerdict(lease({ ...holder, session: 's' }), 31 * DAY_MS, 'unreadable', dead)).be.false();
+  });
+
+  it('should remove a terminal lease only when its process is CONFIRMED gone and it is a day old', () => {
+    // Assert
+    should(sweepVerdict(lease(holder), 2 * DAY_MS, undefined, dead)).be.true();
+    should(sweepVerdict(lease(holder), DAY_MS / 2, undefined, dead)).be.false();
+    should(sweepVerdict(lease(holder), 2 * DAY_MS, undefined, { state: 'running', start: 5 })).be.false();
+    should(sweepVerdict(lease(holder), 2 * DAY_MS, undefined, { state: 'running', start: 6 })).be.true();
+    should(sweepVerdict(lease(holder), 2 * DAY_MS, undefined, { state: 'running', start: undefined })).be.false();
+    should(sweepVerdict(lease({ pid: 10 }), 2 * DAY_MS, undefined, { state: 'running', start: 6 })).be.false();
+    should(sweepVerdict(lease(holder), 2 * DAY_MS, undefined, { state: 'unknown' })).be.false();
+  });
+
+  it('should remove text that is not a lease once it is a day old', () => {
+    // Assert
+    should(sweepVerdict(undefined, 2 * DAY_MS, undefined, undefined)).be.true();
+    should(sweepVerdict(undefined, DAY_MS / 2, undefined, undefined)).be.false();
+  });
 });
 
 describe('ConversationLeaseStore.sweep', () => {
-  const standingOf =
-    (answers: Record<string, ConversationHolderStanding>): ConversationStanding =>
-    async session =>
-      answers[session] ?? 'unknown';
-
-  it('should keep a live session with a dead pid, a live pid and a lease written within a day, and remove the rest', async () => {
+  it('should apply the table to real leases: keep a live session with a dead pid, a live pid, a young lease and a session with no record; remove the rest', async () => {
     // Arrange
     const disk = new FakeDisk();
     disk.running.set(10, 5);
     disk.running.set(30, 999);
-    const [liveSession, livePid, young, reused, deadPid, overSession, unreadableOld, unreadableYoung] = [
-      1, 2, 3, 4, 5, 6, 7, 8,
-    ].map(idOf);
-    put(disk, liveSession as ConversationId, { pid: 99, start: 5, session: 's-live' }, TWO_DAYS_AGO);
-    put(disk, livePid as ConversationId, { pid: 10, start: 5 }, TWO_DAYS_AGO);
-    put(disk, young as ConversationId, { pid: 98 }, NOW.getTime() - DAY_MS / 2);
-    put(disk, reused as ConversationId, { pid: 30, start: 5 }, TWO_DAYS_AGO);
-    put(disk, deadPid as ConversationId, { pid: 97 }, TWO_DAYS_AGO);
-    put(disk, overSession as ConversationId, { pid: 10, start: 5, session: 's-over' }, TWO_DAYS_AGO);
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(idOf) as [
+      ConversationId,
+      ConversationId,
+      ConversationId,
+      ConversationId,
+      ConversationId,
+      ConversationId,
+      ConversationId,
+      ConversationId,
+      ConversationId,
+      ConversationId,
+    ];
+    const [
+      liveSession,
+      livePid,
+      young,
+      reused,
+      deadPid,
+      endedSession,
+      noRecord,
+      unreadableOld,
+      unreadableYoung,
+      probeUnknown,
+    ] = ids;
+    put(disk, liveSession, { pid: 99, start: 5, session: 's-live' }, TWO_DAYS_AGO);
+    put(disk, livePid, { pid: 10, start: 5 }, TWO_DAYS_AGO);
+    put(disk, young, { pid: 98 }, daysAgo(0.5));
+    put(disk, reused, { pid: 30, start: 5 }, TWO_DAYS_AGO);
+    put(disk, deadPid, { pid: 97 }, TWO_DAYS_AGO);
+    put(disk, endedSession, { pid: 10, start: 5, session: 's-ended' }, TWO_DAYS_AGO);
+    put(disk, noRecord, { pid: 96, session: 's-elsewhere' }, daysAgo(40));
     disk.files.set(`claude/${unreadableOld}`, 'not json');
     disk.modified.set(`claude/${unreadableOld}`, TWO_DAYS_AGO);
     disk.files.set(`claude/${unreadableYoung}`, 'not json');
+    disk.modified.set(`claude/${unreadableYoung}`, daysAgo(0.5));
+    put(disk, probeUnknown, { pid: 95 }, TWO_DAYS_AGO);
+    disk.probes.set(95, { state: 'unknown' });
     disk.files.set('claude/not-a-lease.txt', 'x');
     disk.modified.set('claude/not-a-lease.txt', TWO_DAYS_AGO);
     disk.files.set('claude/.hidden', 'x');
@@ -731,23 +845,106 @@ describe('ConversationLeaseStore.sweep', () => {
     const store = new ConversationLeaseStore(disk, () => NOW);
 
     // Act
-    const removed = await store.sweep(standingOf({ 's-live': 'live', 's-over': 'over' }), { pause: yieldTurn });
+    const removed = await store.sweep(standingOf({ 's-live': 'live', 's-ended': 'ended' }), { pause: yieldTurn });
 
     // Assert
     should(removed).equal(4);
     should([...disk.files.keys()].sort()).eql(
-      [liveSession, livePid, young, unreadableYoung]
+      [liveSession, livePid, young, noRecord, unreadableYoung, probeUnknown]
         .map(id => `claude/${id}`)
         .concat(['claude/.hidden', 'claude/not-a-lease.txt'])
         .sort(),
     );
   });
 
-  it('should judge each lease again under the lock, and keep one a live writer claimed since the look', async () => {
+  it('should keep the lease of a session another home runs (no record here) even when its pid is live here', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    disk.running.set(10, 5);
+    put(disk, idOf(1), { pid: 10, start: 5, session: 's-home-b' }, daysAgo(60));
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const removed = await store.sweep(standingOf({}), { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(0);
+  });
+
+  it('should keep a lease when the session record cannot be read', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    put(disk, idOf(1), { pid: 10, session: 's-1' }, daysAgo(60));
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const removed = await store.sweep(async () => await Promise.reject(new Error('read failed')), { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(0);
+    should(disk.files.size).equal(1);
+  });
+
+  it('should keep a lease after 31 days when its home died before the lease moved to the pane', async () => {
+    // Arrange: the daemon named the session and died; nothing here records it, and its own pid is gone.
+    const disk = new FakeDisk();
+    put(disk, idOf(1), { pid: 4_000_001, session: 's-died-early' }, daysAgo(31));
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const removed = await store.sweep(standingOf({}), { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(0);
+  });
+
+  it('should make no session or process lookup under the lock, with 50 slow holders', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    for (let n = 0; n < 50; n += 1) put(disk, idOf(n), { pid: 10, session: `s-${String(n)}` }, TWO_DAYS_AGO);
+    const store = new ConversationLeaseStore(disk, () => NOW);
+    let underLock = 0;
+    const slow: SweepStandingOf = async () => {
+      if (disk.insideHold()) underLock += 1;
+      await Bun.sleep(1);
+      return 'ended';
+    };
+
+    // Act
+    const removed = await store.sweep(slow, { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(50);
+    should(underLock).equal(0);
+    should(disk.probesUnderLock).equal(0);
+  });
+
+  it('should keep a lease a renewal rewrote with the SAME text between the look and the lock', async () => {
     // Arrange
     const disk = new FakeDisk();
     put(disk, idOf(1), { pid: 97 }, TWO_DAYS_AGO);
-    disk.beforeLock = () => put(disk, idOf(1), { pid: 98, session: 's-new' }, NOW.getTime());
+    put(disk, idOf(2), { pid: 98 }, TWO_DAYS_AGO);
+    disk.beforeLock = () => {
+      // The same writer renews lease 1: the text is identical, only the modified time moves.
+      disk.modified.set(`claude/${idOf(1)}`, NOW.getTime());
+    };
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const removed = await store.sweep(standingOf({}), { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(1);
+    should([...disk.files.keys()]).eql([`claude/${idOf(1)}`]);
+  });
+
+  it('should keep a lease whose text changed between the look and the lock', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    put(disk, idOf(1), { pid: 97 }, TWO_DAYS_AGO);
+    disk.beforeLock = () => {
+      disk.files.set(`claude/${idOf(1)}`, JSON.stringify(lease({ pid: 98, session: 's-new' }, idOf(1))));
+    };
     const store = new ConversationLeaseStore(disk, () => NOW);
 
     // Act
@@ -755,22 +952,39 @@ describe('ConversationLeaseStore.sweep', () => {
 
     // Assert
     should(removed).equal(0);
-    should(disk.files.has(`claude/${idOf(1)}`)).be.true();
+    should(disk.files.size).equal(1);
   });
 
-  it('should pause between batches and hold the lock only for a batch at a time', async () => {
+  it('should skip the one lease that fails and sweep the other nine', async () => {
     // Arrange
     const disk = new FakeDisk();
-    for (let n = 0; n < 120; n += 1) put(disk, idOf(n), { pid: 4_000_000 + n }, TWO_DAYS_AGO);
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(idOf);
+    for (const id of ids) put(disk, id, { pid: 4_000_000 }, TWO_DAYS_AGO);
+    disk.failingReads.add(`claude/${ids[0]}`);
+    disk.failingRemovals.add(`claude/${ids[5]}`);
+    const store = new ConversationLeaseStore(disk, () => NOW);
+
+    // Act
+    const removed = await store.sweep(standingOf({}), { pause: yieldTurn });
+
+    // Assert
+    should(removed).equal(8);
+    should([...disk.files.keys()].sort()).eql([`claude/${ids[0]}`, `claude/${ids[5]}`].sort());
+  });
+
+  it('should pause between batches of 20 and hold the lock for one batch at a time', async () => {
+    // Arrange
+    const disk = new FakeDisk();
+    for (let n = 0; n < 50; n += 1) put(disk, idOf(n), { pid: 4_000_000 + n }, TWO_DAYS_AGO);
     const store = new ConversationLeaseStore(disk, () => NOW);
     const pauses: number[] = [];
 
     // Act
-    const removed = await store.sweep(unknown, { pause: async ms => void pauses.push(ms), batch: 50 });
+    const removed = await store.sweep(standingOf({}), { pause: async ms => void pauses.push(ms) });
 
     // Assert
-    should(removed).equal(120);
+    should(removed).equal(50);
     should(pauses.length).equal(2);
-    should(disk.readsPerHold.filter(reads => reads > 0)).eql([50, 50, 20]);
+    should(disk.readsPerHold.filter(reads => reads > 0)).eql([20, 20, 10]);
   });
 });
