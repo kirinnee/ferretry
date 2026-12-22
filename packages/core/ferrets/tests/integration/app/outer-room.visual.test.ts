@@ -24,7 +24,7 @@ const CELLS = [
 ] as const;
 
 describe('a style keeps the room for its shadows and focus ring inside the boxes that cut', () => {
-  for (const cell of CELLS)
+  for (const cell of CELLS) {
     for (const style of STYLES)
       it(`${style} at ${cell.width}: the list and "+ New ferret" are not cut, and nothing sideways`, () =>
         scene.open(cell, async (page, run) => {
@@ -48,16 +48,17 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
           expect(run.errors).toEqual([]);
         }));
 
-  it(`Studio at ${cell.width}: declaring the room moves nothing (same x and y as with every room at 0)`, () =>
-    scene.open(cell, async (page, run) => {
-      await run.goto(`/?style=studio&mode=${cell.scheme}&rows=40&width=${cell.width === 390 ? '390px' : '280px'}`);
-      await page.waitForSelector('[data-ferret-new]');
-      await settled(page);
-      const withRoom = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
-      await page.addStyleTag({ content: ROOM_ZEROED_CSS });
-      await settled(page);
-      const without = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
-      expect(withRoom.probes).toEqual(without.probes);
-      expect(withRoom.sidewaysScroll).toBe(false);
-    }));
+    it(`Studio at ${cell.width}: declaring the room moves nothing (same x and y as with every room at 0)`, () =>
+      scene.open(cell, async (page, run) => {
+        await run.goto(`/?style=studio&mode=${cell.scheme}&rows=40&width=${cell.width === 390 ? '390px' : '280px'}`);
+        await page.waitForSelector('[data-ferret-new]');
+        await settled(page);
+        const withRoom = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
+        await page.addStyleTag({ content: ROOM_ZEROED_CSS });
+        await settled(page);
+        const without = await page.evaluate(measureOuterRoom, { root: '[data-drawer-box]', probes: PROBES });
+        expect(withRoom.probes).toEqual(without.probes);
+        expect(withRoom.sidewaysScroll).toBe(false);
+      }));
+  }
 });
