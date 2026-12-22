@@ -431,7 +431,7 @@ A project is the one thing the others already sit in, and it needed a mark that 
 
 ### `+handle` in the work search
 
-In the command bar's work search, ONE known `+handle` among the words narrows the search to that project's cards and is taken out of the words (`handshake +relay`). An unknown handle, a second one and an escaped one (`\\+relay`) stay ordinary words. The filter narrows **cards only**: an agenda item is in no project, so it passes, and the bar says so beside the rows. `+handle` alone is not a search (typing `+` already lists the projects); browsing one project's cards from the bar, and the same for `fy search`, are not built.
+In the command bar's work search, ONE known `+handle` among the words narrows the search to that project's tasks and is taken out of the words (`handshake +relay`). An unknown handle, a second one and an escaped one (`\+relay`) stay ordinary words. The filter narrows **tasks only**: an agenda item is in no project, so it passes, and the bar says so beside the rows. `+handle` alone is not a search (typing `+` already lists the projects); browsing one project's tasks from the bar, and the same for `fy search`, are not built.
 
 ### Who proves what, per machine
 
