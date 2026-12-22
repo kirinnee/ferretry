@@ -298,8 +298,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Stop needs two tries',
     test: 'one child ignores its stop. It is stopped by the check.',
-    status: 'pending',
-    slice: 'slice 13 (stop check)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-5',
@@ -376,8 +375,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'lifecycle',
     title: 'Machine restarted',
     test: 'reboot with 5 running, 2 stopped by you, 1 mid-build. Only the 5 return; the builder is told its build was cut.',
-    status: 'pending',
-    slice: 'slice 10 (reboot revive by boot id)',
+    status: 'scenario',
   },
   {
     id: 'lifecycle-15',
@@ -744,8 +742,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'machine',
     title: 'Ghost ferrets after restart',
     test: 'restart with a stale list. No action taken on a ghost.',
-    status: 'pending',
-    slice: 'unplaced: the Warden lead names the slice',
+    status: 'scenario',
   },
   {
     id: 'machine-9',
@@ -760,8 +757,7 @@ export const CASES: readonly ProofCase[] = [
     group: 'machine',
     title: 'Disk fills',
     test: 'fill the disk to 92 %. Temp folders go to trash; a folder with unpushed work stays.',
-    status: 'pending',
-    slice: 'slice 28 (7-day trash)',
+    status: 'scenario',
   },
   {
     id: 'machine-11',
