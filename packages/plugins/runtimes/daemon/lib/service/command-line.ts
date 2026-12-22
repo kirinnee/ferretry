@@ -22,6 +22,7 @@ import {
   findFlagSecrets,
   findRawSecrets,
   HIDDEN_VALUE_TEXT,
+  hiddenValue,
   isShellPointer,
   looksSecret,
   type ShownWord,
@@ -150,18 +151,11 @@ const valueRefused = (name: string, value: unknown): boolean =>
 export const NOT_SHOWN_VALUE = '(a value that is not shown)';
 
 /**
- * Whether a value shown under a settings key (`permissions.defaultMode`, `env.API_KEY`) is one the write rule refuses:
- * judged under the key as written and under its last part, the name the document holds it under. The ONE rule for every
+ * A value in words, as a string or as its JSON text; `NOT_SHOWN_VALUE` when {@link hiddenValue}, THE ONE rule for every
  * place a value of any shape is shown beside its name (a detail, the Resolved view, a conflict sentence, a fixed row).
  */
-export const valueWithheld = (key: string, value: unknown): boolean => {
-  const name = key.slice(key.lastIndexOf('.') + 1);
-  return valueRefused(key, value) || (name !== key && valueRefused(name, value));
-};
-
-/** A value in words, as a string or as its JSON text; `NOT_SHOWN_VALUE` when {@link valueWithheld}. */
 export const valueSaid = (key: string, value: unknown): string =>
-  valueWithheld(key, value) ? NOT_SHOWN_VALUE : typeof value === 'string' ? value : JSON.stringify(value);
+  hiddenValue(key, value) ? NOT_SHOWN_VALUE : typeof value === 'string' ? value : JSON.stringify(value);
 
 /** A command split at its blanks: the words the write rule reads, so `srv --token` is two words and not one. */
 export const commandWordsOf = (command: string): readonly string[] => command.split(/\s+/u).filter(word => word !== '');

@@ -18,16 +18,14 @@
  * Pure.
  */
 import { type Conflict, type FlatLayer, type ResolvedProfile, settingsKey } from '../account/layering.ts';
-import { unnamedSecretRanges } from '@ferretry/std/credential-words';
+import { hiddenValue } from '@ferretry/std/credential-words';
 import { harnessKey } from './foreign.ts';
-import { componentSecret, listSecret } from './sealed-field.ts';
 import {
   commandWithheld,
   commandWordsOf,
   refusedIndexes,
   shownLine,
   shownWords,
-  valueWithheld,
   writtenWithheld,
 } from './command-line.ts';
 import {
@@ -50,13 +48,7 @@ const shown = (value: unknown): string => (typeof value === 'string' ? value : J
  * last path segment, unquoted), never the displayed key, which quotes a segment with a dot or a space.
  */
 function said(name: string, value: unknown): Pick<ResolvedSetter, 'value' | 'hidden'> {
-  const text = shown(value);
-  return componentSecret(name, text) ||
-    valueWithheld(name, value) ||
-    listSecret(value) ||
-    unnamedSecretRanges(text).length > 0
-    ? { value: RESOLVED_HIDDEN_TEXT, hidden: true }
-    : { value: text };
+  return hiddenValue(name, value) ? { value: RESOLVED_HIDDEN_TEXT, hidden: true } : { value: shown(value) };
 }
 
 /** A run of %-escapes: the bytes of one or more characters. */
@@ -117,7 +109,7 @@ function serverLine(server: {
   const text = [command, ...args.words.map(word => word.text)].filter(word => word !== '').join(' ');
   // The write rule reads the command as one field and the line as the text it makes: a pair across the blanks of a
   // command (`Authorization: v`, one word to the document) or across its end and the first argument is caught here.
-  return valueWithheld('command', server.command ?? '') || valueWithheld('line', text) ? WITHHELD_WORDS_TEXT : text;
+  return hiddenValue('command', server.command ?? '') || hiddenValue('line', text) ? WITHHELD_WORDS_TEXT : text;
 }
 
 /**

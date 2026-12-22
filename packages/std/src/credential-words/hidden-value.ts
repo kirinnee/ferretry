@@ -1,0 +1,85 @@
+/**
+ * THE ONE PREDICATE for "is this value hidden": a value shown beside its name (a settings entry, an environment row, a
+ * conflict sentence, a flag, a copy review row) is hidden when {@link hiddenValue} says so, and no place keeps a rule of
+ * its own. Composed only of the rules that already exist: the name rule and the known shapes ({@link looksSecret}), the
+ * `iv` / `ciphertext` name rule, the write rule's own reading of the PARSED value ({@link findRawSecrets},
+ * {@link findFlagSecrets}), list nesting, and the key-like unnamed run ({@link unnamedSecretRanges}).
+ *
+ * Pure: no IO.
+ */
+import { unnamedSecretRanges } from './unnamed.ts';
+import { looksSecret } from './words.ts';
+import { findFlagSecrets, findRawSecrets } from './write-rule.ts';
+
+/** A sealed vault field's `iv` or `ciphertext` key: the whole name, or its last dotted, dashed or underscored word. */
+const SEALED_NAME = /(?:^|[._-])(?:iv|ciphertext)$/iu;
+
+/** Base64 of 16 or more characters: a sealed field's 96-bit AES-GCM IV is 16, shorter than the 32-character unnamed rule. */
+const BASE64_VALUE = /^[A-Za-z0-9+/]{16,}={0,2}$/u;
+
+/**
+ * Whether a string value is a secret by the NAME it is held under: the fleet's {@link looksSecret} (a credential word,
+ * a known shape), or the base64 value of a sealed field's `iv` / `ciphertext`, which no credential word names and no
+ * unnamed-run rule reaches.
+ */
+export const namedSecret = (name: string, value: string): boolean =>
+  looksSecret(name, value) || (SEALED_NAME.test(name) && BASE64_VALUE.test(value));
+
+/** Whether the write rule refuses `value` as the value of a field called `name`; the PARSED value is judged, never its JSON text. */
+const refusedUnder = (name: string, value: unknown): boolean =>
+  findRawSecrets({ [name]: value }).length > 0 || findFlagSecrets({ [name]: value }).length > 0;
+
+/** Whether the write rule refuses `value` under `key` as written, or under its last dotted part, the name the document holds it by. */
+const refusedByWriteRule = (key: string, value: unknown): boolean => {
+  const name = key.slice(key.lastIndexOf('.') + 1);
+  return refusedUnder(key, value) || (name !== key && refusedUnder(name, value));
+};
+
+/** Whether a list or object holds, at any depth, a named string that {@link namedSecret} refuses: `{"vault":[{"iv":"…"}]}`. */
+const holdsNamedSecret = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.some(holdsNamedSecret);
+  if (typeof value !== 'object' || value === null) return false;
+  return Object.entries(value).some(([key, child]) =>
+    typeof child === 'string' ? namedSecret(key, child) : holdsNamedSecret(child),
+  );
+};
+
+/**
+ * What a surface does with a bare 40- or 64-hex run (a Git object id, a content hash). File bodies and settings HIDE it
+ * on purpose, since it may be a credential (`hide`, the default); component text SHOWS it (`show`). The option reaches
+ * NOTHING else: a UUID (36 characters, dashes inside the run alphabet) and any other key-like run are hidden under BOTH.
+ */
+export type PublicIds = 'show' | 'hide';
+
+const PUBLIC_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu;
+
+/**
+ * The key-like runs of `text` ({@link unnamedSecretRanges}); with `publicIds: 'show'` a run that is exactly a Git object
+ * id or a content hash is left out. THE ONE place that difference is decided, so no surface keeps a copy of it.
+ */
+export const unnamedRanges = (
+  text: string,
+  publicIds: PublicIds,
+): readonly { readonly start: number; readonly end: number }[] =>
+  publicIds === 'hide'
+    ? unnamedSecretRanges(text)
+    : unnamedSecretRanges(text).filter(({ start, end }) => !PUBLIC_ID.test(text.slice(start, end)));
+
+/** A value in words: a string as it is, anything else as its JSON text. */
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : (JSON.stringify(value) ?? ''));
+
+/**
+ * Whether a value shown under `name` is hidden. `name` is the key the document holds it by (a dotted settings key such
+ * as `permissions.defaultMode` is judged as written and by its last part); `value` is the PARSED value, a string or
+ * anything a settings document holds. `publicIds` is {@link PublicIds}; every settings surface keeps the default, `hide`.
+ * A hidden value is never shown, in whole or in part.
+ */
+export function hiddenValue(name: string, value: unknown, publicIds: PublicIds = 'hide'): boolean {
+  const text = textOf(value);
+  return (
+    namedSecret(name, text) ||
+    refusedByWriteRule(name, value) ||
+    holdsNamedSecret(value) ||
+    unnamedRanges(text, publicIds).length > 0
+  );
+}
