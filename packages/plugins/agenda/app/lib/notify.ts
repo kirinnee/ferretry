@@ -33,7 +33,7 @@ export const NOTIFICATION_PAYLOAD_VERSION = 1;
 /**
  * The Ferretry mark every notification carries, from the app's own committed icons: the full-colour
  * icon beside the text, and the badge — the mono mark on transparent, which Android paints into the
- * status bar from its alpha alone (`scripts/local/gen-pwa-icons.sh`). Same-origin paths, so a push
+ * status bar from its alpha alone (`scripts/local/gen-brand.ts`). Same-origin paths, so a push
  * never names an image service. Platforms without one of them (iOS has no badge) simply ignore it.
  */
 export const NOTIFICATION_ICON = '/icons/icon-any-192.png';
