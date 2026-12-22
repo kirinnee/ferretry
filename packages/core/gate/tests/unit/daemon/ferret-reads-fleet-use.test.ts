@@ -28,7 +28,7 @@ const FERRET_READS = [
   'GET /v1/ferrets/:ferretId/conversation-rows',
   'GET /v1/ferrets/:ferretId/conversation-rows/:recordId',
   'GET /v1/ferrets/:ferretId/conversation-around',
-  'GET /v1/ferrets/:ferretId/log-search',
+  'GET /v1/ferrets/:ferretId/conversation-search',
   'GET /v1/ferrets/:ferretId/messages',
   'GET /v1/ferrets/:ferretId/question',
   'GET /v1/ferrets/:ferretId/sends',

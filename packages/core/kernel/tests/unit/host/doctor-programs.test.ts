@@ -32,6 +32,7 @@ test('V-0257 the host program rows are v4’s inventory, in v4’s order, each n
     'nix-store',
     'jq',
     'gh',
+    'linger',
     'core dumps',
   ]);
   const bash = lines.find(line => line.name === 'bash');
@@ -118,4 +119,26 @@ test('V-0257 the report keeps v4’s row names, requirements and not-applicable 
     doctorReport(await hostProgramLines({ which: hostWith([]), platform: 'linux', binary: 'fy', coreDumps: CLOSED })),
   );
   expect(none.ready).toBe(false);
+});
+
+test('the linger row: off warns with the one command, on and unreadable are ok, other systems are not applicable', async () => {
+  const row = async (platform: string, linger: () => Promise<boolean | undefined>) =>
+    (await hostProgramLines({ which: hostWith(EVERYTHING), platform, binary: 'fy', coreDumps: CLOSED, linger })).find(
+      line => line.name === 'linger',
+    );
+  expect(await row('linux', async () => false)).toMatchObject({
+    state: 'warn',
+    requirement: 'capability',
+    detail: 'off',
+    fix: expect.stringContaining('loginctl enable-linger $USER'),
+  });
+  // logind can be set to keep user services after logout (UserStopDelaySec=infinity): never claim a definite stop.
+  expect((await row('linux', async () => false))?.fix).toContain('normally stops');
+  expect((await row('linux', async () => false))?.fix).toContain('unless logind is set to keep user services');
+  expect(await row('linux', async () => true)).toMatchObject({ state: 'ok', detail: expect.stringContaining('on:') });
+  expect(await row('linux', async () => undefined)).toMatchObject({
+    state: 'ok',
+    detail: 'could not be read on this host',
+  });
+  expect(await row('darwin', async () => false)).toMatchObject({ state: 'ok', notApplicable: true });
 });

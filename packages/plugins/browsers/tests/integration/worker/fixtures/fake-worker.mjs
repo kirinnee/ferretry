@@ -294,7 +294,11 @@ const ICON = `data:image/png;base64,${Buffer.from([
   0, 0, 0, 0, 0, 0, 0,
 ]).toString('base64')}`;
 
+/** Every start and stop of a screencast this worker was sent, in order. */
+const castLog = [];
+
 function handle({ id, method, params }) {
+  if (method === 'startScreencast' || method === 'stopScreencast') castLog.push(method);
   if (endpoint === 'icons' && method === 'location') {
     // The first page of an origin arrives with an icon (or not, as asked); a later page of it arrives with a reason only.
     const first = params?.pageId === undefined;
@@ -390,6 +394,9 @@ function handle({ id, method, params }) {
     case 'ackFrame':
       acknowledged.push(params.ackId);
       reply(id, endpoint !== 'refuses-acks', endpoint === 'refuses-acks' ? 'window closed' : {});
+      return;
+    case 'cast-log':
+      reply(id, true, snapshot(method, { castLog }));
       return;
     case 'acknowledged':
       reply(id, true, snapshot(method, { acks: acknowledged }));

@@ -7,16 +7,13 @@ import type { ContextEventStream, ContextStreamResult } from '../lib/context-eve
 import type {
   MessageRowReadResult,
   MessageRowSource,
-  SessionTranscriptSearch,
   SessionTranscriptTail,
-  TranscriptSearchReadResult,
   TranscriptTailResult,
 } from '../lib/reads.ts';
 import { ConversationDigestError } from '../lib/session/digest.ts';
 import { ConversationIndex } from '../lib/session/conversation-index.ts';
 import type { TranscriptImageLocator, TranscriptImageTarget } from '../lib/session/image-reader.ts';
 import { readTranscriptEventsFrom } from '../lib/session/events-stream.ts';
-import { searchTranscriptRecords } from '../lib/session/log-search.ts';
 import { readTranscriptTail, tailTranscriptEvents } from '../lib/session/reader.ts';
 import { TranscriptTailCache } from '../lib/session/tail-cache.ts';
 import { ClaudeTranscriptParser } from '../lib/transcript/claude.ts';
@@ -30,7 +27,6 @@ import {
   type TranscriptFileRuntime,
 } from './file-source.ts';
 import { HarnessBytesRuntime } from './harness-bytes-runtime.ts';
-import { BytesRecordScanner } from './record-scan.ts';
 
 /**
  * What asking a ferret's harness for its transcript bytes can answer:
@@ -44,7 +40,7 @@ type OpenedTranscript = HarnessTranscriptBytes | undefined | 'unsupported';
 export type TranscriptOpener = (ferret: FerretId) => Promise<OpenedTranscript>;
 
 /** What each read falls back to when the harness offers no bytes: the entries reads (one port per read). */
-export type EntriesFallback = SessionTranscriptTail & SessionTranscriptSearch & MessageRowSource;
+export type EntriesFallback = SessionTranscriptTail & MessageRowSource;
 
 /**
  * How long a held handle stays proved to be the ferret's transcript without asking the harness again. The harness's
@@ -152,12 +148,7 @@ type Located =
  * known by the harness's opaque token, and a replaced file has a new token, which makes message cursors stale.
  */
 export class FileTranscriptReads
-  implements
-    SessionTranscriptTail,
-    SessionTranscriptSearch,
-    MessageRowSource,
-    TranscriptImageLocator,
-    ContextEventStream
+  implements SessionTranscriptTail, MessageRowSource, TranscriptImageLocator, ContextEventStream
 {
   readonly runtime = new HarnessBytesRuntime();
   /**
@@ -166,7 +157,6 @@ export class FileTranscriptReads
    * complete only once every plugin has been built.
    */
   #built: Built | undefined;
-  readonly #scanner: BytesRecordScanner;
   readonly #tails: TranscriptTailCache;
   /** Per ferret, the token its held handle was proved under, when, and in which generation (see {@link HELD_PROOF_MS}). */
   readonly #proved = new Map<string, { readonly token: string; readonly at: number; readonly generation: number }>();
@@ -184,7 +174,6 @@ export class FileTranscriptReads
     private readonly fallback?: EntriesFallback,
     private readonly extraParsers: () => readonly TranscriptParser[] = () => [],
   ) {
-    this.#scanner = new BytesRecordScanner(this.runtime);
     // No file watch exists in 5.0, so a remembered tail is re-validated by one cheap stat on every ask.
     this.#tails = new TranscriptTailCache();
   }
@@ -475,30 +464,6 @@ export class FileTranscriptReads
       ...(spendFromOffset === undefined ? {} : { spendFromOffset }),
       ...(where.handle.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: where.handle.ownerCreatedAt }),
     };
-  }
-
-  // read-scoped: none — returns raw events to the reads service, which masks every snippet through the read-scoped redactor
-  async search(
-    ferret: string,
-    query: {
-      readonly needle: string | undefined;
-      readonly accept: Parameters<typeof searchTranscriptRecords>[4]['accept'];
-      readonly limit: number;
-    },
-  ): Promise<TranscriptSearchReadResult> {
-    const where = await this.#located(ferret);
-    if (where.kind === 'unsupported') return await (this.fallback as EntriesFallback).search(ferret, query);
-    if (where.kind !== 'found') return where;
-    const result = await searchTranscriptRecords(
-      where.source,
-      this.#scanner,
-      where.token,
-      ferret,
-      query,
-      query.limit,
-    ).catch(() => undefined);
-    if (result === undefined) return { kind: 'unreadable' };
-    return { kind: 'read', ...result, file: where.token };
   }
 
   /**

@@ -14,6 +14,7 @@ import { FactorKeyController } from './lib/factor-keys-controller.ts';
 import { SignInController } from './lib/sign-in-controller.ts';
 import { registryVerbs } from './lib/registry-run.ts';
 import { rulesVerbs } from './rules.ts';
+import { sshPlanVerb } from './ssh-plan.ts';
 import { ExitStatus } from './shell.ts';
 
 /**
@@ -71,6 +72,7 @@ export default implementCli(manifest, {
       ...rulesVerbs({ client, io, clock: ctx.clock, sleep: ctx.sleep }),
       ...copyVerbs(copyControllers, io, exit),
       ...accountVerbs(controllers, io, exit),
+      'ssh-plan': sshPlanVerb(ctx),
       ...registryVerbs({ client, io }),
     };
     return {

@@ -217,6 +217,16 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(text(busy.container)).toContain('The machine is busy reading another ferret. Try again in a moment.');
     expect(text(busy.container)).not.toContain('could not be read');
     await busy.unmount();
-    expect(new DaemonCallError(409, 'time_busy', 'busy').code).toBe('time_busy');
+
+    // A refusal whose body carried no code is still a sentence, never a throw in the page.
+    const codeless = await mount(
+      <TimePanel
+        client={refusingClient(502, undefined as unknown as string, 'The daemon could not answer.')}
+        subject={FERRET}
+      />,
+    );
+    await pause(20);
+    expect(text(codeless.container)).toContain('The daemon could not answer.');
+    await codeless.unmount();
   });
 });

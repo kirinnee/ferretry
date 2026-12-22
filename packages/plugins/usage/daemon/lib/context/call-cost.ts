@@ -15,7 +15,7 @@ export interface PricedCall {
 }
 
 /** What a request cost, apart by what it was spent on. The parts add up to the request's micros exactly. */
-export interface PricedParts {
+interface PricedParts {
   readonly cached: number;
   /** Input written to the cache (the one a long wait makes the next turn pay again). */
   readonly written: number;

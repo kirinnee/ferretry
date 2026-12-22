@@ -164,7 +164,14 @@ describe('what a trip does (pure)', () => {
 
   test('the Inbox item offers the four choices, once per task, run and round', () => {
     const outcome = tripOutcome(trip(['round-cap']));
-    const ask = tripAsk({ task: 'F12', generation: 2, round: 5, outcome, choices: OWNER_CHOICES });
+    const ask = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 5,
+      outcome,
+      choices: OWNER_CHOICES,
+      board: { moved: true },
+    });
     expect(ask.key).toBe('loops.trip:F12:g2:5');
     expect(ask.task).toBe('F12');
     expect(ask.options.map(option => option.choice)).toEqual([...OWNER_CHOICES]);
@@ -180,6 +187,7 @@ describe('what a trip does (pure)', () => {
       round: 5,
       outcome: tripOutcome(trip(['round-cap'])),
       choices: OWNER_CHOICES,
+      board: { moved: true },
     });
     expect(ask.why).toContain(
       'Your answer records your choice; to free the task for more rounds run `fy task stage F12 work` first',
@@ -191,6 +199,7 @@ describe('what a trip does (pure)', () => {
       round: 0,
       outcome: tripOutcome(trip(['deadline-passed'])),
       choices: OWNER_CHOICES,
+      board: { moved: true },
     });
     expect(failed.why).not.toContain('fy task stage');
   });
@@ -266,6 +275,7 @@ describe('adapters', () => {
       round: 3,
       outcome: tripOutcome(trip(['round-cap'])),
       choices: OWNER_CHOICES,
+      board: { moved: true },
     });
     await inboxAdapter(() => asks).raise(ask);
     expect(raised[0]?.input).toMatchObject({

@@ -285,7 +285,7 @@ describe('readMergeOrder', () => {
 describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
   const repo = { owner: 'octo', name: 'demo' };
 
-  test('says the sentence for a held pull request, nothing for a free one, and rejects when the board cannot be read', async () => {
+  test('says the sentence for a held pull request, free for a free one, and unknown when the board cannot be read', async () => {
     const held = await boot({ gate: async () => gateWaiting(FIRST) });
     expect(await held.host.provided(PullsPort).mergeOrder(repo, 7)).toMatchObject({
       kind: 'held',
@@ -300,7 +300,7 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
         throw new Error('board down');
       },
     });
-    await expect(down.host.provided(PullsPort).mergeOrder(repo, 7)).rejects.toThrow('board down');
+    expect(await down.host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'unknown' });
   });
 
   test('a ferret’s merge waits when the board has unreadable tasks and none readable names the PR; the person’s does not', async () => {
@@ -313,7 +313,7 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
     expect(await known.host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'free' });
   });
 
-  test('readMergeHold answers free, held and unknown as three different values, and rejects for a board that cannot be read', async () => {
+  test('readMergeHold answers free, held and unknown as three different values, including a board whose read throws', async () => {
     expect(await readMergeHold(undefined, repo, 7)).toEqual({ kind: 'free' });
     expect(await readMergeHold({ mergeGate: async () => gateWaiting() }, repo, 7)).toEqual({ kind: 'free' });
     expect(await readMergeHold({ mergeGate: async () => gateWaiting(FIRST) }, repo, 7)).toMatchObject({ kind: 'held' });
@@ -322,8 +322,8 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
     });
     // A board that is THERE but cannot be asked (no gate method) is not clearance.
     expect(await readMergeHold({}, repo, 7)).toEqual({ kind: 'unknown' });
-    await expect(
-      readMergeHold(
+    expect(
+      await readMergeHold(
         {
           mergeGate: async () => {
             throw new Error('down');
@@ -332,7 +332,7 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
         repo,
         7,
       ),
-    ).rejects.toThrow('down');
+    ).toEqual({ kind: 'unknown' });
   });
 
   test('32 task waits: both answers stay inside their limits, name 10 and say how many more, and the refusal still stands', async () => {
