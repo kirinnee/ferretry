@@ -152,6 +152,19 @@ export type LeadCause =
       /** CI waits (piece 33): a check that hung, or a base that is broken. Lead-only: never put on the owner's list. */
       readonly kind: 'ci_wait';
       readonly why: CiWaitWhy;
+    }
+  | {
+      /**
+       * Usage stopped ferrets this lead started at their login's hard spend limit. Lead-only: the owner has Usage's own notice.
+       * One cause per lead per login per period; `ferrets` are the ones of THIS lead.
+       */
+      readonly kind: 'spend_cap';
+      readonly login: string;
+      readonly period: 'daily' | 'weekly';
+      /** The limit and the reset in Usage's words (the reset in the owner's zone). */
+      readonly limit: string;
+      readonly resets: string;
+      readonly ferrets: readonly LeadFerret[];
     };
 
 /** What a lead is told about CI: one check past twice its usual time, or one check that fails on many pull requests and on the base. */
@@ -201,6 +214,8 @@ export const causeDetail = (cause: LeadCause): unknown => {
     case 'stop_unfinished':
     case 'ci_wait':
       return cause.why;
+    case 'spend_cap':
+      return cause.resets;
   }
 };
 
@@ -599,6 +614,21 @@ function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_
   };
 }
 
+function spendCapReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'spend_cap' }>): LeadReport {
+  const names = cause.ferrets.map(each => `${each.name} (${each.id})`).join(', ');
+  return {
+    kind: 'spend_cap',
+    ferret,
+    happened: `Login "${cause.login}" reached its ${cause.limit} ${cause.period} spend limit, so these ferrets were stopped with their turns saved: ${names}.`,
+    why: `The spend limit is the owner's setting for the login, not a crash: Ferretry stopped them and does not start or move them again by itself. The limit resets ${cause.resets}.`,
+    options: [
+      { label: 'Wait for the reset, then carry on where it stopped', commands: cause.ferrets.map(resume) },
+      { label: 'Pick a login that has room, then move it there', commands: [RECOMMEND, moveTo(ferret, '<runtime>')] },
+      { label: 'Leave it: the owner may raise the limit', commands: [] },
+    ],
+  };
+}
+
 function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'stop_unfinished' }>): LeadReport {
   const { why } = cause;
   if (why.code === 'survived')
@@ -683,6 +713,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return slowStartReport(ferret, cause);
     case 'ci_wait':
       return ciWaitReport(ferret, cause);
+    case 'spend_cap':
+      return spendCapReport(ferret, cause);
   }
 }
 

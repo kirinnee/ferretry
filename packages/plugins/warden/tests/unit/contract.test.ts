@@ -11,6 +11,7 @@ import {
   WardenLeaveRequestSchema,
   WardenRunRequestSchema,
   wardenLoosens,
+  wardenNotes,
 } from '../../contract/index.ts';
 
 wardenConformance('fakeWarden', () => fakeWarden());
@@ -33,6 +34,16 @@ describe('warden wire schemas', () => {
   test('moves ON by default is no loosening, but turning an explicit false back on is held', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['rate_limited'] } })).toEqual([]);
     expect(wardenLoosens({ autoMove: { enabled: false } }, {})).toEqual(['the warden may move ferrets between logins']);
+  });
+  test('budget_exceeded is not offered by default, still reads from a file, never holds an edit, and is called "not active yet"', () => {
+    expect(DEFAULT_WARDEN_CONFIG.autoMove.when).toEqual(['rate_limited', 'login_ended']);
+    const named = { autoMove: { when: ['rate_limited', 'budget_exceeded'] as const } };
+    expect(WardenFileSchema.safeParse({ autoMove: { when: ['budget_exceeded'] } }).success).toBe(true);
+    expect(wardenLoosens({}, { autoMove: { when: ['budget_exceeded'] } })).toEqual([]);
+    expect(wardenNotes(named)).toEqual([expect.stringContaining('"budget_exceeded", which is not active yet')]);
+    expect(wardenNotes({ autoMove: { when: ['rate_limited'] } })).toEqual([]);
+    expect(wardenNotes({})).toEqual([]);
+    expect(wardenNotes(undefined)).toEqual([]);
   });
   test('the file refuses the old single `triage` key and any unknown key', () => {
     expect(WardenFileSchema.safeParse({ triage: 'jev' }).success).toBe(false);
@@ -105,8 +116,8 @@ describe('warden loosening (§7.2)', () => {
     [
       'adding a trigger',
       moving({ enabled: true, when: ['rate_limited'] }),
-      moving({ enabled: true, when: ['rate_limited', 'budget_exceeded'] }),
-      ['the Warden now also moves a ferret whose login passed its hard spend budget'],
+      moving({ enabled: true, when: ['rate_limited', 'login_ended'] }),
+      ['the Warden now also moves a ferret whose login ended'],
     ],
     [
       'naming a new target',
