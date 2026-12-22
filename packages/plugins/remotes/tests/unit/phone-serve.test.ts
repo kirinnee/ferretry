@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import type { Result } from '../../agent/phones/backend.ts';
 import { Flights, MAX_FLIGHTS_PER_PHONE } from '../../agent/phones/flights.ts';
+import { type ByteLink, type DaemonMessage, encodeMessage } from '../../contract/index.ts';
 import { type ServePhonesConfig, MAX_QUEUE, servePhones } from '../../agent/phones/serve.ts';
 import type { Listed } from '../../agent/phones/backend.ts';
 import { png } from '../support/png.ts';
@@ -502,5 +504,89 @@ describe('limits the worker keeps for itself', () => {
     const lines = m.said.filter(line => line.includes('real phone'));
     expect(lines.length).toBe(1);
     expect(lines[0]).not.toContain(real.id);
+  });
+});
+
+describe('the daemon is not reading: pictures wait for the lane, and a closed phone is still answered', () => {
+  /** A worker-side lane that takes only what the test lets it, and hears what the test feeds it. */
+  function slowLane() {
+    let room = 0;
+    let writable: (() => void) | undefined;
+    const heard = new Set<(chunk: Uint8Array) => void>();
+    const taken: Uint8Array[] = [];
+    const lane: ByteLink = {
+      write: bytes => {
+        const n = Math.min(room, bytes.length);
+        room -= n;
+        if (n > 0) taken.push(bytes.slice(0, n));
+        return n;
+      },
+      onData: listener => {
+        heard.add(listener);
+        return () => heard.delete(listener);
+      },
+      onWritable: listener => {
+        writable = listener;
+        return () => undefined;
+      },
+      onClose: () => () => undefined,
+      close: () => undefined,
+    };
+    return {
+      lane,
+      feed(message: DaemonMessage) {
+        const frame = encodeMessage(message);
+        if (frame === undefined) throw new Error('too large');
+        for (const listener of heard) listener(frame);
+      },
+      open(bytes: number) {
+        room += bytes;
+        writable?.();
+      },
+    };
+  }
+
+  test('while the last picture has not left the lane no new screenshot is taken; when it has, the next one is', async () => {
+    const time = clock();
+    const backend = fakeBackend([PIXEL]);
+    backend.state.screens = [png(8, 16, { color: [1, 2, 3] }), png(8, 16, { color: [200, 100, 50] })];
+    const slow = slowLane(); // no room at all: nothing the worker writes leaves it
+    const stop = servePhones(
+      {
+        backends: [backend.backend],
+        offers: ['android'],
+        flights: new Flights(),
+        timer: time.timer,
+        now: time.now,
+        say: () => undefined,
+      },
+      slow.lane,
+    );
+    await time.advance(0);
+    slow.feed({ t: 'open', req: 1, phone: PIXEL.id });
+    await time.advance(0);
+    await time.advance(10_000);
+    expect(backend.state.shots, 'one screenshot; its picture is waiting for the lane').toBe(1);
+    slow.open(10_000_000);
+    await time.advance(3_000);
+    expect(backend.state.shots, 'the lane took the picture, so the next screenshot was taken').toBeGreaterThan(1);
+    stop();
+  });
+
+  test('an open whose phone is closed while it answers gets its answer', async () => {
+    const m = machine();
+    await m.time.advance(0);
+    let release: (value: Result<void>) => void = () => undefined;
+    m.backend.state.openAnswer = new Promise<Result<void>>(done => {
+      release = done;
+    });
+    m.end.send({ t: 'open', req: 41, phone: PIXEL.id });
+    await m.time.advance(0);
+    m.end.send({ t: 'close', req: 42, phone: PIXEL.id });
+    await m.time.advance(0);
+    release({ ok: true, value: undefined });
+    await m.time.advance(0);
+    expect(m.end.answerOf(41)).toMatchObject({ ok: false });
+    expect(m.end.answerOf(42)).toMatchObject({ ok: true });
   });
 });
