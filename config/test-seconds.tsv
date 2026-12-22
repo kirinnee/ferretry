@@ -6419,6 +6419,9 @@ int	0	packages/core/kernel/tests/integration/host/temp-dir.test.ts
 int	0	packages/core/kernel/tests/integration/host/test-build-skips-passkey.test.ts
 int	6	packages/core/kernel/tests/integration/host/test-daemon.test.ts
 int	0.1	packages/core/kernel/tests/integration/host/third-harness-composed.test.ts
+int	15.2	packages/core/kernel/tests/integration/host/tied-start-escalation.test.ts
+int	8.3	packages/core/kernel/tests/integration/host/tied-start-live.test.ts
+int	6.8	packages/core/kernel/tests/integration/host/tied-start.test.ts
 int	0	packages/core/kernel/tests/integration/host/tool-environment.test.ts
 int	0.1	packages/core/kernel/tests/integration/host/transcript-reader-key-and-stop.test.ts
 int	0.1	packages/core/kernel/tests/integration/host/transcript-reader-lifecycle.test.ts

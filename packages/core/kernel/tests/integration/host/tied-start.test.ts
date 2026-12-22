@@ -3,7 +3,6 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import should from 'should';
 import { bunSpawn } from '../../../host/adapters/process.ts';
 import { type ProcessReads, tieHelper, watchTiedChild } from '../../../host/adapters/tied-watch.ts';

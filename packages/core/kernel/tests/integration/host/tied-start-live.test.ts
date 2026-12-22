@@ -19,7 +19,6 @@ import {
   watched,
   watcherOf,
   env,
-  owner,
 } from './fixtures/tied-support.ts';
 
 describe('a child started tied to the process that started it', () => {
