@@ -100,6 +100,7 @@ export async function lifecycleFixture() {
     release = resolve;
   });
   let started = false;
+  let newerKept = false;
   let action: (provider: RegistryPartProvider) => Promise<unknown> = async () => ({});
   const adapters = realAdapters(home, () => {}, { binary: 'fy' });
   const outcome = await bootHost({
@@ -148,6 +149,7 @@ export async function lifecycleFixture() {
               await mkdir(dirname(link), { recursive: true });
               await rm(link, { force: true });
               await symlink(out, link);
+              if (out.endsWith('new-aws')) newerKept = true;
             }
             stdout = `${out}\n`;
           }
@@ -252,6 +254,8 @@ export async function lifecycleFixture() {
     records,
     release,
     started: () => started,
+    /** The newer build has its root: before this, 'nothing is kept' is only 'nothing is kept YET'. */
+    newerKept: () => newerKept,
     install: async (bundle: boolean) => {
       if (bundle) {
         let state: Parameters<RegistryPartProvider['prepareRemove']>[0]['state'] = null;
