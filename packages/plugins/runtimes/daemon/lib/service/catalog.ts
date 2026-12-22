@@ -36,8 +36,13 @@ import {
 } from '../account/layering.ts';
 import { componentPartialSupport, describePartialSupport, runtimeKitRefusal } from '../account/adapt.ts';
 import { freeName } from '../account/import.ts';
-import { looksSecret, SECRET_TOKEN_SOURCE, unnamedSecretRanges } from '@ferretry/std/credential-words';
-import { componentSecret, listSecret } from './sealed-field.ts';
+import {
+  hiddenValue,
+  looksSecret,
+  namedSecret,
+  SECRET_TOKEN_SOURCE,
+  unnamedRanges,
+} from '@ferretry/std/credential-words';
 import { HIDDEN_TEXT, netTextLines, type TextMode } from './text-lines-net.ts';
 import { displayNameOf, supportedKinds } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
@@ -81,7 +86,6 @@ import {
   shownLine,
   shownWordsEtag,
   valueSaid,
-  valueWithheld,
   writtenWithheld,
 } from './command-line.ts';
 
@@ -256,9 +260,7 @@ const KIND_GROUPS: readonly { readonly kind: ComponentKind; readonly label: stri
 const envEntries = (env: Readonly<Record<string, string>> | undefined): EnvEntry[] =>
   Object.entries(env ?? {})
     .toSorted(([left], [right]) => byName(left, right))
-    .map(([name, value]) =>
-      looksSecret(name, value) || valueWithheld(name, value) ? { name, hidden: true as const } : { name, value },
-    );
+    .map(([name, value]) => (hiddenValue(name, value, 'settings') ? { name, hidden: true as const } : { name, value }));
 
 /**
  * A component's launch flags or MCP arguments as they may travel (rulings #39, #40): each word through the one
@@ -878,7 +880,7 @@ function withCuts(text: string, cuts: readonly (readonly [number, number])[]): s
 /** Cuts named values from outbound component text; isSecret chooses the named-value rule. */
 function redactText(
   text: string,
-  isSecret: (name: string, value: string) => boolean = componentSecret,
+  isSecret: (name: string, value: string) => boolean = namedSecret,
 ): { readonly text: string; readonly redacted: boolean } {
   const cuts: (readonly [number, number])[] = [];
   let from = 0;
@@ -935,9 +937,7 @@ function redactText(
 function shownComponentText(text: string, mode: TextMode): { readonly text: string; readonly redacted: boolean } {
   const cut = redactText(text);
   const netted = netTextLines(cut.text, mode);
-  const unnamed = unnamedSecretRanges(netted.text).filter(
-    ({ start, end }) => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu.test(netted.text.slice(start, end)),
-  );
+  const unnamed = unnamedRanges(netted.text, 'show');
   const cuts = unnamed.map(({ start, end }) => [start, end] as const);
   return {
     text: withCuts(netted.text, cuts),
@@ -973,12 +973,7 @@ const settingsValueText = (value: unknown): string => (typeof value === 'string'
 function settingsEntries(settings: SettingsObject): SettingsEntry[] {
   return flattenSettings(settings).map(([key, value]) => {
     const text = settingsValueText(value);
-    return componentSecret(key, text) ||
-      valueWithheld(key, value) ||
-      listSecret(value) ||
-      unnamedSecretRanges(text).length > 0
-      ? { key, hidden: true as const }
-      : { key, value: text };
+    return hiddenValue(key, value) ? { key, hidden: true as const } : { key, value: text };
   });
 }
 

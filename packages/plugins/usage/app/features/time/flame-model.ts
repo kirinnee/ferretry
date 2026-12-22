@@ -66,7 +66,7 @@ export const withCommand = (left: Filters, command: string, shown: boolean): Fil
   return { kinds: left.kinds, commands };
 };
 
-export type FrameRole = 'ferret' | 'turn' | 'kind' | 'what' | 'name' | 'other' | 'short';
+type FrameRole = 'ferret' | 'turn' | 'kind' | 'what' | 'name' | 'other' | 'short';
 
 export interface Frame {
   /** Stable while the ferret runs (it is made of what the frame is and where it starts), so a zoom and a focus survive a live read. */
@@ -350,7 +350,11 @@ export function buildInOrder(
     }
     const run = kind as Draft;
     if (named) {
-      const leaf = draftOf(`${run.id}/s:${String(trueFrom)}`, run, 'name', spanName(span), span.kind, from);
+      // a call that is named as its kind is ("Waiting for CI" under Waiting for CI) says what it ran instead (`gh`)
+      const said = spanName(span);
+      const leafName =
+        said.toLowerCase() === KIND_WORD[span.kind].toLowerCase() && span.target !== undefined ? span.target : said;
+      const leaf = draftOf(`${run.id}/s:${String(trueFrom)}`, run, 'name', leafName, span.kind, from);
       if (span.offset !== undefined) leaf.offset = span.offset;
       if (span.folded !== undefined) leaf.folded = span.folded;
       run.children.push(leaf);
@@ -540,7 +544,7 @@ export const CUT_PX = 4;
 const CUT_MIN_SHARE = 1 / 100;
 export const MAX_MARKS = 12;
 
-export interface Mark {
+interface Mark {
   /** Where it starts on the axis, in pixels, and what it left out. */
   readonly at: number;
   readonly cut: Cut;
@@ -708,7 +712,13 @@ function longestKind(tree: FlameTree, frames: readonly Frame[]): TimeKind | unde
 }
 
 /** The frames that touch the view [lo, hi], drawn from the frame whose range holds it (its ancestors are full-width). */
-export function layoutFrames(tree: FlameTree, view: { readonly lo: number; readonly hi: number }, axis: Axis): Rect[] {
+export function layoutFrames(
+  tree: FlameTree,
+  view: { readonly lo: number; readonly hi: number },
+  axis: Axis,
+  /** The thinnest a bar is drawn on its own: a thumb on a phone needs more than a mouse does. */
+  minPx: number = MIN_FRAME_PX,
+): Rect[] {
   const rects: Rect[] = [];
   const touching = (frame: Frame): boolean => frame.to > view.lo && frame.from < view.hi;
   const walk = (ids: readonly string[]): void => {
@@ -742,7 +752,7 @@ export function layoutFrames(tree: FlameTree, view: { readonly lo: number; reado
       if (frame === undefined || !touching(frame)) continue;
       const a0 = axis.x(Math.max(frame.from, view.lo));
       const a1 = axis.x(Math.min(frame.to, view.hi));
-      if (a1 - a0 < MIN_FRAME_PX) {
+      if (a1 - a0 < minPx) {
         run.push(frame);
         continue;
       }
@@ -979,7 +989,7 @@ export interface Crumb {
   readonly target: ZoomTarget;
 }
 
-export const targetOfFrame = (frame: Frame): ZoomTarget => ({ ids: [frame.id], view: viewOf(frame) });
+const targetOfFrame = (frame: Frame): ZoomTarget => ({ ids: [frame.id], view: viewOf(frame) });
 
 /** What a tap on a drawn bar zooms to: the bar's frame, or the group of frames a folded bar stands for. */
 export function targetOfRect(tree: FlameTree, rect: Rect): ZoomTarget | undefined {
@@ -996,7 +1006,7 @@ export function targetOfRect(tree: FlameTree, rect: Rect): ZoomTarget | undefine
 }
 
 /** The frames the zoom is still made of in `tree` (a frame that went away, as a name poured into "other" or a kind ticked off, has none). */
-export function zoomFrames(tree: FlameTree, target: ZoomTarget | undefined): readonly Frame[] | undefined {
+function zoomFrames(tree: FlameTree, target: ZoomTarget | undefined): readonly Frame[] | undefined {
   if (target === undefined) return undefined;
   const frames = target.ids.map(id => tree.byId.get(id));
   return frames.every((frame): frame is Frame => frame !== undefined) ? frames : undefined;

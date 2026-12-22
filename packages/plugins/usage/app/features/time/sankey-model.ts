@@ -685,13 +685,13 @@ export function spreadLabels(mids: readonly number[], heights: readonly number[]
   return tops;
 }
 
-/** The short word a kind goes by over a phone's diagram, where the long words do not fit. */
+/** The short word a kind goes by over a phone's diagram: the same words as the flame chart's `SHORT_WORD` (flame-chart.tsx, not exported). */
 export const SHORT_KIND_WORD: Readonly<Record<TimeKind, string>> = {
-  model: 'Thinking',
-  build: 'Builds',
+  model: 'Model',
+  build: 'Build',
   ci: 'CI',
   sleep: 'Sleep',
-  command: 'Other',
+  command: 'Cmd',
   ferret: 'Ferret',
   you: 'You',
   idle: 'Idle',

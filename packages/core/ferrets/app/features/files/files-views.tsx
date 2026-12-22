@@ -21,6 +21,7 @@ import {
   baseName,
   entryRefusal,
   formatBytes,
+  inertMasks,
   isMarkdownPath,
   joinRel,
   parentRel,
@@ -39,7 +40,7 @@ import {
 import { highlightDiffRows } from './diff-syntax.ts';
 import { RichFilePreview, richFileKind } from './rich-file-preview.tsx';
 import type { FilesScope } from './scope.ts';
-import { highlightToHtml, langFromPath, Markdown } from './seams.tsx';
+import { highlightToHtml, langFromPath, WorkProse } from './seams.tsx';
 import type { FsChange, FsFile, FsListing } from './wire.ts';
 
 export interface NoteProps {
@@ -55,7 +56,7 @@ export const Note = ({ tone = 'plain', role, children }: NoteProps) => (
 );
 
 /** One loader for a files surface: `page` when it is the whole surface, `bar` when it is one part of it. */
-export const Loading = ({ what, kind }: { what: string; kind: 'page' | 'bar' }) => (
+export const Loading = ({ what, kind }: { what: string; kind: 'page' | 'panel' | 'bar' }) => (
   <LoadingMark kind={kind} label={`Loading ${what}…`} />
 );
 
@@ -437,7 +438,9 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
   const refusal = fileRefusal(file);
   const content = file.content ?? '';
   const lang = langFromPath(path);
-  const renderedMarkdown = isMarkdownPath(path) && selection === undefined && !file.redacted;
+  const renderedMarkdown = isMarkdownPath(path) && selection === undefined;
+  // The drawing a rewrite of THIS file keeps while it is read: another file, or this one once masked, starts fresh.
+  const fileKey = `file:${path}${file.redacted ? ':masked' : ''}`;
   const richKind = richFileKind(path);
   // `file.binary || content` is what stops a rich preview from swallowing the
   // empty-file answer: a PDF legitimately arrives with no text, an actually
@@ -487,7 +490,7 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
       <>
         {maskedNote}
         <div className="kt-fs-md">
-          <Markdown text={content} />
+          <WorkProse text={file.redacted ? inertMasks(content) : content} docKey={fileKey} fileKey={fileKey} />
         </div>
       </>
     );

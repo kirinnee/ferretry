@@ -12,6 +12,7 @@ import {
   FoldControls,
   FoldPage,
   isWhole,
+  Loading,
   revealFold,
   SegmentedChoice,
   type TimelineWindow,
@@ -232,7 +233,8 @@ export function TimePanel({
   const busy = read.kind === 'loading';
   // A chosen row dims the other bars only while its row can be seen and undone: its section is drawn and its kind is counted.
   const dimGroup = whereDrawn && chosen !== null && !leftOutNow.has(chosen as TimeKind) ? chosen : null;
-  const elsewhere = analysis === undefined ? [] : backgroundFailures(analysis, rows, leftOutNow);
+  // A build that failed is time, not cost: the "in the background, not in the totals" words belong to the time view only.
+  const elsewhere = analysis === undefined || unit !== 'time' ? [] : backgroundFailures(analysis, rows, leftOutNow);
   // A command that failed is a problem the closed line says in words, not by colour alone.
   const failed = rows.reduce((sum, row) => sum + row.failed, 0) + elsewhere.reduce((sum, each) => sum + each.failed, 0);
 
@@ -311,9 +313,14 @@ export function TimePanel({
           </button>
         </div>
       ) : analysis === undefined || headline === undefined ? (
-        <p className="tm-cap" role="status">
-          Reading the transcript…
-        </p>
+        // A panel nobody is looking at has not begun to read, so it is not waiting: a loader there would be a wait that never ends.
+        shown ? (
+          <Loading kind="panel" label="Reading the time…" />
+        ) : (
+          <p className="tm-cap" role="status">
+            Reading the time…
+          </p>
+        )
       ) : sentence !== undefined ? (
         <p className="tm-cap" data-time-state="">
           {sentence}
@@ -426,7 +433,7 @@ export function TimePanel({
             <Fold
               className="mt-2 border-t border-border"
               id="waits"
-              summary={waitsSummary(analysis)}
+              summary={waitsSummary(analysis, leftOutNow)}
               title="Longest waits"
             >
               {allWaitsLeftOut === undefined ? (

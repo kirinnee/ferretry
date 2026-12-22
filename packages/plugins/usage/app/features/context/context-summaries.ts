@@ -46,7 +46,12 @@ export function inputSummary(analysis: ContextAnalysis): string {
 export function fixedSummary(analysis: ContextAnalysis): string {
   const load = analysis.fixedLoad;
   if (load.record.status === 'none') return 'Not recorded for this launch.';
-  return `${estimate(load.recorded.tokens)} before any work, ${plural(load.rows.length, 'item')}`;
+  // The first request is MEASURED and carries the system prompt and the built-in tools too: it is the number, when there is one.
+  // Without it only the recorded parts are known, and the line says it is at least that.
+  const items = `${plural(load.rows.length, 'item')} recorded`;
+  return load.firstRequest === null
+    ? `At least ${estimate(load.recorded.tokens)} before any work, ${items}`
+    : `${tokensText(load.firstRequest)} before any work, ${items}`;
 }
 
 export function turnsSummary(analysis: ContextAnalysis): string {

@@ -10,3 +10,4 @@ export * from './write-rule.ts';
 export * from './unnamed.ts';
 export * from './file-body.ts';
 export * from './pem.ts';
+export * from './hidden-value.ts';

@@ -77,6 +77,17 @@ for (const width of WIDTHS)
             await crop();
             expect(await sideways()).toBe(0);
             await run.shot(page, `${name}-${String(width)}-${look.name}-menu`);
+            if (name === 'time' && width === 390 && look.name === 'light') {
+              // Cool draws the ring and the tick list of the same kinds: nothing runs sideways, and the total says what is counted.
+              await page.locator('[data-fold-show]').click();
+              await page.locator('[data-segment="cool"]').click();
+              await page.waitForSelector('[data-donut]');
+              await settled(page);
+              expect(await sideways()).toBe(0);
+              expect(await page.locator('[data-donut-centre]').textContent()).toContain('counted');
+              await crop();
+              await run.shot(page, `${name}-${String(width)}-${look.name}-cool`);
+            }
             if (name === 'context' && width === 390 && look.name === 'light') {
               // A citation shows its evidence in place, and Cool draws more on the same page: both must fit the phone.
               await page.locator('[data-fold-show]').click();

@@ -235,6 +235,15 @@ describe('the words on a bar', () => {
     expect(labelFor(kind, 12, false)).toBe('');
   });
 
+  it('a kind of work that does not fit says its short word, not half of its name', () => {
+    const ci = { name: 'Waiting for CI', kind: 'ci', role: 'kind' } as never;
+    expect(labelFor(ci, 200, false)).toBe('Waiting for CI');
+    expect(labelFor(ci, 60, false)).toBe('CI');
+    expect(labelFor(ci, 60, true)).toBe('✕ CI');
+    // the 5 px indent and its twin at the far end are counted: a word never runs over its bar
+    expect(labelFor({ name: 'Tests', kind: 'build', role: 'name' } as never, 40, false)).toBe('Tes…');
+  });
+
   it('shows Added up first, and keeps what a device chose', () => {
     expect(timeHow.parse(null)).toBe('added');
     expect(timeHow.parse('nonsense')).toBe('added');
@@ -267,7 +276,7 @@ describe('the Time page with the flame chart', () => {
     await pause(20);
     expect(client.calls.at(-1)?.query?.breakdown).toBe('1');
     expect(view.container.querySelector('[data-flame-whole]')?.textContent).toBe(
-      'Added up covers the whole time, not the part you zoomed to.',
+      'Added up covers the whole time, not the part you zoomed to. Failures are in In order.',
     );
     expect(view.container.querySelector('[data-flame-axis]')?.textContent).toBe('All of it');
     expect(

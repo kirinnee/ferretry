@@ -1182,6 +1182,9 @@ describe('SUB_FERRET_INSTRUCTION', () => {
     should(text).containEql(
       'message your lead (`zz send <lead-callsign> "<message>"`) only for a result, a blocker or a decision it must make.',
     );
+    should(text).containEql(
+      'You may also `zz send <name>` a sibling (another sub-ferret of your lead) to coordinate; never stop or read one.',
+    );
     // The work switch (Board, Agenda, Loops) can be off: no task verb here. A helper's task lines are Board's own
     // instruction (plugins/board/instructions/board-helper.md), given only while Board is on.
     should(text).not.match(/task/iu);

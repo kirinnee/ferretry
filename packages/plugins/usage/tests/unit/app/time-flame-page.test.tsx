@@ -163,7 +163,7 @@ describe('the flame chart on its page: the way back', () => {
   it('in order: a crumb goes to the turn it names, Escape goes up one step, and the tapped bar keeps its focus and its words', async () => {
     timeHow.write('order');
     const { view, container } = await open(() => timeAnalysis());
-    const ci = callOf(container, /^Waiting for CI/);
+    const ci = callOf(container, /^gh/);
     await interact(() => ci.focus());
     await interact(() => ci.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     await clock.wait(600);
@@ -171,8 +171,8 @@ describe('the flame chart on its page: the way back', () => {
     expect(zoomed[0]).toBe('All');
     expect(zoomed).toContain('Turn 5');
     // the bar that was tapped is still the focused one, and its readout is on screen
-    expect(focusedLabel()).toMatch(/^Waiting for CI/);
-    expect(container.querySelector('[data-flame-readout]')?.textContent).toMatch(/Waiting for CI/);
+    expect(focusedLabel()).toMatch(/^gh/);
+    expect(container.querySelector('[data-flame-readout]')?.textContent).toMatch(/^gh/);
     // a parent is told by its whole time, not by the part in view as if it were all of it
     const turn = [...container.querySelectorAll<HTMLElement>('[data-frame]')].find(node =>
       /^Turn 5/.test(node.getAttribute('aria-label') ?? ''),
@@ -191,7 +191,7 @@ describe('the flame chart on its page: the way back', () => {
         ?.getAttribute('aria-label'),
     ).toMatch(/total 29 min/);
     // Escape from the turn goes to all of it
-    const bar = callOf(container, /^Waiting for CI/);
+    const bar = callOf(container, /^gh/);
     await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await clock.wait(600);
     expect(crumbsOf(container)).toEqual([]);
@@ -201,10 +201,10 @@ describe('the flame chart on its page: the way back', () => {
   it('in order: Escape from a call goes up past a parent that is as wide as the call', async () => {
     timeHow.write('order');
     const { view, container } = await open(() => timeAnalysis());
-    await tap(callOf(container, /^Waiting for CI/));
+    await tap(callOf(container, /^gh/));
     const before = crumbsOf(container).length;
     expect(before).toBeGreaterThan(2);
-    const bar = callOf(container, /^Waiting for CI/);
+    const bar = callOf(container, /^gh/);
     await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await clock.wait(600);
     expect(crumbsOf(container)).toEqual(['All', 'Turn 5']);
@@ -342,6 +342,57 @@ describe('the flame chart on its page: the "+N" bars', () => {
     expect(new Set(seen).size).toBe(3);
     expect(seen.at(-1)).toMatch(/\/k:build:/);
     expect(seen.filter(id => id === seen[1]).length).toBe(1);
+    await view.unmount();
+  });
+});
+
+describe('the flame chart on its page: what the reader is told', () => {
+  it('says the commands left in the background only in In order, where that list is', async () => {
+    const many = () => ({ ...timeAnalysis(), besideTotal: 412 });
+    const added = await open(many);
+    expect(added.container.textContent).not.toContain('commands left in the background');
+    await added.view.unmount();
+    timeHow.write('order');
+    const order = await open(many);
+    expect(order.container.textContent).toContain('Showing 1 of 412 commands left in the background');
+    await order.view.unmount();
+  });
+
+  it('says Failures are in In order in Added up, and "Read so far" on a half-read ferret', async () => {
+    const { view, container } = await open(() => ({
+      ...timeAnalysis(),
+      status: 'partial' as const,
+      cut: ['time' as const],
+    }));
+    expect(container.querySelector('[data-flame-whole]')?.textContent).toContain('Failures are in In order.');
+    expect(axisOf(container)).toMatch(/^Read so far/);
+    await view.unmount();
+  });
+
+  it('has one tap to show everything again, and a tick for a command that is off but not in this part', async () => {
+    const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-reset]')).not.toBeNull();
+    await interact(() => (container.querySelector('[data-flame-command="test"]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-reset]') as HTMLElement).click());
+    expect(container.querySelector('[data-flame-filter-button]')?.textContent).toBe('Filter');
+    expect(container.querySelector('[data-flame-reset]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('tells the colours in a key, lists the marked cuts in words, and shades neighbours of a row differently', async () => {
+    timeHow.write('order');
+    const { view, container } = await open(() => timeAnalysis());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-kind="you"]') as HTMLElement).click());
+    await interact(() => (container.querySelector('[data-flame-filter-button]') as HTMLElement).click());
+    const key = [...container.querySelectorAll('[data-flame-key] li')].map(item => item.textContent);
+    expect(key).toContain('Waiting for CI');
+    expect(container.querySelector('[data-flame-marks]')?.textContent).toMatch(/Marked: .*waiting for you/);
+    const fills = [...container.querySelectorAll<SVGRectElement>('[data-frame*="/k:"] .fy-fl-rect')]
+      .slice(0, 6)
+      .map(node => node.getAttribute('style'));
+    for (let at = 1; at < fills.length; at += 1) expect(fills[at]).not.toBe(fills[at - 1]);
     await view.unmount();
   });
 });

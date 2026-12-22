@@ -415,7 +415,7 @@ describe('the sankey layout', () => {
   it('has a short word for every kind of work, only on the nodes that say a kind, and one line for the levels', () => {
     expect(SHORT_KIND_WORD.ci).toBe('CI');
     expect(Object.values(SHORT_KIND_WORD).every(word => word.length > 0 && word.length <= 8)).toBe(true);
-    expect(shortKindWord({ name: KIND_WORD.model, kind: 'model' })).toBe('Thinking');
+    expect(shortKindWord({ name: KIND_WORD.model, kind: 'model' })).toBe('Model');
     expect(shortKindWord({ name: 'Tests', kind: 'build' })).toBeUndefined();
     expect(shortKindWord({ name: 'milo', kind: undefined })).toBeUndefined();
     expect(levelsLine({ words: ['Kind of work', 'Type of command', 'Program or tool'] })).toBe(

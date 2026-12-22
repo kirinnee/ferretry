@@ -13,7 +13,7 @@ import { cloudCredentialSentence, cloudCredentialVariable, parseCloudCredential 
 import { credentialCodexProvider, credentialEnvironments, TOOL_HALVES, toolHalfEnv } from '../shared/halves.ts';
 import { type HarnessKind, harnessKey, supportedKinds } from '../shared/harness.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
-import { looksLikeRawSecret, looksSecret } from '../../../contract/secret-shape.ts';
+import { hiddenValue } from '@ferretry/std/credential-words';
 import type { LoginEnvironment, LoginEnvironmentVariable } from '../../../contract/index.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { planProviderProbe } from './plan.ts';
@@ -38,7 +38,7 @@ function variableView(
       ...half,
     };
   }
-  if (looksSecret(name, value) || looksLikeRawSecret(name, value)) return { name, kind: 'hidden', ...half };
+  if (hiddenValue(name, value, 'settings')) return { name, kind: 'hidden', ...half };
   return { name, kind: 'plain', value, ...half };
 }
 

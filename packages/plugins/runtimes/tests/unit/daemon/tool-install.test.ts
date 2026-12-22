@@ -211,6 +211,21 @@ describe('ToolInstallService.install refusals', () => {
     should((await second)[0]?.harness).equal('codex');
   });
 
+  it('should hold ONE lock for every caller of exclusive (a generic tool included), refuse a second one at once, and let go on done, failure and throw', async () => {
+    const { service } = world();
+    let finish: () => void = () => undefined;
+    const first = service.exclusive(() => new Promise<void>(resolve => (finish = resolve)));
+    const refused = await service.exclusive(async () => 'never').catch((e: unknown) => e);
+    should((refused as ToolInstallRefusal).code).equal('tool_install_in_progress');
+    const installRefused = await service.install({ harnesses: ['codex'] }, OWNER).catch((e: unknown) => e);
+    should((installRefused as ToolInstallRefusal).code).equal('tool_install_in_progress');
+    finish();
+    await first;
+    should(await service.exclusive(async () => 'ok')).equal('ok');
+    await service.exclusive(async () => Promise.reject(new Error('boom'))).catch(() => undefined);
+    should(await service.exclusive(async () => 'after a throw')).equal('after a throw');
+  });
+
   it('should let the next install start after one threw', async () => {
     const { service } = world({
       onPath: { npm: '/x/npm' },
@@ -249,7 +264,13 @@ describe('ToolInstallService.install outcomes', () => {
     });
     const steps: string[] = [];
     const outcomes = await service.install({ harnesses: ['claude', 'claude', 'codex'] }, OWNER, step =>
-      steps.push(step.stage === 'running' ? `running ${step.command}` : `finished ${step.outcome.outcome}`),
+      steps.push(
+        step.stage === 'waiting'
+          ? `waiting ${step.command}`
+          : step.stage === 'running'
+            ? `running ${step.command}`
+            : `finished ${step.outcome.outcome}`,
+      ),
     );
     should(outcomes).deepEqual([
       {
@@ -262,6 +283,8 @@ describe('ToolInstallService.install outcomes', () => {
       { harness: 'codex', outcome: 'installed', command: 'brew install --cask codex', path: '/bin/codex', output: [] },
     ]);
     should(steps).deepEqual([
+      'waiting brew install --cask claude-code',
+      'waiting brew install --cask codex',
       'running brew install --cask claude-code',
       'finished installed',
       'running brew install --cask codex',

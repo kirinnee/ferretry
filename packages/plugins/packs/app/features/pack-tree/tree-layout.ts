@@ -5,8 +5,9 @@
  */
 import type { PackNode } from '../../lib/pack-model.ts';
 
-export const NODE_W = 224;
-export const NODE_H = 56;
+export const NODE_W = 248;
+/** Four lines: who, card and price, turns and tokens, context. */
+export const NODE_H = 96;
 export const COL_GAP = 48;
 const ROW_GAP = 10;
 export const PAD = 12;
@@ -96,7 +97,8 @@ export function layoutTree(
       const y1 = parent.y + NODE_H / 2;
       const y2 = to.y + NODE_H / 2;
       const mid = (x1 + to.x) / 2;
-      return [{ from: parent.id, to: child, d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${to.x} ${y2}` }];
+      // The line stops at the child's edge, where its arrowhead points: the direction is parent → child.
+      return [{ from: parent.id, to: child, d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${to.x - 1} ${y2}` }];
     }),
   );
   const maxDepth = Math.max(...laid.map(node => node.depth));
@@ -117,7 +119,7 @@ export interface View {
 
 export const MIN_SCALE = 0.15;
 /** A tree opens no smaller than this, so a card is readable at once; a bigger tree is panned, and "Fit" shows it whole. */
-export const READ_SCALE = 0.7;
+export const READ_SCALE = 0.85;
 export const MAX_SCALE = 1.6;
 
 const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
@@ -134,23 +136,41 @@ export function fitView(layout: TreeLayout, viewport: { readonly width: number; 
 }
 
 /**
- * The view a tree OPENS at: the whole tree when it fits at a readable size, else the readable size (`READ_SCALE`) with the lead
- * (`rootId`) in view — at the left edge, in the middle of the window's height — for the reader to pan from.
+ * The view a tree OPENS at: the whole tree when it fits at a readable size, else the readable size (`READ_SCALE`) on the asked
+ * ferret (`hereId`), "you are here": in the middle of the window's height, and sideways so that it AND the ferret that started it
+ * are in view (the starter's left edge at the window's left edge) — or, when both do not fit, the asked ferret's right edge at the
+ * window's right edge. The reader pans from there; "Fit" shows the whole tree.
  */
 export function openView(
   layout: TreeLayout,
   viewport: { readonly width: number; readonly height: number },
-  rootId: string | undefined,
+  hereId: string | undefined,
 ): View {
   const whole = fitView(layout, viewport);
   if (whole.scale >= READ_SCALE) return whole;
-  const lead = layout.nodes.find(node => node.id === rootId);
+  const lead = layout.nodes.find(node => node.id === hereId);
   const scale = READ_SCALE;
   return {
     scale,
-    x: Math.round(Math.max(0, (viewport.width - layout.width * scale) / 2)),
+    x: Math.round(openX(layout, viewport.width, lead, scale)),
     y: Math.round(lead === undefined ? 0 : viewport.height / 2 - (lead.y + NODE_H / 2) * scale),
   };
+}
+
+/** The space kept between a card and the window's edge when the view opens on it. */
+const OPEN_MARGIN = 8;
+
+/** The sideways offset a tree opens at: see {@link openView}. */
+function openX(layout: TreeLayout, width: number, lead: LaidNode | undefined, scale: number): number {
+  if (layout.width * scale <= width) return Math.max(0, (width - layout.width * scale) / 2);
+  if (lead === undefined) return 0;
+  const from = layout.links.find(link => link.to === lead.id)?.from;
+  const starter = layout.nodes.find(node => node.id === from);
+  const left = (starter ?? lead).x;
+  const right = lead.x + NODE_W;
+  return (right - left) * scale + 2 * OPEN_MARGIN <= width
+    ? OPEN_MARGIN - left * scale
+    : width - OPEN_MARGIN - right * scale;
 }
 
 /** Zooms by `factor` keeping the layout point under `anchor` (viewport coordinates) where it is. */

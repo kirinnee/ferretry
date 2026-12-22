@@ -76,7 +76,7 @@ export function statusLine(step: StepView): string {
 /** The line a step gets while a run is on it. */
 export function reportLine(report: StepReport): string {
   const { step } = report;
-  if (report.check === 'settled') return statusLine(step);
+  if (report.check === 'settled') return report.line === '' ? statusLine(step) : `${statusLine(step)}. ${report.line}`;
   if (step.state === 'found') return `found: ${report.line}`;
   if (step.state === 'later') return `${report.line} Left for later.`;
   if (step.state === 'skipped') return `${report.line} Skipped.`;

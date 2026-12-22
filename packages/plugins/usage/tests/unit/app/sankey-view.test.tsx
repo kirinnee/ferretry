@@ -404,7 +404,7 @@ describe('the sankey view', () => {
     expect(diagram.view.container.querySelector('svg')).not.toBeNull();
     // the kinds say their short word over their bars; the long words are not on the picture
     const words = [...diagram.view.container.querySelectorAll('[data-node] text')].map(text => text.textContent);
-    expect(words).toContain('Builds');
+    expect(words).toContain('Build');
     expect(words).not.toContain('Builds and tests here');
     await diagram.view.unmount();
   });

@@ -7,6 +7,8 @@
 export function formatDuration(ms: number): string {
   const whole = Math.max(0, Math.round(ms));
   const seconds = Math.round(whole / 1_000);
+  // something is never "0 s": under half a second it is said as it is
+  if (whole > 0 && seconds === 0) return 'under 1 s';
   if (seconds < 60) return `${String(seconds)} s`;
   const minutes = whole / 60_000;
   if (minutes < 10) {
