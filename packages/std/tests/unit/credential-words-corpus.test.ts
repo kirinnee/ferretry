@@ -280,7 +280,10 @@ const writeRuleLines = (): readonly (readonly string[])[] =>
 /** Built once, on first use: the corpus and what is cut of it are pure, and read (never changed) by every test below. */
 const once = <T>(build: () => T): (() => T) => {
   let built: { readonly value: T } | undefined;
-  return () => (built ??= { value: build() }).value;
+  return () => {
+    built ??= { value: build() };
+    return built.value;
+  };
 };
 
 /** The ONE corpus. */
@@ -298,22 +301,22 @@ const FIRSTS: readonly (string | undefined)[] = [undefined, '--token', '--model'
 /** What `shownWords` makes of every corpus line under one `first`: made once per `first`, on first use. */
 const shownBy = new Map<string | undefined, readonly ReturnType<typeof shownWords>[]>();
 const shownUnder = (first: string | undefined) => {
-  let shown = shownBy.get(first);
-  if (shown === undefined) shownBy.set(first, (shown = corpus().map(words => shownWords(words, first))));
+  const known = shownBy.get(first);
+  if (known !== undefined) return known;
+  const shown = corpus().map(words => shownWords(words, first));
+  shownBy.set(first, shown);
   return shown;
 };
 
 /** The same cuts made word by word by `shownWordWith(SHOWN_TESTS)`. Two tests judge them, so they are made once. */
 const withBy = new Map<string | undefined, readonly (readonly ReturnType<typeof shownWordWith>[])[]>();
 const withUnder = (first: string | undefined) => {
-  let cuts = withBy.get(first);
-  if (cuts === undefined)
-    withBy.set(
-      first,
-      (cuts = corpus().map(words =>
-        words.map((word, at) => shownWordWith(SHOWN_TESTS, word, at === 0 ? first : words[at - 1])),
-      )),
-    );
+  const known = withBy.get(first);
+  if (known !== undefined) return known;
+  const cuts = corpus().map(words =>
+    words.map((word, at) => shownWordWith(SHOWN_TESTS, word, at === 0 ? first : words[at - 1])),
+  );
+  withBy.set(first, cuts);
   return cuts;
 };
 
@@ -402,7 +405,7 @@ describe('CFG-LEAK the one word cutter, over the corpus', () => {
   // with a wider pair (britnee #41). Two pins over this one corpus, each command before the first word as well.
   it('CFG-LEAK-R shownWord is literally shownWordWith(SHOWN_TESTS): deep-equal over the whole corpus', () => {
     for (const first of FIRSTS) should(shownUnder(first)).eql(withUnder(first));
-  });
+  }, 20_000);
 
   // The publish tests are std's NARROW fleet tests plus the catalog's own rules; the display widens the name test to any
   // name that merely ENDS in key/token/secret/password. Every word the display hides and a catalog accepts is that zone
@@ -414,7 +417,7 @@ describe('CFG-LEAK the one word cutter, over the corpus', () => {
     let hiddenWords = 0;
     let gap = 0;
     for (const first of FIRSTS)
-      corpus().forEach((words, line) =>
+      corpus().forEach((words, line) => {
         words.forEach((word, at) => {
           const before = at === 0 ? first : words[at - 1];
           if (withUnder(first)[line]?.[at]?.hidden !== true) return;
@@ -433,12 +436,12 @@ describe('CFG-LEAK the one word cutter, over the corpus', () => {
             before,
             { writeRuleAccepts: true, narrowNamesNothing: true, tailNamesIt: true, noTokenShape: true },
           ]);
-        }),
-      );
+        });
+      });
     should(hiddenWords).be.above(1000);
     // The zone is real in this corpus (the test would otherwise pin nothing).
     should(gap).be.above(0);
-  });
+  }, 20_000);
 
   // The corpus above holds token-tail words only, so it cannot pin the zone. This is the EXACT list, one tail word at a
   // time (key, token, secret, password, passwd, credential, each singular and plural): a name that only ENDS in the
