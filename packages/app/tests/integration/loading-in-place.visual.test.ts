@@ -92,7 +92,8 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
         const r = document.querySelector('[data-head]')?.getBoundingClientRect();
         return r === undefined ? null : { x: r.x, y: r.y };
       });
-      expect(headAfter).toEqual({ x: side.head?.x, y: side.head?.y });
+      if (side.head === null) throw new Error('the head is drawn while the side loads');
+      expect(headAfter).toEqual({ x: side.head.x, y: side.head.y });
 
       // free: no height of its own.
       await run.goto(url('free'));

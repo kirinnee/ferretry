@@ -400,6 +400,8 @@ export type SessionSpend =
       readonly calls: number;
       readonly inputTokens: number;
       readonly cachedInputTokens: number;
+      /** The cache writes inside `inputTokens`; absent when the fold behind it cannot split them from uncached input. */
+      readonly cacheWriteInputTokens?: number;
       readonly outputTokens: number;
       readonly cost: ContextCost;
     }
