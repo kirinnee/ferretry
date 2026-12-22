@@ -14,7 +14,8 @@ const groups = {
   ],
 } as never;
 
-const finder = (tests: readonly string[]): Finder => ({
+const finder = (tests: readonly string[], visual: readonly string[] = []): Finder => ({
+  visual: () => visual,
   inPackage: (root, tier) =>
     tests.filter(t => t.startsWith(`${root}/tests/${tier === 'int' ? 'integration' : 'unit'}/`)),
   byName: (file, tier) =>
@@ -68,4 +69,17 @@ test('plan: a manifest adds the app and usage unit groups; a docs-only diff runs
   const docs = plan(['docs/standards/ci-cd/index.md'], finder([]), groups);
   expect(docs.checks).toBe(false);
   expect(docs.picks).toEqual([]);
+});
+
+test('plan: a change under the app kit runs every visual test through the int groups that own them; elsewhere in app it does not', () => {
+  const visual = [
+    'packages/plugins/x/tests/integration/a.visual.test.ts',
+    'packages/plugins/y/tests/integration/b.visual.test.ts',
+  ];
+  const kit = plan(['packages/app/src/ui/barrel.ts'], finder([], visual), groups);
+  expect([...kit.visualGroups.keys()].sort()).toEqual(['i-x', 'i-y']);
+  expect(groupsOf(kit, 'int')).toEqual(['i-x', 'i-y']);
+  expect(render(kit)).toContain('app kit changed: every visual test, 2 file(s)');
+  const other = plan(['packages/app/src/pages/home.ts'], finder([], visual), groups);
+  expect(other.visualGroups.size).toBe(0);
 });

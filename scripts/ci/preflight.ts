@@ -12,6 +12,8 @@
  *   - the INTEGRATION ledger for each changed `adapters/` file: the int groups that own the integration tests of its package or that
  *     name it run (`scripts/ci/test.sh int <group>`), then `coverage-ledger.sh int` judges THOSE FILES by the real rule (100% in ONE group);
  *   - the UNIT ledger for each changed `lib/` file, the same way (`test.sh unit <group>`, `coverage-ledger.sh unit`);
+ *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
+ *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
  * It copies no rule: the checks, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
  * NOT judged here: Static's tsc/knip (run `quick.sh --static`), the whole-repo ledgers, SIT, the browser tier.
@@ -37,6 +39,8 @@ export interface Plan {
   readonly manifests: readonly string[];
   readonly picks: readonly Pick[];
   readonly extraUnit: ReadonlyMap<string, readonly string[]>;
+  /** int group -> the visual tests it owns, when the app kit changed. */
+  readonly visualGroups: ReadonlyMap<string, readonly string[]>;
   readonly gaps: readonly string[];
 }
 
@@ -55,10 +59,15 @@ export const kindOf = (file: string): Kind | undefined => {
   return undefined;
 };
 
+/** The kit's own sources: a change here can break any scene that imports it. */
+export const isKit = (file: string): boolean => file.startsWith('packages/app/src/ui/');
+
 export const isManifest = (file: string): boolean => /^packages\/.*\/manifest\.ts$/u.test(file);
 
 /** Tests of one tier that name a file: `byName` finds them by how an import spells the file (`<folder>/<name>`; `<folder>` for an index). */
 export interface Finder {
+  /** Every `*.visual.test.ts` in the repository. */
+  readonly visual: () => readonly string[];
   readonly inPackage: (root: string, tier: Tier) => readonly string[];
   readonly byName: (file: string, tier: Tier) => readonly string[];
 }
@@ -102,16 +111,23 @@ export const plan = (
     for (const probe of ['packages/app/tests/unit/x.test.ts', 'packages/plugins/usage/tests/unit/x.test.ts'])
       for (const owner of ownersOf('unit', probe, groups.unit).slice(0, 1))
         extraUnit.set(owner, [...(extraUnit.get(owner) ?? []), `manifest changed (${probe.split('/tests/')[0]})`]);
+  const visualGroups = new Map<string, string[]>();
+  if (changed.some(isKit))
+    for (const test of finder.visual()) {
+      const owner = ownersOf('int', test, groups.int)[0];
+      if (owner !== undefined) visualGroups.set(owner, [...(visualGroups.get(owner) ?? []), test]);
+    }
   const checks = changed.some(f =>
     /^(packages\/|scripts\/(gen|validate)\/|docs\/rebuild\/|release\.json$|package\.json$)/u.test(f),
   );
-  return { checks, manifests, picks, extraUnit, gaps };
+  return { checks, manifests, picks, extraUnit, visualGroups, gaps };
 };
 
 /** Every group of one tier the plan runs, in one list. */
 export const groupsOf = (p: Plan, tier: Tier): string[] => {
   const out = new Set<string>();
   for (const pick of p.picks) if (pick.tier === tier) for (const g of pick.groups.keys()) out.add(g);
+  if (tier === 'int') for (const g of p.visualGroups.keys()) out.add(g);
   if (tier === 'unit') for (const g of p.extraUnit.keys()) out.add(g);
   return [...out].sort();
 };
@@ -120,6 +136,10 @@ export const render = (p: Plan): string => {
   const lines = [`5.0 checks (rebuild-checks.sh): ${p.checks ? 'yes' : 'no (nothing it reads changed)'}`];
   for (const pick of p.picks)
     lines.push(`${pick.tier} ledger: ${pick.file} <- groups ${[...pick.groups.keys()].join(', ') || '(none)'}`);
+  if (p.visualGroups.size > 0)
+    lines.push(
+      `app kit changed: every visual test, ${String([...p.visualGroups.values()].flat().length)} file(s), int groups ${[...p.visualGroups.keys()].join(', ')}`,
+    );
   if (p.manifests.length > 0)
     lines.push(
       `manifest changed (${p.manifests.join(', ')}): scripts/gen tests + unit groups ${[...p.extraUnit.keys()].join(', ')}`,
@@ -138,6 +158,15 @@ const sh = (args: readonly string[], env: Record<string, string> = {}, log?: str
 
 const tail = (text: string, n = 12): string => text.trim().split('\n').slice(-n).join('\n');
 
+/** What a failed group's log says went wrong: the failing tests and errors first (the end of a log is a coverage table), then its last lines. */
+const trouble = (text: string): string => {
+  const lines = text.split('\n');
+  const found = lines
+    .filter(line => /^\(fail\)|^error:|❌|exit [1-9]\d*,|timed out|DID NOT EXIT|GROUP TIMEOUT|Killed/u.test(line))
+    .slice(0, 12);
+  return [...found, '   ...', ...lines.filter(line => line.trim() !== '').slice(-4)].join('\n');
+};
+
 const gitFinder = (): Finder => {
   const spec = (tier: Tier): string =>
     tier === 'int' ? 'packages/**/tests/integration/**' : 'packages/**/tests/unit/**';
@@ -146,6 +175,7 @@ const gitFinder = (): Finder => {
       .text.split('\n')
       .filter(f => /\.test\.tsx?$/u.test(f));
   return {
+    visual: () => list(['ls-files', '*.visual.test.ts', '*.visual.test.tsx']),
     inPackage: (root, tier) => list(['ls-files', `${root}/tests/${tier === 'int' ? 'integration' : 'unit'}`]),
     byName: (file, tier) => {
       const parts = file.replace(/\.[^.]+$/u, '').split('/');
@@ -218,7 +248,7 @@ const main = async (): Promise<number> => {
     );
     for (const g of failed)
       gaps.push(
-        `${tier} group ${g} FAILED (see coverage/preflight/${tier}-${g}.log):\n${tail(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
+        `${tier} group ${g} FAILED (see coverage/preflight/${tier}-${g}.log):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
       );
     ran.set(
       tier,
