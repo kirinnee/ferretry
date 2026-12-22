@@ -12,7 +12,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { PALETTES, STYLES } from '@ferretry/app';
-import { cells, demoScroll, pinnedStrip, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  demoScroll,
+  fullGrid,
+  pinnedStrip,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -84,6 +92,16 @@ const PHONE_SCHEMES = PHONES.map(variant => variant.scheme);
 const WIDE_SCHEMES = cells(VARIANTS)
   .filter(variant => !variant.phone)
   .map(variant => variant.scheme);
+
+/**
+ * The looks a sweep walks by default: the loud and roundest styles (Gen Z, Antiposh, Neumorphism), the ones whose titles and cards
+ * were cut or poked out before (Briefing, Raw, Pixel), and for palettes High contrast (it must pass on every style) and the gradient
+ * meshes. `FY_VISUAL_GRID=full` (nightly) walks every one.
+ */
+const LEAD_STYLES = ['genz', 'antiposh', 'neumorphism', 'briefing', 'raw', 'pixel'];
+const LEAD_PALETTES = ['contrast', 'mesh', 'afterglow', 'briefing'];
+const sweptStyles = fullGrid() ? STYLES : STYLES.filter(style => LEAD_STYLES.includes(style.id));
+const sweptPalettes = fullGrid() ? PALETTES : PALETTES.filter(palette => LEAD_PALETTES.includes(palette.id));
 
 /** The most characters the page may say, not counting the card titles (owner line 3). */
 const TEXT_LIMIT = 160;
@@ -398,10 +416,10 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
       };
     });
   for (const variant of [VARIANTS[0], VARIANTS[3]])
-    it(`every one of the ${STYLES.length} styles keeps the cards, the sample and the page whole (${variant.name})`, async () => {
+    it(`every one of the ${sweptStyles.length} styles keeps the cards, the sample and the page whole (${variant.name})`, async () => {
       const { tab, problems, close } = await open(variant);
       try {
-        for (const style of STYLES) {
+        for (const style of sweptStyles) {
           const card = tab.locator(`[aria-label="Style"] .fy-cc__card[data-choice="${style.id}"]`);
           await card.scrollIntoViewIfNeeded();
           await card.click();
@@ -501,10 +519,10 @@ describe('the Appearance page works in every style and every palette (C59 O6c)',
         }
       });
   for (const variant of [VARIANTS[1], VARIANTS[2]])
-    it(`every one of the ${PALETTES.length} palettes keeps the cards, the sample and the page whole (${variant.name})`, async () => {
+    it(`every one of the ${sweptPalettes.length} palettes keeps the cards, the sample and the page whole (${variant.name})`, async () => {
       const { tab, problems, close } = await open(variant);
       try {
-        for (const palette of PALETTES) {
+        for (const palette of sweptPalettes) {
           const card = tab.locator(`[aria-label="Palette"] .fy-cc__card[data-choice="${palette.id}"]`);
           await card.scrollIntoViewIfNeeded();
           await card.click();
