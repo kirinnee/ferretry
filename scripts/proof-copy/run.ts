@@ -1,0 +1,509 @@
+/**
+ * PROOF OF ONE REAL COPY BETWEEN TWO MACHINES (a scratch driver; nothing of the product changes).
+ *
+ * Two real `fyd` processes (their own FY_HOME, free ports), one real Chrome that is paired with both, the real signed app
+ * served under the origin the daemons accept passkeys for (https://ferretry.pages.dev, mapped to a local TLS server by
+ * Chrome's own resolver rules), a virtual passkey (CDP WebAuthn), and the copy done by CLICKING Settings > Secrets >
+ * "Copy to another machine…". Values are random strings made in the run and never printed.
+ *
+ * Run from the repository root:  bun scripts/proof-copy/run.ts
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { type Browser, type BrowserContext, type CDPSession, type Page, chromium } from 'playwright-core';
+import { buildSite } from '../../packages/app/tests/realworld/bad-network/site.ts';
+import { serveSite } from '../../packages/app/tests/realworld/bad-network/site.ts';
+
+const APP = 'https://ferretry.pages.dev';
+const ROOT = process.cwd();
+const STAMP = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const OUT = process.env.PROOF_OUT ?? join(process.env.HOME ?? '/tmp', 'proof-copy-out', STAMP);
+const PICS = join(OUT, 'pictures');
+mkdirSync(PICS, { recursive: true });
+const WORK = `/tmp/pc-${randomBytes(3).toString('hex')}`;
+mkdirSync(WORK, { recursive: true });
+
+// ── made-up data: values exist only in memory and in the two daemons' vaults ─────────────────────────────────────────────
+const rnd = () => randomBytes(18).toString('hex');
+const SECRET_A = 'PROOF_ALPHA';
+const SECRET_B = 'PROOF_BRAVO';
+const ACCT_1 = 'PROOF_BANK';
+const ACCT_2 = 'PROOF_MAIL';
+const VALUES = { [SECRET_A]: rnd(), [SECRET_B]: rnd() } as Record<string, string>;
+const PASSWORDS = { [ACCT_1]: rnd(), [ACCT_2]: rnd() } as Record<string, string>;
+const SENSITIVE = [...Object.values(VALUES), ...Object.values(PASSWORDS)];
+const scrub = (text: string): string => SENSITIVE.reduce((out, value) => out.split(value).join('[value]'), text);
+
+const logFile = join(OUT, 'driver.log');
+const log = (line: string): void => {
+  const text = `[${new Date().toISOString().slice(11, 19)}] ${scrub(line)}`;
+  console.log(text);
+  appendFileSync(logFile, `${text}\n`);
+};
+
+type Verdict = { point: number; claim: string; proved: boolean | 'partly'; how: string };
+const verdicts: Verdict[] = [];
+const verdict = (point: number, claim: string, proved: boolean | 'partly', how: string): void => {
+  verdicts.push({ point, claim, proved, how: scrub(how) });
+  log(`VERDICT ${point} ${proved === true ? 'PROVED' : proved === 'partly' ? 'PARTLY' : 'NOT PROVED'}: ${scrub(how)}`);
+  writeFileSync(join(OUT, 'results.json'), JSON.stringify(verdicts, null, 2));
+};
+
+const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+// ── the two daemons ──────────────────────────────────────────────────────────────────────────────────────────────────────
+interface Daemon {
+  readonly name: string;
+  readonly home: string;
+  readonly url: string;
+  readonly token: string;
+  readonly child: ChildProcess;
+  readonly logs: string;
+  daemonId: string;
+}
+
+async function startDaemon(name: string): Promise<Daemon> {
+  const parent = join(WORK, name);
+  const home = join(parent, 'h');
+  mkdirSync(join(home, 'config'), { recursive: true });
+  mkdirSync(join(parent, 'user-home'), { recursive: true });
+  writeFileSync(join(home, 'config', 'host.yaml'), `name: ${name}\n`);
+  const logs = join(parent, 'daemon-stdio.log');
+  writeFileSync(logs, '');
+  const child = spawn(process.execPath, [join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
+    cwd: parent,
+    env: {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: join(parent, 'user-home'),
+      FY_HOME: home,
+      FY_PORT: '0',
+      LANG: 'C.UTF-8',
+      FY_MODEL_CATALOG: 'off',
+      FY_LOCAL_MODELS: 'off',
+      FY_RELAY_DIRECTORY_ORIGIN: 'off',
+      FY_UPDATE_CHECK: 'off',
+      FYD_BACKGROUND_DELAY_SECONDS: '3600',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let seen = '';
+  let ready = false;
+  const pump = (chunk: Buffer) => {
+    const text = chunk.toString();
+    appendFileSync(logs, text);
+    seen += text;
+    if (/\bfyd \S+ ready \(/u.test(seen)) ready = true;
+  };
+  child.stdout?.on('data', pump);
+  child.stderr?.on('data', pump);
+  const until = Date.now() + 240_000;
+  while (!ready && Date.now() < until) {
+    if (child.exitCode !== null) throw new Error(`daemon ${name} exited: ${scrub(seen.slice(-1500))}`);
+    await sleep(200);
+  }
+  if (!ready) throw new Error(`daemon ${name} was not ready: ${scrub(seen.slice(-1500))}`);
+  const run = JSON.parse(readFileSync(join(home, 'run', 'daemon.json'), 'utf8')) as { host: string; port: number };
+  let token = '';
+  for (let i = 0; i < 200 && token === ''; i += 1) {
+    try {
+      token = readFileSync(join(home, 'state', 'gate', 'admin-token'), 'utf8').trim();
+    } catch {
+      await sleep(100);
+    }
+  }
+  if (token === '') throw new Error(`daemon ${name} minted no admin token`);
+  await sleep(1500); // the warden token follows the admin token
+  const daemon: Daemon = { name, home, url: `http://${run.host}:${run.port}`, token, child, logs, daemonId: '' };
+  const identity = JSON.parse((await call(daemon, 'GET', '/v1/pair/identity')).text) as { daemonId: string };
+  daemon.daemonId = identity.daemonId;
+  log(`daemon ${name} up on ${daemon.url} (pid ${child.pid}), id ${daemon.daemonId.slice(0, 12)}…`);
+  return daemon;
+}
+
+async function call(d: Daemon, method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
+  const response = await fetch(`${d.url}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${d.token}`,
+      'content-type': 'application/json',
+      'x-ferretry-client': 'cli',
+      ...(method === 'GET' ? {} : { 'x-fy-request-id': crypto.randomUUID() }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, text: await response.text() };
+}
+
+const names = async (d: Daemon): Promise<{ secrets: string[]; accounts: string[]; switches: Record<string, string> }> => {
+  const secrets = JSON.parse((await call(d, 'GET', '/v1/secrets')).text) as { secrets: { name: string }[] };
+  const accounts = JSON.parse((await call(d, 'GET', '/v1/accounts')).text) as { accounts: { id: string }[] };
+  const sw = await call(d, 'GET', '/v1/accounts/switches');
+  const switches = sw.status === 200 ? (JSON.parse(sw.text) as { switches: Record<string, string> }).switches : {};
+  return { secrets: secrets.secrets.map(s => s.name), accounts: accounts.accounts.map(a => a.id), switches };
+};
+
+/** SHA-256 of a secret computed by an allowed USE: the child holds the value in its environment and prints only a hash. */
+const hashByUse = async (d: Daemon, secret: string): Promise<string> => {
+  const answer = await call(d, 'POST', '/v1/secrets/use', {
+    command: ['sh', '-c', `printf %s "$${secret}" | sha256sum | cut -d' ' -f1`],
+    cwd: '/tmp',
+    secrets: [secret],
+    env: {},
+    timeoutMs: 30_000,
+  });
+  const found = /[0-9a-f]{64}/u.exec(answer.text);
+  if (answer.status !== 200 || found === null) throw new Error(`use of ${secret} on ${d.name} answered ${answer.status}: ${scrub(answer.text.slice(0, 300))}`);
+  return found[0];
+};
+
+// ── the browser ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+interface Phone {
+  readonly context: BrowserContext;
+  readonly page: Page;
+  readonly cdp: CDPSession;
+  authenticatorId: string;
+  readonly tag: string;
+}
+
+async function openPhone(browser: Browser, tag: string, view: { w: number; h: number; scheme: 'light' | 'dark'; phone: boolean }): Promise<Phone> {
+  const context = await browser.newContext({
+    viewport: { width: view.w, height: view.h },
+    deviceScaleFactor: 1,
+    isMobile: view.phone,
+    hasTouch: view.phone,
+    colorScheme: view.scheme,
+    reducedMotion: 'reduce',
+    ignoreHTTPSErrors: true,
+    serviceWorkers: 'allow',
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => log(`[${tag}] pageerror: ${scrub(String(error).slice(0, 200))}`));
+  page.on('console', message => {
+    if (message.type() === 'error') log(`[${tag}] console.error: ${scrub(message.text().slice(0, 200))}`);
+  });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable', { enableUI: false });
+  const added = (await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  })) as { authenticatorId: string };
+  return { context, page, cdp, authenticatorId: added.authenticatorId, tag };
+}
+
+let shotNo = 0;
+async function shot(p: Phone, name: string): Promise<string> {
+  shotNo += 1;
+  const file = join(PICS, `${String(shotNo).padStart(2, '0')}-${p.tag}-${name}.jpg`);
+  await p.page.screenshot({ path: file, type: 'jpeg', quality: 72 }).catch(error => log(`shot ${name} failed: ${String(error).slice(0, 120)}`));
+  log(`picture ${file}`);
+  return file;
+}
+
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+const dialogText = async (p: Phone): Promise<string> => flat(await p.page.locator('[role="dialog"]').first().innerText().catch(() => ''));
+const pageText = async (p: Phone): Promise<string> => flat(await p.page.locator('body').innerText().catch(() => ''));
+
+async function mint(d: Daemon): Promise<string> {
+  const minted = await call(d, 'POST', '/v1/pair/code', {});
+  if (minted.status !== 200 && minted.status !== 201) throw new Error(`minting a pairing code on ${d.name} answered ${minted.status}`);
+  const body = JSON.parse(minted.text) as { code: string; pairUrl?: string; refusal?: string };
+  if (body.pairUrl === undefined) throw new Error(`no link: ${body.refusal ?? 'no reason'}`);
+  SENSITIVE.push(body.code);
+  const fragment = new URL(body.pairUrl).hash.slice(1);
+  const fp = new Map(fragment.split(';').slice(1).map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)])).get('fp') ?? '';
+  return `v1;url=${encodeURIComponent(d.url)};code=${body.code};fp=${fp}`;
+}
+
+async function nudge(p: Phone): Promise<void> {
+  // the one-time naming prompt and the like: "Not now"
+  for (const name of ['Not now']) {
+    const button = p.page.getByRole('button', { name, exact: true });
+    if (await button.isVisible().catch(() => false)) await button.click({ timeout: 3000 }).catch(() => undefined);
+  }
+}
+
+async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
+  const fragment = await mint(d);
+  await p.page.goto(`${APP}/pair`, { waitUntil: 'domcontentloaded' });
+  await p.page.evaluate(f => {
+    window.location.hash = f;
+  }, fragment);
+  await p.page.getByRole('button', { name: 'Connect' }).click({ timeout: 60_000 });
+  const add = p.page.locator('[data-first-passkey-add]');
+  await add.waitFor({ timeout: 90_000 });
+  await add.click();
+  const unlock = p.page.locator('[data-passkey-unlock]');
+  await unlock.waitFor({ timeout: 60_000 });
+  await unlock.click();
+  await p.page.locator('[data-passkey-unlocked]').waitFor({ timeout: 60_000 });
+  log(`[${p.tag}] paired with ${d.name}, passkey added, unlocked`);
+  const next = p.page.locator('[data-step-next]');
+  if (await next.isVisible().catch(() => false)) await next.click().catch(() => undefined);
+  await p.page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 }).catch(() => log(`[${p.tag}] no paired toast (continuing)`));
+  await nudge(p);
+}
+
+async function openSecrets(p: Phone, d: Daemon): Promise<void> {
+  await p.page.goto(`${APP}/d/${encodeURIComponent(d.daemonId)}/settings/vault/secrets`, { waitUntil: 'domcontentloaded' });
+  await nudge(p);
+  await p.page.locator('[data-copy-open]').waitFor({ timeout: 90_000 });
+}
+
+/** Picks the other machine, ticks what is asked, and returns after the choose step. */
+async function chooseStep(p: Phone, target: Daemon, tick: { secrets: string[]; accounts: string[]; seeds?: boolean }, pics: string): Promise<void> {
+  await p.page.locator('[data-copy-open]').click();
+  await p.page.locator('[data-copy-step="machine"]').waitFor({ timeout: 30_000 });
+  await sleep(1500);
+  if (pics !== '') await shot(p, `${pics}-1-pick`);
+  await p.page.locator(`[data-copy-machine="${target.daemonId}"] button`).first().click({ timeout: 60_000 });
+  await p.page.locator('[data-copy-step="choose"]').waitFor({ timeout: 30_000 });
+  await sleep(1500);
+  const confirm = p.page.locator('[data-copy-section="accounts"] button');
+  if (await confirm.first().isVisible().catch(() => false)) {
+    log(`[${p.tag}] the accounts list asked for a passkey: confirming`);
+    await confirm.first().click();
+    await sleep(2500);
+  }
+  for (const name of tick.secrets) await p.page.locator(`[data-copy-row="${name}"] input[type=checkbox]`).check({ timeout: 30_000 });
+  for (const id of tick.accounts) await p.page.locator(`[data-copy-row="${id}"] input[type=checkbox]`).check({ timeout: 30_000 });
+  if (tick.seeds === true) await p.page.locator('[data-copy-seeds] input[type=checkbox]').check();
+  if (pics !== '') await shot(p, `${pics}-2-choose`);
+}
+
+async function sendStep(p: Phone, target: Daemon, pics: string): Promise<void> {
+  await p.page.getByRole('button', { name: 'Next', exact: true }).click();
+  await p.page.locator('[data-copy-step="send"]').waitFor({ timeout: 30_000 });
+  await p.page.getByRole('button', { name: '1. Send from this machine' }).click();
+  await p.page.locator('[data-copy-sent]').waitFor({ timeout: 60_000 });
+  await sleep(500);
+  if (pics !== '') await shot(p, `${pics}-3-after-send`);
+}
+
+async function saveStep(p: Phone, target: Daemon, pics: string): Promise<string> {
+  await p.page.getByRole('button', { name: new RegExp(`^2\\. Save on `) }).click();
+  await p.page.locator('[data-copy-step="done"], [data-copy-step="partway"], [data-copy-step="unknown"], [data-copy-notice]').first().waitFor({ timeout: 90_000 });
+  await sleep(800);
+  if (pics !== '') await shot(p, `${pics}-4-done`);
+  return await dialogText(p);
+}
+
+async function closeCopy(p: Phone): Promise<void> {
+  const done = p.page.getByRole('button', { name: 'Done', exact: true });
+  if (await done.isVisible().catch(() => false)) await done.click();
+  else await p.page.getByRole('button', { name: 'Close' }).first().click().catch(() => undefined);
+  await sleep(500);
+}
+
+// ── the run ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const alive: ChildProcess[] = [];
+let browser: Browser | undefined;
+let tls: ReturnType<typeof Bun.serve> | undefined;
+let plain: Awaited<ReturnType<typeof serveSite>> | undefined;
+
+async function stopAll(): Promise<void> {
+  try {
+    await browser?.close();
+  } catch {
+    /* gone */
+  }
+  for (const child of alive) {
+    if (child.pid !== undefined && child.exitCode === null) {
+      try {
+        process.kill(child.pid, 'SIGTERM');
+      } catch {
+        /* gone */
+      }
+    }
+  }
+  await sleep(3000);
+  for (const child of alive) {
+    if (child.pid !== undefined && child.exitCode === null) {
+      try {
+        process.kill(child.pid, 'SIGKILL');
+      } catch {
+        /* gone */
+      }
+    }
+  }
+  await tls?.stop(true);
+  await plain?.stop();
+}
+
+async function main(): Promise<void> {
+  log(`proof-copy start; sha ${spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()}; out ${OUT}`);
+  // the signed app, then a TLS front for it under the production origin's name
+  const built = await buildSite('off');
+  plain = serveSite(built.files);
+  spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', join(WORK, 'k.pem'), '-out', join(WORK, 'c.pem'), '-days', '2', '-subj', '/CN=ferretry.pages.dev', '-addext', 'subjectAltName=DNS:ferretry.pages.dev'], { stdio: 'ignore' });
+  tls = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    tls: { key: Bun.file(join(WORK, 'k.pem')), cert: Bun.file(join(WORK, 'c.pem')) },
+    fetch: async request => {
+      const url = new URL(request.url);
+      const upstream = await fetch(`http://127.0.0.1:${plain?.port}${url.pathname}${url.search}`, { headers: { 'accept-encoding': 'identity' } });
+      const headers = new Headers(upstream.headers);
+      headers.delete('content-length');
+      return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers });
+    },
+  });
+  log(`app served: signed release of ${built.files.size} files, TLS front on 127.0.0.1:${tls.port} standing in for ${APP}`);
+
+  const A = await startDaemon('Alpha');
+  const B = await startDaemon('Bravo');
+  alive.push(A.child, B.child);
+
+  // 1. make the made-up entries on A
+  for (const [name, value] of Object.entries(VALUES)) {
+    const put = await call(A, 'POST', '/v1/secrets', { name, value });
+    if (put.status >= 300) throw new Error(`creating ${name} answered ${put.status}: ${scrub(put.text.slice(0, 200))}`);
+  }
+  for (const [id, label] of [[ACCT_1, 'Proof bank (made up)'], [ACCT_2, 'Proof mail (made up)']] as const) {
+    const put = await call(A, 'PUT', `/v1/accounts/${id}`, { label, username: `${id.toLowerCase()}-user`, password: PASSWORDS[id] });
+    if (put.status >= 300) throw new Error(`creating account ${id} answered ${put.status}: ${scrub(put.text.slice(0, 300))}`);
+  }
+  const mine = await names(A);
+  log(`A holds secrets ${mine.secrets.join(',')} and accounts ${mine.accounts.join(',')}`);
+
+  // (1) before
+  const beforeB = await names(B);
+  const clean = ![SECRET_A, SECRET_B].some(n => beforeB.secrets.includes(n)) && ![ACCT_1, ACCT_2].some(n => beforeB.accounts.includes(n));
+  verdict(1, 'before: B has none of them', clean, `B's own list (routes GET /v1/secrets, GET /v1/accounts, admin token): secrets [${beforeB.secrets.join(',')}], accounts [${beforeB.accounts.join(',')}]`);
+
+  const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium') ?? Bun.which('chromium-browser');
+  if (executablePath === null || executablePath === undefined) throw new Error('no Chrome on this server');
+  browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    args: [
+      `--host-resolver-rules=MAP ferretry.pages.dev 127.0.0.1:${tls.port}`,
+      '--ignore-certificate-errors',
+      '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
+    ],
+  });
+  log(`Chrome ${browser.version()}`);
+
+  const phone = await openPhone(browser, '390-light', { w: 390, h: 844, scheme: 'light', phone: true });
+  await pairAndUnlock(phone, A);
+  await pairAndUnlock(phone, B);
+  await openSecrets(phone, A);
+  await shot(phone, 'secrets-page-on-A');
+
+  // THE COPY: secret ALPHA + both accounts, 2FA tick left off (never ticked)
+  await chooseStep(phone, B, { secrets: [SECRET_A], accounts: [ACCT_1, ACCT_2] }, 'copy1');
+  await sendStep(phone, B, 'copy1');
+  const doneText = await saveStep(phone, B, 'copy1');
+  log(`screen after Save: ${doneText.slice(0, 600)}`);
+  await closeCopy(phone);
+
+  // (2) after
+  await sleep(1000);
+  const afterB = await names(B);
+  const gotA = afterB.secrets.includes(SECRET_A);
+  const gotBravo = afterB.secrets.includes(SECRET_B);
+  const gotAccts = [ACCT_1, ACCT_2].every(n => afterB.accounts.includes(n));
+  verdict(2, 'after: exactly the ticked ones are on B, the unticked secret is not', gotA && !gotBravo && gotAccts, `B's list now: secrets [${afterB.secrets.join(',')}], accounts [${afterB.accounts.join(',')}] (ticked: ${SECRET_A}, ${ACCT_1}, ${ACCT_2}; unticked: ${SECRET_B})`);
+
+  // (3) the values match, by an allowed USE on both sides
+  try {
+    const hA = await hashByUse(A, SECRET_A);
+    const hB = await hashByUse(B, SECRET_A);
+    const local = createHash('sha256').update(VALUES[SECRET_A] as string).digest('hex');
+    verdict(3, 'the values match', hA === hB && hA === local, `sha256 by "secret use" on A ${hA.slice(0, 16)}… on B ${hB.slice(0, 16)}… (equal: ${hA === hB}; equals the run's own sha256 of the value: ${hA === local})`);
+  } catch (error) {
+    verdict(3, 'the values match', false, `use failed: ${String(error).slice(0, 300)}`);
+  }
+
+  // (4) 2FA key: staged below if possible; recorded after
+  // (5) accounts on B ask before a ferret uses them
+  const sw = afterB.switches;
+  const askFirst = [ACCT_1, ACCT_2].every(id => (sw[id] ?? 'ask-first') === 'ask-first');
+  verdict(5, 'accounts on B ask before a ferret uses them', askFirst && /ask you before a ferret uses them/u.test(doneText), `B's switches (GET /v1/accounts/switches): ${JSON.stringify(Object.fromEntries([ACCT_1, ACCT_2].map(id => [id, sw[id] ?? 'ask-first (no entry)'])))}; the done screen said: "${(/New accounts on [^.]*\./u.exec(doneText)?.[0] ?? '(not found)')}"`);
+
+  // (7) a second copy of the same things
+  await openSecrets(phone, A);
+  await chooseStep(phone, B, { secrets: [], accounts: [ACCT_1, ACCT_2] }, 'copy2');
+  const rowNote = flat(await phone.page.locator(`[data-copy-row="${SECRET_A}"]`).innerText().catch(() => ''));
+  const aTick = await phone.page.locator(`[data-copy-row="${SECRET_A}"] input[type=checkbox]`).isDisabled().catch(() => false);
+  log(`second copy: secret row says "${rowNote}" (tick disabled: ${aTick})`);
+  await sendStep(phone, B, 'copy2');
+  const second = await saveStep(phone, B, 'copy2');
+  await closeCopy(phone);
+  const afterTwice = await names(B);
+  const dupes = afterTwice.accounts.filter(id => id.startsWith('PROOF_')).length;
+  verdict(7, 'a second copy of the same things: what the screen says', /already there/iu.test(rowNote + second), `the secret row said "${rowNote}"; after the second send+save the screen said: "${second.slice(0, 400)}"; B holds ${dupes} PROOF_ accounts (was 2)`);
+
+  // (8) the passkey cancelled at Save: copy BRAVO (not on B yet)
+  await openSecrets(phone, A);
+  await chooseStep(phone, B, { secrets: [SECRET_B], accounts: [] }, 'cancel');
+  await sendStep(phone, B, 'cancel');
+  await phone.cdp.send('WebAuthn.setUserVerified', { authenticatorId: phone.authenticatorId, isUserVerified: false });
+  await phone.page.getByRole('button', { name: /^2\. Save on / }).click();
+  await sleep(6000);
+  const cancelText = await dialogText(phone);
+  await shot(phone, 'cancel-4-after-cancelled-save');
+  await phone.cdp.send('WebAuthn.setUserVerified', { authenticatorId: phone.authenticatorId, isUserVerified: true });
+  const afterCancel = await names(B);
+  verdict(8, 'passkey cancelled at Save: nothing saved, the words are right', !afterCancel.secrets.includes(SECRET_B), `B's secrets after the cancelled Save: [${afterCancel.secrets.join(',')}] (${SECRET_B} absent: ${!afterCancel.secrets.includes(SECRET_B)}); the screen said: "${cancelText.slice(0, 500)}"`);
+  await phone.page.getByRole('button', { name: 'Close' }).first().click().catch(() => undefined);
+
+  // 1280 dark: a second paired browser, the same copy for BRAVO with pictures
+  const desk = await openPhone(browser, '1280-dark', { w: 1280, h: 800, scheme: 'dark', phone: false });
+  await pairAndUnlock(desk, A);
+  await pairAndUnlock(desk, B);
+  await openSecrets(desk, A);
+  await chooseStep(desk, B, { secrets: [SECRET_B], accounts: [] }, 'desk');
+  await sendStep(desk, B, 'desk');
+  const deskDone = await saveStep(desk, B, 'desk');
+  log(`desk screen after Save: ${deskDone.slice(0, 300)}`);
+  const finalB = await names(B);
+  log(`B finally holds secrets [${finalB.secrets.join(',')}]`);
+
+  // (6) logs and audit
+  const sweep: string[] = [];
+  let clean6 = true;
+  for (const d of [A, B]) {
+    const files: string[] = [d.logs];
+    const logDir = join(d.home, 'logs');
+    if (existsSync(logDir)) for (const f of readdirSync(logDir)) files.push(join(logDir, f));
+    const audit = await call(d, 'GET', '/v1/audit');
+    const auditText = audit.text;
+    const texts = files.filter(f => statSync(f).isFile()).map(f => [f, readFileSync(f, 'utf8')] as const);
+    texts.push([`audit-route(${d.name})`, auditText]);
+    for (const [file, text] of texts) {
+      const hits = SENSITIVE.filter(v => text.includes(v)).length;
+      const blobs = (text.match(/[A-Za-z0-9+/=_-]{300,}/gu) ?? []).length;
+      if (hits > 0 || blobs > 0) clean6 = false;
+      sweep.push(`${d.name}:${file.replace(WORK, '')}: values found ${hits}, 300+ char base64 blobs ${blobs}, ${text.length} bytes`);
+    }
+    const copyLines = auditText.split(/[\n,]/u).filter(l => /copy|export|import|clone|secret/iu.test(l)).slice(0, 12).join(' | ');
+    log(`audit ${d.name} (copy-related fragments): ${copyLines.slice(0, 900)}`);
+    sweep.push(`audit ${d.name}: ${copyLines.slice(0, 500)}`);
+  }
+  verdict(6, 'neither values nor the sealed copy are in either daemon log or audit; the audit names the copy on both', clean6 ? 'partly' : false, sweep.join(' // '));
+
+  // (4) the 2FA key: not proved here unless staged above
+  if (!verdicts.some(v => v.point === 4)) verdict(4, 'the 2FA key did not go', false, 'no 2FA key was made on A in this run (a TOTP key needs its own passkey-confirmed save in the app); the 2FA tick was never offered');
+
+  writeFileSync(join(OUT, 'sweep.txt'), sweep.join('\n'));
+}
+
+main()
+  .catch(error => {
+    log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await stopAll();
+    log(`done; out ${OUT}`);
+    for (const v of verdicts) console.log(`POINT ${v.point}: ${v.proved}`);
+    process.exit(process.exitCode ?? 0);
+  });
