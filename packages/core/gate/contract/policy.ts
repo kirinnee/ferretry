@@ -290,6 +290,7 @@ export const STEP_UP_ACT_NAMES = [
   'reveal-value',
   'export-accounts',
   'import-accounts',
+  'copy-accounts',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -332,6 +333,7 @@ export const STEP_UP_ACTS = {
   revealValue: act('reveal-value'),
   exportAccounts: act('export-accounts'),
   importAccounts: act('import-accounts'),
+  copyAccounts: act('copy-accounts'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -353,17 +355,23 @@ export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.publishCode,
   STEP_UP_ACTS.approveWorkerProxy,
   STEP_UP_ACTS.importAccounts,
+  STEP_UP_ACTS.copyAccounts,
 ] as const;
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
 export type MachineSkippableStepUpAct = Exclude<StepUpAct, EveryCallerStepUpAct>;
 
 /**
- * THE ACTS THAT RETURN A PLAINTEXT VALUE to the person (the owner's reveal and export). No build skips their passkey, and
+ * THE ACTS THAT RETURN A PLAINTEXT VALUE to the person (the owner's reveal and export), or seal one for a machine the
+ * caller names (a copy of accounts: whoever holds the offer's key reads the values). No build skips their passkey, and
  * none is covered by a generic step-up or an unlock: each takes only a proof bound to its exact act and staged subject
  * (owner rule 2026-12-17: "Passkey is ALWAYS required").
  */
-export const STEP_UP_ACTS_RETURN_VALUE = [STEP_UP_ACTS.revealValue, STEP_UP_ACTS.exportAccounts] as const;
+export const STEP_UP_ACTS_RETURN_VALUE = [
+  STEP_UP_ACTS.revealValue,
+  STEP_UP_ACTS.exportAccounts,
+  STEP_UP_ACTS.copyAccounts,
+] as const;
 export const stepUpReturnsValue = (a: StepUpAct): boolean =>
   (STEP_UP_ACTS_RETURN_VALUE as readonly StepUpAct[]).includes(a);
 
@@ -406,6 +414,13 @@ export const AccountDefaultSubjectSchema = stage('ad', 'account default');
  */
 export const ImportAccountsSubjectSchema = stage('imp', 'account import');
 /**
+ * What a `copy-accounts` proof is bound to: `cpa_` and 24 hex digits of the SHA-256 of one exact copy of accounts to another machine
+ * (the import id, the target daemon id, the offer's public key, the secret names, the account ids and whether seeds go). Nothing is
+ * staged: the source daemon derives it from the VERIFIED offer and the exact request it then seals, and names it in the 403, so a proof
+ * for one list, one machine or "no seeds" pays for that copy only.
+ */
+export const CopyAccountsSubjectSchema = stage('cpa', 'accounts copy');
+/**
  * What an `approve-plugin` proof is bound to: the plugin's id and the SHA-256 of the folder the owner read, `<id>@<hash>`.
  * Nothing is staged: the hash IS the thing approved, so a proof for one version approves that version of that plugin only.
  */
@@ -432,6 +447,7 @@ export const STEP_UP_SUBJECTS = {
     .max(256)
     .regex(/^wp_[a-f0-9]{64}:/u),
   'import-accounts': ImportAccountsSubjectSchema,
+  'copy-accounts': CopyAccountsSubjectSchema,
 } as const;
 type SubjectSchemas = typeof STEP_UP_SUBJECTS;
 /** The stage id an every-caller act's proof is bound to. */
