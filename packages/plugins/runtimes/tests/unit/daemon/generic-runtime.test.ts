@@ -772,6 +772,51 @@ test('ONE install lock for every tool: while any install runs a second one is re
   expect((await post(['fourth'])).status).toBe(200);
 });
 
+test('a MIXED request (another tool together with Codex): the progress says running over BOTH halves and between them, never "not running" while Codex installs', async () => {
+  const f = await fixture({ hangSpawn: true });
+  f.installed(false);
+  const seen: { when: string; running: boolean }[] = [];
+  let finish: () => void = () => undefined;
+  const second = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  const assembled = f.generic.assembly({
+    ...f.base,
+    setup: {
+      ...f.base.setup,
+      exclusively: async work => await work(),
+      installTools: async (request, _governance, onProgress) => {
+        // The first half is over and the lock is free for this instant: the progress must still say an install is running.
+        seen.push({ when: 'between', running: assembled.installProgress?.().running ?? false });
+        onProgress?.({ harness: 'codex', stage: 'waiting', command: 'npm install -g @openai/codex', pinned: false });
+        onProgress?.({ harness: 'codex', stage: 'running', command: 'npm install -g @openai/codex' });
+        await second;
+        seen.push({ when: 'second half', running: assembled.installProgress?.().running ?? false });
+        onProgress?.({
+          harness: 'codex',
+          stage: 'finished',
+          outcome: { harness: 'codex', outcome: 'installed', command: 'x', path: '/bin/codex', output: [] },
+        });
+        return { outcomes: request.harnesses.map(harness => ({ harness, outcome: 'already-installed' as const })) };
+      },
+    },
+  });
+  const running = assembled.setup.installTools({ harnesses: ['fourth', 'codex'] }, undefined);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  seen.push({ when: 'first half', running: assembled.installProgress?.().running ?? false });
+  f.release();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(assembled.installProgress?.().items.find(item => item.harness === 'codex')?.stage).toBe('installing');
+  finish();
+  await running;
+  expect(seen).toEqual([
+    { when: 'first half', running: true },
+    { when: 'between', running: true },
+    { when: 'second half', running: true },
+  ]);
+  expect(assembled.installProgress?.().running).toBe(false);
+});
+
 test('Codex too: the installer’s own steps reach the progress route (waiting with its command, installing, then how it ended), and nothing is touched when the install is refused before it starts', async () => {
   const f = await fixture({ noMainTools: true });
   let finish: () => void = () => undefined;

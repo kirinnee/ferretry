@@ -935,13 +935,18 @@ export class GenericRuntimes {
               return refused('The install command changed; check the tool again');
           }
           const outcomes: ToolInstallOutcome[] = [];
-          // The ONE install lock (the one Claude Code and Codex take): refused while any install runs, held until this one ends or throws.
-          await base.setup.exclusively(async () => {
-            // The page reads these steps while this runs: waiting, installing, checking, then how it ended.
-            this.#progress.begin(
-              plans.flatMap(plan => (plan.installed ? [] : [{ harness: plan.item.key, how: installHow(plan.choice) }])),
-            );
-            try {
+          // `running` stays true over BOTH halves (this one, then Claude Code/Codex): one begin here, one end after the second half.
+          let began = false;
+          try {
+            // The ONE install lock (the one Claude Code and Codex take): refused while any install runs, held until this half ends or throws.
+            await base.setup.exclusively(async () => {
+              // The page reads these steps while this runs: waiting, installing, checking, then how it ended.
+              this.#progress.begin(
+                plans.flatMap(plan =>
+                  plan.installed ? [] : [{ harness: plan.item.key, how: installHow(plan.choice) }],
+                ),
+              );
+              began = true;
               for (const plan of plans) {
                 const { item } = plan;
                 if (plan.installed) {
@@ -990,16 +995,17 @@ export class GenericRuntimes {
                       },
                 );
               }
-            } finally {
-              this.#progress.end();
-            }
-          });
-          const accountHarnesses = request.harnesses.filter(key => supportedKindOfKey(key) !== undefined);
-          if (accountHarnesses.length > 0)
-            outcomes.push(
-              ...(await base.setup.installTools({ ...request, harnesses: accountHarnesses }, governance)).outcomes,
-            );
-          return { outcomes };
+            });
+            const accountHarnesses = request.harnesses.filter(key => supportedKindOfKey(key) !== undefined);
+            if (accountHarnesses.length > 0)
+              outcomes.push(
+                ...(await this.installWithSteps(base, { ...request, harnesses: accountHarnesses }, governance))
+                  .outcomes,
+              );
+            return { outcomes };
+          } finally {
+            if (began) this.#progress.end();
+          }
         },
       }),
     };
