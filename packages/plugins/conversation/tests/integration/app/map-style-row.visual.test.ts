@@ -10,10 +10,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
-import { caseLanes } from './support/case-lanes.ts';
-
-/** Four pages at a time: the cases of this file run concurrently, each in its own context. */
-const lane = caseLanes(4);
 
 setDefaultTimeout(90_000);
 
@@ -68,8 +64,7 @@ describe('map style row — fits its panel', () => {
   for (const { panel, width } of CASES)
     for (const scale of SCALES)
       for (const view of VIEWS)
-        it.concurrent(`keeps every part inside the row, ${width}px window, ${panel}px panel, text ×${scale}, ${view}`, async () => {
-          const release = await lane();
+        it(`keeps every part inside the row, ${width}px window, ${panel}px panel, text ×${scale}, ${view}`, async () => {
           const context = await browser.newContext({ viewport: { height: 900, width } });
           try {
             const tab = await context.newPage();
@@ -97,7 +92,6 @@ describe('map style row — fits its panel', () => {
             ).toBeLessThanOrEqual(0);
           } finally {
             await context.close();
-            release();
           }
         });
 });

@@ -16,10 +16,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-import { caseLanes } from './support/case-lanes.ts';
-
-/** Four pages at a time: the cases of this file run concurrently, each in its own context. */
-const lane = caseLanes(4);
 
 setDefaultTimeout(30_000);
 const packageRoot = import.meta.dir;
@@ -78,7 +74,6 @@ const open = async (
   scheme: 'light' | 'dark',
   query: string,
 ): Promise<{ tab: Page; close: () => Promise<void> }> => {
-  const release = await lane();
   const context = await browser.newContext({
     viewport: viewport.viewport,
     colorScheme: scheme,
@@ -92,14 +87,7 @@ const open = async (
   );
   const tab = await context.newPage();
   await tab.goto(`${origin}/?theme=studio-${scheme}${viewport.phone ? '&compact=1' : ''}${query}`);
-  if (query.includes('&panel=1'))
-    return {
-      tab,
-      close: async () => {
-        await context.close();
-        release();
-      },
-    };
+  if (query.includes('&panel=1')) return { tab, close: async () => await context.close() };
   await tab.waitForSelector(FIELD);
   await tab.waitForSelector('.fy-transcript-content > :last-child');
   // Nothing is still moving, and the transcript's own height has held still.
@@ -120,13 +108,7 @@ const open = async (
         requestAnimationFrame(frame);
       }),
   );
-  return {
-    tab,
-    close: async () => {
-      await context.close();
-      release();
-    },
-  };
+  return { tab, close: async () => await context.close() };
 };
 
 const scrollTo = async (tab: Page, where: 'end' | 'up'): Promise<void> => {
@@ -176,7 +158,7 @@ for (const { scheme, ...viewport } of cells(
   VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
 ))
   describe(`the ferret page's quiet chrome (${viewport.name}, ${scheme})`, () => {
-    it.concurrent('draws the transcript notice as ONE line with Check again on it, the details behind a tap', async () => {
+    it('draws the transcript notice as ONE line with Check again on it, the details behind a tap', async () => {
       const { tab, close } = await open(viewport, scheme, '&notice=1');
       try {
         const notice = await tab.evaluate(() => {
@@ -210,7 +192,7 @@ for (const { scheme, ...viewport } of cells(
     });
 
     for (const style of ['studio', 'briefing'])
-      it.concurrent(`focuses the composer with ONE thin ring (${style}): no thick band inside it, no second ring outside it`, async () => {
+      it(`focuses the composer with ONE thin ring (${style}): no thick band inside it, no second ring outside it`, async () => {
         const { tab, close } = await open(viewport, scheme, `&style=${style}`);
         await tab.evaluate(sel => (document.querySelector(sel) as HTMLElement).focus(), FIELD);
         try {
@@ -250,7 +232,7 @@ for (const { scheme, ...viewport } of cells(
 
     for (const style of ['geist', 'antiposh'])
       for (const texture of ['off', 'on'] as const)
-        it.concurrent(`draws no pattern behind the conversation or the composer; the texture is only a faint page-edge layer when asked for (${style}, texture ${texture})`, async () => {
+        it(`draws no pattern behind the conversation or the composer; the texture is only a faint page-edge layer when asked for (${style}, texture ${texture})`, async () => {
           const { tab, close } = await open(
             viewport,
             scheme,
@@ -304,7 +286,7 @@ for (const { scheme, ...viewport } of cells(
     // A reading surface that is not the chat: Glass's panel is translucent, so with the texture on its dots showed through (review of
     // 5747cf4f57: the Insights results table). Proof by subtraction: with the texture ON, the panel's empty body is pixel-identical
     // whether the pattern layer is drawn or hidden, while the bare page beside it is not.
-    it.concurrent('a translucent Glass panel with a results table does not show the texture through', async () => {
+    it('a translucent Glass panel with a results table does not show the texture through', async () => {
       const { tab, close } = await open(viewport, scheme, '&style=glass&panel=1&texture=on');
       try {
         await tab.waitForSelector('[data-reading-panel] table');
@@ -344,7 +326,7 @@ for (const { scheme, ...viewport } of cells(
       }
     });
 
-    it.concurrent('has no stray dot on the composer’s top edge', async () => {
+    it('has no stray dot on the composer’s top edge', async () => {
       const { tab, close } = await open(viewport, scheme, '');
       try {
         const dots = await tab.evaluate(() => {
@@ -373,7 +355,7 @@ for (const { scheme, ...viewport } of cells(
     });
 
     for (const style of ['studio', 'briefing'])
-      it.concurrent(`runs the conversation right down to the composer, and floats Jump to latest over it (${style})`, async () => {
+      it(`runs the conversation right down to the composer, and floats Jump to latest over it (${style})`, async () => {
         const { tab, close } = await open(viewport, scheme, `&style=${style}`);
         try {
           await scrollTo(tab, 'end');

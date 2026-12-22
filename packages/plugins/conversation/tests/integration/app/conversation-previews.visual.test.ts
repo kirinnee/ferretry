@@ -17,10 +17,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
-import { caseLanes } from './support/case-lanes.ts';
-
-/** Four pages at a time: the cases of this file run concurrently, each in its own context. */
-const lane = caseLanes(4);
 
 setDefaultTimeout(60_000);
 
@@ -78,7 +74,6 @@ const open = async (
   /** Freeze the page's clock after load so a play's ending timer never fires while a moment is held. */
   frozen = true,
 ) => {
-  const release = await lane();
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -100,14 +95,7 @@ const open = async (
   if (frozen) await tab.clock.pauseAt(new Date(Date.now() + 60_000));
   // `&rest=1` opens the page as it is drawn, with nothing chosen, so every frame rests.
   if (!query.includes('rest=1')) await nudge(tab);
-  return {
-    tab,
-    problems,
-    close: async () => {
-      await context.close();
-      release();
-    },
-  };
+  return { tab, problems, close: async () => await context.close() };
 };
 
 /** Jump every running animation to `ms` into its loop and hold it there, so a frame is the same on every run. */
@@ -188,7 +176,7 @@ describe('Conversation tab previews', () => {
   for (const { scheme, ...viewport } of cells(
     VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
   )) {
-    it.concurrent(`${viewport.name} ${scheme}: every frame is 160 x 100, plays typed then result once, and is shot at eight moments`, async () => {
+    it(`${viewport.name} ${scheme}: every frame is 160 x 100, plays typed then result once, and is shot at eight moments`, async () => {
       const { tab, problems, close } = await open(viewport, scheme);
       try {
         const frames = tab.locator('[data-setting-preview]');
@@ -247,7 +235,7 @@ describe('Conversation tab previews', () => {
       }
     });
 
-    it.concurrent(`${viewport.name} ${scheme}: the motion that shows each setting happens while its layer is visible`, async () => {
+    it(`${viewport.name} ${scheme}: the motion that shows each setting happens while its layer is visible`, async () => {
       const { tab, close } = await open(viewport, scheme);
       try {
         const opacityOf = async (selector: string): Promise<number> =>
@@ -312,7 +300,7 @@ describe('Conversation tab previews', () => {
       }
     });
 
-    it.concurrent(`${viewport.name} ${scheme}: the suggestion cards (P1's ChoiceCards) sit in one row at desktop width, stay under 64px on a phone, and the (i) ends the line`, async () => {
+    it(`${viewport.name} ${scheme}: the suggestion cards (P1's ChoiceCards) sit in one row at desktop width, stay under 64px on a phone, and the (i) ends the line`, async () => {
       const { tab, close } = await open(viewport, scheme);
       try {
         const boxes = await tab
@@ -354,7 +342,7 @@ describe('Conversation tab previews', () => {
       }
     });
 
-    it.concurrent(`${viewport.name} ${scheme}: choosing another value replays that frame from its start`, async () => {
+    it(`${viewport.name} ${scheme}: choosing another value replays that frame from its start`, async () => {
       const { tab, close } = await open(viewport, scheme);
       try {
         const suggestions = tab.locator('[data-scene="suggestions"] [data-setting-preview]');
@@ -380,7 +368,7 @@ describe('Conversation tab previews', () => {
       }
     });
 
-    it.concurrent(`${viewport.name} ${scheme}: with motion reduced every frame holds its result and nothing runs`, async () => {
+    it(`${viewport.name} ${scheme}: with motion reduced every frame holds its result and nothing runs`, async () => {
       const { tab, close } = await open(viewport, scheme, '&motion=reduced');
       try {
         const states = await tab
@@ -401,7 +389,7 @@ describe('Conversation tab previews', () => {
     });
   }
 
-  it.concurrent('the suggestions frame plays once on a choice, then rests beyond two play lengths with nothing running', async () => {
+  it('the suggestions frame plays once on a choice, then rests beyond two play lengths with nothing running', async () => {
     // Real time, nothing frozen or seeked: this is the owner's shot 02 (select once; the scene must not loop).
     const { tab, close } = await open(VIEWPORTS[0], 'light', '&rest=1', false);
     try {
@@ -487,7 +475,7 @@ describe('Conversation tab previews', () => {
     }
   });
 
-  it.concurrent('the chat width strip rests until a width is chosen, writes its lines once, holds while hidden, then rests written', async () => {
+  it('the chat width strip rests until a width is chosen, writes its lines once, holds while hidden, then rests written', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'light', '&rest=1', false);
     try {
       const strip = tab.locator('[data-cvp-motion]');
@@ -566,7 +554,7 @@ describe('Conversation tab previews', () => {
     }
   });
 
-  it.concurrent('the chat width strip holds its play while it is scrolled off-screen and resumes when it is back in view', async () => {
+  it('the chat width strip holds its play while it is scrolled off-screen and resumes when it is back in view', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'light', '&rest=1');
     try {
       const motion = () =>

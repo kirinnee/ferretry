@@ -163,7 +163,7 @@ describe('the chat at its tail', () => {
   for (const { name, scheme } of cells(
     VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
   ))
-    it.concurrent(`leaves at most one row between the last message and the composer (${name}, ${scheme})`, async () => {
+    it(`leaves at most one row between the last message and the composer (${name}, ${scheme})`, async () => {
       const { tab, close } = await open(name, scheme, '');
       try {
         await tab.waitForSelector('.fy-transcript-content > :last-child');
@@ -195,7 +195,7 @@ describe('the chat at its tail', () => {
   for (const { name, scheme } of cells(
     VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
   ))
-    it.concurrent(`leaves no band above the composer in a chat with no agenda (${name}, ${scheme})`, async () => {
+    it(`leaves no band above the composer in a chat with no agenda (${name}, ${scheme})`, async () => {
       const { tab, close } = await open(name, scheme, '&agenda=0');
       try {
         await tab.waitForSelector('.fy-transcript-content > :last-child');
@@ -219,7 +219,7 @@ describe('the chat at its tail', () => {
       }
     });
 
-  it.concurrent('draws the Jump pill in the agenda row without changing that row or the transcript', async () => {
+  it('draws the Jump pill in the agenda row without changing that row or the transcript', async () => {
     const { tab, close } = await open('phone', 'light', '');
     try {
       await tab.waitForSelector('.scene-agenda-row');

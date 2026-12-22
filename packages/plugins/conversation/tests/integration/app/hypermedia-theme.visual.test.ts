@@ -611,7 +611,7 @@ const packFolders = async (packs: string, kind: 'style' | 'palette'): Promise<st
     .sort();
 
 describe('hypermedia across every theme (r12 H5)', () => {
-  it.concurrent('draws every combination within the audit floors', async () => {
+  it('draws every combination within the audit floors', async () => {
     // The grid IS the folders: a new pack folder is one more row or column here, with no edit to this file.
     const packs = join(repoRoot, THEME_PACKS_DIR);
     expect(COMBINATIONS.length).toBe(
@@ -733,7 +733,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
       if (privateDirectory !== '') await rm(privateDirectory, { force: true, recursive: true });
     });
 
-    it.concurrent('passes a scratch palette that is a valid folder and fails each one that breaks the render contract, under every style', async () => {
+    it('passes a scratch palette that is a valid folder and fails each one that breaks the render contract, under every style', async () => {
       const styles = await packFolders(privateRoot, 'style');
       const found = (await packFolders(privateRoot, 'palette')).filter(id => id.startsWith('zz-fixture-'));
       expect(found.sort()).toEqual([OK, ...Object.keys(BREAKS)].sort());
@@ -766,12 +766,12 @@ describe('hypermedia across every theme (r12 H5)', () => {
           }
     });
 
-    it.concurrent('leaves the checkout alone (no scratch palette and no generated file written there)', async () => {
+    it('leaves the checkout alone (no scratch palette and no generated file written there)', async () => {
       expect(await checkoutState()).toBe(before);
       expect(JSON.parse(before)[1]).not.toContain(OK);
     });
 
-    it.concurrent('reports a name the renderer reads and nothing defines (a rule added to a fresh page, not to the product)', async () => {
+    it('reports a name the renderer reads and nothing defines (a rule added to a fresh page, not to the product)', async () => {
       const { tab, close } = await open(VIEWPORTS[1], shipped);
       try {
         await tab.addStyleTag({ content: '.dh-doc .zz-probe { color: var(--zz-defined-nowhere); }' });
@@ -789,33 +789,30 @@ describe('hypermedia across every theme (r12 H5)', () => {
   });
 
   /** THE MARKS ARE PAINTED: a stylesheet that hides, fades or un-borders the tier and alignment marks is reported, whatever colours they hold. */
-  it.concurrent('reports series marks the browser does not paint (hidden, invisible, transparent or without a border)', async () => {
+  it('reports series marks the browser does not paint (hidden, invisible, transparent or without a border)', async () => {
     const SUPPRESS = {
       'display none': 'display: none',
       'visibility hidden': 'visibility: hidden',
       'opacity 0': 'opacity: 0',
       'no border': 'border-width: 0',
     } as const;
-    // Four fresh pages, one per suppressing rule, at once: each page is measured on its own.
-    await Promise.all(
-      Object.entries(SUPPRESS).map(async ([name, declaration]) => {
-        const { tab, close } = await open(VIEWPORTS[1], shipped);
-        try {
-          await tab.addStyleTag({
-            content: `.dh-doc .tl-label, .dh-doc .al-cell.al-tint { ${declaration} !important; }`,
-          });
-          const measured = (await tab.evaluate(measureInPage, {
-            highContrast: false,
-            optional: RENDER_OPTIONAL_STYLE_TOKENS.map(token => `--${token}`),
-          })) as Measured;
-          const unpainted = measured.rows.filter(row => row.category === 'marks' && row.what.endsWith('mark painted'));
-          // All 13 marks of the scene (tiers and alignment cells) are named: none passes unseen.
-          expect([name, unpainted.length >= 13]).toEqual([name, true]);
-        } finally {
-          await close();
-        }
-      }),
-    );
+    for (const [name, declaration] of Object.entries(SUPPRESS)) {
+      const { tab, close } = await open(VIEWPORTS[1], shipped);
+      try {
+        await tab.addStyleTag({
+          content: `.dh-doc .tl-label, .dh-doc .al-cell.al-tint { ${declaration} !important; }`,
+        });
+        const measured = (await tab.evaluate(measureInPage, {
+          highContrast: false,
+          optional: RENDER_OPTIONAL_STYLE_TOKENS.map(token => `--${token}`),
+        })) as Measured;
+        const unpainted = measured.rows.filter(row => row.category === 'marks' && row.what.endsWith('mark painted'));
+        // All 13 marks of the scene (tiers and alignment cells) are named: none passes unseen.
+        expect([name, unpainted.length >= 13]).toEqual([name, true]);
+      } finally {
+        await close();
+      }
+    }
   });
 
   /** In the page: what a terminal and a callout are drawn with, and what the root says the style's shape and header are. */
@@ -851,7 +848,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
     };
   };
 
-  it.concurrent('draws every other style differently from Studio, and carries the style shape and header', async () => {
+  it('draws every other style differently from Studio, and carries the style shape and header', async () => {
     const { tab, close } = await open(VIEWPORTS[1]);
     try {
       const looks = new Map<string, Awaited<ReturnType<typeof shapeInPage>>>();
@@ -902,7 +899,7 @@ describe('hypermedia across every theme (r12 H5)', () => {
     }
   });
 
-  it.concurrent('re-themes within one frame when the palette, the style or the mode changes', async () => {
+  it('re-themes within one frame when the palette, the style or the mode changes', async () => {
     const { tab, close } = await open(VIEWPORTS[1]);
     try {
       const change = async (

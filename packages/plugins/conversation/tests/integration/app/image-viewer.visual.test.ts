@@ -11,10 +11,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
-import { caseLanes } from './support/case-lanes.ts';
-
-/** Four pages at a time: the cases of this file run concurrently, each in its own context. */
-const lane = caseLanes(4);
 
 // A cold browser launch is slow; every scene below is one launch plus a short walk.
 setDefaultTimeout(90_000);
@@ -73,7 +69,6 @@ const withScene = async (
   ctx: 'chat' | 'agenda',
   run: (tab: Page, shot: (name: string) => Promise<void>) => Promise<void>,
 ): Promise<void> => {
-  const release = await lane();
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: 'dark',
@@ -104,7 +99,6 @@ const withScene = async (
     expect(problems, 'no page errors').toEqual([]);
   } finally {
     await context.close();
-    release();
   }
 };
 
@@ -114,7 +108,7 @@ const readout = (tab: Page): Promise<string> =>
 describe('the image viewer, opened from a picture in a message', () => {
   for (const viewport of VIEWPORTS)
     for (const ctx of ['chat', 'agenda'] as const)
-      it.concurrent(`opens full-screen over the ${ctx}, says the picture's resolution, and closes with Escape (${viewport.name})`, async () => {
+      it(`opens full-screen over the ${ctx}, says the picture's resolution, and closes with Escape (${viewport.name})`, async () => {
         await withScene(viewport, ctx, async (tab, shot) => {
           await shot(`${ctx}-before`);
           await tab.locator(TRIGGER).first().click();
@@ -142,7 +136,7 @@ describe('the image viewer, opened from a picture in a message', () => {
       });
 
   for (const viewport of VIEWPORTS)
-    it.concurrent(`opens from the block's own fullscreen and Escape closes only the viewer, not the block (${viewport.name})`, async () => {
+    it(`opens from the block's own fullscreen and Escape closes only the viewer, not the block (${viewport.name})`, async () => {
       await withScene(viewport, 'chat', async (tab, shot) => {
         await tab.getByRole('button', { name: 'Fullscreen' }).first().click();
         await tab.waitForSelector('[data-fy-render-fullscreen="true"]');
