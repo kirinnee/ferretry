@@ -207,10 +207,10 @@ describe('the sankey view', () => {
     expect(first.view.container.querySelector('svg')).toBeNull();
     // which one is on is shown like the other switches: the chosen segment is checked
     const list = first.view.container.querySelector('[data-segment="list"]') as HTMLElement;
-    const diagram = first.view.container.querySelector('[data-segment="diagram"]') as HTMLElement;
+    const diagramButton = first.view.container.querySelector('[data-segment="diagram"]') as HTMLElement;
     expect(list.getAttribute('aria-checked')).toBe('true');
-    expect(diagram.getAttribute('aria-checked')).toBe('false');
-    await interact(() => diagram.click());
+    expect(diagramButton.getAttribute('aria-checked')).toBe('false');
+    await interact(() => diagramButton.click());
     await interact(() => list.click());
     expect(first.looks).toEqual(['diagram', 'list']);
     await first.view.unmount();
