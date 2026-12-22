@@ -30,7 +30,7 @@ function jumpToHeading(event: MouseEvent<HTMLAnchorElement>): void {
 
 /**
  * A relative link inside a FILE. A link to a file stays text until a folder listing proves the file (the same proof, grants
- * and fence as an `@file`); proved, it is a link that opens that file in Files (at its line, for `#L10`); asked and not found, it
+ * and fence as an `@file`); proved, it is a link that opens that file in Files (at its line, for `#L10`); asked and not opened (missing, a folder, or not readable: the proof cannot tell them apart), it
  * is text that says so. Outside a file (`fileLink` is absent) a relative link is just its words.
  */
 function FileLink({
@@ -48,9 +48,12 @@ function FileLink({
   if (state.kind === 'text') return <>{children}</>;
   if (state.kind === 'missing')
     return (
-      <span className="fy-file-link-missing" title={`No such file: ${state.path}`}>
+      <span
+        className="fy-file-link-missing"
+        title={`Can't open: no such file in this project, or it can't be read (${state.path})`}
+      >
         {children}
-        <span className="fy-file-link-note"> (file not found)</span>
+        <span className="fy-file-link-note"> (can't open)</span>
       </span>
     );
   const { target } = state;

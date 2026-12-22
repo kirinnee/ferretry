@@ -68,6 +68,32 @@ describe('fileLinkCandidates', () => {
   });
 });
 
+describe('fileLinkCandidates, the forms a link is written in', () => {
+  it('reads a target with parentheses, an angle-bracket target, an escape, a character reference and a definition in a quote', () => {
+    const text = [
+      '[page](./app/(auth)/page.tsx) and [doc](<./my file.md>) and [u](./foo\\_bar.md) and [amp](./a&amp;b.md)',
+      '',
+      '> [x]: ./quoted.md',
+      '- [y]: <./listed one.md>',
+    ].join('\n');
+    expect(fileLinkCandidates('README.md', text)).toEqual([
+      'app/(auth)/page.tsx',
+      'my file.md',
+      'foo_bar.md',
+      'a&b.md',
+      'quoted.md',
+      'listed one.md',
+    ]);
+  });
+
+  it('asks about at most 100 files, and reads a text of nothing but openers in one pass', () => {
+    const many = Array.from({ length: 150 }, (_, i) => `[f](./f${String(i)}.md)`).join(' ');
+    expect(fileLinkCandidates('a.md', many)).toHaveLength(100);
+    const hostile = '[\n'.repeat(150_000) + ']('.repeat(50_000) + '[x]: '.repeat(10_000);
+    expect(fileLinkCandidates('a.md', hostile)).toEqual([]);
+  });
+});
+
 describe('fileUrlPolicy', () => {
   it('lets a relative path through, and everything the message door refuses stays refused', () => {
     expect(fileUrlPolicy('./a.md', 'link')).toBe('./a.md');
@@ -120,12 +146,24 @@ describe('a relative link in a file', () => {
     expect(links).toEqual(['other', 'code', 'site']);
     const missing = view.container.querySelector('.fy-file-link-missing');
     expect(missing?.textContent).toContain('gone');
-    expect(missing?.textContent).toContain('file not found');
-    expect(missing?.getAttribute('title')).toBe('No such file: docs/gone.md');
+    expect(missing?.textContent).toContain("can't open");
+    expect(missing?.getAttribute('title')).toContain('docs/gone.md');
 
     await interact(() => (view.container.querySelectorAll('a')[1] as HTMLAnchorElement).click());
     await interact(() => (view.container.querySelectorAll('a')[0] as HTMLAnchorElement).click());
     expect(opened).toEqual([{ path: 'src/x.ts', line: 10, endLine: 12 }, { path: 'docs/other.md' }]);
+    await view.unmount();
+  });
+
+  it('leaves a name the grammar will not write as a link as its words', async () => {
+    const opened: Array<{ path: string; line?: number; endLine?: number }> = [];
+    const view = await drawFile(
+      'A [dotted](./notes.) and [ok](./ok.md).',
+      surfaceOf(['notes.', 'ok.md'], opened),
+      'file:README.md',
+    );
+    expect([...view.container.querySelectorAll('a')].map(a => a.textContent)).toEqual(['ok']);
+    expect(view.container.querySelector('.fy-file-link-missing')).toBeNull();
     await view.unmount();
   });
 

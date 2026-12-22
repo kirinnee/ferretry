@@ -60,20 +60,75 @@ export const relativeFileLink = (fromFile: string, href: string): FileLinkTarget
   return { path, line, ...(end === undefined || end < line ? {} : { endLine: end }) };
 };
 
-const INLINE_TARGET = /\]\(\s*<?([^)\s>]+)/gu;
-const DEFINITION_TARGET = /^ {0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gmu;
+/** The longest target worth reading (the URL policy refuses longer), and how many distinct files one text may ask about. */
+const MAX_TARGET = 2048;
+const MAX_CANDIDATES = 100;
+const ENTITY: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" };
+
+/** A target as the reader sees it: a backslash escape and the basic character references undone. */
+const unwritten = (target: string): string =>
+  target
+    .replace(/\\([!-/:-@[-`{-~])/gu, '$1')
+    .replace(/&(amp|lt|gt|quot|#39|#x27);/gu, (_, name: string) => ENTITY[name] ?? '');
+
+/** The targets of `](...)`: `<...>` to its `>`, else up to a space or the `)` that closes it (nested pairs and escapes allowed). One pass, no backtracking. */
+function inlineTargets(text: string): string[] {
+  const found: string[] = [];
+  let from = 0;
+  for (;;) {
+    const opener = text.indexOf('](', from);
+    if (opener === -1) return found;
+    let start = opener + 2;
+    from = start;
+    while (text[start] === ' ' || text[start] === '\t') start += 1;
+    const limit = Math.min(text.length, start + MAX_TARGET + 2);
+    if (text[start] === '<') {
+      for (let end = start + 1; end < limit; end += 1) {
+        if (text[end] === '\n') break;
+        if (text[end] === '>') {
+          found.push(text.slice(start + 1, end));
+          break;
+        }
+      }
+      continue;
+    }
+    let depth = 0;
+    let end = start;
+    for (; end < limit; end += 1) {
+      const char = text[end];
+      if (char === '\\') end += 1;
+      else if (char === ' ' || char === '\t' || char === '\n') break;
+      else if (char === '(') depth += 1;
+      else if (char === ')' && depth-- === 0) break;
+    }
+    if (end > start) found.push(text.slice(start, end));
+  }
+}
+
+/** A definition line `[label]: target` (also inside a quote or a list's indent): one bounded match per line, never across lines. */
+const DEFINITION = /^[ \t>]{0,12}\[[^\]\n]{1,999}\]:[ \t]*(?:<([^>\n]{1,2048})>|(\S{1,2048}))/u;
+function definitionTargets(text: string): string[] {
+  const found: string[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.includes(']:')) continue;
+    const match = DEFINITION.exec(line);
+    const target = match?.[1] ?? match?.[2];
+    if (target !== undefined) found.push(target);
+  }
+  return found;
+}
 
 /**
- * The files the links of `text` (a file written in Markdown) may point at: one candidate per written target, found by
- * a plain scan of `](target)` and `[x]: target`. Over-finding is harmless (a candidate is only listed, never trusted), and
- * under-finding only leaves a link as text.
+ * The files the links of `text` (a file written in Markdown) may point at: one candidate per written target, found by a
+ * plain scan of `](target)` and `[x]: target`, at most {@link MAX_CANDIDATES} files (each distinct folder is one listing). A
+ * candidate is only listed, never trusted, and a link whose file is not among them is left as its words, never called missing.
  */
 export const fileLinkCandidates = (fromFile: string, text: string): readonly string[] => {
   const paths = new Set<string>();
-  for (const pattern of [INLINE_TARGET, DEFINITION_TARGET])
-    for (const match of text.matchAll(pattern)) {
-      const target = match[1] === undefined ? null : relativeFileLink(fromFile, match[1]);
-      if (target !== null) paths.add(target.path);
-    }
+  for (const written of [...inlineTargets(text), ...definitionTargets(text)]) {
+    if (paths.size >= MAX_CANDIDATES) break;
+    const target = relativeFileLink(fromFile, unwritten(written));
+    if (target !== null) paths.add(target.path);
+  }
   return [...paths];
 };

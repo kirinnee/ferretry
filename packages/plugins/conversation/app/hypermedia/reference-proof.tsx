@@ -5,6 +5,7 @@ import {
   type ReferenceSurface,
   type ResolvedReference,
   referenceHref,
+  resolveReference,
   useReferenceSurface,
   useScreenHref,
 } from '@ferretry/app';
@@ -130,14 +131,15 @@ export function ReferenceProofProvider({
   const surface = useReferenceSurface();
   const screenHref = useScreenHref();
   const { resolveFilePaths, onCodeReferenceOpen } = surface;
+  const linkCandidates = useMemo(() => (fileBase === null ? [] : fileLinkCandidates(fileBase, text)), [fileBase, text]);
   const candidates = useMemo(
     () => [
       ...new Set([
         ...findReferences(text).flatMap(match => (match.reference.kind === 'file' ? [match.reference.path] : [])),
-        ...(fileBase === null ? [] : fileLinkCandidates(fileBase, text)),
+        ...linkCandidates,
       ]),
     ],
-    [fileBase, text],
+    [linkCandidates, text],
   );
   const key = JSON.stringify(candidates);
   const [resolved, setResolved] = useState<ResolvedPaths | null>(null);
@@ -174,16 +176,22 @@ export function ReferenceProofProvider({
         ? undefined
         : (href: string): FileLinkState => {
             const link = relativeFileLink(fileBase, href);
-            if (link === null || resolved?.key !== key) return { kind: 'text' };
-            const path = paths.get(link.path);
-            if (path === undefined) return { kind: 'missing', path: link.path };
-            const target: ResolvedReference = {
-              kind: 'file',
-              path,
-              ...(link.line === undefined ? {} : { line: link.line }),
-              ...(link.endLine === undefined ? {} : { endLine: link.endLine }),
-            };
-            return openerOf(surface, agentPath as never)(target) ? { kind: 'open', target } : { kind: 'text' };
+            // Only a file this text was ASKED about can be called unreachable; a link the scan did not see stays its words.
+            if (link === null || resolved?.key !== key || !linkCandidates.includes(link.path)) return { kind: 'text' };
+            if (!paths.has(link.path)) return { kind: 'missing', path: link.path };
+            // The same gate as an `@file`: a path the grammar will not write as a link (a name ending in a dot) stays text.
+            const target = resolveReference(
+              {
+                kind: 'file',
+                path: link.path,
+                ...(link.line === undefined ? {} : { line: link.line }),
+                ...(link.endLine === undefined ? {} : { endLine: link.endLine }),
+              },
+              resolvers,
+            );
+            return target !== null && openerOf(surface, agentPath as never)(target)
+              ? { kind: 'open', target }
+              : { kind: 'text' };
           };
     return {
       ...(fileLink === undefined ? {} : { fileLink }),
@@ -198,7 +206,7 @@ export function ReferenceProofProvider({
             : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
-  }, [fileBase, key, paths, resolved?.key, screenHref, surface]);
+  }, [fileBase, key, linkCandidates, paths, resolved?.key, screenHref, surface]);
 
   return <ProofContext.Provider value={value}>{children}</ProofContext.Provider>;
 }
