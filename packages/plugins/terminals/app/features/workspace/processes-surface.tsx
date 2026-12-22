@@ -320,7 +320,7 @@ export function ProcessesSurface({
   };
 
   const body = (): React.ReactNode => {
-    if (state.status === 'loading') return <Loading kind="page" label="Loading processes…" />;
+    if (state.status === 'loading') return <Loading kind="panel" label="Loading processes…" />;
     if (state.status === 'forbidden')
       return (
         <p className="fy-proc-empty text-err" data-processes-forbidden="" role="alert">

@@ -33,6 +33,7 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
+import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 import { hostScan } from '../../fixtures/host-scan.ts';
@@ -78,11 +79,14 @@ function SlowSavePage({ step }: { readonly step: StepHost }): ReactNode {
 const saves: {
   runs: number;
   rejectWith: string | undefined;
+  /** The page says the failure itself (SaidOnPage): the frame adds no line. */
+  saidOnPage: boolean;
   throwWith: string | undefined;
   gate: Promise<void> | undefined;
 } = {
   runs: 0,
   rejectWith: undefined,
+  saidOnPage: false,
   throwWith: undefined,
   gate: undefined,
 };
@@ -93,7 +97,7 @@ function SavePage({ step }: { readonly step: StepHost }): ReactNode {
       await saves.gate;
       const why = saves.rejectWith;
       saves.rejectWith = undefined;
-      if (why !== undefined) throw new Error(why);
+      if (why !== undefined) throw saves.saidOnPage ? new SaidOnPage(why) : new Error(why);
     };
     step.commit((): Promise<void> => {
       saves.runs += 1;
@@ -271,9 +275,11 @@ function RuntimeReadyLikePage({
 
 /** The machine the flow under test talks to, set by `setup`: the real picker and the scan reader below talk through its client. */
 let flowClient: PluginClient | undefined;
+/** How the real AI picker is timed in a test (default: as shipped). */
+let agentsTiming: { progressMs?: number; slowMs?: number } = {};
 /** The real AI picker (what the shell mounts), made for the flow's own client. */
 function RealAgentsPage({ step }: { readonly step: StepHost }): ReactNode {
-  const Panel = useMemo(() => createAgentsPanel(must(flowClient, 'a client')), []);
+  const Panel = useMemo(() => createAgentsPanel(must(flowClient, 'a client'), agentsTiming), []);
   return <Panel step={step} />;
 }
 /** The real Permissions page (what the shell mounts), made for the flow's own client. */
@@ -401,6 +407,17 @@ function setup(options: {
   }[];
   /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
   readonly configFiles?: Record<string, string | null>;
+  /** What the machine says about its tools (`GET /v1/onboarding/host-tools`): rows, or `fails` when the read is refused. */
+  /** What the install progress route answers (default: nothing runs). */
+  readonly installProgress?: () => unknown;
+  /** Called when the install route is called. */
+  readonly onInstall?: () => void;
+  /** What the install route answers (it may throw): the body names the tools and the command each was shown with. */
+  readonly installAnswer?: (body: { harnesses: string[]; shown: { harness: string; command: string }[] }) => unknown;
+  /** The command the scan plans for installing Codex (default `install codex`). */
+  readonly codexCommand?: () => string;
+  readonly hostTools?: readonly { id: string; label: string; state: string; needed: string; line: string }[] | 'fails';
+
   /** Answers the permission files and the page's own (quiet) list read by itself: a fake daemon that misbehaves as the test says. */
   readonly chaos?: (route: string, request: unknown) => Promise<unknown> | unknown;
   /** File names whose write the machine refuses (403). */
@@ -432,7 +449,7 @@ function setup(options: {
                   harness: 'codex',
                   label: 'Codex',
                   installed: false,
-                  install: { kind: 'runnable', command: 'install codex' },
+                  install: { kind: 'runnable', command: options.codexCommand?.() ?? 'install codex' },
                 },
               ],
             };
@@ -440,11 +457,19 @@ function setup(options: {
           return options.scan === 'finds' ? hostScan(true) : {};
         }
         if (route === 'POST /v1/runtimes/machine/tools/install') {
+          options.onInstall?.();
+          if (options.installAnswer !== undefined)
+            return options.installAnswer(
+              (request as unknown as { body: { harnesses: string[]; shown: { harness: string; command: string }[] } })
+                .body,
+            );
           const harnesses = (request as { body?: { harnesses: string[] } } | undefined)?.body?.harnesses ?? [];
           return {
             outcomes: harnesses.map(harness => ({ harness, outcome: 'installed', command: 'install', output: [] })),
           };
         }
+        if (route === 'GET /v1/runtimes/machine/tools/install/progress')
+          return options.installProgress?.() ?? { running: false, items: [] };
         if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
         if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
         if (route === 'GET /v1/runtimes')
@@ -466,6 +491,10 @@ function setup(options: {
           if (text?.startsWith('BAD'))
             return { text: 'permissionMode: auto\nbogus: 1\n', etag: 'e1', state: 'invalid' };
           return { text: text ?? '', etag: 'e1', absolutePath: `/fy/config/${path}` };
+        }
+        if (route === 'GET /v1/onboarding/host-tools') {
+          if (options.hostTools === 'fails') throw new Error('The machine did not answer.');
+          return { platform: 'linux', tools: options.hostTools ?? [] };
         }
         if (route === 'PUT /v1/config/file') {
           const body = (request as unknown as { body: { path: string; text: string } }).body;
@@ -1350,6 +1379,23 @@ describe('Next saves the choice (contract rule 8, r11 O1)', () => {
     expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['save:done']);
   });
 
+  it('a failure the page says itself (SaidOnPage) adds no line above Next, keeps the page and Next ready, records nothing', async () => {
+    saves.runs = 0;
+    saves.rejectWith = 'Codex could not be installed.';
+    saves.saidOnPage = true;
+    const run = steps('save', 'after');
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    saves.saidOnPage = false;
+    expect(saves.runs).toBe(1);
+    expect(pageKey()).toBe('fake-pack.save');
+    expect(errorText()).toBeUndefined();
+    expect(view.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(false);
+    expect(run.answers).toEqual([]);
+  });
+
   it('a refusal does not outlive a change of pick: registering the save again clears the old message', async () => {
     const run = steps('repick', 'after');
     view = await mount(run.tree);
@@ -1481,6 +1527,214 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     expect(pageKey()).not.toBe('codex.installed');
     // The machine hears nothing about Codex until the run ends, and then only that it was skipped.
     expect(run.arrived.filter(row => row.step === 'installed').map(row => row.state)).not.toContain('pending');
+  });
+
+  it('another install runs and is slow: Next goes on and installs nothing, and the closing page names the ticked tool that was left out, even though the page was gone before its effect ran', async () => {
+    agentsTiming = { progressMs: 20, slowMs: 300 };
+    try {
+      let installs = 0;
+      let other = false;
+      const run = setup({
+        scan: 'plans',
+        machines: [machine()],
+        installProgress: () =>
+          other
+            ? { running: true, items: [{ harness: 'claude-code', how: 'Install Claude Code.', stage: 'installing' }] }
+            : { running: false, items: [] },
+        onInstall: () => {
+          installs += 1;
+        },
+      });
+      view = await mount(run.tree);
+      await settle();
+      await interact(() => box('codex')?.click());
+      // Ticked first: while an install runs the choices are locked.
+      other = true;
+      const nextButton = (): HTMLButtonElement | null | undefined =>
+        view?.container.querySelector<HTMLButtonElement>('[data-step-next]');
+      // Another install runs (Claude Code, from a second device): the page sees it and holds Next ...
+      for (let n = 0; n < 100 && nextButton()?.disabled !== true; n += 1) await later(20);
+      expect(nextButton()?.disabled, 'Next is held while the other install runs').toBe(true);
+      // ... until the same step has lasted the page's limit; then Next goes on and installs nothing.
+      for (let n = 0; n < 200 && nextButton()?.disabled === true; n += 1) await later(20);
+      expect(nextButton()?.disabled, 'Next is free after the limit').not.toBe(true);
+      for (let round = 0; round < 10 && view?.container.querySelector('[data-flow-end]') === null; round += 1) {
+        await next();
+        await later(60);
+      }
+      expect(
+        view?.container.querySelector('[data-flow-end]'),
+        `stuck on ${pageKey()}: ${(view?.container.textContent ?? '').slice(0, 300)}`,
+      ).not.toBeNull();
+      expect(installs).toBe(0);
+      expect(view?.container.querySelector('[data-flow-end-late-installs]')?.textContent).toBe(
+        'Claude Code was still installing when you went on. Once it is ready, sign in to it in Settings › Logins. ' +
+          'Codex was not installed, because another install was running. Go back to the AI tools page to install it.',
+      );
+    } finally {
+      agentsTiming = {};
+    }
+  });
+
+  const failedWith = (status: number | undefined, code: string | undefined, message: string) => (): never => {
+    throw Object.assign(new Error(message), status === undefined ? {} : { status }, code === undefined ? {} : { code });
+  };
+  const COMMIT_ERROR = '[data-flow-commit-error]';
+  for (const [name, status, code, message] of [
+    ['a refused passkey (403)', 403, 'unlock_required', 'Unlock this machine with your passkey first.'],
+    ['a server error (500)', 500, undefined, 'The machine could not start the install.'],
+    ['a lost connection', undefined, undefined, 'The connection to this machine was lost.'],
+    [
+      'a 409 that is not "another install" (the command changed)',
+      409,
+      'fleet_setup_refused',
+      'The install command for Codex is not the one that was shown (it is now: install codex v2); nothing was run.',
+    ],
+    [
+      'a 409 that is "another install"',
+      409,
+      'fleet_setup_busy',
+      'an install is already running on this machine; wait for it to finish',
+    ],
+  ] as const) {
+    it(`Next failing with ${name}: the words stand above Next, also after the list of installed tools was read again`, async () => {
+      const run = setup({
+        scan: 'plans',
+        machines: [machine()],
+        installAnswer: failedWith(status, code, message),
+      });
+      view = await mount(run.tree);
+      await settle();
+      await interact(() => box('codex')?.click());
+      await next();
+      await later(300);
+      const words =
+        (view?.container.querySelector(COMMIT_ERROR) ?? view?.container.querySelector('[data-install-retry-error]'))
+          ?.textContent ?? '';
+      expect(pageKey()).toBe('onboarding.agents');
+      // The daemon's own sentence for any refusal that is not "another install"; the page's words for that one.
+      expect(words.length).toBeGreaterThan(0);
+      if (code !== 'fleet_setup_busy') expect(words).toContain(message.slice(0, 20));
+    });
+  }
+
+  for (const [name, status, message] of [
+    ['a refused passkey (403)', 403, 'Unlock this machine with your passkey first.'],
+    ['a server error (500)', 500, 'The machine could not start the install.'],
+  ] as const) {
+    it(`Retry failing with ${name}: the page says it above the list, and it stays after the list was read again`, async () => {
+      let calls = 0;
+      const run = setup({
+        scan: 'plans',
+        machines: [machine()],
+        installAnswer: () => {
+          calls += 1;
+          if (calls > 1) return failedWith(status, undefined, message)();
+          return {
+            outcomes: [
+              {
+                harness: 'codex',
+                outcome: 'failed',
+                cause: 'needs-admin',
+                reason: 'It needs admin rights.',
+                manualCommand: 'sudo install codex',
+                output: [],
+              },
+            ],
+          };
+        },
+      });
+      view = await mount(run.tree);
+      await settle();
+      await interact(() => box('codex')?.click());
+      await next();
+      await later(300);
+      await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
+      await later(300);
+      expect(view?.container.querySelector('[data-install-retry-error]')?.textContent).toBe(message);
+    });
+  }
+
+  it('while a Retry runs Next is off; when the Retry fails Next is on again, nothing is said above it, and the next press works', async () => {
+    let calls = 0;
+    let end: (() => void) | undefined;
+    const run = setup({
+      scan: 'plans',
+      machines: [machine()],
+      installAnswer: () => {
+        calls += 1;
+        if (calls === 1)
+          return {
+            outcomes: [
+              {
+                harness: 'codex',
+                outcome: 'failed',
+                cause: 'needs-admin',
+                reason: 'It needs admin rights.',
+                manualCommand: 'sudo install codex',
+                output: [],
+              },
+            ],
+          };
+        // The Retry hangs until the test lets it fail.
+        if (calls === 2)
+          return new Promise((_, reject) => {
+            end = () => reject(Object.assign(new Error('The connection to this machine was lost.'), { status: 500 }));
+          });
+        return { outcomes: [{ harness: 'codex', outcome: 'installed', command: 'install codex', output: [] }] };
+      },
+    });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('codex')?.click());
+    await next();
+    await later(300);
+    const nextButton = (): HTMLButtonElement | null | undefined =>
+      view?.container.querySelector<HTMLButtonElement>('[data-step-next]');
+    expect(nextButton()?.disabled).not.toBe(true);
+    await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
+    await later(100);
+    expect(nextButton()?.disabled, 'Next is off while the Retry runs').toBe(true);
+    end?.();
+    await later(300);
+    expect(nextButton()?.disabled, 'Next is on again after the Retry failed').not.toBe(true);
+    expect(view?.container.querySelector('[data-flow-commit-error]')).toBeNull();
+    await next();
+    await later(300);
+    expect(calls).toBe(3);
+  });
+
+  it('an install refused because the command changed: the first press says so and shows the new command, the second press installs it', async () => {
+    let command = 'install codex';
+    const sent: string[] = [];
+    const run = setup({
+      scan: 'plans',
+      machines: [machine()],
+      codexCommand: () => command,
+      installAnswer: body => {
+        const shown = body.shown.find(row => row.harness === 'codex')?.command ?? '';
+        sent.push(shown);
+        if (shown !== 'install codex v2') {
+          command = 'install codex v2';
+          return failedWith(
+            409,
+            'fleet_setup_refused',
+            'The install command for Codex is not the one that was shown (it is now: install codex v2); nothing was run.',
+          )();
+        }
+        return { outcomes: [{ harness: 'codex', outcome: 'installed', command: shown, output: [] }] };
+      },
+    });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => box('codex')?.click());
+    await next();
+    await later(300);
+    expect(view?.container.querySelector('[data-install-retry-error]')?.textContent).toContain('nothing was run');
+    expect(view?.container.textContent).toContain('install codex v2');
+    await next();
+    await later(300);
+    expect(sent).toEqual(['install codex', 'install codex v2']);
   });
 
   it('ticking Codex too, from the first page, walks both segments in order; unticking Claude drops its pages', async () => {
@@ -2634,31 +2888,36 @@ describe('Permissions through the real flow: time and the last answer', () => {
     view?.container.querySelector<HTMLButtonElement>('[data-permissions-decide-later]') ?? null;
 
   /** One tool whose reads and writes take as long as the test says (by the number of the call), with a log of what was sent. */
-  const timed = async (options: { read?: (n: number) => number; write?: (n: number) => number }) => {
+  const timed = async (options: { read?: (n: number) => number; write?: (n: number) => number; tools?: 1 | 2 }) => {
     const log: string[] = [];
+    const twoTools = options.tools === 2;
     const file = { mode: 'skip', etag: 1 };
+    const second = { mode: 'skip', etag: 1 };
     let reads = 0;
     let writes = 0;
+    let out = 0;
     const chaos = async (route: string, request: unknown): Promise<unknown> => {
-      if (route === 'GET /v1/onboarding') return [CL];
+      if (route === 'GET /v1/onboarding') return twoTools ? [CL, CX] : [CL];
       if (route === 'GET /v1/config/file') {
+        const path = (request as { query: { path: string } }).query.path;
+        const which = path.includes('codex') ? second : file;
         reads += 1;
         const mine = reads;
         log.push(`read${mine}`);
         await new Promise(resolve => setTimeout(resolve, options.read?.(mine) ?? 0));
-        return {
-          text: `permissionMode: ${file.mode}\n`,
-          etag: `e${file.etag}`,
-          absolutePath: '/fy/config/harness-claude-code.yaml',
-        };
+        return { text: `permissionMode: ${which.mode}\n`, etag: `e${which.etag}`, absolutePath: `/fy/config/${path}` };
       }
       writes += 1;
       const mine = writes;
       log.push(`write${mine}`);
-      const body = (request as { body: { text: string } }).body;
+      const body = (request as { body: { path: string; text: string } }).body;
+      out += 1;
+      if (out > 1) log.push('TWO-OUT');
       await new Promise(resolve => setTimeout(resolve, options.write?.(mine) ?? 0));
-      file.mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
-      file.etag += 1;
+      out -= 1;
+      const target = body.path.includes('codex') ? second : file;
+      target.mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
+      target.etag += 1;
       return { outcome: 'applied' };
     };
     const base = fakeDaemon(A, 'Studio');
@@ -2674,13 +2933,15 @@ describe('Permissions through the real flow: time and the last answer', () => {
       state: 'pending' as const,
     };
     const run = setup({
-      machines: [{ ...base, steps: [...steps, permissions], harnesses: [CL] } as unknown as Machine],
+      machines: [
+        { ...base, steps: [...steps, permissions], harnesses: twoTools ? [CL, CX] : [CL] } as unknown as Machine,
+      ],
       configFiles: {},
       chaos,
     });
     view = await mount(run.tree);
     await later(500);
-    return { run, file, log };
+    return { run, file, second, log };
   };
 
   it('W1: Decide later while Next is still reading sends nothing after it: no write is started behind the person', async () => {
@@ -2715,8 +2976,8 @@ describe('Permissions through the real flow: time and the last answer', () => {
     expect(states(run).at(-1)).toBe('done');
   });
 
-  it('W3: a write already out when the person leaves may end, and no second one is sent', async () => {
-    const { run, file, log } = await timed({ write: n => (n === 1 ? 12_000 : 0) });
+  it('W3: a write already out when the person leaves may end, and no second tool is written behind them', async () => {
+    const { run, file, second, log } = await timed({ tools: 2, write: n => (n === 1 ? 12_000 : 0) });
     await pick('auto');
     await next();
     await later(10_500);
@@ -2725,11 +2986,12 @@ describe('Permissions through the real flow: time and the last answer', () => {
     await later(30_000);
     expect(log.filter(entry => entry.startsWith('write'))).toEqual(['write1']);
     expect(file.mode).toBe('auto');
+    expect(second.mode).toBe('skip');
     expect(states(run)[0]).toBe('later');
   });
 
   it('a write has no timer: one that takes 60 s keeps Saving, never says it did not answer, and ends done when it lands', async () => {
-    const { run, file } = await timed({ write: n => (n === 1 ? 60_000 : 0) });
+    const { run, file, second, log } = await timed({ tools: 2, write: n => (n === 1 ? 60_000 : 0) });
     await pick('auto');
     await next();
     await later(55_000);
@@ -2739,6 +3001,9 @@ describe('Permissions through the real flow: time and the last answer', () => {
     await later(6_000);
     expect(file.mode).toBe('auto');
     await later(500);
+    // the second tool is written only after the first write has ended: never two writes out at once
+    expect(log).not.toContain('TWO-OUT');
+    expect(second.mode).toBe('auto');
     expect(states(run)).toEqual(['done']);
   });
 
@@ -2924,6 +3189,49 @@ describe('Permissions through the real flow: time and the last answer', () => {
     expect(states(run).at(-1)).toBe('later');
   });
 });
+
+describe('optional tools on the closing page', () => {
+  const tool = (id: string, state: string, needed = 'optional') => ({
+    id,
+    label: id,
+    state,
+    needed,
+    line: `${id} line.`,
+  });
+  const line = (): string | null =>
+    view?.container.querySelector('[data-flow-end-optional-tools]')?.textContent ?? null;
+  const toEnd = async (): Promise<void> => {
+    for (let round = 0; round < 10 && view?.container.querySelector('[data-flow-end]') === null; round += 1) {
+      await next();
+      for (let again = 0; again < 4; again += 1) await settle();
+    }
+  };
+
+  it('says one line with the optional tools that are missing and where to see how to get them', async () => {
+    view = await mount(setup({ hostTools: [tool('git', 'present'), tool('cloudflared', 'missing')] }).tree);
+    await toEnd();
+    expect(line()).toBe(
+      'Optional tools not on this machine: cloudflared (the tunnel). Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
+    );
+    // the command is set in code, like every other page sets a command
+    expect(view?.container.querySelector('[data-flow-end-optional-tools] code')?.textContent).toBe(
+      'fy onboard --check',
+    );
+  });
+
+  it('says nothing when the read fails (never that all is well), and nothing when every optional tool is here', async () => {
+    view = await mount(setup({ hostTools: 'fails' }).tree);
+    await toEnd();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(line()).toBeNull();
+    await view.unmount();
+    view = await mount(setup({ hostTools: [tool('git', 'present')] }).tree);
+    await toEnd();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(line()).toBeNull();
+  });
+});
+
 describe('Permissions: one way out for every state', () => {
   const CL = { key: 'claude-code', label: 'Claude Code', install: { found: true as const, version: '2.1.0' } };
   const decideLater = (): HTMLButtonElement | null =>
