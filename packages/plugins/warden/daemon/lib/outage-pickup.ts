@@ -25,8 +25,8 @@ interface Cut {
 interface Pickup {
   readonly ferret: string;
   readonly launch: string;
-  /** `since` of the cut that owes it. */
-  readonly cut: number;
+  /** `since` of EVERY cut that could owe it when it was reserved: a ferret can be owed by several closed cuts. */
+  readonly cuts: readonly number[];
   readonly endedAt: number;
   readonly sendId: string;
   readonly attemptedAt: number;
@@ -78,7 +78,7 @@ const inWindow = (cut: Cut, now: number): boolean => now >= cut.until && now - c
 const same = (pickup: Pickup, reading: PickupReading, cut: Cut | undefined): boolean =>
   pickup.ferret === reading.id &&
   pickup.launch === reading.launch &&
-  (pickup.endedAt === reading.endedAt || (cut !== undefined && pickup.cut === cut.since));
+  (pickup.endedAt === reading.endedAt || (cut !== undefined && pickup.cuts.includes(cut.since)));
 
 export interface PickupPorts {
   /** The shared verdict's latest cut: memory only, never read back from network history. */
@@ -141,8 +141,12 @@ export class OutagePickup {
       // Forget what no cut still in its window could match. A cut is dropped only once its window is over, never
       // because the clock reads earlier than its close: a backward step sends nothing but must not forget a send.
       this.cuts = this.cuts.filter(cut => this.ports.nowMs() - cut.until <= PICKUP_WINDOW_MS);
-      this.records = this.records.filter(row =>
-        this.cuts.some(cut => cut.since === row.cut || cutAt(cut, row.endedAt)),
+      // A record stays while a kept cut owes it. Each ferret's NEWEST record also stays (one small row per ferret, until
+      // retire()), so a step back or a jump ahead that dropped its cut cannot let a later flap owe the same turn again.
+      this.records = this.records.filter(
+        row =>
+          this.cuts.some(cut => row.cuts.includes(cut.since) || cutAt(cut, row.endedAt)) ||
+          this.records.findLast(other => other.ferret === row.ferret) === row,
       );
       if (this.cuts.length === 0 || !live()) return 0;
       const cutOf = (reading: PickupReading | undefined): Cut | undefined =>
@@ -190,10 +194,17 @@ export class OutagePickup {
         const cut = cutOf(candidate);
         if (cut === undefined) continue;
         const old = this.records.find(row => same(row, candidate, cut));
+        const latest = this.ports.recentCut();
         const intent: Pickup = {
           ferret: candidate.id,
           launch: candidate.launch!,
-          cut: cut.since,
+          cuts: [
+            ...new Set([
+              ...(old?.cuts ?? []),
+              ...this.cuts.map(held => held.since),
+              ...(latest?.until === undefined ? [] : [latest.since]),
+            ]),
+          ],
           endedAt: candidate.endedAt!,
           sendId: old?.sendId ?? this.ports.sendId(),
           attemptedAt: this.ports.nowMs(),

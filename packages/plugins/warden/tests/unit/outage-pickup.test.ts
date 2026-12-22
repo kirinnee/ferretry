@@ -576,6 +576,70 @@ describe('identities, stable ids and receipts live in memory', () => {
   });
 });
 
+describe('flapping outages with a clock step never cause a second continue', () => {
+  const B = 100_000_000;
+  const turn = (id: string, endedSeconds: number) => ({ ...ready(id), endedAt: B + endedSeconds * 1000 });
+  const closed = (from: number, to: number) => ({ since: B + from * 1000, until: B + to * 1000 });
+  const world2 = () => {
+    const w = world();
+    w.reads.clear();
+    return {
+      w,
+      pickup: w.run(),
+      at: async (pickup: OutagePickup, seconds: number) => {
+        w.time(B + seconds * 1000);
+        return await pickup.batch();
+      },
+    };
+  };
+  it('P1: a ferret owed by two closed cuts, reached later, is not sent again when the clock steps back a few seconds', async () => {
+    const { w, pickup, at } = world2();
+    w.cut(closed(0, 600));
+    for (const id of ['f1', 'f2', 'f3']) w.reads.set(id, turn(id, 100));
+    w.reads.set('f4', turn('f4', 598));
+    await at(pickup, 600);
+    for (const id of ['f1', 'f2', 'f3']) w.reads.delete(id);
+    w.cut(closed(605, 630));
+    await at(pickup, 630);
+    // The continued turn ran 5 s and the clock stepped back 6 s: it "ended" inside the second cut.
+    w.reads.set('f4', turn('f4', 629));
+    await at(pickup, 660);
+    should(w.calls.filter(id => id === 'f4')).eql(['f4']);
+  });
+  it('P2: a ferret sent under the newer cut is not sent again when a step back puts its turn inside the older one', async () => {
+    const { w, pickup, at } = world2();
+    w.cut(closed(0, 600));
+    await at(pickup, 600);
+    w.cut(closed(605, 630));
+    w.reads.set('f', turn('f', 603));
+    await at(pickup, 630);
+    w.reads.set('f', turn('f', 599));
+    await at(pickup, 660);
+    should(w.calls).eql(['f']);
+  });
+  it('P3: the record survives a newer cut taken after a step back, so a third flap cannot owe the same turn again', async () => {
+    const { w, pickup, at } = world2();
+    w.cut(closed(0, 600));
+    w.reads.set('f', turn('f', 598));
+    await at(pickup, 600);
+    w.cut(closed(575, 595));
+    await at(pickup, 595);
+    w.cut(closed(640, 660));
+    await at(pickup, 660);
+    should(w.calls).eql(['f']);
+  });
+  it('P4: a jump ahead past the window, corrected, then a new flap covering the same ended turn, sends nothing more', async () => {
+    const { w, pickup, at } = world2();
+    w.cut(closed(0, 600));
+    w.reads.set('f', turn('f', 598));
+    await at(pickup, 600);
+    await at(pickup, 1300);
+    w.cut(closed(640, 660));
+    await at(pickup, 660);
+    should(w.calls).eql(['f']);
+  });
+});
+
 describe('one overall admission deadline', () => {
   it('releases the lane at expiry, still sends to the next ferret, and a late completion can never send', async () => {
     const w = world();
