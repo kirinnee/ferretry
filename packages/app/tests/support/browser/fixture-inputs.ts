@@ -47,7 +47,7 @@ export const sceneInputPatterns: readonly string[] = [
 
 /** Environment the bundler's output depends on. */
 export const sceneInputEnv = (): Readonly<Record<string, string | undefined>> => ({
-  NODE_ENV: process.env.NODE_ENV,
+  NODE_ENV: `${process.env.NODE_ENV}${process.env.FY_TEST_EXP_PROD === '1' ? '-production-scene' : ''}`,
   BUN_VERSION: Bun.version,
 });
 
@@ -102,4 +102,5 @@ export const cachedText = async (root: string, name: string, make: () => Promise
 };
 
 /** The directory for one key, under the run's temporary directory unless `base` says otherwise. */
-export const cacheRootFor = (key: string, base: string = tmpdir()): string => join(base, 'ferretry-fixture-cache', key);
+export const cacheRootFor = (key: string, base: string = process.env.FY_TEST_SCENE_CACHE ?? tmpdir()): string =>
+  join(base, 'ferretry-fixture-cache', key);

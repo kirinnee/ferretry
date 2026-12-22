@@ -185,6 +185,10 @@ const bundleOf = async (entry: string, label: string): Promise<{ readonly js: st
     throw: false,
     plugins: [viteAssetUrls, viteDynamicImports, durianSource, durianWorkerForScenes(workerCode), ...privateThemePacks],
     banner: legacyThemeBanner,
+    // EXPERIMENT ONLY: React's production build, as the release ships it (today's scenes carry the development build).
+    ...(process.env.FY_TEST_EXP_PROD === '1'
+      ? { define: { 'process.env.NODE_ENV': '"production"' }, minify: { whitespace: true, syntax: true } }
+      : {}),
   });
   if (!result.success) throw new Error(`❌ ${label} did not build:\n${result.logs.join('\n')}`);
   const sheets = result.outputs.filter(output => output.path.endsWith('.css'));

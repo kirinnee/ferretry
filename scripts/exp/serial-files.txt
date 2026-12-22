@@ -1,0 +1,17 @@
+packages/app/tests/integration/agenda-deck-reply.visual.test.ts
+packages/app/tests/integration/focus-ring.visual.test.ts
+packages/app/tests/integration/fold-sidebar.visual.test.ts
+packages/app/tests/integration/layout-shift.visual.test.ts
+packages/app/tests/integration/loading-threshold.visual.test.ts
+packages/app/tests/integration/mobile-pages.visual.test.ts
+packages/app/tests/integration/onboarding-e2e.visual.test.ts
+packages/app/tests/integration/project-setup-resume.visual.test.ts
+packages/app/tests/integration/round-safe-first-run.visual.test.ts
+packages/app/tests/integration/settings-shell-runtimes.visual.test.ts
+packages/app/tests/integration/settings-sweep.visual.test.ts
+packages/app/tests/integration/theme-matrix.visual.test.ts
+packages/plugins/conversation/tests/integration/app/fy-render-component.visual.test.tsx
+packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
+packages/plugins/layouts/tests/integration/app/layout-previews.visual.test.ts
+packages/plugins/onboarding/tests/integration/app/sign-in-step.visual.test.ts

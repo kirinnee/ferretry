@@ -28,7 +28,7 @@ const fakeSpans = (samples: Float32Array): readonly VoiceSpan[] => {
 };
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 const dictate = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'dictate' } as const;

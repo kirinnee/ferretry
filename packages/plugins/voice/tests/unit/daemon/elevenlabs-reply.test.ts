@@ -337,7 +337,7 @@ describe('choosing the voice', () => {
 });
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 /** A real voice stream over the real ElevenLabs voice (fake holder): what a person hears and what the device is told. */

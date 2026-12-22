@@ -70,7 +70,7 @@ interface Rig {
 const said = (text: string) => ({ text, decodeMs: 1, realTimeFactor: 0 });
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 async function rig(

@@ -19,7 +19,7 @@ const fakeSpans = (samples: Float32Array): readonly VoiceSpan[] => {
   return spansFromProbabilities(probabilities, samples.length);
 };
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 const HEARD = 'please open parakeet session dot ts and ask the cocoa row voice about it';

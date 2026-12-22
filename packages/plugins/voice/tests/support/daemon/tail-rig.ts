@@ -8,7 +8,7 @@ import { fakeCodecs, uplink } from './stream-codec.ts';
 
 /** A chat stream following a fake `TailFeed` (V-3): shared by the unit and perf tests of the machine speaking from the tail. */
 export const settle = async (): Promise<void> => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 /** 0.1 s of sound per character, at level 0.5. */

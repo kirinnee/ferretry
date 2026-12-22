@@ -367,7 +367,7 @@ const live = async (
 const passed = async (clock: { advance(by: number): Promise<void> }, ms = 60_000): Promise<void> => {
   for (let gone = 0; gone < ms; gone += 5_000) {
     await clock.advance(5_000);
-    for (let index = 0; index < 10; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 10; index += 1) await new Promise(resolve => setImmediate(resolve));
   }
 };
 
@@ -2880,7 +2880,7 @@ describe('a route that names a ferret takes its callsign as well as its id', () 
 describe('a send to a box that cannot be read is kept and delivered once it reads clear', () => {
   /** Lets the tracker's scheduled looks, fired by the driven clock, run to the end. */
   const settle = async (): Promise<void> => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setImmediate(resolve));
   };
   /** Moves the clock in the tracker's own steps, so every look it schedules on the way is taken. */
   const pass = async (clock: { advance(by: number): Promise<void> }, ms: number): Promise<void> => {
@@ -2986,7 +2986,7 @@ describe('the mailbox is armed at boot, told when a ferret changes, and stopped 
     await host.stop();
   }, 30_000);
   const settled = async (): Promise<void> => {
-    for (let index = 0; index < 20; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 20; index += 1) await new Promise(resolve => setImmediate(resolve));
   };
   const occupied = (ferrets: HarnessFerrets) => {
     ferrets.script.deliver = async () => err({ refused: 'composer_occupied', draft: 'half a thought' });
@@ -3095,7 +3095,7 @@ describe('the mailbox is armed at boot, told when a ferret changes, and stopped 
  */
 describe('a ferret’s message to a Claude ferret goes through its channel', () => {
   const settle = async (): Promise<void> => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setImmediate(resolve));
   };
   const pass = async (clock: { advance(by: number): Promise<void> }, ms: number): Promise<void> => {
     for (let gone = 0; gone < ms; gone += 1_000) {
@@ -3553,7 +3553,7 @@ describe('a ferret’s message to a Claude ferret goes through its channel', () 
  */
 describe('a send waits for a safe pane and is typed within a second of it clearing', () => {
   const settle = async (): Promise<void> => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setImmediate(resolve));
   };
   const pass = async (clock: { advance(by: number): Promise<void> }, ms: number): Promise<void> => {
     for (let gone = 0; gone < ms; gone += 1_000) {

@@ -155,14 +155,35 @@ if [ "${#uncovered[@]}" -gt 0 ]; then
   exit 1
 fi
 
-for project in "${projects[@]}"; do
+# The projects share no output, so they are checked side by side: 121 s one after another, 45 s with four at once
+# (a 32-core server, 2026-12-21). `FY_TSC_JOBS` says how many; one on a developer's machine, whose slots above already
+# bound how many checks run there.
+check_project() {
+  local project="$1" log="$2"
   if [[ -n ${FY_TSC_CACHE_DIR:-} ]]; then
-    mkdir -p "${FY_TSC_CACHE_DIR}"
-    cache_name=${project//\//-}
-    "${tsc}" --noEmit --incremental --tsBuildInfoFile "${FY_TSC_CACHE_DIR}/${cache_name}.tsbuildinfo" -p "${project}"
+    "${tsc}" --noEmit --incremental --tsBuildInfoFile "${FY_TSC_CACHE_DIR}/${project//\//-}.tsbuildinfo" -p "${project}" >"${log}" 2>&1
   else
-    "${tsc}" --noEmit -p "${project}"
+    "${tsc}" --noEmit -p "${project}" >"${log}" 2>&1
   fi
+}
+[[ -n ${FY_TSC_CACHE_DIR:-} ]] && mkdir -p "${FY_TSC_CACHE_DIR}"
+jobs_at_once="${FY_TSC_JOBS:-$([ -n "${CI:-}" ] && echo 4 || echo 1)}"
+logs="$(mktemp -d)"
+trap 'rm -rf "${logs}"' EXIT
+pids=()
+for index in "${!projects[@]}"; do
+  while [ "$(jobs -rp | wc -l)" -ge "${jobs_at_once}" ]; do wait -n || true; done
+  check_project "${projects[index]}" "${logs}/${index}" &
+  pids+=("$!")
 done
+failed=()
+for index in "${!projects[@]}"; do
+  wait "${pids[index]}" || failed+=("${projects[index]}")
+  cat "${logs}/${index}"
+done
+if [ "${#failed[@]}" -gt 0 ]; then
+  echo "❌ typecheck failed: ${failed[*]}" >&2
+  exit 1
+fi
 
 echo "✅ Typecheck passed: ${projects[*]} (covering ${#workspace_packages[@]} workspace packages)"

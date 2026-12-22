@@ -77,7 +77,7 @@ export class FakeEmbedder implements SpeakerEmbedder {
 }
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 type Logged = { message: string; fields?: Record<string, string | number | boolean> | undefined; at: number };

@@ -38,7 +38,7 @@ const encoder = encoderOf({ encoded: 0 });
 const FAILED = (): void => undefined;
 /** Lets the units that are being encoded finish: encoding is asynchronous, in order. */
 const flush = async (): Promise<void> => {
-  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 const peakOf = (unit: MicUnit): number => new Int16Array(unit.packet.buffer, unit.packet.byteOffset, 2)[1] ?? 0;
 

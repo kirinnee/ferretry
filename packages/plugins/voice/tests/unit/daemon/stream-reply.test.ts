@@ -30,7 +30,7 @@ const firstSample = (packet: Uint8Array | undefined): number | undefined =>
   packet === undefined ? undefined : new DataView(packet.buffer, packet.byteOffset).getInt16(0, true);
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 10; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 /** 0.1 s of sound per character, at level 0.5: the length of a made line is easy to read off its text. */

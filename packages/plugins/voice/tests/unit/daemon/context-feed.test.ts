@@ -3,7 +3,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { ContextFeed, recentMessages } from '../../../daemon/lib/stream/context-feed.ts';
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 const feedOver = (read: (ferretId: string) => Promise<readonly string[] | undefined>, enabled = () => true) => {

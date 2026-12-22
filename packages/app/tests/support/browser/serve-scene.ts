@@ -37,6 +37,61 @@ const PAGE = /^\/(?:d\/|settings|pair|onboarding|$)/u;
 // Tailwind resolves its `content` globs against the working directory: the app's, whoever started this child.
 process.chdir(packageRoot);
 
+// EXPERIMENT: build the scene ONCE as one bundle (shared by every file that asks for it) and serve the files, instead of a dev
+// server that sends thousands of separate modules to every page load.
+if (process.env.FY_TEST_EXP_BUILT === '1') {
+  const { existsSync, mkdirSync, readdirSync, renameSync } = await import('node:fs');
+  const { cacheRootFor, hashFixtureInputs, sceneInputEnv, sceneInputPatterns } = await import('./fixture-inputs.ts');
+  const key = await hashFixtureInputs({ workspace, patterns: sceneInputPatterns, env: sceneInputEnv() });
+  const parent = cacheRootFor(key);
+  mkdirSync(parent, { recursive: true });
+  const outDir = resolve(parent, `built-${entry.replace(/[^A-Za-z0-9.-]/gu, '_')}`);
+  const from = performance.now();
+  if (!existsSync(outDir)) {
+    const partial = `${outDir}.${process.pid}.partial`;
+    const child = Bun.spawnSync(
+      [
+        'node',
+        resolve(packageRoot, 'node_modules/vite/bin/vite.js'),
+        'build',
+        '--config',
+        resolve(import.meta.dir, 'scene-build.config.ts'),
+      ],
+      {
+        cwd: packageRoot,
+        env: { ...process.env, SCENE_ENTRY: entry, SCENE_OUT: partial },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      },
+    );
+    if (child.exitCode !== 0) throw new Error('❌ the scene did not build');
+    try {
+      renameSync(partial, outDir);
+    } catch {
+      // another process finished the same build first: use its copy
+    }
+  }
+  const sheets = readdirSync(resolve(outDir, 'assets')).filter(name => name.endsWith('.css'));
+  const builtHtml = html
+    .replace('</head>', `${sheets.map(name => `<link rel="stylesheet" href="/assets/${name}">`).join('')}</head>`)
+    .replace(`/@fs${entry}`, '/assets/scene.js');
+  const files = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (PAGE.test(pathname)) return new Response(builtHtml, { headers: { 'content-type': 'text/html' } });
+      const file = Bun.file(resolve(outDir, `.${pathname}`));
+      if (!(await file.exists())) return new Response('not found', { status: 404 });
+      return new Response(file, { headers: { 'cache-control': 'public, max-age=31536000, immutable' } });
+    },
+  });
+  if (process.env.FY_SCENE_WARM_LOG === '1')
+    console.error(`scene built in ${(performance.now() - from).toFixed(0)} ms`);
+  console.log(JSON.stringify({ origin: `http://127.0.0.1:${files.port}` }));
+  await new Promise(() => {});
+}
+
 const server = await createServer({
   configFile: resolve(packageRoot, 'vite.config.ts'),
   root: packageRoot,
