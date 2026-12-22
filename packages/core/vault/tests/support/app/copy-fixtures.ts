@@ -52,6 +52,7 @@ export class Refused extends Error {
     readonly code: string,
     message: string,
     readonly carrier?: true,
+    readonly body?: unknown,
   ) {
     super(message);
   }

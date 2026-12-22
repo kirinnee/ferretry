@@ -106,7 +106,7 @@ export const tickAccount = (ticks: Ticks, id: string, on: boolean): Ticks => ({
 
 /** "Select all" over what the search shows: every tickable row of the section, or, when all are ticked, none of them. */
 export function selectAllSecrets(ticks: Ticks, shown: readonly SecretChoice[]): Ticks {
-  const open = shown.filter(row => row.blocked === undefined).map(row => row.name);
+  const open = shown.filter(row => row.blocked === undefined && row.presence !== 'there').map(row => row.name);
   const all = open.length > 0 && open.every(name => ticks.secrets.has(name));
   const next = new Set(ticks.secrets);
   for (const name of open) {
@@ -128,7 +128,7 @@ export function selectAllAccounts(ticks: Ticks, shown: readonly AccountChoice[])
 
 /** Whether every tickable row the search shows is ticked: what the "Select all" box reads. */
 export const secretsAllTicked = (shown: readonly SecretChoice[], ticks: Ticks): boolean => {
-  const open = shown.filter(row => row.blocked === undefined);
+  const open = shown.filter(row => row.blocked === undefined && row.presence !== 'there');
   return open.length > 0 && open.every(row => ticks.secrets.has(row.name));
 };
 export const accountsAllTicked = (shown: readonly AccountChoice[], ticks: Ticks): boolean => {

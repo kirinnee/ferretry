@@ -4,12 +4,12 @@
  */
 export const COPY_BUTTON = 'Copy to another machine…';
 export const COPY_INTRO =
-  'Copy secrets and accounts to a machine this device has paired. Nothing is shown; it travels sealed.';
+  'Copy secrets and accounts to a machine this device has paired. Only that machine can open the copy.';
 
 export const COPY_TITLE = 'Copy to another machine';
 
 export const TITLES = {
-  expired: 'The offer ran out',
+  expired: 'Time ran out',
   stopped: 'The copy stopped',
 } as const;
 
@@ -18,15 +18,28 @@ export const PAIR_A_MACHINE = 'Pair a machine';
 export const MACHINE_HELP = 'Only machines this device has paired are listed.';
 
 export const SEEDS_TICK = 'Copy 2FA codes too';
-export const SEEDS_WHY = 'The codes will then be made on both machines.';
+export const SEEDS_WHY = 'Both machines can then make your login codes.';
 
-export const ALREADY_THERE = 'already there, will be kept';
+export const ALREADY_THERE = 'Already there. Nothing changes there.';
 export const NOT_KNOWN_THERE = 'not known if it is there';
 
 export const ACCOUNTS_CAN_NOT_LIST = 'The accounts could not be listed. Secrets can still be copied.';
 
-export const TWO_PRESSES = 'This takes two presses.';
-export const ARRIVE_ASK_FIRST = 'New accounts arrive set to Ask first.';
+/** The send step's title says "passkey" only as often as the routes ask: accounts ask on both machines, secrets alone ask here. */
+export const sendTitle = (accounts: number): string =>
+  accounts > 0 ? 'Confirm with two passkeys' : 'Confirm the copy';
+export const stepsLine = (accounts: number, name: string): string =>
+  accounts > 0 ? `Once here, then once on ${name}.` : `Confirm here, then save on ${name}.`;
+export const arriveAskFirst = (name: string): string => `New accounts on ${name} ask you before a ferret uses them.`;
+export const SEND_NOTE = (name: string): string => `Use your passkey. The copy is locked so only ${name} can open it.`;
+export const SENT_NOTE = (name: string): string => `Sent and locked. Nothing is saved on ${name} yet.`;
+export const SAVE_NOTE = (accounts: number, name: string): string =>
+  accounts > 0 ? `Use your passkey again to save it on ${name}.` : `Saves it on ${name}.`;
+export const NO_MACHINE_TITLE = 'No other machine paired';
+export const RAN_OUT = (at: string): string => `It ran out at ${at}. Nothing was copied. Start again.`;
+
+export const TRY_AGAIN_TRUE = (name: string): string =>
+  `Secrets are safe to copy again: any that ${name} holds are kept. For accounts, look at the list on ${name} first.`;
 
 /** "Copy 3 secrets and 2 accounts to Home Desk." */
 export function whatGoesWhere(secrets: number, accounts: number, name: string): string {

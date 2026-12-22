@@ -114,7 +114,14 @@ const CLONE_STATUS: Readonly<Record<SecretCloneRefusal, number>> = {
 function reraise(error: unknown): never {
   if (error instanceof UnknownSecretError)
     throw new ApiError(404, `this daemon holds no secret named ${error.names.join(', ')}`, 'unknown_secret');
-  if (error instanceof SecretCloneError) throw new ApiError(CLONE_STATUS[error.refusal], error.message, error.refusal);
+  if (error instanceof SecretCloneError)
+    throw new ApiError(
+      CLONE_STATUS[error.refusal],
+      error.message,
+      error.refusal,
+      undefined,
+      error.facts === undefined ? undefined : { incomplete: error.facts },
+    );
   if (error instanceof SecretUseError) throw new ApiError(USE_STATUS[error.refusal], error.message, error.refusal);
   if (error instanceof SecretStoreError) throw new ApiError(STORE_STATUS[error.failure], error.message, error.failure);
   throw error;

@@ -53,6 +53,7 @@ import {
   type CloneableSecretName,
   CloneableSecretNameSchema,
   type CloneAccountsFiled,
+  type CopyIncompleteFacts,
   CloneAccountsFiledSchema,
   CloneAccountsRefused,
   type CloneSealer,
@@ -110,6 +111,8 @@ export class SecretCloneError extends Error {
   constructor(
     readonly refusal: SecretCloneRefusal,
     message: string,
+    /** `copy_incomplete` only: what the copy left behind, as names beside the sentence (never a value, a path or a disk error). */
+    readonly facts?: CopyIncompleteFacts,
   ) {
     super(message);
     this.name = 'SecretCloneError';
@@ -449,6 +452,18 @@ export class SecretImportService {
       throw new SecretCloneError(
         'copy_incomplete',
         `This copy stopped part-way: ${why}. These accounts were filed on this machine: ${filed.filed.imported.join(', ') || 'none'}.${skipped.length === 0 ? '' : ` Skipped because this machine already held them: ${skipped.join(', ')}.`} ${secrets === '' ? '' : `${secrets}${held === undefined ? ' This import is spent: to finish, make a new copy of the secrets only.' : ''} `}Do not copy the accounts again.`,
+        {
+          accounts: {
+            filed: filed.filed.imported,
+            notConfirmed: [],
+            skipped: filed.filed.skipped.map(one => ({ id: one.id, as: one.as })),
+          },
+          secrets: {
+            held: heldNames,
+            notHeld: held === undefined ? [] : notHeld,
+            notConfirmed: held === undefined ? names : [],
+          },
+        },
       );
     }
   }
@@ -506,6 +521,10 @@ export class SecretImportService {
     return new SecretCloneError(
       'copy_incomplete',
       `This copy stopped at the accounts: ${STORE_WORDS}. These accounts could not be confirmed: ${part.ask.ids.join(', ')}. No secrets were filed. This import is spent. Check Accounts on this machine to see which of them are here, then open a new import for what is missing and for the secrets.`,
+      {
+        accounts: { filed: [], notConfirmed: part.ask.ids, skipped: [] },
+        secrets: { held: [], notHeld: entries.map(([name]) => name), notConfirmed: [] },
+      },
     );
   }
 

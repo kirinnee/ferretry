@@ -184,7 +184,7 @@ describe('press 1: send', () => {
     await run.send();
     expect(run.state.phase).toBe('ready');
     expect(noticeOf(run)).toContain('Nothing was sent');
-    expect(noticeOf(run)).toContain('stays open until');
+    expect(noticeOf(run)).not.toContain('until');
     await run.send();
     expect(run.state.phase).toBe('sealed');
     expect(routesOf(target)).toEqual([OPEN]);
@@ -255,7 +255,7 @@ describe('press 2: save', () => {
     await run.save();
     expect(run.state.phase).toBe('sealed');
     expect(noticeOf(run)).toContain('Nothing was saved on Home Desk');
-    expect(noticeOf(run)).toContain('waits until');
+    expect(noticeOf(run)).not.toContain('until');
     await run.save();
     expect(run.state.phase).toBe('done');
     expect(routesOf(target)).toEqual([OPEN, FILE, FILE]);
@@ -269,6 +269,28 @@ describe('press 2: save', () => {
     expect(run.state).toEqual({ phase: 'partway', says });
   });
 
+  const FACTS = {
+    accounts: { filed: ['GITHUB'], notConfirmed: [], skipped: [{ id: 'GOOGLE', as: 'GOOGLE_2' }] },
+    secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
+  };
+
+  it('keeps the facts the daemon sent beside the sentence of a part-way copy', async () => {
+    const { run } = setup({
+      target: { [FILE]: new Refused(500, 'copy_incomplete', 'Stopped.', undefined, { incomplete: FACTS }) },
+    });
+    await run.send();
+    await run.save();
+    expect(run.state).toEqual({ phase: 'partway', says: 'Stopped.', facts: FACTS });
+  });
+
+  it('ignores facts that do not have the shape: the sentence stands alone', async () => {
+    const odd = { incomplete: { accounts: { filed: ['GITHUB'] }, secrets: 'sk-live-0123456789' } };
+    const { run } = setup({ target: { [FILE]: new Refused(500, 'copy_incomplete', 'Stopped.', undefined, odd) } });
+    await run.send();
+    await run.save();
+    expect(run.state).toEqual({ phase: 'partway', says: 'Stopped.' });
+  });
+
   it('LOST ANSWER: says it is not known, reads the other machine’s lists, and sends nothing again', async () => {
     const { run, target } = setup({ target: { [FILE]: dropped(), [LIST]: listOf('API_KEY') } });
     await run.send();
@@ -277,6 +299,19 @@ describe('press 2: save', () => {
     await run.save();
     expect(routesOf(target).filter(route => route === FILE)).toHaveLength(1);
     expect(routesOf(target)).toEqual([OPEN, FILE, LIST]);
+  });
+
+  it('CHECK AGAIN reads the other machine’s lists once more and sends nothing', async () => {
+    let reads = 0;
+    const { run, target } = setup({
+      target: { [FILE]: dropped(), [LIST]: () => (++reads === 1 ? listOf() : listOf('API_KEY')) },
+    });
+    await run.send();
+    await run.save();
+    expect(run.state).toEqual({ phase: 'unknown', here: { secrets: [], accounts: undefined } });
+    await run.recheck();
+    expect(run.state).toEqual({ phase: 'unknown', here: { secrets: ['API_KEY'], accounts: undefined } });
+    expect(routesOf(target)).toEqual([OPEN, FILE, LIST, LIST]);
   });
 
   it('LOST ANSWER with accounts ticked also reads the other machine’s accounts', async () => {

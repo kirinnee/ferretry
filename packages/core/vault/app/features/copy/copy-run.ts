@@ -18,7 +18,13 @@
  * WHAT A CANCELLED PASSKEY SPENDS: nothing. Both routes refuse a missing passkey before they seal or file anything, so a cancelled
  * prompt leaves the offer (and the sealed copy) usable until it runs out, and the words say exactly that and the time.
  */
-import type { SealedSecretBundle, SecretImportOffer, SecretImportResult } from '../../../contract/index.ts';
+import {
+  type CopyIncompleteFacts,
+  CopyIncompleteFactsSchema,
+  type SealedSecretBundle,
+  type SecretImportOffer,
+  type SecretImportResult,
+} from '../../../contract/index.ts';
 import type { VaultClient } from '../../shell.tsx';
 import { listSecrets } from '../secrets/secrets-api.ts';
 import {
@@ -38,8 +44,8 @@ export type RunState =
   | { readonly phase: 'sealed'; readonly openUntil: number; readonly notice?: string }
   | { readonly phase: 'saving'; readonly openUntil: number }
   | { readonly phase: 'done'; readonly result: SecretImportResult }
-  /** `copy_incomplete`: the daemon's own sentence. */
-  | { readonly phase: 'partway'; readonly says: string }
+  /** `copy_incomplete`: the daemon's own sentence, and its facts when it sent them (names only). */
+  | { readonly phase: 'partway'; readonly says: string; readonly facts?: CopyIncompleteFacts }
   /** The answer to the second press never arrived: what is there now is read from the other machine's lists. */
   | { readonly phase: 'unknown'; readonly here: ReadBack | undefined }
   /** The offer ran out (or the daemon says it did) at `at`. */
@@ -68,22 +74,33 @@ export interface RunPorts {
 type Failure =
   | { readonly kind: 'cancelled' }
   | { readonly kind: 'lost' }
-  | { readonly kind: 'refused'; readonly code: string; readonly says: string }
+  | { readonly kind: 'refused'; readonly code: string; readonly says: string; readonly body?: unknown }
   | { readonly kind: 'odd' };
 
 /** A refusal the daemon answered has a status and a machine code; a dropped connection is marked `carrier`; nothing else is read. */
 function failureOf(error: unknown): Failure {
   if (typeof error !== 'object' || error === null) return { kind: 'odd' };
-  const { status, code, message, carrier } = error as Record<string, unknown>;
+  const { status, code, message, carrier, body } = error as Record<string, unknown>;
   if (carrier === true) return { kind: 'lost' };
   if (typeof status !== 'number' || typeof code !== 'string') return { kind: 'odd' };
   if ((status === 403 && code === 'grant_step_up_required') || (status === 401 && code === 'unlock_required'))
     return { kind: 'cancelled' };
-  return { kind: 'refused', code, says: typeof message === 'string' && message !== '' ? message : 'It was refused.' };
+  return {
+    kind: 'refused',
+    code,
+    says: typeof message === 'string' && message !== '' ? message : 'It was refused.',
+    ...(body === undefined ? {} : { body }),
+  };
 }
 
 /** A zod or program error is never shown: its message can echo what it failed to read. */
 const ODD = 'Something unexpected happened in this app. Nothing was saved. Start again.';
+
+/** The facts a part-way answer carries beside its sentence: only when they have the shape, else the sentence stands alone. */
+function factsOf(body: unknown): { readonly facts: CopyIncompleteFacts } | Record<string, never> {
+  const parsed = CopyIncompleteFactsSchema.safeParse((body as { incomplete?: unknown } | undefined)?.incomplete);
+  return parsed.success ? { facts: parsed.data } : {};
+}
 
 const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -199,7 +216,7 @@ export class CopyRun {
         return this.#set({
           phase: 'ready',
           openUntil: until,
-          notice: `Passkey cancelled. Nothing was sent. The offer stays open until ${clock(until)}.`,
+          notice: 'Passkey cancelled. Nothing was sent.',
         });
       if (failure.kind === 'lost')
         return this.#end({
@@ -234,14 +251,15 @@ export class CopyRun {
           return this.#set({
             phase: 'sealed',
             openUntil: until,
-            notice: `Passkey cancelled. Nothing was saved on ${ends.pickedName}. The copy waits until ${clock(until)}.`,
+            notice: `Passkey cancelled. Nothing was saved on ${ends.pickedName}.`,
           });
         if (failure.kind === 'lost') {
           this.#saveLost = true;
           return await this.#unknown();
         }
         if (failure.kind === 'refused') {
-          if (failure.code === 'copy_incomplete') return this.#end({ phase: 'partway', says: failure.says });
+          if (failure.code === 'copy_incomplete')
+            return this.#end({ phase: 'partway', says: failure.says, ...factsOf(failure.body) });
           if (failure.code === 'import_spent' && this.#saveLost) return await this.#unknown();
           if (failure.code === 'offer_expired') return this.#end({ phase: 'expired', at: until });
           return this.#end({ phase: 'stopped', says: failure.says });
@@ -252,9 +270,21 @@ export class CopyRun {
         return this.#set({
           phase: 'sealed',
           openUntil: until,
-          notice: `${ends.pickedName} was not unlocked. Nothing was saved. The copy waits until ${clock(until)}.`,
+          notice: `${ends.pickedName} was not unlocked. Nothing was saved.`,
         });
       this.#end({ phase: 'done', result });
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  /** "Check again": reads the other machine's lists once more. It only reads; it sends no copy. */
+  async recheck(): Promise<void> {
+    if (this.#busy || this.#state.phase !== 'unknown') return;
+    this.#busy = true;
+    try {
+      this.#set({ phase: 'unknown', here: undefined });
+      this.#set({ phase: 'unknown', here: await this.#readBack() });
     } finally {
       this.#busy = false;
     }
@@ -305,11 +335,11 @@ export const phaseWords = (state: RunState): string => {
     case 'done':
       return 'Copied';
     case 'partway':
-      return 'Stopped part-way';
+      return 'Only partly copied';
     case 'unknown':
       return 'Not known';
     case 'expired':
-      return 'Offer ran out';
+      return 'Time ran out';
     case 'stopped':
       return 'Stopped';
   }

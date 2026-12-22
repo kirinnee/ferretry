@@ -46,7 +46,7 @@ import {
   StoppedStep,
   UnknownStep,
 } from './copy-steps.tsx';
-import { COPY_BUTTON, COPY_INTRO, COPY_TITLE, TITLES } from './copy-words.ts';
+import { COPY_BUTTON, COPY_INTRO, COPY_TITLE, RAN_OUT, TITLES } from './copy-words.ts';
 
 type Stage = 'machine' | 'choose' | 'send';
 
@@ -220,7 +220,6 @@ export function CopyPanel({
         className="min-h-[44px]"
         disabled={problem !== undefined}
         onClick={startRun}
-        reason={problem}
         type="button"
         variant="primary"
       >
@@ -242,12 +241,20 @@ export function CopyPanel({
         machineName={name}
         onClose={onClose}
         result={state.result}
+        seeds={run.ask.accounts?.seeds ?? false}
+        titleOf={titleOf}
       />
     );
   else if (run !== undefined && state.phase === 'partway')
     body = (
       <PartwayStep
-        canAgain={run.ask.names.length > 0}
+        canAgain={
+          run.ask.names.length > 0 &&
+          (state.facts === undefined ||
+            state.facts.secrets.notHeld.length + state.facts.secrets.notConfirmed.length > 0)
+        }
+        facts={state.facts}
+        machineName={name}
         onClose={onClose}
         onSecretsAgain={() => {
           // A new copy of the secrets alone, the same ones ticked, and NEVER the accounts: they are filed already.
@@ -256,6 +263,7 @@ export function CopyPanel({
           setStage('choose');
         }}
         says={state.says}
+        titleOf={titleOf}
       />
     );
   else if (run !== undefined && state.phase === 'unknown')
@@ -264,6 +272,7 @@ export function CopyPanel({
         accountsAsked={askedAccounts.map(titleOf)}
         asked={asked}
         machineName={name}
+        onCheckAgain={() => void run.recheck()}
         onClose={onClose}
         readBack={state.here}
       />
@@ -273,7 +282,7 @@ export function CopyPanel({
       <StoppedStep
         onAgain={again}
         onClose={onClose}
-        says={`The offer ran out at ${new Date(state.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Nothing was copied. Start again to make a new one.`}
+        says={RAN_OUT(new Date(state.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}
         title={TITLES.expired}
       />
     );

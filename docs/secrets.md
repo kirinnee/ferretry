@@ -2009,10 +2009,13 @@ cancelled prompt spends nothing, and the words say that and until when the offer
 **What it says afterwards, in names and never values:** copied, kept (already there), accounts copied (they arrive Ask first)
 and accounts skipped (_already there, as X_).
 
-- **Part-way (`copy_incomplete`)** shows the daemon's own sentence and one button, **Copy the secrets again**, which opens a
-  new copy with only those secrets ticked and NO accounts. The panel never offers to send the accounts again; a copy of accounts
+- **Part-way (`copy_incomplete`)** draws short lines from the facts the daemon sends beside its sentence (`incomplete` in the
+  refusal body, `CopyIncompleteFactsSchema`: names only, no value, no path, no disk error): _Copied_, _Already there_, _Not
+  copied_, _Not sure_, with the machine's name. The sentence stays for API callers and is what the panel shows when the facts
+  are missing. Accounts that are _not confirmed_ are said so, and the panel points at the other machine's accounts list. One
+  button, **Copy the secrets again** (only while a secret is not held), opens a new copy with only those secrets ticked and NO accounts. The panel never offers to send the accounts again; a copy of accounts
   alone that stops part-way offers no second copy at all.
-- **A lost answer** (the connection drops after press 2) is neither "failed" nor "done": the panel says it is not known, reads
+- **A lost answer** (the connection drops after press 2) is neither "failed" nor "done": the panel says _We can't tell yet_, reads
   the other machine's lists and shows what is there now. No request is ever sent again by itself.
 
 **The offer and the sealed copy live in the page's memory only**: not in storage, an address, a log, an error text or an

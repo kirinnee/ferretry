@@ -5,6 +5,7 @@ import { WebCryptoCloneCrypto, type DaemonIdentity } from '@ferretry/std/sealing
 import should from 'should';
 import {
   CloneableSecretNameSchema,
+  CopyIncompleteFactsSchema,
   VaultFile,
   VaultKeyFile,
   type CloneSealer,
@@ -357,5 +358,55 @@ describe('an accounts-only copy whose vault cannot be read right after the accou
     should(error.message).not.containEql('Every secret is held');
     should(error.message).containEql('Do not copy the accounts again');
     holdsNoPathOrValue(w.records);
+  });
+});
+
+const factsOf = (error: Error) => CopyIncompleteFactsSchema.parse((error as SecretCloneError).facts);
+
+describe('a copy that stops part-way carries its facts beside the sentence', () => {
+  it('names what was filed, what is held and what is not, as fields a screen can draw', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error)).deepEqual({
+      accounts: { filed: ['GITHUB', 'GOOGLE'], notConfirmed: [], skipped: [] },
+      secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
+    });
+  });
+
+  it('says a secret IS held when the error arrived after the new file was in place', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('after');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error).secrets).deepEqual({ held: ['API_KEY'], notHeld: [], notConfirmed: [] });
+  });
+
+  it('names the secrets as not confirmed when they cannot be read back either', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before', true);
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error).secrets).deepEqual({ held: [], notHeld: [], notConfirmed: ['API_KEY'] });
+  });
+
+  it('names the accounts as not confirmed, and the secrets as not filed, when the accounts write ended in an error', async () => {
+    const w = await world({ accountsWriteDisk: true });
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error)).deepEqual({
+      accounts: { filed: [], notConfirmed: ['GITHUB', 'GOOGLE'], skipped: [] },
+      secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
+    });
+  });
+
+  it('holds no disk error text, no path and no value', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    holdsNoPathOrValue(JSON.stringify((error as SecretCloneError).facts));
   });
 });

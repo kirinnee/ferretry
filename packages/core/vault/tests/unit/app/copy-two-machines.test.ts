@@ -166,7 +166,8 @@ function clientOf(
       try {
         answer = await handler(governed(control.claim, init?.body, init?.params ?? {}));
       } catch (error) {
-        if (error instanceof ApiError) throw new Refused(error.status, error.code ?? 'error', error.message);
+        if (error instanceof ApiError)
+          throw new Refused(error.status, error.code ?? 'error', error.message, undefined, error.extra);
         throw error;
       }
       if (control.lose?.(route) === true) throw new Refused(0, 'carrier_outage', 'gone', true);
@@ -174,7 +175,13 @@ function clientOf(
       if (answer.status === 403 && body.demand !== undefined)
         throw new Refused(403, 'grant_step_up_required', 'Confirm it is you.');
       if (answer.status >= 400)
-        throw new Refused(answer.status, String(body.code ?? 'error'), String(body.error ?? body.message ?? ''));
+        throw new Refused(
+          answer.status,
+          String(body.code ?? 'error'),
+          String(body.error ?? body.message ?? ''),
+          undefined,
+          body,
+        );
       return body;
     }) as VaultClient['call'],
   };
@@ -282,6 +289,11 @@ describe('a copy between two real Vaults, through the panel’s own API code', (
     expect(says).toContain('These accounts were filed on this machine: GITHUB');
     expect(says).toContain('Do not copy the accounts again');
     expect(says).not.toContain('ENOSPC');
+    // The facts arrive beside the sentence, through the real route, as names only.
+    expect((run.state as { facts?: unknown }).facts).toEqual({
+      accounts: { filed: ['GITHUB'], notConfirmed: [], skipped: [] },
+      secrets: { held: [], notHeld: ['API_KEY', 'GROQ_API_KEY'], notConfirmed: [] },
+    });
     expect(targetAccounts.held.has('GITHUB')).toBe(true);
     expect(await value(w.target, 'API_KEY')).toBeUndefined();
 

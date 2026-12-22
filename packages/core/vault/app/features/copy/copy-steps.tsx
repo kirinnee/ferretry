@@ -5,7 +5,7 @@
  */
 import { Button, ConfirmToSee } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useId, useRef } from 'react';
-import type { SecretImportResult } from '../../../contract/index.ts';
+import type { CopyIncompleteFacts, SecretImportResult } from '../../../contract/index.ts';
 import {
   type AccountChoice,
   accountsAllTicked,
@@ -22,14 +22,20 @@ import type { ReadBack, RunState } from './copy-run.ts';
 import {
   ACCOUNTS_CAN_NOT_LIST,
   ALREADY_THERE,
-  ARRIVE_ASK_FIRST,
+  arriveAskFirst,
   MACHINE_HELP,
+  NO_MACHINE_TITLE,
   NO_OTHER_MACHINE,
   NOT_KNOWN_THERE,
   PAIR_A_MACHINE,
   SEEDS_TICK,
+  SAVE_NOTE,
   SEEDS_WHY,
-  TWO_PRESSES,
+  SEND_NOTE,
+  SENT_NOTE,
+  sendTitle,
+  stepsLine,
+  TRY_AGAIN_TRUE,
   whatGoesWhere,
 } from './copy-words.ts';
 
@@ -77,11 +83,11 @@ export function MachineStep({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="machine">
-      <StepHeading>Pick a machine</StepHeading>
+      <StepHeading>{machines.length === 0 ? NO_MACHINE_TITLE : 'Pick a machine'}</StepHeading>
       {machines.length === 0 ? (
         <div className="flex flex-col gap-2" data-copy-no-machine="">
           <p className="m-0 text-cell leading-base text-muted">{NO_OTHER_MACHINE}</p>
-          <a className="kt-btn min-h-[44px] self-start" href="/pair">
+          <a className="kt-btn min-h-[44px] self-start" data-variant="primary" href="/pair">
             {PAIR_A_MACHINE}
           </a>
         </div>
@@ -90,20 +96,25 @@ export function MachineStep({
           <p className="m-0 text-cell leading-base text-muted">{MACHINE_HELP}</p>
           <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Paired machines">
             {machines.map(machine => (
-              <li className="flex min-w-0 items-center gap-2" data-copy-machine={machine.daemon} key={machine.daemon}>
+              <li
+                className="flex min-w-0 flex-wrap items-center gap-2"
+                data-copy-machine={machine.daemon}
+                key={machine.daemon}
+              >
                 <button
-                  className="kt-btn min-h-[44px] min-w-0 flex-1 justify-between gap-2 text-left"
+                  aria-describedby={machine.state.kind === 'ready' ? undefined : `why-${machine.daemon}`}
+                  className="kt-btn min-h-[44px] min-w-0 flex-1 justify-start gap-2 text-left"
                   disabled={machine.state.kind !== 'ready'}
                   onClick={() => onPick(machine.daemon)}
                   type="button"
                 >
                   <span className="min-w-0 truncate font-medium">{machine.name}</span>
-                  {machine.state.kind === 'ready' ? null : (
-                    <span className="shrink-0 text-meta font-normal text-muted" data-copy-machine-why="">
-                      {machine.state.why}
-                    </span>
-                  )}
                 </button>
+                {machine.state.kind === 'ready' ? null : (
+                  <span className="min-w-0 text-meta text-muted" data-copy-machine-why="" id={`why-${machine.daemon}`}>
+                    {machine.state.why}
+                  </span>
+                )}
                 {machine.state.kind === 'locked' ? (
                   <Button
                     aria-label={`Unlock ${machine.name}`}
@@ -150,12 +161,10 @@ function Row({
 }) {
   return (
     <li className="flex min-w-0 flex-col" data-copy-row={attr}>
-      <label
-        className={`flex min-h-[44px] min-w-0 items-start gap-2 ${disabled === true ? 'opacity-70' : 'cursor-pointer'}`}
-      >
+      <label className={`flex min-h-[44px] min-w-0 items-start gap-2 ${disabled === true ? '' : 'cursor-pointer'}`}>
         <input
           checked={checked}
-          className="mt-3.5 size-4 shrink-0 accent-[var(--color-accent)]"
+          className="mt-3.5 size-4 shrink-0 accent-[var(--color-accent)] disabled:opacity-50"
           disabled={disabled === true}
           onChange={event => onChange(event.target.checked)}
           type="checkbox"
@@ -195,7 +204,7 @@ function Section({
         <h4 className="m-0 text-ui font-semibold text-fg" id={id}>
           {title} <span className="font-normal text-muted">{count}</span>
         </h4>
-        <label className={`flex min-h-[44px] items-center gap-2 text-cell ${canAll ? 'cursor-pointer' : 'opacity-60'}`}>
+        <label className={`flex min-h-[44px] items-center gap-2 text-cell ${canAll ? 'cursor-pointer' : 'text-muted'}`}>
           <input
             checked={all}
             className="size-4 accent-[var(--color-accent)]"
@@ -266,7 +275,7 @@ export function ChooseStep({
       <Section
         all={secretsAllTicked(shownSecrets, ticks)}
         attr="secrets"
-        canAll={shownSecrets.some(row => row.blocked === undefined)}
+        canAll={shownSecrets.some(row => row.blocked === undefined && row.presence !== 'there')}
         count={secrets.length}
         onAll={() => selectSecrets(shownSecrets)}
         title="Secrets"
@@ -387,7 +396,7 @@ export function SendStep({
     state.phase === 'ready' || state.phase === 'sealed' || state.phase === 'saving' ? state.openUntil : undefined;
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="send">
-      <StepHeading>Two presses</StepHeading>
+      <StepHeading>{sendTitle(accounts)}</StepHeading>
       <p className="m-0 text-ui leading-base text-fg" data-copy-sentence="">
         {whatGoesWhere(secrets, accounts, machineName)}
         {accounts > 0 ? (seeds ? ' 2FA codes go too.' : ' 2FA codes stay behind.') : ''}
@@ -398,24 +407,34 @@ export function SendStep({
           The passkey prompt shows this fingerprint for {machineName}: <span className="mono">{machineId}</span>
         </p>
       </details>
-      <p className="m-0 text-cell leading-base text-muted">
-        {TWO_PRESSES} {accounts > 0 ? ARRIVE_ASK_FIRST : ''}
+      <p className="m-0 text-ui leading-base text-fg" data-copy-steps="">
+        {stepsLine(accounts, machineName)}
       </p>
+      {accounts > 0 ? <p className="m-0 text-cell leading-base text-muted">{arriveAskFirst(machineName)}</p> : null}
       <ol className="m-0 flex list-none flex-col gap-3 p-0">
         <li className="flex flex-col gap-1" data-copy-press="1">
-          <Button
-            busy={state.phase === 'sending'}
-            busyLabel="Sending…"
-            className="min-h-[44px] justify-center"
-            disabled={sealed || (state.phase !== 'ready' && state.phase !== 'sending')}
-            onClick={onSend}
-            type="button"
-            variant={sealed ? 'secondary' : 'primary'}
-          >
-            1. Send from this machine
-          </Button>
-          <span className="text-meta leading-base text-muted">
-            {sealed ? 'Sealed. Nothing is saved yet.' : 'Your passkey on this machine seals the copy.'}
+          {sealed ? (
+            <p className="m-0 flex min-h-[44px] items-center gap-2 text-ui font-medium text-fg" data-copy-sent="">
+              <span aria-hidden="true" className="text-ok">
+                ✓
+              </span>
+              1. Sent
+            </p>
+          ) : (
+            <Button
+              busy={state.phase === 'sending'}
+              busyLabel="Sending…"
+              className="min-h-[44px] justify-center"
+              disabled={state.phase !== 'ready' && state.phase !== 'sending'}
+              onClick={onSend}
+              type="button"
+              variant="primary"
+            >
+              1. Send from this machine
+            </Button>
+          )}
+          <span className="text-cell leading-base text-muted">
+            {sealed ? SENT_NOTE(machineName) : SEND_NOTE(machineName)}
           </span>
         </li>
         <li className="flex flex-col gap-1" data-copy-press="2">
@@ -430,11 +449,7 @@ export function SendStep({
           >
             2. Save on {machineName}
           </Button>
-          <span className="text-meta leading-base text-muted">
-            {accounts > 0
-              ? `Your passkey on ${machineName} files it.`
-              : `${machineName} asks for your passkey if it wants one.`}
-          </span>
+          <span className="text-cell leading-base text-muted">{SAVE_NOTE(accounts, machineName)}</span>
         </li>
       </ol>
       {notice === undefined ? null : <Announce>{notice}</Announce>}
@@ -457,9 +472,15 @@ const names = (list: readonly string[]): string => list.join(', ');
 function ResultLines({
   result,
   accountsAsked,
+  machineName,
+  titleOf,
+  seeds,
 }: {
   readonly result: SecretImportResult;
   readonly accountsAsked: boolean;
+  readonly machineName: string;
+  readonly titleOf: (id: string) => string;
+  readonly seeds: boolean;
 }) {
   const filed = result.accounts;
   return (
@@ -476,12 +497,21 @@ function ResultLines({
       ) : null}
       {filed !== undefined && filed.imported.length > 0 ? (
         <li data-copy-accounts="">
-          Accounts copied: <span className="mono">{names(filed.imported)}</span>. {ARRIVE_ASK_FIRST}
+          Accounts copied: {names(filed.imported.map(titleOf))}.{' '}
+          {seeds ? '2FA codes went too.' : '2FA codes stayed behind.'} {arriveAskFirst(machineName)}
         </li>
       ) : null}
       {filed !== undefined && filed.skipped.length > 0 ? (
         <li data-copy-skipped="">
-          Accounts skipped: {filed.skipped.map(one => `${one.id} (already there, as ${one.as})`).join(', ')}
+          Already there, not copied: {names(filed.skipped.map(one => titleOf(one.id)))}
+          <details className="text-meta text-muted">
+            <summary className="min-h-[44px] cursor-pointer py-2.5">Details</summary>
+            {filed.skipped.map(one => (
+              <p className="m-0" key={one.id}>
+                {titleOf(one.id)} is already there as <span className="mono">{one.as}</span>.
+              </p>
+            ))}
+          </details>
         </li>
       ) : null}
       {result.imported.length === 0 && result.kept.length === 0 && !accountsAsked ? <li>Nothing was copied.</li> : null}
@@ -493,11 +523,15 @@ export function DoneStep({
   machineName,
   result,
   accountsAsked,
+  titleOf,
+  seeds,
   onClose,
 }: {
   readonly machineName: string;
   readonly result: SecretImportResult;
   readonly accountsAsked: boolean;
+  readonly titleOf: (id: string) => string;
+  readonly seeds: boolean;
   readonly onClose: () => void;
 }) {
   return (
@@ -505,7 +539,13 @@ export function DoneStep({
       <StepHeading>Copied</StepHeading>
       <p className="m-0 text-cell leading-base text-muted">To {machineName}.</p>
       <div aria-live="polite" role="status">
-        <ResultLines accountsAsked={accountsAsked} result={result} />
+        <ResultLines
+          accountsAsked={accountsAsked}
+          machineName={machineName}
+          result={result}
+          seeds={seeds}
+          titleOf={titleOf}
+        />
       </div>
       <Button className="min-h-[44px] self-start" onClick={onClose} type="button" variant="primary">
         Done
@@ -514,21 +554,71 @@ export function DoneStep({
   );
 }
 
+function FactLine({
+  label,
+  items,
+  attr,
+}: {
+  readonly label: string;
+  readonly items: readonly string[];
+  readonly attr: string;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <li data-copy-fact={attr}>
+      <span className="font-medium">{label}:</span> <span className="mono">{names(items)}</span>
+    </li>
+  );
+}
+
+/** A part-way copy in short lines, from the facts the daemon sent beside its sentence; the sentence alone when it sent none. */
 export function PartwayStep({
+  machineName,
   says,
+  facts,
+  titleOf,
   canAgain,
   onSecretsAgain,
   onClose,
 }: {
+  readonly machineName: string;
   readonly says: string;
+  readonly facts: CopyIncompleteFacts | undefined;
+  readonly titleOf: (id: string) => string;
   readonly canAgain: boolean;
   readonly onSecretsAgain: () => void;
   readonly onClose: () => void;
 }) {
+  const accountsUnsure = facts !== undefined && facts.accounts.notConfirmed.length > 0;
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="partway">
-      <StepHeading>Copied part-way</StepHeading>
-      <Announce tone="bad">{says}</Announce>
+      <StepHeading>Only partly copied</StepHeading>
+      {facts === undefined ? (
+        <Announce tone="bad">{says}</Announce>
+      ) : (
+        <div aria-live="polite" className="flex flex-col gap-2" role="status">
+          <p className="m-0 text-cell leading-base text-muted">On {machineName}:</p>
+          <ul className="m-0 flex list-none flex-col gap-2 p-0 text-cell leading-base text-fg" data-copy-facts="">
+            <FactLine
+              attr="copied"
+              items={[...facts.accounts.filed.map(titleOf), ...facts.secrets.held]}
+              label="Copied"
+            />
+            <FactLine attr="there" items={facts.accounts.skipped.map(one => titleOf(one.id))} label="Already there" />
+            <FactLine attr="not-copied" items={facts.secrets.notHeld} label="Not copied" />
+            <FactLine
+              attr="not-sure"
+              items={[...facts.accounts.notConfirmed.map(titleOf), ...facts.secrets.notConfirmed]}
+              label="Not sure"
+            />
+          </ul>
+          {accountsUnsure ? (
+            <p className="m-0 text-cell leading-base text-fg" data-copy-fact="look">
+              We can’t tell if the accounts arrived. Look at the accounts list on {machineName} first.
+            </p>
+          ) : null}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {canAgain ? (
           <Button className="min-h-[44px]" onClick={onSecretsAgain} type="button" variant="primary">
@@ -548,23 +638,25 @@ export function UnknownStep({
   asked,
   accountsAsked,
   readBack,
+  onCheckAgain,
   onClose,
 }: {
   readonly machineName: string;
   readonly asked: readonly string[];
   readonly accountsAsked: readonly string[];
   readonly readBack: ReadBack | undefined;
+  readonly onCheckAgain: () => void;
   readonly onClose: () => void;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-copy-step="unknown">
-      <StepHeading>Not known yet</StepHeading>
+      <StepHeading>We can’t tell yet</StepHeading>
       <Announce>
-        The connection dropped before {machineName} answered. It is not known whether the copy was saved. Nothing is
-        sent again by itself.
+        The connection dropped before {machineName} answered. The copy may or may not be saved. Nothing is sent again by
+        itself.
       </Announce>
       {readBack === undefined ? (
-        <p className="m-0 text-cell text-muted">Reading what {machineName} holds now…</p>
+        <p className="m-0 text-cell text-muted">Checking what is on {machineName}…</p>
       ) : (
         <div className="flex flex-col gap-2 text-cell leading-base text-fg" data-copy-readback="">
           <p className="m-0 font-medium">On {machineName} now:</p>
@@ -590,9 +682,23 @@ export function UnknownStep({
           ) : null}
         </div>
       )}
-      <Button className="min-h-[44px] self-start" onClick={onClose} type="button">
-        Close
-      </Button>
+      <p className="m-0 text-cell leading-base text-muted" data-copy-try-again="">
+        {TRY_AGAIN_TRUE(machineName)}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          className="min-h-[44px]"
+          disabled={readBack === undefined}
+          onClick={onCheckAgain}
+          type="button"
+          variant="primary"
+        >
+          Check again
+        </Button>
+        <Button className="min-h-[44px]" onClick={onClose} type="button">
+          Close
+        </Button>
+      </div>
     </div>
   );
 }

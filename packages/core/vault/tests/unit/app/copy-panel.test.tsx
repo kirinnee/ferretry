@@ -139,7 +139,7 @@ describe('(b) tick what to copy', () => {
     expect(qa('[data-copy-section="secrets"] [data-copy-row]').map(row => row.getAttribute('data-copy-row'))).toEqual(
       SECRETS,
     );
-    expect(q('[data-copy-row="DB_PASSWORD"]')?.textContent).toContain('already there, will be kept');
+    expect(q('[data-copy-row="DB_PASSWORD"]')?.textContent).toContain('Already there. Nothing changes there.');
     expect(q('[data-copy-row="API_KEY"]')?.textContent).not.toContain('already there');
     const signIn = q('[data-copy-row="MCP_GITHUB_0123456789ABCDEF_ACCESS"]');
     expect((signIn?.querySelector('input') as HTMLInputElement | null)?.disabled).toBe(true);
@@ -165,8 +165,14 @@ describe('(b) tick what to copy', () => {
     expect(qa('[data-copy-section="secrets"] [data-copy-row]').map(row => row.getAttribute('data-copy-row'))).toEqual([
       'DB_PASSWORD',
     ]);
+    // Only a secret the other machine holds is shown: there is nothing to select, and Select all is off.
+    expect((q('[data-copy-section="secrets"] h4 + label input') as HTMLInputElement).disabled).toBe(true);
+    await typeInto(search, '');
+    await settle();
     await click(q('[data-copy-section="secrets"] h4 + label input'));
-    expect((q('[data-copy-row="DB_PASSWORD"] input') as HTMLInputElement).checked).toBe(true);
+    // Select all ticks what is new there and leaves alone what is already there.
+    expect((q('[data-copy-row="API_KEY"] input') as HTMLInputElement).checked).toBe(true);
+    expect((q('[data-copy-row="DB_PASSWORD"] input') as HTMLInputElement).checked).toBe(false);
     expect((buttonByText('Next') as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -214,7 +220,7 @@ describe('(b) accounts, and the 2FA tick', () => {
     await tick('GITHUB');
     const seeds = q('[data-copy-seeds]');
     expect(seeds?.textContent).toContain('Copy 2FA codes too');
-    expect(seeds?.textContent).toContain('The codes will then be made on both machines.');
+    expect(seeds?.textContent).toContain('Both machines can then make your login codes.');
     expect((seeds?.querySelector('input') as HTMLInputElement | null)?.checked).toBe(false);
     await tick('GITHUB');
     expect(q('[data-copy-seeds]')).toBeNull();
@@ -259,7 +265,7 @@ describe('(c) send and save', () => {
     const details = q('[data-copy-details]');
     expect(details?.textContent).toContain('fingerprint');
     expect(details?.textContent).toContain(DESK);
-    expect(text()).toContain('This takes two presses.');
+    expect(q('[data-copy-steps]')?.textContent).toBe('Confirm here, then save on Home Desk.');
     expect(q('[data-copy-press="1"]')?.textContent).toContain('1. Send from this machine');
     expect(q('[data-copy-press="2"]')?.textContent).toContain('2. Save on Home Desk');
     expect((q('[data-copy-press="2"] button') as HTMLButtonElement).disabled).toBe(true);
@@ -268,13 +274,38 @@ describe('(c) send and save', () => {
   it('moves focus to the step heading', async () => {
     await toSend();
     expect(document.activeElement).toBe(q('[data-copy-heading]'));
-    expect(q('[data-copy-heading]')?.textContent).toBe('Two presses');
+    expect(q('[data-copy-heading]')?.textContent).toBe('Confirm the copy');
   });
 
-  it('does not claim a passkey it does not ask: a copy of secrets says the other machine asks if it wants one', async () => {
+  it('does not claim a passkey it does not ask: a copy of secrets promises none on the other machine', async () => {
     await toSend();
-    expect(q('[data-copy-press="1"]')?.textContent).toContain('Your passkey on this machine seals the copy.');
-    expect(q('[data-copy-press="2"]')?.textContent).toContain('Home Desk asks for your passkey if it wants one.');
+    expect(q('[data-copy-press="1"]')?.textContent).toContain(
+      'Use your passkey. The copy is locked so only Home Desk can open it.',
+    );
+    expect(q('[data-copy-press="2"]')?.textContent).toContain('Saves it on Home Desk.');
+    expect(q('[data-copy-press="2"]')?.textContent).not.toMatch(/passkey/iu);
+    expect(q('[data-copy-heading]')?.textContent).not.toMatch(/passkeys/iu);
+  });
+
+  it('a copy with accounts says two passkeys, in normal-size words, and names both', async () => {
+    await open({
+      hooks: withAccounts(),
+      here: {
+        [SEAL]: {
+          bundle: bundleOf({ accounts: { ids: ['GITHUB'], seeds: false, nonce: 'n', ciphertext: 'c' } }),
+          names: [],
+          accounts: ['GITHUB'],
+        },
+      },
+      target: { [OPEN]: offerOf({ names: [] }), [FILE]: RESULT },
+    });
+    await click(q('[data-copy-machine] button'));
+    await tick('GITHUB');
+    await click(buttonByText('Next'));
+    expect(q('[data-copy-heading]')?.textContent).toBe('Confirm with two passkeys');
+    expect(q('[data-copy-steps]')?.textContent).toBe('Once here, then once on Home Desk.');
+    expect(q('[data-copy-steps]')?.className).not.toContain('text-meta');
+    expect(q('[data-copy-press="2"]')?.textContent).toContain('Use your passkey again to save it on Home Desk.');
   });
 
   it('press 1 seals; press 2 then stays disabled until then, and saves on the other machine', async () => {
@@ -284,7 +315,10 @@ describe('(c) send and save', () => {
     expect(world.here.calls.map(c => c.route)).toContain(SEAL);
     expect(world.target.calls.map(c => c.route)).not.toContain(FILE);
     expect(q('[data-copy-until]')?.textContent).toContain('Ready until');
-    expect((q('[data-copy-press="1"] button') as HTMLButtonElement).disabled).toBe(true);
+    // Step 1 reads as done: a tick and "Sent", not a greyed-out button.
+    expect(q('[data-copy-press="1"] button')).toBeNull();
+    expect(q('[data-copy-sent]')?.textContent).toContain('Sent');
+    expect(q('[data-copy-press="1"]')?.textContent).toContain('Sent and locked. Nothing is saved on Home Desk yet.');
     expect((q('[data-copy-press="2"] button') as HTMLButtonElement).disabled).toBe(false);
     await click(q('[data-copy-press="2"] button'));
     expect(world.target.calls.map(c => c.route)).toEqual([LIST, OPEN, FILE]);
@@ -305,7 +339,7 @@ describe('(c) send and save', () => {
   it('a mismatched offer stops, says so, and sends nothing to this machine', async () => {
     const { world } = await toSend({ target: { [OPEN]: offerOf({ daemonId: LAPTOP }) } });
     await click(q('[data-copy-press="1"] button'));
-    expect(q('[data-copy-step="stopped"]')?.textContent).toContain('The offer did not come from Home Desk.');
+    expect(q('[data-copy-step="stopped"]')?.textContent).toContain('This did not come from Home Desk.');
     expect(q('[data-copy-step="stopped"]')?.textContent).toContain('Nothing was sent');
     expect(world.here.calls.map(c => c.route)).not.toContain(SEAL);
   });
@@ -326,7 +360,7 @@ describe('(c) send and save', () => {
     });
     await click(q('[data-copy-press="1"] button'));
     const step = q('[data-copy-step="stopped"]');
-    expect(step?.textContent).toContain('The offer ran out at');
+    expect(step?.textContent).toContain('It ran out at');
     expect(step?.textContent).toContain('Nothing was copied');
     await click(buttonByText('Start again'));
     expect(q('[data-copy-step="choose"]')).not.toBeNull();
@@ -344,7 +378,7 @@ describe('an offer lives five minutes', () => {
       await new Promise(resolve => setTimeout(resolve, 250));
     });
     await settle();
-    expect(q('[data-copy-step="stopped"]')?.textContent).toContain('The offer ran out at');
+    expect(q('[data-copy-step="stopped"]')?.textContent).toContain('It ran out at');
     expect(world.target.calls.map(c => c.route)).not.toContain(FILE);
     expect(buttonByText('Start again')).not.toBeNull();
   });
@@ -374,9 +408,11 @@ describe('the ends', () => {
     };
     await sendAndSave({ target: { [FILE]: result } });
     expect(q('[data-copy-accounts]')?.textContent).toContain(
-      'Accounts copied: GITHUB. New accounts arrive set to Ask first.',
+      'Accounts copied: GITHUB. 2FA codes stayed behind. New accounts on Home Desk ask you before a ferret uses them.',
     );
-    expect(q('[data-copy-skipped]')?.textContent).toBe('Accounts skipped: GOOGLE (already there, as GOOGLE_2)');
+    // The title as picked; the other handle only in the details.
+    expect(q('[data-copy-skipped]')?.textContent).toContain('Already there, not copied: GOOGLE');
+    expect(q('[data-copy-skipped] details')?.textContent).toContain('GOOGLE is already there as GOOGLE_2.');
   });
 
   const PART_WAY = 'This copy stopped part-way: the secret store could not be written. Do not copy the accounts again.';
@@ -453,6 +489,72 @@ describe('the ends', () => {
     expect(buttonByText('Copy the secrets again')).toBeNull();
   });
 
+  const withFacts = async (incomplete: unknown) => {
+    await open({
+      hooks: withAccounts(),
+      here: { [SEAL]: accountsBundle() },
+      target: { [OPEN]: offerOf(), [FILE]: new Refused(500, 'copy_incomplete', PART_WAY, undefined, { incomplete }) },
+    });
+    await click(q('[data-copy-machine] button'));
+    await tick('API_KEY');
+    await tick('GITHUB');
+    await click(buttonByText('Next'));
+    await click(q('[data-copy-press="1"] button'));
+    await click(q('[data-copy-press="2"] button'));
+  };
+  const factLines = (): string[] => qa('[data-copy-fact]').map(line => line.textContent ?? '');
+
+  it('part-way with facts: short lines in names, the daemon’s long sentence is not drawn', async () => {
+    await withFacts({
+      accounts: { filed: ['GITHUB'], notConfirmed: [], skipped: [{ id: 'GOOGLE', as: 'GOOGLE_2' }] },
+      secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
+    });
+    expect(q('[data-copy-heading]')?.textContent).toBe('Only partly copied');
+    expect(factLines()).toEqual(['Copied: GitHub · kirin', 'Already there: Google · kirin', 'Not copied: API_KEY']);
+    expect(text()).not.toContain('This copy stopped part-way');
+    expect(text()).not.toMatch(/this machine/iu);
+    expect(q('[data-copy-step="partway"] [role="status"]')).not.toBeNull();
+    expect(buttonByText('Copy the secrets again')).not.toBeNull();
+  });
+
+  it('part-way: accounts that are not confirmed say so, and the secrets button stays only because it is true advice', async () => {
+    await withFacts({
+      accounts: { filed: [], notConfirmed: ['GITHUB'], skipped: [] },
+      secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
+    });
+    expect(factLines()).toContain('Not sure: GitHub · kirin');
+    expect(text()).toContain('Look at the accounts list on Home Desk first.');
+    expect(buttonByText('Copy the secrets again')).not.toBeNull();
+  });
+
+  it('part-way: when every secret is held there is no secrets button', async () => {
+    await withFacts({
+      accounts: { filed: ['GITHUB'], notConfirmed: [], skipped: [] },
+      secrets: { held: ['API_KEY'], notHeld: [], notConfirmed: [] },
+    });
+    expect(factLines()).toEqual(['Copied: GitHub · kirin, API_KEY']);
+    expect(buttonByText('Copy the secrets again')).toBeNull();
+  });
+
+  it('a lost answer: “Check again” reads the lists once more, sends nothing, and says what is true about trying again', async () => {
+    let reads = 0;
+    const { world } = await toSend({
+      target: {
+        [FILE]: dropped(),
+        [LIST]: () => (++reads <= 2 ? listOf('DB_PASSWORD') : listOf('DB_PASSWORD', 'API_KEY')),
+      },
+    });
+    await click(q('[data-copy-press="1"] button'));
+    await click(q('[data-copy-press="2"] button'));
+    expect(q('[data-copy-heading]')?.textContent).toBe('We can’t tell yet');
+    expect(q('[data-copy-try-again]')?.textContent).toContain('Secrets are safe to copy again');
+    expect(q('[data-copy-readback-secrets]')?.textContent).toBe('None of the ticked secrets are there.');
+    await click(buttonByText('Check again'));
+    await settle();
+    expect(q('[data-copy-readback-secrets]')?.textContent).toBe('Secrets there: API_KEY.');
+    expect(world.target.calls.filter(call => call.route === FILE)).toHaveLength(1);
+  });
+
   it('a lost answer after press 2 says it is not known, reads the other machine’s lists, and sends nothing again', async () => {
     let reads = 0;
     const { world } = await toSend({
@@ -464,7 +566,7 @@ describe('the ends', () => {
     await click(q('[data-copy-press="1"] button'));
     await click(q('[data-copy-press="2"] button'));
     const step = q('[data-copy-step="unknown"]');
-    expect(step?.textContent).toContain('It is not known whether the copy was saved.');
+    expect(step?.textContent).toContain('The copy may or may not be saved.');
     expect(step?.textContent).not.toMatch(/failed|done/iu);
     expect(q('[data-copy-readback-secrets]')?.textContent).toBe('Secrets there: API_KEY.');
     expect(world.target.calls.filter(call => call.route === FILE)).toHaveLength(1);

@@ -80,11 +80,11 @@ const same = (left: readonly string[], right: readonly string[]): boolean =>
  */
 export function checkOffer(offer: SecretImportOffer, ends: CopyEnds, ask: CopyAsk): string | undefined {
   if (offer.daemonId !== ends.picked)
-    return `The offer did not come from ${ends.pickedName}. Nothing was sent, and nothing was copied.`;
+    return `This did not come from ${ends.pickedName}. Nothing was sent, and nothing was copied.`;
   if (offer.sourceDaemonId !== ends.here)
-    return `${ends.pickedName} made an offer for another machine. Nothing was sent, and nothing was copied.`;
+    return `${ends.pickedName} answered for another machine. Nothing was sent, and nothing was copied.`;
   if (!same(offer.names, ask.names))
-    return `${ends.pickedName} made an offer for other secrets than the ones you ticked. Nothing was sent, and nothing was copied.`;
+    return `${ends.pickedName} answered for other secrets than the ones you ticked. Nothing was sent, and nothing was copied.`;
   return undefined;
 }
 
@@ -107,11 +107,11 @@ export function checkBundle(
 ): string | undefined {
   const { bundle } = response;
   if (bundle.importId !== offer.importId)
-    return `This machine sealed the copy for another offer. Nothing was saved on ${ends.pickedName}.`;
+    return `This machine locked the copy for another request. Nothing was saved on ${ends.pickedName}.`;
   if (bundle.sourceDaemonId !== ends.here)
-    return `The sealed copy did not come from this machine. Nothing was saved on ${ends.pickedName}.`;
+    return `The locked copy did not come from this machine. Nothing was saved on ${ends.pickedName}.`;
   if (bundle.targetDaemonId !== ends.picked)
-    return `The sealed copy is for another machine than ${ends.pickedName}. Nothing was saved there.`;
+    return `The locked copy is for another machine than ${ends.pickedName}. Nothing was saved there.`;
   const carried = accountsOf(response, bundle);
   const wanted = ask.accounts;
   if (
@@ -121,6 +121,6 @@ export function checkBundle(
     !same(carried.bundled, wanted?.ids ?? []) ||
     carried.seeds !== (wanted?.seeds ?? false)
   )
-    return `The sealed copy holds something other than what you ticked. Nothing was saved on ${ends.pickedName}.`;
+    return `The locked copy holds something other than what you ticked. Nothing was saved on ${ends.pickedName}.`;
   return undefined;
 }
