@@ -2,8 +2,11 @@ import { afterAll, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
+import { answering } from '../../../support/daemon/trash-authorization.ts';
 import { cleanupTempDirectories, setupGit } from '../support/repository.ts';
 import { fixture } from '../support/trash-world.ts';
+
+const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
@@ -19,7 +22,7 @@ test('automatic trash refuses malformed Git metadata before recording any move',
       return { ...result, stdout: new TextEncoder().encode('malformed\n') };
     return result;
   };
-  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
   expect(f.row().trash).toBeUndefined();
 });
 
@@ -34,7 +37,7 @@ test('the next hourly purge settles a real rename interrupted before its held re
   expect(f.row().trash!.phase).toBe('moving');
   f.io.fileSystem.quarantineRename = move;
   f.clock.advance(7 * 24 * 60 * 60_000);
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
 });
@@ -46,15 +49,15 @@ test.each(
 )('index flag %s keeps a hidden edit at %s', async (flag, stage) => {
   const f = await fixture();
   const request = await f.request();
-  if (stage === 'purge') await f.built.trash!.trash(request);
+  if (stage === 'purge') await f.built.trash!.trash(request, yes);
   const folder = stage === 'move' ? f.target : quarantinePath(f.row());
   await setupGit(folder, 'update-index', flag, 'README.md');
   await Bun.write(path.join(folder, 'README.md'), 'hidden work');
   expect((await setupGit(folder, 'status', '--porcelain')).trim()).toBe('');
-  if (stage === 'move') await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  if (stage === 'move') await expect(f.built.trash!.trash(request, yes)).rejects.toThrow();
   else {
     f.clock.advance(7 * 86400000);
-    await f.build().trash!.purge();
+    await f.build().trash!.purge(yes);
   }
   expect(await readFile(path.join(folder, 'README.md'), 'utf8')).toBe('hidden work');
   expect(f.row().removedAt).toBeUndefined();

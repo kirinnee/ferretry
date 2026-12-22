@@ -102,7 +102,7 @@ interface FerretsApiAtBase {
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
   causes?(ferret: FerretId): Promise<FerretCausesRead>;
   bootId?(): Promise<string | undefined>;
-  repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
+  repoWorktrees?(commonDir: string, only?: string): Promise<RepoWorktreeListResponse>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
   removeProjectWorktree?(request: ProjectWorktreeRemovalRequest): Promise<RemovedWorktree>;

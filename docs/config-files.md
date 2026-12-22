@@ -734,6 +734,14 @@ of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLef
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
 
+**Old worktrees are cleaned up by rule, and only when you say so.** `mayActAlone.cleanUpWorktrees` (default **off**, its own
+switch, separate from `closeLeftovers`; switching it on is a loosening, held for the owner) lets the Warden, once an hour
+and with Tidy, Projects and Pulls live, ask Tidy to move the checkout of a merged, clean, long-ended ferret into a
+seven-day trash, and delete trash older than seven days. Core is handed the Warden's own "may this still happen?" and asks
+it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
+off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
+(or a provider missing) trash that already exists is simply kept, never purged.
+
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses
 Escape through Mailbox and types "You looked stuck. Resume, or retry the last step.", writing `interruptedAt` to its
