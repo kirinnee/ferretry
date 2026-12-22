@@ -43,7 +43,6 @@ wait	packages/core/ferrets/tests/unit/app/list/ferret-list-sync.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/list-look.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/row-gesture.test.tsx
 wait	packages/core/ferrets/tests/unit/app/list/row-menu.test.tsx
-process	packages/core/ferrets/tests/unit/daemon/ferrets/launch-login-env.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/moves/jobs-move.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/registry/roster-load.test.ts
 wait	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts
