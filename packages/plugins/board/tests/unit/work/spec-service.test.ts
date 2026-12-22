@@ -205,9 +205,22 @@ describe('SpecService.write', () => {
   // Each Steps text is read by Board's own Markdown parser as a code block (or as no step's own line) in the "ask" rows.
   it.each([
     ['a plain step with its Undo line', '1. Move the marker.\n   Undo: Move the marker back.', 'approved'],
+    [
+      'ten steps in the taught form (three spaces before Undo)',
+      Array.from({ length: 10 }, (_, n) => `${n + 1}. Move marker ${n + 1}.\n   Undo: Move it back ${n + 1}.`).join(
+        '\n',
+      ),
+      'approved',
+    ],
+    ['a tight step with an unindented Undo line', '1. Move the marker.\nUndo: Move the marker back.', 'approved'],
     ['a nested "- Undo:" line', '1. Move the marker.\n   - Undo: Move the marker back.', 'approved'],
     ['a loose step with a single marker tab', '1.\tMove the marker.\n\n       Undo: Move the marker back.', 'approved'],
     ['a loose step with two marker spaces', '1.  Move the marker.\n\n       Undo: Move the marker back.', 'approved'],
+    [
+      'an Undo indented less than the step words after a blank line',
+      '1. Move the marker.\n\n  Undo: Move the marker back.',
+      'asks',
+    ],
     ['two marker tabs', '1.\t\tMove the marker.\n\n        Undo: Move the marker back.', 'asks'],
     ['a fence opened on the step line', '1. ```\n   Undo: Move the marker back.', 'asks'],
     ['a tilde fence with words on the step line', '1. ~~~ Move it\n   Undo: Move the marker back.', 'asks'],

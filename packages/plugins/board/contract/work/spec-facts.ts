@@ -87,8 +87,9 @@ interface StepRead {
  *
  * The form follows MARKDOWN BLOCKS, so what the owner reads is what is read: the steps are a real top-level ordered list (an
  * indented code block, four or more spaces outside a list item, is no step), the `Steps` heading appears ONCE (a second `## Steps`
- * holds a step apart from its `Undo:`), and a labelled line still sits inside its step (indented under its
- * words, not four more: that is a code block, and a label's own list marker padded past four columns is one too). Anything else is unreadable.
+ * holds a step apart from its `Undo:`), and a labelled line after a blank line still sits inside its step (indented under its
+ * words). A label four columns past the words, or whose own list marker is padded past four columns, is a code block. Anything
+ * else is unreadable.
  *
  * A step is REVERSIBLE only in the strict form (`act-form.ts`): a numbered line, then its own `Undo: <instruction>` line (one
  * only; a real instruction, not a placeholder) and optionally one `Check:` line; nothing in its words says "no undo" or "cannot
@@ -101,12 +102,18 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
   if (lines === undefined) return [{ undo: false }];
   const steps: StepRead[] = [];
   let unreadable = specSectionCount(markdown, 'Steps') !== 1;
+  let afterBlank = false;
   for (const line of lines) {
     if (line.fenced || line.delimiter) {
       unreadable = true;
       continue;
     }
-    if (line.text.trim() === '') continue;
+    if (line.text.trim() === '') {
+      afterBlank = true;
+      continue;
+    }
+    const blankBefore = afterBlank;
+    afterBlank = false;
     if (line.text !== line.source) {
       unreadable = true;
       continue;
@@ -125,7 +132,12 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
       const content = marker + padding;
       steps.push({ content, lines: [line.text], undos: [], checks: 0 });
     } else if (current === undefined || label === null) unreadable = true;
-    else if (indentOf(line.text) < current.content || indentOf(line.text) >= current.content + CODE_INDENT)
+    // Right after the words (no blank line) a label may sit under the step at any column: Markdown keeps it in the step's
+    // paragraph. After a blank line it must sit under the step's words; four more columns past them is a code block, always.
+    else if (
+      (blankBefore && indentOf(line.text) < current.content) ||
+      indentOf(line.text) >= current.content + CODE_INDENT
+    )
       unreadable = true;
     else if (labelPaddingOf(label) > CODE_INDENT) unreadable = true;
     else {
