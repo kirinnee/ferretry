@@ -488,7 +488,8 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
           // report of a command already closed (the same end written again) changes nothing.
           if (row === undefined || event.ended === undefined) break;
           delete fold.openBeside[event.ended.task];
-          row.to = at;
+          // The end's own time, never later than the record it was written beside: a queued report can sit far after it.
+          row.to = Math.max(row.from, stated ?? at);
           row.endKnown = true;
           if (event.ended.failed) row.failed = true;
           closeBeside(fold, row);

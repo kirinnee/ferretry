@@ -372,6 +372,12 @@ function handle({ id, method, params }) {
     case 'crashes':
       process.exit(3);
       return;
+    case 'chrome-changes-page':
+      // A page script's title change: one record naming the page and carrying nothing of it, then a record with junk to drop.
+      emit({ type: 'page-changed', pageId: params.pageId, title: 'secret title', url: 'https://secret.test/?token=1' });
+      emit({ type: 'page-changed', pageId: '' });
+      reply(id, true, snapshot(method, params));
+      return;
     case 'chrome-closes-page':
       emit({ type: 'page-closed', pageId: params.pageId });
       reply(id, true, snapshot(method, params));

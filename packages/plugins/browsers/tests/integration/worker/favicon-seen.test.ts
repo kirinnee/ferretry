@@ -98,6 +98,21 @@ describe('what Chrome already fetched for a page, from its own DevTools record',
     expect(await seen.read('https://site.test/other.png', 'L1')).toBeUndefined();
   });
 
+  it('tells when Chrome has fully fetched an icon-shaped response, and not for one it dropped', async () => {
+    const fake = fakeSession();
+    let told = 0;
+    const seen = new SeenIcons(fake.session, () => {
+      told += 1;
+    });
+    await seen.attach();
+    icon(fake.fire, 'r1', 'https://site.test/a.png');
+    expect(told).toBe(1);
+    icon(fake.fire, 'r2', 'https://site.test/text', { mime: 'text/html' });
+    icon(fake.fire, 'r3', 'https://site.test/frame.png', { frameId: 'CHILD' });
+    icon(fake.fire, 'r4', 'https://site.test/unfinished.png', { finish: false });
+    expect(told).toBe(1);
+  });
+
   it('asks Chrome for nothing but response bodies, and never reads an address the document did not ask for', async () => {
     const { seen, fire, sent } = await attached();
     icon(fire, 'r1', 'https://site.test/a.png');

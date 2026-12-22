@@ -283,6 +283,8 @@ export type WorkerEvent =
   | { readonly kind: 'ready' }
   | { readonly kind: 'fatal'; readonly message: string }
   | { readonly kind: 'page-closed'; readonly pageId: string }
+  /** The page's title, address or icon may have moved: a wake-up that carries none of them (the daemon reads). */
+  | { readonly kind: 'page-changed'; readonly pageId: string }
   /** The page's picture could not be started again and is not asked for any more by itself. */
   | { readonly kind: 'picture-stopped'; readonly pageId: string }
   | {
@@ -360,6 +362,10 @@ export function parseWorkerLine(line: string): WorkerEvent {
     case 'page-closed': {
       const pageId = pageIdentity(message['pageId']);
       return pageId === undefined ? IGNORED : { kind: 'page-closed', pageId };
+    }
+    case 'page-changed': {
+      const pageId = pageIdentity(message['pageId']);
+      return pageId === undefined ? IGNORED : { kind: 'page-changed', pageId };
     }
     case 'screencast-stopped': {
       const pageId = pageIdentity(message['pageId']);
