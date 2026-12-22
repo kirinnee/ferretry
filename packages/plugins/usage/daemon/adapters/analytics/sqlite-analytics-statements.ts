@@ -220,7 +220,7 @@ export function applyCommandCostWrites(database: SqliteHandle, entries: readonly
         cost?.partial?.why ?? null,
         entry.rulesVersion,
         entry.pricedWith,
-        Number(cost?.rows.some(row => row.unpricedRequests > 0) ?? false),
+        Number(cost !== undefined && (cost.rows.some(row => row.unpricedRequests > 0) || cost.partial !== null)),
       ]);
       for (const row of cost?.rows ?? [])
         database.run(GROUP_SQL, [

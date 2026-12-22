@@ -61,6 +61,19 @@ const entry = (session: string, finishedAt = '2026-08-01T01:00:00.000Z') => ({
 });
 
 describe('the command tables of the analytics index', () => {
+  test('a session with no command but a floor is marked as one to read again when the price list moves', async () => {
+    const { store, commands } = await open();
+    store.upsert([sessionOf('floor'), sessionOf('clean')]);
+
+    commands.writeCommandCosts([
+      { ...entry('floor'), cost: costOf([], 0, { why: 'cut' }) },
+      { ...entry('clean'), cost: costOf([], 0) },
+    ]);
+
+    const markers = commands.commandMarkers();
+    expect([markers.get('floor')?.unpriced, markers.get('clean')?.unpriced]).toEqual([true, false]);
+  });
+
   test('an answer comes back as it was written, nulls and reasons included, and an unread session is not served', async () => {
     const { store, commands } = await open();
     store.upsert([sessionOf('a'), sessionOf('b')]);
