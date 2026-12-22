@@ -42,7 +42,6 @@ const fakeState = (
       loaded: true,
       waiting: null,
       readProblem: null,
-      statusProblem: null,
       save: async patch => {
         saved.push(patch);
         return answer;

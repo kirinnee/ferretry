@@ -65,6 +65,7 @@ const source = (
     error: null,
     pending: null,
     readProblem: null,
+    statusProblem: null,
     refresh: async () => {
       reads.push(reads.length);
       return (

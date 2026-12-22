@@ -243,7 +243,7 @@ describe('rules that had no test', () => {
     const other = machine('elevenlabs');
     other.m.file = textOf('kokoro');
     await open(other, true);
-    expect(mounted?.container.textContent).toContain('ElevenLabs reads the replies now');
+    expect((mounted as Mounted | null)?.container.textContent).toContain('ElevenLabs reads the replies now');
   });
 
   test('the voice list and "Hear it" are off while something waits, and on when nothing does', async () => {
