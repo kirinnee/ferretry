@@ -31,6 +31,8 @@ const css = async (variant: string): Promise<string> => {
   const text = await readFile(join(here, `zz-paint-trial-${variant}.css`), 'utf8');
   if (variant === 'today') return text;
   let out = text
+    .replaceAll('__OTOOTH_D__', await dataUri(`zz-paint-otooth-${variant}-D.png`))
+    .replaceAll('__OGRANULE_D__', await dataUri(`zz-paint-ogranule-${variant}-D.png`))
     .replaceAll('__OTOOTH__', await dataUri(`zz-paint-otooth-${variant}.png`))
     .replaceAll('__OGRANULE__', await dataUri(`zz-paint-ogranule-${variant}.png`));
   for (const [tag, kind] of [
