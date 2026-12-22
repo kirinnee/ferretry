@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, utimes, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BulkError, hashFile, pathOf, Puts, SWEEP_MAX_ENTRIES } from '../../../daemon/worker/bulk-ops.ts';
-import { readPinned } from '../../../daemon/worker/pinned.ts';
 import { BULK_CHUNK_BYTES, isSafeName } from '../../../daemon/lib/host/protocol.ts';
 
 /** Turns of the event loop: a write that is slower than the ones after it, with no real time spent. */
