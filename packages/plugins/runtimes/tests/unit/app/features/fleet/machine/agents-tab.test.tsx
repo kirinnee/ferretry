@@ -382,6 +382,74 @@ describe('the Agents tab', () => {
     expect(row('Ferretry settings').getAttribute('aria-checked')).toBe('false');
   });
 
+  it('B) a switch with a waiting value keeps its OWN hint and shows the waiting value beside it, never instead of it', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: 'pending',
+        }),
+      },
+    });
+    const row = must(view.container.querySelector('[data-setting-row="Ferretry settings"]'), 'row').textContent ?? '';
+    expect(row).toContain('Lets agents use config tools');
+    expect(row).toContain('Waiting for you: on');
+  });
+
+  it('C) the SECOND call fails: the page shows what really is in effect, says which switch was not saved, and keeps that one to save again', async () => {
+    let turn = 0;
+    const view = await open({
+      routes: {
+        [SAVE]: () => {
+          turn += 1;
+          if (turn === 2) throw new Error('limits.yaml changed since it was read; read it again and redo the change');
+          return saved({}, { terminals: false });
+        },
+      },
+    });
+    await flip(view.container, 'Terminals');
+    await flip(view.container, 'Page scripts');
+    await click(view.container, '[data-change-submit]');
+    const row = (name: string) =>
+      must(view.container.querySelector<HTMLElement>(`[data-setting-row="${name}"] [role="switch"]`), name);
+    expect(row('Terminals').getAttribute('aria-checked')).toBe('false');
+    expect(row('Page scripts').getAttribute('aria-checked')).toBe('true');
+    expect(must(view.container.querySelector('[data-agent-control-not-saved]'), 'not saved').textContent).toBe(
+      'Page scripts was not saved: limits.yaml changed since it was read; read it again and redo the change',
+    );
+    // What is in effect now is Terminals off (from the first answer); Page scripts is still the person's unsaved word.
+    expect(view.container.querySelector('[data-change-submit]')).not.toBeNull();
+  });
+
+  it('C) a network error on the only call: nothing was saved, the switch keeps the person’s word, and the page says so', async () => {
+    const view = await open({ routes: { [SAVE]: new Error('This machine did not answer.') } });
+    await flip(view.container, 'Terminals');
+    await click(view.container, '[data-change-submit]');
+    expect(must(view.container.querySelector('[data-agent-control-not-saved]'), 'not saved').textContent).toBe(
+      'Terminals was not saved: This machine did not answer.',
+    );
+  });
+
+  it('D) "Keep it off" beside a waiting ON sends that one switch as OFF and says what it replaced; a switch that is on has no such button', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: 'pending',
+        }),
+        [SAVE]: saved({ replaced: ['agents may now control Ferretry settings'] }),
+      },
+    });
+    expect(view.container.querySelectorAll('[data-agent-control-keep-off]')).toHaveLength(1);
+    await click(view.container, '[data-agent-control-keep-off="ferretrySettings"]');
+    expect(saves(calls)).toEqual([{ ferretrySettings: false }]);
+    expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
+      'Your change replaced a waiting one: agents may now control Ferretry settings.',
+    );
+  });
+
   it('two switches changed are two calls, the one turned OFF first, and a replaced waiting change is said', async () => {
     const calls: Call[] = [];
     const view = await open({
@@ -422,8 +490,9 @@ describe('the Agents tab', () => {
     const refused = await open({ routes: { [SAVE]: new Error('Not allowed.') } });
     await flip(refused.container, 'Page scripts');
     await click(refused.container, '[data-change-submit]');
-    const alerts = refused.container.querySelectorAll('[data-change-refusal]');
-    expect(alerts[alerts.length - 1]?.textContent).toContain('Not allowed.');
+    expect(must(refused.container.querySelector('[data-agent-control-not-saved]'), 'not saved').textContent).toBe(
+      'Page scripts was not saved: Not allowed.',
+    );
   });
 
   it('shows what is in effect even while limits.yaml on disk cannot be read, and writes nothing itself', async () => {

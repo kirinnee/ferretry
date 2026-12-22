@@ -15,7 +15,7 @@ import {
   LIMITS_FILE,
 } from '../../contract/index.ts';
 import type { RuntimesClient } from './client.ts';
-import { readConfigFile } from './config-files.ts';
+import { readConfigFile, reasonOf } from './config-files.ts';
 
 /** What the file on disk says, and whether a change of it waits for the owner (its text is then the waiting one). */
 export async function readAgentControl(
@@ -28,7 +28,7 @@ export async function readAgentControl(
 export interface AgentControlSaved {
   /** `held`: a switch the person turned ON waits for the owner; the others (turned off) are in effect. */
   readonly held: boolean;
-  /** Every switch IN EFFECT afterwards. */
+  /** Every switch IN EFFECT afterwards: from the last answer, or what it was when no call got through. */
   readonly agentControl: AgentControl;
   /** What still waits in `limits.yaml` (sentences, no values). */
   readonly waiting: readonly string[];
@@ -36,35 +36,50 @@ export interface AgentControlSaved {
   readonly replaced: readonly string[];
   /** `limits.yaml` has a problem: nothing newer than its last good version is in effect. */
   readonly problem: boolean;
+  /** A call that failed (a `409`, a refusal, no network): the switch it was for and the reason. The calls before it are in effect. */
+  readonly failure: { readonly switch: keyof AgentControl; readonly reason: string } | null;
+  /** The switches that were NOT saved: the one that failed and every one after it. */
+  readonly notSaved: readonly (keyof AgentControl)[];
 }
 
 const KINDS: readonly (keyof AgentControl)[] = ['terminals', 'browsers', 'files', 'ferretrySettings', 'pageScripts'];
 
 /**
  * Sends the switches `next` changes against `inEffect`, one call each (a save is judged as a whole, so a switch turned off
- * is never held because a switch turned on beside it is): turning OFF first, then ON.
+ * is never held because a switch turned on beside it is): turning OFF first, then ON. `also` names switches to send even
+ * when `next` agrees with what is in effect: a waiting ON is only dropped by saying OFF again ("Keep it off").
+ * If a call fails the ones before it are already in effect: the answer says what IS in effect and which switches were not saved.
  */
 export async function saveAgentControl(
   client: RuntimesClient,
   inEffect: AgentControl,
   next: AgentControl,
+  also: readonly (keyof AgentControl)[] = [],
 ): Promise<AgentControlSaved> {
-  const changed = KINDS.filter(kind => next[kind] !== inEffect[kind]);
+  const changed = KINDS.filter(kind => next[kind] !== inEffect[kind] || also.includes(kind));
   const ordered = [...changed.filter(kind => !next[kind]), ...changed.filter(kind => next[kind])];
   let held = false;
   let agentControl = inEffect;
   let waiting: readonly string[] = [];
-  const replaced = new Set<string>();
   let problem = false;
-  for (const kind of ordered) {
-    const answer = AgentControlSaveAnswerSchema.parse(
-      await client.call(AGENT_CONTROL_ROUTE, { body: { [kind]: next[kind] } }),
-    );
-    held = held || answer.outcome === 'pending';
-    agentControl = answer.agentControl;
-    waiting = answer.waiting;
-    for (const sentence of answer.replaced) replaced.add(sentence);
-    problem = answer.problem;
+  let failure: AgentControlSaved['failure'] = null;
+  const replaced = new Set<string>();
+  const notSaved: (keyof AgentControl)[] = [];
+  for (const [index, kind] of ordered.entries()) {
+    try {
+      const answer = AgentControlSaveAnswerSchema.parse(
+        await client.call(AGENT_CONTROL_ROUTE, { body: { [kind]: next[kind] } }),
+      );
+      held = held || answer.outcome === 'pending';
+      agentControl = answer.agentControl;
+      waiting = answer.waiting;
+      problem = answer.problem;
+      for (const sentence of answer.replaced) replaced.add(sentence);
+    } catch (error) {
+      failure = { switch: kind, reason: reasonOf(error) };
+      notSaved.push(...ordered.slice(index));
+      break;
+    }
   }
-  return { held, agentControl, waiting, replaced: [...replaced], problem };
+  return { held, agentControl, waiting, replaced: [...replaced], problem, failure, notSaved };
 }
