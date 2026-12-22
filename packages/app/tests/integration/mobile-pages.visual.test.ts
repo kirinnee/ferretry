@@ -203,19 +203,23 @@ describe('the ferret list scrolls on a phone page', () => {
     { width: 390, height: 500, name: 'a phone with the keyboard open' },
     { width: 844, height: 390, name: 'a phone on its side' },
   ] as const;
+  /** A finger: touch down, drag up in small steps, lift (what a screen sends). Starts low in the window so the drag has room. */
+  const swipe = async (cdp: { send: (method: string, params: object) => Promise<unknown> }, x: number, y: number) => {
+    const steps = Math.max(1, Math.min(20, Math.floor((y - 4) / 18)));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let step = 1; step <= steps; step += 1) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - step * 18 }] });
+      await new Promise(done => setTimeout(done, 16));
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await new Promise(done => setTimeout(done, 120));
+  };
   const reach = async (tab: Awaited<ReturnType<typeof open>>['tab'], how: 'wheel' | 'finger') => {
     // A finger is a real touch scroll gesture (the browser's own, as the screen sends it); a wheel is the mouse's.
     const cdp = how === 'finger' ? await tab.context().newCDPSession(tab) : undefined;
     const scroll = async (x: number, y: number): Promise<void> => {
       if (cdp === undefined) await tab.mouse.wheel(0, 300);
-      else
-        await cdp.send('Input.synthesizeScrollGesture', {
-          x,
-          y,
-          yDistance: -300,
-          gestureSourceType: 'touch',
-          speed: 1_500,
-        });
+      else await swipe(cdp, x, y);
       await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => done(undefined))));
     };
     const rows = await tab.locator('[data-sbar-session]').count();
@@ -223,13 +227,20 @@ describe('the ferret list scrolls on a phone page', () => {
     if (first === null) throw new Error('no ferret row on screen');
     await tab.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
     // A real wheel, a step at a time: the list takes it while it can, then the page does.
-    for (let step = 0; step < (how === 'finger' ? 30 : 60); step += 1)
-      await scroll(first.x + first.width / 2, first.y + first.height / 2);
+    const listBox = await tab.locator('.fy-sbar__list').first().boundingBox();
+    const x = first.x + first.width / 2;
+    // A finger starts near the foot of the list and drags up; the wheel sits on the first row.
+    const y = how === 'finger' && listBox !== null ? listBox.y + listBox.height - 24 : first.y + first.height / 2;
+    for (let step = 0; step < (how === 'finger' ? 30 : 60); step += 1) await scroll(x, y);
     // Where the window is too low for the list, the page itself scrolls: a wheel over the tabs above the rows (the list, at its end, is not where a wheel is latched any more).
     const tabs = await tab.locator('.fy-sbar__filters').first().boundingBox();
     if (tabs !== null) {
       await tab.mouse.move(tabs.x + tabs.width / 2, tabs.y + tabs.height / 2);
-      for (let step = 0; step < 20; step += 1) await scroll(tabs.x + tabs.width / 2, tabs.y + tabs.height / 2);
+      for (let step = 0; step < 20; step += 1)
+        await scroll(
+          tabs.x + tabs.width / 2,
+          how === 'finger' ? (tab.viewportSize()?.height ?? 600) - 24 : tabs.y + tabs.height / 2,
+        );
     }
     return await tab
       .evaluate(() => {
@@ -239,11 +250,19 @@ describe('the ferret list scrolls on a phone page', () => {
           return box === undefined ? null : { top: box.top, bottom: box.bottom, height: window.innerHeight };
         };
         const list = document.querySelector('.fy-sbar__list');
+        const rect = (selector: string) => {
+          const box = document.querySelector(selector)?.getBoundingClientRect();
+          return box === undefined ? null : [Math.round(box.top), Math.round(box.bottom)];
+        };
         return {
           last: inView('[data-sbar-session]', 'last'),
           button: inView('[data-ferret-new]', 'first'),
           listAtEnd: list === null ? null : list.scrollTop + list.clientHeight >= list.scrollHeight - 1,
           facts: {
+            mainBox: rect('.fy-main'),
+            pageBox: rect('.fy-page-fill'),
+            footBox: rect('.fy-sbar__footer'),
+            headBox: rect('.fy-sbar__filters'),
             listTop: list?.scrollTop,
             listClient: list?.clientHeight,
             listScroll: list?.scrollHeight,
