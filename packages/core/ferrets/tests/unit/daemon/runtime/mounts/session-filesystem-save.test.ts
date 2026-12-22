@@ -133,7 +133,7 @@ describe('PUT fs/file', () => {
 
   test('a read-only query word or a version that is not a hash is refused before any work', async () => {
     const subject = mount(textFile(OLD));
-    for (const query of [{ rev: 'head' }, { scope: 'media' }, { format: 'base64' }])
+    for (const query of [{ rev: 'head' }, { scope: 'media' }, { format: 'base64' }] as Record<string, string>[])
       expect(await refusalOf(subject.save({ content: 'x', version: sha(OLD) }, query))).toEqual({
         code: 'invalid_query',
         status: 400,
