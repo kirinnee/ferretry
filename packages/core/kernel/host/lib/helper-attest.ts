@@ -57,3 +57,32 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   if (peerFirst.loader || peerAgain.loader) return 'loader';
   return undefined;
 }
+
+/** The verbs docker's credential helper protocol has. Only `get` ever carries bytes. */
+export type RequestVerb = 'get' | 'list' | 'store' | 'erase';
+
+export type ParsedRequest =
+  | { readonly verb: 'get'; readonly server: string }
+  | { readonly verb: 'list' | 'store' | 'erase' };
+
+/** One line, `get <server>` or a bare `list`, `store`, `erase`; anything else is not a request. */
+export function parseRequest(_line: string): ParsedRequest | undefined {
+  return { verb: 'list' };
+}
+
+/** What the channel's own state is when a request arrives. */
+export interface RequestState {
+  readonly server: string;
+  readonly delivered: number;
+  readonly max: number;
+  readonly closed: boolean;
+}
+
+export type RequestVerdict =
+  | { readonly kind: 'serve'; readonly server: string }
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'refuse'; readonly reason: HelperRefusal };
+
+export function judgeRequest(_request: ParsedRequest | undefined, _state: RequestState): RequestVerdict {
+  return { kind: 'empty' };
+}

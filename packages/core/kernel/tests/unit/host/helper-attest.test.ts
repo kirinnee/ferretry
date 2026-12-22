@@ -89,3 +89,31 @@ describe('condition 5: no loader injection in the peer’s environment', () => {
     expect(judgePeer(with_({ peerAgain: { ...peerFacts, loader: true } }))).toBe('loader');
   });
 });
+
+const APPROVED = 'https://index.docker.io/v1/';
+const open_: RequestState = { server: APPROVED, delivered: 0, max: 1, closed: false };
+
+describe('condition 6: exactly `get`, for the approved server', () => {
+  test('a get for the approved server is served', () => {
+    expect(judgeRequest(parseRequest(`get ${APPROVED}`), open_)).toEqual({ kind: 'serve', server: APPROVED });
+  });
+  test('a get for any other server is refused, whatever its spelling', () => {
+    for (const other of [
+      'https://index.docker.io/v1',
+      'https://INDEX.docker.io/v1/',
+      'https://evil.example/v1/',
+      'index.docker.io',
+      'https://index.docker.io/v1/ ',
+    ])
+      expect(judgeRequest(parseRequest(`get ${other}`), open_)).toEqual({ kind: 'refuse', reason: 'server' });
+  });
+  test('list, store and erase are answered with nothing, never bytes', () => {
+    for (const verb of ['list', 'store', 'erase'])
+      expect(judgeRequest(parseRequest(verb), open_)).toEqual({ kind: 'empty' });
+  });
+  test('anything that is not one well-formed request is refused', () => {
+    for (const line of ['', 'get', 'get ', 'GET https://index.docker.io/v1/', 'delete x', 'list extra', 'get a b'])
+      expect(judgeRequest(parseRequest(line), open_)).toEqual({ kind: 'refuse', reason: 'request' });
+    expect(judgeRequest(undefined, open_)).toEqual({ kind: 'refuse', reason: 'request' });
+  });
+});
