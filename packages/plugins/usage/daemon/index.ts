@@ -75,7 +75,8 @@ import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
-import { insightsAnswer, insightsForPort } from './routes/insights.ts';
+import { insightsAnswer, insightsForPort, wantsRunning } from './routes/insights.ts';
+import { insightsLive } from './routes/insights-live.ts';
 import { commandInsightsAnswer } from './routes/command-insights.ts';
 import { CommandCostFiller } from './lib/analytics/command-costs.ts';
 import { COMMAND_COST_RULES_VERSION } from './lib/context/command-cost.ts';
@@ -586,13 +587,29 @@ export default implementDaemon(manifest, {
         // never a header or a query value.
         'GET /v1/usage/insights': async call => {
           const caller = ferretOf(call);
+          const lineage =
+            caller === undefined
+              ? undefined
+              : { mayRead: (ferret: string) => needs.ferrets.mayTouch(caller, ferret as FerretId) };
+          // A question that did not ask for running ferrets reads nothing of them. One that did reads the registry's list and the
+          // figures Context already holds, and never a transcript. A malformed `running` is refused here, before any of it.
+          const live = wantsRunning(call.request)
+            ? await insightsLive(
+                {
+                  ferrets: async () => await needs.ferrets.list(),
+                  peek: context.peekSpend,
+                  catalog: effectiveRates,
+                  candidateFrom,
+                },
+                lineage?.mayRead ?? (() => true),
+              )
+            : undefined;
           return insightsAnswer(
             { index: () => ingestion.read() },
             call.request,
             (await needs.logins.list().catch(() => undefined))?.machine ?? null,
-            caller === undefined
-              ? undefined
-              : { mayRead: ferret => needs.ferrets.mayTouch(caller, ferret as FerretId) },
+            lineage,
+            live,
           );
         },
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),

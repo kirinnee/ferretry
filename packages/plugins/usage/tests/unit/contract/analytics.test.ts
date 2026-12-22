@@ -199,6 +199,7 @@ describe('analytics schemas', () => {
       'project',
       'session',
       'machine',
+      'state',
     ];
 
     // Act
