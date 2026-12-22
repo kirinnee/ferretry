@@ -915,9 +915,11 @@ describe('only Tools may fill the renewal slot', () => {
     should(refusals[0]?.sentence).containEql('which the hook does not define');
   });
 
+  const accepts = (value: unknown) => LoginsToolRenewals.value?.safeParse(value);
+
   it('accepts only an object that can list and answer a time left', () => {
     const ok = { list: async () => ({}), timeLeft: async () => ({}) };
-    should(LoginsToolRenewals.value.safeParse(ok).success).be.true();
+    should(accepts(ok)?.success).be.true();
     for (const bad of [
       null,
       'tools',
@@ -926,7 +928,7 @@ describe('only Tools may fill the renewal slot', () => {
       { timeLeft: async () => ({}) },
       { list: 1, timeLeft: 2 },
     ])
-      should(LoginsToolRenewals.value.safeParse(bad).success).be.false();
+      should(accepts(bad)?.success).be.false();
   });
 
   it('lets Tools take it', () => {
