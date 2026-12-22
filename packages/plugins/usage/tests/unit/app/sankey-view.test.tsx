@@ -34,15 +34,18 @@ const pack3: readonly SankeyInput[] = [
 ];
 const graphOf = (left = startFilters(), open: ReadonlySet<number> = new Set()) => buildSankey(inputs, left, open);
 
-const realRect = Element.prototype.getBoundingClientRect;
+// the window of a test file is made by its first mount, so the real measure is taken when a width is first set
+let realRect: typeof Element.prototype.getBoundingClientRect | undefined;
 const widthOf = (px: number): void => {
+  realRect ??= Element.prototype.getBoundingClientRect;
   Element.prototype.getBoundingClientRect = function () {
     return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
   };
 };
 beforeEach(() => globalThis.localStorage?.clear());
 afterEach(() => {
-  Element.prototype.getBoundingClientRect = realRect;
+  if (realRect !== undefined) Element.prototype.getBoundingClientRect = realRect;
+  realRect = undefined;
 });
 
 const render = async (
@@ -343,10 +346,12 @@ describe('the sankey view', () => {
     await first.view.unmount();
 
     const diagram = await render({ look: 'diagram' });
-    expect(diagram.view.container.querySelector('[data-sankey-order]')?.textContent).toBe(
-      'Top to bottom: Kind of work, then Command or tool, then Program.',
-    );
-    expect(diagram.view.container.querySelector('.fy-sk-head')).toBeNull();
+    // each level has its heading, in the order it runs
+    expect([...diagram.view.container.querySelectorAll('.fy-sk-head')].map(head => head.textContent)).toEqual([
+      'Kind of work',
+      'Command or tool',
+      'Program',
+    ]);
     expect(diagram.view.container.querySelector('svg')).not.toBeNull();
     await diagram.view.unmount();
   });

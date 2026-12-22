@@ -38,8 +38,11 @@ import {
 import { KIND_TONE } from './time-model.ts';
 
 const PHONE_BELOW_PX = 560;
-/** How tall the nodes' area is across the columns on a desktop, and the room for the column headings over it. */
-const ACROSS_DESKTOP = 440;
+/** How tall the nodes' area is across the columns on a desktop: it follows the most crowded column, so few nodes make a short picture. */
+const ACROSS_MIN = 320;
+const ACROSS_MAX = 560;
+const PER_NODE_PX = 44;
+/** The room for the column headings over the picture (on a phone, over each level). */
 const HEAD_PX = 22;
 /** How long the picture is along the flow on a phone, and the band kept under its last column for that column's labels. */
 const FLOW_PHONE = 600;
@@ -89,7 +92,10 @@ export function SankeyView({
   const [point, setPoint] = useState<Picked | undefined>(undefined);
   const down = phone;
   const flow = down ? FLOW_PHONE : measured;
-  const across = down ? Math.max(120, measured) : ACROSS_DESKTOP;
+  const crowded = Math.max(0, ...graph.columns.map(column => column.length));
+  const across = down
+    ? Math.max(120, measured)
+    : Math.min(ACROSS_MAX, Math.max(ACROSS_MIN, 40 + crowded * PER_NODE_PX));
   const tail = down ? PHONE_TAIL : Math.min(150, Math.round(measured * 0.2));
   const layout = useMemo(() => layoutSankey(graph, flow, across, tail), [graph, flow, across, tail]);
   const shades = useMemo(() => {
@@ -163,27 +169,25 @@ export function SankeyView({
         <SankeyTree graph={graph} onToggleParent={onToggleParent} onToggleRow={onToggleRow} rows={rows} />
       ) : (
         <>
-          {down ? (
-            <p className="tm-mut" data-sankey-order="">
-              Top to bottom: {graph.words.join(', then ')}.
-            </p>
-          ) : null}
           <svg
             aria-label="Where the time went, as flows"
             data-following={trace === undefined ? undefined : ''}
-            height={down ? flow : across + HEAD_PX}
+            height={(down ? flow : across) + HEAD_PX}
             role="group"
-            viewBox={down ? `0 0 ${String(across)} ${String(flow)}` : `0 0 ${String(flow)} ${String(across + HEAD_PX)}`}
+            viewBox={`0 0 ${String(down ? across : flow)} ${String((down ? flow : across) + HEAD_PX)}`}
             width={down ? across : flow}
           >
-            {down
-              ? null
-              : graph.columns.map((column, index) => (
-                  <text className="fy-sk-head" key={graph.words[index]} x={index * layout.step} y={12}>
-                    {graph.words[index]}
-                  </text>
-                ))}
-            <g transform={down ? undefined : `translate(0 ${String(HEAD_PX)})`}>
+            {graph.columns.map((column, index) => (
+              <text
+                className="fy-sk-head"
+                key={graph.words[index]}
+                x={down ? 0 : index * layout.step}
+                y={down ? index * layout.step + 14 : 12}
+              >
+                {graph.words[index]}
+              </text>
+            ))}
+            <g transform={`translate(0 ${String(HEAD_PX)})`}>
               <g className="fy-sk-links">
                 {layout.links.map(link => {
                   const from = layout.byId.get(link.link.from)?.node;

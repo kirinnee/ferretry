@@ -46,7 +46,7 @@ describe('Time Sankey', () => {
                 await shot('diagram');
               }
               // one node picked: its path stays, the rest fades, and a line says it in words
-              await page.locator('[data-node]').first().click();
+              await page.locator('[data-node] rect').first().click();
               await settled(page);
               expect(await page.locator('[data-faded]').count()).toBeGreaterThan(0);
               await shot('picked');

@@ -81,6 +81,29 @@ describe('the sankey graph', () => {
     for (const column of graph.columns) for (const node of column) expect(sums.get(node.id) ?? 0).toBe(node.out);
   });
 
+  it('says nothing twice: a word the kind already says is not said again, and the program takes its place', () => {
+    const ci = one([row({ kind: 'ci', waiting: true, command: 'ci', target: 'gh', ms: 400 })]);
+    expect(ci.columns.map(column => column.map(node => node.name))).toEqual([['Waiting for CI'], ['gh']]);
+    expect(col(ci, 2)[0]?.column).toBe(2);
+    // with no program under it, the kind says it all
+    const bare = one([row({ kind: 'ferret', waiting: true, command: 'ferret', ms: 400 })]);
+    expect(bare.columns.map(column => column.map(node => node.name))).toEqual([['Waiting for another ferret']]);
+    // a word that is not the kind's own word stays
+    const tests = one([row({ kind: 'build', command: 'test', target: 'bun', ms: 400 })]);
+    expect(tests.columns.map(column => column.map(node => node.name))).toEqual([
+      ['Builds and tests here'],
+      ['Tests'],
+      ['bun'],
+    ]);
+    // the list says it the same way
+    expect(
+      buildSankeyTree(
+        [{ ferret: undefined, name: 'x', rows: [row({ kind: 'ci', command: 'ci', target: 'gh', ms: 400 })] }],
+        all,
+      ).map(each => each.name),
+    ).toEqual(['Waiting for CI', 'gh']);
+  });
+
   it('keeps the ferret column over a pack, and draws no column nobody filled', () => {
     const graph = two(ROWS, ROWS);
     expect(graph.columns.length).toBe(4);
@@ -109,7 +132,11 @@ describe('the sankey graph', () => {
     expect(names(2)).toContain('Commands');
     expect(names(2)).toContain('Read');
     expect(names(2)).toContain('Other names');
-    expect(names(3)).toEqual(expect.arrayContaining(['bun', 'tsc', 'gh']));
+    expect(names(3)).toEqual(expect.arrayContaining(['bun', 'tsc']));
+    // a word that is the kind's own word is not said twice: the program takes its place, and there is no fourth level
+    expect(names(2)).toContain('gh');
+    expect(names(2)).not.toContain('Waiting for CI');
+    expect(names(3)).not.toContain('gh');
     // `git` under Git is said once
     expect(names(3)).not.toContain('git');
     const model = col(graph, 1).find(node => node.kind === 'model');
@@ -152,7 +179,7 @@ describe('the sankey graph', () => {
     const graph = one(ROWS, all);
     const names = (column: number): string[] => col(graph, column).map(node => node.name);
     // 3% of 6710 is 201: Tests (700) and CI (400) stay; the rest (type check, git, Read, Commands, Other names) join one
-    expect(names(2)).toEqual(['Tests', 'Waiting for CI', '5 more']);
+    expect(names(2)).toEqual(['Tests', 'gh', '5 more']);
     const more = col(graph, 2).at(-1);
     expect(more?.more).toBe(5);
     expect(more?.ms).toBe(310);

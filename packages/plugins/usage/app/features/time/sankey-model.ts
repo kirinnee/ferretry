@@ -94,6 +94,9 @@ function pathOf(
   // a file name under Edit or Read is not a program, and a program that says what its command already says is drawn once
   const target = programOf(row, what.name);
   const program = target === undefined ? undefined : { id: `p:${what.id}:${target}`, name: target, kind: row.kind };
+  // a word that is the kind's own word is not said twice ("Waiting for CI" > "Waiting for CI" > gh): the program takes its place
+  if (what.name === KIND_WORD[row.kind])
+    return program === undefined ? [ferret, kindNode] : [ferret, kindNode, program];
   return program === undefined ? [ferret, kindNode, what] : [ferret, kindNode, what, program];
 }
 
