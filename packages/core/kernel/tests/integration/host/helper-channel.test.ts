@@ -261,7 +261,7 @@ describe('the approval is rechecked at delivery', () => {
 describe('the socket', () => {
   test('is 0600, in the scratch folder, and gone after close and after the deadline', async () => {
     const r = await rig();
-    expect(r.channel.path).toBe(`${r.folder.path}/h.sock`);
+    expect(String(r.channel.path)).toBe(`${r.folder.path}/h.sock`);
     expect(statSync(r.channel.path).mode & 0o777).toBe(0o600);
     await r.channel.close();
     await r.channel.close();

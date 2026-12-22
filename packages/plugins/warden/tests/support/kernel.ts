@@ -110,6 +110,7 @@ export function fakeScratch(): ScratchPort & { readonly opened: string[]; closeA
         makeDirectory: async rel => void (await mkdir(`${path}/${rel}`, { recursive: true })),
         writeFile: async () => undefined,
         symlink: async () => undefined,
+        readFile: async () => new Uint8Array(),
         close: async () => await rm(path, { recursive: true, force: true }),
       };
     },

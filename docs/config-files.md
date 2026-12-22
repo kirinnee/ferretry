@@ -50,6 +50,8 @@ one. `fy config write <file> [--if-match <etag>]` reads the text from stdin and 
 every located problem said, and `fy config confirm <file>` names the etag it reviewed; `fy config discard <file>` drops the waiting change by the same etag, and the file goes back to the version in effect. A bare `fy config` is
 `check`. (Declared GAP: `check` and the schema list need the daemon; v4 ran them with it stopped.)
 
+`fy config confirm <file>` SHOWS what waits (the sentences name only what LOOSENS, so it says that ALL of the file goes into effect and where to read it: `fy config show <file>`; a removed file is said as that), asks `[y/N]` (No is the default) and confirms exactly what it showed: after the answer it reads the waiting change AGAIN and confirms only if the etag, the sentences and the key paths are the ones shown (every held removal has the same etag, `absent`). With no terminal it refuses, unless `--etag <full etag>` is the one waiting now (a shortened or old etag is refused; a removal has no etag of its own and is confirmed at a terminal or in Settings › Files); there is no `--yes`. **Declared GAP:** a change can still arrive between that second read and the confirm (a real etag for removals is a daemon change). `fy config confirm` with no file lists what waits, each with its full etag.
+
 One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
 `fy harness claude-code|codex settings|hooks ls|show|add|edit|rm <name>`. An item is a file, so an `add` or `edit`
 writes against the etag it read (`--file <path>`, or `--command`, `--arg`, `--url`, `--env` for an MCP server, which
@@ -113,7 +115,10 @@ that is not there). Three rules, in order:
    does not yet tell the owner that an edit is held: a declared GAP there. The owner DISCARDS a held edit (the file goes
    back to the version in effect, or is removed when it never was in effect) with `fy config discard <file>`, the
    **Discard** button beside Confirm in Settings › Files, or `POST /v1/config/discard`: a person's only (an agent
-   credential is refused), and it asks no passkey of its own, because it only tightens.
+   credential is refused), and it asks no passkey of its own, because it only tightens. A discard drops the whole
+   waiting version, so it **also drops everything else saved in the file since then** (the person's own save that waits
+   with it, a hand edit), and both say so before: the button asks once more, and `fy config discard` shows what it drops
+   (and says it again after) and discards exactly that etag — asked y/N at a terminal, and without one only with `--etag <etag>`.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
@@ -164,7 +169,7 @@ that is not there). Three rules, in order:
 
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A PATCH over a file that does not check yet, and a set (`writeAll`) over one, can still put a waiting line into effect.
-   - The held answer does not yet name the key paths that differ (`pending.keys`), and `fy config confirm <file>` still confirms before it shows what it confirms.
+   - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
    - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
