@@ -194,10 +194,13 @@ export class WardenStopCheck {
     try {
       outcome = await this.ports.stopIf(ferret, watch.launch, STOP_CHECK_REASON, confirm);
     } catch (error) {
-      // Refused at the call because the internet went: nothing was stopped, so the launch is not spent and nothing is named.
+      // Refused at the call because the internet went: nothing was stopped, so the launch is not spent and nothing is named; it is checked again.
       if (error instanceof OfflineRefusedError) {
+        // The watch comes back for the next check, unless a launch or a newer stop of this ferret replaced it meanwhile.
+        const replaced = flight.superseded;
         flight.superseded = true;
         this.spent.delete(ferret);
+        if (!replaced && !this.watches.has(ferret)) this.watches.set(ferret, watch);
         return;
       }
       failure = reasonOf(error);

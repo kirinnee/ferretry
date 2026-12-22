@@ -93,6 +93,7 @@ test('NUDGE refused at the call: spends no try, is retried online, and is not ta
   const p = await t.ladder.nudge('s1', t.box.state, t.write, undefined, undefined, 'L1');
   expect(t.box.state.recoveryNotes?.s1?.tries ?? 0).toBe(0);
   expect(p.act).toBeUndefined();
+  expect(t.box.state.recoveryDelays?.s1).toBeUndefined();
   t.w.down = false;
   for (let i = 0; i < 6; i++) {
     t.w.now += 10 * 60_000;
