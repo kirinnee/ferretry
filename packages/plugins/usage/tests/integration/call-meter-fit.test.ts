@@ -130,11 +130,12 @@ function machine() {
   const agent: P = { pid: 1, start: 5, startMs: 0, ppid: 0, sid: 1, cpu: 0, kids: 0, pages: 1 };
   const reads: MeterReads = {
     clock: () => m.t,
-    look: async (root, only) => {
-      const under = new Set(only ?? [root.pid]);
+    look: async root => {
+      const under = new Set([root.pid]);
       const procs = [agent, ...m.procs].filter(p => under.has(p.pid) || (under.has(p.ppid) && under.add(p.pid)));
-      return { at: m.t, procs, ...(only === undefined ? {} : { partial: true }) };
+      return { at: m.t, procs };
     },
+    sync: () => undefined,
   };
   return { m, reads, agent };
 }
@@ -294,16 +295,12 @@ describe('a call goes in through the Tail and its CPU and memory come out of Cal
       expect(answer.slowest[0]?.ms).toBe(120_000);
       // the place the Time fold gives the call IS the place the Tail stamped on the call's record
       expect(answer.slowest[0]?.offset).toBe(shell[0]?.source?.offset);
-      if (format === 'claude') {
-        expect(answer.meter).toEqual({ state: 'on' });
-        expect(answer.slowest[0]?.reading).toMatchObject({ how: 'seen', why: null });
-        expect(answer.slowest[0]?.reading?.cpuMs).toBeGreaterThan(100_000);
-        expect(answer.slowest[0]?.reading?.peakBytes).toBe(100 * 4_096);
-        expect(answer.heaviest).toHaveLength(1);
-        expect(answer.tools[0]).toMatchObject({ read: 1, cpuMs: answer.slowest[0]?.reading?.cpuMs });
-      }
-      // Codex: the Tail names its call `exec`, and the meter follows the tool names its client lists; the numbers for Codex are asserted
-      // above only once that list has `exec` (docs/call-meter.md). Place and identity are asserted for both.
+      expect(answer.meter).toEqual({ state: 'on' });
+      expect(answer.slowest[0]?.reading).toMatchObject({ how: 'seen', why: null });
+      expect(answer.slowest[0]?.reading?.cpuMs).toBeGreaterThan(100_000);
+      expect(answer.slowest[0]?.reading?.peakBytes).toBe(100 * 4_096);
+      expect(answer.heaviest).toHaveLength(1);
+      expect(answer.tools[0]).toMatchObject({ read: 1, cpuMs: answer.slowest[0]?.reading?.cpuMs });
       // the key both sides used: the identity the Tail stamped IS what the reader's token is cut down to
       const bytes = await openTranscriptBytes(root, file, format, sha);
       expect(transcriptSourceIdentity(bytes?.file)).toBe(identity);
