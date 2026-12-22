@@ -2,7 +2,7 @@ export default {
   id: 'watercolour',
   label: 'Watercolour',
   blurb: 'Warm paper and navy ink, a peach to lilac sky, blue hills.',
-  order: 115,
+  order: 5,
   default: true,
   light: {
     // Watercolour: the colours of the painted landing page. Warm paper, navy ink, and a sky that runs from peach to lilac

@@ -111,6 +111,10 @@ const STORED_VALUES: readonly (string | null)[] = [
   record({ keepPalette: false, mode: 'dark', textScale: 'large' }),
   record({ palette: 'vintage', keepPalette: true, mode: 'light', textScale: 'default' }),
   record({ style: 'neo', mode: 'dark', textScale: 'default' }),
+  // A record with a style but no mode or text size (the app never writes one): each field falls back on its own, on both sides.
+  record({ style: 'studio', palette: 'studio' }),
+  record({ style: 'neo', mode: 7, textScale: null }),
+  record({ style: 'studio', palette: 'studio', mode: 'dark' }),
   // A stored Studio is a choice and stays Studio, on both sides.
   record({ style: 'studio', palette: 'studio', keepPalette: false, mode: 'dark', textScale: 'default' }),
   // Another format, or no format: read as absent (clean slate, no converter).

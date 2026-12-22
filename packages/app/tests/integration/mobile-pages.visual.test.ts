@@ -97,6 +97,27 @@ describe('no page scrolls sideways at a phone width', () => {
       });
 });
 
+describe('a browser that never chose a look starts on Paint with Watercolour', () => {
+  for (const theme of ['light', 'dark'] as const)
+    it(`draws the ferret list in the default look at 390, ${theme}, and the page reads`, async () => {
+      const { tab, problems, close } = await open(390, theme, '/d/ws/ferrets?look=default', '[data-sbar-session]');
+      try {
+        const root = await tab.evaluate(() => {
+          const r = document.documentElement;
+          return { style: r.dataset.style, palette: r.dataset.palette, mode: r.dataset.mode };
+        });
+        expect(root).toEqual({ style: 'paint', palette: 'watercolour', mode: theme });
+        const text = await tab.evaluate(
+          () => (document.querySelector('[data-ferret-list]') as HTMLElement | null)?.innerText ?? '',
+        );
+        expect(text, 'the list names its ferrets').toContain('Release train');
+        expect(problems, 'the page threw or logged an error').toEqual([]);
+      } finally {
+        await close();
+      }
+    });
+});
+
 describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
   for (const { width } of [PHONE])
     it.concurrent(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {

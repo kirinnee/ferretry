@@ -134,6 +134,18 @@ describe('theme preference', () => {
     expect(new ThemePreferenceStore(store).snapshot()).toMatchObject({ style: 'studio', palette: 'studio' });
   });
 
+  test('a stored style without a mode or text size keeps its style, and each missing field reads as its own default', () => {
+    const raw = JSON.stringify({ format: 1, value: { style: 'studio', palette: 'studio' } });
+    const store = memoryStore({ [APP_STORAGE.theme]: raw });
+    expect(new ThemePreferenceStore(store).snapshot()).toMatchObject({
+      style: 'studio',
+      palette: 'studio',
+      mode: 'system',
+      textScale: 'default',
+    });
+    expect(store.entries()[APP_STORAGE.theme]).toBe(raw);
+  });
+
   test('somebody who picks only colours keeps them, and the style is the default of the day (written with it)', () => {
     const store = memoryStore();
     const themes = new ThemePreferenceStore(store);

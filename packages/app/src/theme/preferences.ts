@@ -93,23 +93,24 @@ const isTextScale = (value: unknown): value is TextScale =>
 
 /**
  * The stored preference (inside `{ format: 1, value }`). Each field falls back on its own: a style or palette with no
- * pack reads as the default one, and nothing else is looked up.
+ * pack reads as the default one, a missing or unknown mode or text size reads as its default, and nothing else is looked up.
+ * A record that names a style but no mode (an older or foreign writer) therefore keeps its style.
  */
 export const ThemePreferenceSchema = z
   .looseObject({
     style: z.unknown().optional(),
     palette: z.unknown().optional(),
     keepPalette: z.unknown().optional(),
-    mode: z.string().transform(value => (isMode(value) ? value : DEFAULT_THEME_PREFERENCE.mode)),
-    textScale: z.string().transform(value => (isTextScale(value) ? value : DEFAULT_THEME_PREFERENCE.textScale)),
+    mode: z.unknown().optional(),
+    textScale: z.unknown().optional(),
   })
   .transform(
     (value): ThemePreference => ({
       style: isStyleId(value.style) ? value.style : DEFAULT_STYLE,
       palette: isPaletteId(value.palette) ? value.palette : DEFAULT_PALETTE,
       keepPalette: value.keepPalette === true,
-      mode: value.mode,
-      textScale: value.textScale,
+      mode: isMode(value.mode) ? value.mode : DEFAULT_THEME_PREFERENCE.mode,
+      textScale: isTextScale(value.textScale) ? value.textScale : DEFAULT_THEME_PREFERENCE.textScale,
     }),
   );
 
