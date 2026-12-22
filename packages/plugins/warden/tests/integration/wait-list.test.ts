@@ -253,7 +253,14 @@ describe('wait list in the armed Warden', () => {
     // a nudge each way, and one lead notice: b leads a, so it is never told about its own wait on a.
     expect(heard).toBe(3);
     for (const state of ['stopped', 'starting'] as const) {
-      w.ferrets.setState(ferretId('b'), state);
+      // A ferret that enters a state has that state's own instant (the started check reads it); the fake keeps the old one.
+      w.ferrets.add({
+        id: ferretId('b'),
+        mode: 'auto',
+        state,
+        stateAt: new Date(w.k.kernel.clock.nowMs()).toISOString() as never,
+        parent: ferretId('top'),
+      });
       await w.tick();
       w.ferrets.setState(ferretId('b'), 'idle');
       await w.tick();
