@@ -4,7 +4,7 @@
  * after it is saved, or test one on load.
  */
 
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import {
   DeviceKeyCard,
@@ -40,11 +40,21 @@ const vault = (answer: () => Response = () => Response.json({ data: [{ id: 'a' }
   return { keys, records, urls };
 };
 
-/** Lets WebCrypto and the vault's promises settle, inside `act`. */
-const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) {
-    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 3)));
-  }
+/** True once the running test is over: a wait for a condition ends there (with the test, never with a count of rounds). */
+let over = false;
+beforeEach(() => {
+  over = false;
+});
+afterEach(() => {
+  over = true;
+});
+
+/**
+ * Lets WebCrypto and the vault's promises settle, inside `act`, until `done` holds. WebCrypto takes real time, so a
+ * fixed number of rounds is a guess a busy server loses; the wait is for what the screen must show.
+ */
+const until = async (done: () => boolean): Promise<void> => {
+  while (!over && !done()) await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 1)));
 };
 
 const card = (renderer: ReactTestRenderer, provider: string): ReactTestInstance =>
@@ -55,10 +65,9 @@ const textOf = (node: ReactTestInstance | string): string =>
   typeof node === 'string' ? node : node.children.map(textOf).join(' ');
 const text = (node: ReactTestInstance | ReactTestRenderer): string => textOf('root' in node ? node.root : node);
 
-/** The same, for a real DOM: lets WebCrypto and the vault's promises settle. */
-const settleDom = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1)
-    await interact(async () => await new Promise(resolve => setTimeout(resolve, 3)));
+/** The same, for a real DOM. */
+const untilDom = async (done: () => boolean): Promise<void> => {
+  while (!over && !done()) await interact(async () => await new Promise(resolve => setTimeout(resolve, 1)));
 };
 const domCard = (container: HTMLElement, provider: string): HTMLElement =>
   must(container.querySelector<HTMLElement>(`li[data-device-key="${provider}"]`), `the ${provider} card`);
@@ -88,7 +97,7 @@ describe('Settings › This device › Speed-up keys', () => {
 
     // Act
     const renderer = render(<SpeedupKeysSettings keys={keys} />);
-    await settle();
+    await until(() => text(renderer).includes('Not saved'));
     openInfo(renderer);
 
     // Assert
@@ -108,7 +117,7 @@ describe('Settings › This device › Speed-up keys', () => {
     const { keys } = vault();
     const mounted = await mount(<SpeedupKeysSettings keys={keys} />);
     try {
-      await settleDom();
+      await untilDom(() => (mounted.container.textContent ?? '').includes('Not saved'));
       const groq = domCard(mounted.container, 'groq');
       const input = must(groq.querySelector<HTMLInputElement>('input'), 'the Groq key field');
 
@@ -118,7 +127,7 @@ describe('Settings › This device › Speed-up keys', () => {
       expect(input.getAttribute('value')).toBeNull();
       expect(mounted.container.innerHTML).not.toContain(KEY);
       await submit(groq.querySelector('form'));
-      await settleDom();
+      await untilDom(() => (mounted.container.textContent ?? '').includes('Saved · ends with ••XY'));
 
       // Assert
       const page = mounted.container.textContent ?? '';
@@ -138,14 +147,14 @@ describe('Settings › This device › Speed-up keys', () => {
     const { keys, urls } = vault();
     await keys.save('groq', KEY);
     const renderer = render(<SpeedupKeysSettings keys={keys} />);
-    await settle();
+    await until(() => button(card(renderer, 'groq'), 'Test the Groq key').props.disabled === false);
 
     // Act
     await runAsync(async () => button(card(renderer, 'groq'), 'Test the Groq key').props.onClick());
-    await settle();
+    await until(() => text(card(renderer, 'groq')).includes('Worked:'));
     const tested = text(card(renderer, 'groq'));
     await runAsync(async () => button(card(renderer, 'groq'), 'Remove the Groq key from this device').props.onClick());
-    await settle();
+    await until(() => text(card(renderer, 'groq')).includes('Not saved'));
 
     // Assert
     expect(urls).toEqual(['https://api.groq.com/openai/v1/models']);
@@ -159,13 +168,13 @@ describe('Settings › This device › Speed-up keys', () => {
     const { keys, records } = vault();
     const mounted = await mount(<SpeedupKeysSettings keys={keys} />);
     try {
-      await settleDom();
+      await untilDom(() => (mounted.container.textContent ?? '').includes('Not saved'));
       const cerebras = domCard(mounted.container, 'cerebras');
 
       // Act
       await typeInto(cerebras.querySelector('input'), 'not a key');
       await submit(cerebras.querySelector('form'));
-      await settleDom();
+      await untilDom(() => (mounted.container.textContent ?? '').includes(SPEEDUP_KEY_SHAPE_SENTENCE));
 
       // Assert
       expect(domCard(mounted.container, 'cerebras').textContent).toContain(SPEEDUP_KEY_SHAPE_SENTENCE);
@@ -182,7 +191,7 @@ describe('Settings › This device › Speed-up keys', () => {
 
     // Act
     const renderer = render(<SpeedupKeysSettings keys={keys} />);
-    await settle();
+    await until(() => text(card(renderer, 'groq')).includes('can no longer open the key it saved'));
 
     // Assert
     expect(text(card(renderer, 'groq'))).toContain('can no longer open the key it saved');

@@ -7,6 +7,7 @@ import {
   PackRoutingAcceptRequestSchema,
   PackRoutingWriteResultSchema,
 } from './cleanup.ts';
+import { PackMessagesSchema } from './messages.ts';
 import { PackEventsSchema, PackTableSchema } from './table.ts';
 import {
   FerretPackPatchSchema,
@@ -39,6 +40,7 @@ export const PacksEndpoints = endpoints({
   }),
   table: endpoint('GET /v1/ferrets/:ferretId/pack', { response: PackTableSchema }),
   events: endpoint('GET /v1/ferrets/:ferretId/pack/events', { response: PackEventsSchema }),
+  messages: endpoint('GET /v1/ferrets/:ferretId/pack/messages', { response: PackMessagesSchema }),
   setSwitch: endpoint('PATCH /v1/ferrets/:ferretId/pack', {
     request: FerretPackPatchSchema,
     maxBytes: MAX_TEXT_BODY_BYTES,
