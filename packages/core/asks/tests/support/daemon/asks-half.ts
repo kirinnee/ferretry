@@ -15,7 +15,14 @@ import {
 } from '@ferretry/kernel/contract';
 import { type HookInvoker, type Needer, providedFor } from '@ferretry/kernel/manifest';
 import { bunWorkers, state, workersFor } from '@ferretry/kernel/host';
-import { FakeRetention, testArrival, fixedClock, owner, type DrivenClock } from '@ferretry/kernel/testing';
+import {
+  FakeRetention,
+  inThreadDatabases,
+  testArrival,
+  fixedClock,
+  owner,
+  type DrivenClock,
+} from '@ferretry/kernel/testing';
 import type { AgendaFerretsContext } from '../../../contract/index.ts';
 import asksDaemon from '../../../daemon/index.ts';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
@@ -131,10 +138,12 @@ export async function asksHalf(
   };
   // The v2 store's worker thread, granted its one sqlite file the way the host grants it; ended with the half.
   const started: { terminate(): Promise<void> }[] = [];
+  // Its database code runs in this thread (as the test host does): a thread costs ~100 ms to start; what a thread alone shows is proven in the kernel's integration tier.
+  const threads = inThreadDatabases(bunWorkers());
   const workers = workersFor(
     {
       start: (url, startOptions) => {
-        const handle = bunWorkers().start(url, startOptions);
+        const handle = threads.start(url, startOptions);
         started.push(handle);
         return handle;
       },

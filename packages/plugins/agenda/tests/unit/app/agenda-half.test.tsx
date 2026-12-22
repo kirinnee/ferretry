@@ -2,40 +2,14 @@
  * THE AGENDA APP HALF, as the shell takes it: every surface loads lazily over the one client, and everything Agenda provides
  * to the shell (device views, background views, hooks, nav badge, forget) is present and works.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import {
-  ensureDom,
-  interact,
-  type Mounted,
-  mount,
-  RouterProvider,
-  settleUntil,
-  installManualClock,
-  type ManualClock,
-} from '@ferretry/app/testing';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { Component, createElement, type ReactNode, Suspense } from 'react';
 import { lazyComponent } from '../../../app/lazy.ts';
 import app from '../../../app/index.ts';
 import manifest from '../../../manifest.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
-
-/** The page's timers are a manual clock in every test of this file: `later(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
-let pageClock: ManualClock | null = null;
-beforeEach(() => {
-  pageClock = installManualClock();
-});
-afterEach(() => {
-  pageClock?.restore();
-  pageClock = null;
-});
-const later = (ms: number): Promise<void> =>
-  interact(async () => {
-    for (let left = ms; left > 0; left -= 20) {
-      pageClock?.advance(Math.min(20, left));
-      await new Promise<void>(resolve => setImmediate(resolve));
-    }
-  });
 
 ensureDom();
 
@@ -161,7 +135,10 @@ const load = async (component: unknown, props: unknown = {}): Promise<void> => {
     </RouterProvider>,
   );
   // The module arrives (the view may then draw, wait on its machine, or throw into the boundary: only the load is asserted).
-  for (let turn = 0; turn < 5; turn += 1) await later(20);
+  // The lazy module is a file read: turns of the loop, until the placeholder has gone (or a bounded number of them).
+  for (let turn = 0; turn < 500 && view.container.querySelector('[data-loading]') !== null; turn += 1)
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
+  await interact(() => new Promise(resolve => setImmediate(resolve)));
   await view.unmount();
   view = null;
 };
