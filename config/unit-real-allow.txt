@@ -42,7 +42,6 @@ wait	packages/core/ferrets/tests/unit/daemon/session/auto-resume/mount.test.ts
 process	packages/core/ferrets/tests/unit/daemon/session/filesystem/redacted-diff.test.ts
 wait	packages/core/ferrets/tests/unit/parity/jobs.test.ts
 process	packages/core/ferrets/tests/unit/parity/routes-write.test.ts
-wait	packages/core/gate/tests/unit/daemon/build.test.ts
 wait	packages/core/kernel/tests/unit/app/plugins/plugins-settings.test.tsx
 process	packages/core/kernel/tests/unit/contract/test-build-skips-passkey.test.ts
 wait	packages/core/kernel/tests/unit/host-session/guest.test.ts
@@ -74,7 +73,6 @@ process	packages/core/kernel/tests/unit/worker-db-local.test.ts
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules-press.test.tsx
 wait	packages/plugins/accounts/tests/unit/app/sign-in-rules.test.tsx
 wait	packages/plugins/accounts/tests/unit/app/waiting-actions-spinner.test.tsx
-wait	packages/plugins/agenda/tests/unit/app/agenda-half.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/agenda-screens.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/features/places-page.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
@@ -131,9 +129,6 @@ wait	packages/plugins/conversation/tests/unit/app/search/chat-search-bar.test.ts
 wait	packages/plugins/conversation/tests/unit/app/search/session-search.test.tsx
 process	packages/plugins/conversation/tests/unit/app/vite-durian-environment.test.ts
 wait	packages/plugins/conversation/tests/unit/search/service-deadline.test.ts
-wait	packages/plugins/create/tests/unit/generate-video.test.ts
-wait	packages/plugins/create/tests/unit/heygen.test.ts
-wait	packages/plugins/dsh/tests/unit/install.test.ts
 wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/bash.test.ts
 wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/mask.test.ts
 wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/truncate.test.ts
@@ -272,6 +267,3 @@ process,wait	packages/plugins/voice/tests/unit/daemon/native-host.test.ts
 process,wait	packages/plugins/voice/tests/unit/daemon/voice-host-bulk.test.ts
 wait	packages/plugins/warden/tests/unit/app/use-warden-statuses.test.tsx
 wait	packages/plugins/warden/tests/unit/app/warden-lib.test.tsx
-wait	packages/plugins/warden/tests/unit/ferret-signal-sweep.test.ts
-wait	packages/plugins/warden/tests/unit/parity/jobs.test.ts
-wait	packages/plugins/warden/tests/unit/parity/liveness.test.ts
