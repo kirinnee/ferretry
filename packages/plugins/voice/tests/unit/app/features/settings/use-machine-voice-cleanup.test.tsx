@@ -1,5 +1,6 @@
 import '../../../../support/app/dom.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { HELD_SAVE_WORDS, waitingChangeWords } from '@ferretry/kernel/contract';
 import type { IFyApiClient as FyApiClient } from '../../../../../app/shell-voice.ts';
 import type { z } from 'zod';
 import {
@@ -29,22 +30,37 @@ interface Fake {
 const fake = (
   text: string | (() => string),
   put: () => unknown = () => ({ path: 'voice.yaml', etag: 'e2', outcome: 'applied' }),
+  waiting = false,
+  failReadsAfterWrite = false,
 ): Fake => {
   const wire: Wire[] = [];
+  // What the machine holds: an applied write is what the next read returns (the form reads again after a save); a held one is
+  // on disk too, and the file then reads as `pending`.
+  let written: string | undefined;
+  let held = waiting;
+  let broken = false;
   const client = {
     request: async (path: string, schema: z.ZodType<unknown>, init?: { method?: string; body?: string }) => {
       const method = init?.method ?? 'GET';
       wire.push({ method, path, body: init?.body === undefined ? undefined : JSON.parse(init.body) });
-      if (method === 'PUT') return schema.parse(put());
-      return schema.parse(
-        fileView({
+      if (method === 'PUT') {
+        const answer = put() as { outcome?: string };
+        written = (JSON.parse(init?.body ?? '{}') as { text?: string }).text;
+        held = answer.outcome === 'pending';
+        broken = failReadsAfterWrite;
+        return schema.parse(answer);
+      }
+      if (broken) throw new Error('network');
+      return schema.parse({
+        ...fileView({
           path: 'voice.yaml',
           kind: 'voice',
           schema: 'voice',
-          text: typeof text === 'function' ? text() : text,
+          text: written ?? (typeof text === 'function' ? text() : text),
           etag: 'e1',
         }),
-      );
+        ...(held ? { state: 'pending' } : {}),
+      });
     },
   } as unknown as FyApiClient;
   return { wire, factory: async () => client };
@@ -61,7 +77,14 @@ afterEach(async () => {
 
 function Probe({ daemon }: { readonly daemon: DaemonConnection | undefined }) {
   latest = useMachineVoiceCleanup(daemon);
-  return <span data-style={latest.cleanup.style} data-loaded={String(latest.loaded)} />;
+  return (
+    <span
+      data-style={latest.cleanup.style}
+      data-loaded={String(latest.loaded)}
+      data-waiting={latest.waiting ?? ''}
+      data-read-problem={latest.readProblem ?? ''}
+    />
+  );
 }
 
 const mounted = async (daemon: DaemonConnection | undefined, factory: Fake['factory']): Promise<void> => {
@@ -130,7 +153,42 @@ describe('useMachineVoiceCleanup', () => {
     await mounted(alpha, served.factory);
     const result = await saveWith({ useConversation: true });
     expect(result.kind).toBe('pending');
-    expect('message' in result && result.message).toContain('conversation messages may now go out');
+    // The kernel's own words, never a copy.
+    expect('message' in result && result.message).toBe(waitingChangeWords(['conversation messages may now go out']));
+  });
+
+  it('says the shared held words while voice.yaml waits, read on opening (also after a reload)', async () => {
+    const served = fake('postProcessing:\n  style: polish\n', undefined, true);
+    await mounted(alpha, served.factory);
+    await settleUntil(() => attr('data-loaded') === 'true', 'the file to be read', runAsync);
+    expect(attr('data-waiting')).toBe(HELD_SAVE_WORDS);
+  });
+
+  it('a save while something else waits is pending and says "Your change waits with it"', async () => {
+    const served = fake(
+      'postProcessing:\n  style: polish\n',
+      () => ({
+        path: 'voice.yaml',
+        etag: 'e2',
+        outcome: 'pending',
+        pending: { path: 'voice.yaml', etag: 'e2', changes: ['clean-up text goes to groq'] },
+      }),
+      true,
+    );
+    await mounted(alpha, served.factory);
+    await settleUntil(() => attr('data-loaded') === 'true', 'the file to be read', runAsync);
+    const result = await saveWith({ style: 'off' });
+    expect('message' in result && result.message).toBe(waitingChangeWords(['clean-up text goes to groq'], true));
+  });
+
+  it('a read that fails after a save says so on its own line; the answer and the settings shown stay', async () => {
+    const served = fake('postProcessing:\n  style: fix\n', undefined, false, true);
+    await mounted(alpha, served.factory);
+    await settleUntil(() => attr('data-loaded') === 'true', 'the file to be read', runAsync);
+    expect(await saveWith({ style: 'polish' })).toEqual({ kind: 'applied' });
+    await settleUntil(() => (attr('data-read-problem') ?? '') !== '', 'the read problem', runAsync);
+    expect(attr('data-read-problem')).toContain('Could not read voice.yaml: network');
+    expect(attr('data-style')).toBe('polish');
   });
 
   it('refuses, in words, a file that does not check', async () => {
