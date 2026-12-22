@@ -4,6 +4,11 @@ import type { ApiRequest, CallContext, FerretId } from '@ferretry/kernel/contrac
 import { owner, testArrival } from '@ferretry/kernel/testing';
 import should from 'should';
 import { registryVerbs } from '../../../cli/lib/registry-run.ts';
+import {
+  DEFAULT_REGISTRY_RUN_MS,
+  MAX_REGISTRY_RUN_MS,
+  RegistryRunRequestSchema,
+} from '../../../contract/registry-run.ts';
 import { registryRunRoutes } from '../../../daemon/features/registry-run/routes.ts';
 import type { RegistryRunService } from '../../../daemon/features/registry-run/lib/service.ts';
 
@@ -87,7 +92,10 @@ describe('fy account run', () => {
       2,
     );
     should(calls).eql([
-      ['POST /v1/account-run', { body: { tool: 'npm', registry: 'ghcr.io', args: ['publish', '--tag', 'x'] } }],
+      [
+        'POST /v1/account-run',
+        { body: { tool: 'npm', registry: 'ghcr.io', args: ['publish', '--tag', 'x'] }, timeoutMs: 130_000 },
+      ],
     ]);
     should([out, err]).eql([['o'], ['e']]);
   });
@@ -119,6 +127,52 @@ describe('fy account run', () => {
     should(await down.handlers['account run']?.(say(['npm']))).equal(1);
     const oddly = verbs(Promise.reject);
     should(await oddly.handlers['account run']?.(say(['npm']))).equal(1);
+  });
+});
+
+describe('the time a run has, and how long the CLI waits for it', () => {
+  const ran = (outcome: 'exited' | 'timeout') => ({
+    status: 'ran',
+    outcome,
+    ...(outcome === 'exited' ? { exitCode: 0 } : {}),
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    account: 'a',
+  });
+  it('should wait 10 s longer than the run it asked for, for npm AND docker (never the CLI’s own 60 s)', async () => {
+    for (const [tool, runMs] of [
+      ['npm', 120_000],
+      ['docker', 240_000],
+    ] as const) {
+      const v = verbs(ran('exited'));
+      await v.handlers['account run']?.(say([tool, '--', 'x']));
+      const asked = (v.calls[0] as [string, { timeoutMs: number }])[1].timeoutMs;
+      should(asked).equal(runMs + 10_000);
+      should(asked).be.above(runMs);
+      should(asked).be.above(60_000);
+      should(DEFAULT_REGISTRY_RUN_MS[tool]).equal(runMs);
+    }
+  });
+  it('should say, in words, that a run stopped for its time stopped after N minutes and may be incomplete', async () => {
+    const docker = verbs(ran('timeout'));
+    should(await docker.handlers['account run']?.(say(['docker', '--', 'push', 'ghcr.io/a/b']))).equal(1);
+    should(docker.err.join('')).equal('The run was stopped after 4 minutes. The push or pull may be incomplete.\n');
+    const npm = verbs(ran('timeout'));
+    await npm.handlers['account run']?.(say(['npm', '--', 'publish']));
+    should(npm.err.join('')).containEql('stopped after 2 minutes');
+    const quiet = verbs(ran('exited'));
+    await quiet.handlers['account run']?.(say(['docker', '--', 'pull', 'x']));
+    should(quiet.err).eql([]);
+  });
+  it('should refuse a timeoutMs over the one cap, and accept the cap itself', () => {
+    const body = { tool: 'docker', args: ['pull', 'a/b'] };
+    should(RegistryRunRequestSchema.safeParse({ ...body, timeoutMs: MAX_REGISTRY_RUN_MS }).success).equal(true);
+    should(RegistryRunRequestSchema.safeParse({ ...body, timeoutMs: MAX_REGISTRY_RUN_MS + 1 }).success).equal(false);
+    should(RegistryRunRequestSchema.safeParse({ ...body, timeoutMs: 600_000 }).success).equal(false);
+    should(MAX_REGISTRY_RUN_MS).equal(240_000);
+    // Under the loopback listener's idle limit (255 s), with room for the channel's 5 s.
+    should(MAX_REGISTRY_RUN_MS + 5_000).be.below(255_000);
   });
 });
 

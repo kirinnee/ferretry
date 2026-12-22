@@ -114,7 +114,7 @@ function headroomOf(row: UsageAccountView | undefined): number | undefined {
  * Logins resolves the key from that login's own record and has the Vault place it on one request to an allowlisted host.
  */
 export default implementDaemon(manifest, {
-  build({ kernel, needs }) {
+  build({ kernel, needs, uses }) {
     const nowMs = (): number => kernel.clock.nowMs();
 
     // ── what a ferret's harness says it spent ────────────────────────────────────────────────────────────────────────
@@ -546,6 +546,7 @@ export default implementDaemon(manifest, {
       conversation: needs.conversation,
       rates: effectiveRates,
       costs: context.reads,
+      meter: () => uses.terminals.current()?.callMeter,
     });
 
     const publicFeed = (): boolean => kernel.config.file(USAGE_CONFIG)?.publicFeed === true;
@@ -557,6 +558,7 @@ export default implementDaemon(manifest, {
         'GET /v1/ferrets/:ferretId/context': watchingPages(context.handler),
         'GET /v1/ferrets/:ferretId/time': watchingPages(time.time),
         'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
+        'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
         'GET /v1/usage/cost': context.cost,
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>

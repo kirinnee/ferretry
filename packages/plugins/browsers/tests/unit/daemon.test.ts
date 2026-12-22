@@ -1,6 +1,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import type { FerretChangedPayload } from '@ferretry/core-ferrets/contract';
 import type { AgentControlKind, AgentControlReader, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon, type Needer } from '@ferretry/kernel/manifest';
 import { ferret, type TestCaller, type TestHost, testHost } from '@ferretry/kernel/testing';
@@ -323,6 +324,42 @@ describe('the browsers daemon half', () => {
 
     // Assert
     should(drivings).deepEqual([{ ferret: 'f1', page: 'p1', change: 'driving' }]);
+  });
+
+  it('should close the pages of a ferret that was removed, and of no ferret that merely changed or is being replaced', async () => {
+    const tabs = new Tabs();
+    let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx => {
+        const made = buildBrowsers(ctx, { launcher: { launch: async () => tabs.automation } });
+        changed = made.hooks?.['ferret.changed'] as typeof changed;
+        return made;
+      },
+    });
+    host = await testHost({
+      plugins: [half],
+      uses: { ferrets: FERRETS, agentControl: ALL_ON },
+      fakes: { vault: new FakeVault(), gate: new FakeGate() },
+      gate: new StandInAdmission(() => ferretStanding(calling)),
+    });
+    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
+    const closed = () =>
+      host?.published
+        .filter(entry => entry.event === 'browsers.page-changed')
+        .map(entry => entry.payload as { change: string; ferret: string })
+        .filter(change => change.change === 'closed')
+        .map(change => change.ferret);
+
+    // Idle, renamed, and the stop of a live move are no end.
+    await changed?.({ ferret: 'f1' as FerretId, state: 'idle', change: 'state' });
+    await changed?.({ ferret: 'f1' as FerretId, state: 'idle', change: 'renamed' });
+    await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped', replacing: true });
+    await Bun.sleep(20);
+    should(closed()).deepEqual([]);
+
+    await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'removed' });
+    await Bun.sleep(20);
+    should(closed()).deepEqual(['f1']);
   });
 
   it("should publish PageChanged updated when Chrome says a page's title, address or icon moved, carrying none of them", async () => {

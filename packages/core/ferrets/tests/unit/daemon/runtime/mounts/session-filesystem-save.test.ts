@@ -49,6 +49,7 @@ function mount(node: FakeNode, options: { agent?: boolean; secrets?: readonly st
   });
   return {
     written,
+    readCall: (query: Record<string, string> = {}) => routes[READ](requestOf({ query: { path: 'a.txt', ...query } })),
     read: async (query: Record<string, string> = {}) =>
       jsonOf<Record<string, unknown>>(await routes[READ](requestOf({ query: { path: 'a.txt', ...query } }))),
     save: async (body: unknown, query: Record<string, string> = {}) =>
@@ -85,6 +86,41 @@ describe('GET fs/file — the version a person may save from', () => {
       expect(body.readOnly).toBe(reason);
       expect(body.version).toBeUndefined();
     }
+  });
+});
+
+describe('GET fs/file?known= — "has it changed?"', () => {
+  test('the version the caller holds answers { unchanged, version } and no text; any other version answers the file', async () => {
+    const subject = mount(textFile(OLD));
+    expect(await subject.read({ known: sha(OLD) })).toEqual({ unchanged: true, version: sha(OLD) });
+    const other = await subject.read({ known: sha('something else') });
+    expect([other.content, other.version]).toEqual([OLD, sha(OLD)]);
+  });
+
+  test('a masked file answers exactly as without known: masked, no version, never unchanged, no hash of it', async () => {
+    const text = `key=${SECRET}\n`;
+    const subject = mount(textFile(text), { secrets: [SECRET] });
+    const body = await subject.read({ known: sha(text) });
+    expect(body).toEqual(await subject.read());
+    expect([body.unchanged, body.version, body.readOnly]).toEqual([undefined, undefined, 'masked']);
+  });
+
+  test("only a person reading the working tree as text may ask: an agent, a head read and a base64 read get today's answers", async () => {
+    const known = { known: sha(OLD) };
+    expect((await mount(textFile(OLD), { agent: true }).read(known)).unchanged).toBeUndefined();
+    expect((await mount(textFile(OLD)).read({ ...known, rev: 'head' })).unchanged).toBeUndefined();
+    expect((await mount(textFile(OLD)).read({ ...known, format: 'base64' })).unchanged).toBeUndefined();
+  });
+
+  test('a read that is refused is refused as it is today, and a file that is not a version reads in full', async () => {
+    const subject = mount(textFile(OLD));
+    expect(await refusalOf(subject.readCall({ path: 'missing.txt', known: sha(OLD) }))).toEqual({
+      code: 'not_found',
+      status: 404,
+    });
+    expect(await refusalOf(subject.readCall({ known: 'ABC' }))).toEqual({ code: 'invalid_known', status: 400 });
+    const binary = await mount({ type: 'file', bytes: new Uint8Array([0x61, 0, 0x62]) }).read({ known: sha(OLD) });
+    expect([binary.unchanged, binary.readOnly]).toEqual([undefined, 'not-text']);
   });
 });
 
