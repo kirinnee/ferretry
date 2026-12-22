@@ -41,7 +41,7 @@ export const SignInRuleSuggestionIdSchema = z
 export const SignInRuleRevisionSchema = z.number().int().min(1).max(1_000_000);
 
 /** The sealed name a saved value lives under in the Vault: never the value. */
-export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOTP|EXTRA|CODE|NOTE)_[0-9A-F]{8}$/u);
+export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOTP|EXTRA|CODE|NOTE|SSH)_[0-9A-F]{8}$/u);
 
 export const PhoneApprovalIdSchema = z
   .string()

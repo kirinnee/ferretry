@@ -180,6 +180,17 @@ describe('the diff body', () => {
     expect(hunk.querySelectorAll('.kt-fs-gutter')).toHaveLength(0);
     await view.unmount();
   });
+
+  it('sizes both number columns for the largest number, never under four digits', async () => {
+    const big = await mount(
+      <DiffBody parsed={parseUnifiedDiff(['@@ -123456,1 +123457,1 @@', '-a', '+b'].join('\n'))} />,
+    );
+    expect(big.container.querySelector('.kt-fs-diff')?.getAttribute('style')).toContain('--kt-fs-digits: 6');
+    await big.unmount();
+    const small = await mount(<DiffBody parsed={parseUnifiedDiff(['@@ -1,1 +1,1 @@', '-a', '+b'].join('\n'))} />);
+    expect(small.container.querySelector('.kt-fs-diff')?.getAttribute('style')).toContain('--kt-fs-digits: 4');
+    await small.unmount();
+  });
 });
 
 describe('the source-line view', () => {
@@ -197,7 +208,9 @@ describe('the source-line view', () => {
   it('clamps a range that runs past the end of the file and says so', async () => {
     const view = await mount(<SourceLines content={'one\ntwo'} html={null} selection={{ line: 1, endLine: 9 }} />);
     expect(view.container.textContent).toContain('Lines 1–9 requested; this file ends at line 2.');
-    expect(view.container.querySelectorAll('[data-highlighted="true"]')).toHaveLength(2);
+    expect(must(view.container.querySelector('[data-highlighted="true"]'), 'the band').getAttribute('data-lines')).toBe(
+      '2',
+    );
     await view.unmount();
   });
 
@@ -264,6 +277,18 @@ describe('the file body', () => {
     );
     expect(view.container.querySelector('.kt-fs-md')).toBeNull();
     expect(view.container.querySelector('.kt-fs-location')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('numbers every source view in one hidden gutter beside the code, sized for the last number', async () => {
+    const text = `${Array.from({ length: 120 }, (_, i) => `line ${i + 1}`).join('\n')}\n`;
+    const view = await mount(<FileBody file={file({ content: text })} path="notes.txt" raw />);
+    const nums = must(view.container.querySelector('.kt-fs-nums'), 'the gutter');
+    expect(nums.getAttribute('aria-hidden')).toBe('true');
+    expect(nums.textContent?.split('\n')).toHaveLength(120);
+    expect(nums.textContent?.endsWith('\n120')).toBeTrue();
+    expect(view.container.querySelector('.kt-fs-grid')?.getAttribute('style')).toContain('--kt-fs-digits: 3');
+    expect(must(view.container.querySelector('pre'), 'the code').textContent).toBe(text);
     await view.unmount();
   });
 

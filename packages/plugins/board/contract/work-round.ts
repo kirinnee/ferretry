@@ -27,12 +27,18 @@ export type RoundPass = z.infer<typeof RoundPassSchema>;
 /** The words an owner hold and a trip carry are one short sentence: bounded, so a hold can never carry a document. */
 const HoldWordsSchema = z.string().trim().min(1).max(500);
 
+/** The durable trip identity: generation and round increase for a task, so older deliveries cannot reapply a hold. */
+export const RoundTripKeySchema = z
+  .string()
+  .max(200)
+  .regex(/^loops\.trip:F[1-9][0-9]*:g[1-9][0-9]*:(?:0|[1-9][0-9]*)$/u);
+
 /** A breaker trip: where it stops the task, in words, and the key of the one Inbox question that asks the owner. */
 export const RoundTripSchema = z.strictObject({
   stage: z.enum(['stalled', 'failed']),
   words: HoldWordsSchema,
   /** The key of the owner's question (`loops.trip:<task>:g<generation>:<round>`): the disposition is that question's answer. */
-  ask: z.string().min(1).max(200),
+  ask: RoundTripKeySchema,
 });
 export type RoundTrip = z.infer<typeof RoundTripSchema>;
 
@@ -48,7 +54,7 @@ export const WorkOwnerHoldSchema = z.strictObject({
 });
 export type WorkOwnerHold = z.infer<typeof WorkOwnerHoldSchema>;
 
-/** How many applied trip keys a task keeps (a task has few trips; the oldest drop first). */
+/** How many recent keys a task keeps; the newest also rejects EVERY older generation/round, including evicted keys. */
 export const TRIPS_KEPT = 16;
 
 /** What a round outcome did: the task moved, or it was already there (the move is idempotent by the task's own stage). */

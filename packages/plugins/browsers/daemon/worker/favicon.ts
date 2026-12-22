@@ -169,6 +169,13 @@ export function iconLinksOf(value: unknown): readonly string[] | undefined {
   return Array.isArray(links) ? links.filter(isAddress).slice(0, MAX_LINKS) : undefined;
 }
 
+/** The page's implicit `/favicon.ico` address the locate answer names: one `http(s):` address, else `undefined`. */
+export function implicitIconOf(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { implicit } = value as { implicit?: unknown };
+  return isAddress(implicit) && !implicit.startsWith('data:') ? implicit : undefined;
+}
+
 const BASE64_DATA_ICON = /^data:[^,]*;base64,([A-Za-z0-9+/]*={0,2})$/iu;
 
 /** The reading for an icon the page wrote into its link as a `data:` address: nothing is fetched, and the same byte checks apply. */
@@ -203,14 +210,17 @@ export interface SeenIcon {
 /**
  * The reading for a page that names the icon `links`: the first whose picture Chrome already fetched and whose bytes pass
  * {@link checkFavicon}, else the first refusal, else "none" when the page names no icon and "unavailable" when it names
- * some Chrome did not fetch (or fetched where this cannot see it: see `adapters/favicon-seen.ts`).
+ * some Chrome did not fetch (or fetched where this cannot see it: see `adapters/favicon-seen.ts`). `implicit` (the page's own
+ * `/favicon.ico`) is tried after the links, and only counts when Chrome fetched it: a page whose links Chrome refused (an SVG it
+ * picked) can still show the raster `/favicon.ico` Chrome also fetched. It never turns "none" into "unavailable".
  */
 export async function pickIcon(
   links: readonly string[],
   seen: (href: string) => Promise<SeenIcon | undefined>,
+  implicit?: string,
 ): Promise<FaviconReading> {
   let why: FaviconWhy | undefined;
-  for (const href of links) {
+  for (const href of implicit === undefined || links.includes(implicit) ? links : [...links, implicit]) {
     const reading = await readingOfLink(href, seen);
     if (reading?.favicon !== undefined) return reading;
     why ??= reading?.faviconWhy;

@@ -223,4 +223,66 @@ describe('ModelSelect with a live model list', () => {
     expect(runs).toEqual(['run']);
     await allowed.unmount();
   });
+
+  describe('the one quiet line under the field', () => {
+    const line = (container: HTMLElement): HTMLElement =>
+      must(container.querySelector<HTMLElement>('[data-live-model-list]'), 'the line');
+    const IDLE = 'Used unless you pick another.';
+    const withNote = (liveProps: ReturnType<typeof live> | undefined) => (
+      <ModelSelect
+        customIds
+        defaultModel="glm-5.3"
+        id="model"
+        idleNote={IDLE}
+        {...(liveProps === undefined ? {} : { live: liveProps })}
+        models={MODELS}
+        onChange={() => undefined}
+        value=""
+      />
+    );
+
+    test("says the form's words from the first draw, with no list and no way to ask for one", async () => {
+      const screen = await mount(withNote(undefined));
+      expect(line(screen.container).textContent).toBe(IDLE);
+      expect(line(screen.container).getAttribute('data-live-model-list')).toBe('none');
+      await screen.unmount();
+    });
+
+    test("is the same one line when a list answers: its own words replace the form's, nothing is added", async () => {
+      const waiting = await mount(withNote(live({ list: undefined, refresh: { run: () => undefined, busy: false } })));
+      expect(waiting.container.querySelectorAll('[data-live-model-list]')).toHaveLength(1);
+      expect(line(waiting.container).textContent).toContain(IDLE);
+      await waiting.unmount();
+      const answered = await mount(withNote(live({ refresh: { run: () => undefined, busy: false } })));
+      expect(answered.container.querySelectorAll('[data-live-model-list]')).toHaveLength(1);
+      expect(line(answered.container).textContent).toContain('List read');
+      expect(line(answered.container).textContent).not.toContain(IDLE);
+      await answered.unmount();
+    });
+
+    test('Refresh list is a plain link that keeps focus while it works and cannot be pressed twice', async () => {
+      const runs: string[] = [];
+      const screen = await mount(withNote(live({ refresh: { run: () => runs.push('run'), busy: false } })));
+      const link = must(
+        [...screen.container.querySelectorAll('button')].find(b => b.textContent === 'Refresh list'),
+        'Refresh list',
+      );
+      expect(link.className).toContain('underline');
+      expect(link.className, 'a 44px target on touch').toContain('min-h-[var(--target-floor)]');
+      link.focus();
+      await interact(() => link.click());
+      expect(runs).toEqual(['run']);
+      await screen.render(withNote(live({ refresh: { run: () => runs.push('run'), busy: true } })));
+      const busy = must(
+        [...screen.container.querySelectorAll('button')].find(b => b.textContent === 'Refreshing…'),
+        'Refreshing…',
+      );
+      expect(busy.getAttribute('aria-disabled')).toBe('true');
+      expect(busy.hasAttribute('disabled'), 'not disabled, or it would lose focus').toBe(false);
+      expect(document.activeElement).toBe(busy);
+      await interact(() => busy.click());
+      expect(runs, 'a second press does nothing').toEqual(['run']);
+      await screen.unmount();
+    });
+  });
 });

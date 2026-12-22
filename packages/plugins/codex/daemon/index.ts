@@ -59,6 +59,7 @@ import { codexRuntimesKit } from './lib/runtimes-kit/index.ts';
 import { codexInstallKit } from './lib/runtimes-kit/install.ts';
 import { codexProjectApprovals } from './lib/project-approvals.ts';
 import { codexSettingsPut } from './features/host-import/index.ts';
+import { selectedSettings, settingsMcpNames, settingsOmittedNames } from './lib/settings.ts';
 
 /** The one job that reads the held catalog: once at boot, then each time a fast start finds it missing or stale. */
 const CATALOG_JOB = 'codex-fast-catalog';
@@ -349,6 +350,26 @@ export default implementDaemon(manifest, {
       // answers `not-taken` for a Codex launch without asking, so this is the contract's answer, not MCP's gate.
       provides: { codex: { view, discovery, approvedProjectServers: codexProjectApprovals, recordedLaunch } },
       hooks: {
+        // MCP allocates wrapper aliases against every launch writer's names, never the private setting values.
+        'mcp.launch-names': () => [
+          {
+            id: 'codex',
+            item: {
+              omittedNames: (key: string, ferret: string) =>
+                key === 'codex' ? settingsOmittedNames(harness, ferret) : new Set<string>(),
+              reservedNames: async (harness: string, runtime: string | undefined) => {
+                if (harness !== 'codex') return new Set<string>();
+                const { settings } = await selectedComponents(ctx.uses.runtimes.current(), runtime);
+                return settingsMcpNames(
+                  selectedSettings(
+                    kernel.config.collection(CODEX_SETTINGS as ConfigCollectionDef<SettingsItem>),
+                    settings,
+                  ),
+                );
+              },
+            },
+          },
+        ],
         // The Warden's read of the screens this plugin draws (it has no nudge to add: a declined Codex screen says nothing).
         'warden.dialog-rules.codex:dialog-rules': { rules: CODEX_DIALOG_RULES },
         // Conversation's read of this launch's record (a pane ferret's pending call is live only if this launch wrote it).

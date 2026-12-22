@@ -1,4 +1,4 @@
-import { type ApiResponse, type CallContext } from '@ferretry/kernel/contract';
+import type { ApiResponse, CallContext } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   FERRET_WAKE_KEY,
@@ -36,6 +36,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const signalHost: FerretSignalHost = {
     ready,
     record: ferret => registry.get(ferret),
+    finishedAt: ferret => registry.summary(ferret)?.finishedAt,
     resolve: resolveFerret,
     waitingOf: ferret => registry.waitingOf(ferret),
     workingOf: ferret => registry.workingOf(ferret),
@@ -66,9 +67,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       await kernel.state.write(FerretSummaryFiles, new TextEncoder().encode(text), ferret);
     },
     history: appendHistory,
-    // `signal done` is the ferret ending on its own word: its cause is `completed`, not a stop.
-    stop: async (ferret, reason) =>
-      await service.stop(ferret, 'now', reason, { kind: 'completed' }, { kind: 'ferret', id: ferret }),
+    // `signal done` is the ferret ending on its own word (`completed`); a failure by `signal help` is a plain `stopped`.
+    stop: async (ferret, reason, end) =>
+      await service.stop(ferret, 'now', reason, { kind: end }, { kind: 'ferret', id: ferret }),
   };
   const signalRepository = new FerretSignalRepository(signalHost);
   const signalService = new SessionSignalService({
