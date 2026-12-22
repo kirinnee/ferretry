@@ -16,11 +16,15 @@ test.each(['success', 'fingerprint-rejected', 'load-failed'] as const)(
       unconfirmed: () => void seen.push('unconfirmed'),
     });
     const info = h.fs.info;
+    let firstInfo = true;
     h.fs.info = async path => {
-      seen.push('info');
-      entered.resolve();
-      await release.promise;
-      if (mode === 'fingerprint-rejected') throw new Error('fingerprint unavailable');
+      if (firstInfo) {
+        firstInfo = false;
+        seen.push('info');
+        entered.resolve();
+        await release.promise;
+        if (mode === 'fingerprint-rejected') throw new Error('fingerprint unavailable');
+      }
       return await info(path);
     };
     if (mode === 'load-failed') {
