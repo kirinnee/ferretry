@@ -758,11 +758,18 @@ about the connecting process, never claimed by it (`SO_PEERCRED` for the pid, `/
 connection are non-blocking and close-on-exec, and each flag is **read back** after it is set: a descriptor that would
 block refuses to open, because it would stop the daemon's main thread.
 
-**The run folder is held, and docker is given paths through the daemon's descriptor.** The scratch folder is opened once and
-kept open. The caller gives docker `PATH`, `DOCKER_CONFIG`, the helper entry and the socket path spelled
-`/proc/<daemon pid>/fd/<n>/…` (`ScratchDirectory.anchored`), so renaming or swapping the folder's own name, or any folder
-above it, changes nothing docker resolves. The descriptor stays open until docker has ended, then the folder is closed.
-There is no fallback to the plain path: a folder that cannot be reached that way refuses to seal.
+**The run folder, the program and `config.json` are held, and docker is given paths through the daemon's descriptors.** The scratch
+folder is opened once and kept open. The channel opens the bound helper program once too (read-only, compared with the identity it
+had when it was bound) and, for each file the caller declares (docker's `config.json`), makes a memory file (`memfd`) sealed
+against writing, growing, shrinking and further sealing. All of them are close-on-exec, and the flag is read back. The caller
+gives docker `PATH`, `DOCKER_CONFIG`, the helper entry and the socket path spelled `/proc/<daemon pid>/fd/<n>/…`
+(`ScratchDirectory.anchored`), so renaming or swapping the folder's own name, or any folder above it, changes nothing docker
+resolves; the helper entry is a link whose text is exactly `/proc/<daemon pid>/fd/<m>` (`HelperChannel.program`), so the kernel
+starts the very file that was bound, whatever its path was renamed to; and `docker-config/config.json` is a link to a sealed
+memory file the same way. **The channel's deadline only stops it listening and delivering; every one of these descriptors stays
+open until the caller's `close()`, after docker has ended**, because a descriptor number that was closed could be given to
+another file, which docker would then start or read through the old path. There is no fallback to a plain path: a folder, a
+program or a file that cannot be reached that way refuses to seal.
 
 Bytes go to a peer only when **all** of these hold, at **three looks** (before a byte is read, after its request, and after
 the caller's answer, right before the write):
@@ -787,27 +794,63 @@ the caller's answer, right before the write):
 pid, a parent and a start time all survive an `exec`: a program put in the helper's place could set up its own standard
 output, or share the connection, and then run the genuine file. What is true instead: **if nothing docker could start was
 changed from before docker started until the bytes are written, docker's child IS the genuine helper from its first
-instruction, so it opened its own connection, and its output goes to docker.** "Nothing docker could start" is the run
-folder: after the caller's last write, `seal()` records device, inode and change time (nanoseconds) of the folder, each
-directory, the helper entry and each file; **then** checks what is there (the entry is a link whose text is the bound
-program's path and whose target is that file; `config.json` has exactly the expected bytes), so a change made before the
-record is seen too; and returns only after the clock tick of the newest recorded time has passed (20 ms), so a later change
-is always stamped later. docker may start only after it returns. At every look the same facts are read again and **any
-difference refuses with `folder`**; a folder changed and changed back moves a change time and is refused.
-The assumptions the argument rests on: (1) the filesystem stamps a change time on every rename, link, unlink and write,
-with a clock not behind this process's by more than the tick waited; (2) the folder's content changes only through names in
-it — a same-user process that writes the daemon's memory or descriptors has the token without this channel (the same-user
-limit below); (3) the arguments and environment the kernel reads from `/proc` are the ones docker started the helper with
-(they are read-only to the process after exec). The folder is reached by docker only through the held descriptor, which is
-what makes a renamed parent harmless: without it a parent swapped and put back would leave the seal looking whole.
+instruction, so it opened its own connection, and its output goes to docker.** "Nothing docker could start" is three things.
+(a) **The program:** the entry is a link to the daemon's own descriptor of the bound file, so the program is not looked up by
+a path anyone can swap; `verify()` still catches bytes changed in place, because that moves the change time. (b) **`config.json`:**
+a sealed memory file, which the kernel keeps unchangeable: it refuses the write seal while ANY writable mapping of it exists,
+and refuses a writable mapping once it is sealed, so no descriptor or mapping opened before the seal can change what docker
+reads, and a change that is put back cannot happen either. The seals are read back and a missing one refuses; if the file cannot be
+made, `seal()` refuses. (c) **The names:** after the caller's last write, `seal()` records device, inode and change time
+(nanoseconds) of the folder, each directory, the helper entry and each file; waits out the clock tick of the newest recorded
+time (20 ms; it waits at most 250 ms and refuses when the time is further ahead, which means the clock was set back);
+**lists the run folder and every sealed folder and refuses any name that was not declared** (`h.sock` and the caller's
+`HOME` are; that folder must be empty and real, and docker starts and reads nothing from it, because `DOCKER_CONFIG` is set and
+its plugins come from the config folder and the root-owned system folders); checks what is there; and records again. docker may start only after it
+returns. At every look the same facts are read again and **any difference refuses with `folder`**; a folder changed and changed
+back moves a change time and is refused.
+
+**What each step rests on — every assumption, written down.**
+
+1. **Docker is genuine.** It is the program the caller bound with `bindProgram`, which takes only a root-owned path for docker.
+2. **System plugin folders are root's.** Docker's own plugin folders under `/usr` and the Nix store are root-owned, and `PATH` is
+   the sealed `bin` folder only.
+3. **Docker's working directory is the anchored folder**, since a helper name with a slash is resolved from it.
+4. **Docker's standard output is not a terminal** (its hooks and plugins need one).
+5. **The caller gives an EXACT value for every environment name** (`PATH`, `DOCKER_CONFIG`, `HOME`, `DOCKER_HOST`, the socket
+   variable). A name listed without a value accepts any value, and so the caller must not list one for these.
+6. **The folder, the program and the sealed files stay held until docker has ended.** The caller's `close()` ends them. If the
+   folder is closed early, every look throws and the peer is refused.
+7. **An install the user can write is trusted as it was when bound.** `bindProgram` also accepts the client beside the daemon
+   (`~/.local/bin`). Replaced BEFORE it was bound, or its bytes changed through a mapping made earlier, it is not seen: the
+   trust there is the trust in the install itself.
+8. **The clock.** The filesystem stamps a change time on every rename, link, unlink and ordinary write, with a clock not behind
+   this process's by more than the tick waited. It does NOT stamp every write: a write through a shared writable memory mapping may
+   leave the change time alone, which is why `config.json` is a sealed memory file and not a file this seal watches.
+9. **Only names inside the folder change its content.** A same-user process that writes the daemon's memory or descriptors has the
+   token without this channel (the same-user limit below).
+10. **The daemon stays dumpable**, so docker can open `/proc/<daemon pid>/fd/<n>`; the daemon looking at itself cannot prove that
+    for docker, so a docker that cannot fails closed.
+11. **Docker writes no name into a sealed folder** during a push or a pull; if it did, the seal would see it and refuse (nothing is
+    delivered).
+12. **The arguments and environment read from `/proc` are not the proof.** They are the process's own memory, and a process can
+    rewrite them after it started. The argument above does not need them to be read-only: it rests on the program being the genuine
+    file from its first instruction (the held descriptor and the seal), and the arguments and environment are a further check.
+
+**What is proved, and what is not.** A docker **client** 29.6.2 (the repo's pinned nixpkgs, no Engine) on Linux read a
+`config.json` through a link to a sealed memory file by `/proc/<pid>/fd/<dir>/docker-config/config.json`, and started the
+compiled `fy` through a link whose text was `/proc/<pid>/fd/<m>` with the folder above `fy` swapped for a look-alike. A docker
+that talks to an Engine and pulls after the helper answers is **not** proved here; Accounts proves it against a fake Engine.
 
 A check that fails, **or cannot be made**, refuses: nothing falls back, the peer gets nothing, and the refusal is told by
 **reason code only** (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `arguments`, `environment`, `folder`,
 `request`, `server`, `deliveries`, `closed`, `busy`, `timeout`, `unserved`) to the caller and to the kernel log with the
 plugin's name — the first of a code and then each power of two with its count, not one line per connection. A wrong peer is
-closed before a byte is read. One connection has **one time limit** (5 s, reading and the caller's answer together), at
-most **8** are open, and `close()` and the deadline end every open one (the deadline is 10 minutes at most) and remove the
-socket file the channel made. **Declared gap:** the refusal reaches the kernel log and the caller's own callback, not yet a
+closed before a byte is read, and a peer is judged **in stages**: its uid first (nothing is read for another uid), then its parent
+and start time (`stat`), then the file it runs and the folder; only a peer that passed those has its `cmdline` and `environ` read,
+which are the process's own memory. One connection has **one time limit** (5 s) that **ends the connection**: when it runs out
+the descriptor closes and the slot is free, whether the peer is silent, slow or not reading, a fact read is stuck, or the caller's
+answer has not come, and the refusal is `timeout` (a close during the answer is `closed`). At most **8** connections are open,
+and `close()` and the deadline end every open one (the deadline is 10 minutes at most) and remove the socket file the channel made. **Declared gap:** the refusal reaches the kernel log and the caller's own callback, not yet a
 Gate audit kind of its own (`helper.refused`).
 
 **Declared gap: another process of the same user can open a process's pipes through `/proc/<pid>/fd`.** That is a
