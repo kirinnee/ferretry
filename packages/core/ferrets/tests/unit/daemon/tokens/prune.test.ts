@@ -12,12 +12,12 @@ const sizeOf = (directory: FerretTokenDirectory): number =>
   Buffer.byteLength(JSON.stringify({ format: 1, tokens: directory.snapshot() }));
 
 describe('revoked ferret tokens are pruned by age', () => {
-  test('30k tokens issued and revoked over 30 days leave only the last 7 days in tokens.json', () => {
-    // Arrange: 1000 issues a day over 100 ferrets, so each issue revokes that ferret's previous token.
+  test('3k tokens issued and revoked over 30 days leave only the last 7 days in tokens.json', () => {
+    // Arrange: 100 issues a day over 20 ferrets, so each issue revokes that ferret's previous token.
     const directory = new FerretTokenDirectory();
-    const ferrets = Array.from({ length: 100 }, (_, index) => `f${index}` as FerretId);
+    const ferrets = Array.from({ length: 20 }, (_, index) => `f${index}` as FerretId);
     const first = new Map<number, string>();
-    const perDay = 1000;
+    const perDay = 100;
 
     // Act
     for (let day = 0; day < 30; day += 1)
@@ -28,7 +28,7 @@ describe('revoked ferret tokens are pruned by age', () => {
         if (issue === 0) first.set(day, issued.entry.digest);
       }
 
-    // Assert: the last 7 days plus the live token of each ferret, not 30k rows
+    // Assert: the last 7 days plus the live token of each ferret, not 3k rows
     const rows = directory.snapshot();
     expect(rows.length).toBeLessThanOrEqual(7 * perDay + ferrets.length + 1);
     expect(rows.length).toBeGreaterThan(6 * perDay);

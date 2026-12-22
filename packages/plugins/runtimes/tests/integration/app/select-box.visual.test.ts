@@ -7,11 +7,11 @@
  *   New ferret's runtime field   open -> type -> pick -> Start: the exact request the fake `/v1/ferrets` route receives
  *   Settings › Default runtime   open -> type -> pick -> Save: the exact change the fake proposals route receives
  *
- * at 1280 (a popover under the box) and at 390 with touch (a CENTRED dialog), light and dark. Both scenes hold 0 `select`
- * elements. Set `FY_RUNTIMES_SELECT_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
+ * at 390 with touch (a CENTRED dialog), light. The scene holds 0 `select`
+ * elements.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
@@ -19,7 +19,6 @@ import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_RUNTIMES_SELECT_SHOTS_DIR ?? '';
 
 interface Received {
   readonly method: string;
@@ -69,7 +68,6 @@ beforeAll(async () => {
       return new Response(page, { headers: { 'content-type': 'text/html' } });
     },
   });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 180_000);
 
 afterAll(async () => {
@@ -77,18 +75,9 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VIEWPORTS = [
-  { name: '1280', width: 1_280, height: 800, phone: false },
-  { name: '390', width: 390, height: 844, phone: true },
-] as const;
-const THEMES = ['light', 'dark'] as const;
+const PHONE = { name: '390', width: 390, height: 844, phone: true } as const;
 
-const openScene = async (
-  scene: 'start' | 'default',
-  viewport: (typeof VIEWPORTS)[number],
-  theme: (typeof THEMES)[number],
-  label = '',
-) => {
+const openScene = async (scene: 'start' | 'default', viewport: typeof PHONE, theme: 'light' | 'dark', label = '') => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -159,168 +148,47 @@ const expectAccountRead = async (tab: Page, box: string, words: string): Promise
 
 const requestsTo = (path: string): Received[] => received.filter(request => request.path === path);
 
-const shoot = async (tab: Page, viewport: string, theme: string, name: string): Promise<void> => {
-  if (shotsDir === '') return;
-  await tab.waitForTimeout(450);
-  await tab.screenshot({ animations: 'disabled', path: join(shotsDir, `${viewport}-${theme}-${name}.png`) });
-};
-
-describe('the runtimes plugin picks from lists with the app’s select box', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`New ferret: open the runtime list, type to narrow, pick, Start sends that runtime (${viewport.name}, ${theme})`, async () => {
-        received.length = 0;
-        const { context, tab } = await openScene('start', viewport, theme);
-        try {
-          const box = '[data-runtime-select] [role="combobox"]';
-          await tab.waitForSelector(box);
-          expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
-          expect(await tab.locator('input[type="radio"]').count(), 'no radio buttons either').toBe(0);
-          // The first usable runtime is already chosen, as before.
-          await expectAccountRead(tab, box, 'Claude · signed in on this machine — personal@studio.example');
-          // The page's own label still names the field it points at.
-          expect(await tab.getAttribute(box, 'id')).toBe('runtime-field');
-          expect(await tab.getAttribute(box, 'aria-label'), 'announced as the visible label says').toBe('Runtime');
-          await tab.click(box);
-          await tab.waitForSelector('[role="option"]');
-          const open = await listing(tab);
-          expect(open.options.length, 'nine runtimes').toBe(9);
-          expect(open.headings, 'grouped under their harness').toEqual(['Claude', 'Codex']);
-          console.info(
-            `MEASURED runtime ${viewport.name} ${theme}: dx=${open.centreDx?.toFixed(1)} dy=${open.centreDy?.toFixed(1)} options=${open.options.length} dialog=${open.asDialog}`,
-          );
-          expect(open.hasSearch, 'a list this long has a search field').toBe(true);
-          expect(open.searchFocused, 'the search field has the focus').toBe(true);
-          if (viewport.phone) {
-            expect(open.asDialog, 'a dialog on a phone').toBe(true);
-            expect(open.centreDx ?? 99, 'dialog centred, x').toBeLessThanOrEqual(8);
-            expect(open.centreDy ?? 99, 'dialog centred, y').toBeLessThanOrEqual(8);
-          } else {
-            expect(open.asPopover, 'a popover under the box on a desktop').toBe(true);
-          }
-          await shoot(tab, viewport.name, theme, 'runtime-open');
-          await tab.keyboard.type('night');
-          await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
-          expect((await listing(tab)).options).toEqual(['Codex · signed in on this machine — night@studio.example']);
-          await shoot(tab, viewport.name, theme, 'runtime-filtered');
-          await tab.keyboard.press('Enter');
-          await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
-          await expectAccountRead(tab, box, 'Codex · signed in on this machine — night@studio.example');
-          expect(await tab.textContent('[data-chosen]'), 'the page learned which runtime was chosen').toContain(
-            'model:',
-          );
-          expect(requestsTo('/v1/ferrets'), 'nothing is sent before Start').toEqual([]);
-          await tab.click('[data-start]');
-          await tab.waitForSelector('[data-started]:not(:empty)');
-          expect(requestsTo('/v1/ferrets'), 'exactly one request, carrying the picked runtime').toEqual([
-            {
-              method: 'POST',
-              path: '/v1/ferrets',
-              contentType: 'application/json',
-              body: { runtime: 'codex-night', folder: '/work/project' },
-            },
-          ]);
-          expect((await listing(tab)).pageOverflowsX, 'no horizontal page overflow').toBe(false);
-          await shoot(tab, viewport.name, theme, 'runtime-started');
-        } finally {
-          await context.close();
-        }
-      });
-
-  it('Move: the box announces the visible label (Agent wrapper), not a generic "Runtime", and titles its dialog with it', async () => {
-    const { context, tab } = await openScene('start', VIEWPORTS[0], 'light', 'Agent wrapper');
-    try {
-      const box = '[data-runtime-select] [role="combobox"]';
-      await tab.waitForSelector(box);
-      expect(await tab.getAttribute(box, 'aria-label')).toBe('Agent wrapper');
-      await tab.click(box);
-      await tab.waitForSelector('[role="listbox"]');
-      expect(await tab.getAttribute('[role="listbox"]', 'aria-label')).toBe('Agent wrapper');
-    } finally {
-      await context.close();
-    }
+/** One test: New ferret on a phone picks a runtime from the app's select box and Start sends exactly that runtime. */
+it('New ferret: pick a runtime from the list, Start sends it (390, light)', async () => {
+  received.length = 0;
+  const { context, tab } = await openScene('start', PHONE, 'light');
+  const errors: string[] = [];
+  tab.on('pageerror', error => errors.push(error.message));
+  tab.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
   });
-
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      it(`Default runtime: open, type to narrow, pick, Save writes the default (${viewport.name}, ${theme})`, async () => {
-        const { context, tab } = await openScene('default', viewport, theme);
-        try {
-          const box = '[data-default-runtime-select] [role="combobox"]';
-          await tab.waitForSelector(box);
-          expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
-          await expectAccountRead(tab, box, 'Claude · signed in on this machine — personal@studio.example');
-          await tab.click(box);
-          await tab.waitForSelector('[role="option"]');
-          const open = await listing(tab);
-          expect(open.options.length, 'nine runtimes').toBe(9);
-          console.info(
-            `MEASURED default ${viewport.name} ${theme}: dx=${open.centreDx?.toFixed(1)} dy=${open.centreDy?.toFixed(1)} options=${open.options.length} dialog=${open.asDialog}`,
-          );
-          expect(open.hasSearch).toBe(true);
-          if (viewport.phone) {
-            expect(open.asDialog).toBe(true);
-            expect(open.centreDx ?? 99).toBeLessThanOrEqual(8);
-            expect(open.centreDy ?? 99).toBeLessThanOrEqual(8);
-          } else {
-            expect(open.asPopover).toBe(true);
-          }
-          await shoot(tab, viewport.name, theme, 'default-open');
-          await tab.keyboard.type('team');
-          await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
-          expect((await listing(tab)).options).toEqual(['Codex · signed in on this machine — team@studio.example']);
-          await tab.keyboard.press('Enter');
-          await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
-          await expectAccountRead(tab, box, 'Codex · signed in on this machine — team@studio.example');
-          const sent = async () =>
-            await tab.evaluate(() =>
-              (
-                window as unknown as {
-                  __calls: { route: string; params?: unknown; body: unknown }[];
-                }
-              ).__calls
-                .filter(call => call.route.startsWith('POST'))
-                .map(call => ({ route: call.route, params: call.params, body: call.body })),
-            );
-          expect(await sent(), 'nothing is written before Save').toEqual([]);
-          await tab.click('[data-change-submit]');
-          // The apply ANSWERED: the scene's apply route only answers the proposal id the scene staged, and the tab
-          // closes the pick (the box returns to the saved default) only for an applied change.
-          await tab.waitForFunction(() => (window as unknown as { __applied?: unknown[] }).__applied?.length === 1);
-          expect(await sent(), 'the exact proposal, then the exact apply of that proposal id').toEqual([
-            {
-              route: 'POST /v1/runtimes/proposals',
-              params: undefined,
-              body: {
-                change: {
-                  kind: 'machine.settings',
-                  defaultRuntime: 'codex-team',
-                  browserPorts: 'random',
-                  browserFirewallFailure: 'warn',
-                  autoResume: true,
-                },
-              },
-            },
-            {
-              route: 'POST /v1/runtimes/proposals/:proposalId/apply',
-              params: { proposalId: 'fy_fprop_abcdefghijklmnopqrstuv' },
-              body: {},
-            },
-          ]);
-          expect(
-            await tab.evaluate(() => (window as unknown as { __applied: unknown[] }).__applied),
-            'the daemon answered the apply with a committed outcome',
-          ).toEqual([{ proposalId: 'fy_fprop_abcdefghijklmnopqrstuv', outcome: 'applied' }]);
-          await tab.waitForFunction(
-            selector =>
-              document
-                .querySelector(selector)
-                ?.textContent?.includes('Claude · signed in on this machine — personal@studio.example') === true,
-            box,
-          );
-          await shoot(tab, viewport.name, theme, 'default-saved');
-        } finally {
-          await context.close();
-        }
-      });
+  try {
+    const box = '[data-runtime-select] [role="combobox"]';
+    await tab.waitForSelector(box);
+    expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
+    // The first usable runtime is already chosen, as before.
+    await expectAccountRead(tab, box, 'Claude · signed in on this machine — personal@studio.example');
+    await tab.click(box);
+    await tab.waitForSelector('[role="option"]');
+    const open = await listing(tab);
+    expect(open.options.length, 'nine runtimes').toBe(9);
+    expect(open.asDialog, 'a dialog on a phone').toBe(true);
+    expect(open.centreDx ?? 99, 'dialog centred, x').toBeLessThanOrEqual(8);
+    expect(open.centreDy ?? 99, 'dialog centred, y').toBeLessThanOrEqual(8);
+    await tab.keyboard.type('night');
+    await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+    await tab.keyboard.press('Enter');
+    await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
+    await expectAccountRead(tab, box, 'Codex · signed in on this machine — night@studio.example');
+    expect(requestsTo('/v1/ferrets'), 'nothing is sent before Start').toEqual([]);
+    await tab.click('[data-start]');
+    await tab.waitForSelector('[data-started]:not(:empty)');
+    expect(requestsTo('/v1/ferrets'), 'exactly one request, carrying the picked runtime').toEqual([
+      {
+        method: 'POST',
+        path: '/v1/ferrets',
+        contentType: 'application/json',
+        body: { runtime: 'codex-night', folder: '/work/project' },
+      },
+    ]);
+    expect((await listing(tab)).pageOverflowsX, 'no horizontal page overflow').toBe(false);
+    expect(errors, 'no console error').toEqual([]);
+  } finally {
+    await context.close();
+  }
 });

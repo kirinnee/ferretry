@@ -111,14 +111,9 @@ interface SendPart {
 
 export interface SendMessageRequest {
   readonly id: SessionId;
-  /**
-   * The caller's idempotency key, from the request-id header the client already sends.
-   *
-   * It is the whole protection against a retried request whose first answer was lost in transit: a
-   * send is the one write in this daemon that a duplicate makes visibly, expensively wrong — the
-   * agent reads the same instruction twice and acts on it twice.
-   */
+  /** The caller's request ID prevents typing the same instruction twice after an answer is lost. */
   readonly sendId: string;
+  readonly retryOf?: string | undefined;
   readonly message: string;
   readonly attachmentIds?: readonly string[] | undefined;
   /** Stop the active turn first, rather than riding the harness's queue behind it. */

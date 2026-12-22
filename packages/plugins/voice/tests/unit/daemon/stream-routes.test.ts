@@ -19,6 +19,7 @@ import { auditActorOf, sentAuditDraft, sentRecorder, voiceStreamAccept } from '.
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { fakeCodecs } from '../../support/daemon/stream-codec.ts';
 import manifest from '../../../manifest.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 const refused = (url: URL): Response => new Response(`no ${url.pathname}`, { status: 503 });
 const host = async () =>
@@ -246,7 +247,7 @@ describe('voice chat needs fleet.use as well as voice.use (review 2481, blocking
       { kind: 'host' },
       's1',
     )('fer-1');
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await nextTurn();
     expect(said).toEqual(['voice.stream.audit_failed']);
   });
 });

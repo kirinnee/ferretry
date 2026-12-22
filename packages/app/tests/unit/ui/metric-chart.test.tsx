@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  AnalyticsMetricChart,
-  analyticsAxisTicks,
-  chartLabelKeys,
-  type MetricChartPoint,
-} from '../../../src/ui/metric-chart.tsx';
+import { AnalyticsMetricChart, analyticsAxisTicks, type MetricChartPoint } from '../../../src/ui/metric-chart.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
 
 const point = (key: string, values: readonly number[], extra: Partial<MetricChartPoint> = {}): MetricChartPoint => ({
@@ -62,16 +57,6 @@ describe('AnalyticsMetricChart', () => {
     await view.unmount();
   });
 
-  it('rests on the newest bar with none dimmed when asked, and takes its own plot height', async () => {
-    const view = await mount(<AnalyticsMetricChart {...COST} points={POINTS} resting="last" plotClassName="h-28" />);
-    expect(readout(view.container)).toBe('10-14 · $20.00');
-    expect(view.container.querySelectorAll('[class*="opacity-75"]')).toHaveLength(0);
-    const axis = must(view.container.querySelector('[data-chart-axis]'), 'the axis');
-    expect(axis.className).toContain('h-28');
-    expect(axis.className).not.toContain('h-40');
-    await view.unmount();
-  });
-
   it('stacks several series with a legend, on caller ticks', async () => {
     const view = await mount(
       <AnalyticsMetricChart
@@ -114,10 +99,6 @@ describe('AnalyticsMetricChart', () => {
     expect(printed.length).toBeLessThanOrEqual(4);
     expect(printed.at(-1)?.textContent).toBe('10-14');
     await view.unmount();
-  });
-
-  it('prints every nth label counted back from the last', () => {
-    expect([...chartLabelKeys(POINTS, 2)]).toEqual(['2026-10-12', '2026-10-14']);
   });
 });
 

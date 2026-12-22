@@ -1,3 +1,4 @@
+import type { OwnerValues } from '@ferretry/core-gate/contract';
 /**
  * THE PASSKEY STEP-UP SURFACE (`docs/design/zero-trust.md` B2).
  *
@@ -197,6 +198,7 @@ export function stepUpRoutes(
    */
   onRegistrationSent?: (note: Omit<PasskeyRefusalNote, 'reason'> & { readonly outcome: string }) => void,
   onBrowserFailure?: (note: PasskeyFailureReport & { readonly deviceId: string }) => Promise<void>,
+  ownerValues?: Pick<OwnerValues, 'subjectOf'>,
 ): readonly ApiRoute[] {
   const answer = async <T>(
     context: RouteContext,
@@ -342,6 +344,24 @@ export function stepUpRoutes(
             context,
             await service.stepUpOptions(caller(context), body.origin, body.act, stage, challenge),
             value => StepUpOptionsSchema.parse(value),
+          );
+        }
+        if (body.act === STEP_UP_ACTS.revealValue || body.act === STEP_UP_ACTS.exportAccounts) {
+          const device = sessionDevice(context)?.deviceId;
+          const bound =
+            device === undefined || body.subject === undefined
+              ? undefined
+              : ownerValues?.subjectOf(body.subject, device, body.act);
+          if (bound === undefined)
+            return errorResponse(
+              404,
+              body.act === STEP_UP_ACTS.exportAccounts
+                ? 'That export expired or was already used.'
+                : 'That reveal expired or was already used.',
+              'stage_not_found',
+            );
+          return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
+            StepUpOptionsSchema.parse(value),
           );
         }
         return answer(

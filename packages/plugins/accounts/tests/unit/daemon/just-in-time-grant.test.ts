@@ -749,3 +749,23 @@ function slowOpenCheck(w: ReturnType<typeof world>) {
   };
   return { release, entered };
 }
+
+it('binds a registry yes and its lease to the exact host shown, never another destination on the same sign-in', async () => {
+  const w = world();
+  const first = { ...chain('registry', GOOGLE), registry: 'registry.first.example' };
+  const second = { ...first, registry: 'registry.second.example' };
+  const card = asked(await w.grants.need('f1', first));
+  const raised = w.open()[0]?.full;
+  should(JSON.stringify(raised)).containEql(first.registry);
+  should(JSON.stringify(raised)).not.containEql(second.registry);
+  should((await w.grants.need('f1', second)).kind).equal('unavailable');
+  const answer = await w.grants.answer(who(GOOGLE, 'f1', 'registry'), card, true, false);
+  should(answer.kind).equal('granted');
+  should(w.ledger.list(w.state.now)[0]?.registry).equal(first.registry);
+  should(w.grants.lease('f1', first)()).equal(true);
+  should(w.grants.lease('f1', second)()).equal(false);
+  should(w.grants.lease('f1', chain('registry', GOOGLE))()).equal(false);
+  const other = await w.grants.need('f1', second);
+  should(other.kind).equal('asked');
+  should(w.grants.lease('f1', second)()).equal(false);
+});

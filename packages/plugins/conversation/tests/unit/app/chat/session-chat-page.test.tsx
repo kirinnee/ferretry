@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   createLiveActivityHub,
   deviceControls,
@@ -37,6 +37,7 @@ ensureDom();
  */
 // Taken before the mock replaces the module's binding, or the mock would call itself.
 const { useSharedDraft: realUseSharedDraft, ...otherSharedDraftExports } = realSharedDraft;
+const realSharedDraftExports = { ...realSharedDraft };
 const clearGate: { current: Promise<undefined> | undefined } = { current: undefined };
 mock.module('../../../../app/composer/use-shared-draft.ts', () => ({
   ...otherSharedDraftExports,
@@ -50,6 +51,11 @@ mock.module('../../../../app/composer/use-shared-draft.ts', () => ({
     };
   },
 }));
+
+// Every unit file shares one process: the real module is put back after this file, or every later file gets the gated hook.
+afterAll(() => {
+  mock.module('../../../../app/composer/use-shared-draft.ts', () => realSharedDraftExports);
+});
 
 /**
  * THE CHAT: one ferret's conversation and the slots the rest of its screen is drawn in. Today's suite drove the whole
