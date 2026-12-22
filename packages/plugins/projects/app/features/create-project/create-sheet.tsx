@@ -55,7 +55,7 @@ export function CreateSheet({ onClose, children }: CreateSheetProps) {
           </button>
         </div>
         <div
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden [&_.fy-spf]:min-h-0 [&_.fy-spf__footer]:sticky [&_.fy-spf__footer]:bottom-0 [&_.fy-spf__footer]:z-10"
+          className={`flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden [&_.fy-spf]:min-h-0 ${phone ? '' : '[&_.fy-spf]:[--spf-fill:var(--surface)]'} [&_.fy-spf__footer]:sticky [&_.fy-spf__footer]:bottom-0 [&_.fy-spf__footer]:z-10 [scroll-padding-block-end:120px]`}
           data-create-body=""
         >
           {children}

@@ -136,3 +136,46 @@ export async function footerButtons(tab: Page, footer = '[data-step-footer]'): P
     return buttons.sort((a, b) => a.x - b.x);
   }, footer);
 }
+
+/**
+ * Tabs through the page (at most `stops` presses) and names every focused control that sits FULLY under the stuck footer, which the
+ * browser's own scroll-into-view leaves there unless the scroll box keeps room (`scroll-padding`). Empty when none is hidden.
+ */
+export async function hiddenFocusStops(tab: Page, stops = 40, footer = '[data-step-footer]'): Promise<string[]> {
+  const hidden: string[] = [];
+  await tab.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (let at = 0; at < stops; at += 1) {
+    await tab.keyboard.press('Tab');
+    const found = await tab.evaluate(selector => {
+      const el = document.activeElement;
+      const bar = document.querySelector(selector);
+      if (
+        el === null ||
+        el === document.body ||
+        bar === null ||
+        bar.contains(el) ||
+        el.closest('[data-step-page]') === null
+      )
+        return null;
+      const box = el.getBoundingClientRect();
+      const barBox = bar.getBoundingClientRect();
+      // Only a footer that is drawn over the page (stuck) can hide a control; a footer in flow cannot.
+      if (getComputedStyle(bar).position !== 'sticky') return null;
+      const covered = box.width > 0 && box.height > 0 && box.top >= barBox.top - 0.5;
+      return covered
+        ? `${el.tagName.toLowerCase()} '${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}' at ${Math.round(box.top)}, footer starts at ${Math.round(barBox.top)}`
+        : null;
+    }, footer);
+    if (found !== null) hidden.push(found);
+  }
+  return hidden;
+}
+
+/**
+ * Waits until the page on screen is SETTLED: a step page's main button counts a pointer press only once its page has been on screen for
+ * 500 ms (`use-press-settle.ts`; the frame sets `data-settled` then, with no change a person can see). Every test that presses a stepper
+ * page's main button as soon as it arrives calls this first, never a loose sleep.
+ */
+export async function pageSettled(tab: Page, timeout = 15_000): Promise<void> {
+  await tab.waitForSelector('[data-step-page][data-settled]', { state: 'attached', timeout });
+}
