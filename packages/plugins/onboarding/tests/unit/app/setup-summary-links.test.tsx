@@ -5,7 +5,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted, mount, must } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import { SetupSummary } from '../../../app/features/setup-flow/setup-summary.tsx';
+import { DefaultsSummary } from '../../../app/features/setup-flow/defaults-summary.tsx';
+import { leftToFinish, SetupSummary } from '../../../app/features/setup-flow/setup-summary.tsx';
 import type { SummaryStep } from '../../../app/views/steps-screen.tsx';
 
 ensureDom();
@@ -36,5 +37,36 @@ describe('the closing page links a page left for later to the place that holds i
     const link = must(view.container.querySelector('[data-onboarding-later-link="access"]'), 'the passkey row link');
     expect(link.getAttribute('href')).toBe(`/d/${A}/settings/access/security`);
     expect(link.getAttribute('href')).not.toContain('/settings/device');
+  });
+
+  it('the machine\'s speech engine and this device\'s microphone are two names on the page: "Still to finish: Voice" never sits above "Voice: Off" with a tick', async () => {
+    const machineVoice: SummaryStep = {
+      plugin: 'voice',
+      id: 'machine',
+      title: 'Voice on this machine',
+      group: 'Voice',
+      state: 'later',
+    };
+    const deviceVoice: SummaryStep = {
+      plugin: 'voice',
+      id: 'voice',
+      title: 'Voice',
+      group: 'Voice',
+      state: 'done',
+      phase: 'client',
+      asked: false,
+    };
+    const steps = [machineVoice, deviceVoice];
+    // The heading names the machine's step by its group...
+    expect(leftToFinish(steps)).toEqual(['Voice']);
+    // ...and the list below names this device's microphone differently.
+    view = await mount(
+      <RouterProvider>
+        <DefaultsSummary daemon={A} steps={steps} />
+      </RouterProvider>,
+    );
+    const name = must(view.container.querySelector('#dr-voice\\.voice-name'), 'the row name').textContent;
+    expect(name).toBe('Voice on this device');
+    expect(name).not.toBe(leftToFinish(steps)[0]);
   });
 });

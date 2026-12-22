@@ -147,6 +147,16 @@ export default definePlugin({
           "milliseconds, fixed kind words and the short names Context already shows; no command line, message text or path ever left Conversation's reader",
         ),
       }),
+      route('GET /v1/ferrets/:ferretId/time/pack', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a lead's and its helpers' times and token cost" },
+        guard: none(
+          'milliseconds, fixed kind words and the names Ferrets already shows; a ferret reads its own lineage only, no command line, message text or path',
+        ),
+      }),
       route('GET /v1/usage/cost', {
         minimum: 'operator',
         caller: 'any',

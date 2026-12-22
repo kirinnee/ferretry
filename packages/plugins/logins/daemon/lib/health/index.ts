@@ -28,7 +28,7 @@ export interface HealthDeps {
   readonly catalog: Pick<FleetCredentialCatalog, 'entries' | 'entry'>;
   readonly status: Pick<CredentialStatusService, 'healthRead'>;
   /** Renews one login with its harness's own command, to its end, and says what it came to (`renewAhead`): shares the per-credential lock. */
-  readonly renew: (id: string) => Promise<RenewOutcome>;
+  readonly renew: (id: string, signal: AbortSignal, canStart?: () => boolean) => Promise<RenewOutcome>;
   /** Drops the kept logins list, so the next read shows the counter and ended level just stored. */
   readonly forgetLists: () => void;
   /** Where the counter and ended level are kept (an adapter over the kernel's state port, built by `build`). */
@@ -99,12 +99,20 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
           ...(expiresAt === undefined ? {} : { expiresAt }),
         };
       },
-      liveFerrets: async id => {
+      liveFerrets: async (id, except) => {
         const api = ferrets();
         if (api === undefined) return undefined;
-        return await liveFerretsOn(api, id);
+        return await liveFerretsOn(api, id, except);
       },
-      refresh: id => deps.renew(id),
+      // Not `entryOf`: a catalog that throws is "could not look it up", which the door refuses, never "no such login".
+      // `entry` itself throws for an unknown id, so the list is searched: only a real failure throws here.
+      find: async id => {
+        const entry = (await deps.catalog.entries()).entries.find(candidate => candidate.id === id);
+        return entry === undefined
+          ? undefined
+          : { id: entry.id, harness: entry.resolution.harness, owned: ownedStore(entry) };
+      },
+      refresh: (id, signal, canStart) => deps.renew(id, signal, canStart),
       marks: {
         ended: async (loginId, signIn, reason) => {
           await ferrets()?.markLoginEnded?.(loginId, signIn, reason);

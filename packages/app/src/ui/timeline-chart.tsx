@@ -9,13 +9,24 @@
  *
  * Nothing is told by colour alone: striped means waiting, ✕ means failed (both in the legend). Colours are the caller's tokens.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import { useTimelineGestures } from './timeline-chart-gestures.ts';
 import { TimelineLaneView } from './timeline-chart-lane.tsx';
 import {
   axisTicks,
   clampWindow,
   dragOverview,
+  droppedTicks,
   grabOffset,
   isWhole,
   overviewBlocks,
@@ -54,8 +65,8 @@ export interface TimelineChartProps {
   readonly minSpan?: number;
   /** Bars of every other group are dimmed. */
   readonly dimGroup?: string | null;
-  /** What the strip over the whole length is drawn from, when that is not the first lane (a chart that draws a finer picture of part of it). */
-  readonly overview?: readonly OverviewBar[];
+  /** What the strip over the whole length is drawn from, when that is not the first lane (a chart that draws a finer picture of part of it); `false`: no strip. */
+  readonly overview?: readonly OverviewBar[] | false;
   /** What the range line calls the whole length when all of it is in view (default "All of it"). */
   readonly wholeWord?: string;
   /** Say what solid, striped and ✕ mean under the chart (default); a chart that draws none of them leaves it off. */
@@ -92,10 +103,12 @@ export function TimelineChart(props: TimelineChartProps) {
   const strip = useRef<HTMLDivElement | null>(null);
   const grab = useRef<number | undefined>(undefined);
   const lanePx = useElementWidth(area);
+  const axis = useRef<HTMLDivElement | null>(null);
+  const [dropped, setDropped] = useState<readonly number[]>([]);
 
   const byKey = useMemo(() => new Map(lanes.flatMap(lane => lane.bars.map(bar => [bar.key, bar] as const))), [lanes]);
   const blocks = useMemo(
-    () => overviewBlocks(props.overview ?? lanes[0]?.bars ?? [], length),
+    () => overviewBlocks(props.overview === false ? [] : (props.overview ?? lanes[0]?.bars ?? []), length),
     [props.overview, lanes, length],
   );
 
@@ -144,6 +157,20 @@ export function TimelineChart(props: TimelineChartProps) {
   // As many labels as fit side by side with room between them, judged by the longest the axis will write.
   const labelPx = Math.max(formatAxis(window.from).length, formatAxis(window.to).length) * 6.6 + 24;
   const ticks = axisTicks(window, lanePx > 0 ? Math.max(1, Math.min(6, Math.floor(lanePx / labelPx) - 1)) : 6);
+
+  // Axis labels are measured as drawn and the ones that would touch are left out (they stay in the layout, so what is measured stays true).
+  const tickKey = `${ticks.join(',')}|${String(lanePx)}`;
+  useLayoutEffect(() => {
+    const row = axis.current;
+    if (row === null || tickKey === '') return;
+    const base = row.getBoundingClientRect().left;
+    const boxes = [...row.children].map(child => {
+      const box = child.getBoundingClientRect();
+      return { left: box.left - base, right: box.right - base };
+    });
+    const next = droppedTicks(boxes, 10);
+    setDropped(previous => (previous.join() === next.join() ? previous : next));
+  }, [tickKey]);
 
   const onCursor = useCallback(
     (laneKey: string, bar: TimelineBar): void => {
@@ -254,61 +281,64 @@ export function TimelineChart(props: TimelineChartProps) {
           </button>
         </span>
       </div>
-      <div
-        aria-label="The part of the timeline on screen. Arrow keys move it, up and down zoom."
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={Math.round(((window.from + window.to) / 2 / Math.max(length, 1)) * 100)}
-        aria-valuetext={`${formatAxis(window.from)} to ${formatAxis(window.to)}`}
-        className="fy-tl-overview"
-        onKeyDown={overviewKey}
-        onPointerDown={event => {
-          const at = overviewAt(event);
-          grab.current = grabOffset(window, length, at);
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          onWindow(dragOverview(window, length, at, grab.current));
-        }}
-        onPointerMove={event => {
-          if (event.buttons === 0 && event.pointerType === 'mouse') return;
-          if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
-          onWindow(dragOverview(window, length, overviewAt(event), grab.current));
-        }}
-        ref={strip}
-        role="slider"
-        tabIndex={0}
-      >
-        {blocks.map(block => (
-          <i
+      {props.overview === false ? null : (
+        <div
+          aria-label="The part of the timeline on screen. Arrow keys move it, up and down zoom."
+          aria-valuemax={100}
+          aria-valuemin={0}
+          aria-valuenow={Math.round(((window.from + window.to) / 2 / Math.max(length, 1)) * 100)}
+          aria-valuetext={`${formatAxis(window.from)} to ${formatAxis(window.to)}`}
+          className="fy-tl-overview"
+          onKeyDown={overviewKey}
+          onPointerDown={event => {
+            const at = overviewAt(event);
+            grab.current = grabOffset(window, length, at);
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            onWindow(dragOverview(window, length, at, grab.current));
+          }}
+          onPointerMove={event => {
+            if (event.buttons === 0 && event.pointerType === 'mouse') return;
+            if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
+            onWindow(dragOverview(window, length, overviewAt(event), grab.current));
+          }}
+          ref={strip}
+          role="slider"
+          tabIndex={0}
+        >
+          {blocks.map(block => (
+            <i
+              aria-hidden="true"
+              className="fy-tl-block"
+              data-alt={block.alt ? '' : undefined}
+              data-striped={block.striped ? '' : undefined}
+              key={`${String(block.x)}:${block.tone}`}
+              style={{
+                left: `${String(block.x / 10)}%`,
+                width: `${String(block.width / 10)}%`,
+                ['--c' as string]: block.tone,
+              }}
+            />
+          ))}
+          <span
             aria-hidden="true"
-            className="fy-tl-block"
-            data-alt={block.alt ? '' : undefined}
-            data-striped={block.striped ? '' : undefined}
-            key={`${String(block.x)}:${block.tone}`}
+            className="fy-tl-window"
             style={{
-              left: `${String(block.x / 10)}%`,
-              width: `${String(block.width / 10)}%`,
-              ['--c' as string]: block.tone,
+              left: `${String((window.from / Math.max(length, 1)) * 100)}%`,
+              width: `${String((span / Math.max(length, 1)) * 100)}%`,
             }}
           />
-        ))}
-        <span
-          aria-hidden="true"
-          className="fy-tl-window"
-          style={{
-            left: `${String((window.from / Math.max(length, 1)) * 100)}%`,
-            width: `${String((span / Math.max(length, 1)) * 100)}%`,
-          }}
-        />
-      </div>
+        </div>
+      )}
       {tooMany ? (
         <p className="fy-tl-hint" data-timeline-crowded="">
           {props.crowded ?? 'Too many to read. Zoom in.'}
         </p>
       ) : null}
-      <div className="fy-tl-axis" aria-hidden="true">
+      <div className="fy-tl-axis" aria-hidden="true" ref={axis}>
         {ticks.map((tick, index) => (
           <span
             data-edge={index === 0 ? 'start' : index === ticks.length - 1 ? 'end' : undefined}
+            data-hidden={dropped.includes(index) ? '' : undefined}
             key={tick}
             style={{ left: `${String(((tick - window.from) / span) * 100)}%` }}
           >
