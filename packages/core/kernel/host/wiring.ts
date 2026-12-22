@@ -209,6 +209,8 @@ function loopHealthFor(
   return {
     pressure: machinePressure,
     disk: () => diskFreeFraction(facts, home),
+    diskSpace: () => facts.diskSpace(home),
+    machine: { cpus: facts.cpus, totalMemoryBytes: facts.totalMemoryBytes },
     ioPressure: procIoPressure(clock),
     stalls: {
       cpu: procIoPressure(clock, PROC_CPU_PRESSURE_PATH),

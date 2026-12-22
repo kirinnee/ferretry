@@ -11,6 +11,7 @@
   "exports": {
     "./contract": "./contract/index.ts",
     "./manifest": "./manifest.ts",
+    "./phones-worker": "./agent/phones/compose.ts",
     "./daemon": "./daemon/index.ts",
     "./app": "./app/index.ts",
     "./cli": "./cli/index.ts"

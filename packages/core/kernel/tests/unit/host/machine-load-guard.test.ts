@@ -117,7 +117,7 @@ describe('machine strain (what the hold stands on, and how full)', () => {
     const guard = new MachineLoadGuard();
     const hold = guard.sample(0, 0, { ...healthy, freeMemoryRatio: 0.03, loadPerCpu: 3 }, 0.02);
     expect(hold.reason).toBe('memory');
-    expect(guard.strain()).toEqual({ disk: 0.02, memory: 0.03 });
+    expect(guard.strain()).toEqual({ disk: 0.02, memory: 0.03, load: 3 });
   });
 
   test('the disk stays named through its 5%-to-6% hysteresis and is dropped once released', () => {
@@ -216,5 +216,30 @@ describe("machine pressure: the whole machine's stalls hold starts, with two lin
     const guard = new MachineLoadGuard();
     guard.sample(at(1), 0, stalled({ cpu: 12 }));
     expect(guard.pressure()?.stalls).toEqual({ cpu: 12 });
+  });
+});
+
+describe('what the strain names, whichever reason wins', () => {
+  test('load, a late loop, memory and the daemon are each named while over their own line', () => {
+    const guard = new MachineLoadGuard();
+    guard.sample(0, 2_001, { loadPerCpu: 3, freeMemoryRatio: 0.01, daemonRssBytes: 5 * 1024 ** 3 });
+    expect(guard.view().reason).toBe('daemon-memory');
+    expect(guard.strain()).toEqual({
+      diskUnread: true,
+      memory: 0.01,
+      daemonMemoryBytes: 5 * 1024 ** 3,
+      load: 3,
+      delayed: true,
+    });
+    guard.sample(1_000, 0, healthy);
+    expect(guard.strain()).toEqual({ diskUnread: true });
+  });
+
+  test('a loop slow for a full minute is delayed, a short slowness is not', () => {
+    const guard = new MachineLoadGuard();
+    guard.sample(0, 501, healthy);
+    expect(guard.strain().delayed).toBeUndefined();
+    guard.sample(60_000, 501, healthy);
+    expect(guard.strain().delayed).toBe(true);
   });
 });

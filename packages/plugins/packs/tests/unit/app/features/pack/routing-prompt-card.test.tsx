@@ -21,6 +21,7 @@ import {
   WRITING_JOB,
   WRITTEN_SUGGESTION,
 } from '../../../support/pack.ts';
+import { ChatShell } from '../../../support/chat-shell.tsx';
 import { clockAt, steeredClock } from '../../../support/timers.ts';
 import { mockUi } from '../../../support/ui-doubles.tsx';
 
@@ -41,7 +42,11 @@ const card = async (
   props: Partial<Omit<RoutingPromptCardProps, 'view' | 'state'>> = {},
 ) => {
   const state: State = { ...IDLE_ROUTING_API, ...overrides };
-  shown = await mount(<RoutingPromptCard view={view} state={state} pollMs={5} {...props} />);
+  shown = await mount(
+    <ChatShell>
+      <RoutingPromptCard daemon="laptop" view={view} state={state} pollMs={5} {...props} />
+    </ChatShell>,
+  );
   return shown.container;
 };
 
@@ -244,8 +249,8 @@ describe('the routing prompt card', () => {
     expect(textOf(job)).toContain('Routing Clean Up');
     expect(textOf(job)).toContain('codex-main');
     expect(textOf(job)).toContain('running for 1m 5s');
-    expect(must(job.querySelector('a[data-clean-up-ferret]'), 'link').getAttribute('href')).toContain(
-      RUNNING_JOB.ferret,
+    expect(must(job.querySelector('a[data-clean-up-ferret]'), 'link').getAttribute('href')).toBe(
+      `/d/laptop/ferrets/${RUNNING_JOB.ferret}/chat`,
     );
     expect(action(root, 'clean-up').disabled).toBe(true);
     await waitFor(() => root.querySelector('[data-clean-up-review]') !== null, 'the review');

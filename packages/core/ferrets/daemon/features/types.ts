@@ -1,7 +1,8 @@
 import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
-import type { DaemonContext } from '@ferretry/kernel/manifest';
+import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import type {
+  FerretChangedPayload,
   FerretIngestEvidence,
   FerretsApi,
   FerretSummary,
@@ -9,6 +10,7 @@ import type {
   Runner,
   RunnerLook,
 } from '../../contract/index.ts';
+import type { FerretRuntimeControl } from '../lib/session/runtime-control/index.ts';
 import type manifest from '../../manifest.ts';
 import type { RunnerSessionGit } from '../adapters/session/filesystem/index.ts';
 import type { SessionFilesystem } from '../lib/session/filesystem/index.ts';
@@ -84,6 +86,12 @@ export interface LateBindings {
   moves?: BuiltMoves;
   /** The ferrets whose start is waiting for the machine (the start-queue feature): a boot pass and a replayed start leave them alone. */
   startLine?: StartLine;
+  /** The runtime control of a running ferret (the runtime-control feature): the settings feature changes a ferret through it. */
+  runtimeControl?: FerretRuntimeControl;
+  /** A ferret's state changed or it stopped (the ferret-settings feature: a turn that ended applies what was queued for it). */
+  ferretChanged?: (payload: FerretChangedPayload) => void;
+  /** The `ferret_settings` tool (the ferret-settings feature). */
+  settingsTool?: ToolHandler;
 }
 
 type Daemon = DaemonContext<typeof manifest>;

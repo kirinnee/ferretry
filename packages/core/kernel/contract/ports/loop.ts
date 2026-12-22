@@ -45,6 +45,24 @@ export interface MachineStrain {
   readonly daemonMemoryBytes?: number;
   /** This sample had no usable disk reading: no opinion about the disk (not "the disk is fine"), so a consumer must not end anything on it. */
   readonly diskUnread?: true;
+  /** The machine's load per core while it is over its line (the load hold). */
+  readonly load?: number;
+  /** The loop is answering late enough to hold starts, or has been slow long enough to shed optional work. */
+  readonly delayed?: true;
+}
+
+/**
+ * How the daemon is keeping up, as numbers: the loop's own lateness and the free space of the disk Ferretry's state lives
+ * on. The same figures `/healthz` and the machine decision hold, with no folder, path or process name in them.
+ */
+export interface MachineHealth {
+  /** The 99th-percentile lateness of the recent loop ticks, in ms. */
+  readonly p99Ms: number;
+  /** How many CPU cores and how much memory the machine has, as the host reports them; absent when it cannot say (never zero). */
+  readonly cpus?: number;
+  readonly totalMemoryBytes?: number;
+  /** The state folder's disk, one snapshot at most two minutes old; absent when it was never read, is older, or the host cannot say (never zero). */
+  readonly disk?: { readonly freeBytes: number; readonly totalBytes: number };
 }
 
 /** The event loop's read-only account of its lateness and sampled machine pressure. No write or restart lever. */
@@ -64,6 +82,12 @@ export interface LoopPort extends WorkPort {
   machineHold?(): MachineHold;
   /** What {@link machineHold} stands on, with how full each is ({@link MachineStrain}). Read-only; absent where `machineHold` is. */
   machineStrain?(): MachineStrain;
+  /**
+   * How the loop and the state disk are doing right now ({@link MachineHealth}), for a page that says what slows the
+   * daemon down. Read-only, synchronous and awaiting no disk (the meter's own window and the last disk reading the kernel took); absent on a host without metrics. It
+   * does not check who asks: the route that hands it out decides that.
+   */
+  machineHealth?(): MachineHealth;
   /**
    * The total milliseconds the loop has been unable to run anything since this daemon started, through NOW (a late tick
    * that has not fired yet is counted). Never decreasing, so the blocked time over a window is the difference of two

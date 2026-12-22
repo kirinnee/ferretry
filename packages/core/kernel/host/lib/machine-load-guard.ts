@@ -96,16 +96,20 @@ export class MachineLoadGuard {
     const memory = pressure.freeMemoryRatio !== undefined && pressure.freeMemoryRatio < this.limits.minFreeMemoryRatio;
     // The machine's whole pressure counts, load average and stalls alike: another project's builds stall this one's ferrets too.
     const stall = this.stalling(pressure.stalls);
-    const load = pressure.loadPerCpu >= this.limits.maxLoadPerCpu || stall;
+    const loadHigh = pressure.loadPerCpu >= this.limits.maxLoadPerCpu;
+    const load = loadHigh || stall;
+    const holdStarts = daemonMemory || memory || load || disk || lagMs > this.limits.holdLagMs;
+    const slowLong = this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs;
+    const shedOptional = holdStarts || slowLong;
+    const delayed = lagMs > this.limits.holdLagMs || slowLong;
     this.held = Object.freeze({
       ...diskStrain,
       ...diskNote,
       ...(memory && pressure.freeMemoryRatio !== undefined ? { memory: pressure.freeMemoryRatio } : {}),
       ...(daemonMemory ? { daemonMemoryBytes: pressure.daemonRssBytes } : {}),
+      ...(loadHigh ? { load: pressure.loadPerCpu } : {}),
+      ...(delayed ? { delayed: true as const } : {}),
     });
-    const holdStarts = daemonMemory || memory || load || disk || lagMs > this.limits.holdLagMs;
-    const shedOptional =
-      holdStarts || (this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs);
     this.current = Object.freeze({
       shedOptional,
       holdStarts,
