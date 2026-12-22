@@ -144,6 +144,12 @@ export const ANALYTICS_PRICING_SETTLE_MS = 5_000;
  */
 export const ARCHIVED_READS_PER_PASS = 48;
 
+/** How many reads of an archived session may come back without a proven row before it is asked only once a day. */
+export const ARCHIVED_MISSES_BEFORE_QUIET = 3;
+
+/** How long an archived session that missed {@link ARCHIVED_MISSES_BEFORE_QUIET} times in a row waits before it is asked again. */
+export const ARCHIVED_QUIET_MS = 24 * 60 * 60_000;
+
 /** How soon a pass that stopped at its read cap is followed by the next, to keep catching up. */
 export const ANALYTICS_CATCH_UP_MS = 60_000;
 
@@ -270,7 +276,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   /** When each session's read was last refused, and under which signature. See {@link REFUSAL_RETRY_MS}. */
   private readonly refusals = new Map<string, { readonly signature: string; readonly atMs: number }>();
   /** When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. */
-  private readonly archivedMisses = new Map<string, number>();
+  private readonly archivedMisses = new Map<string, { readonly atMs: number; readonly count: number }>();
   /**
    * Passes asked for and not yet finished, including any still queued.
    *
@@ -409,9 +415,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   /**
    * The archived sessions the store holds no PROVEN row for — none, or one whose transcript could not be read (a harness still
    * loading, a reader that threw) — each read, newest first, at most {@link ARCHIVED_READS_PER_PASS} a pass; none when the source
-   * cannot read one. `left` counts those still owed. A session read without a proven row to show for it (nothing came back, the
-   * gate refused it, or its transcript was refused) waits {@link REFUSAL_RETRY_MS} before it is asked again, as a live one does,
-   * so one unreadable record never holds the front of the queue. What the map holds is pruned to the sessions still archived.
+   * cannot read one. The never-read go FIRST and the retries have only what is left of the pass's reads, so a pile of sessions with
+   * nothing to show never starves an older one of its first read. `left` counts the never-read still owed, and only those ask for
+   * the next pass soon. A session read without a proven row to show for it (nothing came back, the gate refused it, or its
+   * transcript was refused) waits {@link REFUSAL_RETRY_MS} before it is asked again, as a live one does, and a day after
+   * {@link ARCHIVED_MISSES_BEFORE_QUIET} such reads in a row. What the map holds is pruned to the sessions still archived.
    */
   private async archivedCandidates(
     archived: readonly string[],
@@ -421,28 +429,31 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   ): Promise<{ readonly found: readonly AnalyticsIngestCandidate[]; readonly left: number }> {
     const read = this.parts.candidates.candidate;
     if (read === undefined) return { found: [], left: 0 };
-    const found: AnalyticsIngestCandidate[] = [];
-    let reads = 0;
-    let left = 0;
     const still = new Set(archived);
     for (const id of this.archivedMisses.keys())
       if (!still.has(id) || stored.get(id)?.hasUsage === true) this.archivedMisses.delete(id);
+    const fresh: string[] = [];
+    const retries: string[] = [];
     for (const id of archived) {
       if (stored.get(id)?.hasUsage === true || listed.has(id)) continue;
-      const missedAt = this.archivedMisses.get(id);
-      if (missedAt !== undefined && nowMs - missedAt < REFUSAL_RETRY_MS) continue;
-      if (reads >= ARCHIVED_READS_PER_PASS) {
-        left += 1;
-        continue;
-      }
-      reads += 1;
-      // Every read is a miss until a pass stores a proven row for it (and the entry goes then): a refused transcript is asked again
-      // after the retry, a nonterminal or unreadable one likewise.
-      this.archivedMisses.set(id, nowMs);
+      const missed = this.archivedMisses.get(id);
+      if (missed === undefined) (stored.has(id) ? retries : fresh).push(id);
+      else if (
+        nowMs - missed.atMs >=
+        (missed.count >= ARCHIVED_MISSES_BEFORE_QUIET ? ARCHIVED_QUIET_MS : REFUSAL_RETRY_MS)
+      )
+        retries.push(id);
+    }
+    // The never-read go first; the retries have only what is left of the pass's reads.
+    const take = [...fresh.slice(0, ARCHIVED_READS_PER_PASS), ...retries].slice(0, ARCHIVED_READS_PER_PASS);
+    const found: AnalyticsIngestCandidate[] = [];
+    for (const id of take) {
+      // Every read is a miss until a pass stores a proven row for it (and the entry goes then).
+      this.archivedMisses.set(id, { atMs: nowMs, count: (this.archivedMisses.get(id)?.count ?? 0) + 1 });
       const candidate = await read.call(this.parts.candidates, id);
       if (candidate !== undefined) found.push(candidate);
     }
-    return { found, left };
+    return { found, left: Math.max(0, fresh.length - ARCHIVED_READS_PER_PASS) };
   }
 
   private async sweep(): Promise<AnalyticsIngestSummary> {

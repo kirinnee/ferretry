@@ -1102,7 +1102,11 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
   });
 
   /** An archive source over a clock the test moves; `asked` lists every on-demand read, in order. */
-  const timed = (extra: Partial<AnalyticsIngestionParts['candidates']>, evidence: () => TurnEvidence) => {
+  const timed = (
+    extra: Partial<AnalyticsIngestionParts['candidates']>,
+    evidence: () => TurnEvidence,
+    nudge?: (delayMs: number) => void,
+  ) => {
     let nowMs = Date.parse('2026-08-03T00:00:00.000Z');
     const asked: string[] = [];
     const store = new MemoryStore();
@@ -1121,6 +1125,7 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
       clock: { now: () => new Date(nowMs).toISOString() },
       concurrency: 2,
       rebuildRequired: false,
+      ...(nudge === undefined ? {} : { trigger: { nudge } }),
     });
     return { service, store, asked, later: (ms: number) => (nowMs += ms) };
   };
@@ -1144,6 +1149,43 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     test.later(REFUSAL_RETRY_MS);
     await test.service.ingest();
     should(test.asked).deepEqual(['a', 'a']);
+  });
+
+  it('should reach every one of 1,000 archived sessions with nothing to show, then go quiet', async () => {
+    const ids = Array.from({ length: 1_000 }, (_, index) => `n${String(index).padStart(4, '0')}`);
+    const nudges: number[] = [];
+    const test = timed(
+      { archived: () => ids },
+      () => [],
+      delay => nudges.push(delay),
+    );
+
+    // The never-read ones go first, 48 a pass with the 60 s nudge between; a retry never asks for the nudge.
+    for (let pass = 0; pass < 21; pass += 1) {
+      await test.service.ingest();
+      test.later(60_000);
+    }
+    // The last pass has 40 never-read left and spends its other 8 reads on retries.
+    should(new Set(test.asked).size).equal(1_000);
+    should(test.asked.length).equal(1_008);
+    should(nudges.length).equal(20);
+
+    // Retries, a quarter hour apart: the older ones get their turn, each read three times, and then the passes go quiet.
+    let quiet = 0;
+    for (let pass = 0; pass < 200 && quiet < 2; pass += 1) {
+      const before = test.asked.length;
+      await test.service.ingest();
+      quiet = test.asked.length === before ? quiet + 1 : 0;
+      test.later(REFUSAL_RETRY_MS);
+    }
+    should(test.asked.length).equal(3_000);
+    should(ids.every(id => test.asked.filter(each => each === id).length === 3)).be.true();
+    should(nudges.length).equal(20);
+
+    // A day on, they are asked again.
+    test.later(24 * 3_600_000);
+    await test.service.ingest();
+    should(test.asked.length).equal(3_048);
   });
 
   it('should count an archived session the gate refuses as a miss, so it waits out the retry', async () => {

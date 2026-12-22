@@ -135,8 +135,9 @@ Three facts were derived from the live list, and would have changed silently whe
   ferret archived between the two is in at least one. An archived session with no proven row (the store was rebuilt, an older
   daemon swept it, or its transcript could not be read when it was brought back) is read on demand from its own documents and its
   transcript, newest first, **48 a pass** (`ARCHIVED_READS_PER_PASS`; one pass a minute while any are owed, so 10,000 archived
-  ferrets take about 3.5 hours); one read without a proven row (nothing came back, the gate refused it, or its transcript was
-  refused) is asked again after 15 minutes, as a live session's is. Rows are keyed by session id, so a session brought back is
+  ferrets take about 3.5 hours; the never-read go first and only they ask for the next pass in a minute). One read without a
+  proven row (nothing came back, the gate refused it, or its transcript was refused) is asked again after 15 minutes, as a live
+  session's is, with only what is left of the 48 after the never-read ones; after three such reads in a row it waits a day. Rows are keyed by session id, so a session brought back is
   never counted twice. A **revive** is not a deletion of history: while it runs it is no ended session, so its row is dropped as
   before, and the next pass writes it again when it ends for real.
 - **Session credentials** do not resolve for an archived session, because an archived ferret is a STOPPED one and a
