@@ -313,6 +313,7 @@ describe('QueuePanel', () => {
       expect(resolvers).toHaveLength(2);
       expect(rowIds()).toEqual(['q0']);
       expect(page()).not.toContain('"data-loading":"background"');
+      expect(page()).not.toContain('"data-loading":"panel"');
     } finally {
       globalThis.setInterval = realSetInterval;
     }

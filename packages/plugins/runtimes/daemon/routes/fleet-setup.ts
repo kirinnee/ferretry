@@ -39,7 +39,14 @@ import { CONFIG_WRITE_UNAVAILABLE } from '../lib/service/ports.ts';
 /** First-run scan, tool install, the clone export and the clone review. */
 export type FleetSetupSubsystem = Pick<
   FleetSetupService,
-  'scan' | 'installTools' | 'exportBundle' | 'reviewClone' | 'forgetCloneSource' | 'recordCloneKeys' | 'executors'
+  | 'scan'
+  | 'installTools'
+  | 'exclusively'
+  | 'exportBundle'
+  | 'reviewClone'
+  | 'forgetCloneSource'
+  | 'recordCloneKeys'
+  | 'executors'
 >;
 
 /** `403` for a caller the grants refuse; `409` for every other refusal, as the fleet's own answer. */
