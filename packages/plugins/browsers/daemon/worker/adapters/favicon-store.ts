@@ -1,0 +1,182 @@
+import { chmod, copyFile, mkdtemp, stat, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FAVICON_SVG_MAX_BYTES, type SeenIcon } from '../favicon.ts';
+import type { IconSource } from './favicon-read.ts';
+
+/**
+ * WHAT CHROME ALREADY KEEPS OF A PAGE'S ICON IN ITS OWN PROFILE. Worker-only, like its neighbours.
+ *
+ * Chrome keeps every icon it fetched in the profile's `Default/Favicons` (a SQLite file: icon address → PNG pictures it already scaled to 16 and
+ * 32 px) and then does NOT fetch it again, for a page it has seen before or after a restart. So {@link SeenIcons} (`./favicon-seen.ts`), which only
+ * knows what it saw fetched, has nothing for such a site and its tab stayed a globe (measured: 0 requests and nothing seen on every revisit that was
+ * not a reload, in the same run and after a restart). This reads the picture from Chrome's own file instead of waiting to see a fetch:
+ *
+ * - **No request, nothing the page can notice.** It reads one local file; nothing is sent anywhere and nothing is run in a page.
+ * - **Read from a private copy, never opened in place.** Chrome holds the file locked ("database is locked" for any other opener, measured), so
+ *   it is copied (owner-only, in a folder only this user can enter) and the copy is opened read-only and unlinked at once: no copy outlives its opening. Chrome commits a new icon about 10 s after it fetched it; until then the first
+ *   visit is `SeenIcons`' and the daemon's icon memory's. A file Chrome is in the middle of writing (a journal beside it) or one that is
+ *   larger than {@link STORE_MAX_BYTES} is not read; a read that fails is nothing (the globe), never an error and never a wait.
+ * - **Only the page's own icon addresses.** The caller asks for an address the page's document named (or its `/favicon.ico`), by that exact
+ *   address; this worker serves one identity's Chrome, so one identity's icon is never shown for another's page, and a private (incognito or
+ *   secure) page has no icon source at all (`../main.ts` makes none for it), so it neither reads nor writes any store.
+ * - **Every byte is still checked.** What comes out is a {@link SeenIcon} and goes through the same checks as a fetched one (`../favicon.ts`).
+ * - **A changed icon replaces the old one:** Chrome rewrites its own rows; this reads them again once the file changes (at most every
+ *   {@link STORE_RELOAD_MS}).
+ */
+
+/** The file is not read above this size (a profile's icon store is far smaller). */
+export const STORE_MAX_BYTES = 16 * 1024 * 1024;
+/** The least time between two reads of the file. */
+export const STORE_RELOAD_MS = 2_000;
+
+/** The file system, as this needs it. */
+export interface StoreFiles {
+  /** Size and change time of a file, or nothing when there is none. */
+  stat(path: string): Promise<{ readonly size: number; readonly changed: number } | undefined>;
+  /** Copies the file to a private place and gives the copy's path; the caller removes it with {@link StoreFiles.remove}. */
+  copy(path: string): Promise<string>;
+  remove(path: string): Promise<void>;
+}
+
+/** One question of the opened store: the picture bytes kept for an icon address, the largest. */
+interface Rows {
+  largest(address: string): Uint8Array | undefined;
+  close(): void;
+}
+export type OpenRows = (path: string) => Promise<Rows>;
+
+const SQL =
+  'select b.image_data as data from favicons f join favicon_bitmaps b on b.icon_id = f.id where f.url = ?1 order by b.width desc limit 1';
+
+/** The runtime's own SQLite: `bun:sqlite` in the compiled worker, `node:sqlite` in the source worker (which runs under Node). Either missing is no store. */
+const openRows: OpenRows = async path => {
+  type Statement = { get(address: string): { data?: unknown } | undefined };
+  if (process.versions.bun !== undefined) {
+    const { Database } = (await import('bun:sqlite')) as unknown as {
+      Database: new (file: string, options: { readonly: boolean }) => { query(sql: string): Statement; close(): void };
+    };
+    const db = new Database(path, { readonly: true });
+    const query = db.query(SQL);
+    return { largest: address => bytesOf(query.get(address)?.data), close: () => db.close() };
+  }
+  const { DatabaseSync } = (await import('node:sqlite')) as unknown as {
+    DatabaseSync: new (
+      file: string,
+      options: { readOnly: boolean },
+    ) => { prepare(sql: string): Statement; close(): void };
+  };
+  const db = new DatabaseSync(path, { readOnly: true });
+  const statement = db.prepare(SQL);
+  return { largest: address => bytesOf(statement.get(address)?.data), close: () => db.close() };
+};
+
+const bytesOf = (value: unknown): Uint8Array | undefined => (value instanceof Uint8Array ? value : undefined);
+
+let privateFolder: Promise<string> | undefined;
+const realFiles: StoreFiles = {
+  stat: async path => {
+    try {
+      const found = await stat(path);
+      return { size: found.size, changed: found.mtimeMs };
+    } catch {
+      return undefined;
+    }
+  },
+  copy: async path => {
+    privateFolder ??= mkdtemp(join(tmpdir(), 'fy-icons-'));
+    const copy = join(await privateFolder, `${process.pid}-${Date.now()}`);
+    await copyFile(path, copy);
+    await chmod(copy, 0o600);
+    return copy;
+  },
+  remove: async path => await unlink(path).catch(() => undefined),
+};
+
+const withoutFragment = (address: string): string | undefined => {
+  try {
+    const parsed = new URL(address);
+    parsed.hash = '';
+    return parsed.href;
+  } catch {
+    return undefined;
+  }
+};
+
+export class ChromeIconStore {
+  readonly #file: string | undefined;
+  #db: Rows | undefined;
+  #signature = '';
+  #loadedAt = Number.NEGATIVE_INFINITY;
+  #loading: Promise<void> | undefined;
+
+  /** `profile` is Chrome's user data directory; absent, there is no store and nothing is found. */
+  constructor(
+    profile: string | undefined,
+    private readonly now: () => number = Date.now,
+    private readonly files: StoreFiles = realFiles,
+    private readonly open: OpenRows = openRows,
+  ) {
+    this.#file = profile === undefined || profile === '' ? undefined : join(profile, 'Default', 'Favicons');
+  }
+
+  /** The largest picture Chrome keeps for the icon at `address`, or nothing. Never throws. */
+  async read(address: string): Promise<SeenIcon | undefined> {
+    const key = withoutFragment(address);
+    if (this.#file === undefined || key === undefined) return undefined;
+    try {
+      await this.#refresh(this.#file);
+      const data = this.#db?.largest(key);
+      if (data === undefined || data.length === 0) return undefined;
+      return data.length > FAVICON_SVG_MAX_BYTES
+        ? { bytes: new Uint8Array(0), tooLarge: true, mime: 'image/png' }
+        : { bytes: Uint8Array.from(data), tooLarge: false, mime: 'image/png' };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async #refresh(file: string): Promise<void> {
+    if (this.#loading !== undefined) return await this.#loading;
+    if (this.#db !== undefined && this.now() - this.#loadedAt < STORE_RELOAD_MS) return;
+    this.#loading = this.#load(file).finally(() => {
+      this.#loading = undefined;
+    });
+    await this.#loading;
+  }
+
+  async #load(file: string): Promise<void> {
+    this.#loadedAt = this.now();
+    const found = await this.files.stat(file);
+    if (found === undefined || found.size > STORE_MAX_BYTES) return this.#drop();
+    const signature = `${found.size}:${found.changed}`;
+    if (signature === this.#signature && this.#db !== undefined) return;
+    // Chrome is writing: its rollback journal is beside the file and not empty. Read it next time.
+    const journal = await this.files.stat(`${file}-journal`);
+    if (journal !== undefined && journal.size > 0) return;
+    const copy = await this.files.copy(file);
+    let next: Rows;
+    try {
+      next = await this.open(copy);
+    } finally {
+      // Opened (or failed): the copy is not needed on disk any more.
+      await this.files.remove(copy);
+    }
+    this.#db?.close();
+    this.#db = next;
+    this.#signature = signature;
+  }
+
+  #drop(): void {
+    this.#db?.close();
+    this.#db = undefined;
+    this.#signature = '';
+  }
+}
+
+/** What Chrome fetched (`seen`) and, for an icon it did not fetch this time, what its own store keeps. Fetched wins. */
+export function withChromeStore(seen: IconSource, store: ChromeIconStore): IconSource {
+  return {
+    read: async (href, loaderId) => (await seen.read(href, loaderId)) ?? (await store.read(href)),
+  };
+}

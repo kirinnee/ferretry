@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
@@ -23,6 +24,37 @@ import { wallClock } from '../../support/wall-clock.ts';
  */
 
 const SECRET = 'synthetic-first-frame-482913';
+
+/** A real, decodable PNG (Chrome keeps only pictures it can decode): a red disc on blue. */
+function iconPng(size: number): Buffer {
+  const row = size * 4 + 1;
+  const raw = Buffer.alloc(row * size);
+  for (let y = 0; y < size; y += 1)
+    for (let x = 0; x < size; x += 1) {
+      const inside = (x - size / 2) ** 2 + (y - size / 2) ** 2 < (size / 3) ** 2;
+      raw.set([inside ? 200 : 30, 40, inside ? 40 : 200, 255], y * row + 1 + x * 4);
+    }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 'latin1');
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+    return Buffer.concat([head, data, tail]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 6], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+/** How many times Chrome asked this site for its icon (never, in the run that finds it in its own profile). */
+let iconRequests = 0;
 const WAIT_MS = 8_000;
 
 const page = (
@@ -122,6 +154,29 @@ async function titleFollowsAScript(): Promise<void> {
   }
 }
 
+/**
+ * A site Chrome saw in an earlier run: it keeps the icon in its profile and does not fetch it again, so the worker (which only watches
+ * fetches) used to show a globe. It now reads the picture from Chrome's own profile. An assertion of the first test, not a test of
+ * its own: a real Chrome test is the slowest kind, and this file already starts one.
+ */
+async function iconOfAUsedProfile(): Promise<void> {
+  const before = iconRequests;
+  await open('/icon-used');
+  try {
+    let favicon: string | undefined;
+    for (let waited = 0; favicon === undefined && waited < 4_000; waited += 200) {
+      await Bun.sleep(200);
+      favicon = (await client.location()).pages.find(each => each.id === pageId)?.favicon;
+    }
+    expect(favicon).toStartWith('data:image/png;base64,');
+    // Chrome asked the site for nothing in this run: the picture came from its own profile.
+    expect(iconRequests).toBe(before);
+  } finally {
+    await client.closePage(pageId);
+    pageId = '';
+  }
+}
+
 describe('the live view’s first frame', () => {
   beforeAll(async () => {
     const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
@@ -132,6 +187,14 @@ describe('the live view’s first frame', () => {
       port: 0,
       fetch: request => {
         const path = new URL(request.url).pathname;
+        if (path === '/icon-used.png') {
+          iconRequests += 1;
+          return new Response(iconPng(32), { headers: { 'content-type': 'image/png', 'cache-control': 'no-store' } });
+        }
+        if (path === '/icon-used')
+          return new Response('<!doctype html><title>used</title><link rel="icon" href="/icon-used.png">', {
+            headers: { 'content-type': 'text/html' },
+          });
         // A title a script sets with no navigation (Chrome sends no target event for it): "first name", then "second name".
         if (path === '/retitle')
           return new Response(
@@ -146,6 +209,18 @@ describe('the live view’s first frame', () => {
       },
     });
     const args = ['--no-sandbox', '--no-proxy-server', '--disable-background-networking'];
+    // A USED profile: an earlier Chrome saw this site and kept its icon (it writes the file as it closes). The browser below finds that
+    // icon in its own profile, asks the site for nothing, and the worker must still show it (worker/adapters/favicon-store.ts).
+    const earlier = await chromium.launchPersistentContext(join(root, 'profile'), {
+      executablePath,
+      headless: true,
+      args,
+    });
+    const visit = await earlier.newPage();
+    await visit.goto(`http://127.0.0.1:${String(site.port)}/icon-used`);
+    for (let waited = 0; iconRequests === 0 && waited < 5_000; waited += 100) await Bun.sleep(100);
+    await Bun.sleep(300);
+    await earlier.close();
     context = await chromium.launchPersistentContext(join(root, 'profile'), {
       executablePath,
       headless: true,
@@ -163,6 +238,7 @@ describe('the live view’s first frame', () => {
       endpoint: `http://127.0.0.1:${String(cdp)}`,
       stageDirectory: join(root, 'stage'),
       environment: { HOME: process.env.HOME, PATH: process.env.PATH },
+      profile: join(root, 'profile'),
       frameIntervalMs: 0,
     });
   }, 60_000);
@@ -194,6 +270,7 @@ describe('the live view’s first frame', () => {
       pageId = '';
     }
     await titleFollowsAScript();
+    await iconOfAUsedProfile();
   }, 30_000);
 
   it('keeps a filled password field painted over in the first frame and in the one after a resize', async () => {
