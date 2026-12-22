@@ -57,9 +57,8 @@ it('all five folding pages, in one load at 390 light: closed and tall enough, op
     expect(await outsideContext(page)).toEqual([]);
 
     // Cool in Context and in Time: nothing runs sideways, and Time's total says what is counted.
-    const cool = page.locator('[data-segment="cool"]');
-    expect(await cool.count()).toBe(2);
-    for (const each of await cool.all()) await each.click();
+    for (const each of ['time', 'context'])
+      await page.locator(`[data-scene-page="${each}"] [data-segment="cool"]`).click();
     await page.waitForFunction(() => document.querySelectorAll('[data-donut]').length >= 2);
     await settled(page);
     expect(await sideways(page)).toBe(0);
