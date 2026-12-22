@@ -7,6 +7,7 @@ import {
 import type { AnalyticsIndexRead } from '../lib/analytics/ingestion.ts';
 import { AnalyticsQueryError, parseAnalyticsQuery, scopeAnalyticsQuery } from '../lib/analytics/query.ts';
 import { queryAnalyticsRecords } from '../lib/analytics/results.ts';
+import { type JoinRunningInput, joinRunning } from '../lib/analytics/running.ts';
 import { isTimeZone } from '../lib/analytics/time-zone.ts';
 
 /**
@@ -20,7 +21,7 @@ import { isTimeZone } from '../lib/analytics/time-zone.ts';
  */
 
 /** The parameters this route takes. `session` scopes it to one ferret; `tz` is the IANA zone days are read in. */
-const PARAMETERS = ['q', 'session', 'tz'] as const;
+const PARAMETERS = ['q', 'session', 'tz', 'running'] as const;
 
 /**
  * Whose rows a caller may read. Absent for the owner and a person (the whole fleet); present for a FERRET, which reads
@@ -79,6 +80,21 @@ export function timeZoneOf(request: ApiRequest): string | undefined {
   return zone;
 }
 
+/**
+ * Whether the question asks for the ferrets running now (`running=true`). OFF when absent, so an old reader, a saved query and the
+ * port see exactly the numbers they always did. Anything but `true` is refused, never read as off.
+ */
+export function wantsRunning(request: ApiRequest): boolean {
+  const values = queryValues(request, 'running');
+  if (values.length === 0) return false;
+  if (values.length > 1) throw new ApiError(400, 'insights parameter running may be given once', 'repeated_parameter');
+  if (values[0] !== 'true') throw new ApiError(400, 'running must be true when given', 'invalid_query');
+  return true;
+}
+
+/** What the running ferrets are joined from: everything in {@link JoinRunningInput} but the index's own rows and clock. */
+export type InsightsLive = Omit<JoinRunningInput, 'rows' | 'now'>;
+
 /** What `UsageApi.insights` is asked: the same three things the route takes as parameters. */
 export interface InsightsRequest {
   readonly query?: string;
@@ -133,15 +149,20 @@ function narrowedTo(read: AnalyticsIndexRead, lineage: InsightsLineage): Analyti
  * `GET /v1/usage/insights`. A ferret caller (`lineage`) naming a ferret outside its lineage is refused (403, like every
  * `mayTouch` route); an unscoped query is NARROWED to its lineage rather than refused, because "my fleet" is an honest
  * question and the narrowed answer holds nothing the caller could not ask for by name.
+ *
+ * `live` is the running ferrets, already narrowed to what the caller may read, and is given only for a question that asked for
+ * them (`wantsRunning`): the rows are then the index's plus theirs, joined so a ferret is running OR ended, never both.
  */
 export function insightsAnswer(
   subsystem: InsightsSubsystem,
   request: ApiRequest,
   machine: string | null,
   lineage?: InsightsLineage,
+  live?: InsightsLive,
 ): ApiResponse {
   const source = queryText(request);
   const timeZone = timeZoneOf(request);
+  const asked = wantsRunning(request);
   const session = queryValues(request, 'session')[0];
   if (lineage !== undefined && session !== undefined && !lineage.mayRead(session))
     throw new ApiError(403, 'a ferret reads the usage of itself and its own helpers only', 'forbidden');
@@ -149,11 +170,13 @@ export function insightsAnswer(
     // Parsed BEFORE the index is read: a malformed query must not cost a full read of the store first.
     parseAnalyticsQuery(source);
     const read = lineage === undefined ? subsystem.index() : narrowedTo(subsystem.index(), lineage);
-    const response: AnalyticsResponse = queryAnalyticsRecords(read.rows, source, {
+    const joined = asked && live !== undefined ? joinRunning({ ...live, rows: read.rows, now: read.now }) : undefined;
+    const response: AnalyticsResponse = queryAnalyticsRecords(joined?.rows ?? read.rows, source, {
       index: read.status,
       now: read.now,
       machine,
       ...(timeZone === undefined ? {} : { timeZone }),
+      ...(joined === undefined ? {} : { running: joined.running }),
     });
     return jsonResponse(response);
   } catch (error) {
