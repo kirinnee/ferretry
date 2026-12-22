@@ -248,7 +248,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
 - **Why `Integration Shards (b)` was red so often (measured 2026-12-17 from every `integration-parts-b` artifact GitHub kept:
   300 runs, 2026-12-14 13:49 → 2026-12-17 09:00 PT, PRs and `int-after`).** 63 of 300 runs had a failing test; no shard hit
-  its ceiling and `oom_kill` was 0 in every `memory-b.log`. **39** of the 63 were one test: the real-browser `layout-shift` file (since removed),
+  its ceiling and `oom_kill` was 0 in every `memory-b.log`. **39** of the 63 were one test: `layout-shift.visual.test.ts`,
   route `projects` (the registry's loader swapped for its project list under an already-drawn suggestions block, measured only when
   the registry answered after the measuring began; red and green on the same SHA 9 times). Fixed by #3582. **4** were
   `relaunch-origin-real-disk.test.ts` hanging to its 120 s ceiling: the Ferrets lineage index is a REAL worker thread whose
@@ -284,7 +284,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   was cancelled at the 60-minute cap (3,600 - ~390 s of setup = ~3.2k s a shard may use). So the packing uses the larger of the per-file seconds of runs 2927,
   48233824032 and 48253609164, longest unit first, and splits the big onboarding files out of their folder by file prefix (`agents-step`,
   `sign-in-step`; a prefix claimed by two shards fails `test-tiers.sh`). `agents-step` (1,454 s) and `first-ferret-step` (1,274 s) are each ONE visual matrix and
-  browser matrices that no longer exist (real-browser tests are few now: the testing standard's "Real-browser tests are few"). **Six concurrent streams
+  moved to `tests/realworld` (the testing standard's "Moving a matrix"; the blocking file keeps every state at two looks, ~50 s). **Six concurrent streams
   are the most an 8x16 holds.** A SEVEN-shard pool (run 48268618789) fell to 233 MB of free memory about 50 minutes in (bun 10.5 GB + Chrome 5-9 GB), the cgroup OOM-killed
   shard-5 (exit 137) and every per-file time rose ~12% (the same files summed 21k s against 18.7k); at six, free memory never went below ~7.7 GB with `oom_kill` 0.
   `integration.sh` starts every group at once (its pool limit is the group count, no longer a literal 6), so adding a shard adds a stream: do not add one without

@@ -351,7 +351,10 @@ machine's own install or setting; choosing the phone's own reply voice is the on
 live-voice settings. Talk to test takes `limitMs` (10 s here, and none in Settings): at the limit it ends the stream, tells the
 machine, and says "Stopped after 10 s."
 
-Proof: `tests/unit/app/features/onboarding/machine-voice-step.test.tsx` and `machine-voice-step-flow.test.tsx` (the step and its Done / Skip footer through Onboarding's real setup flow). The embedded set-up itself is proved in a real browser by `tests/integration/app/voice-mode-setup.visual.test.ts`.
+Proof: `tests/integration/app/machine-voice-step.visual.test.ts` over a fake machine (`fixtures/fake-machine.ts`) at 390 and
+1440 px, light and dark: the intro, the install's progress, the three reply voices, the phone's own voice needing no install,
+Done and Skip in the footer (Skip calls nothing on the machine), no sideways scroll, 44 px controls. The embedded set-up itself is
+proved by `voice-mode-setup.visual.test.ts`.
 
 ### Speaker lock: the page's half (owner order 2026-12-15)
 
