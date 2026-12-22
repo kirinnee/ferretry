@@ -76,7 +76,13 @@ describe('the compaction hooks in the fixed layer', () => {
         { hooks: [{ type: 'command', command: CLAUDE_KEEP_COMMAND }] },
       ]);
       // M7: the question hook is gone; the rest are the report hooks (./signal-hook.ts), which have their own test.
-      should(Object.keys(layer.overlay.hooks).toSorted()).eql(['Notification', 'PreCompact', 'SessionStart', 'Stop']);
+      should(Object.keys(layer.overlay.hooks).toSorted()).eql([
+        'Notification',
+        'PreCompact',
+        'SessionStart',
+        'Stop',
+        'UserPromptSubmit',
+      ]);
       should('hooks' in layer.settings).equal(false);
     }
     should(CLAUDE_COMPACT_MATCHER).equal('compact');

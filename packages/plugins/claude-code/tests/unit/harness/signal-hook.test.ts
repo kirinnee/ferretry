@@ -105,7 +105,7 @@ describe('the conversation report command', () => {
     should(command).containEql('curl -K -');
     should(command).not.match(/\bjq\b|\bfy\b/u);
     // Stdin is read for a bounded window and never from a terminal, so the hook never waits on it.
-    should(command).match(/head -c \d+/u);
+    should(command).match(/dd bs=\d+ count=1/u);
     should(command).containEql('[ ! -t 0 ]');
     should(command).containEql('A-Za-z0-9-');
     should(command).not.containEql('transcript_path');

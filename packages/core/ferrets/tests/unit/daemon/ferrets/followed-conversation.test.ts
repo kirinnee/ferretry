@@ -6,6 +6,7 @@ import {
   type FerretRecord,
   PERSON_ORIGIN,
 } from '../../../../contract/index.ts';
+import { instantFromEpochMs } from '@ferretry/std';
 import { ferretId } from '../../../../contract/testing/index.ts';
 import { FOLLOW_RETRY_MS, FollowedConversations } from '../../../../daemon/lib/ferrets/followed-conversation.ts';
 import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
@@ -27,7 +28,6 @@ const OLD = '0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21';
 const NEW = '9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
 const THIRD = '55555555-5555-4555-8555-555555555555';
 const NOW = new Date('2026-12-22T10:00:00.000Z');
-const NO_STANDING = async () => 'unknown' as const;
 const YES: ConversationFollowProof = { proved: true };
 
 function world(proofs: readonly ConversationFollowProof[] = [YES]) {
@@ -85,7 +85,10 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     const resumed = await service.resume(base.id, undefined, { origin: PERSON_ORIGIN });
     expect(resumed.ok).toBe(true);
     const launched = base.registry.get(base.id) as FerretRecord;
-    const marked: FerretRecord = { ...launched, launches: [{ at: '2026-12-22T09:00:00.000Z', fresh: false }] };
+    const marked: FerretRecord = {
+      ...launched,
+      launches: [{ at: instantFromEpochMs(Date.parse('2026-12-22T09:00:00.000Z')), fresh: false }],
+    };
     base.registry.put(marked);
     return marked;
   };
@@ -151,9 +154,9 @@ describe('a ferret whose harness went on in another conversation by itself', () 
       v: 1 as const,
       home: '/homes/fern',
       harnessSessionId: OLD,
-      identity: 'assigned' as const,
+      identity: 'minted' as const,
       file: `projects/-work/${OLD}.jsonl`,
-      resolvedAt: '2026-12-22T09:00:00.000Z',
+      resolvedAt: instantFromEpochMs(Date.parse('2026-12-22T09:00:00.000Z')),
     };
     w.registry.put({ ...running, transcript } as FerretRecord);
 
