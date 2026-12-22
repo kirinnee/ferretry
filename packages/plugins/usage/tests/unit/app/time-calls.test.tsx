@@ -122,6 +122,16 @@ describe('usage#0 Time: the calls', () => {
     await view.unmount();
   });
 
+  it('a call tapped in Calls lands on its bar when the device shows Added up: the page switches to In order and lights it', async () => {
+    timeHow.write('added');
+    const { view } = await opened(timeCalls());
+    await interact(() => (view.container.querySelector('[data-calls-list="slowest"] button') as HTMLElement).click());
+    await pause(1_000);
+    expect(view.container.querySelector('[data-segment="order"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(view.container.querySelectorAll('[data-revealed]').length).toBe(1);
+    await view.unmount();
+  });
+
   it('a tapped call opens the Timeline first, even when the Timeline was hidden and the page was never opened', async () => {
     const client = fakeClient({
       'GET /v1/ferrets/:ferretId/time': () => timeAnalysis({ computedAt: new Date(Date.now()).toISOString() as never }),

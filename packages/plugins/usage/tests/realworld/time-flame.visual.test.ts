@@ -68,7 +68,7 @@ describe('Time flame chart', () => {
           // idle starts left out: the thin mark is there
           expect(await page.locator('.fy-fl-cut').count()).toBeGreaterThan(0);
           // a tap zooms to the bar, and the crumbs say where we are
-          await page.locator('[data-frame]').nth(3).click();
+          await page.locator('[data-frame]:not([data-folded])[data-frame*="/k:"]').nth(1).click();
           await settled(page);
           expect(await page.locator('[data-flame-crumbs] button').count()).toBeGreaterThan(1);
           await tall(run, page, `${String(width)}-${look.name}-zoom`);
