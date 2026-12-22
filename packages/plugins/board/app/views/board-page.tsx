@@ -511,7 +511,7 @@ export function BoardPage({
         kanbanModel.groups.length === 0 ? (
           filters.project === null ? (
             <div className="fy-board__empty-state">
-              {env.emptyState === undefined ? <EmptyFerret kind="page" pose="think" /> : null}
+              <EmptyFerret kind="page" pose="think" />
               <p className="fy-board__empty">{env.emptyState ?? 'No project has a board yet.'}</p>
             </div>
           ) : (

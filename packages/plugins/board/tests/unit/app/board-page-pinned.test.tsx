@@ -32,7 +32,7 @@ const draw = async (search: string, searches: string[], phone = false, empty = f
           projectId: PROJECT,
         });
       }),
-      projects: async () => projects,
+      projects: async () => (empty ? [] : projects),
     }),
     fakeEnvironment(),
   );
