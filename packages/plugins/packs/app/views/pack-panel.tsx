@@ -2,6 +2,8 @@ import { type AppComponent, type PanelProps, endpointsClient } from '@ferretry/k
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PackTable, PacksEndpoints } from '../../contract/index.ts';
 import { CardActionsContext, type CardActions } from '../features/pack-graph/helper-card.tsx';
+import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
+import { PackCard } from '../features/pack-graph/pack-card.tsx';
 import { PackGraph } from '../features/pack-graph/pack-graph.tsx';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { CostNote, costLegend, PackLedger } from '../features/pack-tree/pack-ledger.tsx';
@@ -11,7 +13,7 @@ import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
 import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
 import { type PacksClient, refusalSentence } from '../lib/client.ts';
-import { branchesOf, openAll, withToggled } from '../lib/pack-fold.ts';
+import { branchesOf, openAll, packTree, startOpen, withToggled } from '../lib/pack-fold.ts';
 import {
   ancestorsOf,
   CANVAS_NODE_LIMIT,
@@ -64,8 +66,11 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const [mode, setMode] = useState<ViewMode | undefined>(undefined);
     const [report, setReport] = useState<string | undefined>(undefined);
     const [unlinked, setUnlinked] = useState(false);
-    /** Which branches the reader opened. It lives here, not in the table, so a branch stays open when the pack is read again. */
-    const [openSet, setOpenSet] = useState<ReadonlySet<string>>(() => new Set());
+    /**
+     * Which branches are open once the reader has pressed one. It lives here, not in the table, so a branch stays open when the
+     * pack is read again. Until then the tree is as it starts: the ferrets above and "You are here" open, nothing deeper.
+     */
+    const [chosenOpen, setChosenOpen] = useState<ReadonlySet<string> | undefined>(undefined);
     const daemon = daemonOfClient(client);
     const link = useFerretLink(daemon);
     /** Opens a ferret's chat on THIS machine through the shell's own route table; says so when the shell has no such page. */
@@ -130,8 +135,10 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const { shown, hidden } = useMemo(() => visibleMembers(members, hide), [members, hide]);
     // The ferrets above the asked one hang above it as a chain; they are drawn and listed, never counted in the pack's totals.
     const above = useMemo(() => (table === undefined ? [] : ancestorsOf(table)), [table]);
+    const tree = useMemo(() => packTree(above, shown), [above, shown]);
+    const openSet = useMemo(() => chosenOpen ?? startOpen(tree), [chosenOpen, tree]);
     const folded = useMemo(() => branchesOf(shown, openSet, CANVAS_NODE_LIMIT), [shown, openSet]);
-    const everyBranch = useMemo(() => openAll(shown), [shown]);
+    const everyBranch = useMemo(() => new Set([...startOpen(tree), ...openAll(shown)]), [shown, tree]);
     const allOpen = everyBranch.size > 0 && [...everyBranch].every(id => openSet.has(id));
     const depths = useMemo(() => depthsOf(shown), [shown]);
     const totals = useMemo(() => totalsOf(shown), [shown]);
@@ -139,19 +146,30 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const wide = width >= WIDE_MIN_WIDTH;
     const canDrawTree = width >= TREE_MIN_WIDTH;
     const chosen: ViewMode = mode ?? 'graph';
-    const asGraph = canDrawTree && chosen === 'graph';
+    const asGraph = chosen === 'graph';
     // The cards ask the page for a link, an open, a fold and a report through one stable value, so a read draws none of them again.
+    const openRef = useRef<ReadonlySet<string>>(openSet);
+    openRef.current = openSet;
     const latest = useRef({ link, openChat });
     latest.current = { link, openChat };
     const actions = useMemo<CardActions>(
       () => ({
         hrefOf: id => latest.current.link.hrefOf(id),
         open: id => latest.current.openChat(id),
-        toggle: id => setOpenSet(current => withToggled(current, id)),
+        toggle: id => setChosenOpen(current => withToggled(current ?? openRef.current, id)),
         report: setReport,
       }),
       [],
     );
+    // The band under "You are here" when it has nothing to show: no helpers at all, or every one ended and hidden.
+    const emptyBand =
+      folded.first.length > 0 ? undefined : table === undefined ? undefined : table.rows.length === 0 ? (
+        <NoHelpers />
+      ) : (
+        <AllEnded count={hidden}>
+          <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
+        </AllEnded>
+      );
     const reported = report === undefined ? undefined : [...above, ...members].find(member => member.id === report);
 
     if (subject === undefined) return null;
@@ -218,9 +236,12 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
               ) : null}
               {everyBranch.size === 0 ? null : (
-                <OpenAllButton allOpen={allOpen} onToggle={() => setOpenSet(allOpen ? new Set() : everyBranch)} />
+                <OpenAllButton
+                  allOpen={allOpen}
+                  onToggle={() => setChosenOpen(allOpen ? startOpen(tree) : everyBranch)}
+                />
               )}
-              {canDrawTree ? <ViewSwitch onChange={setMode} value={chosen} /> : null}
+              <ViewSwitch onChange={setMode} value={chosen} />
             </div>
             {read.kind === 'ready' && read.stale !== undefined ? (
               <p className="fy-pk-note" role="status">
@@ -237,21 +258,35 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 <div className="fy-pk-overview">
                   {folded.here === undefined ? null : (
                     <CardActionsContext.Provider value={actions}>
-                      <PackGraph
-                        above={above}
-                        empty={
-                          table.rows.length === 0 ? (
-                            <NoHelpers />
-                          ) : (
-                            <AllEnded count={hidden}>
-                              <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
-                            </AllEnded>
-                          )
-                        }
-                        first={folded.first}
-                        here={folded.here}
-                        view={asGraph ? 'graph' : 'list'}
-                      />
+                      {asGraph ? (
+                        <>
+                          <TreeCanvas
+                            here={tree.here}
+                            limit={CANVAS_NODE_LIMIT}
+                            nodes={tree.nodes}
+                            onSelect={setReport}
+                            onToggle={actions.toggle}
+                            open={openSet}
+                            renderCard={id => {
+                              const node = tree.nodes.get(id);
+                              return node === undefined ? null : (
+                                <PackCard here={id === tree.here} member={node.member} />
+                              );
+                            }}
+                            root={tree.root}
+                            selected={report}
+                          />
+                          {emptyBand}
+                        </>
+                      ) : (
+                        <PackGraph
+                          above={above}
+                          empty={emptyBand}
+                          first={folded.first}
+                          here={folded.here}
+                          view="list"
+                        />
+                      )}
                     </CardActionsContext.Provider>
                   )}
                   {asGraph || costLegend(totals) === '' ? null : (

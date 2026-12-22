@@ -1,7 +1,7 @@
 /** The order and the folding of the one Pack page, as pure functions: no DOM, no clock. */
 import { describe, expect, it } from 'bun:test';
 import type { PackRow, PackSelfRow } from '../../../../contract/index.ts';
-import { branchesOf, openAll, withToggled } from '../../../../app/lib/pack-fold.ts';
+import { belowOf, branchesOf, openAll, packTree, startOpen, withToggled } from '../../../../app/lib/pack-fold.ts';
 
 const lead: PackSelfRow = {
   id: 'lead',
@@ -130,5 +130,46 @@ describe('a table that is not a tidy tree', () => {
     const { first } = branchesOf(many, new Set());
     expect(first.length).toBe(10);
     expect(first.every(b => b.kids.length === 0 && b.count === 14)).toBe(true);
+  });
+});
+
+describe('the whole family as one tree for the canvas', () => {
+  const above = (id: string): PackSelfRow => ({ ...lead, id, name: id, depth: 0 });
+  const rows = [
+    row('e1', 'lead', 'ended'),
+    row('r1', 'lead'),
+    row('n1', 'lead', 'needs-you'),
+    row('deep', 'r1'),
+    row('deeper', 'deep'),
+  ];
+  it('hangs the ferrets above as a chain from the oldest down to this ferret, children in the page order', () => {
+    const tree = packTree([above('ben'), above('rhea')], [lead, ...rows]);
+    expect(tree.root).toBe('ben');
+    expect(tree.here).toBe('lead');
+    expect(tree.nodes.get('ben')?.children).toEqual(['rhea']);
+    expect(tree.nodes.get('rhea')?.children).toEqual(['lead']);
+    expect(tree.nodes.get('lead')?.children).toEqual(['n1', 'r1', 'e1']);
+  });
+  it('starts at this ferret with nothing above when no ferret is above', () => {
+    const tree = packTree([], [lead, ...rows]);
+    expect(tree.root).toBe('lead');
+    expect(packTree([], []).root).toBeUndefined();
+  });
+  it('does not draw a ferret above twice when it is also a member', () => {
+    const tree = packTree([above('r1')], [lead, ...rows]);
+    expect(tree.root).toBe('lead');
+    expect([...tree.nodes.keys()].filter(id => id === 'r1')).toHaveLength(1);
+  });
+  it('counts everyone under a ferret at any depth, and whether one of them needs you', () => {
+    const tree = packTree([], [lead, ...rows]);
+    const below = belowOf(tree);
+    expect(below.get('lead')).toEqual({ below: 5, needsBelow: true });
+    expect(below.get('r1')).toEqual({ below: 2, needsBelow: false });
+    expect(below.get('deeper')).toEqual({ below: 0, needsBelow: false });
+  });
+  it('opens at first only the ferrets above and this one, so its own children show and nothing deeper', () => {
+    const tree = packTree([above('ben'), above('rhea')], [lead, ...rows]);
+    expect([...startOpen(tree)]).toEqual(['ben', 'rhea', 'lead']);
+    expect([...startOpen(packTree([], [lead, ...rows]))]).toEqual(['lead']);
   });
 });

@@ -10,7 +10,7 @@
  * open branches belongs to the panel, not to the table, so an open branch stays open when the pack is read again.
  */
 import type { PackRow, PackSelfRow } from '../../contract/index.ts';
-import { type PackTone, toneOf, treeOf } from './pack-model.ts';
+import { type PackNode, type PackTone, toneOf, treeOf } from './pack-model.ts';
 
 type Member = PackRow | PackSelfRow;
 
@@ -125,3 +125,63 @@ export function openAll(members: readonly Member[]): ReadonlySet<string> {
   for (const [id, node] of nodes) if (id !== members[0]?.id && node.children.length > 0) ids.add(id);
   return ids;
 }
+
+/** What the canvas is given: the whole family as one tree, the oldest ferret above at the root, the asked ferret `here`. */
+export interface PackTree {
+  readonly root: string | undefined;
+  readonly here: string | undefined;
+  readonly nodes: ReadonlyMap<string, PackNode>;
+}
+
+/**
+ * The tree for the canvas: the ferrets above hang as a chain from the oldest down to the asked ferret, and under every
+ * ferret its children stand in the page's order (needs you, working, waiting, ended). A ferret above that is also a member
+ * (a malformed table) is not drawn twice. A repeat or a cycle is cut by {@link treeOf}.
+ */
+export function packTree(above: readonly Member[], members: readonly Member[]): PackTree {
+  const base = treeOf(members);
+  if (base.root === undefined) return { root: undefined, here: undefined, nodes: new Map() };
+  const nodes = new Map<string, PackNode>();
+  for (const [id, node] of base.nodes) {
+    const kids = inOrder(node.children.map(child => (base.nodes.get(child) as PackNode).member)).map(m => m.id);
+    nodes.set(id, { member: node.member, children: kids });
+  }
+  const chain = above.filter(member => !nodes.has(member.id));
+  chain.forEach((member, index) => {
+    nodes.set(member.id, { member, children: [chain[index + 1]?.id ?? base.root] as string[] });
+  });
+  return { root: chain[0]?.id ?? base.root, here: base.root, nodes };
+}
+
+/** How many ferrets are under each one at any depth, and whether one of them needs you: what the "+N" button says. */
+export function belowOf(tree: PackTree): ReadonlyMap<string, { readonly below: number; readonly needsBelow: boolean }> {
+  const out = new Map<string, { below: number; needsBelow: boolean }>();
+  const walk = (id: string, seen: Set<string>): { below: number; needsBelow: boolean } => {
+    const known = out.get(id);
+    if (known !== undefined) return known;
+    if (seen.has(id)) return { below: 0, needsBelow: false };
+    seen.add(id);
+    let below = 0;
+    let needsBelow = false;
+    for (const child of tree.nodes.get(id)?.children ?? []) {
+      const sub = walk(child, seen);
+      below += 1 + sub.below;
+      needsBelow ||= sub.needsBelow || toneOf(tree.nodes.get(child)?.member as Member) === 'needs';
+    }
+    const result = { below, needsBelow };
+    out.set(id, result);
+    return result;
+  };
+  for (const id of tree.nodes.keys()) walk(id, new Set());
+  return out;
+}
+
+/** What is open before anyone presses anything: the ferrets above and "You are here", so its own children show and nothing deeper. */
+export const startOpen = (tree: PackTree): ReadonlySet<string> => {
+  const ids = new Set<string>();
+  for (let id = tree.root; id !== undefined; id = tree.nodes.get(id)?.children[0]) {
+    ids.add(id);
+    if (id === tree.here) break;
+  }
+  return ids;
+};

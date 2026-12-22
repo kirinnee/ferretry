@@ -401,3 +401,168 @@
     line-height: 22px;
   }
 }
+
+/* ---- A card on the tree: 240 × 84, three lines, never under 12 px at the opening scale ---- */
+.fy-tc {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-sizing: border-box;
+  color: var(--fg);
+  display: grid;
+  gap: 2px;
+  grid-template-rows: auto auto auto;
+  height: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  position: relative;
+  width: 100%;
+}
+.fy-tc[data-here] {
+  border: 2px solid var(--accent);
+}
+.fy-tc[data-tone='needs'] {
+  background: var(--warn-bg);
+  border: 2px solid var(--warn);
+}
+.fy-tc[data-tone='done'] {
+  background: transparent;
+  border-style: dashed;
+}
+.fy-tc-l1,
+.fy-tc-l2,
+.fy-tc-l3,
+.fy-tc-l4 {
+  display: block;
+  align-items: baseline;
+  display: flex;
+  font-size: 12px;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.fy-tc-l1 {
+  justify-content: space-between;
+}
+.fy-tc-name {
+  font-size: var(--text-md);
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-tc-l2 {
+  color: var(--fg);
+}
+.fy-tc-said {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* "You are here" sits on the card's top edge, half out, so the last words keep their line. */
+.fy-tc-tag {
+  background: var(--accent);
+  border-radius: var(--radius-badge);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 700;
+  left: 10px;
+  line-height: 16px;
+  padding: 0 6px;
+  position: absolute;
+  top: -9px;
+}
+/* The "+N" stands in the middle of the right edge: only lines 2 and 3 keep 16 px free there. */
+.fy-tc-l2,
+.fy-tc-l3 {
+  padding-right: 16px;
+}
+.fy-tc-l4 {
+  display: block;
+  color: var(--fg-soft);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-tc-l3 {
+  color: var(--fg-soft);
+  font-variant-numeric: tabular-nums;
+}
+.fy-tc-model {
+  font-family: var(--font-mono);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-tc-cost {
+  color: var(--fg);
+  margin-left: auto;
+}
+.fy-tc b {
+  font-weight: 600;
+}
+.fy-tc b[data-missing] {
+  font-weight: 400;
+}
+
+/* ---- The details of the pressed card ---- */
+.fy-pd {
+  display: grid;
+  gap: 8px;
+}
+.fy-pd-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.fy-pd-name {
+  font-size: var(--text-md);
+}
+.fy-pd-model {
+  color: var(--fg-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.fy-pd-when {
+  color: var(--fg-soft);
+  font-size: 12px;
+  margin: 0;
+}
+.fy-pd-said {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-pd-facts {
+  display: grid;
+  gap: 4px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+.fy-pd-facts div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.fy-pd-facts dt {
+  color: var(--fg-soft);
+  font-size: 12px;
+}
+.fy-pd-facts dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin: 0;
+}
+.fy-pd-facts dd[data-missing] {
+  font-weight: 400;
+}
+.fy-pd-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.fy-pd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

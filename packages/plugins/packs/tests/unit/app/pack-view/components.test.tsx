@@ -20,6 +20,7 @@ import {
 } from '../../support/pack-fixtures.ts';
 import { mockUi, sidePanelRequests, testClock } from '../../support/ui-doubles.tsx';
 import { steeredClock } from '../../support/timers.ts';
+import { showList } from '../../support/pack-list.ts';
 
 mockUi();
 const { membersOf, depthsOf, totalsOf } = await import('../../../../app/lib/pack-model.ts');
@@ -316,6 +317,7 @@ describe('the Pack panel', () => {
     const Panel = draw(createPanel(fake as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
+    await showList((view as Mounted).container);
     expect(fake.calls).toEqual(['GET /v1/ferrets/:ferretId/pack', 'GET /v1/ferrets/:ferretId/pack/events']);
     const text = view.container.textContent ?? '';
     for (const word of [
@@ -408,12 +410,12 @@ describe('the Pack panel', () => {
         null,
     );
     expect(view.container.querySelector('[data-pack-graph="list"]')).not.toBeNull();
-    expect(view.container.querySelector('svg.fy-pg-lines')).toBeNull();
+    expect(view.container.querySelector('[data-pack-canvas]')).toBeNull();
     await click(
       [...view.container.querySelectorAll('[data-pack-switch] button')].find(node => node.textContent === 'Graph') ??
         null,
     );
-    expect(view.container.querySelector('[data-pack-graph="graph"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-pack-canvas]')).not.toBeNull();
   });
   it('is the list with a compact ledger in a narrow column, and the last report opens from the quoted line', async () => {
     await withWidth(390, async () => {
@@ -422,8 +424,9 @@ describe('the Pack panel', () => {
       const root = view;
       await settle();
       expect(view.container.querySelector('[data-pack-panel]')?.getAttribute('data-layout')).toBe('narrow');
+      expect(view.container.querySelector('[data-pack-canvas]')).not.toBeNull();
+      await showList(view.container);
       expect(view.container.querySelector('[data-pack-graph="list"]')).not.toBeNull();
-      expect(view.container.querySelector('[data-pack-switch]')).toBeNull();
       expect(view.container.querySelectorAll('[data-pack-ledger] thead th')).toHaveLength(4);
       await click(root.container.querySelector('[data-pack-said="f-tobi"]'));
       expect(view.container.querySelector('[data-pack-sheet="f-tobi"]')).not.toBeNull();
@@ -435,6 +438,7 @@ describe('the Pack panel', () => {
     const Panel = draw(createPanel(client(bigPack(60, 300)) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
+    await showList((view as Mounted).container);
     expect(view.container.querySelectorAll('.fy-pg-card')).toHaveLength(6);
     expect(view.container.querySelectorAll('.fy-pg-mini')).toHaveLength(0);
     expect(view.container.querySelector('[data-pack-fold="f-lead0"]')?.textContent).toContain('9 more below');
@@ -450,6 +454,7 @@ describe('the Pack panel', () => {
     const Panel = draw(createPanel(client({ ...mockupPack(), rows: [] }) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
+    await showList((view as Mounted).container);
     expect(view.container.querySelector('[data-pack-empty]')?.textContent).toContain('No helpers yet');
     expect(view.container.querySelectorAll('.fy-pg-card')).toHaveLength(0);
     expect(view.container.querySelector('[data-pack-here]')?.textContent).toBe('You are here');
@@ -521,6 +526,7 @@ describe('Open Pack in the ferret menu', () => {
       const Panel = draw(createPanel(client(readingPack()) as never));
       view = await mount(<Panel subject="f-mara" />);
       await settle();
+      await showList((view as Mounted).container);
       const summary = view.container.querySelector('[data-pack-summary]')?.textContent ?? '';
       expect(summary).toContain('≥$');
       expect(summary).toContain('4 not fully priced');
