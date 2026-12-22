@@ -1012,7 +1012,7 @@ describe('RemoteBrowserPane viewport', () => {
         activePageId: this.active,
         startedAt: this.startedAt,
         viewport: { ...(this.sizes.get(this.active) as { width: number; height: number }) },
-      } as BrowserStatus;
+      } as unknown as BrowserStatus; // `startedAt` is a branded instant on the wire
     }
     readStatus = async (): Promise<BrowserStatus> => this.status();
     runAction = async (_daemon: DaemonConnection, _scope: DaemonSessionScope, action: BrowserAction) => {
