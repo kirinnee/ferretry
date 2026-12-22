@@ -144,29 +144,42 @@ const pageKey = (): string | null | undefined =>
   root().querySelector('[data-flow-page]')?.getAttribute('data-flow-page');
 const installRequests = (requests: readonly string[]): string[] => requests.filter(line => line.includes('/install'));
 
-describe('Voice on this machine inside the real setup flow', () => {
-  test('is the page a person is shown (the manifest does not hide it), with Done and Skip in the footer', async () => {
+describe('"Install speech now?" inside the real setup flow', () => {
+  test('is the page a person is shown (the manifest does not hide it), with the frame’s own Next and Later and no footer of its own', async () => {
     await openFlow();
     expect(pageKey()).toBe('voice.machine');
     expect(root().querySelector('[data-voice-machine-step]')).not.toBeNull();
-    expect(root().querySelector('[data-step-next]')?.textContent).toContain('Done');
-    expect(root().querySelector('[data-step-quiet]')?.textContent).toContain('Skip');
+    expect(root().querySelector('[data-step-next]')?.textContent).toContain('Next');
+    expect(root().querySelector('[data-step-later]')).not.toBeNull();
   });
 
-  test('Skip goes on to the next page, records `skipped`, and asks the machine for no install', async () => {
+  test('Later goes on to the next page, records `later`, and asks the machine for no install', async () => {
     const gone = await openFlow();
-    await press('[data-step-quiet]');
-    expect(pageKey()).not.toBe('voice.machine');
+    await press('[data-step-later]');
     expect(pageKey()).toBe('warden.warden');
-    expect(gone.answers).toEqual(['skipped']);
+    expect(gone.answers).toEqual(['later']);
     expect(installRequests(gone.requests)).toEqual([]);
   });
 
-  test('Done goes on to the next page and records `done`', async () => {
+  test('Next on the default ("Not now") goes on, records `done`, and downloads nothing', async () => {
     const gone = await openFlow();
     await press('[data-step-next]');
     expect(pageKey()).toBe('warden.warden');
     expect(gone.answers).toEqual(['done']);
     expect(installRequests(gone.requests)).toEqual([]);
+  });
+
+  test('Next after "Install speech now" runs the install on the machine once, then goes on', async () => {
+    const gone = await openFlow();
+    const radio = [...root().querySelectorAll<HTMLInputElement>('input[type="radio"]')].find(input =>
+      input.closest('label, [role="radio"], li')?.textContent?.includes('Install speech now'),
+    );
+    await interact(() => must(radio, 'the Install speech now choice').click());
+    await settle();
+    expect(installRequests(gone.requests), 'picking is not downloading').toEqual([]);
+    await press('[data-step-next]');
+    expect(installRequests(gone.requests)).toEqual(['POST /v1/voice/engine/install']);
+    expect(pageKey()).toBe('warden.warden');
+    expect(gone.answers).toEqual(['done']);
   });
 });

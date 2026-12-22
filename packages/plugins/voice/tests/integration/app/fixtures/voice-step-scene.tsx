@@ -238,6 +238,7 @@ function MachineHost() {
   const [act, setAct] = useState<StepAct | null>(null);
   const [left, setLeft] = useState<'done' | 'skipped' | null>(null);
   const host = useRef<StepHost | null>(null);
+  const committed = useRef<(() => Promise<void>) | null>(null);
   host.current ??= {
     phase: 'daemon',
     appliesTo: [],
@@ -248,7 +249,9 @@ function MachineHost() {
     // leaves it, and `done` only records an answer and stays.
     skip: () => setLeft('skipped'),
     notNeeded: () => undefined,
-    commit: () => undefined,
+    commit: save => {
+      committed.current = save;
+    },
     done: () => undefined,
     busy: () => undefined,
     next: () => setLeft('done'),
@@ -259,16 +262,24 @@ function MachineHost() {
   return (
     <div style={{ height: '100vh', overflow: 'auto' }}>
       <StepPageFrame
-        title="Voice on this machine"
+        title="Install speech now?"
         back={{ onClick: () => undefined }}
-        next={{ label: act?.label ?? 'Next', onClick: act?.onClick ?? (() => undefined) }}
+        next={{
+          label: act?.label ?? 'Next',
+          // The footer's Next runs what the page registered (contract rule 8), then goes on.
+          onClick:
+            act?.onClick ??
+            (() => {
+              void Promise.resolve(committed.current?.()).then(() => setLeft('done'));
+            }),
+        }}
         {...(act?.quiet === undefined ? {} : { quiet: act.quiet })}
       >
         <div className="fy-sf-slot" data-flow-slot="">
           <MachineVoiceStep
             connection={daemonConnection({ daemonId: 'a', baseUrl: 'https://a.example.test', deviceId: 'd' })}
             step={host.current}
-            {...(studio === null ? {} : { createClient: studio.createClient, talk: studio.talk, hear: studio.hear })}
+            {...(studio === null ? {} : { createClient: studio.createClient })}
           />
         </div>
       </StepPageFrame>
