@@ -399,6 +399,23 @@ describe('Voice clean-up is filed in Audio · machine and says so in one plain l
   });
 });
 
+describe('a held outcome of this page goes when the file no longer waits (a confirm or a discard made elsewhere)', () => {
+  it('the words under the style stay while the file waits, and go when it is read again as not waiting', async () => {
+    const held = fakeState(DEFAULT_VOICE_CLEANUP, { kind: 'pending', message: 'A change is waiting: x.' });
+    const waiting = { ...held.state, waiting: HELD_SAVE_WORDS };
+    const c = await show(waiting);
+    await interact(() => radioFor(c, 'Polish').click());
+    await interact(() => button(c, 'Apply').click());
+    await interact(async () => {
+      await Promise.resolve();
+    });
+    expect(c.querySelector('[data-cleanup-outcome]')?.textContent).toBe('A change is waiting: x.');
+    // The kernel's frame, a re-read: the file no longer waits.
+    await shown?.render(<VoiceCleanupSettings state={{ ...waiting, waiting: null }} />);
+    expect(c.querySelector('[data-cleanup-outcome]')).toBeNull();
+  });
+});
+
 describe('while voice.yaml holds a change for the owner', () => {
   it('says so in the shared held words at the top, and a read problem on its own line', async () => {
     const base = fakeState(DEFAULT_VOICE_CLEANUP).state;

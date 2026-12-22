@@ -165,18 +165,23 @@ export function voiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig
 /**
  * The reply voice's loosenings: a ferret's spoken lines newly sent to ElevenLabs, said with the one cost sentence (they leave this machine and are billed
  * per character), a different model (priced differently), and a higher daily character cap. The model and the cap are judged WHATEVER THE
- * PROVIDER IS (a text that takes the provider away must not let a higher limit through, and a move names its model too). Moving back to
- * Kokoro, picking another voice and a lower cap never loosen.
+ * PROVIDER IS (a text that takes the provider away must not let a higher limit through, and a move names its model too), except that
+ * under the free voice going back to the SHIPPED default limit or model is a stop and is never held. Moving back to Kokoro, picking
+ * another voice and a lower cap never loosen.
  */
 function replyVoiceLoosens(before: VoiceConfig | undefined, after: VoiceConfig | undefined): readonly string[] {
   const from = (before ?? DEFAULT_VOICE_CONFIG).replyVoice;
   const to = (after ?? DEFAULT_VOICE_CONFIG).replyVoice;
   const moved = to.provider === 'elevenlabs' && from.provider !== 'elevenlabs';
+  // Under the free voice, going back to the SHIPPED default limit or model is a stop, never a loosening (a stop must not be held).
+  const free = to.provider !== 'elevenlabs';
+  const shipped = DEFAULT_VOICE_CONFIG.replyVoice.elevenlabs;
   return [
-    ...(to.elevenlabs.model !== from.elevenlabs.model
-      ? [`spoken lines now use the ElevenLabs model ${to.elevenlabs.model}`]
+    ...(to.elevenlabs.model !== from.elevenlabs.model && !(free && to.elevenlabs.model === shipped.model)
+      ? [`ElevenLabs would use the model ${to.elevenlabs.model}`]
       : []),
-    ...(to.elevenlabs.dailyChars > from.elevenlabs.dailyChars
+    ...(to.elevenlabs.dailyChars > from.elevenlabs.dailyChars &&
+    !(free && to.elevenlabs.dailyChars === shipped.dailyChars)
       ? [
           `the most ElevenLabs may speak in a day rises to ${to.elevenlabs.dailyChars.toLocaleString('en-US')} characters`,
         ]

@@ -50,6 +50,7 @@ const source = (
   const state: ReplyVoiceSourceState = {
     choice: { ...DEFAULT_REPLY_VOICE_CHOICE, provider },
     filePending: false,
+    fileKnown: true,
     status: null,
     voices: null,
     busy: null,
@@ -251,6 +252,90 @@ describe('choosing ElevenLabs shows what it costs and waits for one yes', () => 
     });
     await mountRow(new LiveVoiceSettingsStore(null), state);
     expect(q('[data-voice-reply-read-problem]')?.textContent).toContain('could not be read again');
+  });
+
+  describe('choosing the FREE machine voice from the phone voice (ElevenLabs may be what the machine uses)', () => {
+    const fromPhone = async (state: ReplyVoiceSourceState) => {
+      const store = new LiveVoiceSettingsStore(null);
+      store.update({ replyOnPhone: true });
+      await mountRow(store, state);
+      await interact(() => radio('On this machine').click());
+      await interact(() => Promise.resolve());
+      return store;
+    };
+
+    test('applied: the machine took it, so the phone voice is left', async () => {
+      const { state, saved } = source('elevenlabs', 'applied');
+      const store = await fromPhone(state);
+      expect(saved).toEqual([{ provider: 'kokoro' }]);
+      expect(store.get().replyOnPhone).toBe(false);
+    });
+
+    test('a) HELD (something else waits): the phone voice stays, so the device never speaks through paid ElevenLabs', async () => {
+      const { state, saved } = source('elevenlabs', 'pending');
+      const store = await fromPhone(state);
+      expect(saved).toEqual([{ provider: 'kokoro' }]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('b) REFUSED: the phone voice stays', async () => {
+      const { state, saved } = source('elevenlabs', false);
+      const store = await fromPhone(state);
+      expect(saved).toEqual([{ provider: 'kokoro' }]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('c) the file already says the free voice but WAITS: nothing is written and the phone voice stays', async () => {
+      const { state, saved } = source('kokoro', 'applied', { filePending: true, pending: HELD_SAVE_WORDS });
+      const store = await fromPhone(state);
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('d) voice.yaml could not be read: nothing is written, the phone voice stays, no machine source is shown chosen', async () => {
+      const { state, saved } = source('kokoro', 'applied', {
+        fileKnown: false,
+        readProblem: 'Could not read what is in use (voice.yaml): network',
+      });
+      const store = await fromPhone(state);
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(true);
+    });
+
+    test('the file read and nothing waits, already free: only this device leaves its own voice', async () => {
+      const { state, saved } = source('kokoro', 'applied');
+      const store = await fromPhone(state);
+      expect(saved).toEqual([]);
+      expect(store.get().replyOnPhone).toBe(false);
+    });
+  });
+
+  test('the first read of voice.yaml failed: no source is shown chosen, the row says so, and the read problem is on its own line', async () => {
+    const { state } = source('kokoro', 'applied', {
+      fileKnown: false,
+      readProblem: 'Could not read what is in use (voice.yaml): network',
+    });
+    await mountRow(new LiveVoiceSettingsStore(null), state);
+    expect(q('[data-voice-reply-source]')?.getAttribute('data-voice-reply-source')).toBe('unknown');
+    expect(document.body.textContent).toContain('Not read yet');
+    expect(q('[data-voice-reply-read-problem]')?.textContent).toContain('Could not read what is in use');
+    expect(
+      Array.from(mounted?.container.querySelectorAll('input[type="radio"]') ?? []).some(
+        input => (input as HTMLInputElement).checked,
+      ),
+    ).toBe(false);
+  });
+
+  test('"Use ElevenLabs" while something else waits on the phone voice does not stay silent: it says "Your change waits with it"', async () => {
+    const { state, saved } = source('elevenlabs', 'applied', { filePending: true, pending: HELD_SAVE_WORDS });
+    const store = new LiveVoiceSettingsStore(null);
+    store.update({ replyOnPhone: true });
+    await mountRow(store, state);
+    await interact(() => radio('ElevenLabs').click());
+    await interact(() => (q('[data-voice-eleven-yes]') as HTMLButtonElement).click());
+    expect(saved).toEqual([]);
+    expect(store.get().replyOnPhone).toBe(true);
+    expect(q('[data-voice-reply-pending]')?.textContent).toContain('Your change waits with it');
   });
 
   test('the text behind the (i) reads as sentences: a space between the phone voice line and the ElevenLabs sentence', async () => {

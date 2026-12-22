@@ -160,7 +160,7 @@ describe('what loosens in the reply voice is held for the owner', () => {
         base,
         voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
       ),
-    ).toEqual(['spoken lines now use the ElevenLabs model eleven_v3']);
+    ).toEqual(['ElevenLabs would use the model eleven_v3']);
     expect(
       voiceLoosens(base, voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } })),
     ).toEqual([]);
@@ -183,15 +183,24 @@ describe('what loosens in the reply voice is held for the owner', () => {
         inEffect,
         voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
       ),
-    ).toEqual(['spoken lines now use the ElevenLabs model eleven_v3']);
+    ).toEqual(['ElevenLabs would use the model eleven_v3']);
     // A move to ElevenLabs names its model beside the cost sentence.
     const off = voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 10_000 } });
     const moved = voiceLoosens(
       off,
       voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 10_000, model: 'eleven_v3' } }),
     );
-    expect(moved[0]).toBe('spoken lines now use the ElevenLabs model eleven_v3');
+    expect(moved[0]).toBe('ElevenLabs would use the model eleven_v3');
     expect(moved).toHaveLength(2);
+    // A STOP is never held: under the free voice, the shipped default limit or model is a stop (somebody took the whole replyVoice block
+    // out of a file that had ElevenLabs with a cap of 5,000 or another model), while any other higher cap or model still waits.
+    const small = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } });
+    expect(voiceLoosens(small, undefined)).toEqual([]);
+    const other = voiceWith({ provider: 'elevenlabs', elevenlabs: { voiceId: VOICE, model: 'eleven_v3' } });
+    expect(voiceLoosens(other, undefined)).toEqual([]);
+    expect(
+      voiceLoosens(small, voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 30_000 } })),
+    ).toEqual(['the most ElevenLabs may speak in a day rises to 30,000 characters']);
     // Lowering the cap, or going back to Kokoro with nothing higher, never loosens.
     expect(
       voiceLoosens(inEffect, voiceWith({ provider: 'kokoro', elevenlabs: { voiceId: VOICE, dailyChars: 5_000 } })),

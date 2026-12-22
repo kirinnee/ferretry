@@ -320,6 +320,26 @@ export function VoiceModeSettings({
     document.getElementById(wanted)?.focus();
   }, [drawn]);
 
+  // voice.yaml moved (a confirm or a discard made elsewhere): the engine is read again, so the pick shown is what runs, and a held line goes.
+  useEffect(() => {
+    if (client === null) return undefined;
+    let current = true;
+    const stop = client.onFileChanged?.('voice.yaml', () => {
+      void readVoiceEngine(client).then(
+        read => {
+          if (!current) return;
+          setView(read);
+          setError(null);
+        },
+        () => undefined,
+      );
+    });
+    return () => {
+      current = false;
+      stop?.();
+    };
+  }, [client]);
+
   const { lost, recheck } = useInstallPoll({
     client,
     installing: view?.state === 'installing',

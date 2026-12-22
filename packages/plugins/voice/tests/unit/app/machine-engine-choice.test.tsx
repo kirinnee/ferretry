@@ -63,7 +63,8 @@ type Request = (
   init?: { method?: string; body?: string },
 ) => Promise<unknown>;
 /** A client that answers by path with whatever the schema it was handed accepts (the real one parses the wire the same way). */
-const fake = (request: Request): VoiceEngineClient => ({ request }) as unknown as VoiceEngineClient;
+const fake = (request: Request, onFileChanged?: VoiceEngineClient['onFileChanged']): VoiceEngineClient =>
+  ({ request, ...(onFileChanged === undefined ? {} : { onFileChanged }) }) as unknown as VoiceEngineClient;
 
 const connection = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127.0.0.1:1', deviceId: 'token-a' });
 const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 30)));
@@ -71,9 +72,12 @@ const settle = (): Promise<void> => interact(() => new Promise(resolve => setTim
 /** A machine that answers the engine's state from the pick it was last given, and a voice.yaml it saves. */
 function machine(initial: string, options: { readonly refuse?: boolean; readonly hold?: readonly string[] } = {}) {
   let file = initial;
+  // What the machine RUNS: an applied pick is in effect at once, a held one only once it is confirmed (a frame for voice.yaml follows).
+  let effective = readMachineEngine(initial) ?? 'google';
+  const listeners = new Set<() => void>();
   const writes: { text: string; etag: string }[] = [];
   const view = (): VoiceEngineView => {
-    const selected = readMachineEngine(file) ?? 'google';
+    const selected = effective;
     return VoiceEngineViewSchema.parse({
       state: selected === 'google' ? 'ready' : 'not_installed',
       machine: 'Studio Mac',
@@ -91,20 +95,36 @@ function machine(initial: string, options: { readonly refuse?: boolean; readonly
       },
     });
   };
-  const client = fake(async (path, schema, init) => {
-    if (path === '/v1/voice/engine') return schema.parse(view());
-    if (path.startsWith('/v1/config/file?')) return schema.parse({ text: file, etag: `etag-${writes.length}` });
-    if (path === '/v1/config/file' && init?.method === 'PUT') {
-      if (options.refuse === true) throw new Error('The machine refused the change.');
-      const body = JSON.parse(init.body ?? '{}') as { text: string };
-      writes.push({ text: body.text, etag: '' });
-      file = body.text;
-      if (options.hold !== undefined) return schema.parse({ outcome: 'pending', pending: { changes: options.hold } });
-      return schema.parse({ outcome: 'applied' });
-    }
-    throw new Error(`not used here: ${path}`);
-  });
-  return { client, writes, file: () => file };
+  const client = fake(
+    async (path, schema, init) => {
+      if (path === '/v1/voice/engine') return schema.parse(view());
+      if (path.startsWith('/v1/config/file?')) return schema.parse({ text: file, etag: `etag-${writes.length}` });
+      if (path === '/v1/config/file' && init?.method === 'PUT') {
+        if (options.refuse === true) throw new Error('The machine refused the change.');
+        const body = JSON.parse(init.body ?? '{}') as { text: string };
+        writes.push({ text: body.text, etag: '' });
+        file = body.text;
+        if (options.hold !== undefined) return schema.parse({ outcome: 'pending', pending: { changes: options.hold } });
+        effective = readMachineEngine(file) ?? 'google';
+        return schema.parse({ outcome: 'applied' });
+      }
+      throw new Error(`not used here: ${path}`);
+    },
+    (_path, listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  );
+  return {
+    client,
+    writes,
+    file: () => file,
+    /** A confirm made elsewhere: the held pick is in effect now, and the kernel says voice.yaml moved. */
+    confirmElsewhere: () => {
+      effective = readMachineEngine(file) ?? 'google';
+      for (const listener of listeners) listener();
+    },
+  };
 }
 
 const renderPanel = async (client: unknown) => {
@@ -190,6 +210,20 @@ describe('the speech model row', () => {
     await interact(() => small.click());
     await settle();
     expect(panel.textContent).toContain('Your change waits with it.');
+  });
+
+  test('a confirm made elsewhere: the held line goes and the pick shown is what the machine runs now', async () => {
+    const held = machine(FILE, { hold: ['conversation messages may now go out'] });
+    const panel = await renderPanel(held.client);
+    const small = panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement;
+    await interact(() => small.click());
+    await settle();
+    expect(panel.textContent).toContain('Your change waits with it.');
+    expect((panel.querySelector('input[type="radio"][value="google"]') as HTMLInputElement).checked).toBe(true);
+    held.confirmElsewhere();
+    await settle();
+    expect(panel.textContent).not.toContain('Your change waits with it.');
+    expect((panel.querySelector('input[type="radio"][value="google-small"]') as HTMLInputElement).checked).toBe(true);
   });
 
   test('a file or machine that refuses the pick leaves a sentence, never a half-saved choice', async () => {

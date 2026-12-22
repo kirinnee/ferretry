@@ -53,6 +53,8 @@ import { HearIt, type HearItProps } from './reply-voice.tsx';
 import type { VoiceEngineClient } from './voice-engine-api.ts';
 
 const VOICE_FILE = 'voice.yaml';
+/** What a read that fails says (the source is not known, so none is shown chosen). */
+const READ_WORDS = 'Could not read what is in use (voice.yaml): ';
 const number = (value: number): string => value.toLocaleString('en-US');
 const reason = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
@@ -64,6 +66,8 @@ export interface ReplyVoiceSourceState {
   readonly choice: ReplyVoiceChoice;
   /** The file holds a change for the owner's confirm: nothing in this form is in effect on our word until it is confirmed. */
   readonly filePending: boolean;
+  /** True once voice.yaml has been read (or a save has said what it holds): until then no source is known, so none is shown chosen. */
+  readonly fileKnown: boolean;
   readonly status: ElevenLabsStatus | null;
   readonly voices: ElevenLabsVoices | null;
   readonly busy: 'saving' | 'loading' | null;
@@ -81,6 +85,7 @@ export interface ReplyVoiceSourceState {
 export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoiceSourceState {
   const [fileChoice, setFileChoice] = useState<ReplyVoiceChoice>(DEFAULT_REPLY_VOICE_CHOICE);
   const [filePending, setFilePending] = useState(false);
+  const [fileKnown, setFileKnown] = useState(false);
   const [status, setStatus] = useState<ElevenLabsStatus | null>(null);
   const [voices, setVoices] = useState<ElevenLabsVoices | null>(null);
   const [busy, setBusy] = useState<'saving' | 'loading' | null>(null);
@@ -100,6 +105,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
         if (ticket.current !== mine) return true;
         setFileChoice(readReplyVoice(file.text) ?? DEFAULT_REPLY_VOICE_CHOICE);
         setFilePending(fileIsPending(file));
+        setFileKnown(true);
         if (!fileIsPending(file)) setOwnHeld(null);
         setReadProblem(null);
         return true;
@@ -114,7 +120,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
   useEffect(() => {
     if (client === null) return undefined;
     let current = true;
-    void readAgain('Could not read voice.yaml: ');
+    void readAgain(READ_WORDS);
     void client
       .request(ELEVENLABS_PATH, ElevenLabsStatusSchema, { quiet: true })
       .then(read => current && setStatus(read))
@@ -122,7 +128,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     // The kernel says the file moved (confirmed, discarded or edited elsewhere): read it again.
     const stop = (client as { onFileChanged?: (path: string, listener: () => void) => () => void }).onFileChanged?.(
       VOICE_FILE,
-      () => void readAgain('Could not read voice.yaml: '),
+      () => void readAgain(READ_WORDS),
     );
     return () => {
       current = false;
@@ -149,6 +155,7 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
         ticket.current += 1;
         setFileChoice(readReplyVoice(text) ?? DEFAULT_REPLY_VOICE_CHOICE);
         setFilePending(written.outcome === 'pending');
+        setFileKnown(true);
         setOwnHeld(written.outcome === 'pending' ? heldSaveWords(written.pending?.changes, fileIsPending(file)) : null);
         setReadProblem(null);
       } catch (cause) {
@@ -183,7 +190,19 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
   }, [client]);
 
   const pending = ownHeld ?? (filePending ? HELD_SAVE_WORDS : null);
-  return { choice: fileChoice, filePending, status, voices, busy, error, pending, readProblem, save, loadVoices };
+  return {
+    choice: fileChoice,
+    filePending,
+    fileKnown,
+    status,
+    voices,
+    busy,
+    error,
+    pending,
+    readProblem,
+    save,
+    loadVoices,
+  };
 }
 
 /** What the picker offers: the machine's two sources, and this device's own voice between them. */
@@ -255,32 +274,45 @@ export function ReplyVoiceSourceRow({
   speechReady,
   hear,
 }: ReplyVoiceSourceRowProps) {
-  const { choice, status, busy, error, pending, filePending, readProblem } = state;
+  const { choice, status, busy, error, pending, filePending, fileKnown, readProblem } = state;
   const device = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   const onPhone = device.settings.replyOnPhone;
   // ElevenLabs was picked and the cost is on screen: nothing is saved until the person says yes to it.
   const [pickedAsk, setAsking] = useState(false);
   const asking = pickedAsk;
-  const source: SourceId = onPhone ? 'phone' : choice.provider;
-  const eleven = !onPhone && choice.provider === 'elevenlabs';
+  // The phone's own voice is this device's own choice, known without the file; a machine source is shown chosen only once the file was read.
+  const source: SourceId | '' = onPhone ? 'phone' : fileKnown ? choice.provider : '';
+  const eleven = !onPhone && fileKnown && choice.provider === 'elevenlabs';
+  // Said when "Use ElevenLabs" was pressed and nothing could be written because something already waits.
+  const [joinedNote, setJoinedNote] = useState(false);
   const choose = (next: SourceId): void => {
     if (next === 'elevenlabs' && (onPhone || choice.provider !== 'elevenlabs')) {
       setAsking(true);
       return;
     }
     setAsking(false);
+    setJoinedNote(false);
     if (next === 'phone') {
       device.update({ replyOnPhone: true });
       return;
     }
-    device.update({ replyOnPhone: false });
-    if (next !== choice.provider) void state.save({ provider: next });
+    // The free machine voice. Save FIRST and leave the phone's own voice only when the machine APPLIED it: ElevenLabs may be what the
+    // machine uses, and a held or refused save must never leave the device speaking through it. With nothing to write, leave only when
+    // the file was read and nothing waits.
+    if (next !== choice.provider) {
+      void state.save({ provider: next }).then(outcome => {
+        if (outcome === 'applied' && onPhone) device.update({ replyOnPhone: false });
+      });
+      return;
+    }
+    if (onPhone && fileKnown && !filePending) device.update({ replyOnPhone: false });
   };
   const accept = (): void => {
     setAsking(false);
     // The file already names ElevenLabs: nothing to write. The phone's own voice is left only when that is IN EFFECT (nothing waits).
     if (choice.provider === 'elevenlabs') {
-      if (!filePending) device.update({ replyOnPhone: false });
+      if (fileKnown && !filePending) device.update({ replyOnPhone: false });
+      else if (filePending) setJoinedNote(true);
       return;
     }
     // Save FIRST; the phone's voice is left only when the machine APPLIED the change, never for a held or refused one.
@@ -306,10 +338,20 @@ export function ReplyVoiceSourceRow({
   return (
     <SettingRow
       name="Reply voice source"
-      hint={onPhone ? PHONE_VOICE_NAME : filePending ? 'Waiting for you' : eleven ? 'ElevenLabs' : 'On this machine'}
+      hint={
+        onPhone
+          ? PHONE_VOICE_NAME
+          : !fileKnown
+            ? 'Not read yet'
+            : filePending
+              ? 'Waiting for you'
+              : eleven
+                ? 'ElevenLabs'
+                : 'On this machine'
+      }
       settingId="voice-mode-reply-source"
       wide
-      dataAttributes={{ 'data-voice-reply-source': source }}
+      dataAttributes={{ 'data-voice-reply-source': source === '' ? 'unknown' : source }}
       explanation={
         <div className="flex min-w-0 flex-col gap-1">
           <p className="m-0">
@@ -377,6 +419,7 @@ export function ReplyVoiceSourceRow({
         {pending !== null && (
           <p className="fy-vs-note" role="status" data-tone="warn" data-voice-reply-pending="">
             {pending}
+            {joinedNote && filePending ? ' Your change waits with it.' : ''}
           </p>
         )}
         {eleven && (

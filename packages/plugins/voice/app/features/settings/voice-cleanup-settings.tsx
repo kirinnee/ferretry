@@ -240,9 +240,10 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
     const outcome = outcomeOf(place);
     return outcome?.kind === 'refused' ? outcome.message : null;
   };
+  // A held outcome counts only while the file still waits: read again after a confirm or a discard made elsewhere, its words go.
   const held = (place: SavePlace): string | null => {
     const outcome = outcomeOf(place);
-    return outcome?.kind === 'pending' ? outcome.message : null;
+    return outcome?.kind === 'pending' && state.waiting !== null ? outcome.message : null;
   };
   // The choice is STAGED: the cards' arrow keys move AND select, so a write per selection would let a stray key
   // press turn hosted clean-up on for every device. Only an explicit Apply writes.
