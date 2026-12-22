@@ -49,6 +49,7 @@ export function EndPage({
   offers = [],
   permissionsStanding,
   optionalTools,
+  lateInstalls,
 }: {
   readonly daemon: string;
   /** Where project setup left the person (the project it registered): the way on is then "Open <project>", not a second project button. */
@@ -66,6 +67,8 @@ export function EndPage({
   readonly permissionsStanding?: StandingRow | undefined;
   /** The one line about optional tools this machine lacks (read by the flow; absent when none is missing or the read failed). */
   readonly optionalTools?: string | undefined;
+  /** What to do for a tool that was still installing when the person went on (see `late-install.ts`). */
+  readonly lateInstalls?: string | undefined;
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();
@@ -118,6 +121,11 @@ export function EndPage({
           {PAST_CONVERSATIONS_LINE}
         </p>
         <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} />
+        {lateInstalls === undefined ? null : (
+          <p className="fy-end__note" role="status" data-flow-end-late-installs="">
+            {lateInstalls}
+          </p>
+        )}
         {optionalTools === undefined ? null : (
           <p className="fy-end__note" data-flow-end-optional-tools="">
             {commandInCode(optionalTools)}

@@ -144,7 +144,7 @@ describe('optionalGapsLine (the closing page)', () => {
 
   it('names the optional tools that are missing and says where to see how to get them', () => {
     expect(optionalGapsLine(viewOf([cloudGone, row({ id: 'git' })]))).toBe(
-      'Optional tools not on this machine: cloudflared. Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
+      'Optional tools not on this machine: cloudflared: the tunnel. Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
     );
   });
 
@@ -153,14 +153,17 @@ describe('optionalGapsLine (the closing page)', () => {
       optionalGapsLine(
         viewOf([row({ id: 'chrome', label: 'Google Chrome', state: 'missing', line: 'No browser pages.' })]),
       ),
-    ).toContain('Optional tools not on this machine: Google Chrome.');
+    ).toContain('Optional tools not on this machine: Google Chrome: browser pages.');
   });
 
   it('says a tool it could not check was not checked, and never calls it fine', () => {
     expect(optionalGapsLine(viewOf([unknown]))).toBe(
-      'Optional tools that could not be checked: chrome. To see how to get them, run fy onboard --check on this machine.',
+      'Optional tools that could not be checked: chrome: browser pages. To look again, run fy onboard --check on this machine.',
     );
     expect(optionalGapsLine(viewOf([cloudGone, unknown]))).toContain('Could not be checked');
+    // How to get a tool is said only behind a missing one, never behind a tool that could not be checked.
+    expect(optionalGapsLine(viewOf([unknown]))).not.toContain('how to get');
+    expect(optionalGapsLine(viewOf([cloudGone, unknown]))).toContain('how to get');
   });
 
   it('says nothing when every optional tool is here, or only a required one is missing', () => {

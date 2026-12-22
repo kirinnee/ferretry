@@ -9,7 +9,9 @@ import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
 import { ONBOARDING_STEP_SLOT, OnboardingEndpoints } from '../../../contract/index.ts';
+import { ToolInstallProgressSchema, type ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
 import { optionalGapsLine } from '../host-tools/host-tools-model.ts';
+import { lateInstallLines, stillInstallingKeys } from './late-install.ts';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
@@ -86,6 +88,25 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         current = false;
       };
     }, [flow.at]);
+    // A tool still installing when the person went on: the closing page says where to sign in (read once, from what the daemon still knows).
+    const stillKeys = stillInstallingKeys(flow.memoryOf('onboarding')).join(',');
+    const [lateInstalls, setLateInstalls] = useState<string | undefined>(undefined);
+    useEffect(() => {
+      if (flow.at !== END || stillKeys === '') return;
+      let current = true;
+      const say = (progress: ToolInstallProgress | null): void => {
+        if (!current) return;
+        const labels = new Map((flow.flow?.harnesses ?? []).map(harness => [harness.key, harness.label]));
+        setLateInstalls(lateInstallLines(stillKeys.split(','), progress, key => labels.get(key) ?? key).join(' '));
+      };
+      client.call('GET /v1/runtimes/machine/tools/install/progress', { quiet: true }).then(
+        answer => say(ToolInstallProgressSchema.parse(answer)),
+        () => say(null),
+      );
+      return () => {
+        current = false;
+      };
+    }, [flow.at, stillKeys, flow.flow]);
     const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
     const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
@@ -137,6 +158,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             offers={flow.offers.map(step => step.key)}
             permissionsStanding={standing}
             optionalTools={optionalTools}
+            lateInstalls={lateInstalls}
           />
         );
       }

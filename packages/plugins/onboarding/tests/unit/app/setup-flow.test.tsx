@@ -2985,7 +2985,7 @@ describe('optional tools on the closing page', () => {
     view = await mount(setup({ hostTools: [tool('git', 'present'), tool('cloudflared', 'missing')] }).tree);
     await toEnd();
     expect(line()).toBe(
-      'Optional tools not on this machine: cloudflared. Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
+      'Optional tools not on this machine: cloudflared: the tunnel. Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
     );
     // the command is set in code, like every other page sets a command
     expect(view?.container.querySelector('[data-flow-end-optional-tools] code')?.textContent).toBe(
