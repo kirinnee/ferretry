@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
+  REFERENCE_PROOF_KINDS,
   type ReferenceProof,
   type ReferenceProofView,
   referenceProofHookName,
@@ -62,6 +63,14 @@ function Probe({ daemon }: { readonly daemon: string }) {
 }
 const last = () => seen.at(-1);
 
+describe('the kinds, one owner each', () => {
+  test('terminals and pages are two kinds: a hook name with two providers is nobody', () => {
+    expect([...REFERENCE_PROOF_KINDS]).toEqual(['project', 'task', 'attention', 'skill', 'terminal', 'browser']);
+    expect(referenceProofHookName('terminal')).toBe('conversation.reference-proof.terminal');
+    expect(referenceProofHookName('browser')).toBe('conversation.reference-proof.browser');
+  });
+});
+
 describe('useReferenceProof', () => {
   test('without a provider there is no view, so the token stays prose', async () => {
     seen.length = 0;
@@ -95,6 +104,27 @@ describe('useReferenceProof', () => {
     await view.unmount();
     view = null;
     expect(one.events).toEqual(['d1:watch', 'd1:release']);
+  });
+
+  test('a change between the first render and the subscription is not missed', async () => {
+    seen.length = 0;
+    const one = machine('d1', { ferretry: { key: 'ferretry' } });
+    // The answer changes after the first render has read it and before React subscribes: the view must still be replaced, so every
+    // token painted from the first one is proved again.
+    const late = {
+      ...one.proof,
+      subscribe: (listener: () => void) => {
+        one.set({ ferretry: { key: 'ferretry' }, later: { key: 'later' } });
+        return one.proof.subscribe(listener);
+      },
+    };
+    view = await mount(
+      <WithAppHooks provided={{ [HOOK]: late }}>
+        <Probe daemon="d1" />
+      </WithAppHooks>,
+    );
+    expect(seen.length).toBeGreaterThan(1);
+    expect(last()).not.toBe(seen[0]);
   });
 
   test('a changed list makes a new view, so every token is proved again', async () => {

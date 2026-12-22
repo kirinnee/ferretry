@@ -8,8 +8,8 @@
  * this narrowing and the app's `isReferenceProof` agree.
  *
  * ONE NAME PER KIND, because a hook name has exactly one provider. A kind is declared here when its owner provides it (the
- * app-hooks check refuses an offered name nobody gives): `project` now; `task` (Board), `attention` (Agenda), `skill` (Skills)
- * and `surface` (Terminals, Browsers) are one line each beside their provider.
+ * app-hooks check refuses an offered name nobody gives, so a kind is added to this record AND gets its provider in one commit): `project` now; `task` (Board), `attention` (Agenda), `skill` (Skills),
+ * `terminal` (Terminals) and `browser` (Browsers) are one line each beside their provider.
  */
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
