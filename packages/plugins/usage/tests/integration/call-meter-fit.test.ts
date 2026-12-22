@@ -145,7 +145,6 @@ function machine() {
       const procs = [agent, ...m.procs].filter(p => under.has(p.pid) || (under.has(p.ppid) && under.add(p.pid)));
       return { at: m.t, procs };
     },
-    sync: () => undefined,
   };
   return { m, reads, agent };
 }
