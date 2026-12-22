@@ -176,6 +176,31 @@ const privateThemePacks: readonly Bun.BunPlugin[] =
         },
       ];
 
+/**
+ * THE CACHE KEY MUST COVER EVERYTHING A BUILD READS, or a scene is served from a bundle of old code and the test is green on it.
+ * Bun's own list of the files it read (the build's metafile) is checked against `sceneInputPatterns` (the files the key hashes) on
+ * every build, which is every cache miss: a source file the bundle reads that no pattern covers fails the build, naming it, so the
+ * list can never silently fall behind the code. A file under `node_modules` is covered by `bun.lock` (a pattern).
+ */
+const assertInputsCovered = (label: string, metafile: unknown): void => {
+  const parsed = (typeof metafile === 'string' ? JSON.parse(metafile) : metafile) as
+    | { inputs?: Record<string, unknown> }
+    | undefined;
+  const keys = Object.keys(parsed?.inputs ?? {});
+  if (keys.length === 0)
+    throw new Error(`❌ ${label}: the build reported no inputs, so the cache key cannot be checked`);
+  const globs = sceneInputPatterns.map(pattern => new Bun.Glob(pattern));
+  const uncovered = keys
+    .map(key => key.replace(/\?.*$/u, ''))
+    .filter(key => !key.includes(':') || key.startsWith('/'))
+    .map(key => relative(workspace, isAbsolute(key) ? key : resolve(process.cwd(), key)))
+    .filter(path => !path.split('/').includes('node_modules') && !globs.some(glob => glob.match(path)));
+  if (uncovered.length > 0)
+    throw new Error(
+      `❌ ${label} read ${uncovered.length} file(s) the cache key (sceneInputPatterns in fixture-inputs.ts) does not hash, so an edit to them would be served from an old bundle. Add them:\n${[...new Set(uncovered)].sort().join('\n')}`,
+    );
+};
+
 /** What a Bun build made: the script and, when the entry's graph imports stylesheets, their CSS (in import order). */
 const bundleOf = async (
   entry: string,
@@ -192,8 +217,10 @@ const bundleOf = async (
     throw: false,
     plugins: [viteAssetUrls, viteDynamicImports, durianSource, durianWorkerForScenes(workerCode), ...privateThemePacks],
     banner: legacyThemeBanner,
+    metafile: true,
   });
   if (!result.success) throw new Error(`❌ ${label} did not build:\n${result.logs.join('\n')}`);
+  assertInputsCovered(label, result.metafile);
   const sheets = result.outputs.filter(output => output.path.endsWith('.css'));
   const script = result.outputs.find(output => output.path.endsWith('.js'));
   if (script === undefined) throw new Error(`❌ ${label} made no script`);
@@ -219,10 +246,12 @@ const stylesheet = async (entry: string, label: string): Promise<string> => {
     target: 'browser',
     throw: false,
     plugins: [...privateThemePacks],
+    metafile: true,
   });
   const [artifact] = result.outputs;
   if (!result.success || artifact === undefined)
     throw new Error(`❌ ${label} did not build:\n${result.logs.join('\n')}`);
+  assertInputsCovered(label, result.metafile);
   for (const output of result.outputs)
     if (output.kind === 'asset') assetFiles.set(basename(output.path), new Uint8Array(await output.arrayBuffer()));
   return await artifact.text();

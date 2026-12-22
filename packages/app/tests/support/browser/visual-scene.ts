@@ -15,9 +15,6 @@
  *
  * Call it where `beforeAll` is legal (the top of the file, or a `describe`): it registers the hooks that start the scene and
  * stop it. It uses `sharedChromium` and never closes the browser: a test file owns its contexts, never the process's browser.
- *
- * `server: true` runs the real-app scene server (`sceneOrigin`: ONE Vite per test process, an origin per entry) instead of building one bundle: pages are the
- * app's own routes (`/d/ws/...`) rather than one `/`.
  */
 import { afterAll, beforeAll } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -26,21 +23,19 @@ import { basename, join, resolve } from 'node:path';
 import type { BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 import { sharedChromium } from './chromium.ts';
 import { waitFor } from './wait-for.ts';
-import { sceneBuilder, sceneOrigin } from './index.ts';
+import { sceneBuilder } from './index.ts';
 import { type CellLike, cellWidth, isPhoneCell } from './visual-cells.ts';
 
 /** How long the scene may take to build or start, the first time. */
 const START_BUDGET_MS = 180_000;
 
 export interface VisualSceneOptions {
-  /** The scene entry. Relative paths resolve against `from`; the real-app server needs it absolute-resolvable the same way. */
+  /** The scene entry. Relative paths resolve against `from` . */
   readonly entry: string;
   /** The folder a relative `entry` is read from: pass `import.meta.dir`. Defaults to the working directory. */
   readonly from?: string;
   /** `FY_<shots>_SHOTS_DIR` keeps screenshots there when set; the name without `FY_` and `_SHOTS_DIR`. */
   readonly shots?: string;
-  /** Serve the app's real routes through the scene server (Vite) instead of one built bundle. */
-  readonly server?: boolean;
   /** Context options every cell gets (locale, timezone, reduced motion). A cell's own viewport and scheme win. */
   readonly context?: BrowserContextOptions;
 }
@@ -134,13 +129,9 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
     origin = httpServer.url.origin;
   };
 
-  const startServer = async (): Promise<void> => {
-    origin = await sceneOrigin(entry);
-  };
-
   beforeAll(async () => {
     await sharedChromium();
-    await (options.server === true ? startServer() : buildBundle());
+    await buildBundle();
     if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
   }, START_BUDGET_MS);
 
