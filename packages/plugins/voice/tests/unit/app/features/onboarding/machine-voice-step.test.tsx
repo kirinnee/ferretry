@@ -270,7 +270,10 @@ describe('the machine voice step: every answer the machine can give is drawn', (
               request: async (path: string, schema: { parse: (value: unknown) => unknown }) => {
                 asked += 1;
                 if (!working) throw new Error('unreachable');
-                return await (await answer.createClient()).request(path, schema);
+                const made = (await answer.createClient()) as unknown as {
+                  request: (path: string, schema: { parse: (value: unknown) => unknown }) => Promise<unknown>;
+                };
+                return await made.request(path, schema);
               },
             }) as never
           }

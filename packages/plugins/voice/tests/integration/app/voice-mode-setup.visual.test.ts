@@ -54,10 +54,6 @@ interface Machine {
   replyInstalls: number;
   hearStarts: number;
 }
-interface Fake {
-  writes: unknown[];
-  commits: number;
-}
 
 describe('"Install speech now?" in the new machine setup', () => {
   it('a fresh machine: one question, nothing downloads until Next on "Install speech now", then ONE install; every control 44 px on a phone (390, light)', async () => {
@@ -82,7 +78,7 @@ describe('"Install speech now?" in the new machine setup', () => {
     const sideways = () =>
       tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     try {
-      await tab.goto(`${origin}/?theme=studio-light&machine=1&phone=1`);
+      await tab.goto(`${origin}/?view=machine&theme=studio-light&machine=1&phone=1`);
       await tab.locator('[data-voice-machine-step]').waitFor({ state: 'visible' });
       await tab.locator('[data-voice-machine-privacy]').waitFor({ state: 'visible' });
       const text = await tab.locator('[data-voice-machine-step]').innerText();
