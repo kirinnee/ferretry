@@ -176,13 +176,16 @@ export function TreeCanvas({
   };
 
   // FOLDING keeps the pressed card where it is on the screen.
-  const hold = useRef<{ id: string; x: number; y: number } | undefined>(undefined);
+  const hold = useRef<{ id: string; x: number; y: number; before?: ReadonlySet<string> } | undefined>(undefined);
   const toggle = useCallback(
     (id: string): void => {
       // Unfolding the waiting ones holds the parent they hang from, not the chip that is about to go.
       const holding = nodes.get(id)?.more?.parent ?? id;
       const node = layoutRef.current.nodes.find(candidate => candidate.id === holding);
-      if (node !== undefined) hold.current = { id: holding, x: node.x, y: node.y };
+      // Unfolding the waiting ones reveals (and focuses) the first ferret that was folded in the chip, not the parent's first child.
+      const before = holding === id ? undefined : new Set(layoutRef.current.nodes.map(candidate => candidate.id));
+      if (node !== undefined)
+        hold.current = { id: holding, x: node.x, y: node.y, ...(before === undefined ? {} : { before }) };
       onToggle(id);
     },
     [onToggle, nodes],
@@ -193,7 +196,14 @@ export function TreeCanvas({
     hold.current = undefined;
     const node = layout.nodes.find(candidate => candidate.id === held.id);
     if (node === undefined) return;
-    const child = layout.links.find(link => link.from === held.id)?.to;
+    const child = layout.links.find(
+      link => link.from === held.id && (held.before === undefined || !held.before.has(link.to)),
+    )?.to;
+    // The chip that had the focus is gone: the first ferret it folded in has it now.
+    if (held.before !== undefined && child !== undefined)
+      frame.current
+        ?.querySelector<HTMLElement>(`[data-pack-node="${CSS.escape(child)}"]`)
+        ?.focus({ preventScroll: true });
     setView(current => {
       const holding = holdCard(current, held, node);
       return child === undefined ? holding : viewRevealing(layout, holding, size(), child, held.id);
@@ -303,7 +313,10 @@ export function TreeCanvas({
       return;
     }
     // The '+6 waiting' node has no controls inside it: a press anywhere on it unfolds them.
-    const more = (event.target as HTMLElement).closest('[data-pack-more]')?.getAttribute('data-pack-node');
+    // The canvas's own node carries both attributes; a page's card may mark its insides too, so ask for the pair.
+    const more = (event.target as HTMLElement)
+      .closest('[data-pack-more][data-pack-node]')
+      ?.getAttribute('data-pack-node');
     if (more !== null && more !== undefined) toggle(more);
   };
 

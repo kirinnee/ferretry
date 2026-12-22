@@ -744,3 +744,39 @@ describe('what a real browser found', () => {
     expect(originOf(view)).not.toEqual(before);
   });
 });
+
+describe('unfolding the waiting ferrets', () => {
+  const nodes = new Map(tree.nodes);
+  const mara = nodes.get('f-mara') as { member: never; children: string[] };
+  nodes.set('f-mara', { ...mara, children: ['f-tobi', 'more:f-mara'] } as never);
+  nodes.set('more:f-mara', {
+    member: tree.nodes.get('f-odo')?.member as never,
+    children: [],
+    more: { count: 1, word: 'waiting', parent: 'f-mara' },
+  });
+  it('answers a press on the node even when the page’s own card marks its insides data-pack-more', async () => {
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(
+      canvas(
+        {
+          nodes,
+          open: new Set(['f-mara']),
+          renderCard: id => <span data-pack-more={id.startsWith('more:') ? '' : undefined}>{id}</span>,
+        },
+        calls,
+      ),
+    );
+    await click(parts(view).card('more:f-mara').querySelector('span'));
+    expect(calls.toggled).toEqual(['more:f-mara']);
+  });
+  it('shows and focuses the first ferret that was folded in the chip, not the first child of the parent', async () => {
+    const open = new Set(['f-mara']);
+    view = await mount(canvas({ nodes, open }));
+    const unfolded = new Map(nodes);
+    unfolded.set('f-mara', { ...mara, children: ['f-tobi', 'f-odo'] } as never);
+    unfolded.delete('more:f-mara');
+    await click(parts(view).card('more:f-mara'));
+    await view.render(canvas({ nodes: unfolded, open }));
+    expect(document.activeElement).toBe(parts(view).card('f-odo'));
+  });
+});
