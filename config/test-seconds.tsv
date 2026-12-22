@@ -6830,7 +6830,7 @@ int	0.0	packages/plugins/browsers/tests/integration/tools/staged-files.test.ts
 int	75.2	packages/plugins/browsers/tests/integration/worker/agent-browser-chrome.test.ts
 int	3.9	packages/plugins/browsers/tests/integration/worker/agent-browser-clear.test.ts
 int	32.3	packages/plugins/browsers/tests/integration/worker/agent-browser-dialog-chrome.test.ts
-int	25.7	packages/plugins/browsers/tests/integration/worker/agent-browser-input-refind.test.ts
+int	13.6	packages/plugins/browsers/tests/integration/worker/agent-browser-input-refind.test.ts
 int	29.9	packages/plugins/browsers/tests/integration/worker/agent-browser-pairing-screen.test.ts
 int	9.1	packages/plugins/browsers/tests/integration/worker/agent-browser-pointer-chrome.test.ts
 int	6.1	packages/plugins/browsers/tests/integration/worker/agent-browser-stealth.test.ts
