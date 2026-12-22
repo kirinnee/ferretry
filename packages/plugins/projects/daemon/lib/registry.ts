@@ -437,16 +437,16 @@ export class ProjectRegistry {
    */
   async rename(id: ProjectId, name: string): Promise<Result<ProjectInfo, ProjectRefusal>> {
     // A new name is a new handle; the old ones stay as aliases (`renameHandles`), and a handle or alias in use is never taken.
-    return await this.change(id, (project, file) => ({
-      ...project,
-      name,
-      ...renameHandles({
+    return await this.change(id, (project, file) => {
+      if (project.name === name) return project;
+      const kept = renameHandles({
         name,
         handle: project.handle ?? '',
         aliases: project.aliases ?? [],
         taken: takenHandles(file),
-      }),
-    }));
+      });
+      return { ...project, name, handle: kept.handle, ...(kept.aliases.length === 0 ? {} : { aliases: kept.aliases }) };
+    });
   }
 
   /**

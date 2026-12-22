@@ -38,7 +38,7 @@ const harness = () => {
   return { source, navigated, changes: () => changed };
 };
 const entriesOf = (answer: readonly CommandBarEntry[] | CommandBarAnswer): readonly CommandBarEntry[] =>
-  'entries' in answer ? answer.entries : answer;
+  Array.isArray(answer) ? answer : (answer as CommandBarAnswer).entries;
 const settle = async () => {
   for (let i = 0; i < 6; i += 1) await Promise.resolve();
 };

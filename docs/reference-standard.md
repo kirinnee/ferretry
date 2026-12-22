@@ -63,19 +63,20 @@ rule exists so a model cannot fabricate a destination by writing one.
 
 ## 2. The direct authored forms
 
-| Form                      | Means                   | Example                        | Notes                                                                      |
-| ------------------------- | ----------------------- | ------------------------------ | -------------------------------------------------------------------------- |
-| `:name`                   | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                           |
-| `@path`                   | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                |
-| `@path:line`              | A file at one line      | `@src/api.ts:120`              | 1-based                                                                    |
-| `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                          |
-| `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                      |
-| `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; session-scoped                             |
-| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it  |
-| `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                        |
-| `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                    |
-| `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                   |
-| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; not proved yet |
+| Form                      | Means                   | Example                        | Notes                                                                                                                                                        |
+| ------------------------- | ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `:name`                   | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                                                                                                             |
+| `@path`                   | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                                                                                                  |
+| `@path:line`              | A file at one line      | `@src/api.ts:120`              | 1-based                                                                                                                                                      |
+| `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                                                                                                            |
+| `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
+| `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; session-scoped                                                                                                               |
+| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it                                                                                    |
+| `+handle`                 | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
+| `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
+| `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
+| `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                                                                                                     |
+| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; not proved yet                                                                                   |
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
@@ -157,6 +158,7 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
   grammar does not, because `:` and `/` are its own token boundaries.
 - `$HOME`, `$PATH` — skill names are lowercase, so a shell variable is never read as a skill.
 - `50%`, `100%` — a `%` only opens a surface candidate before `terminal:` or `browser:`.
+- `C++`, `a+b`, `+1`, `+++`, `+ item`, a phone number `+1 555…` — a `+` is a reference only at the grammar's left boundary, followed by a handle that starts with a letter. A `+` list marker (`+ item`) and a number are therefore text. Two readings are accepted on purpose: a diff line that names a project (`+ferretry` at the start of a line) may link, and a `+` in front of a word that is not a project stays text because it is not proved.
 
 ### Boundaries
 
@@ -177,16 +179,17 @@ never rewritten.
 
 ## 4. What each click opens
 
-| Reference    | Click opens                                                                           |
-| ------------ | ------------------------------------------------------------------------------------- |
-| `:agent`     | That agent's session, **on the daemon the reference was proved against**              |
-| `@file`      | A file tab in the session workspace, scrolled to the referenced line or range         |
-| `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too |
-| `^attention` | That item's view over this conversation (a full page on a phone), whatever its state  |
-| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one              |
-| `/skill`     | The Skills tab of this session's "This folder" context                                |
-| `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                |
-| `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view            |
+| Reference    | Click opens                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| `:agent`     | That agent's session, **on the daemon the reference was proved against**                               |
+| `@file`      | A file tab in the session workspace, scrolled to the referenced line or range                          |
+| `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too                  |
+| `^attention` | That item's view over this conversation (a full page on a phone), whatever its state                   |
+| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                               |
+| `+project`   | That project's page **on the machine it was proved on** (`/d/<daemon>/projects/<id>`), archived or not |
+| `/skill`     | The Skills tab of this session's "This folder" context                                                 |
+| `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                                 |
+| `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view                             |
 
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).
@@ -216,6 +219,7 @@ one of the tokens in section 2.
 | `$`     | Skills              | `/name` on Claude, `$name` on Codex |
 | `/`     | Commands and skills | `/name` on Claude, `$name` on Codex |
 | `%`     | Live surfaces       | `%terminal:<key>`                   |
+| `+`     | Projects            | `+handle`                           |
 
 Every family is reachable two ways, and both ways read one source. The repeated-`@` ladder is the
 DISCOVERABLE one — a single sigil, repeated, teaches four families from a legend — and the direct
@@ -238,9 +242,13 @@ libraries are not an `@` tier either, and no build of this app has ever had one.
 `!` opens the agenda and nothing else. It was once a shell-command mode, that was removed on purpose,
 and this is not that decision being reversed: no trigger in this document can run anything.
 
+### `+` is a direct sigil with no ladder rung
+
+`+` opens the project menu after one character (`+fer`), by the direct-sigil rules below, and **in every "Open suggestions with" mode** — a project has no `@` rung, so a mode that offered only the ladder would leave projects unfindable. No row is preselected (Enter still sends). A row shows the project's name, its handle and its folder; a renamed project is found by its old handle and inserts the current one; an **archived** project is offered only when its handle is typed exactly. The legend that teaches the ladder also names `+ projects`; it is not a tier, and there is still no fifth `@@@@@`.
+
 ### The direct sigils are harder to open than `@`, `/` and `%`
 
-`@`, `/` and `%` are acts nobody performs by accident. `:`, `&`, `!` and `$` are ordinary prose, so
+`@`, `/` and `%` are acts nobody performs by accident. `:`, `&`, `!`, `$` and `+` are ordinary prose, so
 they open only where all three of these hold:
 
 1. **The grammar's own left boundary** (section 2) — so `note:`, `R&D`, `done!` and `US$5` stay
@@ -290,16 +298,17 @@ that goes nowhere costs the reader a tap and their trust.
 
 What "proved" means per kind:
 
-| Kind         | Proof                                                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `agent`      | A session in **this daemon's** fleet slice holds that callsign                                                            |
-| `file`       | The session filesystem answers with a canonical, readable path                                                            |
-| `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below) |
-| `attention`  | The id is in this session's agenda ledger, open or resolved                                                               |
-| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                       |
-| `skill`      | The name is in this session's skills catalog                                                                              |
-| `surface`    | The session's owner is holding that terminal or page right now                                                            |
-| `attachment` | Not proved yet: no resolver reads a session's stored files, so the token stays prose (see §2)                             |
+| Kind         | Proof                                                                                                                                                                                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent`      | A session in **this daemon's** fleet slice holds that callsign                                                                                                                                                                                            |
+| `file`       | The session filesystem answers with a canonical, readable path                                                                                                                                                                                            |
+| `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below)                                                                                                                                 |
+| `attention`  | The id is in this session's agenda ledger, open or resolved                                                                                                                                                                                               |
+| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                                                                                                                                                       |
+| `skill`      | The name is in this session's skills catalog                                                                                                                                                                                                              |
+| `project`    | The handle (or an old one) is in **this machine's** project list, read once per machine and shared by every surface; archived links and says so; a deleted or unknown handle stays text; a device that may not read projects learns nothing and sees text |
+| `surface`    | The session's owner is holding that terminal or page right now                                                                                                                                                                                            |
+| `attachment` | Not proved yet: no resolver reads a session's stored files, so the token stays prose (see §2)                                                                                                                                                             |
 
 **A `&task` click opens the task, not a sheet.** The task detail is the Board's own route, so the link
 survives a reload, Back leaves it, and the id is no longer dropped on the way (the Tasks sheet opened
@@ -415,6 +424,14 @@ Rules:
    the part, not to the prose around it, and a sigil there stays the text it was written as. It is read in prose
    (paragraphs, headings, quotes, callouts, lists, table cells) including the bodies of tabs, accordions and
    `:::human` containers.
+
+### Why `+` for projects
+
+A project is the one thing the others already sit in, and it needed a mark that composers never use: `+` has no meaning in a Markdown line beyond a list marker (which needs a space after it), carries no shell quoting (unlike `#`, `*`, `$`, `!`, `&`), and reads as "add" the way todo.txt writes `+project`. `#` was rejected (the old task mark and a Markdown heading), `=` and `*` (Markdown emphasis and setext, and `*` globs). The handle is owned by the daemon (Projects): the app never derives one, a rename keeps up to ten old handles as aliases that are never given to another project (a deleted project's stay taken while its record is kept), and a record written before handles existed is given one at its next read or write.
+
+### Who proves what, per machine
+
+A proof that needs a live read (a project list) is a **per-kind app hook** — `conversation.reference-proof.<kind>` — provided by the plugin that owns the data and built **per daemon**, so one machine's list can never prove another's token. Its shape is the one in `packages/app/src/references/reference-proof.ts`; `prove(key)` takes the key as typed and answers the canonical one. Only `project` has a provider so far; each other kind is added with its own provider. In the chat, a project is proved by Projects; the agenda and the board read the same hook.
 
 ## 8. Adding a new reference kind
 
