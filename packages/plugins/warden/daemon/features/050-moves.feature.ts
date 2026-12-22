@@ -9,6 +9,7 @@ import { AUTO_MOVE_FAILED_REF, AutoMoveFailures } from '../lib/auto-move-failure
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import { stopJobsNotBuilt } from '../lib/auto-move-ports.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -135,9 +136,7 @@ function register({
     // provenance for selection (PR 4135). Until then nothing stops a process: `stopsJobs` is false, so even with
     // "stop background jobs" on the move is held for the jobs, named, and this is never called.
     stopsJobs: () => false,
-    stopJobs: async () => {
-      throw new Error('Stopping a ferret\u2019s background jobs is not built (GAP(warden))');
-    },
+    stopJobs: stopJobsNotBuilt,
     move: async (sessionId, request) => {
       if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
       const moved = await ferrets.move(sessionId as FerretId, request.agent, {

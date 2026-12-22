@@ -152,3 +152,8 @@ export interface Considered {
   readonly action?: WardenAction;
   readonly moved: boolean;
 }
+
+/** The wiring's `stopJobs` until forced stopping is built (declared GAP): it says so and stops nothing. `stopsJobs` is false, so the mover never reaches it. */
+export const stopJobsNotBuilt = async (): Promise<StoppedAgentJobs> => {
+  throw new Error('Stopping a ferret\u2019s background jobs is not built (GAP(warden))');
+};

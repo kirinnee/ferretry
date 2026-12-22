@@ -20,6 +20,7 @@ import { wardenAsks } from '../support/asks.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { stopJobsNotBuilt } from '../../daemon/lib/auto-move-ports.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
 
 const NOW = Date.parse('2026-11-01T12:00:00.000Z');
@@ -3355,5 +3356,15 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     const after = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), { ledger: stale });
     await after.sweep(NOW + 2 * HOUR + 20 * MINUTE);
     should(after.recorded.leads.every(request => request.causeKey === key)).equal(true);
+  });
+});
+
+describe('the wiring of forced job stopping, until it is built', () => {
+  it('should refuse with its own words and signal nothing, so no process is ever touched', async () => {
+    // Act / Assert
+    await stopJobsNotBuilt().then(
+      () => should.fail('it must not stop anything', undefined),
+      (error: unknown) => should((error as Error).message).containEql('not built'),
+    );
   });
 });
