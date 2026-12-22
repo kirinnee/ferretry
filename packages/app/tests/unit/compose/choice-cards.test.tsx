@@ -220,14 +220,14 @@ describe('StepProgress', () => {
     mounted = undefined;
   });
 
-  it('should light the current segment, fill the ones before it and say "X · n of m" once', async () => {
+  it('should light the current segment, fill the ones before it, say "n of m" to the eye and "X · n of m" to a screen reader', async () => {
     mounted = await mount(<StepProgress segments={SEGMENTS} current="claude" step={3} of={7} />);
     const states = [...mounted.container.querySelectorAll('[data-segment]')].map(n => n.getAttribute('data-state'));
     expect(states).toEqual(['done', 'current', 'ahead']);
     const bar = must(mounted.container.querySelector('[role="progressbar"]'), 'bar');
     expect(bar.getAttribute('aria-valuetext')).toBe('Claude Code · 3 of 7');
     expect(bar.getAttribute('aria-valuenow')).toBe('3');
-    expect(mounted.container.querySelector('.fy-sp-progress__text')?.textContent).toBe('Claude Code · 3 of 7');
+    expect(mounted.container.querySelector('.fy-sp-progress__count')?.textContent).toBe('3 of 7');
   });
 
   it('should read an unknown segment as just the count', () => {
@@ -255,7 +255,7 @@ describe('StepPageFrame', () => {
       </StepPageFrame>,
     );
     const c = mounted.container;
-    expect(button(c, 'back')?.textContent).toBe('Back');
+    expect(button(c, 'back')?.getAttribute('aria-label')).toBe('Back');
     expect(button(c, 'next')?.textContent).toBe('Continue');
     await interact(() => button(c, 'back')?.click());
     await interact(() => button(c, 'next')?.click());

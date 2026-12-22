@@ -1795,7 +1795,6 @@ unit	0.000	packages/plugins/access/tests/unit/app/device-name.test.ts
 unit	0.005	packages/plugins/access/tests/unit/app/device-permissions.test.ts
 unit	0.002	packages/plugins/access/tests/unit/app/features/device-notice/devices-looked.test.ts
 unit	0.089	packages/plugins/access/tests/unit/app/features/device-notice/new-device-notice.test.tsx
-unit	0.004	packages/plugins/access/tests/unit/app/features/end-mascot-panel.test.tsx
 unit	0.080	packages/plugins/access/tests/unit/app/features/first-passkey-offer.test.tsx
 unit	0.085	packages/plugins/access/tests/unit/app/features/pair-scanner.test.tsx
 unit	0.007	packages/plugins/access/tests/unit/app/features/paired-daemon-row.test.tsx
