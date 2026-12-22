@@ -1963,17 +1963,66 @@ programs: [curl]
 
 ## Copying secrets to another machine
 
-Setting up a new machine no longer means pasting every key again. On the new machine, **Copy settings
-from another machine** offers **Copy secrets from <machine>…**; on any machine, **Settings → Secrets →
-Copy to another machine…** does the same from the other end. Either way a person picks the secrets by
-name — each row says where that machine's configuration uses it, and whether the receiving machine
-already holds one (it is **kept**: a copy only adds, never replaces) — and the sending machine asks for a
-**passkey for that copy**.
+Setting up a new machine no longer means pasting every key again. **Settings → ‹machine› → Secrets → Copy to another
+machine…** sends the secrets of THAT machine (and, if ticked, its accounts) to another machine this device has paired. A
+person picks the secrets by name — each row says whether the receiving machine already holds one (it is **kept**: a copy
+only adds, never replaces) — and the sending machine asks for a **passkey for that copy**. The panel is built; its
+sections are [The panel](#the-copy-panel) and the routes under [How it works](#how-it-works) (`POST /v1/secrets/imports`,
+`POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`).
 
-**Today a copy to another machine works only through the API** (`POST /v1/secrets/imports`, `POST /v1/secrets/exports/:importId`, `POST /v1/secrets/imports/:importId`): 5.0 has no "Copy to another machine…" panel and no `fy` verb for it yet. A panel and a verb are a named follow-up, not a promise; read the panel and "Copy secrets from…" wording in this section as the design.
+**Not built, and not promised:** an `fy` verb for a copy, and "Copy secrets from <machine>…" on a new machine's setup
+screen. Read that wording, wherever it still appears in this section, as the design of those two.
 Secrets never travel as a side effect of copying configuration. The one exception is the keys of the **API-key
 logins** being cloned, which are named in the preview and follow in the same sealed copy — see
 [Sign-ins are not copied; API keys are](#sign-ins-are-not-copied-api-keys-are).
+
+### The copy panel
+
+**Where:** Settings › ‹machine› › Secrets has one button, **Copy to another machine…**. The panel is the Vault's
+(`packages/core/vault/app/features/copy`). It is a dialog of one thing at a time, and each step's heading takes focus when
+it appears. Nothing in it is a typed address, id, link or pasted offer.
+
+1. **Pick a machine.** Only the machines THIS DEVICE HAS PAIRED, by name, from the shell's own list (`useEveryDaemon`). This
+   machine itself and a pairing a newer one replaced (a machine that was reset) are left out; two with one name are told apart
+   the way the rest of the app does (`distinctDaemonName`). A machine that cannot be chosen is shown, with the reason in a few
+   words: offline, locked (its own **Unlock** press), Vault off or still connecting, or this device may not change its
+   secrets. With no other machine paired the panel says so and links to **/pair**.
+2. **Tick what to copy.** Secrets, and Accounts when Accounts is on (search, Select all). A secret the other machine already
+   holds says _already there, will be kept_; if that machine's list cannot be read it says _not known if it is there_. A
+   sign-in secret, an SSH key account and a Git account are listed with their reason and cannot be ticked. **Copy 2FA codes
+   too** is its own tick, off by default, drawn only while a ticked account has a seed.
+3. **Two presses.** The panel says up front that there are two, so no browser blocks the second passkey prompt. **1. Send from
+   this machine**: the picked machine opens the offer, this machine checks it and seals what was ticked behind its passkey.
+   **2. Save on ‹machine›**: the picked machine opens the sealed copy once and files it (behind its own passkey when it wants
+   one, always for accounts). The sentence says what goes where; the machine's id — the one the passkey prompt shows, so the
+   person can compare — is under **Details**.
+
+**The offer must be from the picked machine.** Before anything goes to this machine's export route, the panel checks that
+`offer.daemonId` is the picked row's pinned daemon id, `offer.sourceDaemonId` is this machine's id and the names are the ones
+asked; before the second press it checks the bundle's `importId`, both ids, the names, the account handles and the seeds flag the
+same way. Any mismatch stops the copy in a sentence and sends nothing further.
+
+**An offer lives five minutes.** The panel says until when, says when it ran out (also while nobody presses) and offers to
+start again. A cancelled passkey keeps the step: both routes refuse a missing passkey before they seal or file anything, so a
+cancelled prompt spends nothing, and the words say that and until when the offer or the sealed copy waits.
+
+**What it says afterwards, in names and never values:** copied, kept (already there), accounts copied (they arrive Ask first)
+and accounts skipped (_already there, as X_).
+
+- **Part-way (`copy_incomplete`)** shows the daemon's own sentence and one button, **Copy the secrets again**, which opens a
+  new copy with only those secrets ticked and NO accounts. The panel never offers to send the accounts again; a copy of accounts
+  alone that stops part-way offers no second copy at all.
+- **A lost answer** (the connection drops after press 2) is neither "failed" nor "done": the panel says it is not known, reads
+  the other machine's lists and shows what is there now. No request is ever sent again by itself.
+
+**The offer and the sealed copy live in the page's memory only**: not in storage, an address, a log, an error text or an
+attribute of the page, and leaving the panel drops them. A program error never shows its own message, which can echo what it
+failed to read.
+
+**Accounts through a hook.** The Vault never imports Accounts. It offers the app hook `vault.copy-accounts` (name, row shape and
+narrowing in `contract/copy-accounts-hook.ts`) and Accounts provides it over its own client: a handle, a title, whether a 2FA
+seed exists, and why an account is not copyable. With no provider (Accounts off) the Accounts part is not drawn and secrets
+still copy; rows that do not have the shape are not drawn either, and the panel says the accounts could not be listed.
 
 ### Sign-ins are not copied; API keys are
 
@@ -2214,14 +2263,13 @@ not proved** (the bundle is not signed by the source's identity).
 **What a copy of accounts does not change on the way.** An **archived** account arrives **active** (Ask first), and an account the
 source set to **Never** arrives **Ask first** too: both are looser than on the source. Neither a recipe nor the switch travels.
 
-**Declared gaps.** There is **no panel**: 5.0 has no "Copy to another machine…" screen at all (`ports-pending/vault-secrets-tab-copy-another.txt`), so
-today the accounts part is requested in the body of `POST /v1/secrets/exports/:importId` (`accounts: { ids, seeds }`, `names` may be
-empty) and no `fy` verb drives the copy. A panel with a secrets tab and an accounts tab (with the seeds tick) is a **follow-up, not a
-promise**. **This machine cannot know which machines you paired.** The source daemon holds no record of the other machine's identity
+**Declared gaps.** The panel is built ([The copy panel](#the-copy-panel)); no `fy` verb drives a copy (a follow-up, not a
+promise; the accounts part is `accounts: { ids, seeds }` in the body of `POST /v1/secrets/exports/:importId`, `names` may be
+empty). **This machine cannot know which machines you paired.** The source daemon holds no record of the other machine's identity
 (paired devices are browsers; a worker machine dials in; only your device pins daemon fingerprints), so it cannot refuse an offer from
 an identity somebody made up. The proof is **your passkey approval of the fingerprint shown**; the app must therefore offer only
-machines this device has pinned, with their name beside the fingerprint. That app part belongs to the later "Copy to machine" panel,
-not to this change. A sign-in's way of signing in (a "via Google" link) and the browser profile a sign-in lives in are not carried.
+machines this device has pinned, with their name beside the fingerprint: the panel lists only the machines this device
+has paired, by name, and keeps the id the passkey prompt shows in its details. A sign-in's way of signing in (a "via Google" link) and the browser profile a sign-in lives in are not carried.
 
 ### Who may do it
 

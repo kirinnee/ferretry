@@ -1110,7 +1110,7 @@ number of accounts and secrets, and "with" or "without 2FA seeds". The caller mu
 claims `import-accounts` for the same copy before the import is spent, so there are two passkeys, one per machine. **Declared gap:
 this machine cannot know which machines you paired** — the source holds no record of the other machine's identity, so it cannot refuse an
 offer from an identity somebody made up; your passkey approval of the fingerprint shown is the proof, and the app must offer only machines
-this device has pinned, with their name beside the fingerprint (the later "Copy to machine" panel). A copy of secrets alone stays `clone-secrets`.
+this device has pinned, with their name beside the fingerprint (the Copy to another machine panel lists only the machines this device has paired and keeps the id the prompt shows in its details, [secrets.md](secrets.md#the-copy-panel)). A copy of secrets alone stays `clone-secrets`.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
