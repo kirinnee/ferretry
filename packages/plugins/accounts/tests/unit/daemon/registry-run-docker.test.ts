@@ -89,11 +89,6 @@ function world(
       events.push('link');
       links[rel] = target;
     },
-    readFile: async rel => {
-      const text = files[rel];
-      if (text === undefined) throw new Error('absent');
-      return new TextEncoder().encode(text);
-    },
     anchored: (rel = '') => `${ANCHOR}${rel === '' ? '' : `/${rel}`}`,
     close: async () => {
       closedFolder += 1;

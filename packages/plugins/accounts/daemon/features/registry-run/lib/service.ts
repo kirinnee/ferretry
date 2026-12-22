@@ -29,7 +29,6 @@ export interface RunFolder {
   makeDirectory(rel: string, mode?: number): Promise<void>;
   writeFile(rel: string, data: string | Uint8Array, mode?: number): Promise<void>;
   symlink(rel: string, target: string): Promise<void>;
-  readFile(rel: string): Promise<Uint8Array>;
   /** `rel` (or the folder) named through the daemon's own descriptor of it: what a child is given, never `path`. */
   anchored(rel?: string): string;
   close(): Promise<void>;

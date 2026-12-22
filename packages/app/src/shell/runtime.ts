@@ -13,6 +13,8 @@ import {
   type Remedy,
   deviceRefusedSentence,
   UNREADABLE_INVENTORY_SENTENCE,
+  FERRETRY_FOUR_DETAIL,
+  FERRETRY_FOUR_SENTENCE,
   wholeDaemonSentence,
 } from '../client/sentences.ts';
 import type { DaemonTransport } from '../client/transport.ts';
@@ -492,6 +494,8 @@ export class ShellRuntime {
     if (inventory === undefined) return undefined;
     const kernel = connection.client.standing('kernel');
     if (inventory.kind === 'read' && !(kernel.state === 'blocked' && kernel.reason === 'core')) return undefined;
+    // A Ferretry 4 daemon has no plugin list at all: it is told as that, never as a read that will be tried again.
+    if (connection.client.isFerretryFour) return FERRETRY_FOUR_SENTENCE;
     // A list that could not be read is its own sentence: "reload" is the remedy for a different build, and says nothing
     // true about a read that failed on the way.
     if (inventory.kind === 'unreadable')
@@ -506,6 +510,7 @@ export class ShellRuntime {
     if (this.wholeDaemonLine(daemon) === undefined) return undefined;
     const connection = this.#connections.get(daemon);
     if (connection?.kind !== 'connected') return undefined;
+    if (connection.client.isFerretryFour) return FERRETRY_FOUR_DETAIL;
     return wholeDaemonWhy(connection.client.inventory, this.surfaces);
   }
 

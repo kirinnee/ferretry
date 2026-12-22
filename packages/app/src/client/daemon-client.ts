@@ -28,6 +28,7 @@ import {
   standings,
   unreadableBecause,
 } from './inventory.ts';
+import { isFerretryFour } from './sentences.ts';
 import {
   CARRIER_OUTAGE_CODE,
   DaemonCallError,
@@ -69,7 +70,8 @@ import {
  */
 
 const HealthEnvelopeSchema = z.object({
-  protocol: z.number().int(),
+  // Optional: a Ferretry 4 daemon's health has a `version` and no `protocol`, and that version is what says it is one.
+  protocol: z.number().int().optional(),
   version: z.string().max(64),
   build: z.number().int().nonnegative().optional(),
   tryInstance: z.number().int().positive().optional(),
@@ -512,7 +514,7 @@ export class DaemonClient {
       if (!this.#recovering) this.#latched = true;
       return;
     }
-    if (this.#inventory?.kind !== 'unreadable' || this.#earlyUsed) return;
+    if (this.#inventory?.kind !== 'unreadable' || this.#earlyUsed || this.isFerretryFour) return;
     this.#earlyUsed = true;
     if (this.#rereadTimer !== undefined) clearTimeout(this.#rereadTimer);
     this.#rereadTimer = undefined;
@@ -521,6 +523,14 @@ export class DaemonClient {
 
   get inventory(): Inventory | undefined {
     return this.#inventory;
+  }
+
+  /**
+   * The daemon is Ferretry 4: it has no plugin list (`404 unknown_route`) and its health says version `4.x`. Asking
+   * again never helps, so no re-read is planned for it.
+   */
+  get isFerretryFour(): boolean {
+    return isFerretryFour(this.#inventory, this.#daemonVersion);
   }
 
   get daemonVersion(): string | undefined {
@@ -847,6 +857,11 @@ export class DaemonClient {
     this.#daemonBuild = answer.build;
     this.#daemonTryInstance = answer.tryInstance;
     this.#daemonTestInstance = answer.testInstance;
+    // The version can land after the list did: a re-read already planned for a Ferretry 4 daemon is cancelled.
+    if (isFerretryFour(this.#inventory, answer.version) && this.#rereadTimer !== undefined) {
+      clearTimeout(this.#rereadTimer);
+      this.#rereadTimer = undefined;
+    }
     for (const listener of [...this.#versionListeners]) listener();
   }
 
@@ -902,6 +917,7 @@ export class DaemonClient {
     }
     const waits = this.#rereadAfterMs;
     if (this.#stopped || this.#refused || waits.length === 0) return;
+    if (isFerretryFour(inventory, this.#daemonVersion)) return;
     // An immediate retry that failed does not move to the next step: it waits this step's backoff again.
     const step = this.#recovering ? Math.max(this.#failedReads - 1, 0) : this.#failedReads;
     const wait = fullJitter(waits[Math.min(step, waits.length - 1)] as number, this.#random);

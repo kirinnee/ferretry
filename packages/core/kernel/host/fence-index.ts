@@ -43,6 +43,9 @@ import type { FileIdentity, HostFs } from './adapters/node-fs.ts';
  * A folder whose last change is too close to the moment it was looked at to tell apart from the next one (the
  * filesystem's clock has a step, {@link RACY_NS}, or {@link COARSE_RACY_NS} for one whose times carry no fraction of a
  * second) is "racy": it is read again at the next look, whatever its identity says, until it is old enough to trust.
+ * A bind mount over one file moves no folder stamp, so what a folder holds (its members' identities and listing) is also read
+ * again once it was read {@link CHILD_MAX_AGE_NS} ago (60 s), or when the clock stepped back since, whatever the folder's identity says; a resting folder is read when its slice
+ * comes round. That bounds how long a swapped inode behind an unchanged folder stamp stays unrecognised.
  * A filesystem that gives no usable status-change time (zero) leaves every folder racy for ever: it is read again at
  * every look, never trusted.
  */
@@ -61,6 +64,8 @@ const COARSE_RACY_NS = 2_000_000_000n;
 const COLD_AFTER_MS = 60_000;
 /** How many resting member folders one look visits. */
 const COLD_SLICE = 512;
+/** The longest a kept child identity (and listing) is trusted: a bind mount over one file moves no folder stamp. */
+const CHILD_MAX_AGE_NS = 60_000n * 1_000_000n;
 
 /** The longest the host may go between two looks at the folders the index was built from. */
 const MAX_RECHECK_MS = 5000;
@@ -167,6 +172,8 @@ interface FolderRecord {
   readonly identity: FileIdentity | undefined;
   /** Its last change is too close to the look to be trusted: it is read again at the next one. */
   readonly racy: boolean;
+  /** When (wall clock, nanoseconds) what the record holds was read: it is read again once it is older than {@link CHILD_MAX_AGE_NS}. */
+  readonly readAt: bigint;
   /** A member folder of a `*` collection: it may rest ({@link COLD_AFTER_MS}) and is then looked at in slices. */
   readonly tiered: boolean;
   /** From this instant (wall clock, nanoseconds) the folder rests; absent: it never does (not a member folder, or racy). */
@@ -212,11 +219,16 @@ const recordOf = (
   return {
     identity,
     racy,
+    readAt: lookedAt,
     tiered,
     restFrom: tiered && !racy && identity !== undefined ? identity.ctimeNs + coldNs : undefined,
     child,
   };
 };
+
+/** Whether what a record holds was read longer ago than it may be trusted, or in the future (the wall clock stepped back). */
+const aged = (record: FolderRecord, now: bigint): boolean =>
+  now < record.readAt || now - record.readAt >= CHILD_MAX_AGE_NS;
 
 /** Whether a record is resting at `now`: a member folder, trusted, and unchanged for as long as it takes to rest. */
 const resting = (record: FolderRecord, now: bigint): boolean => record.restFrom !== undefined && record.restFrom < now;
@@ -317,7 +329,7 @@ async function build(
     // Everything below is derived from the folders looked at, so when none changed (and none is racy) it is the same.
     const stirred = probe.filter(folder => {
       const record = memory.records.get(folder) as FolderRecord;
-      return record.racy || changed(record.identity, batch.get(folder));
+      return record.racy || aged(record, batchAt) || changed(record.identity, batch.get(folder));
     });
     if (stirred.length === 0) return previous;
     // A member folder that changed but still holds the same pinned file changes no place: its record is renewed and
@@ -355,7 +367,7 @@ async function build(
     const lookedAt = prefetched ? batchAt : wall();
     const identity = prefetched ? batch.get(folder) : await fs.identity(folder);
     let record: FolderRecord;
-    if (kept !== undefined && !kept.racy && !changed(kept.identity, identity)) record = kept;
+    if (kept !== undefined && !kept.racy && !aged(kept, lookedAt) && !changed(kept.identity, identity)) record = kept;
     else {
       record = recordOf(identity, lookedAt, tiered, coldNs);
       memory.records.set(folder, record);
@@ -440,7 +452,7 @@ async function build(
     const prefix = headPath.endsWith('/') ? headPath : `${headPath}/`;
     const trusted = (folder: string, record: FolderRecord): boolean =>
       (resting(record, batchAt) && !slice.has(folder)) ||
-      (batch.has(folder) && !record.racy && !changed(record.identity, batch.get(folder)));
+      (batch.has(folder) && !record.racy && !aged(record, batchAt) && !changed(record.identity, batch.get(folder)));
     for (const name of await namesIn(headPath)) {
       const member = `${prefix}${name}`;
       const target = rest === '' ? member : `${member}/${rest}`;
