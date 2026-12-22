@@ -83,7 +83,6 @@ export const WardenInvestigationConfigSchema = z.strictObject({ effort: z.enum([
 export const WardenReviveConfigSchema = z.strictObject({
   enabled: z.boolean(),
   windowMinutes: Positive,
-  cooldownMinutes: Positive,
   waveSize: z.number().int().min(1).max(3),
   waveGapSeconds: z.number().int().min(10),
   breakerMinutes: Positive,
@@ -91,7 +90,6 @@ export const WardenReviveConfigSchema = z.strictObject({
 export const DEFAULT_WARDEN_REVIVE = {
   enabled: true,
   windowMinutes: 15,
-  cooldownMinutes: 30,
   waveSize: 3,
   waveGapSeconds: 10,
   breakerMinutes: 30,

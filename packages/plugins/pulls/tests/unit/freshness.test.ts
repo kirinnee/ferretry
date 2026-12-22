@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { CallStanding } from '@ferretry/kernel/contract';
+import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
-import type { WatchOverview } from '../../contract/index.ts';
+import { PullsPort, type PokeRequest, type WatchOverview } from '../../contract/index.ts';
 import { changesThisPull } from '../../app/lib/live.ts';
 import daemon from '../../daemon/index.ts';
 import { BACKGROUND_CEILING } from '../../daemon/features/watch/pacing.ts';
@@ -57,16 +55,14 @@ function serve(github: FakeGithub, repo: string, list: unknown[], checks: unknow
 
 interface Boot {
   projects: unknown[];
-  folders?: Record<string, string>;
   config?: unknown;
   buzzes?: unknown[];
 }
 async function boot(github: FakeGithub, options: Boot) {
-  let standing: CallStanding = ownerStanding();
   const buzzes = options.buzzes ?? [];
   const host = await testHost({
     plugins: [daemon],
-    gate: new StandInAdmission(() => standing),
+    gate: new StandInAdmission(() => ownerStanding()),
     fakes: {
       gitAccounts: {
         ...github.accounts,
@@ -82,9 +78,6 @@ async function boot(github: FakeGithub, options: Boot) {
           return 1;
         },
       },
-      ferrets: {
-        get: async (id: string) => (options.folders?.[id] === undefined ? undefined : { folder: options.folders[id] }),
-      },
     },
     config: {
       'pulls.yaml': options.config ?? {
@@ -97,11 +90,8 @@ async function boot(github: FakeGithub, options: Boot) {
   return {
     host,
     buzzes,
-    asFerret: (id: string) => {
-      standing = ferretStanding(id as FerretId);
-    },
-    poke: async (body: object) =>
-      await host.request('POST', '/v1/pulls/poke', { body: { reason: 'push', owner: 'octo', ...body } }),
+    poke: async (body: Partial<PokeRequest>) =>
+      await host.provided(PullsPort).poke({ reason: 'push', owner: 'octo', ...body }),
     pass: async (advance = 0) => {
       if (advance > 0) await host.clock.advance(advance);
       await host.runJob('pulls-watch');
@@ -145,37 +135,15 @@ describe('finding 1: the background watch keeps its share of the account hour', 
   });
 });
 
-describe('finding 2: a poke is limited to its own project, and one account+repository is one wish', () => {
-  const folders = { fer1: '/work/11/sub', fer2: '/work/22' };
-
-  test('a ferret reaches its own project only; another project, a fan-out it was not placed for and an unknown ferret are refused', async () => {
-    const github = new FakeGithub();
-    serve(github, 'a', []);
-    serve(github, 'b', []);
-    const t = await boot(github, { projects: [project(P1, ['a']), project(P2, ['b'])], folders });
-    await t.pass();
-    await t.host.clock.advance(60_000);
-    t.asFerret('fer1');
-    expect((await t.poke({ repo: 'b' })).json()).toEqual({ outcome: 'unwatched' });
-    expect((await t.poke({ repo: 'a', project: P2 })).status).toBe(403);
-    t.asFerret('nobody');
-    expect((await t.poke({ repo: 'a' })).status).toBe(403);
-    await t.pass();
-    expect([lists(github, 'a'), lists(github, 'b')]).toEqual([1, 1]);
-    t.asFerret('fer1');
-    expect((await t.poke({ repo: 'a' })).json()).toEqual({ outcome: 'scheduled' });
-    await t.pass();
-    expect([lists(github, 'a'), lists(github, 'b')]).toEqual([2, 1]);
-  });
-
+describe('finding 2: one account+repository is one wish', () => {
   test('one repository linked by two projects is ONE look for one poke, and one wish', async () => {
     const github = new FakeGithub();
     serve(github, 'a', []);
-    const t = await boot(github, { projects: [project(P1, ['a']), project(P2, ['a'])], folders });
+    const t = await boot(github, { projects: [project(P1, ['a']), project(P2, ['a'])] });
     await t.pass();
     expect(lists(github, 'a')).toBe(1);
     await t.host.clock.advance(60_000);
-    expect(((await t.poke({ repo: 'a' })).json() as { outcome: string }).outcome).toBe('scheduled');
+    expect((await t.poke({ repo: 'a' })).outcome).toBe('scheduled');
     await t.pass();
     expect(lists(github, 'a')).toBe(2);
     // The follow-up bursts are one per repository too, not one per project.
@@ -258,7 +226,7 @@ describe('finding 5: the poked branch keeps its place in the look', () => {
     expect(await numbers()).toEqual([]);
 
     await t.host.clock.advance(60_000);
-    expect((await t.poke({ repo: 'a', branch: 'feature', reason: 'pr_opened' })).status).toBe(202);
+    expect((await t.poke({ repo: 'a', branch: 'feature', reason: 'pr_opened' })).outcome).toBe('scheduled');
     await t.pass();
     expect(await numbers()).toEqual([99]);
 

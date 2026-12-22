@@ -123,22 +123,6 @@ describe('reading the warden configuration', () => {
     should(actual.warnings).have.length(1);
   });
 
-  it('should tell an owner whose file still states revive.cooldownMinutes that it is no longer read, once', async () => {
-    // Arrange
-    const stated = harness({ config: enabled(), unread: ['revive.cooldownMinutes'] });
-    const unstated = harness({ config: enabled() });
-    const other = harness({ config: enabled(), unread: ['something.else'] });
-
-    // Act
-    const warned = await stated.service.view();
-
-    // Assert
-    should(warned.warnings).have.length(1);
-    should(warned.warnings[0]).startWith('revive.cooldownMinutes is no longer read');
-    should((await unstated.service.view()).warnings).be.empty();
-    should((await other.service.view()).warnings).be.empty();
-  });
-
   it('should warn about nobody when the host inventory cannot be read', async () => {
     // Arrange
     const subject = harness({

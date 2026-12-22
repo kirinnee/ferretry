@@ -3,9 +3,7 @@ import { ApiError, decodeParameter, jsonResponse, parseBody, type RouteHandler }
 import type { Log, Redaction } from '@ferretry/kernel/contract';
 import {
   FerretPackPatchSchema,
-  FerretResultSchema,
   type FerretPackPatchResult,
-  type FerretResult,
   PackCleanUpJobResultSchema,
   PackCleanUpRequestSchema,
   PackCleanUpStartSchema,
@@ -33,7 +31,7 @@ import {
 import { eventLimit } from './pack-events.ts';
 
 /**
- * PACK MODE'S ROUTES (docs/pack-mode.md): the settings page's view, a recommendation, a finished ferret's result, a
+ * PACK MODE'S ROUTES (docs/pack-mode.md): the settings page's view, a recommendation, a
  * lead's pack table and one ferret's own switch. Today's `pack` mount, handler for handler, less the helper start:
  * `fy new` is Ferrets' verb now, so Packs answers no start route.
  *
@@ -59,8 +57,6 @@ export interface PackSubsystem {
       undo(): Promise<PackRoutingWriteResult>;
     };
   };
-  /** `undefined` when there is no such ferret. The summary is already masked; a masking failure throws. */
-  result(ferret: string): Promise<FerretResult | undefined>;
   /** `caller` is the asking ferret, derived from its credential; absent for a person. */
   table(ferret: string, caller?: string): Promise<PackTable | undefined>;
   /** The pack's state-changes log, newest first, cut to `limit`; `undefined` when there is no such ferret. */
@@ -153,13 +149,6 @@ export function packRoutes(subsystem: PackSubsystem, redaction: Redaction, log: 
     'POST /v1/pack/recommend': (async call => {
       const request = await parseBody(call.request, PackRecommendRequestSchema);
       return jsonResponse(PackRecommendationSchema.parse(await subsystem.service.recommend(request)));
-    }) satisfies RouteHandler,
-    'GET /v1/ferrets/:ferretId/result': (async call => {
-      const id = ferretParameter(call);
-      // `result` masks the summary inside its one `Redaction.read`, and withholds it (503) when that fails.
-      const found = await subsystem.result(id);
-      if (found === undefined) throw new ApiError(404, `no ferret ${id}`, 'not-found');
-      return jsonResponse(FerretResultSchema.parse(found));
     }) satisfies RouteHandler,
     'GET /v1/ferrets/:ferretId/pack': (async call => {
       const id = ferretParameter(call);

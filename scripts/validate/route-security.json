@@ -2047,17 +2047,6 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/ferrets/:ferretId/result",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "use"
-      },
-      "noStore": true
-    },
-    {
-      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/sends",
       "minimum": "operator",
       "caller": "any",
@@ -2427,20 +2416,6 @@
         "capability": "fleet",
         "axis": "configure"
       },
-      "noStore": true
-    },
-    {
-      "table": "route",
-      "key": "GET /v1/links/history",
-      "minimum": "operator",
-      "caller": "any",
-      "noStore": true
-    },
-    {
-      "table": "route",
-      "key": "GET /v1/links/history/:entryId",
-      "minimum": "operator",
-      "caller": "any",
       "noStore": true
     },
     {
@@ -3788,17 +3763,6 @@
     {
       "table": "route",
       "key": "GET /v1/tools/search",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "use"
-      },
-      "noStore": true
-    },
-    {
-      "table": "route",
-      "key": "GET /v1/tools/sign-ins",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -6757,17 +6721,6 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/pulls/poke",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "filesystem",
-        "axis": "use"
-      },
-      "noStore": true
-    },
-    {
-      "table": "route",
       "key": "POST /v1/push/seen",
       "minimum": "operator",
       "caller": "person",
@@ -7122,39 +7075,6 @@
       "caller": "person",
       "capability": {
         "capability": "sharing",
-        "axis": "use"
-      },
-      "noStore": true
-    },
-    {
-      "table": "route",
-      "key": "POST /v1/registry/github/list",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "use"
-      },
-      "noStore": true
-    },
-    {
-      "table": "route",
-      "key": "POST /v1/registry/github/read",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "use"
-      },
-      "noStore": true
-    },
-    {
-      "table": "route",
-      "key": "POST /v1/registry/github/resolve",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
         "axis": "use"
       },
       "noStore": true

@@ -125,7 +125,6 @@ export function toolRoutes(
       return jsonResponse(ToolSearchAnswerSchema.parse(await search.search(parsed.data)));
     },
     'GET /v1/tools/needs': async () => jsonResponse(ToolNeedsAnswerSchema.parse({ needs: await waiting() })),
-    'GET /v1/tools/sign-ins': async () => await answer(async () => ({ rows: await service.signInRows() })),
     'GET /v1/tools/:tool/package': async (call: CallContext) =>
       await answer(async () =>
         ToolPackageFilesSchema.parse(

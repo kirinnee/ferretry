@@ -40,6 +40,7 @@ const NOW = '2026-01-01T00:00:00.000Z';
 
 /** The account the real sign-in form below belongs to; its provider choices are the nine others. */
 const OWNER_ACCOUNT = {
+  kind: 'login',
   id: 'ACCOUNT_OWN',
   label: 'Vercel',
   fields: { password: false },

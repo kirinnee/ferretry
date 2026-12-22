@@ -161,19 +161,19 @@ describe('the budget on how big the document may be (the worker checks it before
 
   it('shows a message as text when its document has far more nodes than the message can account for', () => {
     const { parser, calls } = expanding(DOCUMENT_NODES_FLOOR + DOCUMENT_NODES_PER_BYTE * 20 + 1);
-    expect(readMessage('twenty bytes of text', 'p-', false, false, parser)).toBeNull();
+    expect(readMessage('twenty bytes of text', 'p-', false, parser)).toBeNull();
     expect(calls.n).toBe(1);
   });
 
   it('shows a message as text when its document is too many bytes for the message, even within the node count', () => {
     const big = 'y'.repeat(DOCUMENT_BYTES_FLOOR + DOCUMENT_BYTES_PER_BYTE * 10);
     const parser: Parser = () => ({ blocks: [{ type: 'markdown', text: big }] }) as never;
-    expect(readMessage('ten bytes.', 'p-', false, false, parser)).toBeNull();
+    expect(readMessage('ten bytes.', 'p-', false, parser)).toBeNull();
   });
 
   it('lets a document through that is within both budgets', () => {
     const parser: Parser = () => ({ blocks: [{ type: 'markdown', text: 'fine' }] }) as never;
-    expect(readMessage('ten bytes.', 'p-', false, false, parser)?.doc as unknown).toEqual({
+    expect(readMessage('ten bytes.', 'p-', false, parser)?.doc as unknown).toEqual({
       blocks: [{ type: 'markdown', text: 'fine' }],
     });
   });
@@ -181,7 +181,7 @@ describe('the budget on how big the document may be (the worker checks it before
   it('answers "text" through the worker for an expanding parse', () => {
     const { parser } = expanding(DOCUMENT_NODES_FLOOR * 4);
     const message = answer(request('tiny', { id: 5 }), (source, prefix, arriving) =>
-      readMessage(source, prefix, arriving, false, parser),
+      readMessage(source, prefix, arriving, parser),
     );
     expect(message).toEqual({ kind: 'text', id: 5 });
   });

@@ -1922,7 +1922,7 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   password AND a code seed (`codesAreMadeHere`), whatever the switch says. Saving a seed is unchanged: a fresh passkey each time.
 - **What the switch reads.** The owner's `never` wins over everything; an owner's `ask-first` entry wins over a rule (a file edited by
   hand fails closed); **`auto` is read only from an active, unpaused rule that is the switch's own** (signed for the switch's lifetime): a
-  bare `auto` entry with no rule (the upgrade, or a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs
+  bare `auto` entry with no rule (a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs
   the passkey; every page record of the account is considered (any paused one pauses the switch); a **paused** rule reads `ask-first` and `GET /v1/accounts/switches` says why
   (`paused: { <ACCOUNT>: "Paused: …" }`). A page rule **fills only while its account reads `auto`** (`RuleSignInGrants.switchAuto`, at
   every look and at the last check before typing); **no rule stays on disk under an account the config in effect turns down**: when
@@ -1963,15 +1963,9 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
     own tapped history, and a page rule's `identities` pin may be empty where a terminal rule's may not.
 - **A direct edit of `accounts.yaml` to `auto` is HELD** like any default line (`accountSwitchDifferences` compares the switch **in
   effect** before and after for every handle either side names, so removing an entry or moving a default line can never reach Use
-  automatically unseen). An `auto` entry written that way, or by the one-time upgrade below, has **no rule**: it reads **Ask first**
+  automatically unseen). An `auto` entry written that way has **no rule**: it reads **Ask first**
   (the just-in-time chain and the app both), and nothing is filled without the account's rule.
 - **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
-- **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
-  it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
-  `auto` entry for each such account that has none (`accounts.switch-upgrade`, a boot job), guarded by a marker in
-  `state/accounts/switch-upgrade.json` — outside `accounts.yaml`, so no edit of the file can run it again. The marker is set only after the
-  write went in (a broken or held file tries again at the next start). Until it has run, every account reads Ask first. The write is
-  announced to the judge for its own accounts only, so it is not held and anything else in the same write still is.
 - **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
   a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
   automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
@@ -2118,7 +2112,7 @@ Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, pa
 its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
 can live ON a login account as a sealed extra field.
 
-- **The record.** `kind`, `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`
+- **The record.** Every account stores its `kind`. `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`
   (up to 24: one seal each and `usedAt` once typed) and `note` (plain `text`, or a `seal` when marked private). A sealed value rests in the
   Vault under `<key>_EXTRA_…`, `_CODE_…` or `_NOTE_…`, claimed by its own account exactly as a password is, and is swept when it leaves the record.
 - **A sealed value is only said to exist.** The owner's list says `sealed: true`, how many recovery codes are `left` and whether a note is
@@ -2132,10 +2126,6 @@ can live ON a login account as a sealed extra field.
 - **A recovery code is typed once.** `AccountVault.useRecoveryCode` takes the next code not yet used, under the store's lock, and writes
   `usedAt` BEFORE it hands the value on, so a failure loses a code rather than allowing a second use. **GAP: nothing calls it yet.** The input
   request's typing path asks for a username, password or code role only; a recovery-code role arrives with the input work (W4), as does revealing a sealed value.
-- **Upgrade step (one-time, nothing dropped).** An account with no `kind` reads as a login. At the first boot after this change the daemon writes the kind
-  down for every such account (`accounts.kinds-upgrade`, a boot job): `api-key` when it holds a password and nothing else (no username, no 2FA key, no
-  sign-in), `login` otherwise; an account that already has a kind keeps it. Only the `kind` word is added, so a sealed field stays sealed and the sealed
-  document is untouched. The marker is `state/accounts/kinds-upgrade.json`, set only after the write, so a failed boot tries again and a second boot writes nothing.
 
 ### Tags, favourites, archive and search
 
