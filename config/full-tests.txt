@@ -6,7 +6,6 @@ int	packages/core/kernel/tests/integration/host/worker-db.test.ts
 int	packages/core/mailbox/tests/integration/adapters/attempt-recovery.test.ts
 int	packages/plugins/agenda/tests/integration/daemon/forget.test.ts
 int	packages/plugins/board/tests/integration/board/clash-invariant.property.test.ts
-int	packages/plugins/browsers/tests/integration/worker/device-scale-chrome.test.ts
 int	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
 int	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
 unit	packages/plugins/runtimes/tests/unit/daemon/catalog-redaction.test.ts
