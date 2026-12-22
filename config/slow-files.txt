@@ -115,8 +115,4 @@
 125	packages/plugins/voice/tests/unit/daemon/stream-session.test.ts
 32	packages/plugins/voice/tests/unit/daemon/stream-speaker.test.ts
 50	packages/plugins/voice/tests/unit/daemon/stream-stop-never-lost.test.ts
-36	scripts/validate/release-guards-feed.test.ts
-35	scripts/validate/release-guards-preview.test.ts
-92	scripts/validate/release-guards-try.test.ts
-358	scripts/validate/release-guards.test.ts
 52	scripts/validate/repo-move.test.ts
