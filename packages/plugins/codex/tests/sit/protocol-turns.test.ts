@@ -599,7 +599,7 @@ trust_level = "trusted"
           nextCursor: null,
         },
       });
-      // The harness permits exactly one typed fallback only after that proof of absence.
+      // The item is gone and the server said nothing certain: the harness never types it; a person's manual retry is the way on.
       tmux('set-buffer', '-b', 'p7-fallback', 'LOST_DELETE_P7_SYNTHETIC');
       tmux('paste-buffer', '-p', '-b', 'p7-fallback', '-t', 'p7:tui');
       await until('fallback rendered in the TUI', () =>
