@@ -527,7 +527,8 @@ export function fileAssembly(
     refresh: async () => {
       await Promise.all([commands.refresh(HARNESS_COMMANDS), platform.prime()]);
     },
-    install: async (request, governance) =>
+    exclusive: work => installer.exclusive(work),
+    install: async (request, governance, onProgress) =>
       // The command the person was shown travels with the request (each entry's harness in the installer's own spelling), so
       // the installer can refuse a plan that changed since; dropping it here would leave that check never made.
       await installer.install(
@@ -543,6 +544,7 @@ export function fileAssembly(
               }),
         },
         governance,
+        onProgress,
       ),
   };
   // The Vault's own "this very value, filed by this plugin's earlier create" check (absent on a Vault that offers none).

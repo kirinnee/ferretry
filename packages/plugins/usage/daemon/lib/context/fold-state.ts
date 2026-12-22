@@ -182,6 +182,11 @@ interface Totals {
   turns: number;
   inCache: number;
   inNew: number;
+  /**
+   * The cache writes inside `inNew` (the rest of it is uncached input). ABSENT on a fold kept before the field: the split is then
+   * not known, and stays so, rather than counting only the calls read since.
+   */
+  inWrite?: number;
   out: number;
   costMicros: number;
   parts: CostParts;
@@ -442,6 +447,7 @@ export const emptyFold = (): FerretFold => ({
     turns: 0,
     inCache: 0,
     inNew: 0,
+    inWrite: 0,
     out: 0,
     costMicros: 0,
     parts: noParts(),

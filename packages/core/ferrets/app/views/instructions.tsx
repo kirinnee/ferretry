@@ -63,7 +63,7 @@ function DocsList({
         what="list this folder’s instructions"
       />
     );
-  if (docs === undefined) return <Loading kind="page" label="Reading instructions…" />;
+  if (docs === undefined) return <Loading kind="panel" label="Reading instructions…" />;
 
   const chips = docChips(docs, query);
   const visible = visibleDocs(docs, query, chip);

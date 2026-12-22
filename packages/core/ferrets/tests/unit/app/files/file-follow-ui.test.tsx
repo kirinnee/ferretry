@@ -174,10 +174,36 @@ describe('the reading view follows the file', () => {
     }
   });
 
+  it('one "not found" while a ferret rewrites the file is not a deletion: the next question brings the new text', async () => {
+    const mounted = await open(<Surface scope={fresh()} />);
+    try {
+      fixture.files = { 'a.ts': new DaemonCallError(404, 'not_found', 'not found: a.ts') };
+      await askOnce();
+      // Nothing was dropped, and the one more question waits 2 s whatever the pace (the ferret is not working in this test: 10 s).
+      expect(text(mounted.container)).toContain('l8');
+      expect(text(mounted.container)).not.toContain('not found');
+      expect(waiting.map(entry => entry.ms)).toEqual([2000]);
+      setDisk(THEIRS, V2);
+      await askOnce();
+      expect(text(mounted.container)).toContain('L8');
+      expect(text(mounted.container)).not.toContain('not found');
+      expect(must(mounted.container.querySelector('[data-follow-updated]'), 'the line about the update')).toBeTruthy();
+      // The asking goes on at its own pace, about the new version.
+      await askOnce();
+      expect(followReads().map(call => call.query.known)).toEqual([V1, V1, V2]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('a file gone now says today’s words and the old text is removed; one masked now shows no old text', async () => {
     const gone = await open(<Surface scope={fresh()} />);
     try {
       fixture.files = { 'a.ts': new DaemonCallError(404, 'not_found', 'not found: a.ts') };
+      // One "not found" is not a deletion yet: it is asked once more at the next working turn; the second one in a row says it.
+      await askOnce();
+      expect(text(gone.container)).toContain('l8');
+      expect(waiting.map(entry => entry.ms)).toEqual([2000]);
       await askOnce();
       expect(text(gone.container)).not.toContain('l8');
       expect(text(gone.container)).toContain('not found');
