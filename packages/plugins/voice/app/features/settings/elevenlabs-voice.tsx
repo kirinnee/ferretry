@@ -562,15 +562,17 @@ export function ReplyVoiceSourceRow({
             {pending}
             {joinedNote && filePending ? ' Your change waits with it.' : ''}
             {waitsFor === 'elevenlabs' && inEffect === 'kokoro' && (
-              <button
-                type="button"
-                className="kt-btn ml-2 max-md:min-h-[44px]"
-                disabled={busy === 'saving'}
-                onClick={() => choose('kokoro')}
-                data-voice-reply-keep=""
-              >
-                Keep this machine&apos;s voice
-              </button>
+              <span className="mt-2 flex">
+                <button
+                  type="button"
+                  className="kt-btn max-md:min-h-[44px]"
+                  disabled={busy === 'saving'}
+                  onClick={() => choose('kokoro')}
+                  data-voice-reply-keep=""
+                >
+                  Keep this machine&apos;s voice
+                </button>
+              </span>
             )}
           </p>
         )}
