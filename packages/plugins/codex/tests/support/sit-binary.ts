@@ -5,6 +5,6 @@
  * exits 0, which is how the Codex SIT once "passed" on servers that had no Codex at all. On a developer's own machine it still skips.
  */
 export const binary = process.env.CODEX_SIT_BINARY;
-export const required = process.env.CI === 'true' || process.env.CODEX_SIT_REQUIRED === '1';
+const required = process.env.CI === 'true' || process.env.CODEX_SIT_REQUIRED === '1';
 /** For `test.skipIf(...)`: skip only when the binary is absent AND nothing requires it. */
 export const skipSit = binary === undefined && !required;
