@@ -128,6 +128,16 @@ for (const viewport of VIEWPORTS) {
             await run.shot(page, `${cell.look.style}-${cell.name.split(' ')[1]}-${cell.scheme}-${route.name}`, {
               fullPage: true,
             });
+            console.log(
+              'COUNT ' +
+                JSON.stringify({
+                  id: `${cell.look.style} ${cell.name.split(' ')[1]} ${cell.scheme} ${route.name}`,
+                  ...(await page.evaluate(() => ({
+                    t: document.body.innerText.length,
+                    e: document.body.querySelectorAll('*').length,
+                  }))),
+                }),
+            );
             const misses = await roundSafeMisses(page);
             expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
           });
