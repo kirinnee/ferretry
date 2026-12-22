@@ -193,7 +193,9 @@ describe('the composer on a phone', () => {
             Math.round(node.getBoundingClientRect().top),
           );
           const targets = [
-            ...document.querySelectorAll('[data-runtime-chip], [data-ferret-header] button, .fy-chat-menu'),
+            ...document.querySelectorAll(
+              '[data-runtime-chip], [data-ferret-header] button, [data-side-tab-row] button, .fy-chat-menu',
+            ),
           ]
             .filter(node => {
               const box = node.getBoundingClientRect();
