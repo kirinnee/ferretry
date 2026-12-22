@@ -1776,6 +1776,25 @@
     },
     {
       "audit": {
+        "record": "fleet.configured"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the answer names switches, an etag and sentences about what waits; never a path to a secret or a value"
+      },
+      "key": "PATCH /v1/ferrets/agent-control",
+      "method": "PATCH",
+      "minimum": "operator",
+      "naturallyIdempotent": "it sets the named switches to the values given, so the same save again leaves them as they are",
+      "noStore": true,
+      "path": "/v1/ferrets/agent-control"
+    },
+    {
+      "audit": {
         "skip": "a file read records nothing, as today"
       },
       "caller": "any",
