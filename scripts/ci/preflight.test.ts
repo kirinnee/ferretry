@@ -6,6 +6,7 @@ import {
   type Finder,
   gateGaps,
   keepRed,
+  logIs,
   logWords,
   makeKeeper,
   groupsOf,
@@ -351,4 +352,41 @@ test('the gap names the kept file instead of the local path when there is one', 
   );
   expect(gaps[0]).toContain('script: scripts/x.sh; full log: /keep/gate-a-one.log:');
   expect(gaps[0]).not.toContain('coverage/preflight/gates/');
+});
+
+test('nothing kept: the gap words are exactly what they were (the whole sentence, not a part)', () => {
+  expect(
+    gateGaps(
+      ['a-one'],
+      () => ({ exit: '1', seconds: '2' }),
+      () => 'scripts/x.sh',
+      () => 'the end',
+    ),
+  ).toEqual([
+    'static gate a-one FAILED (exit 1, 2 s); script: scripts/x.sh; log coverage/preflight/gates/a-one.log:\nthe end',
+  ]);
+  expect(logIs('coverage/preflight/gates/part-format.log', undefined)).toBe(
+    'log coverage/preflight/gates/part-format.log',
+  );
+  expect(logIs('coverage/preflight/gates/part-format.log', '/keep/gate-part-format.log')).toBe(
+    'full log: /keep/gate-part-format.log',
+  );
+  expect(logWords('coverage/preflight/int-g.log', undefined)).toBe('see coverage/preflight/int-g.log');
+});
+
+test('makeKeeper counts logs only, not the junit files beside them', () => {
+  const work = mkdtempSync(join(tmpdir(), 'pf-keep-'));
+  try {
+    const log = join(work, 'g.log');
+    const junit = join(work, 'junit.xml');
+    writeFileSync(log, 'x');
+    writeFileSync(junit, '<x/>');
+    const keeper = makeKeeper(join(work, 'kept'));
+    keeper.keep(log, 'unit-g.log');
+    keeper.keep(junit, 'unit-g.junit.xml');
+    expect(readdirSync(join(work, 'kept')).sort()).toEqual(['unit-g.junit.xml', 'unit-g.log']);
+    expect(keeper.count()).toBe(1);
+  } finally {
+    rmSync(work, { force: true, recursive: true });
+  }
 });

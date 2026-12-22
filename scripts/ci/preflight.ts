@@ -329,16 +329,21 @@ export const makeKeeper = (
     keep: (log, as) => {
       if (dir === undefined) return undefined;
       const to = keepRed(dir, log, as, say);
-      if (to !== undefined) kept += 1;
+      // Only logs are counted ("KEPT n full log(s)"); a red group's junit.xml beside its log is not a log.
+      if (to !== undefined && !as.endsWith('.junit.xml')) kept += 1;
       return to;
     },
     count: () => kept,
   };
 };
 
-/** What a gap says about where the log is: the kept copy when there is one, else the local file. */
+/** A group's gap: "see <local file>" as before, or "full log: <kept copy>" when one was kept. */
 export const logWords = (local: string, kept: string | undefined): string =>
   kept === undefined ? `see ${local}` : `full log: ${kept}`;
+
+/** A hook's or part's gap: "log <local file>" as before, or "full log: <kept copy>" when one was kept. */
+export const logIs = (local: string, kept: string | undefined): string =>
+  kept === undefined ? `log ${local}` : `full log: ${kept}`;
 
 const tail = (text: string, n = 12): string => text.trim().split('\n').slice(-n).join('\n');
 
@@ -378,7 +383,7 @@ export const gateGaps = (
       gaps.push(`static gate ${hook}: left no result (it never finished); its script: ${script(hook)}`);
     else if (got.exit !== '0')
       gaps.push(
-        `static gate ${hook} FAILED (exit ${got.exit}, ${got.seconds} s); script: ${script(hook)}; ${logWords(`log coverage/preflight/gates/${hook}.log`, keptAt(hook)).replace(/^see /u, 'log ')}:\n${logEnd(hook)}`,
+        `static gate ${hook} FAILED (exit ${got.exit}, ${got.seconds} s); script: ${script(hook)}; ${logIs(`coverage/preflight/gates/${hook}.log`, keptAt(hook))}:\n${logEnd(hook)}`,
       );
   }
   return gaps;
@@ -448,7 +453,7 @@ const runGates = (keep: Keep): { gaps: string[]; hooks: number; seconds: number 
     if (!r.ok) {
       const to = keep(log, `gate-part-${part}.log`);
       gaps.push(
-        `static part ${part} FAILED (scripts/ci/quick-part.sh ${part}); ${logWords(`log ${log}`, to).replace(/^see /u, '')}:\n${trouble(r.text)}`,
+        `static part ${part} FAILED (scripts/ci/quick-part.sh ${part}); ${logIs(log, to)}:\n${trouble(r.text)}`,
       );
     }
   }
@@ -572,7 +577,8 @@ const main = async (): Promise<number> => {
     );
     if (!r.ok) {
       const to = keep('coverage/preflight/scripts-tests.log', 'scripts-tests.log');
-      keep('coverage/scripts/preflight/junit.xml', 'scripts-tests.junit.xml');
+      if (keepDir !== undefined && existsSync('coverage/scripts/preflight/junit.xml'))
+        keep('coverage/scripts/preflight/junit.xml', 'scripts-tests.junit.xml');
       gaps.push(`repository tooling tests failed${to === undefined ? '' : ` (full log: ${to})`}:\n${trouble(r.text)}`);
     }
   }
