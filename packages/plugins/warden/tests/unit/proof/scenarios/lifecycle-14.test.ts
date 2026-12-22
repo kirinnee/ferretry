@@ -1,4 +1,5 @@
 import should from 'should';
+import type { BootRecoveryRow } from '../../../../contract/boot-recovery.ts';
 import { enabled, harness, NOW, session } from '../../sweep-harness.ts';
 import { expectOwnerHeard, none } from '../owner-sink.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
@@ -23,10 +24,26 @@ proofScenario('lifecycle-14', 'reboot with five running, two stopped by you, one
     async () => {
       // Arrange: the machine restarted (boot-1 to boot-2); the two stops are the last word in their cause records.
       const resumed: { id: string; message: string }[] = [];
+      const fleet = new Map([...running, ...stopped].map(id => [id, dead(id)]));
+      // Core's boot pass owes a return to the ferrets that were live when the machine went down: the five, not the two stops.
+      const rows = new Map<string, BootRecoveryRow>(
+        running.map(id => [id, { ferret: id, askedAt: diedAt, bootId: 'boot-2', token: `${id}-1`, phase: 'owed' }]),
+      );
       const subject = harness({
         config: enabled(),
-        fleet: [...running, ...stopped].map(dead),
+        fleet: [...fleet.values()],
         revive: {
+          current: async id => fleet.get(id) ?? 'gone',
+          recovery: {
+            owed: async () => [...rows.values()],
+            close: async row => void rows.delete(row.ferret),
+            change: async (row, phase, word) => {
+              rows.set(row.ferret, { ...row, phase, ...(word === undefined ? {} : { word }) });
+              return true;
+            },
+          },
+          spendHeld: async () => undefined,
+          ownerHold: async () => undefined,
           events: {
             read: async () => [
               { type: 'session.exited', time: diedAt, data: { status: 'failed', pane: 'gone', exitCode: null } },
@@ -35,6 +52,7 @@ proofScenario('lifecycle-14', 'reboot with five running, two stopped by you, one
           },
           resume: async (id, message) => {
             resumed.push({ id, message });
+            fleet.set(id, session({ id, status: 'running' }));
             return { ok: true };
           },
           tmuxReady: async () => true,
