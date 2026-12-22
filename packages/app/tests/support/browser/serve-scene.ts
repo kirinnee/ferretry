@@ -160,3 +160,5 @@ for await (const chunk of Bun.stdin.stream()) {
     );
   }
 }
+// The parent is gone (however it ended): nobody can ask for a scene again. A server started with `--entry` serves until killed.
+if (firstEntry === undefined) process.exit(0);
