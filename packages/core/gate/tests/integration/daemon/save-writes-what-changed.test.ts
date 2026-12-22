@@ -33,7 +33,7 @@ const phone: CapabilityPresentation = {
   stepUp: true,
   deviceGrants: DEFAULT_CAPABILITY_GRANTS,
 };
-const atMachine = { hostLocal: true, actor: 'admin-cli' };
+const atMachine = { hostLocal: true, actor: 'admin-cli', mayStill: () => true };
 const remote = (claim = false, mayStill: () => boolean = () => true) => ({
   hostLocal: false,
   actor: 'device:phone',
@@ -472,7 +472,7 @@ describe('a security block in gate.yaml: a field left out reads as the product v
     async (_kind, text) => {
       const m = await machine(text);
       expect(m.policy()).toBeUndefined();
-      expect(m.security.view({ hostLocal: true, actor: 'x' }).source).toBe('damaged');
+      expect(m.security.view({ hostLocal: true, actor: 'x', mayStill: () => true }).source).toBe('damaged');
       expect(m.security.current().unlockValidityHours).toBe(DAMAGED_SECURITY_SETTINGS.unlockValidityHours);
       expect(m.security.current().unlockOnOpen).toBe(true);
     },

@@ -70,7 +70,11 @@ describe('G131 a hand edit of gate.yaml stays held when the owner saves another 
     await fs.writeAtomic(PATH, 'grants:\n  terminal:\n    use: true\n    configure: true\n', 0o600);
     await files.reload();
     expect(files.held().length).toBe(1);
-    await writer.writeSecurityChanges({ idleExpiryDays: DEFAULT_GATE_CONFIG.security.idleExpiryDays - 1 }, []);
+    await writer.writeSecurityChanges(
+      { idleExpiryDays: DEFAULT_GATE_CONFIG.security.idleExpiryDays - 1 },
+      [],
+      () => true,
+    );
     expect(inEffect().grants.terminal).toEqual({ use: false, configure: false });
     expect(files.held().length).toBe(1);
   });

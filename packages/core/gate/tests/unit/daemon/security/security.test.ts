@@ -41,8 +41,8 @@ function service(start: SecurityDocument = { kind: 'defaults' }) {
   return { svc, writes, audits };
 }
 
-const host = { hostLocal: true, actor: 'admin-cli' };
-const phone = { hostLocal: false, actor: 'device:phone' };
+const host = { hostLocal: true, actor: 'admin-cli', mayStill: () => true };
+const phone = { hostLocal: false, actor: 'device:phone', mayStill: () => true };
 
 /** A device holding ONE fresh proof, claimed atomically as Access claims it: of any number of claims exactly one is `true`. */
 function oneProof() {

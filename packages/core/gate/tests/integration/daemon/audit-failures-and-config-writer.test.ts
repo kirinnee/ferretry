@@ -103,8 +103,12 @@ describe('the gate.yaml writer', () => {
     const { writer, calls } = writerReturning({ kind: 'written', etag: 'e1', loosened: [] });
     const turnOn = { capability: 'terminal', axis: 'use', on: true } as const;
     await writer.writeGrantChanges([turnOn], [turnOn]);
-    await writer.writeSecurityChanges({ unlockValidityHours: 12, idleExpiryDays: 20 }, ['unlockValidityHours']);
-    await writer.writeSecurityChanges({ unlockValidityHours: 2 }, []);
+    await writer.writeSecurityChanges(
+      { unlockValidityHours: 12, idleExpiryDays: 20 },
+      ['unlockValidityHours'],
+      () => true,
+    );
+    await writer.writeSecurityChanges({ unlockValidityHours: 2 }, [], () => true);
     for (const call of calls)
       asked.push((call.options as { judge?: (s: readonly string[]) => boolean }).judge ?? (() => false));
     const judged = (index: number): ((sentences: readonly string[]) => boolean) => asked[index] ?? (() => false);
@@ -123,7 +127,9 @@ describe('the gate.yaml writer', () => {
 
   test('a would-hold refusal is the one sentence the person reads, never a waiting edit', async () => {
     const { writer } = writerReturning({ kind: 'refused', reason: 'would_hold', issues: [], sentences: ['x'] });
-    const error = await writer.writeSecurityChanges({ unlockValidityHours: 4 }, []).catch((e: unknown) => e);
+    const error = await writer
+      .writeSecurityChanges({ unlockValidityHours: 4 }, [], () => true)
+      .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(GateSettingMovedMeanwhile);
     expect((error as Error).message).toBe(
       'Not saved: this setting changed on the machine meanwhile. Look at it and save again.',

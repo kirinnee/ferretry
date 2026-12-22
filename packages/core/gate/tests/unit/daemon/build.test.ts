@@ -6,8 +6,10 @@ import {
   cap,
   DEFAULT_GATE_CONFIG,
   GateConfigFile,
+  FULL_DEVICE_GRANTS,
   GatePolicyChanged,
   LIMITED_DEVICE_GRANTS,
+  STEP_UP_ACTS,
   WardenTokenFile,
 } from '../../../contract/index.ts';
 import { AuditKeptFile, GrantAuditFile } from '../../../manifest.ts';
@@ -159,6 +161,36 @@ describe('config writes in the built daemon', () => {
     expect(options.judge?.(['security idleExpiryDays loosened from 10 to 20'])).toBe(false);
     expect(built.half.provides.gate.policy()?.security.unlockOnOpen).toBe(false);
     expect(openBus().outcome).toBe('admitted');
+  });
+
+  test("a raise from a device hands the kernel a yes that ends with the device's right to change security settings", async () => {
+    const devices = new FakeDeviceProvider();
+    devices.enrol(holder('phone'));
+    const witness = new FakeStepUpWitness({
+      nowMs: () => Date.parse('2026-11-07T12:00:00.000Z'),
+      settings: () => built.half.provides.gate.policy()?.security,
+      unlockedUntil: () => Date.parse('2026-11-07T12:00:00.000Z') + 3_600_000,
+    });
+    witness.grant({ deviceId: 'phone', appSession: 's-phone' }, true, STEP_UP_ACTS.loosenSecurity);
+    const built = boot({
+      secrets: seeded,
+      config: DEFAULT_GATE_CONFIG,
+      credentials: { device: devices },
+      stepUp: witness,
+      applyWrites: true,
+    });
+    await built.jobs.get('gate.tokens')?.();
+    const response = await dispatch(built, 'PATCH /v1/security', {
+      body: { unlockValidityHours: 12 },
+      from: request({ device: 'phone', appSession: 's-phone', arrival: carried() }),
+    });
+    expect(response.status).toBe(200);
+    const judge = (built.configWrites[0]!.options as { judge?: (s: readonly string[]) => boolean }).judge;
+    const raised = ['security unlockValidityHours loosened from 8 to 12'];
+    // While the device still holds the right the kernel's turn is told yes for that one setting; once it is gone, no.
+    expect(judge?.(raised)).toBe(true);
+    devices.narrow(holder('phone'), { ...FULL_DEVICE_GRANTS, pairing: { use: true, configure: false } });
+    expect(judge?.(raised)).toBe(false);
   });
 
   test('G131 a plugin’s own loosening config write with no call standing is held by the built admission', () => {

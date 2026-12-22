@@ -49,7 +49,7 @@ interface SecurityDocumentPort {
   write(
     changed: Partial<SecuritySettings>,
     widening: readonly SecuritySettingField[],
-    mayStill?: () => boolean,
+    mayStill: () => boolean,
   ): Promise<void>;
 }
 
@@ -63,7 +63,7 @@ export interface SecurityCaller {
    */
   readonly claimFreshPasskey?: () => boolean;
   /** Whether this caller still holds the right to change these settings, asked again in the queue and in the kernel's judge. */
-  readonly mayStill?: () => boolean;
+  readonly mayStill: () => boolean;
 }
 
 interface SecuritySettingsChange {
@@ -159,7 +159,7 @@ export class SecuritySettingsService {
       // admitted on ONE proof (two widens, or a widen and a config loosening) exactly one takes it. No restore: a write
       // that then fails has used the proof up, and the person confirms again.
       // The right FIRST, then the proof: a refusal here spends no proof.
-      if (caller.mayStill?.() === false) return { ok: false, refusal: 'widen-remote', fields: widened };
+      if (!caller.mayStill()) return { ok: false, refusal: 'widen-remote', fields: widened };
       if (caller.claimFreshPasskey?.() !== true) return { ok: false, refusal: 'passkey-required', fields: widened };
     }
     const changes = SECURITY_SETTING_FIELDS.filter(field => current[field] !== next[field]).map(
