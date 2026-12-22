@@ -31,13 +31,15 @@ interface Call {
 }
 
 /** A client that records what is asked and answers `GET /v1/web-search` from `current`. */
-const scripted = (current: SearchView) => {
+const scripted = (current: SearchView, held: readonly string[] = []) => {
   const calls: Call[] = [];
   const client = {
     call: async (route: string, init?: { body?: unknown }): Promise<unknown> => {
       calls.push({ route, body: init?.body });
-      if (route === 'GET /v1/web-search') return current;
-      if (route === 'PUT /v1/web-search/setup') return { outcome: 'applied', held: [] };
+      // A held change stays out of the effective settings: the next read shows the same providers, and what waits.
+      if (route === 'GET /v1/web-search')
+        return calls.some(call => call.route === 'PUT /v1/web-search/setup') ? { ...current, held } : current;
+      if (route === 'PUT /v1/web-search/setup') return { outcome: held.length === 0 ? 'applied' : 'held', held };
       if (route === 'POST /v1/web-search/test') return TESTED;
       return { name: 'named' };
     },
@@ -154,6 +156,34 @@ describe('Settings › Web search', () => {
     expect(calls.filter(call => call.route === 'POST /v1/web-search/test')).toEqual([
       { route: 'POST /v1/web-search/test', body: { provider: 'serper' } },
     ]);
+  });
+
+  it('a provider or a limit held for the owner says it is waiting, and the settings in effect stay on screen', async () => {
+    const setups = (calls: readonly Call[]) =>
+      calls.filter(call => call.route === 'PUT /v1/web-search/setup').map(call => call.body);
+    const waiting = () => mounted?.container.querySelector('[data-search-held]')?.textContent;
+    const added = scripted(view(['serper', 'brave']), ['the provider list gains Tavily (TAVILY_API_KEY)']);
+    mounted = await mount(<SearchSettings client={added.client} />);
+    await settle();
+    expect(waiting()).toBeUndefined();
+    await press(mounted.container.querySelector('[role="combobox"][aria-label="Search provider"]'));
+    await press(
+      [...document.querySelectorAll('[role="option"]')].find(row => row.textContent?.includes('Tavily')) ?? null,
+    );
+    await press(mounted.container.querySelector('button[type=submit][data-variant=primary]'));
+    expect(setups(added.calls)).toEqual([{ providers: ['serper', 'brave', 'tavily'] }]);
+    expect(waiting()).toContain('Waiting for your approval: the provider list gains Tavily (TAVILY_API_KEY).');
+    expect(order(), 'Tavily is not in effect yet').toEqual(['serper', 'brave']);
+    await mounted.unmount();
+
+    const raised = scripted(view(['serper']), ['the daily limit goes from 200 to 500']);
+    mounted = await mount(<SearchSettings client={raised.client} />);
+    await settle();
+    await typeInto(byLabel('Searches a day'), '500');
+    await press(mounted.container.querySelector('form[aria-label="Daily search limit"] button[type=submit]'));
+    expect(setups(raised.calls)).toEqual([{ dailyCap: 500 }]);
+    expect(waiting()).toContain('Waiting for your approval: the daily limit goes from 200 to 500.');
+    expect(mounted.container.textContent).toContain('3 of 200 searches used today');
   });
 
   it('a change held for the owner says it is waiting', async () => {
