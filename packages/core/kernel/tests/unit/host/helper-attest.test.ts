@@ -42,3 +42,25 @@ describe('condition 2: the pid is the socket’s own, and the facts are about th
     expect(judgePeer(with_({ parent: undefined }))).toBe('early');
   });
 });
+
+describe('condition 3: a direct child of the very process we spawned, and that process has not been replaced', () => {
+  test('a sibling that is not a child of the named parent is refused', () => {
+    expect(judgePeer(with_({ peerFirst: { ...peerFacts, parent: 1 }, peerAgain: { ...peerFacts, parent: 1 } }))).toBe(
+      'parent',
+    );
+  });
+  test('a grandchild is not a direct child', () => {
+    const grand = { ...peerFacts, parent: 501 };
+    expect(judgePeer(with_({ peerFirst: grand, peerAgain: grand }))).toBe('parent');
+  });
+  test('PID REUSE: the named parent pid now belongs to a process that started later', () => {
+    expect(judgePeer(with_({ parentNow: { ...parentFacts, startedAt: 2000 } }))).toBe('reused');
+  });
+  test('PID REUSE: the peer pid was recycled between the two reads', () => {
+    expect(judgePeer(with_({ peerAgain: { ...peerFacts, startedAt: 1006 } }))).toBe('reused');
+  });
+  test('a peer that started before its own parent cannot be its child', () => {
+    const old = { ...peerFacts, startedAt: 999 };
+    expect(judgePeer(with_({ peerFirst: old, peerAgain: old }))).toBe('reused');
+  });
+});
