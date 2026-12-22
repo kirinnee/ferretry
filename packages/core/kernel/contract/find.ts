@@ -88,7 +88,7 @@ export interface FindIndexSpec {
 
 /**
  * A kind's declaration. It carries the route descriptor fields (`minimum`, `caller`, `capability`, `privilegedOnly`,
- * the row scope) so every generated route, verb and tool copies them and descriptor-parity covers the generated surfaces.
+ * the row scope) so every generated route, verb and tool copies them and route-security covers the generated surfaces.
  * `index` is required: a kind with no backing index does not type-check, so a page can never be a store load.
  */
 export interface FindableDecl {

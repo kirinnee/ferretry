@@ -9,8 +9,6 @@
  * under the drift test (`tests/unit/cli/guide-drift.test.ts`) without this code noticing.
  */
 
-import { FY_RENDER_FORMER_TYPES } from '../../contract/fy-render.ts';
-
 /** The heading that opens the guide section, matched as a whole line. */
 const RENDER_GUIDE_HEADING = '## Guide for agents';
 
@@ -80,12 +78,9 @@ const CONTAINER_NAMES: ReadonlyMap<string, string> = new Map([
   ['accordion', 'tabs'],
 ]);
 
-/**
- * The section that answers `topic`, or `undefined` when `fy render guide` refuses it. An agent that still types the
- * type a fence had before the rename (`FY_RENDER_FORMER_TYPES`) is answered with the new type's section.
- */
+/** The section that answers `topic`, or `undefined` when `fy render guide` refuses it. */
 export function renderGuideSectionName(topic: string): string | undefined {
-  const named = CONTAINER_NAMES.get(topic) ?? FY_RENDER_FORMER_TYPES.get(topic) ?? topic;
+  const named = CONTAINER_NAMES.get(topic) ?? topic;
   return named in SECTION_FOR_TOPIC ? SECTION_FOR_TOPIC[named as RenderGuideTopic] : undefined;
 }
 

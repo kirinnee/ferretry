@@ -16,9 +16,8 @@ import {
 } from '../support/registry-views.ts';
 import { byText, click, settle } from '../support/dom-form.ts';
 import { healthOf } from '../support/health.ts';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { installManualClock, interact, type ManualClock, mount, must } from '@ferretry/app/testing';
 import { choose as chooseOption, labelsOf, shownBy } from '../support/select-box.ts';
-import { installManualClock, type ManualClock } from '../support/manual-clock.ts';
 
 beforeEach(() => {
   document.body.replaceChildren();

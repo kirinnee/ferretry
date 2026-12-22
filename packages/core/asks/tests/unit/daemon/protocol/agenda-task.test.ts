@@ -9,26 +9,19 @@ import {
 import {
   AGENDA_ANSWER_TEXT_CHARS,
   AGENDA_ANSWER_TEXT_CHARS_OF_THREE,
-  AGENDA_KIND_LABELS,
   agendaAnswerText,
-  agendaCanDiscuss,
   agendaTaskAnswers,
   agendaTaskKind,
   agendaInDiscussion,
-  agendaKindLabel,
   agendaTitle,
   answerInDirection,
   askForKind,
   clipAtWord,
-  DISCUSS_LABEL,
   defaultAgendaAnswers,
   hasOwnTitle,
   isYesNoAsk,
   kindOfAsk,
-  NOTHING_TO_TRY_PREFIX,
-  nothingToTryLine,
   unswipedChoices,
-  YES_NO_ORDER,
   yesNoOrder,
 } from '../../../../contract/snapshot/agenda-task.ts';
 
@@ -187,7 +180,6 @@ describe('attention card', () => {
     });
 
     it('orders any list of Yes and No as No, Yes (yesNoOrder), and leaves any other list alone', () => {
-      should(YES_NO_ORDER).eql(['No', 'Yes']);
       should(yesNoOrder(['Yes', 'No'], label => label)).eql(['No', 'Yes']);
       should(yesNoOrder(['No', 'Yes'], label => label)).eql(['No', 'Yes']);
       should(yesNoOrder([' YES ', 'no'], label => label)).eql(['no', ' YES ']);
@@ -390,53 +382,10 @@ describe('attention card', () => {
 });
 
 describe('Discuss', () => {
-  it('is offered only on an item a ferret raised, under one fixed label', () => {
-    should(DISCUSS_LABEL).equal('Discuss');
-    should(agendaCanDiscuss(item)).be.true();
-    should(agendaCanDiscuss({ raisedBy: 'human' })).be.false();
-    should(agendaCanDiscuss({ raisedBy: 'daemon' })).be.false();
-  });
-
   it('reads an item as in discussion only while the ferret is waited on for a discussion', () => {
     should(agendaInDiscussion({ waitingOn: 'ferret', waitingFor: 'discussion' })).be.true();
     should(agendaInDiscussion({ waitingOn: 'ferret', waitingFor: 'info' })).be.false();
     should(agendaInDiscussion({ waitingOn: 'ferret' })).be.false();
     should(agendaInDiscussion({})).be.false();
-  });
-});
-
-describe('the kind chip words', () => {
-  it('names every kind in plain words for what the owner does', () => {
-    should(AGENDA_KIND_LABELS).eql({
-      reply: 'Question',
-      choice: 'Decision',
-      yesno: 'Decision',
-      task: 'To do',
-      permission: 'Approve',
-      info: 'FYI',
-      review: 'Review',
-      form: 'Fill in',
-      input: 'Type in',
-    });
-  });
-
-  it('reads the word from the raised kind, else from the ask an old item carries', () => {
-    should(agendaKindLabel({ kind: 'permission' })).equal('Approve');
-    should(agendaKindLabel({ ask: { kind: 'open-question' } })).equal('Question');
-    should(agendaKindLabel({ ask: { kind: 'task' } })).equal('To do');
-    should(agendaKindLabel({})).equal('FYI');
-  });
-});
-
-describe('nothingToTryLine', () => {
-  it('reads the daemon’s one line for a card closed with nothing to try, and nothing else', () => {
-    should(nothingToTryLine('&F12: Nothing to try: its PRs change only docs and tests')).equal(
-      '&F12: Nothing to try: its PRs change only docs and tests',
-    );
-    should(nothingToTryLine(undefined)).be.undefined();
-    should(nothingToTryLine('&F12 is at To test: Done or Not good')).be.undefined();
-    should(nothingToTryLine('Nothing to try: no card named')).be.undefined();
-    should(nothingToTryLine('&F12: Nothing to try: ')).be.undefined();
-    should(nothingToTryLine(`${NOTHING_TO_TRY_PREFIX}x`)).be.undefined();
   });
 });

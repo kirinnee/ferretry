@@ -198,37 +198,4 @@ describe('S11 a command bar answer that can say more', () => {
     expect(document.body.querySelector('[data-command-bar-notice]')).toBeNull();
     await view.unmount();
   });
-
-  it('S11 muted rows and a detail line are drawn; plain rows carry neither', async () => {
-    const { source } = scripted(() => [
-      entry('closed', { label: 'closed card', muted: true, detail: 'Unfiled', description: 'done' }),
-      entry('live', { label: 'live card' }),
-    ]);
-    const view = await mount(<CommandBar open focusSignal={1} onClose={() => {}} sources={[source]} />);
-    await typeInto(document.body, 'card');
-    const rows = [...document.body.querySelectorAll('[role="option"]')];
-    const closed = must(
-      rows.find(row => row.textContent?.includes('closed card')),
-      'closed row',
-    );
-    const live = must(
-      rows.find(row => row.textContent?.includes('live card')),
-      'live row',
-    );
-    expect(closed.getAttribute('data-muted')).toBe('true');
-    expect(closed.className).toContain('opacity-70');
-    expect(closed.querySelector('[data-command-bar-detail]')?.textContent).toBe('Unfiled');
-    expect(live.getAttribute('data-muted')).toBeNull();
-    expect(live.className).not.toContain('opacity-70');
-    expect(live.querySelector('[data-command-bar-detail]')).toBeNull();
-    await view.unmount();
-  });
-
-  it('S11 an empty detail draws no line', async () => {
-    const { source } = scripted(() => [entry('e', { label: 'e card', detail: '' })]);
-    const view = await mount(<CommandBar open focusSignal={1} onClose={() => {}} sources={[source]} />);
-    await typeInto(document.body, 'card');
-    expect(document.body.querySelector('[data-command-bar-detail]')).toBeNull();
-    await view.unmount();
-  });
 });

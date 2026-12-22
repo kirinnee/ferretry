@@ -729,39 +729,31 @@ export type LayeredProfile = z.infer<typeof LayeredProfileSchema>;
  * out, it is the one its profile is scoped to, else the login's own `harness` (`./scope.ts`
  * `runtimeHarness`).
  */
-const RuntimeSchema = z.preprocess(
-  // A document written before a runtime lost its `agent` flag still says `agent: …`: dropped on read, nothing migrated.
-  input => {
-    if (typeof input !== 'object' || input === null || !('agent' in input)) return input;
-    const { agent: _dropped, ...rest } = input as Record<string, unknown>;
-    return rest;
-  },
-  z.strictObject({
-    credential: CredentialIdSchema,
-    profile: ComponentNameSchema,
-    harness: HarnessKindSchema.optional(),
-    /** The shell item this runtime enters (Q18), carried so a runtime file's `shell` survives a change that rewrites it. */
-    shell: NonEmptyString.optional(),
-    /** Switched off without deleting it (`./disabled.ts`). */
-    disabled: DisabledSchema.optional(),
-    /**
-     * Where a runtime's ferret's harness compacts its own conversation, in tokens, or `auto` for the harness's
-     * own trigger (docs/compact-at.md). A ferret's own `compactAt` overrides it. Left out is `auto`.
-     */
-    compactAt: CompactAtSchema.optional(),
-    /** How this runtime's ferrets are talked to (CORE-43 reads it). Left out is `default`. */
-    channel: z.enum(RUNTIME_CHANNELS).optional(),
-    /** Set when the owner typed this runtime's name (not one an import or the app made); it is then shown as typed. */
-    namedByOwner: z.literal(true).optional(),
-    /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */
-    clonedFromKey: NonEmptyString.optional(),
-    /**
-     * Why a DERIVED runtime may not launch (its pinned model is gone, or the pins could not be read). Held in memory only: no
-     * file carries it, so nothing writes it and the next read decides again.
-     */
-    refused: NonEmptyString.optional(),
-  }),
-);
+const RuntimeSchema = z.strictObject({
+  credential: CredentialIdSchema,
+  profile: ComponentNameSchema,
+  harness: HarnessKindSchema.optional(),
+  /** The shell item this runtime enters (Q18), carried so a runtime file's `shell` survives a change that rewrites it. */
+  shell: NonEmptyString.optional(),
+  /** Switched off without deleting it (`./disabled.ts`). */
+  disabled: DisabledSchema.optional(),
+  /**
+   * Where a runtime's ferret's harness compacts its own conversation, in tokens, or `auto` for the harness's
+   * own trigger (docs/compact-at.md). A ferret's own `compactAt` overrides it. Left out is `auto`.
+   */
+  compactAt: CompactAtSchema.optional(),
+  /** How this runtime's ferrets are talked to (CORE-43 reads it). Left out is `default`. */
+  channel: z.enum(RUNTIME_CHANNELS).optional(),
+  /** Set when the owner typed this runtime's name (not one an import or the app made); it is then shown as typed. */
+  namedByOwner: z.literal(true).optional(),
+  /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */
+  clonedFromKey: NonEmptyString.optional(),
+  /**
+   * Why a DERIVED runtime may not launch (its pinned model is gone, or the pins could not be read). Held in memory only: no
+   * file carries it, so nothing writes it and the next read decides again.
+   */
+  refused: NonEmptyString.optional(),
+});
 export type Runtime = z.infer<typeof RuntimeSchema>;
 
 // ── Advanced ─────────────────────────────────────────────────────────────────────────────────────

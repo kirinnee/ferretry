@@ -85,8 +85,8 @@ test('a signed delivery over the real public door pokes, and the door reaches no
     expect((await post(`/hooks/github?h=${HOOK}`, sign('wrong'))).status).toBe(401);
     expect((await post('/hooks/github', sign(SECRET))).status).toBe(401);
     expect(pokes).toHaveLength(1);
-    // Nothing else is served: not the API, not the poke route, not a GET of the hook path.
-    for (const path of ['/v1/pulls/poke', '/v1/pulls/watch', '/hooks/github/x', '/healthz'])
+    // Nothing else is served: not the API or a GET of the hook path.
+    for (const path of ['/v1/pulls/watch', '/hooks/github/x', '/healthz'])
       expect((await post(path, sign(SECRET))).status).toBe(404);
     expect((await fetch(`${base}/hooks/github?h=${HOOK}`)).status).toBe(404);
     // An oversized body is refused by the listener's own cap.

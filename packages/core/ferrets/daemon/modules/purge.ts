@@ -22,7 +22,6 @@ import {
   FerretStateFile,
   FerretSummaryFiles,
   FerretWaitFiles,
-  HandoverFiles,
   MoveInflightFiles,
   type FerretId,
 } from '../../contract/index.ts';
@@ -44,7 +43,6 @@ const PER_FERRET_DOCUMENTS = [
   FerretLaunchSecretFiles,
   FerretOwnerStopFiles,
   FerretWaitFiles,
-  HandoverFiles,
   MoveInflightFiles,
   // LAST: `ferret.json` is how a boot finds a ferret, so a crash part way always leaves a ferret the next pass finishes.
   FerretFiles,

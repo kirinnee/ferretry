@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, evaluate, homeLine, outsideEntries, packageOf, packageRoots, run } from './one-folder.ts';
@@ -287,32 +287,32 @@ test('packageRoots expands the workspace globs to the folders that hold a packag
 
 // ── the workflow wiring ────────────────────────────────────────────────────────────────────────────────────────────
 
-type Step = { run?: string; env?: Record<string, string> };
-type Workflow = {
-  on: { pull_request: { branches: string[]; types: string[] } };
-  jobs: Record<string, { if?: string; 'timeout-minutes'?: number; steps: Step[] }>;
-};
-const load = (name: string): Workflow =>
-  Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows', name), 'utf8')) as Workflow;
+const NODE_PROOF = join(import.meta.dir, 'node-proof-folder.sh');
 
-test('one-folder.yaml: its own workflow, base-gated, re-run on an edited body, body as env data, no gh call', () => {
-  const workflow = load('one-folder.yaml');
-  // an `edited` event (a body fix) re-runs it, and only a pull request into the rule's base starts it
-  expect(workflow.on.pull_request.types).toEqual(['opened', 'synchronize', 'reopened', 'edited']);
-  expect(workflow.on.pull_request.branches).toEqual(['rebuild/5.0-after']);
-  const job = workflow.jobs['one-folder'];
-  expect(job?.['timeout-minutes']).toBeGreaterThan(0);
-  expect(job?.if).toBeUndefined();
-  const steps = job?.steps ?? [];
-  // the body is an env value of the step that runs the script, and interpolated into no script
-  const runner = steps.find(step => String(step.run ?? '').includes('one-folder.ts'));
-  expect(runner?.env?.FY_ONE_FOLDER_PR_BODY).toBe('${{ github.event.pull_request.body }}');
-  for (const step of steps) expect(String(step.run ?? '')).not.toContain('github.event');
-  expect(JSON.stringify(job)).not.toMatch(/\bgh\b/);
-  // the same merge-base fetch the changed-plugin scope uses
-  expect(steps.some(step => String(step.run ?? '').includes('scope-fetch.sh'))).toBe(true);
+test('there is no one-folder workflow: the rules run in the node proof (scripts/ci/node-proof-folder.sh)', () => {
+  expect(existsSync(join(import.meta.dir, '../../.github/workflows/one-folder.yaml'))).toBe(false);
+  const script = readFileSync(NODE_PROOF, 'utf8');
+  // all three rules, each run even when an earlier one failed, with the rule's own event and base ref
+  for (const rule of ['one-folder', 'composition-guard', 'size-churn']) expect(script).toContain(rule);
+  expect(script).toContain('|| status=1');
+  expect(script).toContain('FY_ONE_FOLDER_EVENT=pull_request');
+  expect(script).toContain('FY_ONE_FOLDER_BASE_REF=rebuild/5.0-after');
+  // the body is data: read from a file or the environment, never interpolated into a command
+  expect(script).toContain('--body-file');
+  expect(script).not.toMatch(/\bgh\b/);
+});
+
+test('node-proof-folder.sh rejects an unknown flag and an unknown base with exit 2', () => {
+  const bad = spawnSync('bash', [NODE_PROOF, '--nope'], { encoding: 'utf8' });
+  expect(bad.status).toBe(2);
+  const unknown = spawnSync('bash', [NODE_PROOF, '--base', 'no-such-ref-zz'], { encoding: 'utf8' });
+  expect(unknown.status).toBe(2);
+  expect(unknown.stderr).toContain("unknown base 'no-such-ref-zz'");
 });
 
 test('ci.yaml is untouched by the rule: no one-folder job in it (its verdict needs every job it holds)', () => {
-  expect(Object.keys(load('ci.yaml').jobs)).not.toContain('one-folder');
+  const ci = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/ci.yaml'), 'utf8')) as {
+    jobs: Record<string, unknown>;
+  };
+  expect(Object.keys(ci.jobs)).not.toContain('one-folder');
 });

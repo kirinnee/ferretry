@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@ferretry/kernel": "workspace:*",
-    "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",

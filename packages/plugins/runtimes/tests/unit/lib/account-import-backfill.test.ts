@@ -259,13 +259,4 @@ describe('planImport --only skills — which profiles, and which words (r2)', ()
     should(Object.keys(settled.profiles)).deepEqual(['generic']);
     should(settled.profiles.generic?.layers).deepEqual(['instructions/generic', 'skills/claude-skills']);
   });
-
-  it('should keep a legacy record’s shape: its profile key stays, no profiles map appears', () => {
-    const { existing, record } = setUp(true);
-    const legacy = { ...record, profile: Object.values(existing.runtimes)[0]?.profile, profiles: undefined };
-    const planned = planOver(existing, NAMES, legacy);
-    should(planned.record.profiles).equal(undefined);
-    should(planned.record.profile).equal(legacy.profile);
-    should(Object.keys(planned.record.components)).containEql('skills/claude-skills');
-  });
 });

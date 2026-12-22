@@ -81,6 +81,32 @@ function told(
 }
 
 describe('Admission.recorded: today’s audited-route rules, after the handler', () => {
+  test('an account import records the import id, account ids and safe counts, never row values', () => {
+    const draft = recordedCallDraft(
+      told('POST', '/v1/accounts/imports/:id/commit', {
+        params: { id: 'ims_000000000000000000000001' },
+        body: {
+          created: ['MAIL'],
+          replaced: ['WORK'],
+          seeds: 1,
+          skippedDuplicates: 2,
+          password: 'private-password',
+          note: 'private-note',
+          seed: 'private-seed',
+        },
+      }),
+    );
+    expect(draft).toMatchObject({
+      subject: 'ims_000000000000000000000001',
+      detail: { action: 'account-import', created: 'MAIL', replaced: 'WORK', seeds: 1, skippedDuplicates: 2 },
+    });
+    expect(JSON.stringify(draft)).not.toContain('private-');
+    const refused = recordedCallDraft(
+      told('POST', '/v1/accounts/imports/:id/commit', { status: 403, body: { seeds: 9, created: ['MAIL'] } }),
+    );
+    expect(refused?.detail).not.toHaveProperty('created');
+    expect(refused?.detail).not.toHaveProperty('seeds');
+  });
   test('an audited public route records an anonymous remote door arrival', () => {
     for (const door of ['own', 'tunnel'] as const) {
       const call = told('POST', '/oauth/token', { standing: {} });

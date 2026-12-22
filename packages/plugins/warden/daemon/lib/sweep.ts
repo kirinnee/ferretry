@@ -76,6 +76,7 @@ import type {
   WardenStatusView,
   WardenTriageStatus,
   WardenAgendaView as WireAgendaView,
+  WardenAnomaly as WireWardenAnomaly,
   QueuedMessage,
 } from './protocol.ts';
 import {
@@ -107,7 +108,6 @@ import {
   applyWardenConfigPatch,
   assignedCooldownMs,
   parseStoredWardenConfig,
-  unreadKeyWarnings,
   type ResolvedWardenLogin,
   resolveWardenLogin,
   type StoredWardenConfig,
@@ -268,7 +268,6 @@ import {
   leftAloneNote,
   leftAloneSentence,
   pacedUntilLabel,
-  wireFlags,
 } from './sweep-words.ts';
 import {
   effectiveLayers,
@@ -390,8 +389,6 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
-  /** The settings no longer read the file in effect still states (`revive.cooldownMinutes`): accepted, ignored, and told to the owner. */
-  unreadKeys?(): readonly string[];
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -697,6 +694,23 @@ interface EscalationOutcome {
 const failureMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
+ * An anomaly as the wire declares it.
+ *
+ * The domain's own arrays are `readonly`, because a detector result must not be
+ * editable by whoever reads it; the protocol's are not. Copying at the boundary
+ * is the whole conversion — one place, so nothing downstream is tempted to widen
+ * the domain type to match a serialization detail.
+ */
+function wireAnomaly(anomaly: WardenAnomaly): WireWardenAnomaly {
+  const { affectedSessionIds, ledger, ...rest } = anomaly;
+  return {
+    ...rest,
+    ...(affectedSessionIds === undefined ? {} : { affectedSessionIds: [...affectedSessionIds] }),
+    ...(ledger === undefined ? {} : { ledger: { ...ledger } }),
+  };
+}
+
+/**
  * The sweep, the status read and the configuration surface.
  *
  * SERIALIZED BY THE CALLER'S CHAIN, not by a lock in here: every mutation of the
@@ -735,11 +749,7 @@ export class WardenSweepService {
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [
-        ...stored.warnings,
-        ...wardenConfigWarnings(stored.config, resolved),
-        ...unreadKeyWarnings(this.ports.config.unreadKeys?.() ?? []),
-      ],
+      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
       login: resolved.login,
     };
   }
@@ -806,7 +816,7 @@ export class WardenSweepService {
       config: stored.config,
       ...sweptField(state, scope),
       ...(nextSweepAt === undefined ? {} : { nextSweepAt }),
-      ...wireFlags(state.lastAnomalies ?? []),
+      anomalies: (state.lastAnomalies ?? []).map(wireAnomaly),
       fingerprint: state.lastFingerprint ?? '',
       ...(liveWarden === undefined ? {} : { liveWarden }),
       ...(state.lastSpawnAt === undefined ? {} : { lastSpawnAt: state.lastSpawnAt }),
@@ -1029,7 +1039,7 @@ export class WardenSweepService {
         ...(state.lastAnomalies ?? [])
           .filter(anomaly => anomaly.sessionId === sessionId && anomaly.status === status)
           .map(anomaly => anomaly.kind)
-          // A stuck message is not a judgement a person clears; and an older app rejects the kind (`wireFlags`).
+          // A stuck message is not a judgement a person clears.
           .filter(kind => kind !== 'owner_request' && kind !== 'input_stuck' && kind !== 'inbox_stuck'),
         ...(current?.status === status ? current.kinds : []),
       ]),
@@ -1269,13 +1279,13 @@ export class WardenSweepService {
 
     return {
       sweptAt: at,
-      ...wireFlags([
+      anomalies: [
         ...anomalies,
         ...orphaned,
         ...overdue.anomalies,
         ...stuckFlags,
         ...inbox.flags.map(inboxStuckAnomaly),
-      ]),
+      ].map(wireAnomaly),
       ...escalated.outcome,
       ...(assigned.spawned.length === 0 ? {} : { assignedWardens: [...assigned.spawned] }),
     };

@@ -19,6 +19,9 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
+/** The nightly run (FY_TEST_FULL=1) drives the full 10k writes; the blocking run keeps the same budgets on fewer. */
+const WRITES = process.env.FY_TEST_FULL === '1' ? 10_000 : 3_000;
+
 let ownCount = 0;
 /** A write the store makes for itself: a deterministic request id. */
 const own = () => ({
@@ -94,7 +97,7 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
     expect(r.slices.every(slice => slice.ms === 0.25)).toBe(true);
   });
 
-  test('a 10k-write burst keeps main-thread slice p90 ≤ 1 ms and event-loop lag p90 ≤ 20 ms', async () => {
+  test(`a ${WRITES}-write burst keeps main-thread slice p90 ≤ 1 ms and event-loop lag p90 ≤ 20 ms`, async () => {
     // Slices use wall time minus schedstat run-queue wait (plain wall time where absent); blocked work still counts.
     // Event-loop lag keeps its wall clock. The burst is measured up to three times, each on a fresh worker, and fails
     // only when none keeps every budget. The count and the slice total are exact and judged on every one.
@@ -106,7 +109,7 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
       let finished = 0;
       await new Promise<void>((resolve, reject) => {
         const pump = (): void => {
-          while (db.inflight() < 64 && next < 10_000) {
+          while (db.inflight() < 64 && next < WRITES) {
             const id = next++;
             void db
               .mutate({
@@ -116,7 +119,7 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
               })
               .then(answer => {
                 if (!answer.ok) return reject(new Error(`write ${id}: ${answer.error.kind}`));
-                if (++finished === 10_000) resolve();
+                if (++finished === WRITES) resolve();
                 else pump();
               });
           }
@@ -126,9 +129,9 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
       const lags = probe.stop();
       expect(await db.read<{ n: number }>('SELECT count(*) AS n FROM cards')).toEqual({
         ok: true,
-        value: [{ n: 10_000 }],
+        value: [{ n: WRITES }],
       });
-      expect(r.slices.length).toBeGreaterThanOrEqual(20_000);
+      expect(r.slices.length).toBeGreaterThanOrEqual(2 * WRITES);
       const slices = r.slices.map(slice => slice.ms);
       await r.dispose();
       return { slices, lags };

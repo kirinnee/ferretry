@@ -10,14 +10,7 @@
  * The lines are READ through the kernel's config port. The owner's own amendment is the kernel's config write
  * (`ConfigPort.write`), behind the {@link AccountDefaultsWriter} injected here.
  */
-import {
-  accountsToUpgrade,
-  announceUpgradedSwitches,
-  repointAccountSwitches,
-  upgradedSwitches,
-  withAccountSwitch,
-  withoutAccountSwitch,
-} from '../../contract/account-switch.ts';
+import { repointAccountSwitches, withAccountSwitch, withoutAccountSwitch } from '../../contract/account-switch.ts';
 import { type SignInRuleSuspension, signInRuleSuspensionWords } from '../../contract/routes/index.ts';
 import type { AccountSwitch } from '../../contract/wire.ts';
 import {
@@ -132,12 +125,6 @@ export interface AccountDefaultsWriter {
   ): Promise<void>;
 }
 
-/** Whether the one-time switch upgrade has run. Kept outside `accounts.yaml`, so no edit of the file can run it again. */
-export interface SwitchUpgradeMarker {
-  done(): Promise<boolean>;
-  mark(): Promise<void>;
-}
-
 export interface AccountDefaultsDeps {
   /** The lines in effect: what the owner confirmed, never a ferret's held suggestion. */
   readonly inEffect: () => AccountDefaultsFile | undefined;
@@ -248,25 +235,6 @@ export class AccountDefaults {
       }
     }
     if (failure !== undefined) throw failure;
-  }
-
-  /**
-   * THE ONE-TIME UPGRADE (W1-10): an account an old default line names was already passed with the owner's passkey, so it
-   * is written an explicit Use automatically, ONCE; after that a default line grants nothing by itself. A file that does
-   * not check (or a held edit) leaves the marker unset, so the next boot tries again; nothing else ever re-runs it.
-   */
-  async upgradeSwitches(marker: SwitchUpgradeMarker): Promise<void> {
-    if (await marker.done()) return;
-    const handles = accountsToUpgrade(this.deps.inEffect() ?? {});
-    if (handles.length > 0) {
-      const release = announceUpgradedSwitches(handles);
-      try {
-        await this.deps.writer.amend(upgradedSwitches, 'refuse');
-      } finally {
-        release();
-      }
-    }
-    await marker.mark();
   }
 
   /** Every account's switch in effect (the owner's entry, else Ask first), by handle. */

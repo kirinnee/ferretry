@@ -161,12 +161,6 @@ const accountShape = {
    * before this field existed still parses.
    */
   launchEnv: z.record(NonEmptyString, z.string()).optional(),
-  /**
-   * LEGACY, read and never written: v4 4.291.9 to 4.291.11 published the names of the variables whose whole value is a
-   * bare `$OTHER` reference here, for a start refusal this version no longer has (a project's `.claude` env wins over a
-   * login's: docs/secrets.md). A manifest an earlier version wrote must still parse, so the field is tolerated and ignored.
-   */
-  referencedEnv: z.array(NonEmptyString).optional(),
 };
 
 /**
@@ -246,13 +240,11 @@ export type FleetManifestAccount = z.infer<typeof FleetManifestAccountSchema>;
  * Published beside `accounts`. The id is the same opaque join key an account's is and, as for an account,
  * `wrapper` is the generated executable's absolute path; {@link wrapperNameOf} recovers its name.
  *
- * A manifest written before a runtime lost its `agent` flag still reads: the field is dropped, nothing is migrated.
- *
  * `models` uses the published model shape, so a model this runtime's credential cannot use is carried
  * as `available: false` with its reason (K8) instead of disappearing.
  */
 export const FleetManifestRuntimeSchema = z
-  .object({
+  .strictObject({
     id: AccountIdSchema,
     /** The runtime's name: the word a person types. */
     name: NonEmptyString,

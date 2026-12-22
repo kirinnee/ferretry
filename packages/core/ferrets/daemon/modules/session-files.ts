@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { ApiError, type Log, type RootHandle, type RootsPort } from '@ferretry/kernel/contract';
+import type { Log, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import { FERRET_READABLE_FOLDERS, FERRET_SESSIONS_ROOT } from '../../contract/sessions-root.ts';
 import type { FerretTurnAuthor, FerretTurnWritten } from '../../contract/port.ts';
 import { type Duration, type Instant, milliseconds } from '@ferretry/std';
@@ -7,10 +7,7 @@ import { FileSessionEffectLedger } from '../adapters/session/effects/file-sessio
 import {
   FileSessionEnvironmentStore,
   FileSessionTaskStore,
-  NodeSessionCredentialIssuer,
-  NodeWorkingDirectoryResolver,
   StorageSessionCapabilityHashStore,
-  StorageSessionLifecycleRepository,
 } from '../adapters/session/lifecycle/index.ts';
 import { OwnFolder } from '../adapters/session/sessions-root.ts';
 import {
@@ -25,24 +22,17 @@ import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import type { FerretSessionPort, OpeningFile, ReviveTurn, ReviveTurnRequest } from '../lib/ferrets/service.ts';
 import { type SessionDocumentSeed, sessionDocument, sessionStateDocument } from '../lib/ferrets/session-document.ts';
-import { assignedTaskDocument, queuedPayloadFile } from '../lib/protocol/turn-handoff.ts';
-import { firstTurnInstruction } from '../lib/session/lifecycle/policy.ts';
+import { assignedTaskDocument, queuedPayloadFile, turnFileInstruction } from '../lib/protocol/turn-handoff.ts';
+
 import type { SessionEffectKey } from '../lib/session/effects/types.ts';
 import { defaultSessionResumeSettings } from '../lib/session/resume/settings.ts';
 import { resumeTurnDocument, resumeTurnInstruction } from '../lib/session/resume/policy.ts';
 import type { ClockPort } from '../lib/ports.ts';
-import { CoupledCapabilityHashStore, type SessionCutOffMark, type TokenCutOff } from '../lib/tokens/cut-off-mark.ts';
-import type { SessionProtocolEnvelope } from '../adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
+import type { SessionCutOffMark } from '../lib/tokens/cut-off-mark.ts';
+
 import { type SessionId, parseSessionId, tryParseSessionId } from '../lib/session-id.ts';
-import type { SessionConversationLeases } from '../lib/session/peers/conversation-lease.ts';
-import {
-  defaultSessionLifecycleSettings,
-  type SessionCapabilityHashStore,
-  SessionCredentialRotation,
-  type SessionEnvironmentStore,
-  type SessionLifecycleLauncher,
-  SessionLifecycleService,
-} from '../lib/session/lifecycle/index.ts';
+
+import type { SessionEnvironmentStore } from '../lib/session/lifecycle/index.ts';
 import { SessionProvenanceRecorder, type SessionAncestry } from '../lib/session/provenance/recorder.ts';
 import { resolveWardenLineage } from '../lib/session/provenance/lineage.ts';
 import { SessionProvenanceStamper } from '../lib/session/provenance/stamper.ts';
@@ -57,23 +47,6 @@ import { repointedSessionConfig, sessionRuntimeFacts } from '../lib/ferrets/runt
 
 /** The id a lineage question about a ferret that does not exist yet carries; it names no real session. */
 const UNSTARTED_FERRET = '(not started)';
-
-/**
- * A lifecycle launcher that opens nothing: every member answers the spine's 503 when CALLED, so a launch through a
- * lifecycle built without Terminals' launcher refuses before any pane exists (and before the first turn is typed).
- */
-const NO_LAUNCHER = new Proxy({} as SessionLifecycleLauncher, {
-  get: (_target, member) =>
-    typeof member === 'symbol'
-      ? undefined
-      : () => {
-          throw new ApiError(
-            503,
-            `Launching a ferret pane (${member}) is not built yet in this version of Ferretry.`,
-            'plugin_unavailable',
-          );
-        },
-});
 
 /**
  * The one initial turn a start may type, keyed beneath the ferret it acts on: today's lifecycle `firstTurnEffect`, word
@@ -97,35 +70,17 @@ export interface SessionFilesDeps {
   readonly clock: ClockPort;
   /** The kernel's sleep, for the launch gate's poll. */
   readonly sleep: (delay: Duration) => Promise<void>;
-  readonly paths: ConstructorParameters<typeof NodeWorkingDirectoryResolver>[0];
   /**
    * Every ferret the registry holds, as it was ASKED to be. Lineage reads each one's session document strictly and
    * takes the label, parent and stamp from there; this answer is used only for a ferret that has no document yet.
    */
   readonly fleet: () => readonly RegisteredAncestor[];
   /**
-   * What opens a pane: the daemon binds an adapter over Ferrets' own launch and stop. Without it (a unit fixture) a
-   * lifecycle refuses at the launch, before anything is typed.
-   */
-  readonly launcher?: SessionLifecycleLauncher;
-  /**
-   * One live writer per harness conversation: every lifecycle claims the conversation its argv names before its pane
-   * exists, and frees it when the session is over. The daemon always binds it; a unit fixture may leave it off, and
-   * its lifecycles then launch without a claim.
-   */
-  readonly leases?: SessionConversationLeases;
-  /**
    * The registry's record of a ferret and its start options, which its session document is made from (ruling #31b).
    * `undefined` for a ferret the registry does not hold: no document can be made for it.
    */
   readonly seed?: (ferret: SessionId) => Omit<SessionDocumentSeed, 'turn'> | undefined;
   readonly log: Pick<Log, 'warn'>;
-  /**
-   * The token directory's half of the owner's cut-off (`tokens.json`). With it the lifecycle's hash store and the
-   * service's {@link SessionFiles.cutOffMark} are ONE fact: a cut-off is written to the document AND the directory and
-   * read from either. Unbound only in a unit fixture, where the document's mark alone is the fact.
-   */
-  readonly tokenCutOff?: TokenCutOff;
 }
 
 /** The folder of a ferret's own session folder its opening attachments are written to (one of `FERRET_READABLE_FOLDERS`). */
@@ -141,17 +96,15 @@ const ATTACHMENTS_FOLDER = 'attachments';
  * One launch gate and one serial queue for the whole process: a second of either would not see the first one's launches.
  */
 export class SessionFiles {
-  /** ONE gate, shared by the lifecycle, the resume, the sends, the exit observer and the interrupted-launch reconciler (the latter
+  /** ONE gate, shared by the sends and the exit observer and the interrupted-launch reconciler (the latter
    * through the registry's own record of when a launch began, since FerretsService does not register in it). */
   readonly launchGate: InMemoryLaunchGate;
   /**
-   * ONE per-session mutation queue (today's `sessionMutations`): the lifecycle uses it, and so does FerretsService's
-   * start/stop/resume/revoke (the daemon binds it as `FerretsPorts.serial`), and so does runtime control. GAP(ports-pending:
+   * ONE per-session mutation queue (today's `sessionMutations`): FerretsService's
+   * start/stop/resume/revoke (the daemon binds it as `FerretsPorts.serial`), and runtime control share it. GAP(ports-pending:
    * Session adapters): Pack hooks and switches, and answers are not on it yet.
    */
   readonly serial = new KeyedSerialExecutor();
-  private readonly credentials = new NodeSessionCredentialIssuer();
-  private readonly hashes: SessionCapabilityHashStore;
   /** The document's half of the owner's cut-off, for the service: it ORs it with the token directory's (`isCutOff`). */
   readonly cutOffMark: SessionCutOffMark;
   private readonly provenance: StorageSessionProvenanceStore;
@@ -168,10 +121,6 @@ export class SessionFiles {
   constructor(private readonly deps: SessionFilesDeps) {
     this.launchGate = new InMemoryLaunchGate(async ms => await deps.sleep(milliseconds(ms)));
     const documentHashes = new StorageSessionCapabilityHashStore(deps.storage);
-    this.hashes =
-      deps.tokenCutOff === undefined
-        ? documentHashes
-        : new CoupledCapabilityHashStore(documentHashes, deps.tokenCutOff);
     // The service's view of the document's half only (it writes the directory's half itself): a ferret with no document
     // yet has nothing to mark, so it is skipped, and the directory's own mark holds for it.
     this.cutOffMark = {
@@ -198,6 +147,39 @@ export class SessionFiles {
       write: async (id, environment) => await this.environmentStore(id).write(id, environment),
     };
     this.port = {
+      fencedHandle: async ferret => {
+        const state = await deps.storage.readState(parseSessionId(ferret));
+        if (typeof state !== 'object' || state === null || Array.isArray(state)) return undefined;
+        const fence = state as { readonly status?: unknown; readonly stopHandle?: unknown };
+        return fence.status === 'kill_failed' && typeof fence.stopHandle === 'string' ? fence.stopHandle : undefined;
+      },
+      recordStop: async (ferret, outcome, reason, handle) => {
+        const id = parseSessionId(ferret);
+        // A normal stop already follows the registry. Only a confirmed retry clears an earlier failed stop.
+        if (outcome === 'confirmed') {
+          const current = await deps.storage.readState(id);
+          if (
+            typeof current !== 'object' ||
+            current === null ||
+            !('status' in current) ||
+            current.status !== 'kill_failed'
+          )
+            return;
+        }
+        await deps.storage.updateState(id, current => {
+          const state = typeof current === 'object' && current !== null && !Array.isArray(current) ? current : {};
+          if (outcome === 'confirmed' && (!('status' in state) || state.status !== 'kill_failed')) return current;
+          // A confirmed stop drops the handle the fence kept: it names a pane that is gone.
+          const { stopHandle: _gone, ...kept } = state as Record<string, unknown>;
+          return {
+            ...(outcome === 'confirmed' ? kept : state),
+            status: outcome === 'failed' ? 'kill_failed' : 'stopped',
+            reason,
+            ...(outcome === 'failed' && handle !== undefined ? { stopHandle: handle } : {}),
+            ...(outcome === 'confirmed' ? { finishedAt: deps.clock.now() } : {}),
+          };
+        });
+      },
       launchFacts: ferret => launchFacts(this.deps.storage, ferret),
       prepare: async ferret => await this.prepare(ferret),
       stamp: async request => await this.stampAtStart(request),
@@ -273,7 +255,7 @@ export class SessionFiles {
       askedQuestion: async ferret => await this.readAskedQuestion(parseSessionId(ferret)),
       assign: async (ferret, prompt) => {
         const id = parseSessionId(ferret);
-        return firstTurnInstruction(await this.taskStore(id).writeAssignedTask(id, assignedTaskDocument(prompt)));
+        return turnFileInstruction(await this.taskStore(id).writeAssignedTask(id, assignedTaskDocument(prompt)));
       },
       admitFirstTurn: async (ferret, prompt) => {
         const id = parseSessionId(ferret);
@@ -626,36 +608,6 @@ export class SessionFiles {
   effectLedger(id: SessionId): FileSessionEffectLedger {
     return new FileSessionEffectLedger(this.root(id), id);
   }
-
-  /**
-   * One lifecycle for one session: its stores on its own folder, the shared gate and queue. Built without today's
-   * board `projects` (GAP(ports-pending: Session adapters)). The conversation `leases` are the daemon's own, bound by
-   * the root: the claim is made before a pane exists, and a stop or a failure frees it.
-   */
-  createLifecycle = (id: SessionId, envelope?: SessionProtocolEnvelope): SessionLifecycleService =>
-    new SessionLifecycleService(
-      {
-        repository: new StorageSessionLifecycleRepository(this.deps.storage, envelope),
-        launcher: this.deps.launcher ?? NO_LAUNCHER,
-        tasks: this.taskStore(id),
-        effects: this.effectLedger(id),
-        directories: new NodeWorkingDirectoryResolver(this.deps.paths),
-        // The id is already minted by the caller, so the record and the plan cannot disagree about which session this is.
-        ids: { next: () => id },
-        clock: this.deps.clock,
-        serial: this.serial,
-        credentials: this.credentials,
-        environment: this.environmentStore(id),
-        rotation: new SessionCredentialRotation({
-          credentials: this.credentials,
-          environment: this.environmentStore(id),
-          hashes: this.hashes,
-        }),
-        launches: this.launchGate,
-        ...(this.deps.leases === undefined ? {} : { leases: this.deps.leases }),
-      },
-      defaultSessionLifecycleSettings,
-    );
 
   /** Makes the ferret's folder (`0700`) or narrows an existing wider one: before anything is written for this launch. */
   private async prepare(ferret: string): Promise<void> {

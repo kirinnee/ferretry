@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'bun:test';
+import { afterEach, beforeEach, describe, test } from 'bun:test';
 import should from 'should';
 import { ensureDom } from '@ferretry/app/testing';
 
@@ -52,11 +52,17 @@ const element = (tokens: Record<string, string>): HTMLElement => {
   return host;
 };
 
-const ambient = document.documentElement.getAttribute('data-theme');
+// The root a test leaves is not this file's to read: every axis of the theme (`data-mode` too, which `documentMode` reads before
+// `data-theme`) starts clear here, and is put back after, so another file that left one on the shared root changes nothing.
+const ambient = THEME_ATTRIBUTES.map(name => [name, document.documentElement.getAttribute(name)] as const);
+const clearAxes = (): void => {
+  for (const name of THEME_ATTRIBUTES) document.documentElement.removeAttribute(name);
+};
+beforeEach(clearAxes);
 afterEach(() => {
   document.body.innerHTML = '';
-  if (ambient === null) document.documentElement.removeAttribute('data-theme');
-  else document.documentElement.setAttribute('data-theme', ambient);
+  clearAxes();
+  for (const [name, value] of ambient) if (value !== null) document.documentElement.setAttribute(name, value);
 });
 
 describe('readTheme', () => {

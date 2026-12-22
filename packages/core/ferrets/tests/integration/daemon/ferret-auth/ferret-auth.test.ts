@@ -89,8 +89,26 @@ interface Daemon {
   ): Promise<{ status: number; text: string }>;
 }
 
+/**
+ * Every case here owns its own daemon, home, provider and tmux server, so the cases of one `describe.concurrent` overlap. Only the
+ * BOOT is rationed (a fyd start is the CPU spike; the waits after it are idle), so a small runner is not asked for a dozen at once.
+ */
+const BOOT_SLOTS = 4;
+let booting = 0;
+const waitingToBoot: (() => void)[] = [];
+async function boot(...args: Parameters<typeof bootDaemon>): Promise<Daemon> {
+  while (booting >= BOOT_SLOTS) await new Promise<void>(resolve => waitingToBoot.push(resolve));
+  booting += 1;
+  try {
+    return await bootDaemon(...args);
+  } finally {
+    booting -= 1;
+    waitingToBoot.shift()?.();
+  }
+}
+
 /** Writes `files` (path under FY_HOME → text) before the first boot, starts fyd, and returns once it answers. */
-async function boot(
+async function bootDaemon(
   provider: FakeProvider,
   files: (home: string) => Readonly<Record<string, string>>,
   secret?: string,
@@ -283,7 +301,7 @@ const claudeLogin = (store: 'ferretry' | 'environment', env: Record<string, stri
 const ferretSeen = (provider: FakeProvider) =>
   provider.seen.filter(request => !(request.method === 'GET' && request.path === '/v1/models'));
 
-describe('a ferret authenticates end to end (merge bar 7)', () => {
+describe.concurrent('a ferret authenticates end to end (merge bar 7)', () => {
   test('(a) Claude OAuth login: a fake .credentials.json where Logins stores it reaches the ferret', async () => {
     const provider = startFakeProvider(FAKE_TOKEN);
     cleanups.push(() => provider.stop());
@@ -518,7 +536,7 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
  * launch gets no reply. Each case reads the reply back and checks the non-secret login facts of the launch (its auth kind
  * and the credential store the login names; never a value). Same stand-in harness; loopback only, fake values only.
  */
-describe('a start by runtime reaches the provider signed in (merge bar 11)', () => {
+describe.concurrent('a start by runtime reaches the provider signed in (merge bar 11)', () => {
   const fy = async (daemon: Daemon, args: readonly string[]) => {
     const proc = Bun.spawn([process.execPath, FY, ...args], {
       cwd: daemon.folder,
@@ -545,10 +563,10 @@ describe('a start by runtime reaches the provider signed in (merge bar 11)', () 
   const oauthWorld = (home: string): Record<string, string> => ({
     [join(home, 'config/logins/oauth.yaml')]: claudeLogin('ferretry'),
     [join(home, 'config/profiles/plain.yaml')]: 'contents: []\n',
-    [join(home, 'config/runtimes/rt.yaml')]: 'login: oauth\nprofile: plain\nagent: true\n',
+    [join(home, 'config/runtimes/rt.yaml')]: 'login: oauth\nprofile: plain\n',
     // A runtime whose login has no credential: it exists but cannot serve a launch (needs sign-in).
     [join(home, 'config/logins/signedout.yaml')]: claudeLogin('ferretry'),
-    [join(home, 'config/runtimes/rt-signedout.yaml')]: 'login: signedout\nprofile: plain\nagent: true\n',
+    [join(home, 'config/runtimes/rt-signedout.yaml')]: 'login: signedout\nprofile: plain\n',
     [join(home, 'state/logins/credentials/oauth/.credentials.json')]: JSON.stringify({
       claudeAiOauth: {
         accessToken: FAKE_TOKEN,
@@ -673,7 +691,7 @@ describe('a start by runtime reaches the provider signed in (merge bar 11)', () 
       [join(home, 'state/logins/credentials/off/.credentials.json')]: files[
         join(home, 'state/logins/credentials/oauth/.credentials.json')
       ] as string,
-      [join(home, 'config/runtimes/rt-off.yaml')]: 'login: off\nprofile: plain\nagent: true\n',
+      [join(home, 'config/runtimes/rt-off.yaml')]: 'login: off\nprofile: plain\n',
     };
   };
 

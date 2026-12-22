@@ -54,6 +54,47 @@ describe('bindProgram installed-client trust', () => {
     return { fs, files, writable };
   }
 
+  test('binds the standard npm script and its sibling Node, and rechecks both identities', async () => {
+    const { fs, files, writable } = installed();
+    const prefix = '/nix/store/fixed-nodejs';
+    const script = `${prefix}/lib/node_modules/npm/bin/npm-cli.js`;
+    const node = `${prefix}/bin/node`;
+    const model = files.get('/installed/fy')!;
+    for (const name of [
+      '/nix',
+      '/nix/store',
+      prefix,
+      `${prefix}/bin`,
+      `${prefix}/lib`,
+      `${prefix}/lib/node_modules`,
+      `${prefix}/lib/node_modules/npm`,
+      `${prefix}/lib/node_modules/npm/bin`,
+    ])
+      files.set(name, { ...model, kind: 'directory' });
+    files.set(script, { ...model, inode: 40n });
+    files.set(node, { ...model, inode: 41n });
+    const ports = {
+      ...fs,
+      realpath: async (p: string) => (p === '/profile/bin/npm' ? script : p === '/profile/bin/node' ? node : p),
+    };
+    expect(await bindProgram(ports, '/profile/bin/npm')).toBeUndefined();
+    const bound = await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true });
+    expect(bound).toMatchObject({ program: node, args: [script] });
+    expect(await bound?.verify()).toBe(true);
+    expect(bound?.check.expected).toContain('\n');
+    for (const target of [script, node]) {
+      const file = files.get(target)!;
+      file.inode++;
+      expect(await bound?.verify()).toBe(false);
+      file.inode--;
+      writable.add(target);
+      expect(await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true })).toBeUndefined();
+      writable.delete(target);
+    }
+    files.delete(node);
+    expect(await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true })).toBeUndefined();
+  });
+
   test('pins the canonical installed client and a runtime identity verifier without executing either', async () => {
     const { fs } = installed();
     expect(await bindProgram(fs, '/alias/fy')).toMatchObject({

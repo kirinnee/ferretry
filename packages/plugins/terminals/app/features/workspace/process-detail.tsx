@@ -10,7 +10,7 @@
  * terminal offers the Console, where it can be seen.
  */
 
-import type { SessionProcess } from '../../lib/protocol/session-processes.ts';
+import type { SessionProcess } from '../../../contract/index.ts';
 import { type ClipboardWriter, Loading } from '@ferretry/app/ui';
 import type { DaemonConnection, DaemonSessionScope } from '../../shell.ts';
 import { ArrowDown, ChevronDown, ChevronUp, Copy, Search, Square, X } from 'lucide-react';

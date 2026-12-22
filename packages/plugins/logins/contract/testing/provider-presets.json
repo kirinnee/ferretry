@@ -345,7 +345,7 @@
         {
           "name": "ANTHROPIC_DEFAULT_OPUS_MODEL",
           "kind": "plain",
-          "value": "claude-opus-5-5",
+          "value": "claude-opus-5-6",
           "required": true,
           "allowEmpty": false,
           "description": "your Opus deployment name",
@@ -429,7 +429,7 @@
         {
           "name": "ANTHROPIC_DEFAULT_OPUS_MODEL",
           "kind": "plain",
-          "value": "claude-opus-5-5",
+          "value": "claude-opus-5-6",
           "required": true,
           "allowEmpty": false,
           "description": "your Opus deployment name",

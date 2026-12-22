@@ -138,17 +138,6 @@ const WardenAnomalySchema = z.object({
   task: CardRefSchema.optional(),
 });
 export type WardenAnomaly = z.infer<typeof WardenAnomalySchema>;
-const WardenStuckInputFlagSchema = WardenAnomalySchema.extend({ kind: z.literal('input_stuck') });
-export type WardenStuckInputFlag = z.infer<typeof WardenStuckInputFlagSchema>;
-const WardenStuckInboxFlagSchema = WardenAnomalySchema.extend({ kind: z.literal('inbox_stuck') });
-export type WardenStuckInboxFlag = z.infer<typeof WardenStuckInboxFlagSchema>;
-export function wardenFlags(view: {
-  readonly anomalies: readonly WardenAnomaly[];
-  readonly stuckInput?: readonly WardenStuckInputFlag[] | undefined;
-  readonly stuckInbox?: readonly WardenStuckInboxFlag[] | undefined;
-}): readonly WardenAnomaly[] {
-  return [...view.anomalies, ...(view.stuckInput ?? []), ...(view.stuckInbox ?? [])];
-}
 const WardenFailoverAccountViewSchema = z.object({
   agent: z.string().min(1),
   model: z.string().optional(),
@@ -492,8 +481,6 @@ export const WardenStatusViewSchema = z.object({
   lastSweepAt: InstantSchema.optional(),
   nextSweepAt: InstantSchema.optional(),
   anomalies: z.array(WardenAnomalySchema),
-  stuckInput: z.array(WardenStuckInputFlagSchema).optional(),
-  stuckInbox: z.array(WardenStuckInboxFlagSchema).optional(),
   fingerprint: z.string(),
   liveWarden: z.string().optional(),
   lastSpawnAt: InstantSchema.optional(),
@@ -516,8 +503,6 @@ export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;
 const WardenRunViewSchema = z.object({
   sweptAt: InstantSchema,
   anomalies: z.array(WardenAnomalySchema),
-  stuckInput: z.array(WardenStuckInputFlagSchema).optional(),
-  stuckInbox: z.array(WardenStuckInboxFlagSchema).optional(),
   spawned: z.string().optional(),
   assignedWardens: z.array(z.string()).optional(),
   message: z.string().optional(),
