@@ -113,11 +113,15 @@ describe('the wrapper ends every helper it forked (no terminal to hang up on it)
       const dirs = new Set<string>();
       try {
         // Act
-        for (let index = 0; index < 100; index += 1) {
-          const run = await wrapped('true', 1_000, '/no/such/folder');
-          dirs.add(run.dir);
-          await run.child.exited;
-        }
+        // 100 runs, ten at a time: the race is per wrapper, so the same 100 draws take a tenth of the wall time.
+        for (let batch = 0; batch < 10; batch += 1)
+          await Promise.all(
+            Array.from({ length: 10 }, async () => {
+              const run = await wrapped('true', 1_000, '/no/such/folder');
+              dirs.add(run.dir);
+              await run.child.exited;
+            }),
+          );
         const left = await holding(dirs);
 
         // Assert

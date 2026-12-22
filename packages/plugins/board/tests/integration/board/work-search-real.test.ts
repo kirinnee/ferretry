@@ -32,6 +32,12 @@ afterAll(async () => await rig.dispose());
 
 const NOW_MS = Date.parse('2026-12-10T12:00:00.000Z');
 const DAY_MS = 86_400_000;
+/**
+ * The time one search may take, where a test is not about the time: the product default (400 ms) runs out on a busy box and the
+ * answer comes back `partial`, which is not what those tests ask. A test that IS about a spent budget passes its own, small one
+ * (the hung vault, the slow lineage read, the late board).
+ */
+const GENEROUS_BUDGET_MS = 30_000;
 const iso = (daysAgo: number): string => new Date(NOW_MS - daysAgo * DAY_MS).toISOString();
 const query = (q: string, rest: Record<string, unknown> = {}) => WorkSearchQuerySchema.parse({ q, ...rest });
 const idNumber = (ref: string): number => Number(ref.slice(1));
@@ -176,7 +182,7 @@ const serviceOf = (
     redaction: options.redaction ?? new FakeRedaction(),
     now: () => NOW_MS,
     warn: () => undefined,
-    ...(options.budgetMs === undefined ? {} : { budgetMs: options.budgetMs }),
+    budgetMs: options.budgetMs ?? GENEROUS_BUDGET_MS,
   });
 };
 const close = (ref: string, raisedDaysAgo: number, closedDaysAgo: number) =>
@@ -314,6 +320,7 @@ describe('what masking took out is neither found, counted nor hinted at (G164, b
       redaction,
       now: () => NOW_MS,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
     });
     for (const extra of [{ all: false }, { all: true }, { limit: 1 }, {}]) {
       const hidden = await service.search(query(secret, extra));
@@ -481,6 +488,7 @@ describe('a topic is the board’s own key, <ferret>/<ask id>, end to end', () =
       redaction: new FakeRedaction(),
       now: () => NOW_MS,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
       resolveTopic: async (bare, caller) => {
         const found = await asksPort().search({
           q: bare,
@@ -607,7 +615,7 @@ describe('round 4: one matcher, the caller’s audience in the index, and one de
       redaction: new FakeRedaction(),
       now: () => NOW_MS,
       warn: () => undefined,
-      ...(budgetMs === undefined ? {} : { budgetMs }),
+      budgetMs: budgetMs ?? GENEROUS_BUDGET_MS,
     });
   };
 
@@ -789,7 +797,7 @@ describe('round 5: honest paging, a resolver that cannot tell, and words as type
         sources: () => [boardSource(db)],
         now: () => NOW_MS,
         warn: () => undefined,
-        ...(budgetMs === undefined ? {} : { budgetMs }),
+        budgetMs: budgetMs ?? GENEROUS_BUDGET_MS,
       }).service;
     const real = (q: never, o?: never) => askSearch({ reach: REACH }).search(q, o);
 
@@ -865,6 +873,7 @@ describe('round 6: a partial page names no cursor, a cursor keeps its instant, a
       redaction: new FakeRedaction(),
       now: () => NOW_MS,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
     });
     const first = await service.search(query('cardamom', { limit: 1 }));
     expect(first).toMatchObject({ partial: true });
@@ -890,6 +899,7 @@ describe('round 6: a partial page names no cursor, a cursor keeps its instant, a
       redaction: new FakeRedaction(),
       now: () => clock.ms,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
     });
     const fresh = (await service.search(query('turmeric', { limit: 50 }))).hits.map(hit => hit.id);
     expect(fresh).toEqual(['F1', 'F2']);

@@ -13,6 +13,8 @@ const ROOT = join(import.meta.dir, '../../../../../..');
 const EXEMPT: Readonly<Record<string, string>> = {
   'packages/core/kernel/tests/integration/hosted/adapters.test.ts':
     'starts fyd as a hosted child word (Tail host) under the real HostedSupervisor, which the test stops; not a daemon',
+  'packages/core/kernel/tests/integration/host/fyd-check.test.ts':
+    'spawns only `--check`, which reports and exits by itself; async so that its cases run side by side, and each awaits the exit',
 };
 
 test('every test file that spawns the daemon entry asynchronously does it through testDaemon', () => {

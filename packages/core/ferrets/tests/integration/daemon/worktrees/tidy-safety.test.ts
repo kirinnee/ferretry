@@ -36,7 +36,7 @@ async function fixture(label: string) {
 afterAll(cleanupTempDirectories);
 
 describe('Tidy data-loss regressions', () => {
-  test('MUST 1: the plugin removal contract requires a head and identity and accepts no loss flags', () => {
+  test.concurrent('MUST 1: the plugin removal contract requires a head and identity and accepts no loss flags', () => {
     const removeWorktree = async () => ({
       path: '/synthetic',
       branch: 'feature',
@@ -74,7 +74,7 @@ describe('Tidy data-loss regressions', () => {
       expect(schema.safeParse({ ...safe, [field]: value }).success).toBe(false);
   });
 
-  test('MUST 2: an unrelated managed branch at the same SHA cannot inherit a reviewed identity', async () => {
+  test.concurrent('MUST 2: an unrelated managed branch at the same SHA cannot inherit a reviewed identity', async () => {
     const w = await fixture('same-sha');
     const other = await w.built.service.create({
       sourcePath: w.repository.root,
@@ -86,7 +86,7 @@ describe('Tidy data-loss regressions', () => {
     expect(await Bun.file(path.join(other.worktree.path, '.git')).exists()).toBe(true);
   });
 
-  test('MUST 3: advancing the ref after checkout removal retains the unpushed commit', async () => {
+  test.concurrent('MUST 3: advancing the ref after checkout removal retains the unpushed commit', async () => {
     const w = await fixture('advanced-ref');
     const newer = (
       await setupGit(w.repository.root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpushed work')
@@ -104,7 +104,7 @@ describe('Tidy data-loss regressions', () => {
     expect((await setupGit(w.repository.root, 'rev-parse', 'feature')).trim()).toBe(newer);
   });
 
-  test('R1: a reviewed ref made symbolic after checkout removal retains both branches', async () => {
+  test.concurrent('R1: a reviewed ref made symbolic after checkout removal retains both branches', async () => {
     const w = await fixture('symbolic-ref');
     await setupGit(w.repository.root, 'branch', 'unrelated', w.request.expectedHead!);
     const removeTree = w.io.fileSystem.removeTree;
@@ -128,7 +128,7 @@ describe('Tidy data-loss regressions', () => {
       );
   });
 
-  test('MUST 2: a new eligible registry record at the reviewed path cannot inherit consent', async () => {
+  test.concurrent('MUST 2: a new eligible registry record at the reviewed path cannot inherit consent', async () => {
     const w = await fixture('new-record');
     const state = w.state.port([contract.WorktreesFile]);
     await state.update(contract.WorktreesFile, current => ({
@@ -143,7 +143,7 @@ describe('Tidy data-loss regressions', () => {
     expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
   });
 
-  test('MUST 2: a clean directory replacement with copied metadata cannot inherit consent', async () => {
+  test.concurrent('MUST 2: a clean directory replacement with copied metadata cannot inherit consent', async () => {
     const w = await fixture('new-inode');
     await rename(w.target, `${w.target}-original`);
     await cp(`${w.target}-original`, w.target, { recursive: true });
@@ -153,7 +153,7 @@ describe('Tidy data-loss regressions', () => {
     expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(true);
   });
 
-  test('override-able blockers still yield a reviewed identity, and removal still needs each override', async () => {
+  test.concurrent('override-able blockers still yield a reviewed identity, and removal still needs each override', async () => {
     const w = await fixture('override-able');
     await setupGit(w.target, 'commit', '--allow-empty', '-m', 'feat: not pushed');
     await Bun.write(path.join(w.target, 'notes.txt'), 'untracked\n');
@@ -179,7 +179,7 @@ describe('Tidy data-loss regressions', () => {
     expect(await Bun.file(path.join(w.target, '.git')).exists()).toBe(false);
   });
 
-  test('a blocker no override can clear yields no reviewed identity, whatever else is accepted', async () => {
+  test.concurrent('a blocker no override can clear yields no reviewed identity, whatever else is accepted', async () => {
     const w = await fixture('no-override');
     await Bun.write(path.join(w.target, 'notes.txt'), 'untracked\n');
     const decision = await w.built.service.checkRemoval(w.target, w.target, true);
@@ -187,7 +187,7 @@ describe('Tidy data-loss regressions', () => {
     expect(decision.reviewedIdentity).toBeUndefined();
   });
 
-  test('an incomplete attached-branch read at the mutation boundary keeps the checkout', async () => {
+  test.concurrent('an incomplete attached-branch read at the mutation boundary keeps the checkout', async () => {
     const w = await fixture('truncated-branch');
     const spawn = w.io.git.runBytes;
     w.io.git.runBytes = async (program, args, options) => {
@@ -199,7 +199,7 @@ describe('Tidy data-loss regressions', () => {
   });
 
   for (const change of ['detached', 'ignored'] as const)
-    test(`MUST 4: keeps ${change} content introduced at the final head check`, async () => {
+    test.concurrent(`MUST 4: keeps ${change} content introduced at the final head check`, async () => {
       const w = await fixture(change);
       await Bun.write(path.join(w.repository.root, '.git/info/exclude'), 'late-ignored\n');
       const spawn = w.io.git.runBytes;
