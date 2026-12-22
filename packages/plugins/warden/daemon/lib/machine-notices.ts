@@ -57,6 +57,11 @@ export interface MachineEpisodePort {
   standing(ref: string): Promise<NoticeStanding>;
 }
 
+/** Closes every notice of every episode raised under a ref (`MachineEpisodePort.raiseOnce`): idempotent, a no-op when none is open. */
+export interface MachineEpisodeCloser {
+  resolveEpisodes(ref: string, note?: string): Promise<unknown>;
+}
+
 /** Raise or refresh the notice for one cause; close it when the cause clears. */
 /** The ONE notice for a key, for life: a second raise of the same key (a retry, a restart) says nothing more. */
 export interface MachineKeyedPort {

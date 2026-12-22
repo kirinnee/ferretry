@@ -17,6 +17,7 @@ function world() {
   const clock = { mono: 1_000, wall: WALL };
   const pulse = new SweepPulse(() => clock.mono);
   const writes: string[] = [];
+  const episodes: string[] = [];
   const raised: MachineRaise[] = [];
   const fail = {
     raise: false,
@@ -28,15 +29,15 @@ function world() {
   };
   const lateResolves: (() => void)[] = [];
   const lateRaises: (() => void)[] = [];
-  /** The notice as the agenda would hold it: raised by a raise, closed by a resolve. */
-  const board = { open: false };
+  /** The notices as Asks would hold them: one per episode ever raised (a second raise of an episode changes nothing), closed by a resolve. */
+  const board = { open: false, asks: new Map<string, 'open' | 'closed'>() };
   const timers: { at: number; action: () => void; live: boolean }[] = [];
   const state = { armed: true };
   const journal: string[] = [];
   const watch = new SweepWatch({
     pulse,
     notices: {
-      raiseOrUpdate: async (ref, request) => {
+      raiseOnce: async (ref, request, episode) => {
         if (fail.hang) return await new Promise<never>(() => undefined);
         if (fail.delayRaise)
           await new Promise<void>(resolve => {
@@ -44,17 +45,23 @@ function world() {
           });
         if (fail.raise) throw new Error('the agenda refused');
         writes.push(`raise ${ref}`);
-        board.open = true;
-        raised.push(request);
-        if (fail.raiseThenThrow) throw new Error('the listed-state write was refused');
+        episodes.push(episode);
+        // Asks: the second raise of an episode is answered with the ask it already holds, open or closed.
+        if (!board.asks.has(episode)) {
+          board.asks.set(episode, 'open');
+          board.open = true;
+          raised.push(request);
+        }
+        if (fail.raiseThenThrow) throw new Error('the answer was lost');
       },
-      resolve: async ref => {
+      resolveEpisodes: async ref => {
         if (fail.hangResolve)
           await new Promise<void>(resolve => {
             lateResolves.push(resolve);
           });
         if (fail.resolve) throw new Error('the agenda refused');
         writes.push(`resolve ${ref}`);
+        for (const key of board.asks.keys()) board.asks.set(key, 'closed');
         board.open = false;
       },
     },
@@ -76,7 +83,22 @@ function world() {
   const fire = (): void => {
     for (const timer of timers) if (timer.live && timer.at <= clock.mono) timer.action();
   };
-  return { pulse, watch, writes, raised, fail, state, journal, advance, fire, clock, lateResolves, lateRaises, board };
+  return {
+    pulse,
+    watch,
+    writes,
+    episodes,
+    raised,
+    fail,
+    state,
+    journal,
+    advance,
+    fire,
+    clock,
+    lateResolves,
+    lateRaises,
+    board,
+  };
 }
 
 describe('the sweep pulse', () => {
@@ -363,21 +385,74 @@ describe('the sweep watch', () => {
     should(w.board.open).be.false();
   });
 
-  it('should close a notice that landed after the resolve returned and then failed its own bookkeeping, at the next healthy sweep', async () => {
+  it('should close a notice that landed but whose raise reported a failure, at the next healthy sweep', async () => {
     const w = world();
     w.pulse.begin();
     w.advance(SWEEP_QUIET_MS);
-    // The agenda raises the notice, then its listed-state write rejects: the raise reports a failure although the notice stands.
     w.fail.raiseThenThrow = true;
     await w.watch.look();
     should(w.board.open).be.true();
     should(w.journal).eql(['warden.sweep_stuck_raise_failed']);
     await healthySweep(w);
     should(w.board.open).be.false();
-    // Another delayed landing, after that resolve: still closed by the sweep after.
-    w.board.open = true;
-    await healthySweep(w);
+  });
+
+  it('should open ONE notice for a hang whatever order a retry, a dismissal and a late resolve came in (the same episode)', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    // Asks commits the first raise, but the answer is lost: the watch thinks it failed.
+    w.fail.raiseThenThrow = true;
+    await w.watch.look();
+    // The owner dismisses it (or a timed-out resolve closes it) before the retry.
+    for (const key of w.board.asks.keys()) w.board.asks.set(key, 'closed');
+    w.board.open = false;
+    w.fail.raiseThenThrow = false;
+    await w.watch.look();
+    await w.watch.look();
+    should([...w.board.asks.keys()]).have.length(1);
     should(w.board.open).be.false();
+    should(new Set(w.episodes).size).equal(1);
+  });
+
+  it('should name a NEW hang a new episode: the notice of the hang before it, dismissed, never blocks it', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    w.pulse.end(true);
+    await w.watch.look();
+    should(w.board.open).be.false();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    should(w.board.open).be.true();
+    should([...w.board.asks.keys()]).have.length(2);
+  });
+
+  it('should name a hang apart from an earlier daemon run’s hang with the same count of completed sweeps', async () => {
+    const first = world();
+    first.pulse.begin();
+    first.advance(SWEEP_QUIET_MS);
+    await first.watch.look();
+    const second = world();
+    second.clock.wall += 7 * MIN;
+    const later = new SweepWatch({
+      pulse: second.pulse,
+      notices: {
+        raiseOnce: async (_ref, _request, episode) => void second.episodes.push(episode),
+        resolveEpisodes: async () => undefined,
+      },
+      armed: () => true,
+      nowMs: () => second.clock.wall,
+      after: () => () => undefined,
+      journal: () => undefined,
+    });
+    second.pulse.begin();
+    second.advance(SWEEP_QUIET_MS);
+    await later.look();
+    should(second.episodes).have.length(1);
+    should(second.episodes[0]).not.equal(first.episodes[0]);
   });
 
   it('should resolve the key once per completed sweep, not once per look, and write nothing while no sweep completed', async () => {
