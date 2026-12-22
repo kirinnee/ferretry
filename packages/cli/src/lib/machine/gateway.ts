@@ -10,7 +10,8 @@ import {
   AGENDA_FILE,
   agendaModeOf,
   type AgentControl,
-  agentControlOf,
+  AGENT_CONTROL_ROUTE,
+  AgentControlSaveAnswerSchema,
   type CloneBundle,
   CloneBundleSchema,
   CloneForgetRequestSchema,
@@ -19,19 +20,18 @@ import {
   type CloneReviewRequest,
   CloneReviewRequestSchema,
   CloneReviewSchema,
-  LIMITS_FILE,
   type MachineView,
   MachineViewSchema,
   ProposalApplyRequestSchema,
   type SetupScan,
   SetupScanSchema,
   withAgendaMode,
-  withAgentControl,
   type ToolInstallResult,
   ToolInstallRequestSchema,
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
 import {
+  type AgentControlSaved,
   type IMachineGateway,
   type MachineHarness,
   MachineCommandError,
@@ -75,10 +75,14 @@ export const MACHINE_ROUTES = {
  * it arrived, and a write is confirmed by the daemon's own preview-then-apply, never by anything carried here.
  */
 export class ClientMachineGateway implements IMachineGateway {
-  /** `client` speaks the Runtimes routes; `kernel` the kernel's config-file routes (`limits.yaml` and `agenda.yaml` are not Runtimes' files). */
+  /**
+   * `client` speaks the Runtimes routes; `kernel` the kernel's config-file routes (`agenda.yaml` is not Runtimes' file);
+   * `ferrets` Ferrets' own route that saves one agent-control switch (`limits.yaml` is Ferrets' file).
+   */
   constructor(
     private readonly client: Pick<PluginClient, 'call'>,
     private readonly kernel: Pick<PluginClient, 'call'>,
+    private readonly ferrets: Pick<PluginClient, 'call'>,
   ) {}
 
   async machine(): Promise<MachineView> {
@@ -117,11 +121,17 @@ export class ClientMachineGateway implements IMachineGateway {
     return CloneReviewSchema.parse(await this.client.call(MACHINE_ROUTES.reviewClone, { body }));
   }
 
-  async setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'> {
-    return await this.editFile(LIMITS_FILE, text => {
-      const current = agentControlOf(text);
-      return current === null ? null : withAgentControl(text, { ...current, [field]: on });
-    });
+  async setAgentControl(field: keyof AgentControl, on: boolean): Promise<AgentControlSaved> {
+    const answer = AgentControlSaveAnswerSchema.parse(
+      await this.ferrets.call(AGENT_CONTROL_ROUTE, { body: { [field]: on } }),
+    );
+    return {
+      outcome: answer.outcome === 'pending' ? 'held' : 'applied',
+      agentControl: answer.agentControl,
+      waiting: answer.waiting,
+      replaced: answer.replaced,
+      problem: answer.problem,
+    };
   }
 
   async waiting(path: string): Promise<WaitingChange | undefined> {

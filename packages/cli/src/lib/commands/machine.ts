@@ -6,7 +6,12 @@
  * The shell reads one value per `--name`, so what commander took as `--skip <item...>` is written
  * `--skip mcp/notes --skip hooks/guard`.
  */
-import { heldSaveInTerminal } from '@ferretry/kernel/contract';
+import {
+  fileProblemInTerminal,
+  heldSaveInTerminal,
+  replacedWaitingWords,
+  savedBesideWaitingInTerminal,
+} from '@ferretry/kernel/contract';
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type AccountChange,
@@ -263,7 +268,7 @@ function withMachine(run: (deps: MachineDeps, ctx: ShellContext) => Promise<void
     const { io } = world;
     const prompt = world.prompt;
     const deps: MachineDeps = {
-      gateway: new ClientMachineGateway(ctx.client('runtimes'), ctx.client('kernel')),
+      gateway: new ClientMachineGateway(ctx.client('runtimes'), ctx.client('kernel'), ctx.client('ferrets')),
       out: {
         success: message => io.out(`${message}\n`),
         report: message => io.out(`${message}\n`),
@@ -308,36 +313,34 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
     deps.out.report(`Would turn ${kind} ${state} for agents (${LIMITS_FILE}). Nothing was changed.`);
     return;
   }
-  const result = await deps.gateway.setAgentControl(field, on);
-  if (result === 'held') {
-    // Where the switch stands is read from what is IN EFFECT (the daemon's machine view, defaults of every switch
-    // included), never from the file's text, which is the waiting one. When it cannot be read, nothing is guessed.
-    const effective = await deps.gateway
-      .machine()
-      .then(view => view.agentControl[field])
-      .catch(() => undefined);
-    const stands =
-      effective === undefined
-        ? 'Nothing has changed yet.'
-        : effective === on
-          ? `${kind} was already ${state} for agents; something else in ${LIMITS_FILE} waits.`
-          : `${kind} is STILL ${effective ? 'ON' : 'OFF'} for agents.`;
-    // WHAT waits is shown before any confirm command is named: confirming puts all of it into effect. A switch turned
-    // OFF never waits alone (it is only held because somebody else's change waits), so it is always "joined".
-    const waiting = await deps.gateway.waiting(LIMITS_FILE).catch(() => undefined);
+  const saved = await deps.gateway.setAgentControl(field, on);
+  // The person's newer word replaced a waiting change of this same switch: said first, before anything else.
+  if (saved.replaced.length > 0) deps.out.report(replacedWaitingWords(saved.replaced));
+  // The file has a problem: a save over it never reads as "all is well".
+  if (saved.problem) deps.out.warn(fileProblemInTerminal({ file: LIMITS_FILE, binary: deps.binaryName }));
+  if (saved.outcome === 'held') {
+    // Where the switch stands is the version IN EFFECT, which the daemon's own answer carries (defaults of every switch
+    // included), never the file's text, which is the waiting one.
+    const stands = `${kind} is STILL ${saved.agentControl[field] ? 'ON' : 'OFF'} for agents.`;
+    // WHAT waits is shown before any confirm command is named: confirming puts all of it into effect.
     deps.out.warn(
       `${stands} ${heldSaveInTerminal({
         file: LIMITS_FILE,
         binary: deps.binaryName,
-        joined: !on,
-        ...(waiting === undefined ? {} : { sentences: waiting.changes }),
+        sentences: saved.waiting,
       })}`,
     );
-    // A save that is not in effect is not a success: a script that turned a switch off must not think it did.
+    // A save that is not in effect is not a success: a script that turned a switch on must not think it did.
     deps.out.setExitCode(EXIT.failure);
-  } else
-    deps.out.success(
-      `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
+    return;
+  }
+  deps.out.success(
+    `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
+  );
+  // In effect, and somebody else's change still waits in the same file: it was neither put into effect nor discarded.
+  if (saved.waiting.length > 0)
+    deps.out.warn(
+      savedBesideWaitingInTerminal({ file: LIMITS_FILE, binary: deps.binaryName, sentences: saved.waiting }),
     );
 }
 

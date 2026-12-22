@@ -5871,6 +5871,22 @@
     },
     {
       "table": "route",
+      "key": "PATCH /v1/ferrets/agent-control",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "PATCH /v1/grants",
       "minimum": "operator",
       "caller": "person",

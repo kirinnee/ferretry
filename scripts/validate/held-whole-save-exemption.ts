@@ -4,6 +4,8 @@ import type { ImportEdge } from '../gen/lib/imports.ts';
 /** The Gate tests that may reach exactly these files, by path; no glob. */
 const TESTS: readonly string[] = [
   'tests/integration/daemon/held-whole-save.test.ts',
+  // The route that saves ONE agent-control switch (`PATCH /v1/ferrets/agent-control`): its own handler, over the same real Gate.
+  'tests/integration/daemon/agent-control-field-save.test.ts',
   // The route that saves ONE login's budget (`PATCH /v1/usage/budget`): its own handler, over the same real Gate.
   'tests/integration/daemon/budget-field-save.test.ts',
 ];
@@ -16,7 +18,9 @@ const FILES: readonly (readonly [string, string])[] = [
   // The verb itself, so what it SAYS about a held switch is proved against the real daemon's answers.
   ['fy', 'src/lib/commands/machine.ts'],
   ['@ferretry/plugin-runtimes', 'app/lib/harness-permission-files.ts'],
-  // The budget route's handler (the second test only): the real code the person's save runs.
+  // The agent-control route's handler (its test only): the real code the person's save runs.
+  ['@ferretry/core-ferrets', 'daemon/lib/agent-control/save.ts'],
+  // The budget route's handler (its test only): the real code the person's save runs.
   ['@ferretry/plugin-usage', 'daemon/lib/budget-save.ts'],
 ];
 

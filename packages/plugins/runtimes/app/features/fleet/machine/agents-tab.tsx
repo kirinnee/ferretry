@@ -12,6 +12,13 @@
  */
 
 import { Loading } from '@ferretry/app/ui';
+import {
+  FILE_PROBLEM_WORDS,
+  replacedWaitingWords,
+  savedBesideWaitingWords,
+  waitingChangeWords,
+  waitingValueWords,
+} from '@ferretry/kernel/contract';
 import { ChoiceCards, SettingRow, SettingSwitch, UnsavedHint } from '@ferretry/app';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
@@ -194,36 +201,48 @@ function AgentPermissionsSection({
 }
 
 /**
- * Settings › Agents › What agents may control. The switches are `agentControl` in `limits.yaml` — the one file Ferrets
- * reads for every agent action (`agent-control-file.ts`) — so the page reads it from there and Save writes it there. A
- * switch turned ON is a loosening the daemon holds for the owner, and the page says so.
+ * Settings › Agents › What agents may control. The page starts from the switches IN EFFECT (the machine's own answer), shows
+ * a change that WAITS beside them, and Save sends only the switches the person changed (`saveAgentControl`): what waits in
+ * `limits.yaml` is neither put into effect nor discarded by it. A switch turned ON is a loosening the daemon holds for the
+ * owner, and the page says so.
  */
 function AgentControlSection({
   client,
+  machine,
   machineName,
   authority,
 }: {
   readonly client: LiveRuntimesClient;
+  readonly machine: MachineView;
   readonly machineName: string;
   readonly authority: AccountChanges['authority'];
 }) {
-  const [saved, setSaved] = useState<AgentControl | null>(null);
-  const [draft, setDraft] = useState<AgentControl | null>(null);
+  /** What is IN EFFECT: the machine's answer, which a save refreshes from the daemon's own answer. */
+  const [saved, setSaved] = useState<AgentControl>(machine.agentControl);
+  const [draft, setDraft] = useState<AgentControl>(machine.agentControl);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [held, setHeld] = useState(false);
-  const savedRef = useRef<AgentControl | null>(null);
+  /** What the last save left: HELD (the person's own widening waits) or in effect with another change still waiting. */
+  const [left, setLeft] = useState<{ readonly held: boolean; readonly sentences: readonly string[] } | null>(null);
+  const [replaced, setReplaced] = useState<readonly string[]>([]);
+  const [problem, setProblem] = useState(false);
+  /** What waits in the file, beside what is in effect: the switches whose waiting value differs, and whether anything waits. */
+  const [waiting, setWaiting] = useState<{ readonly kinds: readonly (keyof AgentControl)[]; readonly any: boolean }>({
+    kinds: [],
+    any: false,
+  });
+  const savedRef = useRef<AgentControl>(machine.agentControl);
 
   const read = useCallback((): (() => void) => {
     let live = true;
     readAgentControl(client).then(
-      next => {
-        if (!live || next === null) return;
-        const before = savedRef.current;
-        savedRef.current = next;
-        setSaved(next);
-        // An edit in progress is the person's: only a draft that was not edited follows the file.
-        setDraft(now => (now === null || sameAgentControl(now, before) ? next : now));
+      file => {
+        if (!live) return;
+        const inEffect = savedRef.current;
+        setWaiting({
+          kinds: file.onDisk === null ? [] : AGENT_CONTROL_KINDS.filter(kind => file.onDisk?.[kind] !== inEffect[kind]),
+          any: file.waiting,
+        });
       },
       () => undefined,
     );
@@ -233,20 +252,31 @@ function AgentControlSection({
   }, [client]);
   useEffect(read, [read]);
   useConfigFileChanges(client, LIMITS_FILE, () => void read(), LIMITS_PLUGIN);
+  // The machine's answer moved (a refresh): an edit in progress is the person's, an untouched draft follows it.
+  useEffect(() => {
+    const before = savedRef.current;
+    savedRef.current = machine.agentControl;
+    setSaved(machine.agentControl);
+    setDraft(now => (sameAgentControl(now, before) ? machine.agentControl : now));
+  }, [machine.agentControl]);
 
-  const pending = saved !== null && draft !== null && !sameAgentControl(draft, saved);
+  const pending = !sameAgentControl(draft, saved);
   const save = (): void => {
-    if (draft === null) return;
     setBusy(true);
     setRefusal(null);
-    setHeld(false);
-    saveAgentControl(client, draft).then(
+    setLeft(null);
+    setReplaced([]);
+    saveAgentControl(client, saved, draft).then(
       result => {
         setBusy(false);
-        if (result === 'broken') return setRefusal('limits.yaml has a problem; fix it in the Files panel first.');
-        if (result === 'held') return setHeld(true);
-        savedRef.current = draft;
-        setSaved(draft);
+        savedRef.current = result.agentControl;
+        setSaved(result.agentControl);
+        // Each switch goes back to what is IN EFFECT: a held one waits, it is not on.
+        setDraft(result.agentControl);
+        setReplaced(result.replaced);
+        setProblem(result.problem);
+        if (result.held || result.waiting.length > 0) setLeft({ held: result.held, sentences: result.waiting });
+        read();
       },
       (failure: unknown) => {
         setBusy(false);
@@ -259,15 +289,18 @@ function AgentControlSection({
       {AGENT_CONTROL_KINDS.map(kind => (
         <SwitchRow
           key={kind}
-          checked={draft?.[kind] ?? false}
-          disabled={draft === null}
+          checked={draft[kind]}
           label={AGENT_CONTROL_WORDS[kind].title}
-          {...(AGENT_CONTROL_WORDS[kind].hint === undefined ? {} : { hint: AGENT_CONTROL_WORDS[kind].hint })}
+          {...(waiting.kinds.includes(kind)
+            ? { hint: waitingValueWords(!saved[kind]) }
+            : AGENT_CONTROL_WORDS[kind].hint === undefined
+              ? {}
+              : { hint: AGENT_CONTROL_WORDS[kind].hint })}
           explanation={AGENT_CONTROL_WORDS[kind].detail}
           onChange={on => {
-            setDraft({ ...(draft as AgentControl), [kind]: on });
+            setDraft({ ...draft, [kind]: on });
             setRefusal(null);
-            setHeld(false);
+            setLeft(null);
           }}
         />
       ))}
@@ -275,8 +308,26 @@ function AgentControlSection({
         <p className="m-0 text-meta leading-base text-muted" data-agent-control-hint="">
           Applies to an agent’s next action on {machineName}; nothing already running is interrupted.
         </p>
-        {held ? (
+        {problem ? (
+          <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-problem="">
+            {FILE_PROBLEM_WORDS}
+          </p>
+        ) : null}
+        {replaced.length > 0 ? (
+          <p role="status" className="m-0 text-meta leading-base text-muted" data-agent-control-replaced="">
+            {replacedWaitingWords(replaced)}
+          </p>
+        ) : null}
+        {left !== null ? (
           <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-note="">
+            {left.held
+              ? left.sentences.length > 0
+                ? waitingChangeWords(left.sentences)
+                : HELD_CHANGE_SENTENCE
+              : savedBesideWaitingWords(left.sentences)}
+          </p>
+        ) : waiting.any ? (
+          <p role="status" className="m-0 text-meta leading-base text-warn" data-agent-control-waiting="">
             {HELD_CHANGE_SENTENCE}
           </p>
         ) : null}
@@ -570,7 +621,7 @@ export function AgentsTab({ client, machine, machineName, checking, onRetry, onR
         </p>
       </div>
       <AgentPermissionsSection client={client} machine={machine} machineName={machineName} />
-      <AgentControlSection client={client} machineName={machineName} authority={changes.authority} />
+      <AgentControlSection client={client} machine={machine} machineName={machineName} authority={changes.authority} />
       <AutoResumeSection key={`resume-${String(machine.autoResume)}`} {...props} client={client} />
       <AgendaModeSection client={client} machineName={machineName} authority={changes.authority} />
       <ConversationsSection client={client} />

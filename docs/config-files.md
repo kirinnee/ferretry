@@ -160,11 +160,23 @@ that is not there). Three rules, in order:
    `config write`, `machine set agent-control`, `daemon simple`, `plugin on|off`, `login budget`,
    and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
 
+   **What agents may control is saved one switch at a time.** `PATCH /v1/ferrets/agent-control` (Ferrets owns it) takes
+   the switches the person changed and nothing else (no text, no file name, no other key), as the owner's patch of
+   `agentControl`, merged one level deep into BOTH versions of `limits.yaml`. So a ferret's waiting `files: true` is neither put
+   into effect nor discarded by turning `browsers` off (it keeps waiting, with a new etag: the one read before the save confirms nothing); the same switch waiting as ON
+   and turned OFF by the person is off at once and the waiting ON is gone (the answer lists it as `replaced`). The route is a
+   person's (a ferret and a warden are refused `owner_only`), asks `fleet.configure` and the same judge as `PUT /v1/config/file`,
+   and refuses a `limits.yaml` that does not check (422): a patch of a key it got wrong would repair the text, and a loosening
+   that was never held would go into effect with the person's yes. The Agents tab starts from the switches IN EFFECT
+   (`GET /v1/runtimes/machine`), shows the waiting value beside them, and sends one call per switch it changed (off first).
+   `fy machine set agent-control` sends the same call and says what is in effect from the answer. Budgets are the same idea and
+   a later change.
+
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A PATCH over a file that does not check yet, and a set (`writeAll`) over one, can still put a waiting line into effect.
    - The held answer does not yet name the key paths that differ (`pending.keys`), and `fy config confirm <file>` still confirms before it shows what it confirms.
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
-   - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
+   - After a reload, Agent permissions shows the WAITING state without a word that it is waiting.
    - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
 
    The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner`, with only
