@@ -204,7 +204,7 @@ describe('referenceProofProps: prove again at the click, open by address, never 
     // no page proof here: not proved either way, so plain text
     expect(resolve?.({ kind: 'surface', surface: 'browser', key: 'app' })).toBeUndefined();
     expect(resolve?.({ kind: 'surface', surface: 'attachment', key: 'att_1/a.pdf' })).toBeUndefined();
-    props.onSurfaceOpen?.({ state: 'open', daemonId: 'd1', sessionId: 'f1', surface: 'terminal', key: 'dev' });
+    props.onSurfaceOpen?.({ kind: 'surface', daemonId: 'd1', sessionId: 'f1', surface: 'terminal', key: 'dev' });
     expect(terminals.opened).toEqual(['dev']);
     expect(opened).toEqual([]);
   });
