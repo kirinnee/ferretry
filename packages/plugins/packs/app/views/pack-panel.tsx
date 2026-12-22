@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type PackTable, PacksEndpoints } from '../../contract/index.ts';
 import { CardActionsContext, type CardActions } from '../features/pack-graph/helper-card.tsx';
 import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
-import { PackCard, PackChip } from '../features/pack-graph/pack-card.tsx';
+import { PackCard, PackChip, PackMore } from '../features/pack-graph/pack-card.tsx';
 import { PackGraph } from '../features/pack-graph/pack-graph.tsx';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { CostNote, costLegend, PackLedger } from '../features/pack-tree/pack-ledger.tsx';
@@ -135,7 +135,9 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const { shown, hidden } = useMemo(() => visibleMembers(members, hide), [members, hide]);
     // The ferrets above the asked one hang above it as a chain; they are drawn and listed, never counted in the pack's totals.
     const above = useMemo(() => (table === undefined ? [] : ancestorsOf(table)), [table]);
-    const tree = useMemo(() => packTree(above, shown), [above, shown]);
+    /** The ferrets whose folded waiting helpers the reader asked to see (their "+6 waiting" chip was pressed). */
+    const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
+    const tree = useMemo(() => packTree(above, shown, unfolded), [above, shown, unfolded]);
     const openSet = useMemo(() => chosenOpen ?? startOpen(tree), [chosenOpen, tree]);
     const folded = useMemo(() => branchesOf(shown, openSet, CANVAS_NODE_LIMIT), [shown, openSet]);
     const branches = useMemo(() => openAll(shown), [shown]);
@@ -157,7 +159,10 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
       () => ({
         hrefOf: id => latest.current.link.hrefOf(id),
         open: id => latest.current.openChat(id),
-        toggle: id => setChosenOpen(current => withToggled(current ?? openRef.current, id)),
+        toggle: id => {
+          if (id.startsWith('more:')) setUnfolded(current => new Set(current).add(id.slice('more:'.length)));
+          else setChosenOpen(current => withToggled(current ?? openRef.current, id));
+        },
         report: setReport,
         select: setReport,
       }),
@@ -272,6 +277,8 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                             renderCard={(id, info) => {
                               const node = tree.nodes.get(id);
                               if (node === undefined) return null;
+                              if (node.more !== undefined)
+                                return <PackMore count={node.more.count} word={node.more.word} />;
                               return info.chip ? (
                                 <PackChip member={node.member} />
                               ) : (

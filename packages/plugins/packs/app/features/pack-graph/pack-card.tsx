@@ -20,6 +20,17 @@ import { MemberName, StateLabel, useActions } from './helper-card.tsx';
 
 type Member = PackRow | PackSelfRow;
 
+/** The chip a ferret with many helpers ends with: its waiting ones folded, "+6 waiting". The whole node is the control. */
+export function PackMore({ count, word }: { readonly count: number; readonly word: string }) {
+  return (
+    <div className="fy-tx-chip fy-tx-more" data-pack-more="" title={`Show ${count} ${word}`}>
+      <b>
+        +{count} {word}
+      </b>
+    </div>
+  );
+}
+
 /** A ferret ABOVE "You are here": a small chip, a dot, its name (a link), no figures. */
 export const PackChip = memo(
   function PackChip({ member }: { readonly member: Member }) {

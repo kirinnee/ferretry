@@ -537,6 +537,11 @@
   padding: 0 12px;
   width: 100%;
 }
+.fy-tx-more {
+  color: var(--fg-soft);
+  cursor: pointer;
+  justify-content: center;
+}
 .fy-tx-name {
   font-weight: 700;
   min-width: 0;

@@ -173,3 +173,46 @@ describe('the whole family as one tree for the canvas', () => {
     expect([...startOpen(packTree([], [lead, ...rows]))]).toEqual(['lead']);
   });
 });
+
+describe('many helpers: the waiting ones fold into one chip', () => {
+  const kids = (n: number, state: PackRow['state']) =>
+    Array.from({ length: n }, (_, i) => row(`${state}${i}`, 'lead', state));
+  it('gives a ferret with more than eight children one last child, "+N waiting", that hides the waiting ones and what is under them', () => {
+    const rows = [
+      ...kids(3, 'running'),
+      ...kids(6, 'waiting'),
+      row('under', 'waiting0', 'running'),
+      row('end', 'lead', 'ended'),
+    ];
+    const tree = packTree([], [lead, ...rows]);
+    const lastKid = tree.nodes.get('lead')?.children.at(-1);
+    expect(lastKid).toBe('more:lead');
+    expect(tree.nodes.get('more:lead')?.more).toEqual({ count: 7, word: 'waiting', parent: 'lead' });
+    expect(tree.nodes.get('lead')?.children).toEqual(['running0', 'running1', 'running2', 'end', 'more:lead']);
+    expect(tree.nodes.has('waiting0')).toBe(false);
+    expect(tree.nodes.has('under')).toBe(false);
+    expect(belowOf(tree).get('lead')?.below).toBe(5 + 7);
+  });
+  it('never folds a ferret that needs you, nor one with a ferret below it that does', () => {
+    const rows = [
+      ...kids(4, 'running'),
+      ...kids(4, 'waiting'),
+      row('ask', 'waiting1', 'needs-you'),
+      row('direct', 'lead', 'needs-you'),
+    ];
+    const tree = packTree([], [lead, ...rows]);
+    expect(tree.nodes.get('more:lead')?.more?.count).toBe(3);
+    expect(tree.nodes.has('direct')).toBe(true);
+    expect(tree.nodes.has('waiting1')).toBe(true);
+    expect(tree.nodes.has('ask')).toBe(true);
+  });
+  it('folds nothing for eight children or fewer, for one lonely waiting ferret, or once the reader unfolded it', () => {
+    expect(packTree([], [lead, ...kids(8, 'waiting')]).nodes.has('more:lead')).toBe(false);
+    expect(packTree([], [lead, ...kids(7, 'running'), ...kids(2, 'waiting').slice(0, 1)]).nodes.has('more:lead')).toBe(
+      false,
+    );
+    const many = [lead, ...kids(5, 'running'), ...kids(5, 'waiting')];
+    expect(packTree([], many).nodes.has('more:lead')).toBe(true);
+    expect(packTree([], many, new Set(['lead'])).nodes.has('more:lead')).toBe(false);
+  });
+});

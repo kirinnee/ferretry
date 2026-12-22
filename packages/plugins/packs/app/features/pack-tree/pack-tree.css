@@ -652,3 +652,7 @@
 .fy-pk-above-note {
   color: var(--muted);
 }
+/* A ferret without a PR: a quiet dash, not a pill. */
+.fy-pk-nopr {
+  color: var(--muted);
+}

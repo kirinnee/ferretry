@@ -273,6 +273,12 @@ export function visibleMembers(
 export interface PackNode {
   readonly member: Member;
   readonly children: readonly string[];
+  /**
+   * Set on the one extra child a ferret with many helpers gets, id `more:<parentId>`: the waiting ones folded into a chip
+   * ("+6 waiting"). `member` is then only the first ferret it hides, so that it is never undefined; `count` is every ferret it
+   * hides, the folded ones and everything under them.
+   */
+  readonly more?: { readonly count: number; readonly word: string; readonly parent: string };
 }
 
 /**

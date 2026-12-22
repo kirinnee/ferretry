@@ -126,6 +126,34 @@ export function openAll(members: readonly Member[]): ReadonlySet<string> {
   return ids;
 }
 
+/** A ferret with more than this many children folds its waiting ones into one chip. */
+export const MORE_FROM = 8;
+
+/** Whether a ferret, or one anywhere below it, needs you. */
+function needsUnder(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<string, boolean> {
+  const out = new Map<string, boolean>();
+  const walk = (id: string, seen: Set<string>): boolean => {
+    const known = out.get(id);
+    if (known !== undefined) return known;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const node = nodes.get(id) as PackNode;
+    const result = toneOf(node.member) === 'needs' || node.children.some(child => walk(child, seen));
+    out.set(id, result);
+    return result;
+  };
+  for (const id of nodes.keys()) walk(id, new Set());
+  return out;
+}
+
+const countBelow = (nodes: ReadonlyMap<string, PackNode>, id: string): number =>
+  (nodes.get(id)?.children ?? []).reduce((sum, child) => sum + 1 + countBelow(nodes, child), 0);
+
+const removeSubtree = (nodes: Map<string, PackNode>, id: string): void => {
+  for (const child of nodes.get(id)?.children ?? []) removeSubtree(nodes, child);
+  nodes.delete(id);
+};
+
 /** What the canvas is given: the whole family as one tree, the oldest ferret above at the root, the asked ferret `here`. */
 export interface PackTree {
   readonly root: string | undefined;
@@ -138,12 +166,38 @@ export interface PackTree {
  * ferret its children stand in the page's order (needs you, working, waiting, ended). A ferret above that is also a member
  * (a malformed table) is not drawn twice. A repeat or a cycle is cut by {@link treeOf}.
  */
-export function packTree(above: readonly Member[], members: readonly Member[]): PackTree {
+export function packTree(
+  above: readonly Member[],
+  members: readonly Member[],
+  unfolded: ReadonlySet<string> = new Set(),
+): PackTree {
   const base = treeWithAbove(above as readonly PackSelfRow[], members);
   const nodes = new Map<string, PackNode>();
   for (const [id, node] of base.nodes) {
     const kids = inOrder(node.children.map(child => (base.nodes.get(child) as PackNode).member)).map(m => m.id);
     nodes.set(id, { member: node.member, children: kids });
+  }
+  const needs = needsUnder(nodes);
+  for (const [id, node] of [...nodes]) {
+    if (node.children.length <= MORE_FROM || unfolded.has(id) || id === base.here) continue;
+    // The waiting ferrets, but never one that needs you or has a ferret below it that does, fold into one chip.
+    const folded = node.children.filter(child => {
+      const member = (nodes.get(child) as PackNode).member;
+      return toneOf(member) === 'idle' && needs.get(child) !== true;
+    });
+    if (folded.length < 2) continue;
+    const hidden = folded.reduce((sum, child) => sum + 1 + countBelow(nodes, child), 0);
+    const moreId = `more:${id}`;
+    nodes.set(id, {
+      member: node.member,
+      children: [...node.children.filter(child => !folded.includes(child)), moreId],
+    });
+    nodes.set(moreId, {
+      member: (nodes.get(folded[0] as string) as PackNode).member,
+      children: [],
+      more: { count: hidden, word: 'waiting', parent: id },
+    });
+    for (const child of folded) removeSubtree(nodes, child);
   }
   return { root: base.root, here: base.here, nodes };
 }
@@ -160,7 +214,7 @@ export function belowOf(tree: PackTree): ReadonlyMap<string, { readonly below: n
     let needsBelow = false;
     for (const child of tree.nodes.get(id)?.children ?? []) {
       const sub = walk(child, seen);
-      below += 1 + sub.below;
+      below += (tree.nodes.get(child)?.more?.count ?? 1) + sub.below;
       needsBelow ||= sub.needsBelow || toneOf(tree.nodes.get(child)?.member as Member) === 'needs';
     }
     const result = { below, needsBelow };
