@@ -5,7 +5,7 @@ title: Theme and Round-Safe Geometry
 
 # Theme and Round-Safe Geometry
 
-The app draws in one of sixteen **styles** (how things are drawn: type, radii, strokes, shadows, spacing) and one of the
+The app draws in one of several **styles** (how things are drawn: type, radii, strokes, shadows, spacing) and one of the
 **palettes** (which colours), in light or dark. A style may round its controls into pills and its panels past 20px
 (Gen Z, Neumorphism, Glass, Lucid, Briefing). **Every surface is written for the highest rounding, not only for the
 default.** The owner has said this twice (r11-3 Themes gate line 3, then 2026-11-25: "for high rounded, we need to take

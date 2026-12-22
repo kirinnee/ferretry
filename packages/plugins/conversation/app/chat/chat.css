@@ -2317,3 +2317,22 @@ button.fy-context-ring::after {
 .fy-transcript-window-anchor {
   display: none;
 }
+
+/* The phone's footer selectors own 44px, so neighbouring buttons never share an invisible pad. */
+@media (max-width: 640px) {
+  /* Their own boxes replace the old pad reserve; keep that space in the transcript. */
+  .fy-composer {
+    margin-bottom: 0;
+  }
+  .fy-chat-input[data-session-input] {
+    --own-pad-bottom: 4px;
+    padding-top: 0;
+  }
+  .fy-composer-actions .fy-runtime-chip.kt-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .fy-composer-actions .fy-runtime-chip.kt-btn::after {
+    content: none;
+  }
+}

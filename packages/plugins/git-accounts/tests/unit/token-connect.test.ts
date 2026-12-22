@@ -80,6 +80,15 @@ function expectNoTokenAnywhere(
   for (const token of tokens) expect(readable).not.toContain(token);
 }
 
+/** Waits for a write the daemon makes without being waited on. */
+async function until(done: () => Promise<boolean>): Promise<void> {
+  for (let look = 0; look < 200; look += 1) {
+    if (await done()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error('the daemon never wrote it');
+}
+
 const classic = (github: FakeGithub, scopes = ALL_SCOPES) => {
   github.scopesHeader = scopes;
 };
@@ -354,6 +363,16 @@ describe('when GitHub stops accepting the token', () => {
     expect((await port.api('github-4242' as never, { method: 'GET', path: '/user' })).status).toBe(401);
     const [flagged] = (await world.request('GET', '/v1/git-accounts')).json<Array<{ needsReconnect?: boolean }>>();
     expect(flagged?.needsReconnect).toBe(true);
+    // The sign-out is written on the account, and said to the person.
+    const recorded = async () =>
+      (await world.request('GET', '/v1/git-accounts')).json<Array<{ signedOut?: { at: string } }>>()[0]?.signedOut;
+    await until(async () => (await recorded()) !== undefined);
+    github.userStatus = 200;
+    await port.api('github-4242' as never, { method: 'GET', path: '/user' });
+    await until(async () => (await recorded()) === undefined);
+    github.userStatus = 401;
+    await port.api('github-4242' as never, { method: 'GET', path: '/user' });
+    await until(async () => (await recorded()) !== undefined);
     github.userStatus = 200;
     await world.connect({ token: NEWER, replace: true });
     const [fixed] = (await world.request('GET', '/v1/git-accounts')).json<Array<{ needsReconnect?: boolean }>>();

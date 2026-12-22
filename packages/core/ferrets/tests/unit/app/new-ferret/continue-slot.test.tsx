@@ -58,36 +58,60 @@ const found = (view: ReturnType<typeof render>, predicate: (node: ReactTestInsta
 };
 const byId = (view: ReturnType<typeof render>, id: string): ReactTestInstance =>
   found(view, node => typeof node.type === 'string' && node.props.id === id);
-const choice = (view: ReturnType<typeof render>, text: string): ReactTestInstance =>
-  // A segment draws a short word for a phone and the whole phrase (its name) for a screen reader and a wider screen.
-  found(
-    view,
+/** The quiet link at the top right: "Continue a chat" while on a new one, "Start a new one" while choosing a conversation. */
+const switchLink = (view: ReturnType<typeof render>): ReactTestInstance =>
+  found(view, node => node.type === 'button' && node.props['data-new-ferret-switch'] !== undefined);
+const NEW = 'Start a new one';
+const CONTINUE = 'Continue a chat';
+const choice = (view: ReturnType<typeof render>, text: string): ReactTestInstance => {
+  const link = switchLink(view);
+  // The link names the OTHER way: asking for "Continue a chat" is only possible while the page is on a new one.
+  if (link.children.join('') !== text) throw new Error(`the link says "${link.children.join('')}", not "${text}"`);
+  return link;
+};
+const nowOn = (view: ReturnType<typeof render>): string => String(switchLink(view).props['data-new-ferret-switch']);
+const formHidden = (view: ReturnType<typeof render>): boolean =>
+  found(view, node => node.props['data-new-ferret-form'] !== undefined).props.hidden === true;
+const modeBox = (view: ReturnType<typeof render>): ReactTestInstance =>
+  view.root.find(
     node =>
-      node.type === 'button' &&
-      node.props.role === 'radio' &&
-      node.findAllByType('span').some(part => part.children.join('') === text),
+      typeof node.type !== 'string' && node.props.id === 'fy-new-ferret-mode' && Array.isArray(node.props.options),
   );
-const NEW = 'New conversation';
-const CONTINUE = 'Continue a conversation';
 const typeInto = (view: ReturnType<typeof render>, id: string, value: string): void =>
   run(() => byId(view, id).props.onChange({ target: { value } }));
 
+const pageHarness = () => ({ view: page() });
+
 describe('the New ferret page and the continue slot', () => {
-  it('opens on a "New conversation | Continue a conversation" switch at the top, and Continue shows the list in place', () => {
+  it('opens on a new ferret with a quiet "Continue a chat" link, which takes the form\'s place with the list until one is picked', () => {
     const view = page();
-    expect(choice(view, NEW).props['aria-checked']).toBe(true);
-    expect(choice(view, CONTINUE).props['aria-checked']).toBe(false);
+    expect(nowOn(view)).toBe('new');
+    expect(formHidden(view)).toBe(false);
     expect(view.root.findAllByProps({ 'data-continue-list': '' })).toHaveLength(0);
     run(() => choice(view, CONTINUE).props.onClick());
     expect(view.root.findAllByProps({ 'data-continue-list': '' })).toHaveLength(1);
-    expect(choice(view, CONTINUE).props['aria-checked']).toBe(true);
-    expect(choice(view, NEW).props['aria-checked']).toBe(false);
-    // The form is still there: fresh and continue are ONE page.
+    expect(nowOn(view)).toBe('continue');
+    // The form is kept, only hidden: choosing a conversation is not leaving the page.
+    expect(formHidden(view)).toBe(true);
     expect(byId(view, 'fy-new-ferret-prompt')).toBeTruthy();
-    // And back: the list goes, nothing is folded behind a disclosure.
+    // And back: the list goes and the form is drawn again.
     run(() => choice(view, NEW).props.onClick());
     expect(view.root.findAllByProps({ 'data-continue-list': '' })).toHaveLength(0);
-    expect(view.root.findAll(node => node.props['aria-controls'] === 'fy-new-ferret-continue-list')).toHaveLength(0);
+    expect(formHidden(view)).toBe(false);
+  });
+
+  it('keeps the typed words, name, model and mode through Continue and back', () => {
+    const h = pageHarness();
+    typeInto(h.view, 'fy-new-ferret-prompt', 'Port the page');
+    typeInto(h.view, 'fy-new-ferret-title', 'Port it');
+    typeInto(h.view, 'fy-new-ferret-model', 'opus');
+    run(() => modeBox(h.view).props.onChange('interactive'));
+    run(() => choice(h.view, CONTINUE).props.onClick());
+    run(() => choice(h.view, NEW).props.onClick());
+    expect(byId(h.view, 'fy-new-ferret-prompt').props.value).toBe('Port the page');
+    expect(byId(h.view, 'fy-new-ferret-title').props.value).toBe('Port it');
+    expect(byId(h.view, 'fy-new-ferret-model').props.value).toBe('opus');
+    expect(modeBox(h.view).props.value).toBe('interactive');
   });
 
   it('opens with the list shown when the address asks for it (`?continue=1`: the Runtimes and setup links)', () => {
@@ -109,7 +133,7 @@ describe('the New ferret page and the continue slot', () => {
       </WithSlotPanels>,
     );
     expect(view.root.findAllByProps({ 'data-continue-list': '' })).toHaveLength(1);
-    expect(choice(view, CONTINUE).props['aria-checked']).toBe(true);
+    expect(nowOn(view)).toBe('continue');
   });
 
   it('draws no switch at all when nothing contributes a list', () => {
@@ -121,10 +145,10 @@ describe('the New ferret page and the continue slot', () => {
         onNavigate={() => undefined}
       />,
     );
-    expect(view.root.findAll(node => node.props['data-new-ferret-continue'] !== undefined)).toHaveLength(0);
+    expect(view.root.findAll(node => node.props['data-new-ferret-switch'] !== undefined)).toHaveLength(0);
   });
 
-  it('a pick fills the folder, limits the runtime picker to its harness, and Create resumes THAT conversation', async () => {
+  it('a pick fills the folder, limits the runtime picker to its harness, and Start resumes THAT conversation', async () => {
     const calls: Call[] = [];
     const accountSlots: NewFerretAccountSlotProps[] = [];
     const view = page(calls, accountSlots);
@@ -133,22 +157,16 @@ describe('the New ferret page and the continue slot', () => {
 
     expect(byId(view, 'fy-new-ferret-folder').props.value).toBe('/work/api');
     expect(accountSlots.at(-1)?.harness).toBe('codex');
-    // The list folds away once a conversation is in the form.
+    // The list gives way to the form, and a one-line "Continuing" says which conversation is in it.
     expect(view.root.findAllByProps({ 'data-continue-list': '' })).toHaveLength(0);
     expect(found(view, node => node.props['data-new-ferret-picked'] === PICK.key)).toBeTruthy();
     expect(JSON.stringify(view.toJSON())).toContain('Continuing: ');
     expect(JSON.stringify(view.toJSON())).toContain('Fix the api');
 
-    // The auto|interactive choice is still the page's own, and Create is the ordinary start.
+    // The auto|interactive choice is still the page's own, and Start is the ordinary start.
     typeInto(view, 'fy-new-ferret-runtime', 'codex-main');
-    run(() =>
-      found(
-        view,
-        node =>
-          node.type === 'button' && node.props['aria-pressed'] === false && node.children.join('') === 'interactive',
-      ).props.onClick(),
-    );
-    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Create ferret');
+    run(() => modeBox(view).props.onChange('interactive'));
+    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Start ferret');
     await runAsync(async () => create.props.onClick());
     expect(calls.find(call => call.route === 'POST /v1/ferrets')?.body).toMatchObject({
       runtime: 'codex-main',
@@ -169,7 +187,7 @@ describe('the New ferret page and the continue slot', () => {
     run(() => view.root.findByProps({ 'data-row': 'c-77' }).props.onClick());
     typeInto(view, 'fy-new-ferret-runtime', 'claude-main');
     typeInto(view, 'fy-new-ferret-prompt', 'carry on');
-    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Create ferret');
+    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Start ferret');
     await runAsync(async () => create.props.onClick());
     expect(calls.find(call => call.route === 'POST /v1/ferrets')?.body).toMatchObject({
       runtime: 'claude-main',
@@ -178,7 +196,7 @@ describe('the New ferret page and the continue slot', () => {
     });
   });
 
-  it('switching back to "New conversation" clears the pick: no conversation is sent and no harness limits the picker', async () => {
+  it('switching back to "Start a new one" clears the pick: no conversation is sent and no harness limits the picker', async () => {
     const calls: Call[] = [];
     const accountSlots: NewFerretAccountSlotProps[] = [];
     const view = page(calls, accountSlots);
@@ -190,7 +208,7 @@ describe('the New ferret page and the continue slot', () => {
     typeInto(view, 'fy-new-ferret-runtime', 'claude-auto');
     typeInto(view, 'fy-new-ferret-folder', '/work/web');
     typeInto(view, 'fy-new-ferret-prompt', 'Go');
-    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Create ferret');
+    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Start ferret');
     await runAsync(async () => create.props.onClick());
     const body = calls.find(call => call.route === 'POST /v1/ferrets')?.body as Record<string, unknown>;
     expect(body).toMatchObject({ folder: '/work/web', runtime: 'claude-auto' });
@@ -199,14 +217,14 @@ describe('the New ferret page and the continue slot', () => {
     expect(body).not.toHaveProperty('harness');
   });
 
-  it('Continue with no pick leaves Create disabled with a hint, and its handler starts nothing', async () => {
+  it('Continue with no pick leaves Start disabled with a hint, and its handler starts nothing', async () => {
     const calls: Call[] = [];
     const view = page(calls, []);
     run(() => choice(view, CONTINUE).props.onClick());
     typeInto(view, 'fy-new-ferret-runtime', 'claude-auto');
     typeInto(view, 'fy-new-ferret-folder', '/work/web');
     typeInto(view, 'fy-new-ferret-prompt', 'Go');
-    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Create ferret');
+    const create = found(view, node => node.type === 'button' && node.children.join('') === 'Start ferret');
     expect(create.props.disabled).toBe(true);
     expect(JSON.stringify(view.toJSON())).toContain('Pick a conversation to continue.');
     await runAsync(async () => create.props.onClick());
@@ -215,11 +233,11 @@ describe('the New ferret page and the continue slot', () => {
     run(() => view.root.findByProps({ 'data-row': 'c-77' }).props.onClick());
     typeInto(view, 'fy-new-ferret-runtime', 'codex-main');
     expect(
-      found(view, node => node.type === 'button' && node.children.join('') === 'Create ferret').props.disabled,
+      found(view, node => node.type === 'button' && node.children.join('') === 'Start ferret').props.disabled,
     ).toBe(false);
   });
 
-  it('New → Continue → New with no pick keeps the Folder', () => {
+  it('Continue → back with no pick keeps the Folder', () => {
     const view = page();
     typeInto(view, 'fy-new-ferret-folder', '/work/typed');
     run(() => choice(view, CONTINUE).props.onClick());

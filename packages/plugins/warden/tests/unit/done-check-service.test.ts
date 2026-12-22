@@ -1,3 +1,4 @@
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
@@ -76,6 +77,8 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     leadOutcome: 'lead' as 'lead' | 'unsent',
     delivered: true,
     askFails: false,
+    /** The internet went between the check and the act: the port refuses with an OfflineRefusedError. */
+    refuse: false,
     stopThrows: false,
     stopOutcome: undefined as 'moved' | 'noop' | undefined,
     beforeFacts: undefined as (() => void) | undefined,
@@ -124,12 +127,14 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     idleSince: async id => state.facts[id]?.idleSince,
     composerEmpty: async () => state.composerEmpty,
     ask: async (id, message) => {
+      if (state.refuse) throw new OfflineRefusedError();
       if (state.askFails) throw new Error('refused');
       asked.push(`${id}:${message}`);
       return { delivered: state.delivered };
     },
     stopIf: async (id, handle, reason, confirm) => {
       stopCalls.push({ id, handle, reason });
+      if (state.refuse) throw new OfflineRefusedError();
       if (state.stopThrows) throw new Error('would not stop');
       if (state.stopOutcome === 'moved') return 'moved';
       if (state.stopOutcome === 'noop') return 'stopped';
@@ -1533,5 +1538,32 @@ describe('the done check while the internet is down', () => {
     w.state.offline = 'throws';
     await w.look();
     should(w.asked).have.length(1);
+  });
+
+  it('should ask again online, with nothing recorded, when the question was refused at the call because the internet went', async () => {
+    const w = world();
+    w.state.refuse = true;
+    await w.look();
+    should(w.phase('f1')).be.undefined();
+    should(w.actions).eql([]);
+    w.state.refuse = false;
+    for (let look = 0; look < 6; look += 1) {
+      w.advance(10 * MIN);
+      await w.look();
+    }
+    should(w.asked).have.length(1);
+  });
+
+  it('should spend no attempt and audit nothing when the stop was refused at the call because the internet went', async () => {
+    const w = await asked();
+    w.state.refuse = true;
+    w.advance(DONE_REPLY_MS);
+    await w.look();
+    should(w.actions.filter(action => action.action === 'stop')).eql([]);
+    should(w.phase('f1')).equal('asked');
+    w.state.refuse = false;
+    w.advance(MIN);
+    await w.look();
+    should(w.stopped).eql(['f1']);
   });
 });
