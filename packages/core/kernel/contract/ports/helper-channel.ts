@@ -122,7 +122,11 @@ export interface HelperSeal {
   readonly directories: readonly string[];
   /** The helper entry docker finds: it must be a link whose own text is exactly {@link HelperChannel.program}. */
   readonly helper: string;
-  /** Files that must hold exactly these bytes (docker's `config.json`). */
+  /**
+   * Files docker reads, with their exact bytes (docker's `config.json`). The caller does NOT write them: `seal()` makes each one a
+   * memory file sealed against write, grow, shrink and further sealing (the seals read back; refused if one is missing) and makes the
+   * name a link to it through the daemon's descriptor. A name that already exists refuses the seal.
+   */
   readonly files: readonly { readonly rel: string; readonly bytes: Uint8Array }[];
 }
 

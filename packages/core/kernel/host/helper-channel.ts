@@ -11,7 +11,7 @@ import type {
   ScratchDirectory,
   ScratchEntry,
 } from '../contract/ports.ts';
-import { holdProgram } from './adapters/held-descriptors.ts';
+import { holdProgram, sealedMemory, type HeldDescriptor } from './adapters/held-descriptors.ts';
 import { closeConnection, listenPeerSocket, readNow, writeNow, type PeerConnection } from './adapters/peer-socket.ts';
 import type { ProcessFactsReader } from './adapters/process-facts.ts';
 import { judgePeer, judgeRequest, parseRequest, type ProcessFacts } from './lib/helper-attest.ts';
@@ -91,6 +91,8 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       // descriptor's path as the helper entry's text, so the kernel starts that very file. Held until the caller's close().
       const held = holdProgram(spec.helper.program, identity);
       const program = `/proc/${process.pid}/fd/${held.fd}`;
+      // One sealed memory file per file the caller declared, made by `seal()` and held until the caller's close().
+      const memories: HeldDescriptor[] = [];
       const listener = await listenPeerSocket(path).catch((error: unknown) => {
         held.close();
         throw error;
@@ -309,19 +311,32 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const close = async (): Promise<void> => {
         await halt();
         held.close();
+        for (const memory of memories) memory.close();
       };
       const deadline = setTimeout(() => void halt(), spec.deadlineMs);
 
       const seal = async (what: HelperSeal): Promise<void> => {
         if (closed) throw new Error('the helper channel is closed');
         if (sealed !== undefined) throw new Error('the run folder is sealed once');
-        const files = what.files.map(file => file.rel);
-        const wanted = [...what.directories, what.helper, ...files];
+        const wanted = [...what.directories, what.helper, ...what.files.map(file => file.rel)];
         for (const rel of wanted)
           for (const above of ancestors(rel))
             if (!what.directories.includes(above)) throw new TypeError(`${rel} sits in ${above}, which is not sealed`);
         // The folder must be reachable through the daemon's own descriptor, the way docker will be given it.
         const reach = await stat(anchored, { bigint: true });
+        // Each file is made HERE, as a memory file sealed against write, grow, shrink and sealing (the seals read back), and
+        // docker's name for it is a link through the daemon's descriptor. A name that is already taken refuses: whoever put
+        // something there may still hold it open for writing.
+        const texts = new Map<string, string>();
+        for (const file of what.files) {
+          const memory = sealedMemory(file.bytes);
+          memories.push(memory);
+          const text = `/proc/${process.pid}/fd/${memory.fd}`;
+          await folder.symlink(file.rel, text).catch(() => {
+            throw new Error(SEAL_SENTENCE);
+          });
+          texts.set(file.rel, text);
+        }
         const rels = ['', ...wanted];
         // 1. RECORD device, inode and change time of everything docker could start.
         const entries = await Promise.all(rels.map(rel => folder.identify(rel)));
@@ -340,9 +355,10 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         if (route.dev !== identity.device || route.ino !== identity.inode || !(await spec.helper.verify()))
           throw new Error(SEAL_SENTENCE);
         for (const file of what.files) {
-          if (at(file.rel).kind !== 'file') throw new Error(SEAL_SENTENCE);
-          const found = await folder.readFile(file.rel);
-          if (Buffer.compare(Buffer.from(found), Buffer.from(file.bytes)) !== 0) throw new Error(SEAL_SENTENCE);
+          const link = at(file.rel);
+          if (link.kind !== 'link' || link.target !== texts.get(file.rel)) throw new Error(SEAL_SENTENCE);
+          const served = await stat(folder.anchored(file.rel), { bigint: true });
+          if (served.size !== BigInt(file.bytes.length)) throw new Error(SEAL_SENTENCE);
         }
         // 4. And once more: nothing moved while it was looked at.
         const again = await Promise.all(rels.map(rel => folder.identify(rel)));
