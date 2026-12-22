@@ -1,4 +1,5 @@
 import { type FaviconReading, type SeenIcon, iconLinksOf, implicitIconOf, pickIcon } from '../favicon.ts';
+import { drawSvgVia } from './favicon-draw.ts';
 import { FAVICON_LOCATE } from './favicon-locate.ts';
 
 /** The DevTools side of the icon reader: worker-only, since the daemon loads nothing from this folder (the checks it shares are in `../favicon.ts`). */
@@ -25,7 +26,7 @@ type Evaluated = { result?: { value?: unknown }; exceptionDetails?: unknown };
  * its document but not its JavaScript objects, so they cannot swap what runs), and picks the first whose picture Chrome already
  * fetched (`seen`, `./favicon-seen.ts`). The worker asks the network for nothing. The reading is of ONE document: the one whose
  * `loaderId` the caller names, checked before the page is read and again before the answer is given, so a navigation part
- * way discards it. The page's answer is its own data, so the addresses are re-checked here and the picture's bytes in
+ * way discards it. An SVG icon is drawn to a small PNG in this same isolated world only when no raster icon passes (`./favicon-draw.ts`). The page's answer is its own data, so the addresses are re-checked here and the picture's bytes in
  * `../favicon.ts` before anything is believed. `wait` bounds each DevTools call, so a page that cannot answer cannot hold the worker.
  */
 export async function readFaviconVia(
@@ -53,6 +54,7 @@ export async function readFaviconVia(
     links,
     async href => await wait(BODY_WAIT_MS, seen.read(href, loaderId)),
     implicitIconOf(located.result?.value),
+    async svg => await drawSvgVia(cdp, wait, contextId, loaderId, svg),
   );
   // Still the document that was read? Else this is another page's answer.
   return (await mainFrameOf(cdp, wait, loaderId)) === frameId ? reading : { faviconWhy: 'unavailable' };

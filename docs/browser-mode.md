@@ -385,8 +385,14 @@ identities:
 
 ## Tab icons: read, never fetched
 
-A browser tab in the app draws the page's own icon (a PNG, ICO, JPEG or WebP of at most 8 KiB and 256 px a side; never SVG) instead
-of the globe. **The worker sends no request to get it.** The page is only read, in a DevTools isolated world, for its
+A browser tab in the app draws the page's own icon (a PNG, ICO, JPEG or WebP of at most 8 KiB and 256 px a side) instead
+of the globe. **No SVG ever leaves the worker**: when no raster icon passes, an SVG the page names (at most 32 KiB, from what Chrome
+itself fetched or from the page's own `data:image/svg+xml` link, and an SVG only if its response type AND its bytes say so) is
+drawn by that same Chrome as an `<img>` onto a fixed 32 px canvas in the DevTools isolated world the reader already uses, and only the
+resulting PNG goes on, through the same byte checks (exactly 32 x 32, 8 KiB). An SVG in an `<img>` runs no script and loads nothing
+(the tests count the requests: zero), the bytes are a call argument and never put into a document, there is one draw at a time per
+page with a 1 s limit and no retry, and a page whose policy blocks `data:` images ends on the globe with a reason (the page's own
+`securitypolicyviolation` event can see that try). **The worker sends no request to get it.** The page is only read, in a DevTools isolated world, for its
 `link rel=icon` addresses; the picture is what **Chrome itself already fetched** for the page, taken from Chrome's own DevTools record of
 the page (never Playwright's body reader, which can fall back to a network request): only a request of type `Other` made by the
 **main frame for the page's current document** and named by that document as its icon is read; its decoded size is counted as it
@@ -395,7 +401,7 @@ arrives and past 8 KiB it is refused without its body ever being asked for; the 
 flight and everything kept. The picture is checked byte by byte before anything leaves the worker, then again by the daemon and
 by the wire schema. There is therefore no destination, route, proxy, local-network or window question for the lookup to get
 wrong. Measured on a real Chrome 154 (headless and headed alike): 4 of 7 popular sites give a usable picture on the first visit
-to a profile (2 more are SVG-only, refused, and 1 names no icon link), 0 of 7 on a later visit, because Chrome's own icon cache
+to a profile (2 more were SVG-only and refused before SVGs were drawn, and 1 names no icon link), 0 of 7 on a later visit, because Chrome's own icon cache
 issues no request; Chrome fetches an implicit `/favicon.ico` in the browser process, where no page event sees it.
 
 **What an identity has shown, it remembers, in RAM only.** Each identity keeps a small memory of icons per origin (at most 500

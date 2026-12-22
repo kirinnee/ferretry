@@ -197,7 +197,8 @@ export const BrowserPageSummarySchema = z.object({
   challenge: BrowserChallengeSchema.optional(),
   /**
    * The page's own tab icon as a `data:` URL the worker read from the page and checked byte by byte: PNG, ICO, JPEG or WebP,
-   * at most 8 KiB, at most 256 px a side, never SVG. The pattern is the second lock: the viewer draws it in an `<img>`.
+   * at most 8 KiB, at most 256 px a side. It is never an SVG: a page's SVG icon reaches here only as a 32 px PNG the worker drew
+   * from it. The pattern is the second lock: the viewer draws it in an `<img>`.
    * Shown to a person only: it is removed from everything a ferret reads, and a sealed value's cover is applied to what a ferret
    * is shown (its page is reduced to its origin and a withheld title), so a covered page's icon never reaches a ferret either.
    * A person's own view of a covered page is whole, exactly as the secure-copy design leaves every owner view. An icon the

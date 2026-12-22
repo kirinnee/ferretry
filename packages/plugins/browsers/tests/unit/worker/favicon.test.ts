@@ -9,9 +9,13 @@ import {
   FAVICON_RETRY_MS,
   type SeenIcon,
   checkFavicon,
-  dataIconReading,
+  FAVICON_DRAWN_EDGE,
+  FAVICON_SVG_MAX_BYTES,
+  MAX_DATA_HREF_CHARS,
+  drawnReading,
   faviconUrlOf,
   iconLinksOf,
+  isSvgIcon,
   pickIcon,
   readingOfBytes,
 } from '../../../daemon/worker/favicon.ts';
@@ -267,13 +271,49 @@ describe('what the worker believes of the bytes an icon request returned', () =>
     expect(faviconUrlOf(42)).toBeUndefined();
     expect(faviconUrlOf(`data:image/png;base64,${'A'.repeat(FAVICON_MAX_URL_CHARS)}`)).toBeUndefined();
   });
+});
 
-  it('reads an icon the page wrote as a base64 data: address with the same checks, and no other data: address', () => {
-    expect(dataIconReading(`data:image/png;base64,${b64(png(16, 16))}`).favicon).toStartWith('data:image/png;base64,');
-    expect(dataIconReading(`data:text/html;base64,${b64(new TextEncoder().encode('<b>'))}`)).toEqual({
-      faviconWhy: 'unsupported',
+describe('which bytes are an SVG to draw, and what the draw may hand back', () => {
+  const text = (value: string): Uint8Array => new TextEncoder().encode(value);
+  const SVG = 'image/svg+xml';
+
+  it('needs the response type AND the bytes to say SVG, never an address', () => {
+    const plain = text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>');
+    expect(isSvgIcon(plain, SVG)).toBe(true);
+    for (const mime of [undefined, 'image/png', 'text/html', 'image/svg']) expect(isSvgIcon(plain, mime)).toBe(false);
+    expect(isSvgIcon(png(16, 16), SVG)).toBe(false);
+    expect(isSvgIcon(text('<!doctype html><svg></svg>'), SVG)).toBe(false);
+    expect(isSvgIcon(text('<b><svg></svg></b>'), SVG)).toBe(false);
+    expect(isSvgIcon(new Uint8Array(0), SVG)).toBe(false);
+  });
+
+  it('accepts an XML declaration, comments, a plain DOCTYPE and a BOM before the root, and nothing that declares an entity', () => {
+    expect(isSvgIcon(text('\uFEFF<?xml version="1.0"?>\n<!-- a -->\n<!DOCTYPE svg>\n<svg/>'), SVG)).toBe(true);
+    expect(isSvgIcon(text('<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg>&a;</svg>'), SVG)).toBe(false);
+    expect(isSvgIcon(Uint8Array.from([0x3c, 0x73, 0x76, 0x67, 0x3e, 0xff, 0xfe]), SVG)).toBe(false);
+  });
+
+  it('refuses an SVG past 32 KiB', () => {
+    const big = text(`<svg>${' '.repeat(FAVICON_SVG_MAX_BYTES)}</svg>`);
+    expect(isSvgIcon(big, SVG)).toBe(false);
+  });
+
+  it('keeps a drawn picture only if it is a PNG of exactly 32 x 32 that passes the same byte checks', () => {
+    const url = (bytes: Uint8Array): string => `data:image/png;base64,${b64(bytes)}`;
+    expect(drawnReading({ url: url(png(32, 32)) })).toEqual({ favicon: url(png(32, 32)) });
+    expect(FAVICON_DRAWN_EDGE).toBe(32);
+    for (const wrong of [png(16, 16), png(32, 31), png(256, 256), new TextEncoder().encode('<svg/>')])
+      expect(drawnReading({ url: url(wrong) })).toEqual({ faviconWhy: 'unavailable' });
+    expect(drawnReading({ url: url(png(32, 32, FAVICON_MAX_BYTES)) })).toEqual({ faviconWhy: 'too-large' });
+    expect(drawnReading({ url: `data:image/svg+xml;base64,${b64(png(32, 32))}` })).toEqual({
+      faviconWhy: 'unavailable',
     });
-    expect(dataIconReading('data:image/svg+xml,%3Csvg/%3E')).toEqual({ faviconWhy: 'unsupported' });
+    expect(drawnReading({ url: `data:image/png;base64,${'A'.repeat(FAVICON_MAX_URL_CHARS)}` })).toEqual({
+      faviconWhy: 'too-large',
+    });
+    expect(drawnReading({ why: 'unsupported' })).toEqual({ faviconWhy: 'unsupported' });
+    for (const odd of [{ why: 'none' }, { url: 7 }, 'x', null, undefined])
+      expect(drawnReading(odd)).toEqual({ faviconWhy: 'unavailable' });
   });
 });
 
@@ -332,6 +372,129 @@ describe('which addresses the page names, and which picture is taken from what C
     ).toEqual({ faviconWhy: 'unsupported' });
     expect(await pickIcon([], seenOf({}), implicit)).toEqual({ faviconWhy: 'none' });
     expect(await pickIcon(['https://site.test/a.png'], seenOf({}), implicit)).toEqual({ faviconWhy: 'unavailable' });
+  });
+});
+
+describe('an SVG icon is drawn only when no raster passes', () => {
+  const text = (value: string): Uint8Array => new TextEncoder().encode(value);
+  const SVG_TEXT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"/>';
+  const svgSeen = (extra: Partial<SeenIcon> = {}): SeenIcon => ({
+    bytes: text(SVG_TEXT),
+    tooLarge: false,
+    mime: 'image/svg+xml',
+    ...extra,
+  });
+  const seenOf = (table: Record<string, SeenIcon>) => async (href: string) => table[href];
+  const drawn = { favicon: 'data:image/png;base64,DRAWN' };
+  /** A draw that records the SVG text it was handed, and answers `answer`. */
+  const drawing = (answer: { favicon?: string; faviconWhy?: 'unsupported' | 'unavailable' | 'too-large' } = drawn) => {
+    const asked: string[] = [];
+    return {
+      asked,
+      draw: async (bytes: Uint8Array) => {
+        asked.push(new TextDecoder().decode(bytes));
+        return answer;
+      },
+    };
+  };
+  const A = 'https://site.test/a.svg';
+  const B = 'https://site.test/b.svg';
+  const R = 'https://site.test/r.png';
+
+  it('draws the SVG Chrome fetched, handing over exactly its bytes', async () => {
+    const { asked, draw } = drawing();
+    expect(await pickIcon([A], seenOf({ [A]: svgSeen() }), undefined, draw)).toEqual(drawn);
+    expect(asked).toEqual([SVG_TEXT]);
+  });
+
+  it('never draws when a raster passes, wherever it is: a later link or the implicit /favicon.ico', async () => {
+    const { asked, draw } = drawing();
+    const raster = { bytes: png(16, 16), tooLarge: false };
+    expect((await pickIcon([A, R], seenOf({ [A]: svgSeen(), [R]: raster }), undefined, draw)).favicon).toStartWith(
+      'data:image/png;base64,iVBOR',
+    );
+    const implicit = 'https://site.test/favicon.ico';
+    expect((await pickIcon([A], seenOf({ [A]: svgSeen(), [implicit]: raster }), implicit, draw)).favicon).toStartWith(
+      'data:image/png;base64,iVBOR',
+    );
+    expect(asked).toEqual([]);
+  });
+
+  it('falls to the next SVG when a draw fails, draws each once, and ends with the first reason when none draws', async () => {
+    const answers = [{ faviconWhy: 'unsupported' as const }, drawn];
+    const asked: string[] = [];
+    const draw = async (bytes: Uint8Array) => {
+      asked.push(new TextDecoder().decode(bytes));
+      return answers.shift() ?? { faviconWhy: 'unavailable' as const };
+    };
+    const table = { [A]: svgSeen({ bytes: text('<svg id="a"/>') }), [B]: svgSeen({ bytes: text('<svg id="b"/>') }) };
+    expect(await pickIcon([A, B], seenOf(table), undefined, draw)).toEqual(drawn);
+    expect(asked).toEqual(['<svg id="a"/>', '<svg id="b"/>']);
+    const failing = drawing({ faviconWhy: 'unavailable' });
+    expect(await pickIcon([A, B], seenOf(table), undefined, failing.draw)).toEqual({ faviconWhy: 'unavailable' });
+    expect(failing.asked).toHaveLength(2);
+  });
+
+  it('says unsupported without a draw, and refuses a response whose type or bytes do not both say SVG', async () => {
+    expect(await pickIcon([A], seenOf({ [A]: svgSeen() }))).toEqual({ faviconWhy: 'unsupported' });
+    const { asked, draw } = drawing();
+    for (const odd of [svgSeen({ mime: 'image/png' }), svgSeen({ mime: undefined }), svgSeen({ bytes: text('<b>') })])
+      expect(await pickIcon([A], seenOf({ [A]: odd }), undefined, draw)).toEqual({ faviconWhy: 'unsupported' });
+    // The bytes decide a raster whatever the type says: a PNG labelled SVG is a PNG, and is never drawn.
+    const labelled = await pickIcon([A], seenOf({ [A]: svgSeen({ bytes: png(16, 16) }) }), undefined, draw);
+    expect(labelled.favicon).toStartWith('data:image/png;base64,iVBOR');
+    expect(asked).toEqual([]);
+  });
+
+  it('says too-large for an SVG Chrome fetched over the cap, without drawing', async () => {
+    const { asked, draw } = drawing();
+    expect(
+      await pickIcon([A], seenOf({ [A]: svgSeen({ bytes: new Uint8Array(), tooLarge: true }) }), undefined, draw),
+    ).toEqual({
+      faviconWhy: 'too-large',
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it('reads the page’s own data:image/svg+xml link, base64 or percent-encoded, and draws it', async () => {
+    const { asked, draw } = drawing();
+    const links = [
+      `data:image/svg+xml;base64,${b64(text(SVG_TEXT))}`,
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SVG_TEXT)}`,
+    ];
+    for (const link of links) expect(await pickIcon([link], seenOf({}), undefined, draw)).toEqual(drawn);
+    expect(asked).toEqual([SVG_TEXT, SVG_TEXT]);
+  });
+
+  it('refuses a data: link that is over the cap, not well formed, or an SVG by its address alone', async () => {
+    const { asked, draw } = drawing();
+    const pick = async (link: string) => await pickIcon([link], seenOf({}), undefined, draw);
+    const big = `<svg>${' '.repeat(FAVICON_SVG_MAX_BYTES)}</svg>`;
+    expect(await pick(`data:image/svg+xml;base64,${b64(text(big))}`)).toEqual({ faviconWhy: 'too-large' });
+    expect(await pick(`data:image/svg+xml,${encodeURIComponent(big)}`)).toEqual({ faviconWhy: 'too-large' });
+    expect(await pick('data:image/svg+xml;base64,@@@')).toEqual({ faviconWhy: 'unsupported' });
+    expect(await pick('data:image/svg+xml,%E0%A4%A')).toEqual({ faviconWhy: 'unsupported' });
+    expect(await pick('data:image/svg')).toEqual({ faviconWhy: 'unsupported' });
+    expect(await pick(`data:text/plain,${encodeURIComponent(SVG_TEXT)}`)).toEqual({ faviconWhy: 'unsupported' });
+    expect(await pick(`data:image/png;base64,${b64(text(SVG_TEXT))}`)).toEqual({ faviconWhy: 'unsupported' });
+    expect(asked).toEqual([]);
+  });
+
+  it('reads a raster data: link, and says none (not unsupported) for an empty one such as data:,', async () => {
+    expect((await pickIcon([`data:image/png;base64,${b64(png(16, 16))}`], seenOf({}))).favicon).toBeDefined();
+    expect(await pickIcon(['data:,'], seenOf({}))).toEqual({ faviconWhy: 'none' });
+    expect(await pickIcon(['data:image/png;base64,'], seenOf({}))).toEqual({ faviconWhy: 'none' });
+    expect(await pickIcon(['data:,', A], seenOf({}))).toEqual({ faviconWhy: 'unavailable' });
+    expect(await pickIcon(['data:,', R], seenOf({ [R]: { bytes: text('x'), tooLarge: false } }))).toEqual({
+      faviconWhy: 'unsupported',
+    });
+  });
+
+  it('lets a page name an SVG of 32 KiB as a data: address, and no longer http address than before', () => {
+    expect(MAX_DATA_HREF_CHARS).toBeGreaterThan(FAVICON_SVG_MAX_BYTES * 3);
+    const long = `data:image/svg+xml,${'a'.repeat(30_000)}`;
+    expect(iconLinksOf({ links: [long] })).toEqual([long]);
+    expect(iconLinksOf({ links: [`data:,${'a'.repeat(MAX_DATA_HREF_CHARS)}`] })).toEqual([]);
   });
 });
 
