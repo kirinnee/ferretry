@@ -1,23 +1,5 @@
 import type { CDPSession } from 'playwright-core';
-
-const SECRET_HINTS = ['current-password', 'new-password', 'one-time-code'];
-/** The same fields the scan's selector finds: an attribute that makes any element a password or code field. */
-const secretAttribute = (name: string, value: string): boolean =>
-  (name.toLowerCase() === 'type' && value.toLowerCase() === 'password') ||
-  (name.toLowerCase() === 'autocomplete' &&
-    value
-      .toLowerCase()
-      .split(/\s+/u)
-      .some(hint => SECRET_HINTS.includes(hint)));
-
-interface InsertedNode {
-  readonly attributes?: readonly string[];
-  readonly children?: readonly InsertedNode[];
-  readonly shadowRoots?: readonly InsertedNode[];
-}
-const holdsSecretField = (node: InsertedNode): boolean =>
-  (node.attributes ?? []).some((name, at, all) => at % 2 === 0 && secretAttribute(name, all[at + 1] ?? '')) ||
-  [...(node.children ?? []), ...(node.shadowRoots ?? [])].some(holdsSecretField);
+import { InsertedBlocks, secretAttribute } from './inserted-blocks.ts';
 
 /** A later clean DOM cannot authorize pixels rendered before the preceding clean scan. */
 export class CaptureFrameWindow {
@@ -27,6 +9,10 @@ export class CaptureFrameWindow {
   private cleanAt: number | undefined;
   private readonly watched = new WeakSet<CDPSession>();
   private readonly ready = new WeakMap<CDPSession, Promise<void>>();
+  private readonly blocks = new WeakMap<CDPSession, InsertedBlocks>();
+  /** Reads of inserted blocks that have not answered yet. */
+  private readonly reads = new Set<Promise<void>>();
+  private asleep = false;
 
   invalidate(): void {
     this.epoch++;
@@ -34,27 +20,70 @@ export class CaptureFrameWindow {
   }
 
   /**
-   * `secretSeen` is told when an element BECOMES a password or code field, or one is put in directly: a field that is one for less than a
-   * drawn frame can be gone before a scan looks. KNOWN GAP: Chrome reports an inserted block without its children, so a field NESTED in one
-   * that is gone again before a scan is only covered by the frame's date (`check`), which is a margin, not a proof.
+   * Every block the page had inserted by now has been read, so `secretSeen` was told of any field in one. A block that could no longer be
+   * read, or another change meanwhile, refuses the picture that waited for it.
    */
-  async watch(session: CDPSession, secretSeen: () => void): Promise<void> {
+  async settled(): Promise<void> {
+    if (this.reads.size === 0) return;
+    const epoch = this.epoch;
+    await Promise.all(this.reads);
+    if (this.epoch !== epoch) throw new Error('the page changed while an inserted block was inspected');
+  }
+
+  /** No viewer is left: inserted blocks are neither read nor kept until {@link wake}. Changes still end the clean interval. */
+  sleep(): void {
+    this.asleep = true;
+    this.invalidate();
+  }
+  wake(): void {
+    this.asleep = false;
+  }
+
+  /**
+   * `secretSeen` is told when an element BECOMES a password or code field, or one is put in, also nested in a block: a field that is one for
+   * less than a drawn frame can be gone before a scan looks, and only these events say so. What they still miss is listed at
+   * {@link InsertedBlocks}. Nothing is read once `guarded` says the context is drawn from the guard's own pictures.
+   */
+  async watch(session: CDPSession, secretSeen: () => void, guarded: () => boolean): Promise<void> {
     if (!this.watched.has(session)) {
       this.watched.add(session);
       const treeChanged = () => {
         this.ready.delete(session);
         this.invalidate();
       };
-      session.on('DOM.documentUpdated', treeChanged);
+      const blocks = new InsertedBlocks({
+        session,
+        secretSeen,
+        unknown: () => this.invalidate(),
+        needless: () => this.asleep || guarded(),
+        reads: this.reads,
+      });
+      this.blocks.set(session, blocks);
+      session.on('DOM.documentUpdated', () => {
+        blocks.forget();
+        treeChanged();
+      });
       session.on('DOM.childNodeInserted', ({ node }) => {
         // Text/title animation cannot introduce a sensitive field. New element subtrees can, and
         // must be subscribed before the next clean scan. A removal cannot introduce a field;
         // its insertion/type/autocomplete change has already invalidated the earlier scan.
         if (node.nodeType === 3 || node.nodeType === 8) return;
-        if (holdsSecretField(node)) secretSeen();
+        blocks.added(node);
         treeChanged();
       });
-      session.on('DOM.shadowRootPushed', treeChanged);
+      session.on('DOM.childNodeCountUpdated', ({ nodeId, childNodeCount }) => {
+        blocks.grew(nodeId, childNodeCount);
+        treeChanged();
+      });
+      session.on('DOM.childNodeRemoved', ({ nodeId }) => blocks.removed(nodeId));
+      // Chrome tells of a block's children by itself when it has to name one of them: no change of the page, but from here on they have ids.
+      session.on('DOM.setChildNodes', ({ nodes }) => {
+        for (const node of nodes) blocks.added(node);
+      });
+      session.on('DOM.shadowRootPushed', ({ root }) => {
+        blocks.added(root);
+        treeChanged();
+      });
       session.on('DOM.shadowRootPopped', treeChanged);
       const attributeChanged = ({ name, value }: { name: string; value?: string }) => {
         if (value !== undefined && secretAttribute(name, value)) secretSeen();
@@ -70,6 +99,7 @@ export class CaptureFrameWindow {
         // Subscribe to field/tree mutations, including closed roots. Searches alone do not subscribe
         // to attribute events, and would miss a scripted password/type flip between two clean scans.
         await session.send('DOM.getDocument', { depth: -1, pierce: true });
+        this.blocks.get(session)?.forget();
       })();
       this.ready.set(session, ready);
     }
