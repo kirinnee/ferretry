@@ -501,6 +501,41 @@ describe('the main lane, over many made-up orders of events', () => {
   });
 });
 
+describe('what the fold keeps and what it ignores', () => {
+  test('keeps the longest of more than 1,200 closed background commands, counting all of them', () => {
+    const s = new Scenario().person(0);
+    for (let n = 0; n < 1_210; n += 1)
+      s.call(n, `c${String(n)}`, 'exec', { command: 'build' })
+        .result(n, `c${String(n)}`, { running: `h${String(n)}` })
+        .call(n, `p${String(n)}`, 'write_stdin', { polls: `h${String(n)}` })
+        .result(n + (n % 7) + 1, `p${String(n)}`, { ended: { failed: false } });
+    const state = fold(s.events);
+    expect(state.besideTotal).toBe(1_210);
+    expect(state.closedBeside.length).toBeLessThanOrEqual(1_200);
+  });
+
+  test('a request seen twice with the same running total opens one turn; a changed total is a new request', () => {
+    const state = fold(
+      new Scenario()
+        .person(0)
+        .reply(2, { sessionTotal: 100 })
+        .reply(3, { sessionTotal: 100 })
+        .reply(4, { sessionTotal: 200 }).events,
+    );
+    expect(state.sessionTotal).toBe(200);
+  });
+
+  test('a compaction opens a turn when none is open, and a settings record changes nothing', () => {
+    const events = [
+      { kind: 'compaction', at: new Date(T0 + 1_000).toISOString(), offset: 100, length: 10 },
+      { kind: 'settings', at: new Date(T0 + 2_000).toISOString(), offset: 200, length: 10, settings: {} },
+    ] as unknown as ContextEvent[];
+    const state = fold(events);
+    expect(state.turn).toBe(1);
+    expect(state.spans).toHaveLength(0);
+  });
+});
+
 describe('a Codex command left running goes beside, followed by all its handles', () => {
   /** A script that starts a build and hands it back, running under the given handles. */
   const started = (running: string, alsoRunning?: string[]): Scenario =>
@@ -615,6 +650,97 @@ describe('a Codex command left running goes beside, followed by all its handles'
     expect(state.besideTotal).toBe(1);
   });
 
+  test('a command with two sessions, neither ended, is ONE row at the end of the file', () => {
+    const state = finish(fold(started('s1', ['s2']).reply(20).events));
+    expect(state.closedBeside).toHaveLength(1);
+    expect(state.besideTotal).toBe(1);
+  });
+
+  test('a failed command is one failure: its row, not also the poll that heard it and not also the call that handed it back', () => {
+    const polled = finish(fold(poll(started('s1'), 10, 'p1', 's1', { ended: { failed: true } }).events));
+    expect(polled.closedBeside).toEqual([expect.objectContaining({ failed: true })]);
+    expect(polled.spans.filter(span => span.failed === true)).toHaveLength(0);
+    const handedBack = finish(
+      fold(
+        started('s1').events.map(
+          event => (event.kind === 'tool-result' ? { ...event, exitFailed: true } : event) as typeof event,
+        ),
+      ),
+    );
+    expect(handedBack.closedBeside).toEqual([expect.objectContaining({ failed: true })]);
+    expect(handedBack.spans.filter(span => span.failed === true)).toHaveLength(0);
+  });
+
+  test('a live handle that comes back in the result of a call naming no poll is the same command: its row goes on, nothing is overwritten', () => {
+    const base = started('s1')
+      .call(10, 'c2', 'exec', { command: 'git' })
+      .result(12, 'c2', { running: 's1', alsoRunning: ['s5'] });
+    const state = finish(fold(base.events));
+    // s1 stays the first call's build row (from 2 s, spoken of again at 12 s); only s5, which nobody held, is a row of the new call
+    expect(state.closedBeside).toHaveLength(2);
+    expect(state.closedBeside).toContainEqual(
+      expect.objectContaining({ kind: 'build', from: T0 + 2_000, to: T0 + 12_000 }),
+    );
+    expect(state.closedBeside).toContainEqual(expect.objectContaining({ kind: 'command', from: T0 + 10_000 }));
+    const ended = finish(fold(poll(base, 20, 'p1', 's1', { ended: { failed: false } }).events));
+    expect(ended.closedBeside).toContainEqual(
+      expect.objectContaining({ kind: 'build', endKnown: true, to: T0 + 21_000 }),
+    );
+  });
+
+  test('every failure is marked exactly once: on its row beside when it was put there, else on the main span that heard it', () => {
+    const marks = (events: ContextEvent[]): number => {
+      const state = finish(fold(events));
+      return (
+        state.spans.filter(span => span.failed === true).length +
+        state.closedBeside.filter(row => row.failed === true).length
+      );
+    };
+    // a failed poll of a command we do not know: its own main span
+    const unknown = finish(fold(poll(new Scenario().person(0), 10, 'p1', 'zz', { ended: { failed: true } }).events));
+    expect(unknown.spans.filter(span => span.failed === true)).toHaveLength(1);
+    // a failed result of a call naming no poll that carries a handle a row holds (a poll through a variable): that row
+    const variable = finish(
+      fold(
+        started('s1').call(10, 'c2', 'exec', { command: 'git' }).result(12, 'c2', { running: 's1', exitFailed: true })
+          .events,
+      ),
+    );
+    expect(variable.spans.filter(span => span.failed === true)).toHaveLength(0);
+    expect(variable.closedBeside.filter(row => row.failed === true)).toHaveLength(1);
+    // a failed poll of a known command: the row, not also the poll
+    expect(marks(poll(started('s1'), 10, 'p1', 's1', { ended: { failed: true } }).events)).toBe(1);
+    // five failed commands and three failed polls of unknown ones are eight marks
+    const s = new Scenario().person(0);
+    for (let n = 0; n < 5; n += 1) {
+      s.call(2 * n, `c${String(n)}`, 'exec', { command: 'build' }).result(2 * n, `c${String(n)}`, {
+        running: `k${String(n)}`,
+      });
+      poll(s, 2 * n + 1, `p${String(n)}`, `k${String(n)}`, { ended: { failed: true } });
+    }
+    for (let n = 0; n < 3; n += 1) poll(s, 20 + n * 2, `u${String(n)}`, `zz${String(n)}`, { ended: { failed: true } });
+    expect(marks(s.events)).toBe(8);
+  });
+
+  test('one poll names two commands, one failed and is gone, the other still runs: the failure is marked once, on the one that failed', () => {
+    const state = finish(
+      fold(
+        new Scenario()
+          .person(0)
+          .call(1, 'c1', 'exec', { command: 'build' })
+          .result(1, 'c1', { running: 's1' })
+          .call(2, 'c2', 'exec', { command: 'ci' })
+          .result(2, 'c2', { running: 's2' })
+          .call(10, 'p1', 'write_stdin', { polls: 's1', alsoPolls: ['s2'] })
+          .result(11, 'p1', { running: 's2', exitFailed: true }).events,
+      ),
+    );
+    expect(state.closedBeside).toHaveLength(2);
+    expect(state.closedBeside.find(row => row.kind === 'build')).toMatchObject({ failed: true, endKnown: true });
+    expect(state.closedBeside.find(row => row.kind === 'ci')?.failed).toBeUndefined();
+    expect(state.spans.filter(span => span.failed === true)).toHaveLength(0);
+  });
+
   test('5. handles are bounded per row and overall; the oldest are dropped, their end not known', () => {
     const many = Array.from({ length: 40 }, (_, n) => `h${String(n)}`);
     const one = fold(started('h0', many.slice(1)).events);
@@ -698,6 +824,14 @@ describe('handles that move, multiply and never end', () => {
         expect(span.from, where).toBe((done.spans[index] as Span).to);
       expect(totalMs(done), where).toBe(wallOf(done));
       for (const row of done.closedBeside) expect(row.to, where).toBeGreaterThanOrEqual(row.from);
+      const failedResults = s.events.filter(
+        event =>
+          event.kind === 'tool-result' && (event.isError || event.ended?.failed === true || event.exitFailed === true),
+      ).length;
+      const marked =
+        done.spans.filter(span => span.failed === true).length +
+        done.closedBeside.filter(row => row.failed === true).length;
+      expect(marked, where).toBeLessThanOrEqual(failedResults);
       // the next person closes whatever never ended: nothing stays open for ever
       const after = fold([
         ...s.events,

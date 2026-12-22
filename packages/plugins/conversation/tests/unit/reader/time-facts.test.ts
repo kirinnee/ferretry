@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
-import { messageFrom, polledHandles, scriptOutcome, startsNoCommand } from '../../../daemon/reader/lib/time-facts.ts';
+import {
+  messageFrom,
+  polledHandles,
+  scriptOutcome,
+  shellCommandOf,
+  startsNoCommand,
+} from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -138,6 +144,16 @@ const readerOver = (format: 'claude' | 'codex', lines: readonly string[]) => {
     now: () => 0,
   }).contextEvents;
 };
+
+describe('the command of a shell call, whatever shape its input has', () => {
+  test('is nothing for an input that is no object, no string and no argv, and for a script literal that is no JSON', () => {
+    expect(shellCommandOf('Bash', null)).toBeUndefined();
+    expect(shellCommandOf('Bash', [1, 2])).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: 5 })).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: ['bun', 'test'] })).toBe('bun test');
+    expect(shellCommandOf('exec', 'await tools.exec_command({"cmd": "echo \\x41"});')).toBeUndefined();
+  });
+});
 
 describe('through the real reader', () => {
   test('Claude: a command left running, its end report and a ferret’s message', async () => {
@@ -542,7 +558,8 @@ describe('what a Codex script’s result says about its commands', () => {
     expect(calls[0]?.kind === 'tool-call' && calls[0].starts).toBeUndefined();
     expect(calls[1]).toMatchObject({ starts: true });
     expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toEqual(expect.any(String));
-    // opaque handles: never the session number itself
-    expect(JSON.stringify(page)).not.toContain('"session:');
+    // the kind word stays (the fold reads it), the session number itself never leaves
+    expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toMatch(/^session:[0-9a-f]+$/u);
+    expect(JSON.stringify(page)).not.toMatch(/session:[0-9]{1,3}\b/u);
   });
 });
