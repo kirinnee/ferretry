@@ -118,6 +118,8 @@ export interface SessionRuntimeControlPorts {
   readonly catalog: CodexRuntimeCatalogCache;
   /** Serializes controls per session: two drives into one modal is the failure this prevents. */
   readonly serial: SerialExecutor;
+  /** Current active runner handle, read under the lifecycle lock for a request pinned to one launch. */
+  readonly currentHandle?: () => string | undefined;
   readonly sleeper: PickerSleeper;
   readonly clock: ClockPort;
   /** The CLI a quarantined session tells a human to type. Never this daemon's own name. */
@@ -461,6 +463,8 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
     requestId: string,
     admits: 'public' | 'startup',
   ): Promise<SessionView> {
+    if (request.expectedHandle !== undefined && this.ports.currentHandle?.() !== request.expectedHandle)
+      throw new SessionRuntimeError('refused', 'the ferret stopped before this change was applied');
     const queued = await this.#replay(effect, requestId);
     if (queued !== undefined) return queued;
     const outcome = await this.#apply(effect.id, request, admits, async () => {

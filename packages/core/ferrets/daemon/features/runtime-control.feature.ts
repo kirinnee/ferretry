@@ -38,6 +38,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       return resolveFerret(reference);
     },
     seam: async (ferret: FerretId, caller) => await service.harness(ferret, caller),
+    currentHandleOf: ferret => {
+      const record = registry.get(ferret);
+      return record?.state === 'stopped' ? undefined : record?.handle;
+    },
     runtimeSwitchOf: ferret => {
       const key = registry.get(ferret)?.harness;
       const found = key === undefined ? undefined : harnessFrom(hooks, key);
