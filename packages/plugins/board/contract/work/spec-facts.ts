@@ -62,8 +62,12 @@ const STEP_LINE = /^( {0,3})([0-9]{1,9}[.)])([ \t]+)(\S.*?)[ \t]*$/u;
 const CODE_INDENT = 4;
 /** A step's labelled line: `Undo: words` or `Check: words`, with an optional list marker (`- Undo: ...`). The label is case-insensitive. */
 const STEP_LABEL = /^([ \t]*)(?:([-*+])([ \t]+))?(undo|check)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
-/** Step words that open a block of their own (a fence, a heading, a nested list): what follows them is no step's Undo line. */
-const OPENS_BLOCK = /^(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|$)|[-*+][ \t]|[0-9]{1,9}[.)][ \t])/u;
+/**
+ * Step words that open a block of their own, so there is no paragraph for a later line to continue: a fence, a heading, a list
+ * (a bare marker too), a quote or raw HTML (`<`, `>`), a thematic break. What follows them is no step's Undo line.
+ */
+const OPENS_BLOCK =
+  /^(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|$)|[-*+](?:[ \t]|$)|[0-9]{1,9}[.)](?:[ \t]|$)|[<>]|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/u;
 
 /** The columns a list marker's padding spans, measured from the marker's own end (a tab advances to the next four-column stop). */
 const paddingAfter = (markerEnd: number, padding: string): number =>
@@ -103,6 +107,9 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
   const steps: StepRead[] = [];
   let unreadable = specSectionCount(markdown, 'Steps') !== 1;
   let afterBlank = false;
+  // The content column of a bullet label (`- Check:`) that sat left of its step's words and so ended the numbered list: later
+  // columns in this step count from that bullet, so a label after a blank line is a code block of it. Unset on each new step.
+  let bulletContent: number | undefined;
   for (const line of lines) {
     if (line.fenced || line.delimiter) {
       unreadable = true;
@@ -127,21 +134,26 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
       const padding = paddingAfter(marker, step[3] ?? '');
       // More than four expanded padding columns makes the item's words an indented code block, and words that open a fence,
       // a heading or a nested list are not the step's own text. Nothing in that item, including a following Undo label,
-      // can certify a reversible step.
-      if (padding > CODE_INDENT || OPENS_BLOCK.test(step[4] ?? '')) unreadable = true;
+      // can certify a reversible step. A step indented to or past the previous step's words (or a bullet's) is that step's text.
+      const nestedUnder =
+        current !== undefined && (step[1] ?? '').length >= Math.min(bulletContent ?? current.content, current.content);
+      if (nestedUnder || padding > CODE_INDENT || OPENS_BLOCK.test(step[4] ?? '')) unreadable = true;
       const content = marker + padding;
+      bulletContent = undefined;
       steps.push({ content, lines: [line.text], undos: [], checks: 0 });
     } else if (current === undefined || label === null) unreadable = true;
     // Right after the words (no blank line) a label may sit under the step at any column: Markdown keeps it in the step's
     // paragraph. After a blank line it must sit under the step's words; four more columns past them is a code block, always.
     else if (
-      (blankBefore && indentOf(line.text) < current.content) ||
+      (blankBefore && (bulletContent !== undefined || indentOf(line.text) < current.content)) ||
       indentOf(line.text) >= current.content + CODE_INDENT
     )
       unreadable = true;
     else if (labelPaddingOf(label) > CODE_INDENT) unreadable = true;
     else {
       current.lines.push(line.text);
+      if (label[2] !== undefined && indentOf(line.text) < current.content)
+        bulletContent = indentOf(label[1] ?? '') + 1 + labelPaddingOf(label);
       if ((label[4] ?? '').toLowerCase() === 'undo') current.undos.push(clauseWords(label[5]));
       else current.checks += 1;
     }

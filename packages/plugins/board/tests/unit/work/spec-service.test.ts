@@ -221,6 +221,17 @@ describe('SpecService.write', () => {
       '1. Move the marker.\n\n  Undo: Move the marker back.',
       'asks',
     ],
+    [
+      'a Check bullet left of the words, then an Undo in its code block',
+      '1. Move the marker.\n- Check: it moved.\n\n      Undo: Move the marker back.',
+      'asks',
+    ],
+    ['a thematic break as the step words', '  1. ***\n    Undo: Move the marker back.', 'asks'],
+    [
+      'a step indented under the one before it',
+      '1. Move the marker.\n   Undo: Move the marker back.\n   2. Tell the team.\n\n       Undo: Tell them again.',
+      'asks',
+    ],
     ['two marker tabs', '1.\t\tMove the marker.\n\n        Undo: Move the marker back.', 'asks'],
     ['a fence opened on the step line', '1. ```\n   Undo: Move the marker back.', 'asks'],
     ['a tilde fence with words on the step line', '1. ~~~ Move it\n   Undo: Move the marker back.', 'asks'],
