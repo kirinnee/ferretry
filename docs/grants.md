@@ -709,7 +709,7 @@ made 1 ms after that look in 60 of 60 tries.)
 
 **In plain words: a ferret's write at the very same instant as a person's Save can be lost.** The person's text lands and the ferret's
 line is gone, with no refusal and no notice. It was seen once in 180 real-browser tries aimed at exactly that instant (a Save and a
-ferret's `sed -i` within about 100 ms of each other), and not in the rest; it is the gap above, which is left open until after 5.0. Every other
+ferret's `sed -i` within about 100 ms of each other), and not in the rest; it is the gap above, which is left open until after 5.0. The same instant can also go the other way: a ferret's tool that read the file before the Save can write its old copy back after it, and the Save's text is gone (the Save was already answered saved; the app shows that change at its next question). Every other
 meeting of a Save and a ferret's write is a `409 changed` that shows both texts and loses neither.
 
 **A save can switch off the gitignore gate.** `.gitignore` is an ordinary file here: a device with `filesystem` configure can
