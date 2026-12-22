@@ -58,7 +58,7 @@ describe('the accounts defaults writer beside a held edit (row 62)', () => {
     ]);
   });
 
-  it('should send the whole sections through writeAsOwner when nothing is held', async () => {
+  it('should send only the changed lines through writeAsOwner when nothing is held either', async () => {
     const { writer, calls } = portNoting(false, BEFORE);
 
     await writer.amend(file => ({ ...file, sites: { ...file.sites, 'a.example': 'three' } }), 'refuse');
@@ -66,13 +66,7 @@ describe('the accounts defaults writer beside a held edit (row 62)', () => {
     should(calls).deepEqual([
       {
         call: 'writeAsOwner',
-        edit: {
-          patch: {
-            sites: { 'a.example': 'three', 'b.example': 'two' },
-            projects: { p: { k: 'one' } },
-            folders: undefined,
-          },
-        },
+        edit: { patch: { sites: { 'a.example': 'three' } }, within: ['sites'] },
       },
     ]);
   });

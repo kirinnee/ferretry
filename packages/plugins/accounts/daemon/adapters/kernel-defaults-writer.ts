@@ -78,29 +78,14 @@ export class KernelAccountDefaultsWriter implements AccountDefaultsWriter {
     const after = edit(before);
     // The owner's patch: made to BOTH versions of a file with a ferret's edit held, so the owner's line is in effect at
     // once and the ferret's suggestion stays held rather than riding into effect with it (docs/config-files.md rule 3).
-    // Beside a held edit only the lines the owner changed are sent, each section merged line by line, so the held
-    // version keeps the lines it has of its own; with nothing held the whole sections are written as before.
+    // Only the lines the owner changed are ever sent, each section merged line by line, held edit or not: a save that
+    // rebuilt whole sections would put back a line another save had just removed or tightened, and would take the held
+    // version's own lines away.
     // A write that only FOLLOWS an account act (a rename, a merge) names the lines it moves, so the judge does not take
     // them for a new choice: only an added line, or one the owner pointed at another account, needs its own proof.
     const release = follows === true ? announceFollowedDefaults(before, after) : undefined;
     const outcome = await this.config
-      .writeAsOwner(
-        this.def,
-        undefined,
-        status.state === 'held'
-          ? changedLines(before, after)
-          : {
-              patch: {
-                sites: after.sites,
-                projects: after.projects,
-                folders: after.folders,
-                // The switches are written only when this edit changed them: a lines-only edit never touches them.
-                ...(JSON.stringify(before.switches) === JSON.stringify(after.switches)
-                  ? {}
-                  : { switches: after.switches }),
-              },
-            },
-      )
+      .writeAsOwner(this.def, undefined, changedLines(before, after))
       .finally(() => release?.());
     switch (outcome.kind) {
       case 'written':
