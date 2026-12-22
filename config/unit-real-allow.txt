@@ -31,7 +31,6 @@ process,server	packages/plugins/claude-code/tests/unit/harness/signal-hook.test.
 process	packages/plugins/claude-code/tests/unit/harness/token-fd-tmux.test.ts
 process	packages/plugins/claude-code/tests/unit/harness/token-fd.test.ts
 process	packages/plugins/codex/tests/unit/harness-parts.test.ts
-wait	packages/plugins/connections/tests/unit/app/carrier-drops-card.test.ts
 wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts
 process	packages/plugins/connections/tests/unit/worker/hosted-deploy-seed.test.ts
 process	packages/plugins/connections/tests/unit/worker/relay-config.test.ts
@@ -39,13 +38,10 @@ process	packages/plugins/connections/tests/unit/worker/tunnel-pool-config.test.t
 process	packages/plugins/feed/tests/unit/bootstrap-script.test.ts
 process	packages/plugins/feed/tests/unit/clock-script.test.ts
 process	packages/plugins/feed/tests/unit/sign.test.ts
-process,wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/bash.test.ts
 process	packages/plugins/ferretry-harness/tests/unit/agent-tools/coverage-gaps.test.ts
 process	packages/plugins/ferretry-harness/tests/unit/agent-tools/fence.test.ts
-process,wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/mask.test.ts
 process	packages/plugins/ferretry-harness/tests/unit/agent-tools/search.test.ts
 process	packages/plugins/ferretry-harness/tests/unit/agent-tools/skill-todo-host.test.ts
-process,wait	packages/plugins/ferretry-harness/tests/unit/bench-harness.test.ts
 process	packages/plugins/git-accounts/tests/unit/agents-sweep.test.ts
 process,wait	packages/plugins/git-accounts/tests/unit/app/accounts-surface.test.tsx
 wait	packages/plugins/git-accounts/tests/unit/app/connect-hook.test.tsx
