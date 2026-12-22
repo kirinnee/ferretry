@@ -237,7 +237,8 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'Older ferrets miss sign-in',
     test: 'sign in while a ferret runs. It can call the server within one quiet moment.',
-    status: 'scenario',
+    status: 'pending',
+    slice: 'MCP catch-up restart (later piece)',
   },
   {
     id: 'limits-13',

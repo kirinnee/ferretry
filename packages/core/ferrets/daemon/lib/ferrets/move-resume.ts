@@ -62,7 +62,6 @@ export function ferretsRestartResume(
       replaceLiveTerminal: true,
       expect: current => current.handle === request.expectHandle,
       committed: request.committed,
-      ...(request.require === undefined ? {} : { require: request.require }),
       ...(target === undefined ? {} : { target }),
       ...(request.actor === undefined ? {} : { actor: request.actor }),
     });

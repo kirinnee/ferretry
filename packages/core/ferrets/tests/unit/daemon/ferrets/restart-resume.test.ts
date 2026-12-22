@@ -47,12 +47,6 @@ function fixture(options: { readonly record?: FerretRecord | undefined; readonly
 }
 
 describe('a Restart’s relaunch', () => {
-  test('the exact-settings guard reaches the resume queue without being weakened', async () => {
-    const { asked, relaunch } = fixture();
-    const require = { exactSettings: true as const, stillAllowed: async () => false };
-    await relaunch(request({ require }));
-    expect(asked[0]?.options.require).toBe(require);
-  });
   test('resuming the bound conversation names no target, expects the pane the gate judged, and answers revived', async () => {
     const { asked, relaunch } = fixture();
 

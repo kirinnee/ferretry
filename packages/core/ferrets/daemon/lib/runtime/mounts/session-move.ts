@@ -151,7 +151,6 @@ export interface SessionMoveSubsystem {
       readonly expectedAgent?: string;
       /** What the move must not change (`MoveOptions.keep`): refused under the lock, before any stop, when the plan would. Never set by the route. */
       readonly keep?: { readonly model: string; readonly effort?: string };
-      readonly require?: import('../../../../contract/ports/lifecycle.port.ts').MoveOptions['require'];
       /** The `fy` process that made the request, when it sent its pid: see `requesterCall`. Honoured only for a self-move (`movedBy` is `session:<this session>`). */
       readonly requesterPid?: number;
       /** Omitted, the bound conversation is resumed or the move refused. */

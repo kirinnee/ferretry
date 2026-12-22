@@ -92,9 +92,6 @@ describe('the new-ferret screen (the page a ferret is started from)', () => {
         <Bound params={{}} />
       </RouterProvider>,
     );
-    // A cold lazy module may still be loading after the initial flush; wait for the form before asserting its contract.
-    const readyBy = Date.now() + 2_000;
-    while (root.querySelector('#new-ferret-heading') === null && Date.now() < readyBy) await settle();
     expect(root.querySelector('#new-ferret-heading')?.textContent).toBe('New ferret');
     expect(root.querySelector('#fy-new-ferret-runtime')).not.toBeNull();
     expect(root.querySelector('#fy-new-ferret-folder')).not.toBeNull();

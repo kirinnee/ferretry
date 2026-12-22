@@ -478,6 +478,15 @@ address, and the wrapper renews.) Codex has no `headersHelper` hook: `bearer_tok
 launch environment. A Codex ferret still gets its token only at launch and **needs a restart after the token's
 lifetime** (or `codex mcp login` in the ferret).
 
+**A ferret that signed in too late is listed, never restarted for you.** When a sign-in finishes, a parked wrapper comes
+back or a wrapper moves port, MCP says which running ferrets hold no grant for the server (`mcp.ferrets-behind`, names
+only). The Warden lists them in its status (`GET /v1/warden/status`, `mcpOutdated`: ferret and server names, owner reads
+only), the owner's interactive ferrets included, for as long as each runs and still misses the server. A row goes when
+the ferret stops, launches again (a restart or a new start reads what is signed in), or the server is gone or signed
+out. The list is kept in the Warden's state, so a daemon restart forgets nothing. **Listing does nothing else**: the
+Warden does not restart, move, ask or message anybody for it. Restart the ferret with the existing Restart. Restarting
+them by themselves at a quiet moment (proof case 12) is a later piece.
+
 ## One wrapper per server
 
 **Owner decision, 16 December:** one wrapper per server, not one merged server. Each signed-in remote server keeps its own

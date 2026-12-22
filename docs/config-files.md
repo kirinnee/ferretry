@@ -762,14 +762,6 @@ turning it back on from off is held for the owner); with it off the lead is only
 > `forceStopBackground` on they are stopped as described below, otherwise the move is refused with the jobs named and the
 > approval stays open. The Warden no longer asks a ferret to stop its jobs and waits, so `waitMinutes` has no effect.
 
-**MCP catch-up restarts are off by default.** The separate top-level `mcpCatchUp: false` setting in
-`config/warden.yaml` leaves older ferrets running when an MCP server becomes available. The Warden's status lists
-them under `mcpOutdated` with the server names; this advice claims and moves nothing. Setting `mcpCatchUp: true`
-enables guarded same-runtime restarts at a quiet moment. An agent's edit enabling it is held for the owner.
-Design case 12 is not automatic until the owner turns it on. A claimed pane has a fixed five-second pre-commit
-deadline: expiry cancels later kills and replacement spawns before Consoles are allowed back in. A successful
-replacement releases the claim before history or launch-record writes. External raw tmux clients are not fenced.
-
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
 whose login runs out is moved to another login — the

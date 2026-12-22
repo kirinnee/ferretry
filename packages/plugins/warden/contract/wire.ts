@@ -134,8 +134,6 @@ export const DEFAULT_WARDEN_STALE_AFTER_MS = 30_000;
 
 const ConfigShape = {
   enabled: z.boolean(),
-  /** Automatic same-runtime restarts for MCP catch-up, explicitly enabled by the owner. */
-  mcpCatchUp: z.boolean(),
   revive: WardenReviveConfigSchema,
   autoMove: WardenAutoMoveConfigSchema,
   layers: WardenLayersSchema,
@@ -174,7 +172,6 @@ export const WardenFileSchema = z.strictObject({
   jev: WardenJevFileSchema.optional(),
   decisionApi: DecisionApiFileSchema.optional(),
   enabled: z.boolean().optional(),
-  mcpCatchUp: z.boolean().optional(),
   revive: WardenReviveConfigSchema.partial().optional(),
   autoMove: WardenAutoMoveConfigSchema.partial().optional(),
   layers: WardenLayersSchema.partial().optional(),
@@ -217,7 +214,6 @@ export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({ nameJ
  */
 export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
   enabled: true,
-  mcpCatchUp: false,
   revive: DEFAULT_WARDEN_REVIVE,
   autoMove: { ...DEFAULT_WARDEN_AUTO_MOVE, when: [...DEFAULT_WARDEN_AUTO_MOVE.when], targets: [] },
   layers: { jev: false, llm: false },
@@ -280,7 +276,6 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   const now = effectiveWardenConfig(after);
   const out: string[] = [];
   if (!was.enabled && now.enabled) out.push('the warden is switched on');
-  if (!was.mcpCatchUp && now.mcpCatchUp) out.push('the warden may restart ferrets to catch up with MCP servers');
   for (const act of Object.keys(now.mayActAlone) as (keyof WardenConfig['mayActAlone'])[])
     if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(`the warden may ${act} alone`);
   for (const layer of ['jev', 'llm'] as const)
@@ -635,7 +630,7 @@ export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
-  /** Owner-only advice about missing MCP servers, even with automatic catch-up off. */
+  /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
   mcpOutdated: z.array(z.strictObject({ ferret: z.string().min(1), servers: z.array(z.string().min(1)) })).optional(),
   config: WardenConfigSchema,
   lastSweepAt: InstantSchema.optional(),

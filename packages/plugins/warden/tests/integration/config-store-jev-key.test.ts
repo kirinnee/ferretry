@@ -38,15 +38,6 @@ async function world() {
   return { fs, files, store: new ConfigWardenConfigStore(files.port('warden')) };
 }
 
-it('holds an agent enabling mcpCatchUp in warden.yaml and keeps default-off in effect', async () => {
-  const { fs, files, store } = await world();
-  const waiting = await store.write({ ...DEFAULT_WARDEN_CONFIG, mcpCatchUp: true }, { mcpCatchUp: true });
-  should(waiting).eql(['the warden may restart ferrets to catch up with MCP servers']);
-  should(files.held()).have.length(1);
-  should((await store.read()) as object).have.property('mcpCatchUp', false);
-  should(String(fs.snapshot().get(PATH))).match(/mcpCatchUp: true/u);
-});
-
 describe('the Jev key reference in warden.yaml, through the real kernel writer', () => {
   it('should say it is not named, and hold the naming for the owner when the call is not the owner’s own', async () => {
     const { fs, store } = await world();

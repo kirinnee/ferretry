@@ -94,8 +94,9 @@ export const MCP_WRAPPER_GRANT_END_BOUND_MS = 60_000;
 /**
  * Running ferrets whose launch would bind this server now but hold no live grant for it, so they cannot call it until
  * they restart (docs/mcp-oauth.md › A ferret that outlives its token). MCP publishes it when a sign-in FINISHES (not a
- * renewal), a parked wrapper comes back, or a wrapper had to move port; Warden may restart each AUTONOMOUS ferret at a
- * quiet moment. Names and ids only: never a token, a credential or an address.
+ * renewal), a parked wrapper comes back, or a wrapper had to move port; Warden lists each ferret
+ * that is still behind in its status; it restarts nobody (the owner or the lead uses Restart). Names and ids only: never a token,
+ * a credential or an address.
  */
 export const McpFerretsBehind = defineEvent(
   'mcp.ferrets-behind',

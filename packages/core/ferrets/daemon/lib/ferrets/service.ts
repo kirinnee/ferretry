@@ -22,13 +22,6 @@ import {
 } from './launch-options.ts';
 import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
 import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
-import {
-  relaunchGuardRefusal,
-  relaunchHoldGuard,
-  relaunchRequirements,
-  relaunchStillCurrent,
-  type RelaunchGuard,
-} from './relaunch-requirements.ts';
 import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
 import { readLaunchFacts, type SessionLaunchReads } from './launch-facts.ts';
@@ -568,8 +561,6 @@ export interface BoundLaunchFolder {
 }
 
 interface LaunchExtras {
-  readonly paneClaim?: { valid(): boolean; release(): void } | undefined;
-  readonly paneCommitted?: () => void;
   readonly prepared?: PreparedLaunch;
   readonly bound?: BoundLaunchFolder | undefined;
   readonly attached?: readonly OpeningFile[] | undefined;
@@ -1513,7 +1504,6 @@ export class FerretsService
     message: string | undefined,
     options: ServiceResumeOptions,
   ): Promise<Result<FerretId, StartFailure>> {
-    const holdCurrent = options.require === undefined ? undefined : relaunchHoldGuard(options.require);
     const confirmRestore = options.confirmRestore;
     return await this.serial.run(ferret, async () => {
       await this.ports.ready?.();
@@ -1548,7 +1538,7 @@ export class FerretsService
             },
           },
           async () => {
-            const result = await this.resumeHeld(ferret, message, options, holdCurrent);
+            const result = await this.resumeHeld(ferret, message, options);
             if (!result.ok) throw new ResumeRefusal(result.error);
             return result;
           },
@@ -1615,7 +1605,6 @@ export class FerretsService
     ferret: FerretId,
     message: string | undefined,
     options: ServiceResumeOptions,
-    holdCurrent?: () => boolean,
   ): Promise<Result<FerretId, StartFailure>> {
     await this.ports.ready?.();
     const found = this.registry.get(ferret);
@@ -1656,148 +1645,91 @@ export class FerretsService
     // Bind and judge the folder now: later verification alone cannot catch an earlier swap into the state home.
     const bound = await this.bindLaunchFolder(found.folder, options.origin, found.birth);
     if (!bound.ok) return bound;
-    let stopClaim: { valid(): boolean; release(): void } | undefined;
-    try {
-      return await this.worktreeFolders.launch(
-        bound.value?.realPath ?? found.folder,
-        () => failed('refused', 'a worktree move is in progress in this folder'),
-        async () => {
-          const { decision, fast, notice } = await decideResume(
-            input => this.ports.decide(input),
-            {
-              ferret,
-              name: retargeted.name,
-              role: retargeted.role,
-              ...(retargeted.parent === undefined ? {} : { parent: retargeted.parent }),
-              ...(retargeted.pack === undefined ? {} : { pack: retargeted.pack }),
-              harness: retargeted.harness,
-              ...(retargeted.runtime === undefined ? {} : { runtime: retargeted.runtime }),
-              ...(retargeted.login === undefined ? {} : { login: retargeted.login }),
-              folder: found.folder,
-              by: 'resume',
-            },
-            target === undefined
-              ? { live: this.ports.session?.launchFast?.(ferret), recorded: this.registry.detailsOf(ferret)?.options }
-              : undefined,
-          );
-          if (!decision.allow) return refusedBy(decision);
-          // An ordinary resume acquires no new reads or await points. A guarded one fixes the planned options once;
-          // each effect checks fresh settings/holds, then the live registry synchronously in its own continuation.
-          let guard: RelaunchGuard | undefined;
-          if (options.require !== undefined) {
-            const heldCurrent = holdCurrent ?? relaunchHoldGuard(options.require);
-            const recorded = { ...this.registry.detailsOf(ferret)?.options };
-            const planned = target === undefined ? recorded : movedLaunchOptions(recorded, target);
-            guard = {
-              check: async () => await relaunchRequirements(options.require, ferret, planned, fast, this.ports.session),
-              current: () => heldCurrent() && relaunchStillCurrent(this.registry, found, recorded),
-              claim: () => {
-                if (options.require?.claimForStop === undefined) return true;
-                stopClaim = options.require.claimForStop();
-                return stopClaim !== undefined;
-              },
-              token: () => stopClaim,
-            };
-            const refusal = relaunchGuardRefusal(guard, await guard.check());
-            if (refusal !== undefined) return failed('refused', refusal);
-          }
-          let prepared: PreparedLaunch | undefined;
-          if (replacing) {
-            const ready = await this.launchable(retargeted);
-            if (!ready.ok) return ready;
-            if (this.ports.harness(retargeted.harness)?.stagesRelaunch === true) {
-              const staged = await this.prepareLaunch(
-                retargeted,
-                undefined,
-                retargeted.harnessConversation,
-                { value: fast },
-                true,
-                target === undefined ? undefined : movedLaunchOptions(this.registry.detailsOf(ferret)?.options, target),
-                guard,
-              );
-              if (!staged.ok) return staged;
-              prepared = staged.value;
-            }
-          }
-          if (guard !== undefined) {
-            const refusal = relaunchGuardRefusal(guard, await guard.check());
-            if (refusal !== undefined) return failed('refused', refusal);
-          }
-          await options.committed?.();
-          if (guard !== undefined) {
-            const refusal = relaunchGuardRefusal(guard, await guard.check());
-            if (refusal !== undefined) return failed('refused', refusal);
-          }
-          // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
-          const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
-          if (unwritten !== undefined) return failed('refused', unwritten);
-          if (guard !== undefined) {
-            const refusal = relaunchGuardRefusal(guard, await guard.check());
-            if (refusal !== undefined) return failed('refused', refusal);
-          }
-          const settled = replacing ? await this.releaseLive(found, guard) : found;
-          if (stopClaim !== undefined && !stopClaim.valid())
-            return await this.abandon(
-              settled,
-              'refused',
-              'the pane stop claim expired before replacement',
-              'the pane stop claim expired before replacement',
+    return await this.worktreeFolders.launch(
+      bound.value?.realPath ?? found.folder,
+      () => failed('refused', 'a worktree move is in progress in this folder'),
+      async () => {
+        const { decision, fast, notice } = await decideResume(
+          input => this.ports.decide(input),
+          {
+            ferret,
+            name: retargeted.name,
+            role: retargeted.role,
+            ...(retargeted.parent === undefined ? {} : { parent: retargeted.parent }),
+            ...(retargeted.pack === undefined ? {} : { pack: retargeted.pack }),
+            harness: retargeted.harness,
+            ...(retargeted.runtime === undefined ? {} : { runtime: retargeted.runtime }),
+            ...(retargeted.login === undefined ? {} : { login: retargeted.login }),
+            folder: found.folder,
+            by: 'resume',
+          },
+          target === undefined
+            ? { live: this.ports.session?.launchFast?.(ferret), recorded: this.registry.detailsOf(ferret)?.options }
+            : undefined,
+        );
+        if (!decision.allow) return refusedBy(decision);
+        let prepared: PreparedLaunch | undefined;
+        if (replacing) {
+          const ready = await this.launchable(retargeted);
+          if (!ready.ok) return ready;
+          if (this.ports.harness(retargeted.harness)?.stagesRelaunch === true) {
+            const staged = await this.prepareLaunch(
+              retargeted,
+              undefined,
+              retargeted.harnessConversation,
+              { value: fast },
+              true,
+              target === undefined ? undefined : movedLaunchOptions(this.registry.detailsOf(ferret)?.options, target),
             );
-          // The target is written with the record's `starting` state, then launched: one owner of the runtime, login and harness.
-          const record =
-            target === undefined
-              ? // Resume the proved conversation; a move supplies its own target conversation.
-                await this.withProvedConversation(onAccount(settled))
-              : onAccount(this.retarget(settled, target) as FerretRecord);
-          const { cause: _ended, ...revived } = record;
-          const starting: FerretRecord = { ...revived, state: 'starting', stateAt: this.ports.now() };
-          // Persist the target's model/effort in details, dropping fast; a later retry uses the same target.
-          if (target !== undefined) await this.moveOptions(ferret, target);
-          await this.updateDetails(ferret, current => launchDetails(current, fast, notice));
-          await this.write(starting, settled.state, 'state');
-          // Once committed as starting under the ferret queue, this message belongs to the relaunch.
-          tellDecided(options, 'relaunching');
-          const author = resumeTurnAuthor(options.actor ?? 'unknown');
-          const resumed = await this.launch(
-            starting,
-            undefined,
-            record.harnessConversation,
-            'resume',
-            options.noTurn === true
-              ? undefined
-              : {
-                  ...(message === undefined ? {} : { message }),
-                  mode: launchMode(starting.mode),
-                  ...(author === undefined ? {} : { by: author }),
-                },
-            {
-              carried: options.onCarried,
-              bound: bound.value,
-              fast: { value: fast },
-              prepared,
-              paneClaim: stopClaim,
-              paneCommitted: () => {
-                stopClaim?.release();
-                stopClaim = undefined;
-              },
-            },
-          );
-          stopClaim?.release();
-          stopClaim = undefined;
-          if (resumed.ok && options.noTurn !== true) {
-            const text = message?.trim();
-            await this.ports.history?.(ferret, 'session.resumed', {
-              ...(text === undefined || text === '' ? {} : { message: text }),
-              ...(options.automatic === true ? { automatic: true } : {}),
-              ...(options.replaceLiveTerminal === true ? { replacedLiveTerminal: true } : {}),
-            });
+            if (!staged.ok) return staged;
+            prepared = staged.value;
           }
-          return resumed;
-        },
-      );
-    } finally {
-      stopClaim?.release();
-    }
+        }
+        await options.committed?.();
+        // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
+        const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
+        if (unwritten !== undefined) return failed('refused', unwritten);
+        const settled = replacing ? await this.releaseLive(found) : found;
+        // The target is written with the record's `starting` state, then launched: one owner of the runtime, login and harness.
+        const record =
+          target === undefined
+            ? // Resume the proved conversation; a move supplies its own target conversation.
+              await this.withProvedConversation(onAccount(settled))
+            : onAccount(this.retarget(settled, target) as FerretRecord);
+        const { cause: _ended, ...revived } = record;
+        const starting: FerretRecord = { ...revived, state: 'starting', stateAt: this.ports.now() };
+        // Persist the target's model/effort in details, dropping fast; a later retry uses the same target.
+        if (target !== undefined) await this.moveOptions(ferret, target);
+        await this.updateDetails(ferret, current => launchDetails(current, fast, notice));
+        await this.write(starting, settled.state, 'state');
+        // Once committed as starting under the ferret queue, this message belongs to the relaunch.
+        tellDecided(options, 'relaunching');
+        const author = resumeTurnAuthor(options.actor ?? 'unknown');
+        const resumed = await this.launch(
+          starting,
+          undefined,
+          record.harnessConversation,
+          'resume',
+          options.noTurn === true
+            ? undefined
+            : {
+                ...(message === undefined ? {} : { message }),
+                mode: launchMode(starting.mode),
+                ...(author === undefined ? {} : { by: author }),
+              },
+          { carried: options.onCarried, bound: bound.value, fast: { value: fast }, prepared },
+        );
+        if (resumed.ok && options.noTurn !== true) {
+          const text = message?.trim();
+          await this.ports.history?.(ferret, 'session.resumed', {
+            ...(text === undefined || text === '' ? {} : { message: text }),
+            ...(options.automatic === true ? { automatic: true } : {}),
+            ...(options.replaceLiveTerminal === true ? { replacedLiveTerminal: true } : {}),
+          });
+        }
+        return resumed;
+      },
+    );
   }
 
   /**
@@ -2050,11 +1982,9 @@ export class FerretsService
    * Stops a LIVE ferret's pane so a move can relaunch it (never a second pane beside the first): the same harness stop
    * as `stop`, settled as stopped. Refuses, leaving the ferret as it was, when the harness or runner to stop it is off.
    */
-  private async releaseLive(record: FerretRecord, guard?: RelaunchGuard): Promise<FerretRecord> {
-    if (guard === undefined) {
-      this.ports.stopping?.(record.id);
-      this.stopListeners.tell(record.id, 'replace', record.handle);
-    }
+  private async releaseLive(record: FerretRecord): Promise<FerretRecord> {
+    this.ports.stopping?.(record.id);
+    this.stopListeners.tell(record.id, 'replace', record.handle);
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(record.id);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
@@ -2063,45 +1993,12 @@ export class FerretsService
         'the harness or runner needed to replace this ferret\x27s pane is unavailable',
         'plugin_unavailable',
       );
-    let gone = true;
     if (record.handle !== undefined && harness !== undefined && runner !== undefined) {
       // A record whose own terminal is already gone (a converted v4 ferret's pane id, one from before a server restart)
       // has nothing to stop: its handle can now name ANOTHER ferret's pane, which a stop through it would end.
-      gone = await this.terminalGone(record.id, runner);
-      if (!gone) await this.keepLastScreen(record.id, runner, record.handle as RunnerHandle);
-    }
-    if (guard !== undefined) {
-      const refusal = relaunchGuardRefusal(guard, await guard.check());
-      if (refusal !== undefined) throw new ResumeRefusal({ code: 'refused', reason: refusal });
-      // No await between the final checks and this claim. It fences Console acquisition through the runner's
-      // own asynchronous discovery/kill and the replacement launch; resumeHeld releases it in finally.
-      if (guard.claim?.() === false)
-        throw new ResumeRefusal({ code: 'refused', reason: 'no_longer_allowed: the pane is held or being acquired' });
-      this.ports.stopping?.(record.id);
-      this.stopListeners.tell(record.id, 'replace', record.handle);
-    }
-    if (!gone && record.handle !== undefined && harness !== undefined && runner !== undefined) {
-      const token = guard?.token?.();
-      if (token !== undefined && runner.supportsPaneGuard !== true)
-        throw new ResumeRefusal({ code: 'refused', reason: 'the runner cannot guard pane effects' });
-      const guarded =
-        token === undefined
-          ? runner
-          : new Proxy(runner, {
-              get(target, property) {
-                if (property === 'stop')
-                  return (handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId) =>
-                    target.stop(handle, how, ferret, token);
-                const value = Reflect.get(target, property);
-                return typeof value === 'function' ? value.bind(target) : value;
-              },
-            });
-      try {
-        await harness.stop(record.id, record.handle as RunnerHandle, guarded, 'now');
-      } catch (error) {
-        if (token !== undefined && !token.valid())
-          throw new ResumeRefusal({ code: 'refused', reason: 'the pane stop claim expired before stopping' });
-        throw error;
+      if (!(await this.terminalGone(record.id, runner))) {
+        await this.keepLastScreen(record.id, runner, record.handle as RunnerHandle);
+        await harness.stop(record.id, record.handle as RunnerHandle, runner, 'now');
       }
     }
     // The conversation's lease is HANDED to the ferret, never freed: between this pane's death and the relaunch's claim a
@@ -2200,11 +2097,6 @@ export class FerretsService
     options: MoveOptions,
     caller?: FerretId,
   ): Promise<Result<FerretSummary, MoveFailure>> {
-    // Preserve the entry generation across move planning/admission AND the later resume queue.
-    if (options.require?.holdRevision !== undefined) {
-      const current = relaunchHoldGuard(options.require);
-      options = { ...options, require: { ...options.require, holdRevision: () => (current() ? 0 : undefined) } };
-    }
     await this.ports.ready?.();
     if (this.registry.get(ferret) === undefined) return err({ code: 'not_found', reason: `no ferret ${ferret}` });
     this.requireMayTouch(caller, ferret);
@@ -2316,32 +2208,15 @@ export class FerretsService
         get(target, property) {
           if (property === 'start' || property === 'resume')
             return async (...args: Parameters<Runner['resume']>) => {
-              if (extras.paneClaim !== undefined) {
-                if (!extras.paneClaim.valid() || target.supportsPaneGuard !== true) return err('failed' as const);
-                args[0] = { ...args[0], paneGuard: extras.paneClaim };
-              }
               const result = property === 'start' ? await target.start(args[0]) : await target.resume(...args);
-              if (result.ok) {
-                created.add(result.value.handle);
-                extras.paneCommitted?.();
-              }
+              if (result.ok) created.add(result.value.handle);
               return result;
             };
           const value = Reflect.get(target, property);
           return typeof value === 'function' ? value.bind(target) : value;
         },
       });
-      const result = await this.launchAttempt(
-        record,
-        prompt,
-        conversation,
-        tracked,
-        bound,
-        said,
-        fast,
-        prepared,
-        extras.paneClaim,
-      );
+      const result = await this.launchAttempt(record, prompt, conversation, tracked, bound, said, fast, prepared);
       // A RESUME with no conversation to resume starts a new one just as a missing one does, and is said the same way: a
       // ferret that silently forgot everything (proof run 8, a converted Codex ferret) is the defect this names.
       if (kind === 'resume' && conversation === undefined) said.conversationUnknown = true;
@@ -2354,11 +2229,8 @@ export class FerretsService
         await this.ports
           .history?.(record.id, 'session.conversation_not_found', { unknown: true })
           .catch(() => undefined);
-      if (!result.ok) {
-        failure = result.error;
-        if (extras.paneClaim !== undefined && created.size === 0 && !extras.paneClaim.valid())
-          said.explained = 'the pane stop claim expired before replacement';
-      } else if (turn === undefined) return result;
+      if (!result.ok) failure = result.error;
+      else if (turn === undefined) return result;
       else if (turn.kind === 'revive')
         return await this.deliverTurn(
           record.id,
@@ -2395,8 +2267,7 @@ export class FerretsService
       try {
         // A handle is only ever tracked through a runner, so one is always here; none is a cleanup that cannot run.
         if (runner === undefined) throw new Error('no runner to stop the failed launch with');
-        if (extras.paneClaim === undefined) await runner.stop(handle, 'now', record.id);
-        else await runner.stop(handle, 'now', record.id, extras.paneClaim);
+        await runner.stop(handle, 'now', record.id);
       } catch {
         // Keep the handle recoverable by stop; a failed cleanup never claims the process stopped.
         await this.write({ ...record, handle }, record.state, 'state');
@@ -2441,7 +2312,6 @@ export class FerretsService
     decidedFast?: DecidedFast,
     staged = false,
     options?: FerretDetails['options'],
-    guard?: RelaunchGuard,
   ): Promise<Result<PreparedLaunch, StartFailure>> {
     this.requireTokens();
     if (await this.isCutOff(record.id))
@@ -2505,10 +2375,6 @@ export class FerretsService
     };
     // A `launch.parts` taker receives no sign-in files: only the harness asks the kernel to link them.
     const { credential: _kept, credentialFiles: _keptFiles, ...forTakers } = base;
-    if (guard !== undefined) {
-      const refusal = relaunchGuardRefusal(guard, await guard.check());
-      if (refusal !== undefined) return failed('refused', refusal);
-    }
     const collected = await collectLaunchParts(this.ports.launchParts(), forTakers);
     if (!collected.ok) return collected;
     const spec: LaunchSpec = { ...base, parts: collected.value };
@@ -2551,7 +2417,6 @@ export class FerretsService
     said: LaunchSaid = {},
     decidedFast?: DecidedFast,
     prepared?: PreparedLaunch,
-    paneClaim?: { valid(): boolean },
   ): Promise<Result<FerretId, StartFailure>> {
     const ready =
       prepared === undefined ? await this.prepareLaunch(record, prompt, conversation, decidedFast) : ok(prepared);
@@ -2610,8 +2475,6 @@ export class FerretsService
     // the Context view counts only calls at or after this instant as this launch's. Stamped after the start, it would
     // place such a call in the previous launch and report a tool this launch used as "never used".
     const launchedAt = this.ports.now();
-    if (paneClaim !== undefined && !paneClaim.valid())
-      return failed('refused', 'the pane stop claim expired before replacement');
     let started: Awaited<ReturnType<Harness['start']>>;
     try {
       started =

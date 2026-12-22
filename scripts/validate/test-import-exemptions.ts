@@ -42,17 +42,8 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
-  // Only this guarded-restart regression composes the real Console lease/claim with Ferrets' resume queue.
-  // A fake token cannot reproduce the permanent Console lockout caused by a stalled stop or history write.
-  ({ edge, from, to, toPkg }) =>
-    from === 'tests' &&
-    edge.fromPkg.name === '@ferretry/core-ferrets' &&
-    inside(edge) === 'tests/unit/daemon/ferrets/exact-stop-deadline.test.ts' &&
-    to === 'daemon' &&
-    toPkg.name === '@ferretry/plugin-terminals' &&
-    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/session/console/console-watch.ts'),
-  // Piece 20: only the named Warden proof and its child launcher may compose MCP's real launch parts and wrapper.
-  // A contract fake cannot prove that the restarted ferret's address opens a real grant after sign-in.
+  // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
+  // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-warden' &&
@@ -60,9 +51,6 @@ const ROWS: readonly Row[] = [
     [
       ['tests/support/mcp-wrapper.ts', 'daemon/adapters/wrapper-process.ts', 'daemon'],
       ['tests/support/mcp-wrapper.ts', 'daemon/lib/wrapper/lane.ts', 'daemon'],
-      ['tests/unit/proof/scenarios/limits-12.test.ts', 'daemon/lib/launch-parts.ts', 'daemon'],
-      ['tests/unit/proof/scenarios/limits-12.test.ts', 'daemon/lib/wrapper/directory.ts', 'daemon'],
-      ['tests/unit/proof/scenarios/limits-12.test.ts', 'tests/support/wrapper-fakes.ts', 'tests'],
     ].some(
       ([source, target, area]) =>
         inside(edge) === source &&

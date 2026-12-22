@@ -31,7 +31,6 @@ export interface ResumeTarget {
  * relaunch is on.
  */
 export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'queued'> {
-  readonly require?: import('../../../contract/ports/lifecycle.port.ts').MoveOptions['require'];
   readonly confirmRestore?: () => void;
   /**
    * Who the revive's cause names, decided by the consumer's PORT from who the consumer is (never from the origin a plugin

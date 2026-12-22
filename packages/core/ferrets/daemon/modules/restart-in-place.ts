@@ -66,7 +66,6 @@ export interface RestartRelaunch {
    * is released: where the session document is restamped, so a refusal before it writes nothing at all.
    */
   readonly committed: () => Promise<void>;
-  readonly require?: import('../../contract/ports/lifecycle.port.ts').MoveOptions['require'];
   /**
    * A MOVE: the runtime (and so the login) the relaunch is on, with the model and effort the move planned and the
    * conversation to resume (absent for a fresh one). Absent for a Restart, which stays on the record's own.
@@ -326,7 +325,6 @@ export async function relaunchInPlace(
       expectHandle: shape.handle,
       conversation,
       committed: restamp,
-      ...(request.require === undefined ? {} : { require: request.require }),
       ...(shape.onto === undefined ? {} : { onto: shape.onto }),
     })
     .catch(async (error: unknown) => {

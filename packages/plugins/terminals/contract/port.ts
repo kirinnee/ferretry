@@ -92,15 +92,6 @@ export interface TerminalsApi {
   paneBrowserStill(ferret: FerretId, browser: PaneBrowser): Promise<PaneBrowserStill>;
   /** Who has the ferret's own pane open (see {@link PaneWatchers}). Read only, total: it never throws. */
   paneWatchers(ferret: FerretId): Promise<PaneWatchers>;
-  /** Synchronous Console hold generation, changed on a live read or lease expiry. External tmux clients are async-only. */
-  paneHoldRevision?(ferret: FerretId): number;
-  /**
-   * Synchronously claim the ferret's pane for stopping/replacement. Refused while a Console holds or is acquiring it.
-   * While valid, Console acquisition answers "restarting, try again". A fixed deadline invalidates before letting
-   * Consoles in; callers check valid() synchronously at pane effects and release at replacement commit (or failure).
-   * External raw tmux clients cannot be fenced by this daemon-local claim.
-   */
-  claimForStop?(ferret: FerretId): { valid(): boolean; release(): void } | undefined;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

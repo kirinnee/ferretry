@@ -267,20 +267,6 @@ export interface MoveOptions {
    * would land on another. Absent: the plan decides, as ever.
    */
   readonly keep?: { readonly model: string; readonly effort?: string };
-  /**
-   * Optional automatic-restart guard, checked under the resume queue after admission and immediately before commit.
-   * Unknown or changed effective model, effort or fast mode refuses; a late caller hold refuses too. Never set by a route.
-   * Absent preserves the ordinary move/restart behaviour, including its fast-mode fallback.
-   */
-  readonly require?: {
-    readonly exactSettings: true;
-    readonly stillAllowed?: () => boolean | Promise<boolean>;
-    /** Synchronous owner-screen generation, captured before preparation and compared at every effect boundary.
-     * A missing/unreadable generation from a supplied callback refuses. Never set by a route. */
-    readonly holdRevision?: () => number | undefined;
-    /** Last synchronous step before stopping: a deadline token checked at pane effects, released at replacement commit. */
-    readonly claimForStop?: () => { valid(): boolean; release(): void } | undefined;
-  };
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
   /** Refuse under the move lock if the ferret has left the source the caller validated. */

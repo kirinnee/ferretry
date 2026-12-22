@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { relative } from 'node:path';
-import type { Area, ImportEdge } from '../lib/imports.ts';
+import type { ImportEdge } from '../lib/imports.ts';
 import type { WorkspacePackage } from '../lib/workspace.ts';
 import { refusal } from '../../validate/context-imports.ts';
 
@@ -11,14 +11,11 @@ const warden = {
 } as WorkspacePackage;
 const mcp = { name: '@ferretry/plugin-mcp', dir: '/repo/packages/plugins/mcp', kind: 'plugin' } as WorkspacePackage;
 
-for (const [source, target, toArea] of [
-  ['tests/support/mcp-wrapper.ts', 'daemon/adapters/wrapper-process.ts', 'daemon'],
-  ['tests/support/mcp-wrapper.ts', 'daemon/lib/wrapper/lane.ts', 'daemon'],
-  ['tests/unit/proof/scenarios/limits-12.test.ts', 'daemon/lib/launch-parts.ts', 'daemon'],
-  ['tests/unit/proof/scenarios/limits-12.test.ts', 'daemon/lib/wrapper/directory.ts', 'daemon'],
-  ['tests/unit/proof/scenarios/limits-12.test.ts', 'tests/support/wrapper-fakes.ts', 'tests'],
+for (const [source, target] of [
+  ['tests/support/mcp-wrapper.ts', 'daemon/adapters/wrapper-process.ts'],
+  ['tests/support/mcp-wrapper.ts', 'daemon/lib/wrapper/lane.ts'],
 ] as const) {
-  test(`only ${source} may reach MCP ${target} for the real gateway proof`, () => {
+  test(`only ${source} may reach MCP ${target} for the real wrapper proof`, () => {
     const from = `${warden.dir}/${source}`;
     const edge: ImportEdge = {
       from,
@@ -26,7 +23,7 @@ for (const [source, target, toArea] of [
       fromArea: 'tests',
       specifier: relative(from.slice(0, from.lastIndexOf('/')), `${mcp.dir}/${target}`),
       toPkg: mcp,
-      toArea,
+      toArea: 'daemon',
       kind: 'import',
       line: 1,
       typeOnly: false,
@@ -37,7 +34,7 @@ for (const [source, target, toArea] of [
     expect(refusal({ ...edge, fromArea: 'daemon' })).toBeDefined();
     expect(refusal({ ...edge, fromPkg: { ...warden, name: '@ferretry/plugin-other' } })).toBeDefined();
     expect(refusal({ ...edge, toPkg: { ...mcp, name: '@ferretry/plugin-other' } })).toBeDefined();
-    expect(refusal({ ...edge, toArea: (toArea === 'tests' ? 'daemon' : 'tests') as Area })).toBeDefined();
+    expect(refusal({ ...edge, toArea: 'tests' })).toBeDefined();
     expect(refusal({ ...edge, specifier: edge.specifier.replace(/[^/]+$/, 'other.ts') })).toBeDefined();
   });
 }

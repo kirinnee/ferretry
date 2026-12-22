@@ -16,13 +16,6 @@ import {
 wardenConformance('fakeWarden', () => fakeWarden());
 
 describe('warden wire schemas', () => {
-  test('MCP catch-up restarts default off, and turning them on is held for the owner', () => {
-    expect(effectiveWardenConfig({}).mcpCatchUp).toBe(false);
-    expect(wardenLoosens({}, { mcpCatchUp: true })).toEqual([
-      'the warden may restart ferrets to catch up with MCP servers',
-    ]);
-    expect(wardenLoosens({ mcpCatchUp: true }, { mcpCatchUp: false })).toEqual([]);
-  });
   test('the default settings are valid and free: both triage layers off, stop never alone', () => {
     expect(WardenConfigSchema.safeParse(DEFAULT_WARDEN_CONFIG).success).toBe(true);
     expect(DEFAULT_WARDEN_CONFIG.layers).toEqual({ jev: false, llm: false });
