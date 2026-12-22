@@ -6069,7 +6069,8 @@ int	14.4	packages/app/tests/integration/neo-specimen.visual.test.ts
 int	23.5	packages/app/tests/integration/new-ferret-add-login.visual.test.ts
 int	33.9	packages/app/tests/integration/no-side-bar.visual.test.ts
 int	4.6	packages/app/tests/integration/notification-open.test.ts
-int	25.8	packages/app/tests/integration/onboarding-e2e.visual.test.ts
+int	7.0	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
+int	18.0	packages/app/tests/integration/onboarding-e2e.visual.test.ts
 int	13.9	packages/app/tests/integration/panel-resize.visual.test.ts
 int	19.4	packages/app/tests/integration/phone-drawer-list.visual.test.ts
 int	66.4	packages/app/tests/integration/phone-resume-header.visual.test.ts
