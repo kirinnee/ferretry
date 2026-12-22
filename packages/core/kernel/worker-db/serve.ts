@@ -31,10 +31,31 @@ export interface ServeOptions {
   readonly schema?: readonly string[];
 }
 
-declare const self: {
-  onmessage: ((event: MessageEvent<WireRequest>) => void) | null;
+/** Where the messages come and go: the worker thread's own global, or the test host's stand-in for it. */
+export interface DbScope {
+  onmessage: ((event: { readonly data: WireRequest }) => void) | null;
   postMessage(message: WireReply): void;
-};
+}
+declare const self: DbScope;
+
+let taking: ((options: ServeOptions) => void) | undefined;
+/**
+ * The options a worker module serves with, for a host that runs the database in its own thread (the test host): `load`
+ * imports the module, and its one `serveWorkerDb` call is answered here instead of opening anything. One load at a time.
+ */
+export async function takeServed(load: () => Promise<void>): Promise<ServeOptions> {
+  let taken: ServeOptions | undefined;
+  taking = options => {
+    taken = options;
+  };
+  try {
+    await load();
+  } finally {
+    taking = undefined;
+  }
+  if (taken === undefined) throw new TypeError('the module made no serveWorkerDb call');
+  return taken;
+}
 
 /**
  * Opens the file and starts answering. Posts `ready` first; a damaged file posts `ready` with the failure and stays silent.
@@ -42,6 +63,10 @@ declare const self: {
  * nothing else, so the check proves the program loads in this build without touching any state.
  */
 export function serveWorkerDb(options: ServeOptions): void {
+  if (taking !== undefined) {
+    taking(options);
+    return;
+  }
   if (isProbeStart()) {
     const probe = self as unknown as {
       onmessage: ((event: MessageEvent<unknown>) => void) | null;
@@ -52,11 +77,23 @@ export function serveWorkerDb(options: ServeOptions): void {
     };
     return;
   }
+  serveOn(self, undefined, options);
+}
+
+/** Opens the file `data` grants and answers on `scope`; the answer lets the file go, for a scope that ends without `close`. */
+export function serveOn(scope: DbScope, data: unknown, options: ServeOptions): () => void {
   let db: SqliteHandle;
+  let open = false;
+  const release = (): void => {
+    if (!open) return;
+    open = false;
+    db.close();
+  };
   let upgrade: UpgradeRun | undefined;
   let tail: TailRun;
   try {
-    db = workerState().sqlite(options.def, options.name);
+    db = workerState(data).sqlite(options.def, options.name);
+    open = true;
     // WAL + NORMAL: a commit is atomic and the file never corrupts; only a power cut may lose the newest commits, and a
     // lost commit loses its request row and its outbox row together, so a retry replays cleanly.
     db.run('PRAGMA synchronous = NORMAL');
@@ -70,22 +107,23 @@ export function serveWorkerDb(options: ServeOptions): void {
     upgrade = opened.run;
     tail = opened.tail;
   } catch (error) {
-    self.postMessage({ kind: 'ready', failure: failureOf(error) });
-    return;
+    scope.postMessage({ kind: 'ready', failure: failureOf(error) });
+    return release;
   }
-  self.onmessage = event => {
+  scope.onmessage = event => {
     if ((event.data as { op?: unknown }).op === 'close') {
       // CORE-80: the file is released HERE, before `closed`, not when the thread is later found gone.
-      self.onmessage = null;
-      db.close(); // a handle that will not close ends this thread by its error; the client then sees the exit
-      self.postMessage({ kind: 'closed' });
+      scope.onmessage = null;
+      release(); // a handle that will not close ends this thread by its error; the client then sees the exit
+      scope.postMessage({ kind: 'closed' });
       return;
     }
-    self.postMessage(answerRequest(db, event.data as WireRequest, sharedClockMs(), upgrade, tail));
+    scope.postMessage(answerRequest(db, event.data, sharedClockMs(), upgrade, tail));
   };
-  self.postMessage({
+  scope.postMessage({
     kind: 'ready',
     ...(upgrade?.active === true ? { upgrading: true, percent: upgradeProgress(db, upgrade) } : {}),
     ...(tailPending(tail) ? { tail: true } : {}),
   });
+  return release;
 }
