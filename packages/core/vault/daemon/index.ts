@@ -81,6 +81,7 @@ import {
   SecretExportService,
   SecretImportService,
 } from './lib/secrets/clone.ts';
+import { cloneAuditDrafts } from './lib/secrets/clone-audit.ts';
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
@@ -280,37 +281,9 @@ export default implementDaemon(manifest, {
       const provider = ctx.hooks.provider(SecretCloneParts, 'accounts');
       return provider === 'unavailable' ? undefined : provider;
     };
-    // A copy leaves one summary record by import id, and one per account by handle (a record's text is short): names and counts only.
+    // A copy leaves one summary record by import id, and one per account by handle (`cloneAuditDrafts`): names and counts only.
     const auditClone: CloneAudit = record => {
-      const event = auditKind(record.direction === 'export' ? 'secrets.used' : 'secrets.changed');
-      const action = record.direction === 'export' ? 'clone-export' : 'clone-import';
-      const names = (list: readonly string[]): string => list.join(',').slice(0, 160) || 'none';
-      const note = (subject: string, detail: Record<string, string | number | boolean>): void => {
-        void ctx.needs.gate
-          .audit({
-            event,
-            actor: { kind: 'host' },
-            subject,
-            outcome: record.incomplete === true ? 'failed' : 'succeeded',
-            detail: { action, importId: record.importId, ...detail },
-          })
-          .catch(() => undefined);
-      };
-      note(record.importId, {
-        peer: record.peer,
-        secrets: record.secrets,
-        ...(record.accounts === undefined ? {} : { accounts: record.accounts.length, seeds: record.seeds === true }),
-        ...(record.accountsSkipped === undefined ? {} : { accountsSkipped: record.accountsSkipped }),
-        // A copy that stopped part-way says so, with the handles that are here and the secrets that are not (a record's text is short).
-        ...(record.incomplete === true
-          ? {
-              incomplete: true,
-              accountsFiled: names(record.accounts ?? []),
-              secretsNotFiled: names(record.secretsNotFiled ?? []),
-            }
-          : {}),
-      });
-      for (const id of record.accounts ?? []) note(id, { account: true });
+      for (const draft of cloneAuditDrafts(record)) void ctx.needs.gate.audit(draft).catch(() => undefined);
     };
     const imports = new SecretImportService({
       crypto,
