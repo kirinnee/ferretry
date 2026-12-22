@@ -16,7 +16,7 @@ import {
   STYLE_IDS,
   type ThemeMode,
   tokenMap,
-} from '@ferretry/app/testing/theme-colours';
+} from '@ferretry/app/testing';
 import type { TimeKind } from '../../../contract/index.ts';
 import { DASHED_KINDS, HOLLOW_KINDS, KIND_TONE } from '../../../app/features/time/time-model.ts';
 
