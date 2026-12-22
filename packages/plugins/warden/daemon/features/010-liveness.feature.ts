@@ -121,15 +121,9 @@ function register({
           const nudgeAllowed = config.enabled && config.mayActAlone.nudge;
           const events = await liveness.tick({ nudgeAllowed, interrupted: await late.service.interrupted() });
           // Asked again INSIDE the serialized section, right before anything is typed, pressed or stopped.
-          const result = await late.loop.exclusive(async () => {
-            if (await late.outage.offlineNow()) return { nudges: [], frozen: false };
-            const allowed = await Promise.all(
-              events.map(async event =>
-                event.kind === 'nudge' && (await late.outage.pickupOwns?.(event.sessionId)) ? undefined : event,
-              ),
-            );
-            return await late.service.reflex(allowed.filter(event => event !== undefined));
-          });
+          const result = await late.loop.exclusive(async () =>
+            (await late.outage.offlineNow()) ? { nudges: [], frozen: false } : await late.service.reflex(events),
+          );
           // What Mailbox said of each nudge: step 3 may follow only one that was delivered to this launch.
           for (const nudge of result.nudges) liveness.nudgeSent(nudge.sessionId, nudge.sendId, nudge.delivered);
           if (result.frozen) late.loop.trigger();

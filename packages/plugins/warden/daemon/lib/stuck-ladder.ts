@@ -8,7 +8,7 @@ import type { InterruptEpisode, WardenRuntimeState } from './state.ts';
 import { isoFromMs } from './time.ts';
 import { type WardenRemedyPort } from './remedy.ts';
 import { clampRetry, clampRestarts, recordTry, restartAllowed, withRestart, waitLeftMs } from './fix-ladder.ts';
-import { runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
+import { type PickupNudge, runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
 import { LadderClock } from './fix-ladder-clock.ts';
 export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 export type LadderAct = 'nudge' | 'interrupt' | 'message' | 'restart' | 'stop';
@@ -125,7 +125,7 @@ export class WardenStuckLadder {
     message?: string,
     cause?: 'loop',
     judgedLaunch?: string,
-    pickup?: NonNullable<LadderProof['pickup']>,
+    pickup?: PickupNudge,
   ) {
     write = this.writing(write);
     const timed = await this.clock(state, write);

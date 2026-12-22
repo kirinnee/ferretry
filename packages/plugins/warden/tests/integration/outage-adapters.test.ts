@@ -1,4 +1,3 @@
-import { WARDEN_PICKUPS } from '../../contract/outages.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { FetchPort } from '@ferretry/kernel/contract';
@@ -139,33 +138,4 @@ describe('the provider probe', () => {
     );
     should(await probe.reaches('api.example.com')).equal('unclear');
   });
-});
-
-it('keeps pickup reservations and receipts separate from late or replaced network history', async () => {
-  const state = wardenState();
-  const history = new StateOutageStore(state);
-  const pickup = new StateOutageStore(state, WARDEN_PICKUPS);
-  const cut = {
-    since: 100,
-    until: 200,
-    waveAt: 200,
-    pickups: [{ ferret: 'f1', launch: 'l1', endedAt: 150, sendId: 'stable', attemptedAt: 200 }],
-  };
-  await pickup.update(() => [cut]);
-  await history.update(() => [{ since: 1, until: 2 }]);
-  await history.update(rows => beginOutage(rows, 300));
-  await history.update(rows => endOutage(rows, 400));
-  should(await pickup.read()).eql([cut]);
-  await pickup.update(rows =>
-    rows.map(row => ({
-      ...row,
-      pickedUp: ['f1'],
-      pickups: row.pickups?.map(p => ({ ...p, accepted: true as const })),
-    })),
-  );
-  should(await history.read()).eql([
-    { since: 1, until: 2 },
-    { since: 300, until: 400 },
-  ]);
-  should((await pickup.read())[0]?.pickups?.[0]?.accepted).be.true();
 });

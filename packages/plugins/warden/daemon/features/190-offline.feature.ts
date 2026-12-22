@@ -1,16 +1,18 @@
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { PROVIDER_HOSTS, WARDEN_PICKUPS } from '../../contract/outages.ts';
+import { PROVIDER_HOSTS } from '../../contract/outages.ts';
 import { ProviderProbe, StateOutageStore } from '../adapters/index.ts';
-import { Connectivity, type OutageGate, type OutageStore } from '../lib/connectivity.ts';
+import { Connectivity, type OutageGate } from '../lib/connectivity.ts';
 import { hasOpenQuestion } from '../fleet.ts';
-import { OutagePickup, pickupOwnsTurn, type PickupGate, type PickupReading } from '../lib/outage-pickup.ts';
+import { OutagePickup, type PickupReading } from '../lib/outage-pickup.ts';
 import { instantMs } from '../lib/time.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import { scalars, type WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
+/** While the verdict is in an outage the one connectivity test is run again this often, so the outage can end. */
 const OUTAGE_TICK_SECONDS = 30;
+/** Every pick-up read is bounded; a late answer grants no authority to act. */
 const READ_BOUND_MS = 5_000;
 
 function register({
@@ -38,7 +40,6 @@ function register({
   | 'late'
 >) {
   let stopped: () => boolean = () => true;
-  /** Every external pick-up read is bounded; a late answer grants no authority to act. */
   const bounded = async <T>(work: () => Promise<T>, ms = READ_BOUND_MS): Promise<T> => {
     let cancel = (): void => {};
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -50,14 +51,6 @@ function register({
       cancel();
     }
   };
-  const rawStore = new StateOutageStore(kernel.state, WARDEN_PICKUPS);
-  const store: OutageStore = {
-    read: async () => await bounded(() => rawStore.read()),
-    update: async change => {
-      const expiresAt = nowMs() + READ_BOUND_MS;
-      return await bounded(() => rawStore.update(rows => (stopped() || nowMs() >= expiresAt ? rows : change(rows))));
-    },
-  };
   const probe = new ProviderProbe(kernel.fetch, kernel.clock);
   const connectivity = new Connectivity({
     probe: async (host, signal) => await probe.reaches(host, signal),
@@ -68,33 +61,13 @@ function register({
     journal: (type, data) => kernel.log.info(type, scalars(data)),
     armed: () => !stopped(),
   });
-  // Every outward act reads this shared verdict; its network ledger is history only.
-  const outage: OutageGate & PickupGate = {
+  // THE ONE QUESTION of every act (the ladder, the stop check, the done check, the moves, the revives, the sweep's investigators and
+  // remedies, the report-overdue nudge): asked inside the act's own serialized section, right before it acts. The ledger is history.
+  const outage: OutageGate = {
     offlineKnown: () => connectivity.offlineKnown(),
     recentCut: () => connectivity.recentCut(),
     offlineNow: async () => await connectivity.offlineNow(),
     silenceFloor: async () => await connectivity.silenceFloor(),
-    pickupOwns: async ferret => {
-      try {
-        return await bounded(async () => {
-          const id = ferret as FerretId;
-          const prompt = await ferrets.prompt?.(id);
-          const launch = await ferrets.handle(id);
-          const endedAt = prompt?.turnState === 'your-turn' ? instantMs(prompt.turnStateAt) : undefined;
-          const rows = await store.read();
-          if (pickupOwnsTurn(rows, ferret, endedAt, nowMs(), launch)) return true;
-          // Past the pickup window, reconcile an unmarked receipt BEFORE allowing the ordinary ladder.
-          for (const pending of rows.flatMap(row => row.pickups ?? [])) {
-            if (pending.ferret !== ferret || pending.launch !== launch || pending.endedAt !== endedAt) continue;
-            const receipt = await conversation.sendRecord(id, pending.sendId);
-            if (receipt !== undefined && receipt.withdrawn !== true) return true;
-          }
-          return false;
-        });
-      } catch {
-        return true;
-      }
-    },
   };
 
   const read = async (id: string): Promise<PickupReading | undefined> =>
@@ -137,7 +110,6 @@ function register({
     });
   const pickup = new OutagePickup({
     recentCut: () => late.outage.recentCut(),
-    outages: store,
     fleet: async () =>
       await bounded(async () =>
         (await ferrets.list())
@@ -160,23 +132,25 @@ function register({
         const record = await conversation.sendRecord(id as FerretId, sendId);
         return record !== undefined && record.withdrawn !== true;
       }),
-    deliver: async (reading, sendId, confirm) => {
+    deliver: async (reading, sendId, authority) => {
       const state = parseWardenRuntimeState(await bounded(() => late.stuckPorts.state.read()));
       const launch = await bounded(() => launchKey(reading.id));
-      if (launch === undefined || !(await confirm())) throw new Error('pick-up admission refused');
-      // Exactly the ordinary reflex nudge path: its gates, bookkeeping, remedy and Mailbox delivery semantics.
+      if (launch === undefined) throw new Error('pick-up admission refused');
+      // A fenced attempt (past its deadline) can no longer write: it would overwrite what the sweep wrote since.
+      const write = async (next: typeof state): Promise<void> => {
+        if (authority.open()) await late.stuckPorts.state.write(next);
+      };
+      // Exactly the ordinary reflex nudge path (its gates, bookkeeping, remedy and Mailbox delivery semantics); the
+      // pick-up's confirmation is carried into it and runs last, right before the Mailbox submit.
       if (late.stuckLadder !== undefined) {
-        const pass = await late.stuckLadder.nudge(
-          reading.id,
-          state,
-          async next => await late.stuckPorts.state.write(next),
-          'continue',
-          undefined,
-          launch,
-          { sendId, endedAt: reading.endedAt! },
-        );
+        const pass = await late.stuckLadder.nudge(reading.id, state, write, 'continue', undefined, launch, {
+          sendId,
+          endedAt: reading.endedAt!,
+          confirm: authority.confirm,
+        });
         if (pass.receipt === undefined || pass.act?.outcome === 'failed') throw new Error('ladder refused pick-up');
       } else {
+        if (!(await authority.confirm())) throw new Error('pick-up admission refused');
         const receipt = await remedies.nudgeReceipt?.(reading.id, 'continue', sendId);
         if (receipt === undefined) throw new Error('nudge receipt unavailable');
       }
@@ -184,24 +158,27 @@ function register({
     // A closed memory cut proves a host answered. Admissions read the ordinary gate; unknown remains fail-open.
     onlineNow: async () => !(await late.outage.offlineNow()),
     exclusive: async work => await late.loop.exclusive(async () => await work(() => !stopped())),
+    after: (ms, action) => kernel.clock.after(milliseconds(ms), action),
     armed: () => !stopped(),
     nowMs,
   });
 
+  // ONE timer, never overlapping: while the verdict has seen an outage begin and not end, the test again (it is what ends it).
   let ticking = false;
   const tick = async (): Promise<void> => {
     if (ticking || stopped()) return;
     ticking = true;
     try {
       if (connectivity.inOutage()) await connectivity.retest();
-      // Bulk fleet/surface reads and probes never hold the sweep lane. Each individual delivery takes it briefly.
+      // Bulk fleet/surface reads and probes never hold the sweep lane. Each admission takes it briefly, under a deadline.
       await pickup.batch();
     } catch {
-      /* Nothing here may take a sweep down. The next tick tries again. */
+      // The next tick tries again; nothing here may take a sweep down.
     } finally {
       ticking = false;
     }
   };
+
   return {
     bindings: { outage },
     lifecycleOrder: 99,

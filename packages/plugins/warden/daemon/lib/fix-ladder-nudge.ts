@@ -4,7 +4,7 @@ import type { LadderNudge } from '../../contract/state.ts';
 import type { NudgeStatus, NudgeReceipt } from './remedy.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
 import { NUDGE_BUDGET, recordTry, waitLeftMs } from './fix-ladder.ts';
-import type { LadderProof, StuckLadderPorts } from './stuck-ladder.ts';
+import type { StuckLadderPorts } from './stuck-ladder.ts';
 import type { WardenRuntimeState } from './state.ts';
 import type { WardenAction } from './protocol.ts';
 type Write = (state: WardenRuntimeState) => Promise<void>;
@@ -116,14 +116,14 @@ export async function runLadderNudge(
   write: Write,
   message = REFLEX_NUDGE_MESSAGE,
   cause?: 'loop',
-  pickup?: NonNullable<LadderProof['pickup']>,
+  pickup?: PickupNudge,
 ): Promise<NudgePass> {
+  if (pickup !== undefined) return await runPickupNudge(ports, id, start, write, message, pickup);
   const now = ports.nowMs(),
     at = new Date(now).toISOString();
   const launch = await ports.launch(id).catch(() => undefined);
   if (launch === undefined || start.recoveryEpisodes?.[id] !== undefined) return { state: start };
-  // The pickup planner reconciles receipts before calling and owns retries under its same Mailbox id.
-  const before = pickup === undefined ? start.recoveryNotes?.[id] : undefined;
+  const before = start.recoveryNotes?.[id];
   if (before !== undefined && (before.closed || before.leadOwed || before.told)) return { state: start };
   const same = before?.launch === launch ? before : undefined;
   if (same !== undefined && same.delivery !== 'not-delivered')
@@ -133,13 +133,7 @@ export async function runLadderNudge(
     };
   if (waitLeftMs(start.recoveryDelays?.[id], now) > 0) return { state: start };
   if ((same?.tries ?? 0) >= NUDGE_BUDGET) return { state: start };
-  const proof = {
-    at: same?.at ?? at,
-    launch,
-    phase: 'intended' as const,
-    ...(cause === undefined ? {} : { cause }),
-    ...(pickup === undefined ? {} : { pickup }),
-  };
+  const proof = { at: same?.at ?? at, launch, phase: 'intended' as const, ...(cause === undefined ? {} : { cause }) };
   const planned: LadderNudge = same ?? {
     at,
     lastAt: at,
@@ -147,10 +141,9 @@ export async function runLadderNudge(
     tries: 0,
     phase: 'failed',
     delivery: 'not-delivered',
-    sendId: pickup?.sendId ?? `warden-nudge:${id}:${launch}:${at}:try-1`,
+    sendId: `warden-nudge:${id}:${launch}:${at}:try-1`,
     message,
     ...(cause === undefined ? {} : { cause }),
-    ...(pickup === undefined ? {} : { closed: true }),
   };
   const early = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
   const retry = {
@@ -167,10 +160,8 @@ export async function runLadderNudge(
     message,
     phase: 'intended',
     delivery: 'unknown',
-    sendId: pickup?.sendId ?? `warden-nudge:${id}:${launch}:${same?.at ?? at}:try-${tries}`,
+    sendId: `warden-nudge:${id}:${launch}:${same?.at ?? at}:try-${tries}`,
     ...(cause === undefined ? {} : { cause }),
-    // Pickup owns this turn's reconciliation and retry window; it must not start a separate stuck-ladder escalation.
-    ...(pickup === undefined ? {} : { closed: true }),
   };
   let state = await put(retry, id, row, write);
   const late = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
@@ -205,6 +196,76 @@ export async function runLadderNudge(
       state,
       receipt: { delivered: false, sendId: row.sendId, state: 'unknown' },
       act: { ...base, outcome: 'failed', detail: 'Nudge delivery is unknown; this attempt will not be sent again.' },
+    };
+  }
+}
+
+/** What a pick-up carries into the ladder: its identity, and the LAST check, run immediately before the Mailbox submit. */
+export interface PickupNudge {
+  readonly sendId: string;
+  readonly endedAt: number;
+  confirm(): Promise<boolean>;
+}
+
+/**
+ * The pick-up's one nudge of an ENDED turn: the same gates, intent write, remedy and Mailbox delivery as the ordinary
+ * path, plus the pick-up's own confirmation after the late gate. Whatever happens it leaves the ferret's ordinary
+ * recovery rows exactly as it found them, so a later frozen turn on the same launch is nudged by the ordinary ladder.
+ */
+async function runPickupNudge(
+  ports: StuckLadderPorts,
+  id: string,
+  start: WardenRuntimeState,
+  write: Write,
+  message: string,
+  pickup: PickupNudge,
+): Promise<NudgePass> {
+  const at = new Date(ports.nowMs()).toISOString();
+  const launch = await ports.launch(id).catch(() => undefined);
+  if (launch === undefined || start.recoveryEpisodes?.[id] !== undefined) return { state: start };
+  const proof = { at, launch, phase: 'intended' as const, pickup: { sendId: pickup.sendId, endedAt: pickup.endedAt } };
+  if ((await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made')) !== undefined)
+    return { state: start };
+  const row: LadderNudge = {
+    at,
+    lastAt: at,
+    launch,
+    tries: 1,
+    message,
+    phase: 'intended',
+    delivery: 'unknown',
+    sendId: pickup.sendId,
+    closed: true,
+  };
+  const intent = await put(start, id, row, write);
+  // Settled either way: the intent row is removed and any ordinary row of this ferret is put back as it was.
+  const settled = async (state: WardenRuntimeState): Promise<WardenRuntimeState> => {
+    const { [id]: _intent, ...notes } = state.recoveryNotes ?? {};
+    const prior = start.recoveryNotes?.[id];
+    const next = { ...state, recoveryNotes: { ...notes, ...(prior === undefined ? {} : { [id]: prior }) } };
+    await write(next);
+    return next;
+  };
+  const late = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
+  // The pick-up's own confirmation is the LAST check: after the intent write and the ordinary gate, right before the submit.
+  if (late !== undefined || !(await pickup.confirm().catch(() => false))) return { state: await settled(intent) };
+  const base = { at, sessionId: id, action: 'nudge' as const, by: 'warden' as const, actor: 'auto' as const };
+  try {
+    const send = ports.remedies.nudgeReceipt;
+    if (send === undefined) throw Error('delivery cannot be read');
+    const receipt = await send.call(ports.remedies, id, message, pickup.sendId);
+    const delivery = receipt.state ?? (receipt.delivered ? 'delivered' : 'unknown');
+    return {
+      state: await settled(intent).catch(() => intent),
+      receipt: { ...receipt, sendId: pickup.sendId, state: delivery },
+      act: { ...base, outcome: 'done', detail: 'Picked up once after the outage.' },
+    };
+  } catch {
+    // Unknown, not proof of non-delivery: the pick-up reconciles this exact id and never sends under another.
+    return {
+      state: await settled(intent).catch(() => intent),
+      receipt: { delivered: false, sendId: pickup.sendId, state: 'unknown' },
+      act: { ...base, outcome: 'failed', detail: 'Pick-up delivery is unknown; this attempt will not be sent again.' },
     };
   }
 }
