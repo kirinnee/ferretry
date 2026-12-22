@@ -627,7 +627,7 @@ describe('the write chain never stays rejected', () => {
     const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
     try {
       const first = await writer.append(entry({ n: 1, recordId: broken }));
-      expect(first.ok).toBe(false);
+      expect(first).toMatchObject({ ok: false, error: { kind: 'unstorable' } });
       const second = await writer.append(entry({ n: 2, ferret: ferret('elm') }));
       expect(second).toMatchObject({ ok: true, value: { outcome: 'appended' } });
       expect(logRows(db).map(row => `${row.ferret}:${row.record_id}`)).toEqual(['elm:r2']);
@@ -636,20 +636,20 @@ describe('the write chain never stays rejected', () => {
     }
   });
 
-  test('every writer of a throwing batch settles, and its fenced group refuses the rest of its ingest', async () => {
-    const { db, writer } = rig({ ...BATCH_LIMITS, events: 2 });
+  test("one ferret's throwing line in a SHARED batch does not fail its neighbours: they are stored, only it is unstorable", async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 3 });
     try {
       const group = {};
       const results = await Promise.all([
-        writer.append(entry({ n: 1 }), group),
-        writer.append(entry({ n: 2, recordId: broken }), group),
+        writer.append(entry({ n: 1, ferret: ferret('oak'), recordId: broken }), group),
+        writer.append(entry({ n: 2, ferret: ferret('elm') })),
+        writer.append(entry({ n: 3, ferret: ferret('oak') }), group),
       ]);
-      expect(results.map(result => result.ok)).toEqual([false, false]);
-      const third = writer.append(entry({ n: 3 }), group);
-      const fourth = writer.append(entry({ n: 4 }));
-      await writer.flush();
-      expect((await third).ok).toBe(false);
-      expect((await fourth).ok).toBe(true);
+      expect(results[0]).toMatchObject({ ok: false, error: { kind: 'unstorable' } });
+      expect(results[1]).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      // The unstorable line does not fence the rest of its own ingest either: the next line of the group goes in.
+      expect(results[2]).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      expect(logRows(db).map(row => `${row.ferret}:${row.record_id}`)).toEqual(['elm:r2', 'oak:r3']);
     } finally {
       db.raw.close();
     }

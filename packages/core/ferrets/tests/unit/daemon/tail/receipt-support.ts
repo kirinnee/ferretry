@@ -5,11 +5,21 @@ import { createTailLogWriter, type BatchLimits } from '../../../../daemon/lib/ta
 import { clock, ferret, logRows, sqliteDouble } from '../tail-log/support.ts';
 import { literalMasker } from './masking.ts';
 
+/** Whether any parameter of a mutation holds `word` (a body travels as text or as bytes). */
+const names = (mutation: Mutation, word: string): boolean =>
+  mutation.statements.some(statement =>
+    (statement.params ?? []).some(param =>
+      typeof param === 'string'
+        ? param.includes(word)
+        : param instanceof Uint8Array && Buffer.from(param).toString('utf8').includes(word),
+    ),
+  );
+
 export const subject = (output: (input: TranslatorInput<never>) => Partial<TranslatorOutput>, limits?: BatchLimits) => {
   const db = sqliteDouble();
   const time = clock();
   /** The next `n` batches that carry a row are COMMITTED, and then their reply is lost (a timeout): the writer retries, and is told `replayed`. */
-  const lose = { replies: 0, checkpoints: 0, heads: 0 };
+  const lose = { replies: 0, checkpoints: 0, heads: 0, poison: undefined as string | undefined };
   const lossy = {
     read: (async (sql, params) => {
       if (lose.heads > 0 && sql.startsWith('SELECT epoch, v')) {
@@ -19,6 +29,8 @@ export const subject = (output: (input: TranslatorInput<never>) => Partial<Trans
       return db.read(sql, params);
     }) as typeof db.read,
     mutate: async (mutation: Mutation): Promise<DbResult<MutationAnswer>> => {
+      // A mutation that names the poison THROWS (a line the store cannot take), whatever the batch it shares.
+      if (lose.poison !== undefined && names(mutation, lose.poison)) throw new RangeError('poisoned');
       const answer = await db.mutate(mutation);
       if (
         lose.replies > 0 &&

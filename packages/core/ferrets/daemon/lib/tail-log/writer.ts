@@ -22,7 +22,7 @@ import {
   SELF_CALLER,
   requestDigest,
 } from '@ferretry/kernel/worker-db';
-import { err, milliseconds, ok } from '@ferretry/std';
+import { type Result, err, milliseconds, ok } from '@ferretry/std';
 import {
   RecordSentSchema,
   type FerretId,
@@ -94,13 +94,21 @@ export interface TailCheckpoint {
   }[];
 }
 
+/**
+ * Why an append failed. Every `DbFailure` is a failure of the store or of the request, and a later try may succeed. `unstorable`
+ * is the entry's OWN: building or committing a batch THROWS for this entry alone, even written by itself, so no retry can help and
+ * its neighbours are stored without it.
+ */
+export type TailLogFailure = DbFailure | { readonly kind: 'unstorable'; readonly message: string };
+export type TailAppendResult = Result<TailAppended, TailLogFailure>;
+
 export interface TailLogWriter {
   /** Reads the current head, including a write whose reply failed. A failed read fences the next ingest. */
   head(ferret: FerretId): Promise<DbResult<TailVersion | undefined>>;
   /** Repairs one historical log atomically before attach; source reads then start from zero. */
   ensureFormat(ferret: FerretId): Promise<boolean>;
   /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
-  append(entry: TailEntry, group?: object): Promise<DbResult<TailAppended>>;
+  append(entry: TailEntry, group?: object): Promise<TailAppendResult>;
   /** Atomically saves contiguous source progress, registers and later sightings on existing rows. Adds no row. */
   checkpoint(checkpoint: TailCheckpoint): Promise<DbResult<void>>;
   /** Writes what is queued now and answers when it is done. */
@@ -119,7 +127,7 @@ interface Pending {
   readonly entry: TailEntry;
   /** All rows of one ingest: after its first failed batch, no later batch may store its rows. */
   readonly group?: object;
-  readonly settle: (result: DbResult<TailAppended>) => void;
+  readonly settle: (result: TailAppendResult) => void;
 }
 
 const failed = (message: string): DbFailure => ({ kind: 'failed', message });
@@ -369,7 +377,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     }
   };
 
-  const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
+  const commitBatch = async (pendingBatch: readonly Pending[]): Promise<void> => {
     const batch = pendingBatch.filter(pending => {
       const failure = pending.group === undefined ? undefined : failures.get(pending.group);
       if (failure === undefined) return true;
@@ -428,6 +436,27 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     batch.forEach((pending, index) => {
       pending.settle(ok(outcomes[index] as TailAppended));
     });
+  };
+
+  /**
+   * A batch holds rows of several ferrets, so a throw while building or committing it must not fail the rest: the batch is written
+   * again one entry at a time (a receipt makes a repeat of what did commit a duplicate or a replay), and only an entry that throws
+   * ALONE is answered `unstorable`. A failure that is the store's, not a throw, is the whole batch's as before.
+   */
+  const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
+    try {
+      await commitBatch(pendingBatch);
+      return;
+    } catch {
+      // Fall through to one entry at a time.
+    }
+    for (const pending of pendingBatch) {
+      try {
+        await commitBatch([pending]);
+      } catch {
+        pending.settle(err({ kind: 'unstorable', message: 'this record cannot be stored' }));
+      }
+    }
   };
 
   /**
