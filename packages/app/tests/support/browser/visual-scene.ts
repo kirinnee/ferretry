@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 import { sharedChromium } from './chromium.ts';
+import { waitFor } from './wait-for.ts';
 import { sceneBuilder, sceneServerCommand } from './index.ts';
 import { type CellLike, cellWidth, isPhoneCell } from './visual-cells.ts';
 
@@ -185,6 +186,7 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
       const page = await context.newPage();
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
+      trackRequests(page);
       const run: VisualRun = {
         origin,
         errors,
@@ -232,6 +234,30 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
   };
 }
 
+/** What a page has asked its server for and not yet got back, and when it last heard from it. */
+interface RequestTracker {
+  readonly pending: Set<string>;
+  last: number;
+}
+const trackers = new WeakMap<Page, RequestTracker>();
+const trackRequests = (page: Page): RequestTracker => {
+  const known = trackers.get(page);
+  if (known !== undefined) return known;
+  const tracker: RequestTracker = { pending: new Set(), last: Date.now() };
+  const done = (url: string) => {
+    tracker.pending.delete(url);
+    tracker.last = Date.now();
+  };
+  page.on('request', request => {
+    tracker.pending.add(request.url());
+    tracker.last = Date.now();
+  });
+  page.on('requestfinished', request => done(request.url()));
+  page.on('requestfailed', request => done(request.url()));
+  trackers.set(page, tracker);
+  return tracker;
+};
+
 export interface SettledOptions {
   /** The page IS the loading state under test (a test that judges a spinner on purpose): do not wait for loading marks to go. */
   readonly loading?: boolean;
@@ -250,6 +276,20 @@ export interface SettledOptions {
  * Replaces the 1,500 ms sleeps, which also let data arrive.
  */
 export async function settled(page: Page, options: SettledOptions = {}): Promise<void> {
+  const tracker = trackRequests(page);
+  const within = options.within ?? 10_000;
+  /** The page's own requests (a lazy module, a stylesheet) are answered and none has come for 100 ms: a late chunk is content too. */
+  const quietWire = () =>
+    waitFor(
+      () => (tracker.pending.size === 0 && Date.now() - tracker.last >= 100 ? true : undefined),
+      "the page's requests to finish",
+      {
+        within,
+        pollMs: 20,
+        evidence: () => `still waiting for: ${[...tracker.pending].slice(0, 4).join(' | ')}`,
+      },
+    );
+  await quietWire();
   await page.evaluate(
     async ({ loading, within }) => {
       const deadline = performance.now() + within;
@@ -318,6 +358,8 @@ export async function settled(page: Page, options: SettledOptions = {}): Promise
       await frame();
       await frame();
     },
-    { loading: options.loading === true, within: options.within ?? 10_000 },
+    { loading: options.loading === true, within },
   );
+  // What drew may itself have asked for more (a view mounts, then imports its parts): once more, so the last frame is the whole one.
+  await quietWire();
 }
