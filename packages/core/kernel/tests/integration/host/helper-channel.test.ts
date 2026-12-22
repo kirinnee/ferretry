@@ -105,6 +105,8 @@ interface RigOptions {
   helper?: BoundProgram;
   /** The daemon's own uid as the channel is told it (default: the real one). */
   uid?: number;
+  /** The clock the seal's tick wait reads (default: this machine's). */
+  now?: () => number;
 }
 
 /** A run folder as the caller writes it, a channel over it and, unless told not to, the seal. */
@@ -129,6 +131,7 @@ async function rig(
     facts: options.reader ?? facts,
     ...(options.parentWaitMs === undefined ? {} : { parentWaitMs: options.parentWaitMs }),
     ...(options.connectionMs === undefined ? {} : { connectionMs: options.connectionMs }),
+    ...(options.now === undefined ? {} : { now: options.now }),
   }).open(folder, {
     helper: options.helper ?? HELPER,
     server: SERVER,
@@ -152,6 +155,7 @@ async function rig(
   await folder.makeDirectory('bin');
   await folder.symlink(`bin/${NAME}`, channel.program);
   await folder.makeDirectory('docker-config');
+  await folder.makeDirectory('home');
   channel.serve(async request => {
     answered.push(request.server);
     return await answer();
@@ -165,6 +169,7 @@ const seal = async (channel: HelperChannel): Promise<void> =>
     directories: ['bin', 'docker-config'],
     helper: `bin/${NAME}`,
     files: [{ rel: 'docker-config/config.json', bytes: new TextEncoder().encode(CONFIG) }],
+    unsealed: ['home'],
   });
 
 interface DockerOptions {
@@ -623,6 +628,42 @@ describe('the sealed run folder', () => {
     expect([file.dev, file.ino]).toEqual([HELPER.identity?.device, HELPER.identity?.inode]);
     await r.channel.close();
     expect(() => readFileSync(r.folder.anchored('docker-config/config.json'))).toThrow();
+  });
+
+  test('ITEM 3: a name nobody declared, present before the seal, refuses it: in the run folder, in bin, in docker-config', async () => {
+    for (const where of ['stray', 'bin/stray', 'docker-config/cli-plugins']) {
+      const r = await rig({ sealed: false });
+      if (where.endsWith('cli-plugins')) mkdirSync(`${r.folder.path}/${where}`);
+      else writeFileSync(`${r.folder.path}/${where}`, 'x');
+      await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+      expect(await dockerWith(r).got).toBe('');
+      expect(r.refused).toEqual(['folder']);
+      expect(r.answered).toEqual([]);
+    }
+  });
+
+  test('ITEM 3: the caller\u2019s home is declared, and must be an empty real folder', async () => {
+    const sealedOk = await rig();
+    expect(await dockerWith(sealedOk).got).toBe(REPLY);
+    for (const spoil of ['missing', 'not empty', 'a link']) {
+      const r = await rig({ sealed: false });
+      const home = `${r.folder.path}/home`;
+      if (spoil === 'missing') rmSync(home, { recursive: true });
+      else if (spoil === 'not empty') writeFileSync(`${home}/x`, 'x');
+      else {
+        rmSync(home, { recursive: true });
+        symlinkSync(work, home);
+      }
+      await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+    }
+  });
+
+  test('ITEM 3: the clock-tick wait has an upper limit that refuses, and does not wait for it', async () => {
+    // A clock far behind the run folder\u2019s change times (set back after the write): the wait would be a minute.
+    const r = await rig({ sealed: false, now: () => Date.now() - 60_000 });
+    const started = performance.now();
+    await expect(seal(r.channel)).rejects.toThrow(/clock/u);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   test('seal(): a link to another program or a missing folder are refused', async () => {

@@ -71,3 +71,24 @@ test('a file replaced by a named pipe is refused at once, never waited for', asy
   if (outcome === 'hung') Bun.spawnSync(['sh', '-c', `: > '${fifo}'`], { timeout: 2000 });
   expect(outcome).toBe('refused');
 });
+
+test('list: the names a folder holds, from the held descriptor, never through a link; a closed folder, a file and a link refuse', async () => {
+  const f = await folder();
+  await f.makeDirectory('docker-config');
+  await f.writeFile('docker-config/config.json', 'x');
+  await f.writeFile('top', 'x');
+  expect([...(await f.list(''))].sort()).toEqual(['docker-config', 'top']);
+  expect(await f.list('docker-config')).toEqual(['config.json']);
+  await expect(f.list('top')).rejects.toThrow();
+  await expect(f.list('absent')).rejects.toThrow();
+  await expect(f.list('../x')).rejects.toThrow(TypeError);
+  const outside = mkdtempSync(join(tmpdir(), 'fy-scr-outside-'));
+  try {
+    await f.symlink('away', outside);
+    await expect(f.list('away')).rejects.toThrow();
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+  await f.close();
+  await expect(f.list('')).rejects.toThrow(/closed/u);
+});
