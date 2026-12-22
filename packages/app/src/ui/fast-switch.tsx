@@ -47,7 +47,7 @@ export interface FastSwitchProps {
   readonly ariaLabel?: string;
   readonly title?: string;
   readonly className?: string;
-  /** `chip` matches the composer's mono chips; `field` is a form control with a visible border. */
+  /** `chip` matches the composer's mono chips; `field` is a form control: the shared button, as tall as the ones beside it. */
   readonly variant?: 'chip' | 'field';
 }
 
@@ -73,10 +73,13 @@ export function FastSwitch({
       aria-label={`${ariaLabel}${marked?.aria ?? ''}`}
       aria-pressed={pressed}
       className={cn(
-        'mono inline-flex shrink-0 items-center gap-xs rounded-control text-chrome',
-        variant === 'chip' ? 'min-w-[44px] px-1' : 'border border-border-strong px-2 py-1',
-        pressed ? 'text-accent' : 'text-fg-soft hover:text-accent',
-        'disabled:cursor-not-allowed disabled:hover:text-fg-soft',
+        variant === 'field'
+          ? cn('kt-btn shrink-0', pressed && '!border-accent !text-accent')
+          : cn(
+              'mono inline-flex min-w-[44px] shrink-0 items-center gap-xs rounded-control px-1 text-chrome',
+              pressed ? 'text-accent' : 'text-fg-soft hover:text-accent',
+              'disabled:cursor-not-allowed disabled:hover:text-fg-soft',
+            ),
         className,
       )}
       data-fast-switch={pressed ? 'on' : 'off'}
@@ -86,8 +89,12 @@ export function FastSwitch({
       title={disabledReason ?? detail ?? marked?.title ?? title}
       type="button"
     >
-      <Zap aria-hidden="true" className={cn('shrink-0', pressed ? 'fill-current' : undefined)} size={11} />
-      <span>fast</span>
+      <Zap
+        aria-hidden="true"
+        className={cn('shrink-0', pressed ? 'fill-current' : undefined)}
+        size={variant === 'field' ? 16 : 11}
+      />
+      <span>{variant === 'field' ? 'Fast' : 'fast'}</span>
       {marked ? (
         <span aria-hidden="true" className="shrink-0 not-italic text-faint" data-switch-state={mark}>
           {marked.text}

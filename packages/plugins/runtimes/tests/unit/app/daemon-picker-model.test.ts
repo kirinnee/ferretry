@@ -48,13 +48,13 @@ const codexAccount = (overrides: Partial<Account> = {}): Account => ({
 });
 
 const usageRow = (overrides: Partial<UsageAccountView> = {}): UsageAccountView => ({
-  agent: 'claude-auto-atelier',
+  agent: 'claude-login',
   ...overrides,
 });
 
 describe('accountPickerOptions', () => {
-  it('joins quota by wrapper and health by the login it uses, and preserves the daemon order', () => {
-    const usage = [usageRow({ agent: 'claude-auto-atelier', fiveHourPercent: 21, atLimit: false })];
+  it('joins quota and health by the login a runtime uses, and preserves the daemon order', () => {
+    const usage = [usageRow({ agent: 'claude-login', fiveHourPercent: 21, atLimit: false })];
     const health = new Map([['claude-login', pickerHealth('claude-login')]]);
 
     const options = accountPickerOptions([claudeAccount(), codexAccount()], usage, health);

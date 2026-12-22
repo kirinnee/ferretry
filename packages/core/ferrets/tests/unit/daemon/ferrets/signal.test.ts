@@ -286,6 +286,51 @@ describe('signal done tells `ferret.done` once per launch', () => {
     await h.stop();
   });
 
+  test('an owner stop followed by a late done for that launch never certifies completion, even after restart', async () => {
+    const { heard, plugin } = doneListener();
+    let h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    try {
+      const id = await started(h);
+      expect((await h.request('POST', `/v1/ferrets/${id}/stop`, { body: {} })).status).toBe(200);
+      h = await h.restart();
+      expect((await say(h, id, { kind: 'done', message: 'late completion' }, id)).status).toBe(200);
+      await settle();
+      expect((await summary(h, id)).finishedAt).toBeUndefined();
+      expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(0);
+      expect(heard).toEqual([]);
+      expect(await h.provided(FerretsPort).summary(ferretId(id))).toBeUndefined();
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test.each([
+    ['straight after', false, false],
+    ['after a restart of the daemon', true, false],
+    ['sent at the same time', false, true],
+  ])('an automode help that failed the launch is never certified by a done %s', async (_when, restart, together) => {
+    const { heard, plugin } = doneListener();
+    let h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    try {
+      const id = await started(h, { mode: 'auto', prompt: 'do the work' });
+      const help = { kind: 'help', message: 'which database?' };
+      const done = { kind: 'done', message: 'late completion' };
+      if (together) await Promise.all([say(h, id, help, id), say(h, id, done, id)]);
+      else {
+        await say(h, id, help, id);
+        if (restart) h = await h.restart();
+        expect((await say(h, id, done, id)).status).toBe(200);
+      }
+      await settle();
+      expect((await summary(h, id)).finishedAt).toBeUndefined();
+      expect((await summary(h, id)).cause).toEqual({ kind: 'stopped' });
+      expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(0);
+      expect(heard).toEqual([]);
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('two concurrent deliveries are one event', async () => {
     const { heard, plugin } = doneListener();
     const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });

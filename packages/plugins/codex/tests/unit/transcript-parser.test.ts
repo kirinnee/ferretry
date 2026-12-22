@@ -364,6 +364,49 @@ describe('reasoning items', () => {
   });
 });
 
+test('a sealed thought and Codex’s own bookkeeping are nothing said and nothing missing', () => {
+  for (const payload of [
+    { type: 'reasoning', id: 'rs-1', summary: [], content: null, encrypted_content: 'invented-sealed' },
+    {
+      type: 'reasoning',
+      id: 'rs-2',
+      summary: [],
+      encrypted_content: 'invented-sealed',
+      internal_chat_message_metadata_passthrough: {},
+    },
+    {
+      type: 'additional_tools',
+      id: 'at-1',
+      role: 'developer',
+      tools: [{ type: 'namespace', name: 'invented', description: 'x', tools: [] }],
+    },
+    { type: 'configuration_update', reasoning: { effort: 'high' } },
+  ])
+    expect(item(payload)).toMatchObject({ events: [], issues: [], recognized: true });
+});
+
+test('a thought that is neither readable nor sealed, malformed bookkeeping and words it cannot carry are still issues', () => {
+  for (const payload of [
+    { type: 'reasoning', summary: [], content: null },
+    { type: 'reasoning', summary: [], content: null, encrypted_content: ' ' },
+    { type: 'reasoning', summary: [], content: null, encrypted_content: 7 },
+    { type: 'reasoning', summary: 'not a list', encrypted_content: 'invented-sealed' },
+    { type: 'reasoning', summary: [{ type: 'summary_text' }], encrypted_content: 'invented-sealed' },
+    { type: 'reasoning', summary: [], content: [{ type: 'x' }], encrypted_content: 'invented-sealed' },
+    { type: 'additional_tools', role: 'developer' },
+    { type: 'configuration_update' },
+    {
+      type: 'agent_message',
+      author: '/root',
+      recipient: '/root/helper',
+      content: [{ type: 'input_text', text: 'invented' }],
+    },
+  ]) {
+    const result = item(payload);
+    expect([result.events.length, result.issues.length]).toEqual([0, 1]);
+  }
+});
+
 describe('tool calls', () => {
   test('read the call id and name, and the arguments as the JSON they were sent as', () => {
     const result = item({

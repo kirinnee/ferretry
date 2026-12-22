@@ -1,14 +1,14 @@
 /**
- * "PROJECT" ON THE WHERE-IT-WORKS FIELD: the project the ferret will start in, drawn as a CHIP (name, its repository line,
- * a chevron). Tapping the chip opens the SAME switch sheet the project pages use (search, then Pinned, Recent and All; a
- * bottom sheet on a phone, a dialog elsewhere), so the composer picks a project the way every other screen does and a pin
- * made here is the pin made there. A row picks the project's folder. Beside the chip, the chosen project
- * offers "Link GitHub" (or "GitHub accounts" once linked): the same account-links editor the project pages use, with the same
- * passkey step-up, opened in place so a person starting a ferret never leaves the draft to link an account.
+ * "PROJECT" ON THE WORKS IN FIELD: the project the ferret will start in, drawn as a picker like the ones beside it (the name,
+ * muted on the same line its repository, a chevron). Pressing it opens the SAME switch sheet the project pages use (search,
+ * then Pinned, Recent and All; a bottom sheet on a phone, a dialog elsewhere), so New ferret picks a project the way every
+ * other screen does and a pin made here is the pin made there. A row picks the project's folder. Under the picker the chosen
+ * project offers "Link GitHub" (or "GitHub accounts" once linked): the same account-links editor the project pages use, with
+ * the same passkey step-up, opened in a dialog (a sheet on a phone) so a person starting a ferret never leaves the draft
+ * and the form does not move.
  */
 import { useLayoutMode } from '@ferretry/app/ui';
-import { ChevronDown, FolderOpen } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useState, useSyncExternalStore } from 'react';
 import type { ProjectInfo, ProjectsConnectAccount } from '../../contract/index.ts';
 import { ProjectAccountLinks } from '../features/create-project/account-links.tsx';
 import type { ProjectsClient } from '../lib/client.ts';
@@ -17,6 +17,8 @@ import { useProjectPins } from '../features/project-switch/pins-store.ts';
 import { ProjectSwitchSheet } from '../features/project-switch/project-switch-sheet.tsx';
 import { projectLine } from '../lib/project-line.ts';
 import type { ProjectsStore } from '../lib/projects-store.ts';
+import { WHERE_LINK, WhereControl } from './new-ferret-where-control.tsx';
+import { WhereSurface } from './new-ferret-where-surface.tsx';
 
 export interface WhereProjectProps {
   readonly client: ProjectsClient;
@@ -29,6 +31,8 @@ export interface WhereProjectProps {
   readonly id: string;
   readonly value: string;
   readonly onPick: (folder: string) => void;
+  /** The way to the other way of choosing, first in the line under the control. */
+  readonly other: ReactNode;
 }
 
 export function WhereProject({
@@ -40,6 +44,7 @@ export function WhereProject({
   id,
   value,
   onPick,
+  other,
 }: WhereProjectProps) {
   const [open, setOpen] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -51,43 +56,36 @@ export function WhereProject({
   const linked = (selected?.accounts ?? []).length > 0;
   return (
     <div data-new-ferret-where-project="">
-      {/* One row: the link sits beside the chip, so choosing a project never makes the form taller. */}
-      <div className="flex items-center gap-sm">
-        <button
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          className="kt-btn !h-14 min-h-[44px] max-w-full min-w-0 justify-start gap-sm py-1 text-left align-top"
-          data-where-project-chip={selected === undefined ? 'empty' : 'set'}
-          data-where-project-trigger=""
-          id={id}
-          onClick={() => setOpen(current => !current)}
-          type="button"
-        >
-          <FolderOpen aria-hidden="true" className="shrink-0 text-muted" size={16} />
-          <span className="grid min-w-0">
-            <span className={selected === undefined ? 'truncate text-muted' : 'truncate font-medium text-fg'}>
-              {selected?.name ?? 'Choose a project'}
-            </span>
+      <WhereControl
+        detail={selected === undefined ? undefined : projectLine(selected)}
+        id={id}
+        links={
+          <>
+            {other}
             {selected === undefined ? null : (
-              <span className="truncate text-meta font-normal text-muted" title={selected.path}>
-                {projectLine(selected)}
-              </span>
+              <button
+                aria-expanded={linking}
+                aria-haspopup="dialog"
+                className={WHERE_LINK}
+                data-where-link-github={selected.id}
+                onClick={() => setLinking(true)}
+                type="button"
+              >
+                {linked ? 'GitHub accounts' : 'Link GitHub'}
+              </button>
             )}
-          </span>
-          <ChevronDown aria-hidden="true" className="shrink-0 text-faint" size={16} />
-        </button>
-        {selected === undefined ? null : (
-          <button
-            aria-expanded={linking}
-            className="min-h-[44px] shrink-0 whitespace-nowrap text-meta font-medium text-muted underline hover:text-fg sm:min-h-[28px]"
-            data-where-link-github={selected.id}
-            onClick={() => setLinking(current => !current)}
-            type="button"
-          >
-            {linked ? 'GitHub accounts' : 'Link GitHub'}
-          </button>
-        )}
-      </div>
+          </>
+        }
+        marks={{
+          'data-where-project-chip': selected === undefined ? 'empty' : 'set',
+          'data-where-project-trigger': '',
+        }}
+        name={selected?.name}
+        onPress={() => setOpen(current => !current)}
+        open={open}
+        path={selected?.path ?? ''}
+        placeholder="Choose a project"
+      />
       <ProjectSwitchSheet
         open={open}
         onClose={() => setOpen(false)}
@@ -106,17 +104,23 @@ export function WhereProject({
           if (picked !== undefined) onPick(picked.path);
         }}
       />
-      {selected !== undefined && linking ? (
-        <div className="mt-1" data-where-link-panel={selected.id}>
-          <ProjectAccountLinks
-            client={client}
-            connect={{ provided: connectAccount }}
-            edit={{ projectId: selected.id, onSaved: () => void store.refresh().catch(() => {}) }}
-            project={selected}
-            startEditing={!linked}
-          />
-        </div>
-      ) : null}
+      <WhereSurface
+        onClose={() => setLinking(false)}
+        open={selected !== undefined && linking}
+        title={`GitHub accounts: ${selected?.name ?? ''}`}
+      >
+        {selected === undefined ? null : (
+          <div data-where-link-panel={selected.id}>
+            <ProjectAccountLinks
+              client={client}
+              connect={{ provided: connectAccount }}
+              edit={{ projectId: selected.id, onSaved: () => void store.refresh().catch(() => {}) }}
+              project={selected}
+              startEditing={!linked}
+            />
+          </div>
+        )}
+      </WhereSurface>
     </div>
   );
 }

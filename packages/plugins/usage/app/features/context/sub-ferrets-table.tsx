@@ -1,6 +1,8 @@
+import { useDataView } from '@ferretry/app/ui';
 import type { ContextAnalysis } from '../../../contract/index.ts';
 import { estimate, tokensText, usdText } from './format.ts';
 import { colourOfFerret } from './growth-chart.tsx';
+import { SubFerretsCool } from './sub-ferrets-cool.tsx';
 
 /**
  * WHAT A PACK HANDED DOWN AND GOT BACK: each helper's brief (the first message it was given) and result (what it reported when
@@ -8,11 +10,17 @@ import { colourOfFerret } from './growth-chart.tsx';
  * went on to use is not shown: a transcript read carries sizes, never text, and a guess from wording is not printed.
  */
 export function SubFerretsTable({ analysis }: { readonly analysis: ContextAnalysis }) {
+  const cool = useDataView() === 'cool';
   const { subFerrets, subFerretsTotal, members } = analysis;
   if (subFerrets.length === 0) return <p className="ctx-cap">This scope has no sub-ferrets.</p>;
   const parentName = (id: string): string => members.find(member => member.id === id)?.name ?? id;
   return (
     <div data-context-subferrets="">
+      {cool ? (
+        <div className="ctx-fig">
+          <SubFerretsCool analysis={analysis} />
+        </div>
+      ) : null}
       <table className="ctx-t ctx-narrow">
         <thead>
           <tr>
