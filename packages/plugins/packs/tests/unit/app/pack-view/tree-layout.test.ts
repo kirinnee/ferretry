@@ -290,10 +290,16 @@ describe('the ferrets above, and what the limit cut', () => {
   });
   it('after a branch opens shows its first child, and the pressed card too when both fit', () => {
     const wide = { width: 900, height: 400 };
+    // From far to the right (the cards are off to the left) and from far to the left (off to the right): the card that was pressed and
+    // its first child both end wholly inside, and the move is no bigger than that needs.
+    for (const x of [-1_500, 600, -300]) {
+      const shown = viewRevealing(laid, { x, y: 0, scale: 1 }, wide, 'f-tobi', 'f-mara');
+      expect(shown.x + at('f-tobi').x + at('f-tobi').w).toBeLessThanOrEqual(wide.width);
+      expect(shown.x + at('f-mara').x).toBeGreaterThanOrEqual(0);
+    }
+    const already = { x: 10, y: 0, scale: 1 };
+    expect(viewRevealing(laid, already, { width: 2_000, height: 400 }, 'f-tobi', 'f-mara').x).toBe(10);
     const far = { x: -300, y: 0, scale: 1 };
-    const shown = viewRevealing(laid, far, wide, 'f-tobi', 'f-mara');
-    expect(shown.x + at('f-tobi').x + at('f-tobi').w).toBeLessThanOrEqual(wide.width);
-    expect(shown.x + at('f-mara').x).toBeGreaterThanOrEqual(0);
     // On a phone only the child fits: it wins.
     const phone = { width: 380, height: 600 };
     const only = viewRevealing(laid, { x: 0, y: 0, scale: 1 }, phone, 'f-tobi', 'f-mara');

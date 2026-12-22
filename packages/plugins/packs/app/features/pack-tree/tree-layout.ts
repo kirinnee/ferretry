@@ -352,8 +352,8 @@ export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id
   if (child === undefined || keep === undefined) return followed;
   const span = (child.x + child.w - keep.x) * view.scale + 2 * MARGIN;
   if (span > viewport.width) return followed;
-  // The farthest it may move left keeps the child's right edge in; the farthest right keeps the pressed card's left edge in.
-  const lowest = viewport.width - MARGIN - (child.x + child.w) * view.scale;
-  const highest = MARGIN - keep.x * view.scale;
-  return { ...followed, x: Math.min(highest, Math.max(lowest, view.x)) };
+  // The pressed card's left edge must stay in (x at least this), and the child's right edge must come in (x at most that).
+  const least = MARGIN - keep.x * view.scale;
+  const most = viewport.width - MARGIN - (child.x + child.w) * view.scale;
+  return { ...followed, x: Math.max(least, Math.min(most, view.x)) };
 }
