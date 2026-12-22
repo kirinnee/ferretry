@@ -41,8 +41,8 @@ function authenticated(path: string, expectedPid: number): number {
   if (fd < 0) throw new AgentNotReady('SSH agent socket unavailable');
   try {
     // Connect must never block behind a replaced socket's backlog.
-    if (!switchFlag(fcntl, fd, CLOSE_ON_EXEC, true) || !switchFlag(fcntl, fd, NON_BLOCKING, true))
-      throw new AgentPeerMismatch();
+    const ready = switchFlag(fcntl, fd, CLOSE_ON_EXEC, true) && switchFlag(fcntl, fd, NON_BLOCKING, true);
+    if (!ready) throw new AgentPeerMismatch();
     const address = Buffer.alloc(darwin ? 106 : 110);
     // sockaddr_un starts with its length and family on macOS, and with a two-byte family on Linux. AF_UNIX is 1.
     address.set(darwin ? [address.length, 1] : [1, 0]);
