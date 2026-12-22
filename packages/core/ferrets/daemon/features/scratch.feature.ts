@@ -1,11 +1,16 @@
 import type { FerretId } from '@ferretry/kernel/contract';
-import { ScratchTrashRequestSchema, type FerretSummary, type FerretsApi } from '../../contract/index.ts';
+import {
+  ScratchTrashRequestSchema,
+  type FerretSummary,
+  type FerretsApi,
+  type TrashAuthorization,
+} from '../../contract/index.ts';
 import { StateScratchRegistry } from '../adapters/scratch/state-registry.ts';
 import { kernelScratchDisk } from '../adapters/scratch/kernel-disk.ts';
 import { scratchInUse } from '../adapters/scratch/scratch-use.ts';
 import { SCRATCH_ENDED_KEEP_MS } from '../lib/scratch/policy.ts';
 import type { OwnerFact, ScratchRoster } from '../lib/scratch/ports.ts';
-import { ScratchTrash } from '../lib/scratch/service.ts';
+import { type Blessed, ScratchTrash } from '../lib/scratch/service.ts';
 import { refuse } from '../lib/runtime/mounts/worktrees.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import type { FerretsFeature } from './types.ts';
@@ -116,7 +121,8 @@ export default {
           await trash.trash(ScratchTrashRequestSchema.parse(request), authorization).catch(refuse),
         listTrashedScratch: async () => await trash.list().catch(refuse),
         restoreScratch: async path => await trash.restore(path).catch(refuse),
-        purgeScratch: async (authorization, blessed) => await trash.purge(authorization, blessed).catch(refuse),
+        purgeScratch: async (authorization: TrashAuthorization, blessed?: Blessed) =>
+          await trash.purge(authorization, blessed).catch(refuse),
       },
     };
   },
