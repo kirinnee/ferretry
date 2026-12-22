@@ -3,6 +3,7 @@ import { boardReader } from '../board.ts';
 import { StateMachineMembers, StateWardenJevCheckLog } from '../adapters/index.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
 import { onceFiled } from '../lib/filed-reports.ts';
+import { fleetAccountHealth } from '../lib/fleet-account-health.ts';
 import { conversationStuckInbox, conversationStuckInput } from '../stuck-ports.ts';
 import { keptJobsSection } from '../lib/focus-task.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../lib/inbox-stuck-list.ts';
@@ -56,6 +57,7 @@ function register({
   readonly late: Pick<
     WardenBindings,
     | 'investigationsHeld'
+    | 'facts'
     | 'stuckPorts'
     | 'waitingForReset'
     | 'monitorOn'
@@ -138,7 +140,9 @@ function register({
       state: late.stuckPorts.state,
       config: configStore,
       agents: late.agents,
-      usage: { accounts: async () => [] },
+      // The SAME facts the auto-move reads (050), never a second feed: a login over its limit is seen by failover status and by
+      // the demotion reconcile. Facts that cannot be read throw; the sweep reads that as no evidence (every account stays eligible).
+      usage: { accounts: async () => fleetAccountHealth(await late.facts.facts()) },
       verdicts: { recent: async scope => await reader.readVerdicts(undefined, scope).catch(() => undefined) },
       attention: agenda,
       journal: late.stuckPorts.journal,
