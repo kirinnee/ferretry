@@ -259,3 +259,22 @@ test('FT-20 changing the runtime setting after launch never changes the running 
     expect(w.calls).toHaveLength(launched === 'typed' ? 0 : 2);
   }
 });
+
+test('admission reads the running launch channel, never the setting changed since launch', async () => {
+  const w = world();
+  w.setting('typed');
+  expect(await w.part.deliveryChannel!(FERRET)).toBe('app-server');
+  w.typed();
+  w.setting('protocol');
+  expect(await w.part.deliveryChannel!(FERRET)).toBe('typed');
+  expect(w.calls).toEqual([]);
+  expect(w.cli).toEqual([]);
+});
+
+test('an unreadable launch channel is unknown and dispatches nothing', async () => {
+  const w = world();
+  w.fail('read');
+  expect(await w.part.deliveryChannel!(FERRET)).toBeUndefined();
+  expect(w.calls).toEqual([]);
+  expect(w.cli).toEqual([]);
+});

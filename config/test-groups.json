@@ -24,7 +24,10 @@
     {
       "name": "conversation",
       "job": "b",
-      "prefixes": ["packages/plugins/conversation/"]
+      "prefixes": [
+        "packages/plugins/conversation/",
+        "packages/core/mailbox/tests/unit/attempts/tracker-proof-gate.test.ts"
+      ]
     },
     {
       "name": "kernel",
