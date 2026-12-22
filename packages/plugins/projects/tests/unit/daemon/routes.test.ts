@@ -175,8 +175,10 @@ describe('PATCH /v1/projects/:id (B5-19 S11)', () => {
     const { registry, store, added, params } = await setup();
     const renamed = answer(await renameRoute(registry)(callWith({ name: '  Alpha two  ' }, params)));
     expect(renamed.status).toBe(200);
-    expect(renamed.json).toEqual({ ...added, name: 'Alpha two' });
-    expect(store.file.projects).toEqual([{ ...added, name: 'Alpha two' }]);
+    // A new name is a new handle, and the old one stays as an alias.
+    const expected = { ...added, name: 'Alpha two', handle: 'alpha-two', aliases: ['alpha'] };
+    expect(renamed.json).toEqual(expected);
+    expect(store.file.projects).toEqual([expected]);
   });
 
   test('announces nothing: a rename is not a new project and not a gone one', async () => {

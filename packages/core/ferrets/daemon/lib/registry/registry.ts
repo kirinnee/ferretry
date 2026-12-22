@@ -107,6 +107,11 @@ export class FerretRegistry {
   private readonly details = new Map<FerretId, FerretDetails>();
   /** Each ferret's declared wait while it has one (`signal waiting`), held beside its record. */
   private readonly waits = new Map<FerretId, FerretWaiting>();
+  /**
+   * What a ferret in the start line is told it waits for (`waiting for memory: 2 ahead of you`). SHOWN in its summary only: it is not
+   * a declared wait (`waits`), so the wait monitor, the signal repository and the Warden never read it as a park.
+   */
+  private readonly queued = new Map<FerretId, FerretWaiting>();
   /** Each ferret's declared long work while it has some (`signal working --for`), held beside its record. */
   private readonly works = new Map<FerretId, FerretWorking>();
   /** When each ferret said `signal done`. */
@@ -174,7 +179,7 @@ export class FerretRegistry {
       summaryOf(
         record,
         this.details.get(record.id),
-        this.waits.get(record.id),
+        this.shownWait(record.id),
         this.finished.get(record.id),
         this.works.get(record.id),
       ),
@@ -191,7 +196,7 @@ export class FerretRegistry {
     this.lineage.set(lineageRowOf(record, effectiveMode(record, details)));
     this.summaries.set(
       ferret,
-      summaryOf(record, details, this.waits.get(ferret), this.finished.get(ferret), this.works.get(ferret)),
+      summaryOf(record, details, this.shownWait(ferret), this.finished.get(ferret), this.works.get(ferret)),
     );
     this.moved += 1;
     this.changed({ ferret, state: record.state });
@@ -205,7 +210,13 @@ export class FerretRegistry {
     if (record === undefined) return;
     this.summaries.set(
       ferret,
-      summaryOf(record, this.details.get(ferret), waiting, this.finished.get(ferret), this.works.get(ferret)),
+      summaryOf(
+        record,
+        this.details.get(ferret),
+        this.shownWait(ferret),
+        this.finished.get(ferret),
+        this.works.get(ferret),
+      ),
     );
     this.moved += 1;
     this.changed({ ferret, state: record.state });
@@ -218,7 +229,7 @@ export class FerretRegistry {
     if (record === undefined) return;
     this.summaries.set(
       ferret,
-      summaryOf(record, this.details.get(ferret), this.waits.get(ferret), finishedAt, this.works.get(ferret)),
+      summaryOf(record, this.details.get(ferret), this.shownWait(ferret), finishedAt, this.works.get(ferret)),
     );
     this.moved += 1;
     this.changed({ ferret, state: record.state });
@@ -232,7 +243,32 @@ export class FerretRegistry {
     if (record === undefined) return;
     this.summaries.set(
       ferret,
-      summaryOf(record, this.details.get(ferret), this.waits.get(ferret), this.finished.get(ferret), working),
+      summaryOf(record, this.details.get(ferret), this.shownWait(ferret), this.finished.get(ferret), working),
+    );
+    this.moved += 1;
+    this.changed({ ferret, state: record.state });
+  }
+
+  /** The wait a summary shows: the ferret's own declared one, else the start line's words. */
+  private shownWait(ferret: FerretId): FerretWaiting | undefined {
+    return this.waits.get(ferret) ?? this.queued.get(ferret);
+  }
+
+  /** The start line's words for a queued ferret, or `undefined` when it leaves the line; its summary is remade when the ferret is known. */
+  putQueued(ferret: FerretId, waiting: FerretWaiting | undefined): void {
+    if (waiting === undefined) this.queued.delete(ferret);
+    else this.queued.set(ferret, waiting);
+    const record = this.records.get(ferret);
+    if (record === undefined) return;
+    this.summaries.set(
+      ferret,
+      summaryOf(
+        record,
+        this.details.get(ferret),
+        this.shownWait(ferret),
+        this.finished.get(ferret),
+        this.works.get(ferret),
+      ),
     );
     this.moved += 1;
     this.changed({ ferret, state: record.state });
@@ -256,6 +292,7 @@ export class FerretRegistry {
     this.summaries.delete(ferret);
     this.details.delete(ferret);
     this.waits.delete(ferret);
+    this.queued.delete(ferret);
     this.works.delete(ferret);
     this.finished.delete(ferret);
     this.lineage.delete(ferret);
@@ -285,6 +322,7 @@ export class FerretRegistry {
     this.summaries.delete(ferret);
     this.details.delete(ferret);
     this.waits.delete(ferret);
+    this.queued.delete(ferret);
     this.works.delete(ferret);
     this.finished.delete(ferret);
     this.lineage.setArchived(ferret, true);

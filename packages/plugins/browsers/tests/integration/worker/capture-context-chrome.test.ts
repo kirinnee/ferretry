@@ -101,6 +101,15 @@ for (const mode of ['text', 'snapshot', 'a11y'] as const) {
 it('first PDF export discovers a newly filled native field in another tab', async () => {
   await fillRelated();
   await expect(client.pdf(targetId)).rejects.toThrow(/sensitive/u);
+  // And a status, whose own inspection is the first to meet a value: nothing else is asked between this filling and it.
+  const typed = `${VALUE}-again`;
+  await source.locator('#secret').fill(typed);
+  await target.evaluate(value => {
+    document.title = `Title ${value}`;
+  }, typed);
+  const status = await client.location(targetId);
+  expect(status.title).toBe('Title [redacted]');
+  expect(JSON.stringify(status)).not.toContain(typed);
 });
 
 it('first screenshot discovers another tab before painting an echoed value', async () => {

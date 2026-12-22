@@ -99,42 +99,17 @@ describe('the ferret list scrolls on a phone page', () => {
           return box === undefined ? null : { top: box.top, bottom: box.bottom, height: window.innerHeight };
         };
         const list = document.querySelector('.fy-sbar__list');
-        const rect = (selector: string) => {
-          const box = document.querySelector(selector)?.getBoundingClientRect();
-          return box === undefined ? null : [Math.round(box.top), Math.round(box.bottom)];
-        };
         return {
           last: inView('[data-sbar-session]', 'last'),
           button: inView('[data-ferret-new]', 'first'),
           listAtEnd: list === null ? null : list.scrollTop + list.clientHeight >= list.scrollHeight - 1,
+          // What a red run needs to be read: where the list and the page stand.
           facts: {
-            chain: (() => {
-              const out: string[] = [];
-              for (
-                let node: Element | null = document.querySelector('.fy-page-fill');
-                node !== null;
-                node = node.parentElement
-              ) {
-                const style = getComputedStyle(node);
-                out.push(
-                  `${node.tagName.toLowerCase()}.${String(node.className).slice(0, 24)} ${Math.round(node.getBoundingClientRect().top)}-${Math.round(node.getBoundingClientRect().bottom)} ${style.display} ov:${style.overflowY} sh:${node.scrollHeight} ch:${node.clientHeight}`,
-                );
-                if (node.classList.contains('fy-main')) break;
-              }
-              return out;
-            })(),
-            mainBox: rect('.fy-main'),
-            pageBox: rect('.fy-page-fill'),
-            footBox: rect('.fy-sbar__footer'),
-            headBox: rect('.fy-sbar__filters'),
             listTop: list?.scrollTop,
             listClient: list?.clientHeight,
             listScroll: list?.scrollHeight,
             mainTop: document.querySelector('.fy-main')?.scrollTop,
             mainClient: document.querySelector('.fy-main')?.clientHeight,
-            mainScroll: document.querySelector('.fy-main')?.scrollHeight,
-            docTop: document.documentElement.scrollTop,
-            docScroll: document.documentElement.scrollHeight,
           },
           sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
           rows: document.querySelectorAll('[data-sbar-session]').length,
