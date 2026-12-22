@@ -336,6 +336,7 @@ export const LaunchInstructionSectionIdSchema = z.enum([
   'worktrees',
   'turn-file',
   'reaching-owner',
+  'ferret-settings',
 ]);
 
 /**

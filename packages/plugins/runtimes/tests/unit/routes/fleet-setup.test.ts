@@ -85,6 +85,7 @@ function stub(overrides: Partial<SetupStub> = {}): { assembly: RuntimesAssembly;
       calls.installs.push({ request: body, governance });
       return INSTALL;
     },
+    exclusively: async work => await work(),
     exportBundle: async () => {
       calls.exports += 1;
       return BUNDLE;

@@ -1,5 +1,6 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
+import type { RestartQueueEntry } from '../session-restart.ts';
 import type { TurnUsage } from '../kinds.ts';
 import type { LaunchRecord } from '../state/launch-record.state.ts';
 import type { AgentControl, LimitsFile } from '../state.ts';
@@ -134,6 +135,12 @@ export interface InsightsApi {
    * reader must decide nothing about a session it cannot find in the live list. A Ferrets that keeps none reads as no archive.
    */
   archivedFerrets?(): readonly FerretId[] | undefined;
+  /**
+   * Additive (Usage reads it): the restarts that wait for their ferret's next idle moment, from the queue held in memory (the
+   * first call loads `restarts.json` once). Unlike `GET /v1/restarts` it asks no ferret whether it is outdated, so it is cheap to
+   * poll. It does NOT check who asks: no route may hand it to a ferret, which may not read other ferrets' names.
+   */
+  waitingRestarts?(): Promise<readonly RestartQueueEntry[]>;
   /**
    * Additive (Usage reads it): of these ferrets, the ones whose folder is REALLY gone — a purge that finished, or an id this
    * machine holds no record of at all. A ferret the index knows and has not purged is not in the answer, whatever its record says

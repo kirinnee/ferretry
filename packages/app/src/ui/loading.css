@@ -25,7 +25,8 @@
   line-height: 0;
 }
 
-.fy-loading--page {
+.fy-loading--page,
+.fy-loading--panel {
   align-items: center;
   animation: fy-loading-in var(--loading-fade, 160ms) var(--ease-out) var(--loading-delay, 300ms) both;
   color: var(--fg-soft);
@@ -39,6 +40,41 @@
   min-height: min(46vh, 22rem);
   padding: 32px 16px;
   text-align: center;
+}
+
+/* THE PANEL LOADER (kind="panel"): the first read of a part. It FILLS the box that waits and sits in its middle, both ways: in a column
+   box it takes what is left (`flex: 1`), so the mark's middle is the box's middle with a header above it or none. A box with no height
+   of its own gets the small minimum below, and it goes away with the loader. It never asks for a share of the viewport or of its parent
+   (a percentage of an unsized parent is nothing), so it cannot make the box scroll. Border-box, so its padding is inside. */
+.fy-loading--panel {
+  align-self: stretch;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  gap: 10px;
+  min-height: 6.5rem;
+  min-width: 0;
+  padding: 20px 16px;
+}
+.fy-loading--panel.fy-loading--compact {
+  min-height: 0;
+  padding: 12px;
+}
+/* The part that holds a panel loader is a column, so the loader's `flex: 1` has a box to fill: a plugin's panel root is a plain
+   `<section>` or `<div>`, and asking each of them to be a column would be one invention per panel. Only the ROOT of a shell panel
+   (`.fy-panel > root`) and the three deeper boxes a panel loader is known to sit in (the Info body, the Processes list pane, the Files
+   pane) are asked, never every div of the app: the rule only looks at the children of `.fy-panel`, so a long
+   chat (which sits in no `.fy-panel`) costs nothing for it. A root that already lays itself out (a grid, a flex row) is left as it is. */
+.fy-panel
+> :where(section, div, article, aside, form):not([class*='grid'], [class*='flex-row'], [class*='inline']):has(
+  > .fy-loading--panel
+),
+.fy-info__body:has(> .fy-loading--panel),
+.fy-proc-listpane:has(> .fy-loading--panel),
+.kt-fs-scroll:has(> .fy-loading--panel) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* The shell's own loader, drawn straight in the page area (nothing above it): it fills that area so the mark sits in its vertical
@@ -209,6 +245,7 @@
    threshold. These restate the gate as a near-instant fade that still starts after the delay; the extra specificity beats
    the global rule, and only the movement is still. */
 :root[data-motion='reduced'] .fy-loading--page.fy-loading--page,
+:root[data-motion='reduced'] .fy-loading--panel.fy-loading--panel,
 :root[data-motion='reduced'] .fy-loading-bar.fy-loading-bar,
 :root[data-motion='reduced'] .fy-wait-gate.fy-wait-gate {
   animation: fy-loading-in 1ms linear var(--loading-delay, 300ms) both !important;

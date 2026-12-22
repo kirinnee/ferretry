@@ -63,6 +63,15 @@ export const crumbs = (rel: string, rootLabel = 'root'): Crumb[] => {
 export const isMarkdownPath = (rel: string): boolean =>
   ['md', 'mdx', 'markdown'].includes((baseName(rel).split('.').pop() ?? '').toLowerCase());
 
+/**
+ * A MASKED FILE'S TEXT, MADE SAFE TO READ AS MARKDOWN. The daemon masks positionally: a private value becomes a run of `*`
+ * (at least 8 long, a value shorter is never masked), so read as Markdown that run is a rule, an emphasis, or the middle of
+ * a link's words. Every run of 4 or more stars becomes U+2217 (a star that means nothing to any Markdown reader and looks the
+ * same), so a mask is only ever a mask. Ordinary emphasis (`*`, `**`, `***`) is left alone. Only the rendered view reads this;
+ * the source view shows what the daemon sent.
+ */
+export const inertMasks = (text: string): string => text.replace(/\*{4,}/gu, run => '\u2217'.repeat(run.length));
+
 const words: Record<string, StatusChip> = {
   modified: { code: 'M', label: 'Modified', tone: 'warn' },
   added: { code: 'A', label: 'Added', tone: 'ok' },

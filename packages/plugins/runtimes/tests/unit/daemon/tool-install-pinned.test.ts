@@ -143,7 +143,7 @@ describe('installing from the pinned copy', () => {
       path: '/pinned/claude',
       output: [],
     });
-    should(progress).deepEqual(['running', 'finished']);
+    should(progress).deepEqual(['waiting', 'running', 'finished']);
   });
 
   it('falls back to the pinned copy when the manager says EACCES, and never says sudo', async () => {

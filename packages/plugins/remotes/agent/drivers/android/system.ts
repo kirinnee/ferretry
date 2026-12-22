@@ -19,11 +19,21 @@ export function androidSystem(env: Readonly<Record<string, string | undefined>>)
         execFile(
           program(tool),
           [...args],
-          { encoding: 'buffer', timeout: limits.timeoutMs, maxBuffer: limits.maxBytes, windowsHide: true },
+          {
+            encoding: 'buffer',
+            timeout: limits.timeoutMs,
+            maxBuffer: limits.maxBytes,
+            windowsHide: true,
+            // A killed call must really end: the worker counts it in flight until this callback runs.
+            killSignal: 'SIGKILL',
+            ...(limits.signal === undefined ? {} : { signal: limits.signal }),
+          },
           (error, stdout, stderr) => {
             const failure = error as (NodeJS.ErrnoException & { killed?: boolean }) | null;
             const base = { stdout: new Uint8Array(stdout), stderr: stderr.toString('utf8').slice(0, 2_000) };
             if (failure === null) return resolve({ code: 0, ...base });
+            if (failure.code === 'ABORT_ERR' || failure.name === 'AbortError')
+              return resolve({ code: undefined, ...base, aborted: true });
             if (failure.code === 'ENOENT') return resolve({ code: undefined, ...base, missing: true });
             if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
               return resolve({ code: 0, ...base, truncated: true });

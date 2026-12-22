@@ -72,13 +72,13 @@ export type ConfigWriteOutcome =
       readonly issues: readonly ConfigWriteIssue[];
     }
   /**
-   * Only from {@link ConfigPort.remove} with `refuseIfHeld`: the removal loosens and this call's judge did not let it
-   * into effect, so it would have been held. Nothing was touched: the file is still in effect, nothing is held.
+   * Only from {@link ConfigPort.remove} or {@link ConfigFilesWriter.write} with `refuseIfHeld`: the edit loosens and this call's judge did not let it
+   * into effect, so it would have been held. Nothing was touched: the file and what waits in it are as they were.
    */
   | {
       readonly kind: 'refused';
       readonly reason: 'would_hold';
-      /** Always empty: nothing is wrong with the file; `sentences` say what the removal would loosen. */
+      /** Always empty: nothing is wrong with the file; `sentences` say what it would loosen. */
       readonly issues: readonly ConfigWriteIssue[];
       readonly sentences: readonly string[];
     };
@@ -365,6 +365,20 @@ export interface HeldConfig {
 }
 
 /**
+ * What {@link ConfigFilesWriter.write} takes: a ConfigEdit, whose patch may also name sections to MERGE rather than replace.
+ * A top-level key named in `within` whose new value is a mapping merges into the mapping already there one level deep, in
+ * the version in effect and in a waiting edit alike; with `deep: true` (only together with `within`) one level further.
+ * A list is replaced whole. Anything else (`deep` without `within`, `deep` not `true`, `within` not a list) is refused.
+ */
+export type ConfigFilesEdit =
+  | string
+  | {
+      readonly patch: Readonly<Record<string, unknown>>;
+      readonly within?: readonly string[];
+      readonly deep?: true;
+    };
+
+/**
  * The writer over EVERY declared config file, given to Gate alone (`kernel.configFiles`; `undefined` for every other
  * plugin). Gate's config route decides who may write and whether this act may confirm a loosening
  * (`confirmedLoosening`, after its step-up); the mechanism — atomic write, `ifMatch` conflict, last good, held
@@ -375,10 +389,12 @@ export interface ConfigFilesWriter {
   read(target: ConfigTarget): Promise<ConfigFileRead | undefined>;
   write(
     target: ConfigTarget,
-    edit: ConfigEdit,
+    edit: ConfigFilesEdit,
     options?: {
       readonly confirmedLoosening?: boolean;
       readonly ifMatch?: string;
+      /** An edit that would be held is refused `would_hold` instead (`sentences`): the file and what waits in it are left untouched. */
+      readonly refuseIfHeld?: true;
       /** Asked only when the edit loosens and `confirmedLoosening` is not set: true puts it into effect (Gate's claim). */
       readonly judge?: (sentences: readonly string[], removal: boolean) => boolean;
       /**
