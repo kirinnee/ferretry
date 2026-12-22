@@ -179,6 +179,50 @@ describe('WardenStrip', () => {
   });
 });
 
+describe('WardenStrip open notice line', () => {
+  const pressure = {
+    id: 'A9',
+    title: 'The disk is nearly full',
+    why: 'Disk: 97% full.',
+    howToResolve: 'Free disk space: delete old worktrees, caches and build output you do not need.',
+    since: '2026-07-31T11:00:00.000Z',
+  };
+
+  it('should say the Warden’s open disk notice on Home, with no Agenda to read it in', async () => {
+    const view = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: [pressure] })} now={NOW} />,
+    );
+    try {
+      const line = view.container.querySelector('[data-testid="warden-open-notice"]');
+      expect(line?.textContent).toBe('The disk is nearly full');
+      expect(line?.className).toContain('text-warn');
+      expect(view.container.querySelector('svg.text-warn')).not.toBeNull();
+      expect(view.container.textContent).toContain('1 need you');
+      expect(view.container.textContent).not.toContain('nobody needs you');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should count the others, and say nothing once the notice is closed', async () => {
+    const more = { ...pressure, id: 'A10', title: 'The machine is low on memory' };
+    const two = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: [pressure, more] })} now={NOW} />,
+    );
+    const none = await mount(<WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, notices: [] })} now={NOW} />);
+    try {
+      expect(two.container.querySelector('[data-testid="warden-open-notice"]')?.textContent).toBe(
+        'The disk is nearly full (+1 more)',
+      );
+      expect(none.container.querySelector('[data-testid="warden-open-notice"]')).toBeNull();
+      expect(none.container.querySelector('.text-ok')).not.toBeNull();
+    } finally {
+      await two.unmount();
+      await none.unmount();
+    }
+  });
+});
+
 describe('WardenStrip self-watch line', () => {
   it('should show the daemon’s sentence, as a warning, when Warden’s sweep is stuck', async () => {
     const sentence = 'No Warden sweep has finished for 5 min since 14:00 PST; restart the daemon if it stays.';

@@ -32,6 +32,7 @@ import {
   wardenStatusLine,
   watchingRows,
 } from './warden-overview-model.ts';
+import { OpenNotices } from './warden-open-notices.tsx';
 import { InvestigationList, WatchingList } from './warden-rows.tsx';
 import { WardenStatsPanel } from './warden-stats.tsx';
 import type { ReactNode } from 'react';
@@ -141,7 +142,8 @@ export function WardenOverview({
             {notice.text}
           </p>
         )}
-        <InboxLine connection={connection} attention={agenda} onNavigate={onNavigate} />
+        <InboxLine connection={connection} attention={agenda} status={status} onNavigate={onNavigate} />
+        <OpenNotices notices={statusView?.notices} />
       </header>
 
       {statusView !== undefined && (
@@ -218,13 +220,15 @@ function StatusSummary({
 function InboxLine({
   connection,
   attention: agenda,
+  status,
   onNavigate,
 }: {
   readonly connection: DaemonConnection;
   readonly attention: WardenReadState<WardenAgendaView>;
+  readonly status: WardenReadState<WardenStatusView>;
   readonly onNavigate: ((to: string) => void) | undefined;
 }) {
-  const line = wardenInboxLine(agenda);
+  const line = wardenInboxLine(agenda, status);
   // The Agenda is a screen of its own plugin, addressed by the shell; with none installed the line is plain text.
   const to = useScreenHref()(connection.daemonId, 'agenda', 'agenda');
   if (line.kind === 'hidden') return null;

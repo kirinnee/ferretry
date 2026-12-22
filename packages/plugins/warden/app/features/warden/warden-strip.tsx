@@ -24,6 +24,7 @@ import {
   wardenExhaustionLabel,
   wardenNeedsLabel,
   wardenNeedsYouCount,
+  wardenOpenNoticesLine,
   wardenSelfWatchLine,
   wardenTriageLabel,
 } from './warden-status-model.ts';
@@ -48,8 +49,10 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
 
   const digest = wardenFlagDigest(status.flags);
   const reporting = status.lastSweepAt !== undefined;
-  const needs = wardenNeedsYouCount(status);
-  const healthy = reporting && needs === 0;
+  const openNotice = wardenOpenNoticesLine(status);
+  // A machine notice that wants the owner (free the disk) is a need too, so the strip never says "nobody needs you" beside one.
+  const needs = wardenNeedsYouCount(status) + (status.notices?.length ?? 0);
+  const healthy = reporting && needs === 0 && openNotice === undefined;
   const exhaustion = wardenExhaustionLabel(status.failover);
   const accounts = status.failover?.accounts ?? [];
   const selfWatch = wardenSelfWatchLine(status);
@@ -109,6 +112,15 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
         </>
       )}
       {exhaustion !== undefined && <span className="font-medium text-warn">{exhaustion}</span>}
+      {openNotice !== undefined && (
+        <span
+          role="status"
+          data-testid="warden-open-notice"
+          className="min-w-0 max-w-full basis-full break-words font-medium text-warn"
+        >
+          {openNotice}
+        </span>
+      )}
       {selfWatch !== undefined && (
         <span
           role="status"

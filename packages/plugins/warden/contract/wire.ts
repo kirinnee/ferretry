@@ -651,6 +651,16 @@ export const WardenSelfWatchSchema = z.strictObject({
 });
 export type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
 
+/** One of the Warden's own open notices about the machine (disk or memory pressure ...), in the words the Inbox shows. */
+export const WardenOpenNoticeSchema = z.strictObject({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  why: z.string(),
+  howToResolve: z.string(),
+  since: InstantSchema,
+});
+export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
+
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
   /** Owner-only list of the running ferrets that cannot call an MCP server yet (names only). Listing restarts nobody. */
@@ -681,6 +691,11 @@ export const WardenStatusViewSchema = z.looseObject({
   jevChecks: z.array(WardenJevCheckSchema).optional(),
   /** Whether Warden's own sweep is running as it should. Absent from an older daemon: nothing is said, as before. */
   selfWatch: WardenSelfWatchSchema.optional(),
+  /**
+   * The Warden's own OPEN machine notices (owner view only). Absent means "not read" (a ferret's view, or Asks could not be
+   * read), NEVER "none": a surface that says "no notifications" must have an array, empty or not.
+   */
+  notices: z.array(WardenOpenNoticeSchema).optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */
 export const WardenRunRequestSchema = z.strictObject({ spawn: z.boolean().default(false) });

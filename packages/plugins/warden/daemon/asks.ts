@@ -84,6 +84,15 @@ const sourceOf = (ask: AskRow): AgendaSource => {
   return ask.raisedBy === 'agent' && ask.type !== 'notice' ? 'question' : 'agent-raised';
 };
 
+/** One of the Warden's own open machine notices, as the surfaces say it. */
+export interface OpenMachineNotice {
+  readonly id: string;
+  readonly title: string;
+  readonly why: string;
+  readonly howToResolve: string;
+  readonly since: string;
+}
+
 /** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
 const QUIET_NOTICE_URGENCY = NOTICE_BUZZ_URGENCY - 1;
 
@@ -153,9 +162,14 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /** A notice buzzes the phone exactly when it says `ping`: Asks reads the buzz off the urgency, Access buzzes once per ask. */
-  private noticeInput(about: RaiseInput['about'], words: NoticeWords, ping: boolean): RaiseInput {
+  private noticeInput(
+    about: RaiseInput['about'],
+    words: NoticeWords,
+    ping: boolean,
+    kind: 'notice' | 'task' = 'notice',
+  ): RaiseInput {
     return {
-      kind: 'notice',
+      kind,
       title: oneLine(words.subject, 240),
       why: oneLine(words.why, 2_048),
       howToResolve: oneLine(words.howToResolve, 2_048),
@@ -505,6 +519,30 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         context: [request.subject, request.context].filter(part => part !== undefined && part !== '').join('\n\n'),
       },
       request.ping === true,
+      // Something the owner must DO is an ask waiting on them (the Agenda's "Needs an answer"), not an update.
+      request.needsOwner === true ? 'task' : 'notice',
+    );
+  }
+
+  /**
+   * The Warden's OWN open machine notices (disk or memory pressure, stuck inboxes, a silent sweep ...), read from Asks now:
+   * the one list the Warden page and the Home strip say, so neither can disagree with the Inbox. A ferret's own notice
+   * (about a ferret) is not here. THROWS when Asks cannot be read: a caller never takes a failed read for "none".
+   */
+  async openMachineNotices(): Promise<readonly OpenMachineNotice[]> {
+    const rows = await findAll(this.asks, {
+      in: 'machine-own',
+      state: ['open'],
+      keyPrefix: RaiseKeySchema.parse('warden'),
+    });
+    return await Promise.all(
+      rows
+        .filter(row => row.type === 'notice' || row.type === 'task')
+        .map(async row => {
+          const full = await this.asks.show(row.id);
+          if (full === undefined) throw new Error('an open notice could not be read back');
+          return { id: row.id, title: row.title, why: full.why, howToResolve: full.howToResolve ?? '', since: row.at };
+        }),
     );
   }
 

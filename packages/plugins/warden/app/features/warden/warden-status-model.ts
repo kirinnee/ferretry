@@ -59,6 +59,16 @@ export const wardenSelfWatchLine = (
 };
 
 /**
+ * The Warden's own open machine notices as ONE strip sentence (the owner's view only): the first title, and how many more. Nothing
+ * when none is open or the daemon did not read them.
+ */
+export const wardenOpenNoticesLine = (status: Pick<WardenStatusView, 'notices'>): string | undefined => {
+  const [first, ...more] = status.notices ?? [];
+  if (first === undefined) return undefined;
+  return more.length === 0 ? first.title : `${first.title} (+${more.length} more)`;
+};
+
+/**
  * The account chip label: the login's name as the owner wrote it. A login is named by its owner, so no
  * prefix is noise — trimming one only ever fit somebody's own wrapper naming.
  */
