@@ -199,7 +199,7 @@ describe('start options (today’s start fields)', () => {
     ])
       expect(ok(bad)).toBe(false);
   });
-  test('a summary carries the model, card, title, pin instant and quota beside the record fields', () => {
+  test('a summary carries the model, task, title, pin instant and quota beside the record fields', () => {
     const parsed = FerretSummarySchema.safeParse({
       id: 'f1',
       name: 'Fern',
@@ -211,7 +211,7 @@ describe('start options (today’s start fields)', () => {
       createdAt: '2026-11-07T12:00:00.000Z',
       stateAt: '2026-11-07T12:00:00.000Z',
       model: 'opus',
-      card: 'F21',
+      task: 'F21',
       title: 'Fix login',
       pinnedAt: '2026-11-07T12:00:00.000Z',
       quota: { weeklyPercent: 40, availability: 'available' },
