@@ -10,7 +10,7 @@ export const MAX_DONE = 128;
 /** At most this many messages given up are remembered, so a row read again does not reopen one or say it a second time. */
 export const MAX_LOST = 128;
 /** The longest id kept BY NAME (an open message): the host's own bound on a row key. */
-export const MAX_ID = 400;
+const MAX_ID = 400;
 
 /**
  * The size of the cursor is fixed by its shape, never by trimming it: every list is bounded in count and every entry in length.

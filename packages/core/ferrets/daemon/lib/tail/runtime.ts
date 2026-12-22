@@ -5,7 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
-import { type DbFailure, type DbResult, requestDigest } from '@ferretry/kernel/worker-db';
+import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
 import { type Result, epochMs, err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
 import { z } from 'zod';
 import type {
@@ -32,12 +32,13 @@ import {
   TRANSLATOR_CURSOR_MAX,
   recordFieldsOf,
 } from '../../../contract/index.ts';
-import type { TailAppended, TailEntry, TailLogWriter } from '../tail-log/writer.ts';
+import type { TailAppendResult, TailAppended, TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { SAVED_STATE_MAX } from '../tail-rows/read.ts';
 import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-proof.ts';
+import { wellFormedId, wellFormedOutput } from './record-id.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
@@ -367,7 +368,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   // Every tool id of this ferret is keyed by ONE salt that its checkpoint keeps; a checkpoint without one gets one now.
   const salt = checkpoint.salt ?? (deps.mintSalt ?? ((): string => randomBytes(16).toString('hex')))();
   checkpoint = { ...checkpoint, salt };
-  const correlate = deps.translator.toolIds === 'opaque' ? (id: string): string => id : correlationOf(salt);
+  const correlation = correlationOf(salt);
+  const correlate =
+    deps.translator.toolIds === 'opaque'
+      ? (id: string): string => id
+      : (id: string): string => correlation(wellFormedId(id));
 
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
@@ -581,6 +586,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     } catch {
       return err({ kind: 'translator', message: 'the translator could not read this input' });
     }
+    // The one boundary for harness-chosen ids: from here on every id is well formed (see record-id.ts).
+    out = wellFormedOutput(out);
     const start = source.source === 'transcript' ? source.from : (held?.offset ?? 0);
     const end = start + out.consumed;
     if (!offsetSchema.safeParse(end).success || !offsetSchema.safeParse(out.consumed).success)
@@ -645,7 +652,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         stored,
         duplicates,
         merged: merged.length,
-        gaps: out.gaps.length + rewritten,
+        gaps: out.gaps.length + rewritten + dropped,
         proofs: proven.length,
         changed,
         cursor: out.cursor,
@@ -711,16 +718,49 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       if (sent !== undefined) durableProofs.set(entry.recordId, { ...sent, recordId: entry.recordId });
       if ('changed' in answer && answer.changed === true) changedRows.push(entry);
     };
-    headUnknown = written.some(write => write.status !== 'fulfilled' || !write.value.ok);
+    // A line the log cannot store at all (it throws even written alone) is not the store failing: the head is known and the line
+    // is answered below by ONE gap in its place, so it is neither retried for ever nor allowed to fail its neighbours.
+    const unstorable = (write: PromiseSettledResult<TailAppendResult>): boolean =>
+      write.status === 'fulfilled' && !write.value.ok && write.value.error.kind === 'unstorable';
+    headUnknown = written.some(write => !unstorable(write) && (write.status !== 'fulfilled' || !write.value.ok));
     written.forEach((write, index) => {
       if (write.status === 'fulfilled' && write.value.ok) accept(write.value.value, entries[index] as TailEntry);
     });
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
-    for (const write of written) {
+    const lines: TailEntry[] = [];
+    for (const [index, write] of written.entries()) {
+      if (unstorable(write)) {
+        lines.push(entries[index] as TailEntry);
+        continue;
+      }
       if (write.status === 'rejected' || !write.value.ok) return logFailure();
       if (write.value.value.outcome === 'appended') stored += 1;
       else duplicates += 1;
+    }
+    let dropped = 0;
+    for (const line of lines) {
+      // One stable gap in the line's place: the same line seen again (a lost checkpoint, a restart) is the same gap, once.
+      const record = gapRecord({ reason: 'too-large' }, JSON.stringify([key, 'unstorable', line.recordId]));
+      const entry = entryOf(record);
+      headUnknown = true;
+      let answer: TailAppendResult;
+      try {
+        answer = await deps.log.append(entry, group);
+      } catch {
+        return logFailure();
+      }
+      if (!answer.ok) return logFailure();
+      headUnknown = false;
+      accept(answer.value, entry);
+      if (signal.aborted) return timedOut();
+      if (answer.value.outcome === 'appended') stored += 1;
+      else duplicates += 1;
+      // The line has no row: it is not remembered as seen and the checkpoint names the gap instead.
+      const at = masked.findIndex(held => held.recordId === line.recordId);
+      if (at >= 0) masked.splice(at, 1);
+      masked.push(record);
+      dropped += 1;
     }
     let rewritten = 0;
     if (changedRows.length > 0) {
@@ -732,7 +772,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       );
       const entry = entryOf(record);
       headUnknown = true;
-      let answer: DbResult<TailAppended>;
+      let answer: TailAppendResult;
       try {
         answer = await deps.log.append(entry, group);
       } catch {

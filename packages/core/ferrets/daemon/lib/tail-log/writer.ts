@@ -22,7 +22,7 @@ import {
   SELF_CALLER,
   requestDigest,
 } from '@ferretry/kernel/worker-db';
-import { err, milliseconds, ok } from '@ferretry/std';
+import { type Result, err, milliseconds, ok } from '@ferretry/std';
 import {
   RecordSentSchema,
   type FerretId,
@@ -94,13 +94,21 @@ export interface TailCheckpoint {
   }[];
 }
 
+/**
+ * Why an append failed. Every `DbFailure` is a failure of the store or of the request, and a later try may succeed. `unstorable`
+ * is the entry's OWN: building or committing a batch THROWS for this entry alone, even written by itself, so no retry can help and
+ * its neighbours are stored without it.
+ */
+export type TailLogFailure = DbFailure | { readonly kind: 'unstorable'; readonly message: string };
+export type TailAppendResult = Result<TailAppended, TailLogFailure>;
+
 export interface TailLogWriter {
   /** Reads the current head, including a write whose reply failed. A failed read fences the next ingest. */
   head(ferret: FerretId): Promise<DbResult<TailVersion | undefined>>;
   /** Repairs one historical log atomically before attach; source reads then start from zero. */
   ensureFormat(ferret: FerretId): Promise<boolean>;
   /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
-  append(entry: TailEntry, group?: object): Promise<DbResult<TailAppended>>;
+  append(entry: TailEntry, group?: object): Promise<TailAppendResult>;
   /** Atomically saves contiguous source progress, registers and later sightings on existing rows. Adds no row. */
   checkpoint(checkpoint: TailCheckpoint): Promise<DbResult<void>>;
   /** Writes what is queued now and answers when it is done. */
@@ -119,7 +127,7 @@ interface Pending {
   readonly entry: TailEntry;
   /** All rows of one ingest: after its first failed batch, no later batch may store its rows. */
   readonly group?: object;
-  readonly settle: (result: DbResult<TailAppended>) => void;
+  readonly settle: (result: TailAppendResult) => void;
 }
 
 const failed = (message: string): DbFailure => ({ kind: 'failed', message });
@@ -301,7 +309,26 @@ const headOf = (answer: MutationAnswer, at: number | undefined): TailVersion | u
   return row === undefined ? undefined : { epoch: row.epoch, seq: row.v };
 };
 
-export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
+/**
+ * The store's answer, or a failure when it throws or rejects (a worker that is gone, a closed handle): the batch then fails, its
+ * ingest is fenced and retried, and nothing is ever replaced by a gap because the store had a hiccup.
+ */
+const answered = async <T>(ask: () => Promise<DbResult<T>>): Promise<DbResult<T>> => {
+  try {
+    return await ask();
+  } catch {
+    return err(failed('the store gave no answer'));
+  }
+};
+
+export function createTailLogWriter(given: TailLogWriterDeps): TailLogWriter {
+  const deps: TailLogWriterDeps = {
+    ...given,
+    db: {
+      read: <Row>(sql: string, params?: readonly unknown[]) => answered(() => given.db.read<Row>(sql, params)),
+      mutate: (mutation: Mutation) => answered(() => given.db.mutate(mutation)),
+    },
+  };
   const limits = deps.limits ?? BATCH_LIMITS;
   let queue: Pending[] = [];
   let queued = 0;
@@ -369,15 +396,26 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     }
   };
 
-  const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
-    const batch = pendingBatch.filter(pending => {
+  /** The writers whose ingest has not already failed (a failed batch fences the rest of its ingest); the others are answered with it. */
+  const live = (pendingBatch: readonly Pending[]): Pending[] =>
+    pendingBatch.filter(pending => {
       const failure = pending.group === undefined ? undefined : failures.get(pending.group);
       if (failure === undefined) return true;
       pending.settle(err(failure));
       return false;
     });
-    if (batch.length === 0) return;
-    const { mutation, inserts, heads } = batchOf(batch.map(pending => pending.entry));
+
+  /** The pure building step: it throws only for entries that have no canonical form, never because of the store. */
+  const build = (entries: readonly TailEntry[]): ReturnType<typeof batchOf> | undefined => {
+    try {
+      return batchOf(entries);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const commitBatch = async (batch: readonly Pending[], built: ReturnType<typeof batchOf>): Promise<void> => {
+    const { mutation, inserts, heads } = built;
     const result = await mutate(mutation);
     const reject = (failure: DbFailure): void => {
       for (const pending of batch) {
@@ -430,6 +468,44 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     });
   };
 
+  /**
+   * A batch holds rows of several ferrets, so an entry that cannot even be BUILT must not fail the rest: the batch is built again one
+   * entry at a time, and only an entry whose own build throws is answered `unstorable` (it can never be stored; a retry cannot help).
+   * That is the ONLY meaning of `unstorable`: the store throwing or not answering is a failure the caller retries (see `answered`).
+   */
+  const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
+    const batch = live(pendingBatch);
+    if (batch.length === 0) return;
+    const built = build(batch.map(pending => pending.entry));
+    if (built !== undefined) {
+      await commitBatch(batch, built);
+      return;
+    }
+    for (const pending of batch) {
+      const [one] = live([pending]);
+      if (one === undefined) continue;
+      const single = build([one.entry]);
+      if (single === undefined) one.settle(err({ kind: 'unstorable', message: 'this record cannot be stored' }));
+      else await commitBatch([one], single);
+    }
+  };
+
+  /**
+   * One link of the write chain. The chain is a promise every later write waits on, so it must NEVER stay rejected: a throw in
+   * one link (a payload that has no canonical form, a store that throws) would otherwise fail every later write of every ferret
+   * on this host, for good. A throwing link answers its own callers with a failure and the chain goes on.
+   */
+  const link = (run: () => Promise<void>, onThrow: (failure: DbFailure) => void): Promise<void> => {
+    writing = writing.then(async () => {
+      try {
+        await run();
+      } catch {
+        onThrow(failed('the write could not be made'));
+      }
+    });
+    return writing;
+  };
+
   const flushNow = (): Promise<void> => {
     timer?.();
     timer = undefined;
@@ -437,8 +513,15 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     queue = [];
     queued = 0;
     if (batch.length === 0) return writing;
-    writing = writing.then(() => commit(batch));
-    return writing;
+    return link(
+      () => commit(batch),
+      failure => {
+        for (const pending of batch) {
+          if (pending.group !== undefined) failures.set(pending.group, failure);
+          pending.settle(err(failure));
+        }
+      },
+    );
   };
 
   return {
@@ -448,26 +531,30 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     },
     ensureFormat: ferret => {
       if (stopped) return Promise.resolve(false);
-      const prior = flushNow();
+      void flushNow();
       let accepted = false;
-      writing = prior.then(async () => {
-        const digest = requestDigest([ferret, TAIL_LOG_FORMAT]);
-        const result = await mutate({
-          request: { caller: SELF_CALLER, requestId: `tail-format-${digest.slice(0, 32)}`, digest, result: '{}' },
-          statements: [
-            {
-              sql: 'DELETE FROM tail_log WHERE ferret = ? AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = ? AND format < ?)',
-              params: [ferret, ferret, TAIL_LOG_FORMAT],
-            },
-            {
-              sql: "UPDATE tail_view SET epoch = epoch + 1, v = 0, registers = '{}', cursors = '{}', bytes = 0, format = ? WHERE ferret = ? AND format < ?",
-              params: [TAIL_LOG_FORMAT, ferret, TAIL_LOG_FORMAT],
-            },
-          ],
-        });
-        accepted = result.ok;
-      });
-      return writing.then(() => accepted);
+      return link(
+        async () => {
+          const digest = requestDigest([ferret, TAIL_LOG_FORMAT]);
+          const result = await mutate({
+            request: { caller: SELF_CALLER, requestId: `tail-format-${digest.slice(0, 32)}`, digest, result: '{}' },
+            statements: [
+              {
+                sql: 'DELETE FROM tail_log WHERE ferret = ? AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = ? AND format < ?)',
+                params: [ferret, ferret, TAIL_LOG_FORMAT],
+              },
+              {
+                sql: "UPDATE tail_view SET epoch = epoch + 1, v = 0, registers = '{}', cursors = '{}', bytes = 0, format = ? WHERE ferret = ? AND format < ?",
+                params: [TAIL_LOG_FORMAT, ferret, TAIL_LOG_FORMAT],
+              },
+            ],
+          });
+          accepted = result.ok;
+        },
+        () => {
+          accepted = false;
+        },
+      ).then(() => accepted);
     },
     append: (entry, group) => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
@@ -482,13 +569,17 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     },
     checkpoint: saved => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
-      const prior = flushNow();
-      let answer!: DbResult<void>;
-      writing = prior.then(async () => {
-        const result = await mutate(checkpointOf(saved));
-        answer = result.ok ? ok(undefined) : err(result.error);
-      });
-      return writing.then(() => answer);
+      void flushNow();
+      let answer: DbResult<void> = err(failed('the checkpoint could not be made'));
+      return link(
+        async () => {
+          const result = await mutate(checkpointOf(saved));
+          answer = result.ok ? ok(undefined) : err(result.error);
+        },
+        failure => {
+          answer = err(failure);
+        },
+      ).then(() => answer);
     },
     flush: flushNow,
     stop: async () => {

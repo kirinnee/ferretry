@@ -619,3 +619,83 @@ test('a checkpoint acknowledging a DIFFERENT lone-surrogate key preserves the pe
     db.raw.close();
   }
 });
+
+describe('the write chain never stays rejected', () => {
+  const broken = 'id-\ud800';
+
+  test('a batch that throws answers its own writers with a failure, and another ferret is stored after it', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      const first = await writer.append(entry({ n: 1, recordId: broken }));
+      expect(first).toMatchObject({ ok: false, error: { kind: 'unstorable' } });
+      const second = await writer.append(entry({ n: 2, ferret: ferret('elm') }));
+      expect(second).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      expect(logRows(db).map(row => `${row.ferret}:${row.record_id}`)).toEqual(['elm:r2']);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test("one ferret's throwing line in a SHARED batch does not fail its neighbours: they are stored, only it is unstorable", async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 3 });
+    try {
+      const group = {};
+      const results = await Promise.all([
+        writer.append(entry({ n: 1, ferret: ferret('oak'), recordId: broken }), group),
+        writer.append(entry({ n: 2, ferret: ferret('elm') })),
+        writer.append(entry({ n: 3, ferret: ferret('oak') }), group),
+      ]);
+      expect(results[0]).toMatchObject({ ok: false, error: { kind: 'unstorable' } });
+      expect(results[1]).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      // The unstorable line does not fence the rest of its own ingest either: the next line of the group goes in.
+      expect(results[2]).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      expect(logRows(db).map(row => `${row.ferret}:${row.record_id}`)).toEqual(['elm:r2', 'oak:r3']);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a STORE that throws or rejects is a failure the caller retries, never unstorable; the next write is stored', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      const mutate = db.mutate;
+      const read = db.read;
+      let breaks = 2;
+      db.mutate = async mutation => {
+        if (breaks-- > 0) throw new Error('the store is gone');
+        return mutate(mutation);
+      };
+      expect(await writer.append(entry({ n: 1 }))).toMatchObject({ ok: false, error: { kind: 'failed' } });
+      db.mutate = async () => Promise.reject(new Error('rejected'));
+      expect(await writer.append(entry({ n: 1 }))).toMatchObject({ ok: false, error: { kind: 'failed' } });
+      db.mutate = mutate;
+      db.read = async () => {
+        throw new Error('the store is gone');
+      };
+      expect(await writer.head(ferret('oak'))).toMatchObject({ ok: false, error: { kind: 'failed' } });
+      db.read = read;
+      expect(await writer.append(entry({ n: 1 }))).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      expect(logRows(db).map(row => row.record_id)).toEqual(['r1']);
+    } finally {
+      db.raw.close();
+    }
+  });
+
+  test('a checkpoint that throws answers a failure and the next checkpoint and append still work', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      const saved = (recordId: string) => ({
+        ferret: ferret('oak'),
+        sourceOffset: 100,
+        registers: '{}',
+        cursors: '{}',
+        records: [{ recordId }],
+      });
+      expect((await writer.checkpoint(saved(broken))).ok).toBe(false);
+      expect((await writer.checkpoint(saved('r1'))).ok).toBe(true);
+      expect((await writer.append(entry({ n: 1 }))).ok).toBe(true);
+    } finally {
+      db.raw.close();
+    }
+  });
+});
