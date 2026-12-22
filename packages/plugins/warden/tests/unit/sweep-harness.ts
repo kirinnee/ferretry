@@ -320,7 +320,11 @@ export function harness(
     /** The stuck ladder (steps 3 and 4), when a test is about one. */
     readonly ladder?: WardenStuckLadder;
     /** The outage gate: whether the internet is down. The port is absent unless a test sets it. */
-    readonly offline?: () => Promise<boolean>;
+    readonly offline?: (fresh?: true) => Promise<boolean>;
+    /** The same verdict read synchronously, with no test (the recheck right before an act). */
+    readonly offlineKnown?: () => boolean;
+    /** Called each time the sweep reads the fleet. */
+    readonly onFleetRead?: () => void;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
     /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
@@ -461,7 +465,10 @@ export function harness(
           : options.feedBoards[sessionId],
     },
     fleet: {
-      fleet: async () => fleet,
+      fleet: async () => {
+        options.onFleetRead?.();
+        return fleet;
+      },
       ...(options.monitorStalled === undefined ? {} : { monitorStalled: options.monitorStalled }),
       ...(options.ladderStep === undefined ? {} : { ladderStep: options.ladderStep }),
     },
@@ -590,6 +597,7 @@ export function harness(
     },
     ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
     ...(options.offline === undefined ? {} : { offline: options.offline }),
+    ...(options.offlineKnown === undefined ? {} : { offlineKnown: options.offlineKnown }),
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;

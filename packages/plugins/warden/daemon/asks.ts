@@ -21,7 +21,13 @@ import type {
   WardenEscalationRaise,
 } from './lib/index.ts';
 import type { AgendaSource } from './lib/protocol.ts';
-import type { ListedNoticesStore, MachineAgendaPort, MachineEpisodePort, MachineRaise } from './lib/machine-notices.ts';
+import type {
+  ListedNoticesStore,
+  MachineAgendaPort,
+  MachineEpisodeCloser,
+  MachineEpisodePort,
+  MachineRaise,
+} from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
@@ -377,7 +383,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
    * same item while the list changes, nothing written when it is the same, raised again after the owner closed it only
    * when a member JOINED (one not listed before, across restarts: `listed` is kept on disk), and closed when the cause clears. A refusal throws.
    */
-  machineNotices(listed: ListedNoticesStore): MachineAgendaPort & MachineEpisodePort {
+  machineNotices(listed: ListedNoticesStore): MachineAgendaPort & MachineEpisodePort & MachineEpisodeCloser {
     return {
       raiseOrUpdate: async (ref: string, request: MachineRaise, members: readonly string[] = []) => {
         const key = RaiseKeySchema.parse(ref);
@@ -410,6 +416,10 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           ),
           { requestId: requestIdOf('raise-once', key), raiseKey: key },
         );
+      },
+      resolveEpisodes: async (ref: string) => {
+        // Every OPEN notice of every episode under the ref, read from Asks now: nothing here remembers what was raised.
+        await this.close(await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse(`${ref}:`), state: ['open'] }));
       },
       standing: async (ref: string) => {
         const rows = await findAll(this.asks, {

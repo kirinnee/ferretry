@@ -62,7 +62,6 @@ import type {
   AgendaSource,
   WardenAction,
   WardenAutoMoveTrigger,
-  WardenCap,
   WardenConfigView,
   WardenFailoverStatus,
   WardenGuardConfig,
@@ -71,17 +70,12 @@ import type {
   WardenInvestigationOrigin,
   WardenJevCheck,
   WardenJevPathStep,
-  WardenLayerStatus,
   WardenLeaveDuration,
   WardenLeaveView,
   WardenRunView,
-  WardenSpend,
   WardenStatusView,
   WardenTriageStatus,
   WardenAgendaView as WireAgendaView,
-  WardenAnomaly as WireWardenAnomaly,
-  WardenStuckInboxFlag as WireWardenStuckInboxFlag,
-  WardenStuckInputFlag as WireWardenStuckInputFlag,
   QueuedMessage,
 } from './protocol.ts';
 import {
@@ -97,15 +91,7 @@ import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
 import { moveTriggers, subjectOf } from './auto-move.ts';
 import { proposedFailover } from './move-proposal.ts';
 import type { WardenAutoMoveService } from './auto-move-service.ts';
-import {
-  BACKOFF_CEILING_MS,
-  backoffHold,
-  jevActStanding,
-  jevSubject,
-  reconcileBackoff,
-  recordJevAct,
-  recordLook,
-} from './backoff.ts';
+import { backoffHold, jevActStanding, jevSubject, reconcileBackoff, recordJevAct, recordLook } from './backoff.ts';
 import {
   activeBlessing,
   clearStreak,
@@ -208,7 +194,6 @@ import {
   jevNudgeMessage,
   leftAloneUnproved,
   mayActAlone,
-  type WardenLeftAlone,
   verdictAct,
   type WardenRemedyPort,
   WARDEN_SWEEP_ORIGIN,
@@ -272,6 +257,18 @@ import { changedFields, type WardenSaveOptions } from './save-options.ts';
 import { secondLook } from './second-look.ts';
 import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
 import { instantMs } from './time.ts';
+import {
+  capPaced,
+  collapseUnwatchedFleet,
+  investigationsOffMessage,
+  jevCapped,
+  LEAVE_MS,
+  leftAloneFor,
+  leftAloneNote,
+  leftAloneSentence,
+  pacedUntilLabel,
+  wireFlags,
+} from './sweep-words.ts';
 import {
   effectiveLayers,
   forgetPassedOn,
@@ -625,7 +622,9 @@ export interface WardenSweepPorts {
   /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
   readonly ladder?: WardenStuckLadder;
   /** Whether the internet is DEFINITELY down right now (`connectivity.ts`): each acting step asks it first and, if so, does nothing and changes nothing. Absent or unknown: it acts. */
-  readonly offline?: () => Promise<boolean>;
+  readonly offline?: (fresh?: true) => Promise<boolean>;
+  /** The same verdict read WITHOUT a test, synchronously: the recheck made as the very last step before an act. Absent: nothing more is known. */
+  readonly offlineKnown?: () => boolean;
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
   /** Wall-clock milliseconds. */
@@ -651,64 +650,6 @@ export interface WardenSweepSettings extends WardenPromptSettings {
   readonly supervisesMonitors: boolean;
   /** This machine's name, read when a notification is written, so one among every machine's says which. */
   readonly machineName?: () => string | undefined;
-}
-
-/** Stable identity for the one fault "this daemon watches nothing" is. */
-export const UNSUPERVISED_FLEET_KEY = 'daemon:no-monitor-subsystem';
-
-/** Stable identity for the one fault "this daemon's liveness monitor has stopped seeing" is. */
-export const STALLED_MONITOR_FLEET_KEY = 'daemon:liveness-stalled';
-
-/** Why no ferret is watched, when that is the daemon's fault rather than any ferret's. */
-export type WardenUnwatchedFleet = 'unsupervised' | 'stalled';
-
-/**
- * Restate per-session `dead_monitor` anomalies as the ONE daemon-level fault they
- * are when no ferret CAN be watched: no monitor subsystem is mounted, or the
- * liveness monitor itself has stopped seeing (`WardenLivenessMonitor.stalled` —
- * a starved host whose ticks run late, or a tick blind to the whole fleet).
- *
- * WHY NOT JUST DROP THEM. Because a sweep over an unwatched fleet would then read
- * as clean, which is the exact failure this subsystem exists to prevent. Every
- * affected session id is carried on the single anomaly, so nothing is hidden — the
- * evidence is reported once, as one fault, instead of N times as N faults.
- *
- * WHY NOT PASS `hasLiveMonitor: true` INSTEAD. That would be a lie in the
- * dangerous direction twice over: it would report the fleet as watched, and it
- * would switch on the sus classifiers, which reason over a liveness ledger that
- * nothing updates. Verdicts from a frozen ledger are worse than no verdicts.
- *
- * The fingerprint of the collapsed anomaly is keyed on `fleetKey`, so it is stable
- * across sweeps and across changes in which sessions are running: escalating once
- * about a structural gap is right, and escalating every sweep is not. A fleet
- * anomaly is no one ferret's, so Jev is offered no act on it (`jevActsFor`).
- */
-export function collapseUnwatchedFleet(
-  anomalies: readonly WardenAnomaly[],
-  unwatched: WardenUnwatchedFleet | undefined,
-): readonly WardenAnomaly[] {
-  if (unwatched === undefined) return anomalies;
-  const unmonitored = anomalies.filter(anomaly => anomaly.kind === 'dead_monitor');
-  if (unmonitored.length === 0) return anomalies;
-  const affected = unmonitored.map(anomaly => anomaly.sessionId).toSorted();
-  const anchor = unmonitored.find(anomaly => anomaly.sessionId === affected[0]) ?? unmonitored[0];
-  const count = `${affected.length} active session${affected.length === 1 ? '' : 's'} unsupervised`;
-  return [
-    ...anomalies.filter(anomaly => anomaly.kind !== 'dead_monitor'),
-    {
-      kind: 'dead_monitor',
-      // A required field, so it names the lowest affected id rather than nothing:
-      // the fleet key above is what dedup and the fingerprint actually key on.
-      sessionId: affected[0] as string,
-      fleetKey: unwatched === 'unsupervised' ? UNSUPERVISED_FLEET_KEY : STALLED_MONITOR_FLEET_KEY,
-      affectedSessionIds: affected,
-      status: anchor?.status ?? 'running',
-      detail:
-        unwatched === 'unsupervised'
-          ? `this daemon runs no per-session monitor subsystem, so no turn is watched — ${count}`
-          : `this daemon's liveness monitor has seen no ferret for five minutes — the daemon or its host is stuck, not the ferrets — ${count}`,
-    },
-  ];
 }
 
 /** Why an owner's request for an investigation was refused. */
@@ -746,62 +687,6 @@ interface TriageBudget {
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
 
-/** What the owner's "Leave it longer" choices last. `until_change` is bounded so nothing is forever. */
-const LEAVE_MS: Readonly<Record<WardenLeaveDuration, number>> = {
-  '1h': 3_600_000,
-  '4h': 4 * 3_600_000,
-  until_change: 7 * 86_400_000,
-};
-
-/** A lifetime as a person reads it: minutes under an hour, hours otherwise. */
-function leftAloneFor(ms: number): string {
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.round((minutes / 60) * 10) / 10;
-  return `${hours} h`;
-}
-
-/** How long a clear leaves the flag alone, in the actions list's words. */
-function leftAloneNote(subject: string | undefined, ttlMs: number, streak: number): string {
-  if (subject === undefined) return `for ${leftAloneFor(ttlMs)}${streakNote(streak)}`;
-  return `until its situation changes — a new turn or a different command — for ${leftAloneFor(BACKOFF_CEILING_MS)} at most`;
-}
-
-/** Why a clear lasts longer than the first one did. */
-function streakNote(streak: number): string {
-  return streak <= 0 ? '' : ` — cleared ${streak + 1} times in a row, so it is left alone longer each time`;
-}
-
-/** When a paced cap is back, as a person reads it: `07:00 UTC`. */
-function pacedUntilLabel(pacedUntil: string | undefined): string {
-  return pacedUntil === undefined ? 'the next hour' : `${pacedUntil.slice(11, 16)} UTC`;
-}
-
-/** Whether a cap is reached only for this hour, not for the day. */
-function capPaced(spend: Pick<WardenSpend, 'capsPaced'>, cap: WardenCap): boolean {
-  return (spend.capsPaced ?? []).includes(cap);
-}
-
-/** Why flags were left for the owner rather than investigated, in the run's own words. */
-export function investigationsOffMessage(
-  layers: WardenLayersInEffect,
-  waiting: number,
-  spend: Pick<WardenSpend, 'capsPaced' | 'pacedUntil'> = {},
-): string {
-  const flags = `${waiting} flag${waiting === 1 ? '' : 's'}${layers.jev.active ? ' Jev did not clear' : ''}`;
-  const wait = waiting === 1 ? 'waits' : 'wait';
-  switch (layers.llm.reason) {
-    case 'no_login':
-      return `no investigation login exists on this machine: ${flags} ${wait} for you until one is chosen in Settings › Warden`;
-    case 'investigation_cap':
-      return capPaced(spend, 'investigation')
-        ? `this hour’s share of the investigation cap is spent: ${flags} ${wait} until ${pacedUntilLabel(spend.pacedUntil)}`
-        : `today’s investigation cap is reached: ${flags} ${wait} for you until midnight UTC`;
-    default:
-      return `investigations are off: ${flags} ${wait} for you and nothing is spent on ${waiting === 1 ? 'it' : 'them'}`;
-  }
-}
-
 /** The one field the run view carries that is not an anomaly list. */
 interface EscalationOutcome {
   readonly spawned?: string;
@@ -809,48 +694,6 @@ interface EscalationOutcome {
 }
 
 const failureMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-/**
- * An anomaly as the wire declares it.
- *
- * The domain's own arrays are `readonly`, because a detector result must not be
- * editable by whoever reads it; the protocol's are not. Copying at the boundary
- * is the whole conversion — one place, so nothing downstream is tempted to widen
- * the domain type to match a serialization detail.
- */
-/**
- * A view's flags on the wire: `input_stuck` and `inbox_stuck` each in its own optional field, never in
- * `anomalies`, which an older app parses against a closed list of kinds (`WardenStuckInputFlagSchema`,
- * `WardenStuckInboxFlagSchema`).
- */
-function wireFlags(anomalies: readonly WardenAnomaly[]): {
-  readonly anomalies: WireWardenAnomaly[];
-  readonly stuckInput?: WireWardenStuckInputFlag[];
-  readonly stuckInbox?: WireWardenStuckInboxFlag[];
-} {
-  const stuck = anomalies.filter(anomaly => anomaly.kind === 'input_stuck');
-  const inbox = anomalies.filter(anomaly => anomaly.kind === 'inbox_stuck');
-  return {
-    anomalies: anomalies
-      .filter(anomaly => anomaly.kind !== 'input_stuck' && anomaly.kind !== 'inbox_stuck')
-      .map(wireAnomaly),
-    ...(stuck.length === 0
-      ? {}
-      : { stuckInput: stuck.map(anomaly => ({ ...wireAnomaly(anomaly), kind: 'input_stuck' as const })) }),
-    ...(inbox.length === 0
-      ? {}
-      : { stuckInbox: inbox.map(anomaly => ({ ...wireAnomaly(anomaly), kind: 'inbox_stuck' as const })) }),
-  };
-}
-
-function wireAnomaly(anomaly: WardenAnomaly): WireWardenAnomaly {
-  const { affectedSessionIds, ledger, ...rest } = anomaly;
-  return {
-    ...rest,
-    ...(affectedSessionIds === undefined ? {} : { affectedSessionIds: [...affectedSessionIds] }),
-    ...(ledger === undefined ? {} : { ledger: { ...ledger } }),
-  };
-}
 
 /**
  * The sweep, the status read and the configuration surface.
@@ -2319,7 +2162,13 @@ export class WardenSweepService {
     return next;
   }
 
-  private readonly down = async (): Promise<boolean> => (await this.ports.offline?.().catch(() => false)) === true;
+  /**
+   * The outward-act gate. `fresh` forgets the cached verdict and asks again (after a launch failed, whose cause the cache cannot know).
+   * Everything that acts calls it as the LAST step before the act, with no await between this answer and the act: the shared verdict is
+   * read once more, synchronously, so a verdict that turned while this answer was on its way is still seen.
+   */
+  private readonly down = async (fresh?: true): Promise<boolean> =>
+    (await this.ports.offline?.(fresh).catch(() => false)) === true || this.ports.offlineKnown?.() === true;
 
   /**
    * Revive what died abnormally, by rule (`revive.ts`): no Jev, no investigation, no spend. Each wave is
@@ -2469,6 +2318,7 @@ export class WardenSweepService {
     for (const [targetId, record] of Object.entries(assignments)) {
       const warden = byId.get(record.wardenId);
       if (warden !== undefined && !isTerminalStatus(warden.state.status)) continue;
+      const before = next;
       const report = await this.ports.artifacts.readReport(record.reportPath).catch(() => undefined);
       const readable = report !== undefined && report.trim() !== '';
       const verdict = readable ? classifyVerdict(report) : undefined;
@@ -2492,7 +2342,16 @@ export class WardenSweepService {
           verdict === 'cleared',
         );
       next = { ...next, backoff };
-      if (readable) next = await this.actOnVerdict(next, targetId, record, report, byId, config, at);
+      if (readable) {
+        const acted = await this.actOnVerdict(next, targetId, record, report, byId, config, at);
+        // An act the internet refused leaves the investigation OPEN as it was: not finished, not paid for, no cooldown, its
+        // assignment kept, so the next online sweep reads the same report and carries the same verdict out.
+        if (acted.offline === true) {
+          next = before;
+          continue;
+        }
+        next = acted.state;
+      }
       delete assignments[targetId];
       cooldowns[targetId] = at;
     }
@@ -2562,9 +2421,9 @@ export class WardenSweepService {
     byId: ReadonlyMap<string, WardenFleetSession>,
     config: WardenConfig,
     at: string,
-  ): Promise<WardenRuntimeState> {
+  ): Promise<{ readonly state: WardenRuntimeState; readonly offline?: true }> {
     const target = byId.get(targetId);
-    if (target === undefined || isTerminalStatus(target.state.status)) return state;
+    if (target === undefined || isTerminalStatus(target.state.status)) return { state };
     const parsed = parseWardenReports([{ path: record.reportPath, content: report, mtimeMs: this.ports.nowMs() }]);
     if (record.kinds.includes('inbox_stuck')) {
       // An investigation of a stuck inbox may only re-run the safe re-check: whatever act its verdict names, the
@@ -2574,11 +2433,11 @@ export class WardenSweepService {
         (parsed.find(entry => entry.targetSession === targetId) ?? parsed[0])?.recommendation,
       );
       if (asked !== undefined) await this.recheckInbox(state, targetId, 'investigation');
-      return state;
+      return { state };
     }
     const recommendation = (parsed.find(entry => entry.targetSession === targetId) ?? parsed[0])?.recommendation;
     const act = verdictAct(structuredVerdict(report), recommendation);
-    if (act === undefined) return state;
+    if (act === undefined) return { state };
     const base = {
       at,
       sessionId: targetId,
@@ -2591,7 +2450,7 @@ export class WardenSweepService {
     };
     if (!mayActAlone(act, config.mayActAlone)) {
       this.ports.journal.record('fleet.warden_action_held', { targetId, action: act.action, by: 'warden' });
-      return this.recordAction(state, { ...base, outcome: 'held', detail: wardenActDetail(act, 'held') });
+      return { state: this.recordAction(state, { ...base, outcome: 'held', detail: wardenActDetail(act, 'held') }) };
     }
     const done = await this.carryOut(state, targetId, act, base, {
       detail: (outcome, error) => wardenActDetail(act, outcome, error),
@@ -2602,7 +2461,7 @@ export class WardenSweepService {
       resumeReason: wardenFixedResumeReason(record.kinds[0]),
       targetLaunch: record.targetLaunch,
     });
-    return done.state;
+    return done.offline === true ? { state: done.state, offline: true } : { state: done.state };
   }
 
   /** Shared verdict route: retain attribution and guard restart by the saved launch and rolling budget. */
@@ -2618,19 +2477,25 @@ export class WardenSweepService {
       readonly resumeReason: string;
       readonly targetLaunch?: string;
     },
-  ): Promise<{ readonly state: WardenRuntimeState; readonly done: boolean }> {
-    // THE chokepoint of every verdict act (nudge, resume, restart, stop, failover): nothing is done while the internet is down.
-    if (await this.down()) return { state, done: false };
+  ): Promise<{ readonly state: WardenRuntimeState; readonly done: boolean; readonly offline?: true }> {
     // Read the fleet afresh: a gone or finished ferret receives no recovery.
     const target = (await this.ports.fleet.fleet()).find(session => session.config.id === targetId);
     if (target === undefined || isTerminalStatus(target.state.status)) return { state, done: false };
+    // Everything that waits is done BEFORE the gate: the task the ferret is told of is read here.
+    const task =
+      (act.action === 'resume' || act.action === 'restart') && target.config.mode === 'auto'
+        ? await this.focusCard(targetId)
+        : undefined;
+    // THE chokepoint of every verdict act (nudge, resume, restart, stop, failover): nothing is done while the internet is down. This is
+    // the LAST step before the act, with no await between its answer and the act (a refused act changes nothing and says so: the caller
+    // keeps the investigation open).
+    if (await this.down()) return { state, done: false, offline: true };
     let routed: { readonly agent: string; readonly note?: string } | undefined;
     try {
       if (act.action === 'failover') routed = await this.routeFailover(target, act.agent);
       else if (act.action === 'nudge') await this.ports.remedies.nudge(targetId, words.nudge);
       else if (act.action === 'resume' || act.action === 'restart') {
         // Only an auto ferret receives a task turn; interactive resumes keep their own turn.
-        const task = target.config.mode === 'auto' ? await this.focusCard(targetId) : undefined;
         const message = task === undefined ? undefined : wardenResumeMessage(act.action, words.resumeReason, task);
         if (act.action === 'resume') await this.ports.remedies.resume(targetId, message, WARDEN_SWEEP_ORIGIN);
         else {
@@ -3800,8 +3665,6 @@ export class WardenSweepService {
           exhausted: false,
         };
       error = result.error;
-      // A start that failed while the network went down says nothing of its login: no strike, no next login tried, nothing charged.
-      if (await this.down()) return this.refusedOffline(state, next);
       next = this.recordSpawnFailure(next, config, picked.account.agent, error);
       tried.add(picked.account.agent);
       this.ports.journal.record('fleet.warden_spawn_failed', {
@@ -4004,6 +3867,8 @@ export class WardenSweepService {
     try {
       return { facts: await this.ports.spawner.spawn(request) };
     } catch (error) {
+      // A launch that failed says nothing of the login if the network went with it, and the cached verdict cannot know: ask afresh.
+      if (await this.down(true)) return { offline: true };
       return { error };
     }
   }
@@ -4118,15 +3983,4 @@ export class WardenSweepService {
       ...(state.exhaustedSince === undefined ? {} : { exhaustedSince: state.exhaustedSince }),
     };
   }
-}
-
-/** Whether the owner switched Jev on and its cap — the day's, or this hour's share — has switched it off. */
-function jevCapped(layer: WardenLayerStatus): boolean {
-  return layer.configured && layer.reason === 'jev_cap';
-}
-
-/** What a leftover close left alone, for the owner: each pid and the closed reason, never a command line. */
-function leftAloneSentence(leftAlone: readonly WardenLeftAlone[]): string {
-  if (leftAlone.length === 0) return '';
-  return ` Left alone: ${leftAlone.map(browser => `pid ${browser.pid} (${browser.why.replaceAll('-', ' ')})`).join(', ')}.`;
 }

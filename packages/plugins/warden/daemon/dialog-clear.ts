@@ -2,7 +2,7 @@ import type { ConfigPort } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi, HarnessForm } from '@ferretry/core-ferrets/contract';
 import { type DialogRule, WARDEN_DIALOG_RULES } from '../contract/dialog-rules.ts';
 import type { BuiltInDialogRules } from './dialog-rules-source.ts';
-import { type ClearFrame, type DialogClearPorts, dialogWordsOf } from './lib/index.ts';
+import { type ClearFrame, type DialogClearPorts, dialogWordsOf, UNREADABLE } from './lib/index.ts';
 
 /**
  * The rules in effect: the built-in ones the harness plugins provide, then the ones the owner taught
@@ -52,7 +52,13 @@ export function ferretClearPane(
   const form = async (sessionId: string) => (await ferrets.harness?.(sessionId as FerretId))?.form;
   const launch = async (id: string) => await ferrets.handle?.(id as FerretId).catch(() => undefined);
   return {
-    words: async sessionId => dialogWordsOf(await ferrets.prompt?.(sessionId as FerretId).catch(() => undefined)),
+    // A failed read is UNREADABLE, never "no dialog": only a successful read of a screen that shows none may end a receipt.
+    words: async sessionId => {
+      const prompt = await ferrets.prompt?.(sessionId as FerretId).catch(() => undefined);
+      return prompt?.unreadable === true || (prompt === undefined && ferrets.prompt !== undefined)
+        ? UNREADABLE
+        : dialogWordsOf(prompt);
+    },
     frame: async (sessionId): Promise<ClearFrame | undefined> => {
       const before = await launch(sessionId);
       if (ferrets.handle !== undefined && before === undefined) return undefined;
@@ -68,6 +74,7 @@ export function ferretClearPane(
         const typed = await seam
           .keyOnly(key, {
             launch: only.launch,
+            ...(only.last === undefined ? {} : { last: only.last }),
             // The final capture first, then the caller's hold and record checks (and any spend), then the key.
             confirm: async () => {
               const live = await readFrame(seam);

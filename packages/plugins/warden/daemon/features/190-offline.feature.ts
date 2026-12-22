@@ -67,6 +67,7 @@ function register({
     offlineKnown: () => connectivity.offlineKnown(),
     recentCut: () => connectivity.recentCut(),
     offlineNow: async () => await connectivity.offlineNow(),
+    offlineFresh: async () => await connectivity.offlineFresh(),
     silenceFloor: async () => await connectivity.silenceFloor(),
   };
 
