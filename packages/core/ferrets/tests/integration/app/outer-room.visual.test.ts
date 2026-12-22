@@ -66,6 +66,8 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
         await run.goto(scenePath(width));
         await page.waitForSelector('[data-ferret-new]');
         await settled(page);
+        // The end state is what is judged: with the fades off, 36 styles and modes take seconds, not half a minute (the 30 s file gate).
+        await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
         expect(STYLE_IDS.length, 'the style folders were read').toBeGreaterThanOrEqual(18);
         const problems: string[] = [];
         const cuts = new Map<string, string[]>();
