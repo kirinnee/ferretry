@@ -1343,6 +1343,7 @@ describe('one receipt per dialog: a clear of one screen never discards anotherâ€
       builtIn: rule => BUILT_IN.includes(rule),
       ...ports,
       nudge: () => undefined,
+      acted: () => undefined,
       sleep: async () => undefined,
       memory: { read: async () => first.memory(), write: async () => undefined },
       record: () => undefined,
