@@ -1,4 +1,7 @@
 {
   "entry": ["app/views/*.tsx", "app/features/pack-messages/messages-section.tsx"],
-  "project": ["**/*.{ts,tsx}", "!tests/**"]
+  "project": ["**/*.{ts,tsx}", "!tests/**"],
+  "allowed": {
+    "entry:app/features/pack-messages/messages-section.tsx": "the message diagram (owner point 9, train 24) is one self-contained element the joined Pack page hosts: the Pack page is being joined with Helpers on train 23 and owns its files until then, so messages-section.tsx is the diagram's only door. Delete this entry when the page imports it."
+  }
 }
