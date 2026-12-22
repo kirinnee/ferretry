@@ -11,7 +11,7 @@ set -euo pipefail
 # log-out the kvm group needs) changes nothing and downloads nothing.
 #
 # Steps: 1 KVM check (fails first, with a sentence) · 2 apt packages · 3 kvm group · 4 SDK command-line
-# tools (pinned build + sha256) · 5 SDK packages · 6 AVDs · 7 environment file and the emulator's own check · 8 worker (TODO).
+# tools (pinned build + sha256) · 5 SDK packages · 6 AVDs · 7 environment file and the emulator's own check · 8 worker (not installed here: see the note at the end).
 #
 # Settings (all optional):
 #   ANDROID_VM_API          Android API level of the system image          (default 35)
@@ -141,12 +141,11 @@ grep -qsF "${env_file}" "${HOME}/.profile" || echo ". \"${env_file}\"" >>"${HOME
 # The emulator's own verdict, last: it says "KVM is installed and usable" or why not.
 emulator -accel-check
 
-# ─── 8. worker install: NOT BUILT YET ─────────────────────────────────────────────────────────────────────────
-# TODO(worker): once the worker program (`fyw`, pieces 9 and 10 of the Surfaces build) ships, install it here
-# and register it with a code the owner mints in the app (Settings, Remote machines):
-#   curl -fsSL --connect-timeout 30 --max-time 600 <fyw release url> -o ~/bin/fyw && chmod +x ~/bin/fyw
-#   fyw register "<code>"      # from the app; never stored in this script
-# Until then this VM has an emulator and nothing that connects it to Ferretry.
-echo "⚠️ Worker install skipped: the worker program does not exist yet (TODO in this script, docs/android-vm.md)."
+# ─── 8. worker install: NOT DONE BY THIS SCRIPT ───────────────────────────────────────────────────────────────
+# The worker program (`fyw`) exists, but it comes from Ferretry's release, not from here: this script pins no release address and
+# holds no pairing code (a code is a live credential: mint it in the app, Settings, Machines, and type it yourself). After this
+# script: install `fyw` from the release for this machine, run `fyw register '<link>'`, then `fyw install --offer android`
+# (docs/android-vm.md, step 4). This script never calls AWS.
+echo "⚠️ Worker install skipped: this script does not install the worker. Install fyw from Ferretry's release, register it with a link from the app, then run fyw install --offer android (docs/android-vm.md, step 4)."
 
 echo "✅ Android VM ready. AVDs: ${avds}"

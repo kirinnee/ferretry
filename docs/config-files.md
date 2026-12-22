@@ -144,6 +144,10 @@ that is not there). Three rules, in order:
    patch replaces a key. The schema, the loosening hold and the judge see the merged versions. The two versions
    are two writes (the version in effect is recorded as accepted, then the held text is written), so a crash
    between them keeps the held edit held and never puts it into effect.
+   Gate's own writer (`ConfigFilesWriter.write`) alone also takes `within` and `deep: true` on the edit: `within` merges as above,
+   `deep` (only with `within`) merges one level further, a list is replaced whole, and `deep` without `within`, a `deep`
+   that is not `true` or a `within` that is not a list is refused. Its option `refuseIfHeld: true` refuses an edit that would
+   be held as `would_hold` with its sentences, leaving the file and everything waiting in it untouched.
    Every PATCH of a file something waits in — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
    effect alone, and the held edit, changed, stays held.

@@ -8,7 +8,8 @@ import { FAVICON_MAX_URL_CHARS, faviconUrlOf } from './favicon.ts';
  * with its reason only when this identity has not shown that origin's icon since the daemon started.
  *
  * - **RAM only: nothing is ever written to disk.** There is no file, no flush and no retry, so no value the status would hide can
- *   linger in an identity's state. The price: after a daemon restart a tab shows the globe until Chrome loads its icon again.
+ *   linger in an identity's state. The price: after a daemon restart the memory is empty; the worker then reads the icon Chrome keeps in its own
+ *   profile (`adapters/favicon-store.ts`), and a tab is a globe only when Chrome has none either.
  * - **Per identity, never shared.** One memory per identity; a stealth or proxied identity's origins never reach another
  *   identity's tabs.
  * - **Only checked bytes.** An icon is remembered only after `faviconUrlOf` rebuilt it from bytes that passed every check, so a

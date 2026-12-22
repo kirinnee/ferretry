@@ -1,4 +1,4 @@
-import { describe, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import should from 'should';
 import { ApiError } from '@ferretry/kernel/contract';
 import {
@@ -37,6 +37,7 @@ interface Screen {
   readonly promptReady: boolean;
   readonly activeWork: boolean;
   readonly blocking?: 'permission' | 'dialog';
+  readonly visible?: string;
 }
 const IDLE: Screen = { promptReady: true, activeWork: false };
 
@@ -68,6 +69,8 @@ function seamOf(screen: () => Screen, typed: string[], pressed: string[], outcom
 /** What a test's harness plans, and which of its catalog members it supplies. */
 interface SwitchOptions {
   readonly plan?: RuntimeSwitchPlan;
+  readonly quarantine?: boolean;
+  readonly noLiveCatalog?: boolean;
   /** `none`: a harness that supplies a live catalog but none of the projections the service asks for. */
   readonly catalogs?: 'full' | 'none';
   readonly keys?: string[];
@@ -88,7 +91,18 @@ function switchOf(
           calls.planned.push(request);
           return options.plan ?? { kind: 'inject', command: '/model', claimsOutcome: false };
         },
-        recoverFromFailedDrive: async () => ({ kind: 'recovered' }),
+        recoverFromFailedDrive: async () =>
+          options.quarantine
+            ? {
+                kind: 'quarantine',
+                quarantine: {
+                  reason: 'picker cleanup failed',
+                  needsHuman: 'resume the ferret',
+                  needsHumanKind: 'codex_picker_cleanup',
+                  evidence: { driveError: 'the picker rejected a key', cleanupError: 'the picker stayed open' },
+                },
+              }
+            : { kind: 'recovered' },
         report: () => 'a report',
       },
       catalogs:
@@ -118,9 +132,13 @@ function switchOf(
                 },
               }),
             },
-      liveCatalog: {
-        get: async () => [{ value: 'gpt-6', label: 'GPT 6', reasoningEfforts: [{ value: 'high' }] }],
-      },
+      ...(options.noLiveCatalog
+        ? {}
+        : {
+            liveCatalog: {
+              get: async () => [{ value: 'gpt-6', label: 'GPT 6', reasoningEfforts: [{ value: 'high' }] }],
+            },
+          }),
     };
   };
 }
@@ -136,6 +154,12 @@ interface World {
   readonly switched: { planned: unknown[]; built: number };
   readonly views: { reads: number };
   screen: Screen;
+  handle: string | undefined;
+  state: string;
+  onInspect?: () => Promise<void>;
+  readonly serial: RecordingSerial;
+  readonly effects: FakeSessionEffectLedger;
+  effectsBegun: number;
 }
 
 const world = (
@@ -151,6 +175,11 @@ const world = (
   } = {},
 ): World => {
   const state: World = {
+    handle: 'pane-1',
+    state: 'idle',
+    serial: new RecordingSerial(),
+    effects: new FakeSessionEffectLedger(),
+    effectsBegun: 0,
     typed: [],
     pressed: [],
     seamCallers: [],
@@ -162,7 +191,17 @@ const world = (
     screen: IDLE,
     control: undefined as never,
   };
-  const effects = new FakeSessionEffectLedger();
+  const effects = state.effects;
+  const begin = effects.begin.bind(effects);
+  effects.begin = async (...args) => {
+    state.effectsBegun += 1;
+    return await begin(...args);
+  };
+  const inspect = effects.inspect.bind(effects);
+  effects.inspect = async (...args) => {
+    await state.onInspect?.();
+    return await inspect(...args);
+  };
   const seam = seamOf(() => state.screen, state.typed, state.pressed, options.outcome ?? 'handled-local');
   const deps: FerretRuntimeControlDeps = {
     resolve: async reference => (reference === 's1' || reference === 'alice' ? FERRET : undefined),
@@ -189,7 +228,11 @@ const world = (
     stopHeld: async ferret => {
       state.stopped.push(ferret);
     },
-    serial: new RecordingSerial(),
+    serial: state.serial,
+    currentHandleOf: () => {
+      expect(state.serial.depth).toBe(1);
+      return state.state === 'stopped' ? undefined : state.handle;
+    },
     served: async () => {
       if (options.served === 'fails') throw new Error('the runtime could not be read');
       return options.served;
@@ -213,6 +256,88 @@ async function refusal(call: Promise<unknown>): Promise<unknown> {
 }
 
 const MODEL: RuntimeControlRequest = { action: 'model' };
+
+it('refuses a pinned request for another launch under the lifecycle lock, before any ledger entry or key', async () => {
+  const stale = world();
+  const refused = await refusal(
+    stale.control.control(FERRET, 's1', { action: 'effort', effort: 'low', expectedHandle: 'old-pane' }, 'stale'),
+  );
+  expect(refused).toBeInstanceOf(RuntimeControlError);
+  expect((refused as Error).message).toContain('stopped');
+  expect(stale.effectsBegun).toBe(0);
+  expect(stale.typed).toEqual([]);
+});
+
+it('refuses a stale pinned request even when no stop event reached settings', async () => {
+  const w = world();
+  w.onInspect = async () => {
+    w.onInspect = undefined;
+    await w.serial.run(FERRET, async () => {
+      w.handle = 'pane-2';
+    });
+  };
+  const error = await refusal(w.control.control(undefined, 's1', { ...MODEL, expectedHandle: 'pane-1' }, 'stale'));
+  expect((error as Error).message).toContain('stopped');
+  expect(w.typed).toEqual([]);
+  expect(w.effectsBegun).toBe(0);
+});
+
+for (const transition of ['resume', 'stopped', 'matching'] as const) {
+  it(`settings pins the admitted pane through the pre-lock ledger await: ${transition}`, async () => {
+    // Arrange: real settings feature, worker and runtime control; only runner/ledger are doubles.
+    const { default: feature } = await import('../../../../../daemon/features/ferret-settings.feature.ts');
+    const w = world({
+      claude: true,
+      served: {
+        harness: 'claude',
+        source: 'wrapper-inventory',
+        choices: [{ value: 'haiku', label: 'Haiku', reasoningEfforts: [{ value: 'low' }] }],
+      },
+    });
+    const late: Record<string, unknown> = { runtimeControl: w.control };
+    feature.register({
+      kernel: { identity: { binaries: { client: 'fy' } }, clock: { sleep: async () => undefined } },
+      log: { warn: () => undefined },
+      late,
+      ready: async () => undefined,
+      resolveFerret: () => FERRET,
+      appendHistory: async () => undefined,
+      registry: { get: () => ({ state: w.state, handle: w.handle }) },
+    } as never);
+    const changed = late.ferretChanged as (payload: { ferret: FerretId; state: string }) => void;
+    let paused = 0;
+    w.onInspect = async () => {
+      // Admission probes first; pause at the control's actual pre-lock ledger read.
+      paused += 1;
+      if (paused !== 2) return;
+      expect(w.serial.depth).toBe(0);
+      if (transition === 'matching') return;
+      await w.serial.run(FERRET, async () => {
+        w.state = 'stopped';
+        changed({ ferret: FERRET, state: 'stopped' });
+        if (transition === 'resume') {
+          w.handle = 'pane-2';
+          w.state = 'idle';
+          changed({ ferret: FERRET, state: 'idle' });
+        }
+      });
+    };
+    const tool = late.settingsTool as (call: unknown, input: unknown) => Promise<{ text: string; isError?: boolean }>;
+
+    // Act: count delivery AFTER the pause, not entry into the settings port.
+    const result = await tool({}, { effort: 'low', ferret: 's1' });
+
+    // Assert: a stale step never reaches the runner; a matching pane still applies.
+    expect(paused).toBeGreaterThanOrEqual(2);
+    expect(w.typed).toEqual(transition === 'matching' ? ['/model'] : []);
+    if (transition === 'matching') expect(result.text).toContain('Applied');
+    else {
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('the ferret stopped before this change was applied');
+      expect(w.effectsBegun).toBe(0);
+    }
+  });
+}
 
 describe('the runtime control over a ferret', () => {
   describe('who may switch whose ferret', () => {
@@ -277,7 +402,7 @@ describe('the runtime control over a ferret', () => {
       w.screen = { promptReady: true, activeWork: true };
       const refused = await refusal(w.control.control(undefined, 's1', MODEL, 'request-1'));
       should(refused).be.instanceOf(RuntimeControlError);
-      should((refused as RuntimeControlError).failure).equal('refused');
+      should((refused as RuntimeControlError).failure).equal('busy');
       should((refused as RuntimeControlError).message).match(/idle prompt/u);
       should(w.typed).eql([]);
     });
@@ -408,6 +533,14 @@ describe('the account a switch reads is what the ferret’s own runtime serves',
 });
 
 describe('what a harness that supplies only part of the switch is asked for', () => {
+  it('refuses a missing live model catalog before touching the pane', async () => {
+    const w = world({ switchOptions: { noLiveCatalog: true } });
+    should(await refusal(w.control.models(undefined, 's1'))).match({
+      failure: 'catalog_unavailable',
+      message: "this ferret's harness does not offer a live model catalog",
+    });
+    should(w.typed).eql([]);
+  });
   const bare = (control: RuntimeControlRequest | 'models') => {
     const w = world({ switchOptions: { catalogs: 'none' } });
     return {
@@ -455,6 +588,22 @@ describe('what a harness that supplies only part of the switch is asked for', ()
 });
 
 describe('the picker transport Ferrets builds over a ferret pane', () => {
+  it('quarantines a failed cleanup and stops the same ferret through its held stop port', async () => {
+    const w = world({
+      switchOptions: {
+        plan: { kind: 'drive_picker', target: { model: 'gpt-6', effort: 'high' } },
+        quarantine: true,
+      },
+    });
+    should(
+      await refusal(w.control.control(undefined, 's1', { action: 'model', model: 'gpt-6', effort: 'high' }, 'r1')),
+    ).match({ failure: 'failed' });
+    should(w.quarantines).match([
+      { status: 'failed', health: 'crashed', promptReady: false, reason: 'picker cleanup failed' },
+    ]);
+    should(w.stopped).eql([FERRET]);
+    should(w.journal.map(row => row.event)).eql(['session.codex_picker_quarantined']);
+  });
   const drive = () =>
     world({ switchOptions: { plan: { kind: 'drive_picker', target: { model: 'gpt-6', effort: 'high' } }, keys: [] } });
 
@@ -591,5 +740,199 @@ describe('a ferret pane as a harness reaches it', () => {
     } as unknown as FerretHarness;
     const pane = ferretRuntimePane(seam, async () => undefined);
     should(((await refusal(pane.pickerKey('3'))) as Error).message).match(/runner/u);
+  });
+});
+
+describe('checking a change before it is queued', () => {
+  const CHANGE: RuntimeControlRequest = { action: 'effort', effort: 'high' };
+
+  it('passes a change the harness can express even while the pane is busy, and types and presses nothing', async () => {
+    const w = world({ switchOptions: { plan: { kind: 'inject', command: '/effort high', claimsOutcome: true } } });
+    w.screen = { promptReady: true, activeWork: true };
+    await w.control.check(undefined, 's1', CHANGE);
+    should(w.typed).eql([]);
+    should(w.pressed).eql([]);
+  });
+
+  it("refuses what the harness cannot express, as the contract's unsupported with the harness's words", async () => {
+    const w = world({ switchOptions: { plan: { kind: 'refused', reason: 'Haiku has no such effort' } } });
+    const refused = await refusal(w.control.check(undefined, 's1', CHANGE));
+    should(refused).be.instanceOf(RuntimeControlError);
+    should(refused).match({ failure: 'unsupported', message: 'Haiku has no such effort' });
+  });
+
+  it('is asked by the same rule as a control: a stranger is refused before anything is read', async () => {
+    const w = world();
+    const refused = await refusal(w.control.check(STRANGER, 's1', CHANGE));
+    should((refused as ApiError).status).equal(403);
+    should(w.views.reads).equal(0);
+  });
+
+  it('answers not_found for a ferret nobody holds, and unsupported for a harness that offers no switch', async () => {
+    should(((await refusal(world().control.check(undefined, 'nobody', CHANGE))) as RuntimeControlError).failure).equal(
+      'not_found',
+    );
+    should(
+      ((await refusal(world({ offers: false }).control.check(undefined, 's1', CHANGE))) as RuntimeControlError).failure,
+    ).equal('unsupported');
+  });
+});
+
+describe('whether a request id is spent', () => {
+  it('is the ledger’s own answer: free until a control used it, then spent', async () => {
+    const w = world();
+    should(await w.control.requestUsed(FERRET, 's1', 'request-1')).equal(false);
+    await w.control.control(FERRET, 's1', MODEL, 'request-1');
+    should(await w.control.requestUsed(FERRET, 's1', 'request-1')).equal(true);
+    should(await w.control.requestUsed(undefined, 'alice', 'request-2')).equal(false);
+  });
+
+  it('is asked by the same rule as a control: a stranger is refused', async () => {
+    const refused = await refusal(world().control.requestUsed(STRANGER, 's1', 'request-1'));
+    should((refused as ApiError).status).equal(403);
+  });
+});
+
+describe('what a settings change asks of the harness beyond the control itself', () => {
+  describe('whether the harness takes a model and its effort together', () => {
+    it('Codex does (one picker drive), Claude does not (a model, then an effort)', async () => {
+      should(await world().control.takesEffortWithModel(FERRET)).equal(true);
+      should(await world({ claude: true }).control.takesEffortWithModel(FERRET)).equal(false);
+    });
+
+    it('a harness this does not know is not asked to combine', async () => {
+      const w = world({ claude: true });
+      const unknown = new FerretRuntimeControl({
+        ...(w.control as unknown as { deps: FerretRuntimeControlDeps }).deps,
+        view: async () => ({ ...CLAUDE_VIEW(), config: { ...CLAUDE_VIEW().config, harness: 'some-other-harness' } }),
+      });
+      should(await unknown.takesEffortWithModel(FERRET)).equal(false);
+    });
+
+    it('a ferret that cannot be read is not asked to combine', async () => {
+      should(await world({ viewAnswer: 'missing' }).control.takesEffortWithModel(FERRET)).equal(false);
+    });
+  });
+
+  describe('whether a model switch is waiting at Claude’s “Switch model?” confirmation', () => {
+    const DIALOG = 'Switch model?\n  1. Yes, switch\n  2. No, keep the current model';
+
+    it('says so when the pane shows it, and says nothing is typed or pressed to find out', async () => {
+      const w = world({ claude: true });
+      w.screen = { promptReady: false, activeWork: false, blocking: 'dialog', visible: DIALOG };
+      should(await w.control.modelConfirmOpen(FERRET, 's1')).equal(true);
+      should(w.typed).eql([]);
+      should(w.pressed).eql([]);
+    });
+
+    it('says no for an ordinary prompt', async () => {
+      should(await world({ claude: true }).control.modelConfirmOpen(FERRET, 's1')).equal(false);
+    });
+
+    it('is asked by the same rule as a control: a stranger is refused before anything is read', async () => {
+      const w = world({ claude: true });
+      const refused = await refusal(w.control.modelConfirmOpen(STRANGER, 's1'));
+      should((refused as ApiError).status).equal(403);
+    });
+
+    it('a pane that cannot be read says no rather than failing the change', async () => {
+      const w = world({ claude: true });
+      for (const form of [
+        undefined,
+        {
+          capture: async () => {
+            throw new Error('capture unavailable');
+          },
+        },
+      ]) {
+        const unreadable = new FerretRuntimeControl({
+          ...(w.control as unknown as { deps: FerretRuntimeControlDeps }).deps,
+          seam: async () => ({ form, deliver: async () => ({ ok: true, value: 'handled-local' }) }) as never,
+        });
+        should(await unreadable.modelConfirmOpen(FERRET, 's1')).equal(false);
+      }
+    });
+
+    it('a ferret nobody holds says no', async () => {
+      should(await world({ claude: true }).control.modelConfirmOpen(undefined, 'nobody')).equal(false);
+    });
+  });
+});
+
+/**
+ * THE THREE SECURITY ROWS of a ferret changing its own settings, through the real settings feature over the real runtime
+ * control (only the pane, the ledger and the harness plan are doubles), called with a FERRET's own credential:
+ *  1. a ferret never changes a ferret that is not itself or its helper;
+ *  2. a ferret never raises model or effort past what the runtime serves: the harness refuses in its own words, at once, and
+ *     nothing waits even while the ferret is mid-turn;
+ *  3. what was accepted shows where the owner looks: a `control.settings_requested` row in the target's history naming the
+ *     caller, outcome and change (the `fleet.configured:ferret-settings` audit row is the descriptor, pinned in
+ *     `ferret-settings-feature.test.ts` "declared, audited and idempotent").
+ */
+describe('a ferret changing its own settings keeps the owner’s bounds', () => {
+  const ferretCall = (ferret: FerretId) => ({ credential: { tokenClass: 'ferret', ferret } });
+  const setup = (options: Parameters<typeof world>[0] = {}) => {
+    const w = world({
+      claude: true,
+      served: {
+        harness: 'claude',
+        source: 'wrapper-inventory',
+        choices: [{ value: 'haiku', label: 'Haiku', reasoningEfforts: [{ value: 'low' }] }],
+      },
+      ...options,
+    });
+    const history: { event: string; data: Readonly<Record<string, unknown>> }[] = [];
+    const late: Record<string, unknown> = { runtimeControl: w.control };
+    return import('../../../../../daemon/features/ferret-settings.feature.ts').then(({ default: feature }) => {
+      feature.register({
+        kernel: { identity: { binaries: { client: 'fy' } }, clock: { sleep: async () => undefined } },
+        log: { warn: () => undefined },
+        late,
+        ready: async () => undefined,
+        resolveFerret: () => FERRET,
+        appendHistory: async (_ferret: FerretId, event: string, data: Readonly<Record<string, unknown>>) => {
+          history.push({ event, data });
+        },
+        registry: { get: () => ({ state: w.state, handle: w.handle }) },
+      } as never);
+      const tool = late.settingsTool as (call: unknown, input: unknown) => Promise<{ text: string; isError?: boolean }>;
+      return { w, history, tool };
+    });
+  };
+
+  it('row 1: a ferret that is neither the target nor its lead is refused by Ferrets’ own rule, and nothing is typed, spent or queued', async () => {
+    const { w, history, tool } = await setup();
+    w.state = 'working';
+    const refused = await tool(ferretCall(STRANGER), { effort: 'low', ferret: 's1' });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain('a ferret acts only on itself and its helpers');
+    expect(refused.text).not.toContain('Queued');
+    expect(w.typed).toEqual([]);
+    expect(w.effectsBegun).toBe(0);
+    expect(history).toEqual([]);
+  });
+
+  it('row 2: a model or effort the runtime does not serve is refused in the harness’s words, even mid-turn, and nothing waits', async () => {
+    const { w, history, tool } = await setup({
+      switchOptions: { plan: { kind: 'refused', reason: 'model opus is not available on wrapper claude-auto' } },
+    });
+    w.state = 'working';
+    for (const input of [{ model: 'opus' }, { effort: 'ultra' }]) {
+      const refused = await tool(ferretCall(FERRET), input);
+      expect(refused).toEqual({ text: 'model opus is not available on wrapper claude-auto', isError: true });
+    }
+    expect(w.typed).toEqual([]);
+    expect(w.effectsBegun).toBe(0);
+    expect(history).toEqual([]);
+  });
+
+  it('row 3: an accepted change leaves one history row naming who asked, the outcome and the change', async () => {
+    const { w, history, tool } = await setup();
+    const applied = await tool(ferretCall(FERRET), { effort: 'low' });
+    expect(applied.text).toContain('Applied');
+    expect(w.typed).toEqual(['/model']);
+    expect(history).toEqual([
+      { event: 'control.settings_requested', data: { by: FERRET, outcome: 'applied', change: { effort: 'low' } } },
+    ]);
   });
 });

@@ -54,13 +54,22 @@ const daemonBase = (id: DaemonId): string => `/d/${encodeURIComponent(id)}`;
 const INSIGHTS_PATH = '/insights';
 /** `insights-query`. */
 const INSIGHTS_QUERY_PATH = '/insights/query';
+/** `insights-system`. */
+const INSIGHTS_SYSTEM_PATH = '/insights/system';
 
-export type InsightsView = 'overview' | 'query';
+export type InsightsView = 'overview' | 'query' | 'system';
 
 export const daemonInsightsPath = (id: DaemonId): string => `${daemonBase(id)}${INSIGHTS_PATH}`;
 
 export const daemonInsightsQueryPath = (id: DaemonId, query?: string | null): string =>
   `${daemonBase(id)}${INSIGHTS_QUERY_PATH}${query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''}`;
+
+export const daemonInsightsSystemPath = (id: DaemonId): string => `${daemonBase(id)}${INSIGHTS_SYSTEM_PATH}`;
+
+/** Settings › Ferret limits (Terminals' `limits` tab), Warden's screen and Settings › Performance (this plugin's tab). */
+export const daemonLimitsPath = (id: DaemonId): string => `${daemonBase(id)}/settings/terminals/limits`;
+export const daemonWardenPath = (id: DaemonId): string => `${daemonBase(id)}/warden`;
+export const daemonPerformancePath = (id: DaemonId): string => `${daemonBase(id)}/settings/usage/performance`;
 
 /** A ferret's conversation (Conversation's `chat` screen, `/ferrets/:ferret/chat`). */
 export const daemonFerretPath = (id: DaemonId, ferretId: string): string =>

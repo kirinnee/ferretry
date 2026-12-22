@@ -3,7 +3,12 @@ import { type RemoteBrowserLaunch, RemoteBrowserLaunchSchema } from '../../contr
 import { ProxySignInRelay } from '../proxy/adapters/sign-in-relay.ts';
 import { proxyEndpoint } from '../proxy/endpoint.ts';
 import { BrowserControlError, browserEnvironment, honestChromeUserAgent } from './control/index.ts';
-import { PAGE_PREFIX_ENVIRONMENT, STEALTH_WORKER_ENVIRONMENT, workerEnvironment } from './client.ts';
+import {
+  PAGE_PREFIX_ENVIRONMENT,
+  PROFILE_ENVIRONMENT,
+  STEALTH_WORKER_ENVIRONMENT,
+  workerEnvironment,
+} from './client.ts';
 import { chromiumEngine } from './engine.ts';
 
 /**
@@ -198,6 +203,7 @@ export async function startHost(
       ...workerEnvironment(ports.environment),
       ...(launch.stealth === undefined ? {} : STEALTH_WORKER_ENVIRONMENT),
       ...(launch.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: launch.pagePrefix }),
+      [PROFILE_ENVIRONMENT]: leased.path,
     });
     void (async () => {
       for await (const text of worker.output) ports.pass(text);

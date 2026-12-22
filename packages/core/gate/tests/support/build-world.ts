@@ -3,7 +3,7 @@ import type {
   ApiRequest,
   ApiResponse,
   CallContext,
-  ConfigEdit,
+  ConfigFilesEdit,
   ConfigFileStatus,
   ConfigFilesWriter,
   ConfigTarget,
@@ -73,7 +73,7 @@ export function boot(options: FakeKernelOptions = {}) {
   const folder = new MemoryStateFolder();
   const journals = folder.port(manifest.data?.state ?? []);
   for (const [path, text] of Object.entries(options.jsonl ?? {})) folder.files.set(path, text);
-  const configWrites: { target: ConfigTarget; edit: ConfigEdit; options: unknown }[] = [];
+  const configWrites: { target: ConfigTarget; edit: ConfigFilesEdit; options: unknown }[] = [];
   const reads: string[] = [];
   const writes: string[] = [];
   const jobs = new Map<string, () => Promise<void>>();
@@ -124,10 +124,30 @@ export function boot(options: FakeKernelOptions = {}) {
         status: options.fileState ?? absent,
         ...(options.rawConfig === undefined ? {} : { written: writtenOf(options.rawConfig) }),
       }),
-      write: async (target: ConfigTarget, edit: ConfigEdit, writeOptions: unknown): Promise<ConfigWriteOutcome> => {
+      write: async (
+        target: ConfigTarget,
+        edit: ConfigFilesEdit,
+        writeOptions: unknown,
+      ): Promise<ConfigWriteOutcome> => {
         configWrites.push({ target, edit, options: writeOptions });
         if (options.applyWrites === true && typeof edit !== 'string' && live !== undefined && live !== 'throws') {
-          live = { ...live, ...(edit.patch as Partial<GateConfig>) };
+          const merged: Record<string, unknown> = { ...live };
+          for (const [key, value] of Object.entries(edit.patch)) {
+            const within = (edit as { within?: readonly string[] }).within?.includes(key) === true;
+            const deep = (edit as { deep?: boolean }).deep === true;
+            const was = merged[key] as Record<string, unknown>;
+            merged[key] = !within
+              ? value
+              : Object.fromEntries(
+                  Object.entries({ ...was, ...(value as object) }).map(([name, entry]) => [
+                    name,
+                    deep && typeof entry === 'object'
+                      ? { ...(was[name] as object), ...(value as Record<string, object>)[name] }
+                      : entry,
+                  ]),
+                );
+          }
+          live = merged as unknown as GateConfig;
           for (const listener of watchers) listener();
         }
         return options.writeOutcome ?? { kind: 'written', etag: 'e2', loosened: [] };

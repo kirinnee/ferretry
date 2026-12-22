@@ -38,10 +38,15 @@ const UNIT = `/home/kit/.config/systemd/user/${UNIT_NAME}`;
 
 describe('the service definitions', () => {
   test('the systemd user unit runs as the user, restarts a crash but never a final stop', () => {
-    const text = renderSystemdUnit(machine({ env: { FYW_HOME: '/data/my key', FYW_NAME: 'box' } }).ports, plan);
+    const text = renderSystemdUnit(
+      machine({ env: { FYW_HOME: '/data/my key', FYW_NAME: 'box', ANDROID_HOME: '/opt/android sdk' } }).ports,
+      plan,
+    );
     expect(text).toContain(`ExecStart="/usr/local/bin/${WORKER_BIN}" "run" "--offer" "browser"`);
     expect(text).toContain('Environment="FYW_HOME=/data/my key"');
     expect(text).toContain('Environment="FYW_NAME=box"');
+    // Where the Android SDK is travels with the service: a unit does not read the login profile that says so.
+    expect(text).toContain('Environment="ANDROID_HOME=/opt/android sdk"');
     expect(text).toContain('Restart=on-failure');
     expect(text).toContain(`RestartPreventExitStatus=${EXIT_FINAL}`);
     expect(text).toContain('WantedBy=default.target');
