@@ -238,7 +238,7 @@ describe('eight stuck ferrets while both hosts are refused', () => {
 
 describe('the stop check while the internet is down', () => {
   const followedUp = (w: ReturnType<typeof world>): boolean =>
-    w.logged.some(line => line.startsWith('fleet.warden_stop_check'));
+    w.logged.some(line => line.startsWith('fleet.warden_stop_'));
 
   it('should not look at a failed stop while both hosts are refused, and look at it once the network is back', async () => {
     const w = world();
