@@ -231,7 +231,7 @@ that fresh frame still passes the same test as (1) (and, for the Enter that conf
 frame that is unreadable or has moved on presses nothing and leaves the dialog to the notice. A **declared gap** remains: the
 read and the key are two steps through the runner, so a pane that changes in the few milliseconds between them is not seen — the
 guard narrows that window, it does not close it. (3) ONE
-journal line: `fleet.warden_dialog_autocleared` (ferret, harness, kind, rule id) — no agenda item, no pane text — and ONE Warden Activity row (`dismiss_dialog`, "Dismissed screen"; the trust-folder keys write the same row). The same
+journal line: `fleet.warden_dialog_autocleared` (ferret, harness, kind, rule id) — no agenda item, no pane text — and ONE Warden Activity row (`dismiss_dialog`, "Dismissed screen"; the trust-folder keys write the same row; an Esc that declines a command prompt is a `refuse_command` row). The same
 dialog on the same ferret is never keyed twice; if the next look still sees it on screen the keys failed (or a hold refused
 them) and the owner is told once, as before (`fleet.warden_dialog_clear_failed`). The look runs every 10 s.
 

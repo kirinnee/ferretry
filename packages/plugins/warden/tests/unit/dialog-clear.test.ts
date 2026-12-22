@@ -318,9 +318,12 @@ describe('every known screen has a rule that leaves it', () => {
       should(acts).eql([
         {
           sessionId: 'f1',
-          action: 'dismiss_dialog',
+          action: screen.dialog.kind === 'permission' ? 'refuse_command' : 'dismiss_dialog',
           outcome: 'done',
-          detail: `Dismissed a ${screen.dialog.harness as string} ${screen.dialog.kind} screen (rule ${screen.rule}).`,
+          detail:
+            screen.dialog.kind === 'permission'
+              ? `Declined a command prompt (rule ${screen.rule}).`
+              : `Dismissed a ${screen.dialog.harness as string} ${screen.dialog.kind} screen (rule ${screen.rule}).`,
         },
       ]);
     });
