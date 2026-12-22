@@ -72,7 +72,7 @@ test('a made-up 60 MB transcript folds with bounded memory and no long hold of t
   let size = 0;
   let cycles = 0;
   const parts: string[] = [];
-  while (size < 60 * MiB) {
+  while (size < Number(process.env.FY_TIME_MIB ?? 60) * MiB) {
     const one = cycle(cycles);
     cycles += 1;
     size += Buffer.byteLength(one);
@@ -120,6 +120,9 @@ test('a made-up 60 MB transcript folds with bounded memory and no long hold of t
     },
   });
   try {
+    // The last request is 7 s into the last cycle: the whole timeline is read when the wall is that long. (Context's own fold stops
+    // earlier, at its 512 KB of request identities, and says so in `note`; Time reads on regardless.)
+    const wholeMs = ((cycles - 1) * 10 + 7) * 1_000;
     const baseline = process.memoryUsage().rss;
     let peak = baseline;
     const sample = setInterval(() => (peak = Math.max(peak, process.memoryUsage().rss)), 1);
@@ -133,13 +136,13 @@ test('a made-up 60 MB transcript folds with bounded memory and no long hold of t
           expect(response.status).toBe(200);
           answer = response.json<TimeAnalysis>();
           rounds += 1;
-        } while (answer.status === 'partial' && rounds < 40);
+        } while (answer.wallMs < wholeMs && rounds < 40);
       } finally {
         clearInterval(sample);
       }
     });
     const seconds = (performance.now() - started) / 1_000;
-    expect(answer?.status).toBe('read');
+    expect(answer?.wallMs).toBe(wholeMs);
     expect(answer?.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(answer?.wallMs);
     expect(answer?.main.length).toBeLessThanOrEqual(1_500);
     expect(peak - baseline).toBeLessThan(512 * MiB);
