@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { judgeFollowed, windowRecords } from '../../../daemon/lib/harness/followed-conversation.ts';
+import {
+  type FollowJudgement,
+  judgeFollowed,
+  windowRecords,
+} from '../../../daemon/lib/harness/followed-conversation.ts';
 
 /**
  * The judgment of a conversation file Claude wrote, over records alone (no disk): lineage first, an older Claude's marks
@@ -21,7 +25,7 @@ const derived = (sessions: readonly unknown[], extra: Record<string, unknown> = 
 const step = (id: string, via: unknown) => ({ type: 'claude_code_session', id, via });
 const turn = (extra: Record<string, unknown> = {}) => ({ type: 'user', sessionId: NEW, uuid: 'u1', ...extra });
 const judge = (records: readonly Record<string, unknown>[]) => judgeFollowed({ records, reported: NEW, bound: BOUND });
-const no = { proved: false, why: expect.any(String) };
+const no: FollowJudgement = { proved: false, why: expect.any(String) as unknown as string };
 
 describe('the front window of a conversation file', () => {
   const bytes = (text: string) => new TextEncoder().encode(text);
@@ -112,7 +116,11 @@ describe('an older Claude’s marks on the carried records', () => {
   });
 
   test('say nothing yet for records that carry no mark and no lineage: the file may still be starting', () => {
-    expect(judge([turn(), turn({ uuid: 'u2' })])).toEqual({ proved: false, why: expect.any(String), pending: true });
+    expect(judge([turn(), turn({ uuid: 'u2' })])).toEqual({
+      proved: false,
+      why: expect.any(String) as unknown as string,
+      pending: true,
+    });
   });
 });
 
