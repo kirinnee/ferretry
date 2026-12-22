@@ -360,7 +360,7 @@ export function RemoteBrowserPane({
       cancelPending = delay(fire, resizeDebounceMs);
     };
     considerRef.current = consider;
-    // Coming back to this pane is acting on it: it may take the page back from a size another screen left.
+    // Coming back to this pane is an act: it takes the page back from a size another screen set BEFORE it (a change first seen after this moment waits for the next act, see `decideSize`).
     claimedAtRef.current = now();
     const stop = observeSize(screen, size => {
       latestSizeRef.current = size;
