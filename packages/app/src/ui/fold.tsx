@@ -7,15 +7,19 @@
  * Close all" and its "Show or hide" menu, where a section can be taken off the page and put back. A live refresh of the data never
  * opens or closes anything: the memory is not in the data.
  *
- * Something that jumps into a section (a tapped call, a longest wait) calls `useFoldPage().reveal(id)` first: it is shown and
- * open before the jump looks for it.
+ * Something that jumps into a section (a tapped call, a longest wait) calls `revealFold(page, id)` (or `useFoldPage().reveal(id)`)
+ * first, then looks for the section IN AN EFFECT, never in the same handler: the body is not drawn until React has rendered the
+ * change, so a lookup right after the call finds nothing.
+ *
+ * The "Show or hide" menu lists sections in the order they sit on the page when they register; a page that re-orders sections that
+ * are already mounted keeps the old menu order (no page does this today).
  */
 import {
   createContext,
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -79,15 +83,10 @@ export function FoldPage({ page, children }: { readonly page: string; readonly c
   const memory = useSyncExternalStore(store.subscribe, store.read, store.read);
   const [sections, setSections] = useState<readonly Registered[]>([]);
   const register = useCallback((section: Registered): (() => void) => {
-    // A section that is already known (its title changed) is replaced where it stands; a new one is placed by its place on the page.
-    setSections(previous =>
-      inPageOrder(
-        previous.some(each => each.id === section.id)
-          ? previous.map(each => (each.id === section.id ? section : each))
-          : [...previous, section],
-      ),
-    );
-    return () => setSections(previous => previous.filter(each => each.id !== section.id));
+    // A new section is placed by its place on the page. A retitled one leaves first (its cleanup) and comes back into the same place,
+    // and a section leaves by its own registration, never by id: two sections that share an id by mistake do not drop each other.
+    setSections(previous => inPageOrder([...previous, section]));
+    return () => setSections(previous => previous.filter(each => each !== section));
   }, []);
   const api = useMemo<FoldPageApi>(() => {
     const ids = sections.map(section => section.id);
@@ -107,7 +106,8 @@ export function FoldPage({ page, children }: { readonly page: string; readonly c
 
 /**
  * Shows a section of `page` and opens it, from anywhere (a handler outside the page's own tree, a tap in another view). The memory
- * is the device's, so it works whether or not that page is on screen now.
+ * is the device's, so it works whether or not that page is on screen now. The body is drawn on the NEXT render: look for the section
+ * in an effect, not in the same handler.
  */
 export const revealFold = (page: string, id: string): void =>
   foldStore(page).update(current => withFoldRevealed(current, id));
@@ -147,6 +147,8 @@ export interface FoldProps {
   readonly summary?: string | undefined;
   /** `problem`: the closed line is drawn in the problem colour AND carries a mark and the word "Problem", never colour alone. */
   readonly summaryTone?: 'problem' | undefined;
+  /** The heading level of the title: 2 when the page title is an h1 (the default), 3 when the page title is already an h2. */
+  readonly level?: 2 | 3;
   readonly className?: string;
   readonly children: ReactNode;
 }
@@ -155,12 +157,14 @@ export interface FoldProps {
  * One section. The whole heading is the button (an arrow, `aria-expanded`, at least 44 px high); closed it shows the title and
  * the summary, and its children are NOT mounted. Outside a `FoldPage` it still folds, but remembers nothing.
  */
-export function Fold({ id, title, summary, summaryTone, className, children }: FoldProps) {
+export function Fold({ id, title, summary, summaryTone, level = 2, className, children }: FoldProps) {
+  const Heading = level === 3 ? 'h3' : 'h2';
   const page = useFoldPage();
   const [alone, setAlone] = useState(false);
   const register = page?.register;
   const anchor = useRef<HTMLElement | null>(null);
-  useEffect(() => register?.({ id, title, where: () => anchor.current }), [register, id, title]);
+  // A layout effect: the controls row is there in the first painted frame, so it never pushes the sections down a frame later.
+  useLayoutEffect(() => register?.({ id, title, where: () => anchor.current }), [register, id, title]);
   const panel = useId();
   const open = page === undefined ? alone : isFoldOpen(page.memory, id);
   // A hidden section leaves an empty marker where it stood, so the menu still knows its place.
@@ -168,7 +172,7 @@ export function Fold({ id, title, summary, summaryTone, className, children }: F
   const toggle = (): void => (page === undefined ? setAlone(!alone) : page.setOpen(id, !open));
   return (
     <section className={cn('min-w-0', className)} data-fold={id} data-open={open ? '' : undefined} ref={anchor}>
-      <h2 className="m-0 text-base font-semibold">
+      <Heading className="m-0 text-base font-semibold">
         <button
           aria-controls={open ? panel : undefined}
           aria-expanded={open}
@@ -197,7 +201,7 @@ export function Fold({ id, title, summary, summaryTone, className, children }: F
             )}
           </span>
         </button>
-      </h2>
+      </Heading>
       {open ? (
         <div data-fold-body="" id={panel}>
           {children}
