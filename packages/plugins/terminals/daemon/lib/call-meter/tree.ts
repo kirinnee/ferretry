@@ -170,9 +170,13 @@ export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<numb
   return living;
 }
 
-/** The stacks of a row: the largest 19 by CPU and `other` (what did not fit, and any stack that was already `other`), largest first. Never more CPU than the leader's own. */
+/**
+ * The stacks of a row: the largest 19 and `other` (what did not fit, and any stack that was already `other`), largest first. A stack ranks by
+ * the longer of its CPU and its time alive, so a program that mostly waits (nix) is not lost behind ones that work. Never more CPU than the leader's own.
+ */
 export function treeOf(stacks: ReadonlyMap<string, Stack>): CallTreeStack[] {
-  const bigger = (a: Stack, b: Stack): number => b.ticks - a.ticks || b.aliveMs - a.aliveMs;
+  const weight = (s: Stack): number => Math.max(s.ticks * TICK_MS, s.aliveMs);
+  const bigger = (a: Stack, b: Stack): number => weight(b) - weight(a) || b.ticks - a.ticks || b.aliveMs - a.aliveMs;
   const all = [...stacks.values()].filter(s => s.ticks > 0 || s.aliveMs > 0).sort(bigger);
   const isOther = (s: Stack): boolean => stackKey(s.words) === 'other';
   let shown = all;

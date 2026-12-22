@@ -272,6 +272,16 @@ describe('the stacks of a row', () => {
       { words: ['bash'], cpuMs: 30, seenMs: 10, selfMs: 5, peakBytes: null },
     ]);
   });
+  it('rank by the longer of CPU and time alive: a program that waited five minutes is kept beside ones that worked', () => {
+    const words = CALL_WORDS.filter(w => w !== 'other' && w !== 'short' && w !== 'nix');
+    const m = new Map([
+      ...words.slice(0, 24).map((w, i) => [w, stack(w, 100 - i, i)] as const),
+      ['nix', stack('nix', 8, 300_000, 1)],
+    ]);
+    const rows = treeOf(m);
+    expect(rows[0]).toMatchObject({ words: ['nix'], cpuMs: 80, seenMs: 300_000 }); // first, though it used 80 ms of processor
+    expect(rows).toHaveLength(LIMITS.row);
+  });
   it('are at most 20: the largest 19 and `other`, which takes what did not fit and any `other` of its own', () => {
     const words = CALL_WORDS.filter(w => w !== 'other' && w !== 'short');
     const m = new Map([
