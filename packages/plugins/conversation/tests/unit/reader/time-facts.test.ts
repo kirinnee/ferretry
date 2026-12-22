@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
-import { messageFrom } from '../../../daemon/reader/lib/time-facts.ts';
+import {
+  messageFrom,
+  polledHandles,
+  scriptOutcome,
+  shellCommandOf,
+  startsNoCommand,
+} from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -83,6 +89,11 @@ describe('what a shell command is for', () => {
     ['git log | head -5', 'git'],
     ['ls | head -5', undefined],
     ['cat a.ts; bun run build', 'build'],
+    // a first word that every object has (constructor, toString, valueOf) is no program of ours and must not throw
+    ['cat <<\\EOF\nconstructor of things\nEOF', undefined],
+    ['toString x', undefined],
+    ['valueOf a.ts', undefined],
+    ['__proto__ a.ts', undefined],
   ];
   test.each(table)('%j is %j', (command, kind) => {
     expect(commandKindOf(command)).toBe(kind as never);
@@ -133,6 +144,16 @@ const readerOver = (format: 'claude' | 'codex', lines: readonly string[]) => {
     now: () => 0,
   }).contextEvents;
 };
+
+describe('the command of a shell call, whatever shape its input has', () => {
+  test('is nothing for an input that is no object, no string and no argv, and for a script literal that is no JSON', () => {
+    expect(shellCommandOf('Bash', null)).toBeUndefined();
+    expect(shellCommandOf('Bash', [1, 2])).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: 5 })).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: ['bun', 'test'] })).toBe('bun test');
+    expect(shellCommandOf('exec', 'await tools.exec_command({"cmd": "echo \\x41"});')).toBeUndefined();
+  });
+});
 
 describe('through the real reader', () => {
   test('Claude: a command left running, its end report and a ferret’s message', async () => {
@@ -282,5 +303,263 @@ describe('through the real reader', () => {
       calls[1]?.kind === 'tool-call' ? calls[1].polls : '',
     );
     expect(results[1]).toMatchObject({ ended: { failed: false } });
+  });
+});
+
+/**
+ * A Codex script's result, as the harness writes it: a header part ("Script completed / Wall time N seconds / Output:") and one part
+ * per `text()` the script called. The shapes are the real ones (read off real rollouts, shape only); the values are invented.
+ */
+describe('what a Codex script’s result says about its commands', () => {
+  const header = 'Script completed\nWall time 10.1 seconds\nOutput:\n';
+  const record = (extra: object) =>
+    JSON.stringify({ chunk_id: 'ab12cd', wall_time_seconds: 10, output: '…', ...extra });
+  const parts = (...texts: string[]) => [header, ...texts].map(text => ({ type: 'input_text', text }));
+  const outcomeOf = (...texts: string[]) => scriptOutcome(parts(...texts), [header, ...texts].join('\n'));
+
+  test('a session id with no exit code is a command still running, whatever the header says', () => {
+    expect(outcomeOf(record({ session_id: 48213 }))).toEqual({
+      running: ['session:48213'],
+      exitFailed: false,
+      cut: false,
+    });
+  });
+
+  test('an exit code ends the command, and a non-zero one is a failure', () => {
+    expect(outcomeOf(record({ exit_code: 0 }))).toEqual({
+      running: [],
+      exitFailed: false,
+      cut: false,
+      ended: { failed: false },
+    });
+    expect(outcomeOf(record({ exit_code: 1 }))).toEqual({
+      running: [],
+      exitFailed: true,
+      cut: false,
+      ended: { failed: true },
+    });
+  });
+
+  test('several commands in one script: it is over only when none still runs; a failure is kept', () => {
+    expect(outcomeOf(record({ session_id: 7 }), record({ exit_code: 2 }))).toEqual({
+      running: ['session:7'],
+      exitFailed: true,
+      cut: false,
+    });
+    expect(outcomeOf(record({ session_id: 7 }), record({ session_id: 8 }), record({ session_id: 7 }))).toEqual({
+      running: ['session:7', 'session:8'],
+      exitFailed: false,
+      cut: false,
+    });
+    expect(outcomeOf(record({ exit_code: 0 }), record({ exit_code: 3 }))).toMatchObject({ ended: { failed: true } });
+  });
+
+  test('a settled promise ({status, value}) and an array of records are read the same way', () => {
+    const settled = (value: object) => JSON.stringify({ status: 'fulfilled', value: JSON.parse(record(value)) });
+    expect(outcomeOf(settled({ session_id: 5 }))).toMatchObject({ running: ['session:5'] });
+    expect(outcomeOf(`[${settled({ exit_code: 1 })},${settled({ session_id: 6 })}]`)).toEqual({
+      running: ['session:6'],
+      exitFailed: true,
+      cut: false,
+    });
+  });
+
+  test('only the record’s own fields count, never words in what a command printed', () => {
+    const printed = JSON.stringify({
+      chunk_id: 'a',
+      exit_code: 0,
+      output: '{"chunk_id":"b","session_id":9} exit_code 1',
+    });
+    expect(outcomeOf(printed)).toEqual({ running: [], exitFailed: false, cut: false, ended: { failed: false } });
+    // an object without the harness's mark is the script's own value, and a plain-text part says nothing
+    expect(outcomeOf('{"session_id":5,"exit_code":1}')).toBeUndefined();
+    expect(outcomeOf('exit_code 1 and session_id 5, as the command printed it')).toBeUndefined();
+    expect(outcomeOf(record({ session_id: '42' }))).toMatchObject({ running: ['session:42'] });
+    expect(outcomeOf(record({ session_id: 'x42' }))).toMatchObject({ running: [] });
+  });
+
+  test('output that is cut short is never an end: only what is known to run is said', () => {
+    const cut = record({ session_id: 5 }).slice(0, 40);
+    expect(outcomeOf(cut)).toEqual({ running: [], exitFailed: false, cut: true });
+    expect(outcomeOf(cut, record({ session_id: 6 }))).toEqual({ running: ['session:6'], exitFailed: false, cut: true });
+    expect(outcomeOf(cut, record({ exit_code: 0 }))).toEqual({ running: [], exitFailed: false, cut: true });
+  });
+
+  test('a part that starts like JSON but is plain text (no mark of the harness in it) is no cut result', () => {
+    expect(outcomeOf('[1, 2, 3] is the answer, not JSON')).toBeUndefined();
+    expect(outcomeOf('{ not json at all')).toBeUndefined();
+    // the same words WITH a mark: a record that was cut
+    expect(outcomeOf(record({ session_id: 5 }).slice(0, 60))).toEqual({ running: [], exitFailed: false, cut: true });
+  });
+
+  test('a named map of records is read one level in: {"a": record, "b": record}', () => {
+    const map = JSON.stringify({ a: JSON.parse(record({ session_id: 8 })), b: JSON.parse(record({ exit_code: 1 })) });
+    expect(outcomeOf(map)).toEqual({ running: ['session:8'], exitFailed: true, cut: false });
+    // only one level: a map of maps, or records that the command printed inside a string, are not read
+    expect(outcomeOf(JSON.stringify({ a: { b: JSON.parse(record({ session_id: 8 })) } }))).toBeUndefined();
+    expect(outcomeOf(JSON.stringify({ a: { output: record({ session_id: 8 }) } }))).toBeUndefined();
+  });
+
+  test('a script that polls several sessions names them all, in order, apart from the first', () => {
+    const body =
+      'const a = await tools.write_stdin({"session_id": 4}); const b = await tools.write_stdin({session_id: 9, chars: ""}); await tools.wait({cell_id: "7"});';
+    expect(polledHandles('exec', body)).toEqual(['session:4', 'session:9', 'cell:7']);
+    expect(polledHandles('wait', { cell_id: 3 })).toEqual(['cell:3']);
+    expect(polledHandles('exec', 'tools.exec_command({cmd: "ls"})')).toEqual([]);
+    expect(
+      polledHandles(
+        'exec',
+        Array.from({ length: 40 }, (_, at) => `tools.write_stdin({session_id: ${String(at)}});`).join('\n'),
+      ),
+    ).toHaveLength(16);
+  });
+
+  test('a script that starts no command and polls none is said to run no command', () => {
+    expect(startsNoCommand('exec', 'await tools.apply_patch({ patch: "…" });')).toBe(true);
+    expect(startsNoCommand('exec', 'tools.exec_command({"cmd":"ls"});')).toBe(false);
+    expect(startsNoCommand('exec', 'tools.write_stdin({session_id: 4});')).toBe(false);
+    // an object input is no script, and a tool that is not a shell tool is never one
+    expect(startsNoCommand('exec_command', { cmd: 'ls' })).toBe(false);
+    expect(startsNoCommand('apply_patch', 'x')).toBe(false);
+  });
+
+  test('the reader says it on the call event', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const line = JSON.stringify({
+      timestamp: stamp(310),
+      ordinal: 310,
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'n1',
+        name: 'exec',
+        input: 'await tools.apply_patch({ patch: "…" });',
+      },
+    });
+    const page = await readerOver('codex', [...fixture, line]).page('lead', {});
+    expect(page.events.filter(event => event.kind === 'tool-call').at(-1)).toMatchObject({ noCommand: true });
+  });
+
+  test('the reader says every polled session of a call: polls is the first, alsoPolls the rest', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const line = JSON.stringify({
+      timestamp: stamp(300),
+      ordinal: 300,
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'p1',
+        name: 'exec',
+        input: 'tools.write_stdin({session_id: 4}); tools.write_stdin({session_id: 9});',
+      },
+    });
+    const page = await readerOver('codex', [...fixture, line]).page('lead', {});
+    const call = page.events.filter(event => event.kind === 'tool-call').at(-1);
+    expect(call).toMatchObject({ polls: expect.any(String), alsoPolls: [expect.any(String)] });
+    expect(call?.kind === 'tool-call' && call.alsoPolls?.[0]).not.toBe(call?.kind === 'tool-call' && call.polls);
+  });
+
+  test('a part that is no JSON but holds the harness’s own marks is a record read wrongly: the end is not recorded, nothing is read from it', () => {
+    // a script that prints a label before the record: the part is no JSON, yet "chunk_id" and "session_id" stand in it
+    const labelled = `status: ${record({ session_id: 5 })}`;
+    expect(outcomeOf(labelled)).toEqual({ running: [], exitFailed: false, cut: true });
+    expect(outcomeOf(`done ${record({ exit_code: 1 })}`)).toEqual({ running: [], exitFailed: false, cut: true });
+    expect(outcomeOf('wall_time_seconds": 3 and nothing else')).toBeUndefined();
+    expect(outcomeOf('"wall_time_seconds": 3 and nothing else')).toEqual({ running: [], exitFailed: false, cut: true });
+    // what is whole in another part is still read, and the end is still not claimed
+    expect(outcomeOf(labelled, record({ session_id: 6 }))).toEqual({
+      running: ['session:6'],
+      exitFailed: false,
+      cut: true,
+    });
+  });
+
+  test('a result with no output parts, a plain header and a failed script are not read from JSON', () => {
+    expect(scriptOutcome('not parts', 'Script completed\nWall time 1 seconds')).toBeUndefined();
+    expect(scriptOutcome(undefined, undefined)).toBeUndefined();
+    expect(scriptOutcome(undefined, 'Script failed\nWall time 1 seconds\nOutput:\n')).toBeUndefined();
+    // the whole text of a string result is read as one part
+    expect(scriptOutcome(undefined, `${header}${record({ exit_code: 1 })}`)).toMatchObject({ ended: { failed: true } });
+  });
+
+  test('through the real reader: running sessions, a failed exit and a polling script that starts a command', async () => {
+    const item = (n: number, payload: object): string =>
+      JSON.stringify({ timestamp: stamp(200 + n), ordinal: 200 + n, type: 'response_item', payload });
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const script = (commands: string[]) =>
+      commands.map(cmd => `tools.exec_command({"cmd":${JSON.stringify(cmd)}});`).join('\n');
+    const page = await readerOver('codex', [
+      ...fixture,
+      item(1, {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'c1',
+        name: 'exec',
+        input: script(['bun test a', 'bun test b']),
+      }),
+      item(2, {
+        type: 'custom_tool_call_output',
+        call_id: 'c1',
+        output: parts(record({ session_id: 11 }), record({ session_id: 12 }), record({ exit_code: 1 })),
+      }),
+      item(3, {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'c2',
+        name: 'exec',
+        input: `tools.write_stdin({"session_id":11});\n${script(['bun test c'])}`,
+      }),
+      item(4, {
+        type: 'custom_tool_call_output',
+        call_id: 'c2',
+        output: parts(record({ exit_code: 0 })),
+      }),
+      item(5, {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'c3',
+        name: 'exec',
+        input: script(['bun test d']),
+      }),
+      item(6, {
+        type: 'custom_tool_call_output',
+        call_id: 'c3',
+        output: parts(record({ session_id: 13 }).slice(0, 40)),
+      }),
+    ]).page('lead', {});
+    const results = page.events.filter(event => event.kind === 'tool-result');
+    const calls = page.events.filter(event => event.kind === 'tool-call');
+    expect(results[0]).toMatchObject({ alsoRunning: [expect.any(String)], exitFailed: true });
+    expect(results[0]?.kind === 'tool-result' && results[0].running).toEqual(expect.any(String));
+    expect(results[0]?.kind === 'tool-result' && results[0].ended).toBeUndefined();
+    expect(results[1]).toMatchObject({ ended: { failed: false } });
+    expect(results[2]).toMatchObject({ endUnrecorded: true });
+    expect(results[2]?.kind === 'tool-result' && results[2].ended).toBeUndefined();
+    expect(calls[0]?.kind === 'tool-call' && calls[0].starts).toBeUndefined();
+    expect(calls[1]).toMatchObject({ starts: true });
+    expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toEqual(expect.any(String));
+    // the kind word stays (the fold reads it), the session number itself never leaves
+    expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toMatch(/^session:[0-9a-f]+$/u);
+    expect(JSON.stringify(page)).not.toMatch(/session:[0-9]{1,3}\b/u);
   });
 });

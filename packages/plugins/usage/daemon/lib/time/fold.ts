@@ -29,11 +29,17 @@ interface OpenCall {
   readonly kind: TimeKind;
   readonly tool: string;
   readonly target?: string;
-  readonly command?: ContextCommandKind;
+  readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
   /** The handle of the command this call polls, when it is a poll. */
   readonly polls?: string;
+  /** The other handles the same poll names (a script can poll several); `polls` is the first. */
+  readonly alsoPolls?: readonly string[];
+  /** A poll whose script also starts commands (Codex): what it finds running that was not running before is its own run. */
+  readonly starts?: true;
+  /** What the call itself is, when a poll takes the kind of the command it waits for (a new run of its own takes this one). */
+  readonly own?: { readonly kind: TimeKind; readonly command?: Exclude<ContextCommandKind, 'read'> };
 }
 
 /** A command that runs BESIDE the ferret: from when it was started to when its end was reported. */
@@ -43,13 +49,15 @@ export interface BesideRow {
   readonly kind: TimeKind;
   readonly tool: string;
   readonly target?: string;
-  readonly command?: ContextCommandKind;
+  readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
   failed?: true;
   /** False when nobody recorded its end: `to` is then the last event. */
   endKnown: boolean;
-  /** Its end was lost when the ferret moved on (a new turn, a person's message): `to` is the last event before that. */
+  /** The handles of the command's processes still running (Codex): every one points at this row, which closes with the last. */
+  handles?: string[];
+  /** Nobody recorded its end: `to` is the last event that spoke of it, and it is never drawn on to the end of the file. */
   lost?: true;
 }
 
@@ -77,8 +85,6 @@ export interface TimeFold {
   recentRequests: string[];
   recentCalls: string[];
   calls: OpenCall[];
-  /** Commands still running in a Codex process, by handle: the call to end when a poll says they ended. */
-  running: Record<string, string>;
   /** A model request in flight: when it started and the time of the last record of its reply. */
   request: { start: number; last: number } | undefined;
   openBeside: Record<string, BesideRow>;
@@ -92,6 +98,9 @@ export interface TimeFold {
 }
 
 const KEPT_CALLS = 512;
+/** The most handles one command holds, and the most live handles the fold follows: the oldest row is closed, its end not known. */
+const MAX_HANDLES = 32;
+const KEPT_HANDLES = 512;
 const KEPT_BESIDE = 600;
 const KEPT_RECENT = 128;
 const LONGEST = 10;
@@ -114,7 +123,6 @@ export const emptyTime = (): TimeFold => ({
   recentRequests: [],
   recentCalls: [],
   calls: [],
-  running: {},
   request: undefined,
   openBeside: {},
   closedBeside: [],
@@ -258,7 +266,8 @@ function remember(list: string[], id: string): boolean {
 
 function closeBeside(fold: TimeFold, row: BesideRow): void {
   fold.besideTotal += 1;
-  fold.closedBeside.push(row);
+  const { handles: _handles, lost: _lost, ...done } = row;
+  fold.closedBeside.push(done);
   if (fold.closedBeside.length > KEPT_BESIDE * 2) {
     fold.closedBeside.sort((a, b) => b.to - b.from - (a.to - a.from) || a.from - b.from);
     fold.closedBeside.length = KEPT_BESIDE;
@@ -267,78 +276,152 @@ function closeBeside(fold: TimeFold, row: BesideRow): void {
 
 /**
  * A person, a new turn or a turn's end finds calls still open: nothing will answer them (an interrupt, a crash, a resume).
- * They end at the last event BEFORE it, their end not known, so they never take the time after. A Codex command still running
- * moves beside, where a later poll can still say when it ended.
+ * They end at the last event BEFORE it, their end not known, so they never take the time after. (A command a call left running
+ * is no open call: it is a row beside already.)
  */
 function dropStale(fold: TimeFold, before: number): void {
   if (fold.calls.length === 0) return;
   settle(fold, before, 'none', false);
-  for (const call of fold.calls) {
-    const handle = Object.keys(fold.running).find(key => fold.running[key] === call.id);
-    if (handle === undefined) continue;
-    delete fold.running[handle];
-    fold.openBeside[handle] = {
-      from: call.start,
-      to: before,
-      kind: call.kind,
-      tool: call.tool,
-      ...(call.target === undefined ? {} : { target: call.target }),
-      ...(call.command === undefined ? {} : { command: call.command }),
-      turn: call.turn,
-      offset: call.offset,
-      endKnown: false,
-      lost: true,
-    };
-  }
   fold.calls = [];
 }
+
+/** A row of a command beside, put under each of its handles; the oldest is closed, its end not known, past the bounds. */
+function placeBeside(fold: TimeFold, handles: readonly string[], row: BesideRow): void {
+  row.handles = handles.slice(-MAX_HANDLES);
+  const rows = (): Set<BesideRow> => new Set(Object.values(fold.openBeside));
+  while (rows().size >= KEPT_BESIDE || Object.keys(fold.openBeside).length + row.handles.length > KEPT_HANDLES) {
+    const oldest = rows().values().next().value as BesideRow | undefined;
+    if (oldest === undefined) break;
+    for (const handle of oldest.handles ?? []) delete fold.openBeside[handle];
+    closeBeside(fold, oldest);
+  }
+  for (const handle of row.handles) fold.openBeside[handle] = row;
+}
+
+/** One handle of the command ended: the row closes, once, when it was the last. */
+function endHandle(fold: TimeFold, row: BesideRow, handle: string, at: number): void {
+  delete fold.openBeside[handle];
+  row.handles = (row.handles ?? []).filter(other => other !== handle);
+  if (row.handles.length === 0) closeRow(fold, row, at);
+}
+
+/** The command ended: the row closes, once, however many handles it held. */
+function closeRow(fold: TimeFold, row: BesideRow, at: number): void {
+  for (const handle of row.handles ?? []) delete fold.openBeside[handle];
+  closeBeside(fold, { ...row, to: at, endKnown: true });
+}
+
+/** The row now holds these handles instead of `from`; it was spoken of at `at`. */
+function followRow(fold: TimeFold, row: BesideRow, from: string, to: readonly string[], at: number): void {
+  for (const handle of row.handles ?? []) delete fold.openBeside[handle];
+  const kept = (row.handles ?? []).filter(handle => handle !== from);
+  row.handles = [...kept, ...to.filter(handle => !kept.includes(handle))].slice(-MAX_HANDLES);
+  row.to = Math.max(row.to, at);
+  for (const handle of row.handles) fold.openBeside[handle] = row;
+}
+
+/** What a call is itself: a poll's own kind and command word, not the one it took from the command it waits for. */
+const ownOf = (call: OpenCall): { kind: TimeKind; command?: Exclude<ContextCommandKind, 'read'> } =>
+  call.own ?? { kind: call.kind, ...(call.command === undefined ? {} : { command: call.command }) };
+
+/** What a call that started a command is, as a row beside from its start. */
+const rowOf = (call: OpenCall, to: number, own = ownOf(call)): BesideRow => ({
+  from: call.start,
+  to,
+  kind: own.kind,
+  tool: call.tool,
+  ...(call.target === undefined ? {} : { target: call.target }),
+  ...(own.command === undefined ? {} : { command: own.command }),
+  turn: call.turn,
+  offset: call.offset,
+  endKnown: false,
+});
 
 function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-result' }>, at: number): void {
   const call = fold.calls.find(open => open.id === event.callId);
   if (call === undefined) return;
   settle(fold, at, 'none', false);
-  const failed = event.isError || event.ended?.failed === true;
-  const remove = (done: OpenCall, bad: boolean): void => {
-    fold.calls.splice(fold.calls.indexOf(done), 1);
-    if (bad) markFailed(fold, done.id);
+  // A failure is marked exactly once. A failed result marks its own main span (the call, or the poll that heard it), UNLESS the
+  // command's failure was put on a row beside, which then carries it. A call that errored itself always marks its own span.
+  const commandFailed = event.ended?.failed === true || event.exitFailed === true;
+  let placed = false;
+  const failRow = (row: BesideRow): void => {
+    // One result is one failure, even when it names several commands: the first row it reaches carries it.
+    if (placed) return;
+    row.failed = true;
+    placed = true;
   };
+  const live = [...(event.running === undefined ? [] : [event.running]), ...(event.alsoRunning ?? [])];
+  fold.calls.splice(fold.calls.indexOf(call), 1);
   if (event.background !== undefined) {
-    remove(call, failed);
-    if (Object.keys(fold.openBeside).length >= KEPT_BESIDE) {
-      const oldest = Object.keys(fold.openBeside)[0] as string;
-      closeBeside(fold, { ...(fold.openBeside[oldest] as BesideRow), to: at });
-      delete fold.openBeside[oldest];
+    // Claude: the command goes on beside.
+    placeBeside(fold, [event.background], rowOf(call, at));
+  } else if (call.polls === undefined) {
+    // A command that handed back with processes still running (Codex): its time in the main lane ends here, and it goes on as
+    // ONE row beside holding every handle. Where nothing is left running it is simply over.
+    // A handle a row already holds that comes back in the result of a call naming no poll (a script polling through a variable) is
+    // the SAME command: that row goes on, spoken of again, and nothing is overwritten. Only handles nobody holds start a row.
+    for (const handle of live) {
+      const held = fold.openBeside[handle];
+      if (held !== undefined) held.to = Math.max(held.to, at);
     }
-    fold.openBeside[event.background] = {
-      from: call.start,
-      to: at,
-      kind: call.kind,
-      tool: call.tool,
-      ...(call.target === undefined ? {} : { target: call.target }),
-      ...(call.command === undefined ? {} : { command: call.command }),
-      turn: call.turn,
-      offset: call.offset,
-      endKnown: false,
-    };
-  } else if (event.running !== undefined) {
-    // Still running (Codex): a poll of this handle will say when it ended. A poll that finds it running only ends itself.
-    if (call.polls !== undefined) remove(call, false);
-    else fold.running[event.running] = call.id;
+    const fresh = live.filter(handle => fold.openBeside[handle] === undefined);
+    if (fresh.length > 0) {
+      const row = { ...rowOf(call, at), lost: true as const };
+      if (commandFailed) failRow(row);
+      placeBeside(fold, fresh, row);
+    } else {
+      const held = live.map(handle => fold.openBeside[handle]).find(row => row !== undefined);
+      if (commandFailed && held !== undefined) failRow(held);
+    }
   } else {
-    remove(call, failed);
-    if (call.polls !== undefined && event.ended !== undefined) {
-      const first = fold.running[call.polls];
-      delete fold.running[call.polls];
-      const polled = first === undefined ? undefined : fold.calls.find(open => open.id === first);
-      if (polled !== undefined) remove(polled, event.ended.failed);
-      const beside = fold.openBeside[call.polls];
-      if (beside !== undefined) {
-        delete fold.openBeside[call.polls];
-        const { lost: _lost, ...row } = beside;
-        closeBeside(fold, { ...row, to: at, endKnown: true, ...(event.ended.failed ? { failed: true as const } : {}) });
+    // A poll of one or more handles (a script can poll several): each is judged by the same rule, what the result says deciding
+    // what becomes of the command it polled. The poll's own time was the kind of the first command it knew.
+    for (const polled of [call.polls, ...(call.alsoPolls ?? [])]) {
+      const row = fold.openBeside[polled];
+      // The new handles of a poll that starts commands: what is running now that no row already holds.
+      const fresh = live.filter(handle => handle !== polled && fold.openBeside[handle] === undefined);
+      if (row !== undefined) {
+        row.to = Math.max(row.to, at);
+        if (call.starts !== true) {
+          // A failed exit is this row's, marked before the row can be closed (a closed row is a copy).
+          if (event.exitFailed === true) failRow(row);
+          if (live.includes(polled)) {
+            // still running: it goes on
+          } else if (live.length > 0) {
+            // It moved (a cell became a session): the command goes on under the handles nobody else holds, or is over when
+            // those are held already.
+            const free = live.filter(
+              handle => fold.openBeside[handle] === undefined || fold.openBeside[handle] === row,
+            );
+            if (free.length > 0) followRow(fold, row, polled, free, at);
+            else endHandle(fold, row, polled, at);
+          } else if (event.ended !== undefined) {
+            if (event.ended.failed) failRow(row);
+            endHandle(fold, row, polled, at);
+          }
+        } else if (live.includes(polled)) {
+          // The row goes on; what else is running is the poll's own new run. A failed exit is then the new run's: a choice, since
+          // a result with one exit code cannot say which command it was.
+          if (fresh.length > 0) {
+            const run = { ...rowOf(call, at, ownOf(call)), lost: true as const };
+            if (event.exitFailed === true) failRow(run);
+            placeBeside(fold, fresh, run);
+          } else if (event.exitFailed === true) failRow(row);
+        } else {
+          // The polled command ended (a failed exit is its); everything running now is the poll's own new run.
+          if (event.exitFailed === true || event.ended?.failed === true) failRow(row);
+          endHandle(fold, row, polled, at);
+          if (fresh.length > 0) placeBeside(fold, fresh, { ...rowOf(call, at, ownOf(call)), lost: true });
+        }
+      } else if (call.starts === true && fresh.length > 0) {
+        const run = { ...rowOf(call, at, ownOf(call)), lost: true as const };
+        if (event.exitFailed === true) failRow(run);
+        placeBeside(fold, fresh, run);
       }
     }
   }
+  if (event.isError || (commandFailed && !placed)) markFailed(fold, call.id);
   if (fold.calls.length === 0) trigger(fold, at);
 }
 
@@ -434,13 +517,31 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
         settle(fold, at, 'none', true);
         // `read` is Context's word: Time has no such kind, so a file print is any other command here.
         const command = event.command === 'read' ? undefined : event.command;
+        // The command a poll waits for: the first of the handles it names that is a command beside.
+        const waited = [event.polls, ...(event.alsoPolls ?? [])]
+          .map(handle => (handle === undefined ? undefined : fold.openBeside[handle]))
+          .find(row => row !== undefined);
+        const own = {
+          kind: callKind(event.tool, command),
+          ...(command === undefined ? {} : { command }),
+        };
         fold.calls.push({
           id: event.callId,
           start: at,
-          kind: callKind(event.tool, command),
+          // A poll waits for that command: its time is the command's kind (test, build, ci, sleep ...), or plain command time.
+          kind: waited === undefined ? own.kind : waited.kind,
           tool: event.tool,
           ...(event.target === undefined ? {} : { target: event.target }),
-          ...(command === undefined ? {} : { command }),
+          ...(waited === undefined
+            ? command === undefined
+              ? {}
+              : { command }
+            : waited.command === undefined
+              ? {}
+              : { command: waited.command }),
+          ...(waited === undefined ? {} : { own }),
+          ...(event.alsoPolls === undefined ? {} : { alsoPolls: event.alsoPolls }),
+          ...(event.starts === true ? { starts: true as const } : {}),
           turn: fold.turn,
           offset: event.offset,
           ...(event.polls === undefined ? {} : { polls: event.polls }),
@@ -502,7 +603,7 @@ export function finishedTime(fold: TimeFold, now: number | undefined, working: b
     else put(copy, gap(now !== undefined && (!working || !copy.open) ? 'idle' : 'none', copy.cursor, end, copy.seams));
     copy.cursor = end;
   }
-  for (const row of Object.values(copy.openBeside))
+  for (const row of new Set(Object.values(copy.openBeside)))
     closeBeside(copy, row.lost === true ? row : { ...row, to: lastEvent });
   copy.openBeside = {};
   const last = copy.spans.at(-1);

@@ -59,13 +59,18 @@ describe('usage#0 Commands section', () => {
     await withView(<CommandsView cost={cost} />, async page => {
       expect(cell(page.container, 'build', 'cost')).toStartWith('unpriced');
       expect(cell(page.container, 'test', 'cost')).toBe('at least ~$3.00');
-      expect(cell(page.container, 'test', 'time')).toContain('3 with no end recorded');
+      expect(page.container.querySelector('[data-command-more="test"] [data-cell="no-end"]')?.textContent).toBe(
+        '3 with no end recorded',
+      );
       expect(page.container.querySelector('[data-command-partial]')?.textContent).toContain(
         'A transcript was cut short.',
       );
-      // A row's own reason sits in that row, once; the partial sentence is the one line above the table.
-      expect(cell(page.container, 'build', 'cost')).toContain('No price for this model.');
-      expect(page.container.textContent?.split('No price for this model.').length).toBe(2);
+      // A row's own reason is the line under the row, full width, once; the Cost column only says "unpriced".
+      expect(cell(page.container, 'build', 'cost')).toBe('unpriced');
+      expect(page.container.querySelector('[data-command-more="build"]')?.textContent).toContain(
+        'No price for this model.',
+      );
+      expect(page.container.querySelectorAll('[data-command-partial]').length).toBe(1);
       expect(cell(page.container, 'billed-input', 'cost')).toStartWith('at least');
     });
   });

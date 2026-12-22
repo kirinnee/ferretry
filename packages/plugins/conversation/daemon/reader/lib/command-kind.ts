@@ -255,7 +255,8 @@ const WRITES = /^1?>/u;
 
 /** Whether a command only prints a file: one of {@link PRINT_PROGRAMS} with a file to print, and nothing written. */
 function printsFile(program: string, rest: readonly string[]): boolean {
-  const valued = PRINT_PROGRAMS[program];
+  // An own member only: a line that starts with `constructor` or `toString` is no program of this table.
+  const valued = Object.hasOwn(PRINT_PROGRAMS, program) ? PRINT_PROGRAMS[program] : undefined;
   if (valued === undefined || rest.some(word => WRITES.test(word))) return false;
   let operands = 0;
   let script = false;
