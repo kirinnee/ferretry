@@ -15,6 +15,24 @@
 /** The longest short name an event carries, in characters (after masking). */
 export const CONTEXT_TARGET_MAX_CHARS = 80;
 
+/** The fixed words a shell command can be for, decided by the reader from the masked command; only this word leaves it. */
+export const CONTEXT_COMMAND_KINDS = [
+  'test',
+  'typecheck',
+  'lint',
+  'build',
+  'install',
+  'git',
+  'ci',
+  'sleep',
+  'ferret',
+  'search',
+] as const;
+export type ContextCommandKind = (typeof CONTEXT_COMMAND_KINDS)[number];
+
+/** Who wrote a user message: a person, another ferret (Ferretry's banner), or the harness / Ferretry itself. */
+export type ContextMessageFrom = 'person' | 'ferret' | 'harness';
+
 /** Where an event sits in the transcript file: the byte its record starts at and the record's length. */
 interface ContextEventPlace {
   readonly offset: number;
@@ -67,6 +85,14 @@ interface ContextToolCallEvent extends ContextEventPlace {
   readonly file?: string;
   /** Set when running this call again is a repeated READ: a URL fetch, or a shell command that provably only reads. */
   readonly access?: 'url' | 'command';
+  /** What a shell call is for, worked out from its masked command; absent for any other call and for an unknown command. */
+  readonly command?: ContextCommandKind;
+  /** Codex: a call that polls a command also starts new ones (its script runs `exec_command` too): it is a run as well. */
+  readonly starts?: true;
+  /** The opaque handle of the background command this call polls (Codex `wait` / `write_stdin`, Claude `TaskOutput`). */
+  readonly polls?: string;
+  /** The other commands the same call polls, in the order it names them (a script can poll several); `polls` is the first. */
+  readonly alsoPolls?: readonly string[];
 }
 
 interface ContextToolResultEvent extends ContextEventPlace {
@@ -75,6 +101,21 @@ interface ContextToolResultEvent extends ContextEventPlace {
   /** Bytes of the result's content as the harness wrote it. */
   readonly bytes: number;
   readonly isError: boolean;
+  /** Claude: the call returned at once and its command was left running in the background; the handle is in its end report. */
+  readonly background?: string;
+  /** Codex: the command is still running and a later poll of the same handle will say how it ended. */
+  readonly running?: string;
+  /**
+   * Codex: the OTHER commands of the same result that are still running (`running` is the first): one script can start several.
+   * Absent for a result with one or none.
+   */
+  readonly alsoRunning?: readonly string[];
+  /** Codex: a command of this result ended with a non-zero exit code (`ended` says it only once none is left running). */
+  readonly exitFailed?: true;
+  /** Codex: the output of this result's script was cut short, so whether its commands ended is not recorded (never guessed). */
+  readonly endUnrecorded?: true;
+  /** This result is a poll's answer: the command it polled has ended, and did or did not fail. */
+  readonly ended?: { readonly failed: boolean };
 }
 
 interface ContextMessageEvent extends ContextEventPlace {
@@ -84,6 +125,17 @@ interface ContextMessageEvent extends ContextEventPlace {
   readonly bytes: number;
   /** Text the harness wrote into the user channel itself, never something a person said. */
   readonly harness: boolean;
+  /**
+   * On a USER message: who wrote it. `ferret` when Ferretry's banner opens the text; that is the harness's own record where it
+   * has one (Claude's channel origin writes the same banner), and otherwise a GUESS, since a person can type a banner.
+   */
+  readonly from?: ContextMessageFrom;
+  /**
+   * A message that reports a background command ended: its opaque handle and whether it failed. `queued` means Claude Code wrote the
+   * report as a queued attachment while it was busy (it is no chat message and is no part of Context's numbers): it can only say
+   * when the command ended, never that the ferret stopped to hear of it.
+   */
+  readonly ended?: { readonly task: string; readonly failed: boolean; readonly queued?: true };
 }
 
 interface ContextCompactionEvent extends ContextEventPlace {
