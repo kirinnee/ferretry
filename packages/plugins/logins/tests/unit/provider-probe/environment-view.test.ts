@@ -313,11 +313,22 @@ describe('credentialEnvironmentView keeps every name the old logins rule hid hid
 describe('credentialEnvironmentView reads a trailing separator and a glued token form', () => {
   it('hides OPENAI_KEY_ and a dollar sign followed by letters and a token', () => {
     // Arrange
-    const glued = '$abcghp_0123456789abcdefghijklmnopqrstuvwxyz';
-    const env = { OPENAI_KEY_: '84719302', ANTHROPIC_KEYS__: '84719302', GLUED: glued, MODE: 'plan' };
+    const env = {
+      OPENAI_KEY_: '84719302',
+      ANTHROPIC_KEYS__: '84719302',
+      GLUED: '$abcghp_0123456789',
+      GLUED_TWO: '$Bearerghp_0123456789abcd',
+      GLUED_THREE: '$abc_ghp_0123456789',
+      GLUED_FOUR: '$a1ghp_0123456789',
+      MODE: 'plan',
+    };
 
     // Act
-    const actual = credentialEnvironmentView(login({ harness: 'claude', env }), PRESETS, new Set());
+    const actual = credentialEnvironmentView(
+      CredentialSchema.parseOnDisk({ store: 'environment', harness: 'claude', env }),
+      PRESETS,
+      new Set(),
+    );
 
     // Assert
     should(JSON.stringify(actual)).not.containEql('84719302');
