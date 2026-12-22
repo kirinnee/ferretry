@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
@@ -139,6 +140,37 @@ describe('SAVE on a real disk', () => {
     expect(await outcome(save('a.txt', 'mine\n', sha(OLD), { afterEarlyLook: ferret }))).toBe('refused:changed');
     expect(await text(`${parent}/a.txt`)).toBe('the ferret wrote this\n');
     expect((await readdir(parent)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  // A ferret that only REWROTE the file (in place, or by a rename over the name) between the first checks must make the save say
+  // "changed" (409), never "not found": the page reads "not found" as a deletion. Nothing is written either way.
+  for (const [how, rewrite] of [
+    [
+      'in place',
+      async (parent: string) => {
+        await writeFile(`${parent}/a.txt`, 'the ferret wrote this\n');
+      },
+    ],
+    [
+      'by a rename over the name',
+      async (parent: string) => {
+        await writeFile(`${parent}/.ferret-tmp`, 'the ferret wrote this\n');
+        await rename(`${parent}/.ferret-tmp`, `${parent}/a.txt`);
+      },
+    ],
+  ] as const)
+    test(`a ferret rewriting the file ${how} after the first checks is 409 changed, not "not found", and its text survives`, async () => {
+      const { parent, save } = await layout();
+      const hooks = { afterValidation: async () => await rewrite(parent) };
+      expect(await outcome(save('a.txt', 'mine\n', sha(OLD), hooks))).toBe('refused:changed');
+      expect(await text(`${parent}/a.txt`)).toBe('the ferret wrote this\n');
+    });
+
+  test('a file deleted after the first checks stays "not found", and nothing is made', async () => {
+    const { parent, save } = await layout();
+    const hooks = { afterValidation: async () => await rm(`${parent}/a.txt`) };
+    expect(await outcome(save('a.txt', 'mine\n', sha(OLD), hooks))).toBe('refused:not_found');
+    expect((await readdir(parent)).includes('a.txt')).toBe(false);
   });
 
   test('a folder swapped for a link to .git between the early look and the rename writes nothing into .git', async () => {

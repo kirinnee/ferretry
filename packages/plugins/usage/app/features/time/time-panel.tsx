@@ -12,6 +12,7 @@ import {
   FoldControls,
   FoldPage,
   isWhole,
+  Loading,
   revealFold,
   SegmentedChoice,
   type TimelineWindow,
@@ -296,9 +297,14 @@ export function TimePanel({
           </button>
         </div>
       ) : analysis === undefined || headline === undefined ? (
-        <p className="tm-cap" role="status">
-          Reading the transcript…
-        </p>
+        // A panel nobody is looking at has not begun to read, so it is not waiting: a loader there would be a wait that never ends.
+        shown ? (
+          <Loading kind="panel" label="Reading the time…" />
+        ) : (
+          <p className="tm-cap" role="status">
+            Reading the time…
+          </p>
+        )
       ) : sentence !== undefined ? (
         <p className="tm-cap" data-time-state="">
           {sentence}

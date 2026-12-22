@@ -25,6 +25,7 @@ import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { conversationSync } from './conversation-sync.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -254,6 +255,7 @@ const runtime = new ShellRuntime({
 });
 conversationSync(runtime, []);
 const storage = memoryStore();
+startOnStudio(storage);
 // `?sidepanels=queue,ferret-info` makes this device list exactly those `ferret.side` panels (what a layout like Compact lists).
 const sidePanels = params.get('sidepanels');
 if (sidePanels !== null)

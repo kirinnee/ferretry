@@ -107,6 +107,16 @@ const STORED_VALUES: readonly (string | null)[] = [
   // A `keepPalette` the painter has no use for must not disturb it.
   record({ style: 'neo', palette: 'geist', keepPalette: true, mode: 'dark', textScale: 'default' }),
   record({ style: 'nope', mode: 'dark', textScale: 'huge' }),
+  // A record of mode and text size alone (a change that never picked a look) and a record of colours alone: each field is its own.
+  record({ keepPalette: false, mode: 'dark', textScale: 'large' }),
+  record({ palette: 'vintage', keepPalette: true, mode: 'light', textScale: 'default' }),
+  record({ style: 'neo', mode: 'dark', textScale: 'default' }),
+  // A record with a style but no mode or text size (the app never writes one): each field falls back on its own, on both sides.
+  record({ style: 'studio', palette: 'studio' }),
+  record({ style: 'neo', mode: 7, textScale: null }),
+  record({ style: 'studio', palette: 'studio', mode: 'dark' }),
+  // A stored Studio is a choice and stays Studio, on both sides.
+  record({ style: 'studio', palette: 'studio', keepPalette: false, mode: 'dark', textScale: 'default' }),
   // Another format, or no format: read as absent (clean slate, no converter).
   record({ style: 'mission', mode: 'dark', textScale: 'large' }, 2),
   JSON.stringify({ style: 'mission', mode: 'dark' }),
@@ -235,6 +245,6 @@ describe('the pre-paint bootstrap and the theme module resolve identically', () 
         },
       },
     );
-    expect(attributes['data-theme']).toBe('studio-light');
+    expect(attributes['data-theme']).toBe('watercolour-light');
   });
 });

@@ -28,6 +28,7 @@ import { memoryStore } from '../../../src/storage/records.ts';
 import type { StyleId } from '../../../src/theme/catalog.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -74,6 +75,7 @@ const runtime = new ShellRuntime({
 const missing = state === 'not-paired' || state === 'not-paired-other';
 window.history.replaceState({}, '', `${missing ? '/d/nope' : '/d/ws'}${window.location.search}`);
 const storage = memoryStore();
+startOnStudio(storage);
 const themes = new ThemePreferenceStore(storage);
 const style = params.get('style');
 if (style !== null) themes.setStyle(style as StyleId);

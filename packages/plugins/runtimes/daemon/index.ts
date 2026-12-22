@@ -104,7 +104,14 @@ export interface RuntimesAssembly {
   readonly installProgress?: () => ToolInstallProgress;
   readonly setup: Pick<
     FleetSetupService,
-    'scan' | 'installTools' | 'exportBundle' | 'reviewClone' | 'forgetCloneSource' | 'recordCloneKeys' | 'executors'
+    | 'scan'
+    | 'installTools'
+    | 'exclusively'
+    | 'exportBundle'
+    | 'reviewClone'
+    | 'forgetCloneSource'
+    | 'recordCloneKeys'
+    | 'executors'
   >;
   /** Running-ferret model discovery and controls. Pending until Ferrets exposes these operations. */
   readonly runtime?: import('./routes/ferret-runtime.ts').FerretRuntimeSubsystem;

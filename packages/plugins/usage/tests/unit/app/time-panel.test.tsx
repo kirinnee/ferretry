@@ -174,7 +174,7 @@ describe('usage#0 Time page (ferret.side)', () => {
     const reading = await mount(
       <TimePanel client={fakeClient({ [ROUTE]: () => new Promise(() => undefined) })} subject={FERRET} />,
     );
-    expect(text(reading.container)).toContain('Reading the transcript…');
+    expect(text(reading.container)).toContain('Reading the time…');
     await reading.unmount();
 
     const partial = await open(() => timeAnalysis({ status: 'partial', cut: ['time'], note: 'stopped after 20 s' }));

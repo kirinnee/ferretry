@@ -425,6 +425,69 @@ describe('a message over a pre-parse limit (r12 H11a)', () => {
   });
 });
 
+describe('a file read (owner ask 15, review of PR 4301)', () => {
+  const FILE = 'file:docs/a.md';
+
+  it('is not held to the pre-parse limits (the worker budget and the cap decide), and the worker is told it is a file', async () => {
+    const { reader, up, spawns } = rig();
+    const slot = reader.slot();
+    const over = '['.repeat(60);
+    expect(reader.snapshot(slot, over, false, FILE)).toEqual({ kind: 'pending' });
+    reader.want(slot, over, false, FILE);
+    const worker = await up();
+    expect(spawns()).toBe(1);
+    expect(worker.asked[0]?.file).toBe(true);
+    worker.answer(1);
+    expect(reader.snapshot(slot, over, false, FILE).kind).toBe('rich');
+    // The chat keeps its limit, and a file's answer is not the chat's: the same text is plain text there.
+    expect(reader.snapshot(reader.slot(), over, false)).toEqual({ kind: 'plain', reason: 'limit' });
+  });
+
+  it('is still plain text over the author cap, at once, with no worker', async () => {
+    const { reader, spawns } = rig();
+    const slot = reader.slot();
+    const big = 'x'.repeat(300_001);
+    expect(reader.snapshot(slot, big, false, FILE)).toEqual({ kind: 'plain', reason: 'capped' });
+    reader.want(slot, big, false, FILE);
+    await settle();
+    expect(spawns()).toBe(0);
+  });
+
+  it('keeps its last drawing while a rewrite of the SAME file is read, and draws the new one when it is ready', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'one', false, FILE);
+    const worker = await up();
+    worker.answer(1, { blocks: ['one'] });
+    const first = reader.snapshot(slot, 'one', false, FILE);
+    expect(first.kind).toBe('rich');
+    // A text that does not extend the old one: for a chat message it is plain until read; for a file the old drawing stays.
+    expect(reader.snapshot(slot, 'two', false, FILE)).toBe(first);
+    expect(reader.snapshot(reader.slot(), 'two', false)).toEqual({ kind: 'pending' });
+    reader.want(slot, 'two', false, FILE);
+    expect(reader.snapshot(slot, 'two', false, FILE)).toBe(first);
+    worker.answer(2, { blocks: ['two'] });
+    const second = reader.snapshot(slot, 'two', false, FILE);
+    expect(second.kind === 'rich' && second.source).toBe('two');
+  });
+
+  it('never keeps a drawing for another file, nor for the same file once it is masked', async () => {
+    const { reader, up } = rig();
+    const slot = reader.slot();
+    reader.want(slot, 'one', false, FILE);
+    const worker = await up();
+    worker.answer(1);
+    expect(reader.snapshot(slot, 'one', false, FILE).kind).toBe('rich');
+    // Another file, and the same file in its masked form (a different key): nothing of the old drawing, not even for the same text.
+    expect(reader.snapshot(slot, 'two', false, 'file:docs/b.md')).toEqual({ kind: 'pending' });
+    expect(reader.snapshot(slot, 'one', false, `${FILE}:masked`).kind).toBe('rich');
+    expect(reader.snapshot(slot, 'two', false, `${FILE}:masked`)).toEqual({ kind: 'pending' });
+    // Asking under the new key retires the old drawing for good: going back to the first key finds nothing kept.
+    reader.want(slot, 'two', false, `${FILE}:masked`);
+    expect(reader.snapshot(slot, 'three', false, FILE)).toEqual({ kind: 'pending' });
+  });
+});
+
 describe('one parse at a time, one ask per message', () => {
   it('never has two asks in flight, and sends the waiting ones in order, each message once', async () => {
     const { reader, up } = rig();
