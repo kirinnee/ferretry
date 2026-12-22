@@ -309,7 +309,26 @@ const headOf = (answer: MutationAnswer, at: number | undefined): TailVersion | u
   return row === undefined ? undefined : { epoch: row.epoch, seq: row.v };
 };
 
-export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
+/**
+ * The store's answer, or a failure when it throws or rejects (a worker that is gone, a closed handle): the batch then fails, its
+ * ingest is fenced and retried, and nothing is ever replaced by a gap because the store had a hiccup.
+ */
+const answered = async <T>(ask: () => Promise<DbResult<T>>): Promise<DbResult<T>> => {
+  try {
+    return await ask();
+  } catch {
+    return err(failed('the store gave no answer'));
+  }
+};
+
+export function createTailLogWriter(given: TailLogWriterDeps): TailLogWriter {
+  const deps: TailLogWriterDeps = {
+    ...given,
+    db: {
+      read: <Row>(sql: string, params?: readonly unknown[]) => answered(() => given.db.read<Row>(sql, params)),
+      mutate: (mutation: Mutation) => answered(() => given.db.mutate(mutation)),
+    },
+  };
   const limits = deps.limits ?? BATCH_LIMITS;
   let queue: Pending[] = [];
   let queued = 0;
@@ -377,15 +396,26 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     }
   };
 
-  const commitBatch = async (pendingBatch: readonly Pending[]): Promise<void> => {
-    const batch = pendingBatch.filter(pending => {
+  /** The writers whose ingest has not already failed (a failed batch fences the rest of its ingest); the others are answered with it. */
+  const live = (pendingBatch: readonly Pending[]): Pending[] =>
+    pendingBatch.filter(pending => {
       const failure = pending.group === undefined ? undefined : failures.get(pending.group);
       if (failure === undefined) return true;
       pending.settle(err(failure));
       return false;
     });
-    if (batch.length === 0) return;
-    const { mutation, inserts, heads } = batchOf(batch.map(pending => pending.entry));
+
+  /** The pure building step: it throws only for entries that have no canonical form, never because of the store. */
+  const build = (entries: readonly TailEntry[]): ReturnType<typeof batchOf> | undefined => {
+    try {
+      return batchOf(entries);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const commitBatch = async (batch: readonly Pending[], built: ReturnType<typeof batchOf>): Promise<void> => {
+    const { mutation, inserts, heads } = built;
     const result = await mutate(mutation);
     const reject = (failure: DbFailure): void => {
       for (const pending of batch) {
@@ -439,23 +469,24 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   };
 
   /**
-   * A batch holds rows of several ferrets, so a throw while building or committing it must not fail the rest: the batch is written
-   * again one entry at a time (a receipt makes a repeat of what did commit a duplicate or a replay), and only an entry that throws
-   * ALONE is answered `unstorable`. A failure that is the store's, not a throw, is the whole batch's as before.
+   * A batch holds rows of several ferrets, so an entry that cannot even be BUILT must not fail the rest: the batch is built again one
+   * entry at a time, and only an entry whose own build throws is answered `unstorable` (it can never be stored; a retry cannot help).
+   * That is the ONLY meaning of `unstorable`: the store throwing or not answering is a failure the caller retries (see `answered`).
    */
   const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
-    try {
-      await commitBatch(pendingBatch);
+    const batch = live(pendingBatch);
+    if (batch.length === 0) return;
+    const built = build(batch.map(pending => pending.entry));
+    if (built !== undefined) {
+      await commitBatch(batch, built);
       return;
-    } catch {
-      // Fall through to one entry at a time.
     }
-    for (const pending of pendingBatch) {
-      try {
-        await commitBatch([pending]);
-      } catch {
-        pending.settle(err({ kind: 'unstorable', message: 'this record cannot be stored' }));
-      }
+    for (const pending of batch) {
+      const [one] = live([pending]);
+      if (one === undefined) continue;
+      const single = build([one.entry]);
+      if (single === undefined) one.settle(err({ kind: 'unstorable', message: 'this record cannot be stored' }));
+      else await commitBatch([one], single);
     }
   };
 

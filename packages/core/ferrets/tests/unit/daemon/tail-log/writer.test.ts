@@ -655,6 +655,32 @@ describe('the write chain never stays rejected', () => {
     }
   });
 
+  test('a STORE that throws or rejects is a failure the caller retries, never unstorable; the next write is stored', async () => {
+    const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+    try {
+      const mutate = db.mutate;
+      const read = db.read;
+      let breaks = 2;
+      db.mutate = async mutation => {
+        if (breaks-- > 0) throw new Error('the store is gone');
+        return mutate(mutation);
+      };
+      expect(await writer.append(entry({ n: 1 }))).toMatchObject({ ok: false, error: { kind: 'failed' } });
+      db.mutate = async () => Promise.reject(new Error('rejected'));
+      expect(await writer.append(entry({ n: 1 }))).toMatchObject({ ok: false, error: { kind: 'failed' } });
+      db.mutate = mutate;
+      db.read = async () => {
+        throw new Error('the store is gone');
+      };
+      expect(await writer.head(ferret('oak'))).toMatchObject({ ok: false, error: { kind: 'failed' } });
+      db.read = read;
+      expect(await writer.append(entry({ n: 1 }))).toMatchObject({ ok: true, value: { outcome: 'appended' } });
+      expect(logRows(db).map(row => row.record_id)).toEqual(['r1']);
+    } finally {
+      db.raw.close();
+    }
+  });
+
   test('a checkpoint that throws answers a failure and the next checkpoint and append still work', async () => {
     const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
     try {

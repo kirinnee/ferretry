@@ -27,6 +27,7 @@ import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
+  RECORD_ID_MAX,
   RECORD_IDENTITY,
   RecordFieldsSchema,
   type RecordFields,
@@ -48,7 +49,7 @@ const KINDS = [
 
 const FerretNameSchema = z.string().min(1).max(64);
 export const WireRecordSchema = z.object({
-  recordId: z.string().min(1).max(512),
+  recordId: z.string().min(1).max(RECORD_ID_MAX),
   epoch: count,
   seq: count,
   kind: z.enum(KINDS),
@@ -78,13 +79,16 @@ export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, a
 export const PageSchema = z.object({
   ferretId: FerretNameSchema,
   before: z
-    .union([z.strictObject({ epoch: count, seq: count }), z.strictObject({ recordId: z.string().min(1).max(512) })])
+    .union([
+      z.strictObject({ epoch: count, seq: count }),
+      z.strictObject({ recordId: z.string().min(1).max(RECORD_ID_MAX) }),
+    ])
     .nullable(),
   max: z.number().int().min(1).max(50),
 });
 const CursorSchema = z.union([
   z.strictObject({ epoch: count, seq: count }),
-  z.strictObject({ recordId: z.string().min(1).max(512) }),
+  z.strictObject({ recordId: z.string().min(1).max(RECORD_ID_MAX) }),
 ]);
 /** The rows after a version or a record id: 1 to 50 of them. */
 export const AfterSchema = z.object({
@@ -100,7 +104,10 @@ export const AroundSchema = z.object({
   before: z.number().int().min(1).max(25),
   after: z.number().int().min(0).max(25),
 });
-export const RecordRequestSchema = z.object({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512) });
+export const RecordRequestSchema = z.object({
+  ferretId: FerretNameSchema,
+  recordId: z.string().min(1).max(RECORD_ID_MAX),
+});
 /** The longest masked screen a look may carry: the live readout's status window is 4,096 characters; this leaves room and no more. */
 export const LOOK_TEXT_MAX = 16 * 1024;
 /** A look older than this when the host gets it is refused: the next one is newer, and an old one must not wait ahead of a file read. */

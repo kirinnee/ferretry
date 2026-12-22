@@ -5,23 +5,29 @@ import { createTailLogWriter, type BatchLimits } from '../../../../daemon/lib/ta
 import { clock, ferret, logRows, sqliteDouble } from '../tail-log/support.ts';
 import { literalMasker } from './masking.ts';
 
-/** Whether any parameter of a mutation holds `word` (a body travels as text or as bytes). */
-const names = (mutation: Mutation, word: string): boolean =>
-  mutation.statements.some(statement =>
-    (statement.params ?? []).some(param =>
-      typeof param === 'string'
-        ? param.includes(word)
-        : param instanceof Uint8Array && Buffer.from(param).toString('utf8').includes(word),
-    ),
-  );
-
 export const subject = (output: (input: TranslatorInput<never>) => Partial<TranslatorOutput>, limits?: BatchLimits) => {
   const db = sqliteDouble();
   const time = clock();
-  /** The next `n` batches that carry a row are COMMITTED, and then their reply is lost (a timeout): the writer retries, and is told `replayed`. */
-  const lose = { replies: 0, checkpoints: 0, heads: 0, poison: undefined as string | undefined };
+  /**
+   * `replies`: the next `n` batches that carry a row are COMMITTED, and then their reply is lost (a timeout): the writer retries, and is told `replayed`.
+   * `poison`: an entry whose body holds this text cannot be BUILT (its id is made one no batch can digest, below the runtime's own id
+   * boundary), so the writer answers it `unstorable`. `throwMutate` / `throwRead`: the next n calls of the STORE throw, as a worker that
+   * is gone would (nothing was written by a throwing mutate); the writer must answer a failure and a later try must succeed.
+   */
+  const lose = {
+    replies: 0,
+    checkpoints: 0,
+    heads: 0,
+    poison: undefined as string | undefined,
+    throwMutate: 0,
+    throwRead: 0,
+  };
   const lossy = {
     read: (async (sql, params) => {
+      if (lose.throwRead > 0) {
+        lose.throwRead -= 1;
+        throw new Error('the store is gone');
+      }
       if (lose.heads > 0 && sql.startsWith('SELECT epoch, v')) {
         lose.heads -= 1;
         return err({ kind: 'timeout' });
@@ -29,8 +35,10 @@ export const subject = (output: (input: TranslatorInput<never>) => Partial<Trans
       return db.read(sql, params);
     }) as typeof db.read,
     mutate: async (mutation: Mutation): Promise<DbResult<MutationAnswer>> => {
-      // A mutation that names the poison THROWS (a line the store cannot take), whatever the batch it shares.
-      if (lose.poison !== undefined && names(mutation, lose.poison)) throw new RangeError('poisoned');
+      if (lose.throwMutate > 0) {
+        lose.throwMutate -= 1;
+        throw new Error('the store is gone');
+      }
       const answer = await db.mutate(mutation);
       if (
         lose.replies > 0 &&
@@ -53,7 +61,13 @@ export const subject = (output: (input: TranslatorInput<never>) => Partial<Trans
   let writer = rebuildWriter();
   const log = {
     head: ((...args) => writer.head(...args)) as typeof writer.head,
-    append: ((...args) => writer.append(...args)) as typeof writer.append,
+    append: ((entry, group) =>
+      writer.append(
+        lose.poison !== undefined && entry.body.includes(lose.poison)
+          ? { ...entry, recordId: `${entry.recordId}\ud800` }
+          : entry,
+        group,
+      )) as typeof writer.append,
     checkpoint: async (saved: Parameters<typeof writer.checkpoint>[0]) => {
       if (lose.checkpoints <= 0) return writer.checkpoint(saved);
       lose.checkpoints -= 1;
