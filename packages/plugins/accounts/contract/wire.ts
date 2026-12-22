@@ -227,6 +227,8 @@ const DefaultsMapSchema = z
 export const AccountsConfigSchema = z.strictObject({
   /** How strong a just-in-time grant's yes is (W1-8); absent is `app`. Turning it DOWN is a loosening ({@link signInApprovalDifferences}). */
   signInApproval: z.enum(['app', 'passkey', 'off']).optional(),
+  /** Docker sign-in (W3-3a2); absent is off. Turning it ON is a loosening ({@link dockerSignInDifferences}). */
+  dockerSignIn: z.boolean().optional(),
   /** Each account's ferret switch (W1-10). Setting one to `auto` is a loosening ({@link accountSwitchDifferences}). */
   switches: AccountSwitchesSchema.optional(),
   /** Machine-wide: the starred account per key. */
