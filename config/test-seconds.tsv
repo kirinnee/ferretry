@@ -6063,7 +6063,7 @@ int	36.6	packages/app/tests/integration/machine-name.visual.test.ts
 int	1.4	packages/app/tests/integration/machine-stop.visual.test.ts
 int	9.3	packages/app/tests/integration/menu-polish.visual.test.ts
 int	12.2	packages/app/tests/integration/mission-hud-kit.visual.test.ts
-int	23.9	packages/app/tests/integration/mobile-pages.visual.test.ts
+int	25.5	packages/app/tests/integration/mobile-pages.visual.test.ts
 int	12.4	packages/app/tests/integration/nav-dock.visual.test.ts
 int	40.5	packages/app/tests/integration/neo-raw-kit.visual.test.ts
 int	14.4	packages/app/tests/integration/neo-specimen.visual.test.ts
@@ -6902,7 +6902,7 @@ int	0	packages/plugins/browsers/tests/integration/worker/favicon-draw.test.ts
 int	0.1	packages/plugins/browsers/tests/integration/worker/favicon-seen.test.ts
 int	0	packages/plugins/browsers/tests/integration/worker/favicon-watch.test.ts
 int	1.4	packages/plugins/browsers/tests/integration/worker/first-frame-chrome.test.ts
-int	23.0	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
+int	23.5	packages/plugins/browsers/tests/integration/worker/frozen-flip-leak-chrome.test.ts
 int	4.7	packages/plugins/browsers/tests/integration/worker/host-main.test.ts
 int	20.2	packages/plugins/browsers/tests/integration/worker/identities-parallel-chrome.test.ts
 int	0.5	packages/plugins/browsers/tests/integration/worker/input-locator-chrome.test.ts
