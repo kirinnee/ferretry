@@ -1,18 +1,20 @@
 import { z } from 'zod';
 import { SealedNameSchema } from '../wire.ts';
 import { oneLine } from './login-entries.ts';
+import { type SshKeyRecord, type SshKeySummary, sshKeySummaryOf } from './ssh-keys.ts';
 
 /**
  * KINDS OF ACCOUNT AND THE FIELDS THAT COME WITH THEM (W3-1; https://ferretry-secrets.pages.dev/accounts/ "Kinds of
  * account" and "Every field of an account"). Pure schemas and projections: nothing here reads a store.
  *
- * - Five kinds first. SSH key and passkey note come later; cards, identities and banks are not planned.
+ * - Five kinds first. An SSH key (W3-3b: `ssh-keys.ts`) is the sixth; the passkey note comes later; cards, identities and
+ *   banks are not planned.
  * - A value that is sealed rests in the Vault under a sealed name and NEVER crosses the owner's list: the summaries
  *   below say that a sealed value exists, never what it is. A PLAIN extra field's value is the owner's own text, shown
  *   to the owner and never in a ferret's hint.
  */
 
-const ACCOUNT_KINDS = ['login', 'api-key', 'authenticator', 'recovery-codes', 'secure-note'] as const;
+const ACCOUNT_KINDS = ['login', 'api-key', 'authenticator', 'recovery-codes', 'secure-note', 'ssh-key'] as const;
 export const AccountKindSchema = z.enum(ACCOUNT_KINDS);
 export type AccountKind = z.infer<typeof AccountKindSchema>;
 
@@ -81,6 +83,7 @@ export const OWNER_ONLY_SUMMARY_KEYS: readonly string[] = [
   'extras',
   'recoveryCodes',
   'note',
+  'ssh',
   'history',
   'tags',
   'favourite',
@@ -93,11 +96,13 @@ export function kindPartsOf(account: {
   readonly extras?: readonly ExtraFieldRecord[] | undefined;
   readonly recoveryCodes?: readonly RecoveryCodeRecord[] | undefined;
   readonly note?: NoteRecord | undefined;
+  readonly ssh?: SshKeyRecord | undefined;
 }): {
   readonly kind: AccountKind;
   readonly extras?: readonly ExtraFieldSummary[];
   readonly recoveryCodes?: RecoveryCodesSummary;
   readonly note?: NoteSummary;
+  readonly ssh?: SshKeySummary;
 } {
   const codes = account.recoveryCodes ?? [];
   return {
@@ -123,6 +128,7 @@ export function kindPartsOf(account: {
             ...(account.note.text === undefined ? {} : { text: account.note.text }),
           },
         }),
+    ...(account.ssh === undefined ? {} : { ssh: sshKeySummaryOf(account.ssh) as SshKeySummary }),
   };
 }
 

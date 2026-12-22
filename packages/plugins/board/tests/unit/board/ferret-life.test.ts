@@ -112,6 +112,32 @@ describe('a ferret started', () => {
 describe('a ferret said done', () => {
   const done = (extra: Partial<FerretDonePayload> = {}): FerretDonePayload => ({ ferret: FERRET, ...extra });
 
+  test('a done during a held start waits for its task, while another ferret still completes', async () => {
+    const hold = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    let focused = false;
+    const observed: string[] = [];
+    const { life } = world({
+      open: async () => {
+        entered.resolve();
+        await hold.promise;
+        focused = true;
+        return { notes: [] };
+      },
+      signalled: ferret => {
+        observed.push(String(ferret) === 'f1' ? (focused ? 'f1 has task' : 'f1 LOST') : String(ferret));
+      },
+    });
+    const start = life.ferretStarted(started());
+    await entered.promise;
+    const completion = life.ferretDone(done());
+    await life.ferretDone(done({ ferret: ferretId('f2') }));
+    expect(observed).toEqual(['f2']);
+    hold.resolve();
+    await Promise.all([start, completion]);
+    expect(observed).toEqual(['f2', 'f1 has task']);
+  });
+
   test('its words are noted on its task', async () => {
     const { life, calls } = world();
     await life.ferretDone(done({ message: 'built and tested' }));

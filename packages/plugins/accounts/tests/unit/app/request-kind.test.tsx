@@ -300,7 +300,7 @@ describe('Accounts’ shell hooks', () => {
     try {
       await settle();
       const registered = seen.at(-1) ?? [];
-      expect(registered).toHaveLength(3);
+      expect(registered).toHaveLength(4);
       expect((await registered[0]?.list())?.map(each => each.ask)).toEqual(['A2']);
     } finally {
       await mounted.unmount();

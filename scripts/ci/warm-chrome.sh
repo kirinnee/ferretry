@@ -20,6 +20,13 @@ chrome="$(command -v google-chrome || command -v chromium || true)"
 echo "🌐 Chrome for this run: ${chrome}: $(timeout 20 "${chrome}" --version 2>/dev/null || echo 'version unknown')" |
   tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+# A MAJOR THAT IS NOT THE PINNED ONE IS SAID LOUDLY: a green browser run on another Chrome proves nothing about GitHub's (config/chrome-pin.json).
+want="$(bun scripts/ci/pin-chrome.ts --version 2>/dev/null || true)"
+have="$(timeout 20 "${chrome}" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+if [[ -n ${want} && ${have%%.*} != "${want%%.*}" ]]; then
+  echo "::warning title=Chrome is not the pinned major::this run uses Chrome ${have:-unknown}, the pin is ${want}: browser results here do not prove the pinned build" >&2
+  echo "⚠️ CHROME MAJOR MISMATCH: running ${have:-unknown}, pinned ${want}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" >&2
+fi
 profile="$(mktemp -d)"
 trap 'rm -rf "${profile}"' EXIT
 started="${SECONDS}"

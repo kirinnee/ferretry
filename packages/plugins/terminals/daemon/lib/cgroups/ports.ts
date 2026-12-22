@@ -134,7 +134,12 @@ export interface FleetSighting {
 
 /** Reads the fleet slice and its scopes from the cgroup filesystem. Resolves `undefined` where there is none. */
 export interface FleetMemoryPort {
-  read(): Promise<FleetSighting | undefined>;
+  /**
+   * One look. It opens only the slices of ferrets running now, plus `also` (the groups the previous look saw, so a ferret
+   * killed whole, whose scope vanished, is still found and blamed) and the fleet's and the browser's own files. However
+   * many leftover slices the folder holds, it opens none of them.
+   */
+  read(also?: readonly string[]): Promise<FleetSighting | undefined>;
   /** The biggest processes inside one scope, largest first. Empty where unreadable. */
   largest(scope: string): Promise<readonly TreeProcess[]>;
 }
@@ -153,6 +158,11 @@ export interface DiskSchedulerPort {
 /** One process in a ferret's tree, with the memory it holds. */
 export interface TreeProcess {
   readonly argv: string;
+  /**
+   * The program (argv[0]) and the first argument exactly as the kernel separates them (by NUL), when known. An empty program
+   * stays empty, so a process that hid its name is never named after its first argument.
+   */
+  readonly words?: readonly [string, string?];
   readonly rssBytes: number;
 }
 
