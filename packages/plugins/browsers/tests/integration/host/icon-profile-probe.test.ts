@@ -29,7 +29,7 @@ const server = Bun.serve({
     });
   },
 });
-const base = `http://127.0.0.1:${server.port}`;
+const base = `http://site.test:${server.port}`;
 const profile = mkdtempSync(join(tmpdir(), 'icon-probe-'));
 const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
 let chrome: ReturnType<typeof Bun.spawn> | undefined;
@@ -37,7 +37,7 @@ let port = 9400;
 const launch = async (): Promise<BrowserContext> => {
   port += 1;
   const argv = chromeLaunchArguments(executablePath ?? 'google-chrome', profile, { kind: 'port', port }, { width: 1280, height: 800 }, 'linux', { headless: true });
-  chrome = Bun.spawn([...argv], { stdout: 'ignore', stderr: 'ignore' });
+  chrome = Bun.spawn([...argv, '--host-resolver-rules=MAP site.test 127.0.0.1'], { stdout: 'ignore', stderr: 'ignore' });
   for (let i = 0; i < 100; i += 1) {
     try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break; } catch {}
     await new Promise(r => setTimeout(r, 200));
@@ -68,6 +68,17 @@ async function visit(context: BrowserContext, label: string, path: string, reloa
 }
 
 function dump(label: string): void {
+  const dir = join(profile, 'Default');
+  console.log(`PROBE ${label}: files ${require('node:fs').readdirSync(dir).filter((n: string) => /Favicon|History|Network/.test(n)).join(',')}`);
+  const history = join(dir, 'History');
+  if (existsSync(history)) {
+    const hc = join(profile, `hist-${Date.now()}`);
+    copyFileSync(history, hc);
+    for (const suffix of ['-journal', '-wal']) if (existsSync(history + suffix)) copyFileSync(history + suffix, hc + suffix);
+    const h = new Database(hc, { readonly: true });
+    console.log(`PROBE ${label}: History urls=${JSON.stringify(h.query('select url from urls').all())}`);
+    h.close();
+  }
   const file = join(profile, 'Default', 'Favicons');
   if (!existsSync(file)) return console.log(`PROBE ${label}: no Favicons file`);
   const copy = join(profile, `copy-${Date.now()}`);
@@ -89,7 +100,7 @@ describe('icon profile probe', () => {
     for (const [tag, x, y] of [['cached', '/a', '/b'], ['no-store', '/n1', '/n2']] as const) {
       console.log('PROBE ---', tag);
       await visit(context, `${tag} 1 first visit`, x);
-      await new Promise(r => setTimeout(r, 1000));
+      await new Promise(r => setTimeout(r, 6000));
       dump(`after first ${tag} visit (Chrome running)`);
       await visit(context, `${tag} 2 second visit, same run`, x);
       await visit(context, `${tag} 3 reload`, x, true);
