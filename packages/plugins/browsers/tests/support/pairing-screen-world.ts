@@ -57,7 +57,7 @@ if (q.get('hideAt')) setTimeout(hide, Number(q.get('hideAt')));
 </script>`;
 
 export let root = '';
-let site: ReturnType<typeof Bun.serve>;
+export let site: ReturnType<typeof Bun.serve>;
 export let browser: BrowserSessionService;
 let tools: BrowserTools;
 export let base = '';

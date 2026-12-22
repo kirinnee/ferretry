@@ -14,6 +14,7 @@ import {
   browser,
   chromeEndpoint,
   FAKE_CODE,
+  site,
   MINUTE,
   pairingScreenWorld,
   root,
