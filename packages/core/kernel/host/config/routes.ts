@@ -253,7 +253,15 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
             path: path.data,
             etag: outcome.etag,
             outcome: 'pending',
-            pending: { path: path.data, etag: outcome.etag, changes: [...outcome.sentences] },
+            // `etag` is the disk's (nothing is there); what is confirmed is named by the held removal's own etag.
+            pending: {
+              path: path.data,
+              etag:
+                writerOrFail()
+                  .held()
+                  .find(item => item.id === outcome.id)?.etag ?? outcome.etag,
+              changes: [...outcome.sentences],
+            },
           });
         case 'conflict':
           throw new ApiError(
