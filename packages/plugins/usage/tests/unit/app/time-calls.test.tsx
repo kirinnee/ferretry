@@ -154,6 +154,11 @@ describe('usage#0 Time: the calls', () => {
 });
 
 describe('usage#0 Time: the command tree', () => {
+  /** The fold remembers open or closed on this device: every case starts from a device that remembers nothing. */
+  const fresh = (): void => {
+    window.localStorage.clear();
+    forgetFoldStores();
+  };
   const click = async (view: { container: HTMLElement }, find: (each: Element) => boolean, within = 'button') =>
     interact(() => ([...view.container.querySelectorAll(within)].find(find) as HTMLElement).click());
   const names = (view: { container: HTMLElement }, kind: string): string[] =>
@@ -162,7 +167,7 @@ describe('usage#0 Time: the command tree', () => {
     );
 
   it('starts closed with one line that says the answer, and mounts nothing of the tree', async () => {
-    forgetFoldStores();
+    fresh();
     const { view } = await opened(timeCalls({ tree: TREE }));
     const fold = view.container.querySelector('[data-fold="command-tree"]') as HTMLElement;
     expect(fold.querySelector('[data-fold-toggle]')?.getAttribute('aria-expanded')).toBe('false');
@@ -174,7 +179,7 @@ describe('usage#0 Time: the command tree', () => {
   });
 
   it('opens to the sentence and the kinds, programs first and one level deep; a twist shows what a program started', async () => {
-    forgetFoldStores();
+    fresh();
     const { view } = await opened(timeCalls({ tree: TREE }));
     await click(
       view,
@@ -214,7 +219,7 @@ describe('usage#0 Time: the command tree', () => {
   });
 
   it('sorts by time or by CPU, and the share it shows follows the sort', async () => {
-    forgetFoldStores();
+    fresh();
     const two = {
       groups: [
         {
@@ -251,13 +256,13 @@ describe('usage#0 Time: the command tree', () => {
   });
 
   it('says plainly when the meter is off or nothing was measured, and keeps the section closed by default', async () => {
-    forgetFoldStores();
+    fresh();
     const off = await opened(timeCalls({ meter: { state: 'off', why: 'none here' } }));
     expect(off.view.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent).toBe(
       'Not measured here: the call meter is not running.',
     );
     await off.view.unmount();
-    forgetFoldStores();
+    fresh();
     const none = await opened(timeCalls({ tree: { groups: [], unmeasured: 4, leftOut: 1 } }));
     expect(none.view.container.querySelector('[data-fold="command-tree"] [data-fold-summary]')?.textContent).toBe(
       'No command was measured yet.',
@@ -268,7 +273,7 @@ describe('usage#0 Time: the command tree', () => {
     );
     expect(none.view.container.textContent).toContain('4 long shell runs have no tree');
     await none.view.unmount();
-    forgetFoldStores();
+    fresh();
     const fresh = await opened(timeCalls({}));
     await click(
       fresh.view,
