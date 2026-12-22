@@ -25,7 +25,8 @@
   line-height: 0;
 }
 
-.fy-loading--page {
+.fy-loading--page,
+.fy-loading--panel {
   align-items: center;
   animation: fy-loading-in var(--loading-fade, 160ms) var(--ease-out) var(--loading-delay, 300ms) both;
   color: var(--fg-soft);
@@ -240,6 +241,7 @@
    threshold. These restate the gate as a near-instant fade that still starts after the delay; the extra specificity beats
    the global rule, and only the movement is still. */
 :root[data-motion='reduced'] .fy-loading--page.fy-loading--page,
+:root[data-motion='reduced'] .fy-loading--panel.fy-loading--panel,
 :root[data-motion='reduced'] .fy-loading-bar.fy-loading-bar,
 :root[data-motion='reduced'] .fy-wait-gate.fy-wait-gate {
   animation: fy-loading-in 1ms linear var(--loading-delay, 300ms) both !important;
