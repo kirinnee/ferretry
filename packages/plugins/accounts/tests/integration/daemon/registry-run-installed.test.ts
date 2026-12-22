@@ -12,7 +12,8 @@ afterAll(async () => {
 test('Docker is held to push and pull of an image on its registry through the real entry point, and no credential-retrieval verb is installed', async () => {
   const docker = await daemon.fy('registry-cli', ['account', 'run', 'docker', '--', 'push', 'ghcr.io/example/image']);
   expect(docker.code).toBe(1);
-  expect(docker.err).toContain('push <image> or pull <image>');
+  // Docker sign-in is off until the owner turns it on, so the run refuses before it looks at the arguments (the allowlist is unit-tested).
+  expect(docker.err).toContain('Docker sign-in is off');
   const helper = await daemon.fy('registry-cli', ['account', 'registry-secret']);
   expect(helper.code).not.toBe(0);
   expect(helper.out).not.toContain('Secret');

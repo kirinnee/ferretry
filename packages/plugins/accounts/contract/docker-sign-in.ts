@@ -56,4 +56,3 @@ export type DockerSignInView = z.infer<typeof DockerSignInViewSchema>;
 
 /** `PUT /v1/accounts/docker-sign-in`. */
 export const PutDockerSignInRequestSchema = z.strictObject({ enabled: z.boolean() });
-export type PutDockerSignInRequest = z.infer<typeof PutDockerSignInRequestSchema>;

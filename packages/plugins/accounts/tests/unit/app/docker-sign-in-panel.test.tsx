@@ -35,7 +35,7 @@ const draw = async (read: { enabled: boolean; supported: boolean }, put?: (call:
   const view = await mount(<DockerSignInPanel client={fake.client} />);
   mounted.push(view);
   await settle();
-  const box = (): HTMLInputElement =>
+  const box = (): HTMLButtonElement =>
     must(view.container.querySelector<HTMLButtonElement>('[data-accounts-docker-sign-in-switch]'), 'the switch');
   const text = (selector: string): string | null => view.container.querySelector(selector)?.textContent ?? null;
   return { view, fake, box, text, puts: () => fake.calls.filter(call => call.method === 'PUT') };
