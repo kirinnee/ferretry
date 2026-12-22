@@ -93,13 +93,13 @@ export const HeldRequestAsksPort = definePort<HeldRequestAsks>('asks.v2');
 export const HELD_KEY_PREFIX = 'config-held:';
 
 /** The part of a raise key that names the edit: a later Request for the same edit is `<key>.<n>`. */
-export const baseKeyOf = (raiseKey: string): string => raiseKey.split('.')[0] ?? raiseKey;
+const baseKeyOf = (raiseKey: string): string => raiseKey.split('.')[0] ?? raiseKey;
 
 /** Which Request for an edit a raise key is (0 is the first). */
 const reissueOf = (raiseKey: string): number => Number(raiseKey.split('.')[1] ?? 0);
 
 /** The raise key of the n-th Request for one edit (0 is the first). */
-export const raiseKeyOf = (key: string, n: number): string => (n === 0 ? key : `${key}.${String(n)}`);
+const raiseKeyOf = (key: string, n: number): string => (n === 0 ? key : `${key}.${String(n)}`);
 
 /** How many Requests one edit can have had before nothing more is raised for it (the daemon never loops on it). */
 const MAX_REISSUE = 20;
@@ -154,7 +154,7 @@ export const heldFerretWords = (ferret: string, callsign: string | undefined): s
   callsign === undefined ? `a ferret (id ${shortId(ferret)})` : `the ferret :${callsign}`;
 
 /** Who made the edit, in the Request's words. */
-export function heldAuthorLine(author: HeldAuthor, callsign?: string): string {
+function heldAuthorLine(author: HeldAuthor, callsign?: string): string {
   const extras = [
     ...(author.withOwnSave === true ? ['your own save'] : []),
     ...(author.laterUnclaimed === true
