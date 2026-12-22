@@ -65,21 +65,18 @@ test.concurrent('restore detects replacement after rename and does not unlock a 
   expect(await f.io.fileSystem.type(path.join(f.row().gitDir, 'locked'))).toBe('file');
 });
 
-test.concurrent.each(['file', 'commit', 'branch'] as const)(
-  'new %s work inside retained trash is never purged',
-  async kind => {
-    const f = await fixture();
-    await f.trash();
-    const trash = quarantinePath(f.row());
-    if (kind === 'file') await Bun.write(path.join(trash, 'new-note'), 'keep');
-    else if (kind === 'commit') {
-      await Bun.write(path.join(trash, 'README.md'), 'new unpushed work');
-      await setupGit(trash, 'add', 'README.md');
-      await setupGit(trash, 'commit', '-qm', 'work after quarantine');
-    } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
-    f.clock.advance(7 * 24 * 60 * 60_000);
-    await f.built.trash!.purge(yes);
-    expect(await f.io.fileSystem.type(trash)).toBe('directory');
-    expect(f.row().removedAt).toBeUndefined();
-  },
-);
+test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained trash is never purged', async kind => {
+  const f = await fixture();
+  await f.trash();
+  const trash = quarantinePath(f.row());
+  if (kind === 'file') await Bun.write(path.join(trash, 'new-note'), 'keep');
+  else if (kind === 'commit') {
+    await Bun.write(path.join(trash, 'README.md'), 'new unpushed work');
+    await setupGit(trash, 'add', 'README.md');
+    await setupGit(trash, 'commit', '-qm', 'work after quarantine');
+  } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  await f.built.trash!.purge(yes);
+  expect(await f.io.fileSystem.type(trash)).toBe('directory');
+  expect(f.row().removedAt).toBeUndefined();
+});

@@ -58,7 +58,7 @@ test.concurrent('full metadata proof is sampled between ordinary unlinks and rep
   expect(f.row().removedAt).toBeString();
 });
 
-test.concurrent.each(['.git', ''])('the final %j boundary rechecks a lock and the owner token', async relative => {
+test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner token', async relative => {
   for (const changed of ['locked', 'worktree-owner']) {
     const f = await fixture({ elapsedMs: () => 0 });
     await f.trash();
@@ -80,7 +80,7 @@ test.concurrent.each(['.git', ''])('the final %j boundary rechecks a lock and th
   }
 });
 
-test.concurrent.each(['entries', 'elapsed'] as const)(
+test.each(['entries', 'elapsed'] as const)(
   'a purge hands off its queue by %s only after closing the native walk',
   async kind => {
     let elapsed = 0;

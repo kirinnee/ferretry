@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.concurrent.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
+test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
   'unknown private-ref evidence %s keeps trash restorable',
   async kind => {
     const f = await fixture();

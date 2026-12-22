@@ -51,7 +51,7 @@ test.concurrent('a crash preserves .gitignore until its ignored siblings are gon
   expect(f.row().removedAt).toBeString();
 });
 
-test.concurrent.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktree'] as const)(
+test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktree'] as const)(
   'a resumed purge keeps %s work even after .git was unlinked',
   async kind => {
     const f = await fixture();

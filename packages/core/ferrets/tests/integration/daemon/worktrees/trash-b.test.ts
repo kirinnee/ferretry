@@ -56,7 +56,7 @@ test.concurrent('neither normal reconciliation nor a second trash call deletes a
   expect((await f.built.routes['GET /v1/worktrees/trash']({} as never)).status).toBe(200);
 });
 
-test.concurrent.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
+test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
   'automatic trash refuses %s work',
   async kind => {
     const f = await fixture();

@@ -10,7 +10,7 @@ const yes = answering(async () => true);
 
 afterAll(cleanupTempDirectories);
 
-test.concurrent.each([
+test.each([
   'ferret',
   'terminal',
   'unknown-roster',

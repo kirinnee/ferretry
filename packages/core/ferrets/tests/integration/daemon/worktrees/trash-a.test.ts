@@ -69,7 +69,7 @@ test.concurrent('trash locks registration, retains ignored bytes, survives prune
   await expect(restart.trash!.restore(f.target)).rejects.toThrow();
 });
 
-test.concurrent.each(['.env', 'notes/private'])('valuable ignored %s and its name are preserved', async name => {
+test.each(['.env', 'notes/private'])('valuable ignored %s and its name are preserved', async name => {
   const f = await fixture();
   await mkdir(path.dirname(path.join(f.target, name)), { recursive: true });
   await Bun.write(path.join(f.target, name), 'valuable');

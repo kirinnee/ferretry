@@ -80,7 +80,7 @@ test.concurrent('an original name occupied at the inverse rename leaves a held r
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test.concurrent.each(['ferret', 'terminal'] as const)(
+test.each(['ferret', 'terminal'] as const)(
   'a %s arriving between one-second deletion samples stops a purge',
   async kind => {
     let elapsed = 0;

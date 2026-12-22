@@ -42,7 +42,7 @@ test.concurrent('the next hourly purge settles a real rename interrupted before 
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
 });
 
-test.concurrent.each(
+test.each(
   (['--assume-unchanged', '--skip-worktree'] as const).flatMap(flag =>
     (['move', 'purge'] as const).map(stage => [flag, stage] as const),
   ),
