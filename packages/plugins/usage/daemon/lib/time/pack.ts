@@ -4,11 +4,13 @@ import {
   type AnalyticsPricingRate,
   type PackLane,
   TIME_PACK_LIMITS,
+  type TimeBreakdownRow,
   type TimeKind,
   type TimePack,
 } from '../../../contract/index.ts';
 import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
 import type { Budget } from '../context/fold-reads.ts';
+import { breakdownRows } from './breakdown.ts';
 import type { CostRead } from './assemble.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
 import { finishedTime, splitTotalKey } from './fold.ts';
@@ -29,6 +31,8 @@ interface Lane {
   /** Folded to {@link TIME_PACK_LIMITS}.lanePieces, in ms since the epoch. */
   readonly spans: readonly Span[];
   readonly totals: PackLane['totals'];
+  /** The cells, already cut to the pack's per-lane limit; sent only when asked. */
+  readonly breakdown: readonly TimeBreakdownRow[];
   readonly usdMicros: number | null;
   readonly costWhy: string | undefined;
   /** Where its transcript ended when it was read: a lane is used only while the file still ends there. */
@@ -39,6 +43,7 @@ interface Lane {
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
 const SPAN_BYTES = 120;
+const CELL_BYTES = 300;
 
 /** Finished lanes, memory only, least recently asked for first out. The key is every fact that changes when the ferret runs again. */
 export class LaneCache {
@@ -57,7 +62,7 @@ export class LaneCache {
     const old = this.#entries.get(ferret);
     if (old !== undefined) this.#bytes -= old.bytes;
     this.#entries.delete(ferret);
-    const bytes = 1_024 + SPAN_BYTES * lane.spans.length;
+    const bytes = 1_024 + SPAN_BYTES * lane.spans.length + CELL_BYTES * lane.breakdown.length;
     for (const [other, entry] of this.#entries) {
       if (this.#entries.size < LANE_CACHE_LIMITS.lanes && this.#bytes + bytes <= LANE_CACHE_LIMITS.bytes) break;
       this.#bytes -= entry.bytes;
@@ -179,11 +184,15 @@ export class TimePackAnalyzer {
   }
 
   /** One answer for ONE caller: `mayRead` is that caller's reach, so a ferret never gets its lead, a sibling or a count of them. */
-  async analyze(root: FerretId, mayRead: (ferret: string) => boolean): Promise<TimePack> {
-    return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead));
+  async analyze(
+    root: FerretId,
+    mayRead: (ferret: string) => boolean,
+    options: { readonly breakdown?: boolean } = {},
+  ): Promise<TimePack> {
+    return await this.deps.analyzer.gated(async () => await this.#analyze(root, mayRead, options.breakdown === true));
   }
 
-  async #analyze(rootId: FerretId, mayRead: (ferret: string) => boolean): Promise<TimePack> {
+  async #analyze(rootId: FerretId, mayRead: (ferret: string) => boolean, breakdown: boolean): Promise<TimePack> {
     const { deps } = this;
     const summary = await deps.get(rootId);
     if (summary === undefined) throw new ApiError(404, `no ferret ${rootId}`, 'not_found');
@@ -218,7 +227,7 @@ export class TimePackAnalyzer {
       Math.min(TIME_PACK_LIMITS.lanePieces, Math.floor(TIME_PACK_LIMITS.spans / members.length)),
     );
     const lanes = members.map(member =>
-      laneOf(member, reads.get(member.id) as LaneRead, packStart, pieces, depth, member.id === summary.id),
+      laneOf(member, reads.get(member.id) as LaneRead, packStart, pieces, depth, member.id === summary.id, breakdown),
     );
     const wallMs = lanes.reduce((most, lane) => Math.max(most, lane.to ?? 0), 0);
     const cut = [
@@ -286,6 +295,7 @@ export class TimePackAnalyzer {
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
           .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind)),
+        breakdown: breakdownRows(fold.breakdown, TIME_PACK_LIMITS.breakdownNamed),
         usdMicros: price.usdMicros,
         costWhy: price.why,
         file: fold.file,
@@ -311,6 +321,7 @@ function laneOf(
   pieces: number,
   depth: ReadonlyMap<string, number>,
   isRoot: boolean,
+  breakdown: boolean,
 ): PackLane {
   const { lane } = read;
   const base = packStart ?? 0;
@@ -336,6 +347,7 @@ function laneOf(
     to: lane === undefined ? null : lane.clock - base,
     spans,
     totals: lane?.totals ?? [],
+    ...(breakdown ? { breakdown: lane?.breakdown ?? [] } : {}),
     usdMicros: lane === undefined ? null : lane.usdMicros,
     ...(lane === undefined
       ? { costWhy: read.status === 'read' ? NO_EVENTS : UNREAD_COST }

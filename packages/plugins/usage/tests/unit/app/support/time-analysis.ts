@@ -35,6 +35,25 @@ const mainSpans = (): readonly TimeSpan[] => {
   });
 };
 
+/** The exact sum the daemon keeps, from the same spans: one cell per (kind, waiting, command, tool, target). */
+const breakdownOf = (spans: readonly TimeSpan[]): TimeAnalysis['breakdown'] => {
+  const cells = new Map<string, TimeAnalysis['breakdown'][number]>();
+  for (const span of spans) {
+    const key = [span.kind, span.waiting, span.command, span.tool, span.target].join('|');
+    const cell = cells.get(key) ?? {
+      kind: span.kind,
+      waiting: span.waiting,
+      ...(span.command === undefined ? {} : { command: span.command }),
+      ...(span.tool === undefined ? {} : { tool: span.tool }),
+      ...(span.target === undefined ? {} : { target: span.target }),
+      ms: 0,
+      count: 0,
+    };
+    cells.set(key, { ...cell, ms: cell.ms + span.to - span.from, count: cell.count + 1 });
+  }
+  return [...cells.values()].sort((a, b) => b.ms - a.ms);
+};
+
 const turnOf = (n: number, price: number, rebuilt: number) => ({
   n,
   from: min(n * 8),
@@ -80,6 +99,7 @@ export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}): TimeAnalysis =>
     helpers: 0,
     window: { from: 0, to: wallMs },
     totals: [...totals.values()].sort((a, b) => b.ms - a.ms),
+    breakdown: breakdownOf(main),
     main,
     beside: [
       {

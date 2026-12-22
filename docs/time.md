@@ -47,6 +47,24 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
 - **What was cut.** `cut` lists it when the answer is `partial`: `time` (the end of the timeline was not read), `cost` (Context's read stopped
   or doubts its accounting) and `turns` (the turn list only). It is empty when the answer is `read`.
 
+## The exact sum (`breakdown`)
+
+A folded span lost its tool and command, so the spans on the wire cannot be added up by what the ferret did. The fold therefore keeps
+**one exact sum**, written where a stretch is written down (before any folding): the time and the number of stretches per
+(kind, waiting, command word, tool, masked target). It is in the Time answer and in every Pack lane as `breakdown`, largest first, **only when asked**: `?breakdown=1` on `GET /v1/ferrets/:ferretId/time` and on `/time/pack`. It is the biggest part of an answer, so the page asks only while a section that draws it (Added up, the Sankey) is open, and an answer without the query has no `breakdown` at all.
+
+- **It adds up.** Its cells add up to the whole timeline (`wallMs`; a lane's length in Pack), exactly, and to `totals` whenever the window
+  is the whole timeline. It always covers the whole timeline, whatever the window: a narrower window cannot be summed from folded spans.
+- **Bounded.** At most 200 cells name a tool or a target (a path a ferret touched); the rest are poured into ONE `other` cell per
+  (kind, waiting), exact in time and count and marked `other`. A request or a gap has no name and is never poured (at most one cell per
+  kind and waiting). The fold holds up to 400 named cells between prunes, so a name that is only starting to grow is not lost the moment it appears.
+- **Count** is the number of stretches written: a call that went on across a seam counts once.
+- **In a pack** each lane carries at most 32 named cells (the rest in the same one `other` cell per kind and waiting, still adding up), so a
+  lane is about 6 KB (50 cells, long names, measured) and a pack of 40 about 240 KB at the very most (285 KB by construction).
+- **Size.** A fold's cells measured at about 400 bytes each on the heap (168 KB at 407 cells), counted in the fold cache's own estimate; on
+  the wire one ferret's own Time answer is about 31 KB at the very most (long names, 218 cells; typical rows are 100 to 150 bytes).
+- Only fixed words, numbers and the masked names Time already sends. No command line, no path.
+
 ## Gaps, said out loud
 
 - Other harnesses than Claude Code and Codex give no conversation file: no timeline.
