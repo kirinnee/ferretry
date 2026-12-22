@@ -102,7 +102,7 @@ const withTab = async (variant: Variant, run: (tab: Page) => Promise<void>, scen
 
 describe('New ferret when the start went on without Fast', () => {
   for (const variant of VARIANTS)
-    it(`${variant.name}: one plain line says so, Open ferret goes on, and nothing leaves by itself`, () =>
+    it.concurrent(`${variant.name}: one plain line says so, Open ferret goes on, and nothing leaves by itself`, () =>
       withTab(variant, async tab => {
         await tab.fill('#fy-new-ferret-runtime', 'codex-auto');
         await tab.fill('#fy-new-ferret-folder', '/work/ferretry');
@@ -130,7 +130,7 @@ describe('New ferret when the start went on without Fast', () => {
 
 for (const scene of ['resume', 'restart', 'toolbar'])
   for (const variant of VARIANTS)
-    it(`E-266 R2 ${scene} ${variant.name}: the actual action shows the daemon's downgrade`, () =>
+    it.concurrent(`E-266 R2 ${scene} ${variant.name}: the actual action shows the daemon's downgrade`, () =>
       withTab(
         variant,
         async tab => {

@@ -4,6 +4,7 @@
  * its marks); a folder suffix is drawn only for a ferret that runs somewhere else than its group; usage is a chip only from
  * 50%; and the ⋯ button's count badge lies fully inside the panel (it was clipped by the panel's edge).
  *
+ * The states run side by side (each opens its own page); the width x scheme grid is sampled unless `FY_VISUAL_GRID=full`.
  * Set `FY_COMPACT_LIST_SHOTS_DIR` to keep `<viewport>-<scheme>-<label>.png` (`FY_COMPACT_LIST_LABEL`, default `after`).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -71,7 +72,7 @@ afterAll(async () => {
 
 describe('the compact ferret list', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: one line per ferret, a suffix only for the worktree, a chip only when high, the badge inside`, async () => {
+    it.concurrent(`${variant.name}: one line per ferret, a suffix only for the worktree, a chip only when high, the badge inside`, async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: variant.height },
         deviceScaleFactor: variant.phone ? 2 : 1,
@@ -171,7 +172,7 @@ const WORST = cells(WORST_GRID);
 
 describe('the worst row', () => {
   for (const variant of WORST) {
-    it(`${variant.name}: the controls stay on their own line, nothing overlaps them, the title keeps room`, async () => {
+    it.concurrent(`${variant.name}: the controls stay on their own line, nothing overlaps them, the title keeps room`, async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: variant.height },
         deviceScaleFactor: variant.phone ? 2 : 1,
@@ -281,7 +282,7 @@ describe('what fits on the title line', () => {
     { name: '1280-365', width: 1_280, height: 800, drawer: '365px' },
   ] as const;
   for (const variant of FITS) {
-    it(`${variant.name}: a short worktree name shows in a default drawer; a long one never pushes the chip under a control`, async () => {
+    it.concurrent(`${variant.name}: a short worktree name shows in a default drawer; a long one never pushes the chip under a control`, async () => {
       const context = await browser.newContext({ viewport: { width: variant.width, height: variant.height } });
       try {
         const tab = await context.newPage();
@@ -369,7 +370,7 @@ describe('the tight edges of the title line', () => {
     { name: 'studio-220-desktop', style: 'studio', width: 1_280, height: 800, drawer: '220px', phone: false },
   ] as const;
   for (const variant of HEADS) {
-    it(`${variant.name}: the title, its count and the question stay on line one; the title shrinks first`, async () => {
+    it.concurrent(`${variant.name}: the title, its count and the question stay on line one; the title shrinks first`, async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: variant.height },
         deviceScaleFactor: variant.phone ? 2 : 1,
@@ -430,7 +431,7 @@ describe('the tight edges of the title line', () => {
     { name: '1280-280', drawer: '280px' },
   ] as const;
   for (const variant of TWO) {
-    it(`${variant.name}: Browser outranks Usage on one tight row, and Relocate's mark is text, never a clipped link`, async () => {
+    it.concurrent(`${variant.name}: Browser outranks Usage on one tight row, and Relocate's mark is text, never a clipped link`, async () => {
       const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
       try {
         const tab = await context.newPage();
@@ -484,7 +485,7 @@ describe('the tight edges of the title line', () => {
     });
   }
 
-  it('1280-280: a count past 99 reads "99+" and the chevron sits clear of the chip and the title', async () => {
+  it.concurrent('1280-280: a count past 99 reads "99+" and the chevron sits clear of the chip and the title', async () => {
     const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
     try {
       const tab = await context.newPage();
@@ -533,7 +534,7 @@ describe('the head of the list and the moved mark', () => {
     { name: 'studio-280', style: 'studio', drawer: '280px' },
   ] as const;
   for (const variant of NARROW) {
-    it(`${variant.name}: the Mine / All / Agents tabs never run together; the ⋯ count sits above the dots (101 reads 99+)`, async () => {
+    it.concurrent(`${variant.name}: the Mine / All / Agents tabs never run together; the ⋯ count sits above the dots (101 reads 99+)`, async () => {
       const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
       try {
         const tab = await context.newPage();
@@ -574,7 +575,7 @@ describe('the head of the list and the moved mark', () => {
     });
   }
 
-  it('studio-280 (the default drawer): a moved ferret keeps an icon named "Moved to …" where the words hide', async () => {
+  it.concurrent('studio-280 (the default drawer): a moved ferret keeps an icon named "Moved to …" where the words hide', async () => {
     const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
     try {
       const tab = await context.newPage();
@@ -608,7 +609,7 @@ describe('the head of the list and the moved mark', () => {
     { name: 'accessible-220-head', query: 'style=accessible&worst=1&kids=100&width=220px' },
   ] as const;
   for (const shot of DARK) {
-    it(`dark shot ${shot.name}`, async () => {
+    it.concurrent(`dark shot ${shot.name}`, async () => {
       if (shotsDir === '') return;
       const context = await browser.newContext({ viewport: { width: 1_280, height: 800 }, colorScheme: 'dark' });
       try {
@@ -633,7 +634,7 @@ describe('the title minimum wins over the numbers', () => {
     { name: 'studio-220', style: 'studio', drawer: '220px' },
   ] as const;
   for (const variant of CASES) {
-    it(`${variant.name}: the parent's title keeps its minimum; the count and the chevron's number hide, the ? and the chevron stay`, async () => {
+    it.concurrent(`${variant.name}: the parent's title keeps its minimum; the count and the chevron's number hide, the ? and the chevron stay`, async () => {
       const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
       try {
         const tab = await context.newPage();
@@ -691,7 +692,7 @@ describe('the controls are as wide as they render', () => {
     { name: 'studio-320-100', style: 'studio', kids: 100 },
   ] as const;
   for (const variant of COUNTS) {
-    it(`${variant.name}: the chevron with its number is inside its slot, clear of the pin and the title`, async () => {
+    it.concurrent(`${variant.name}: the chevron with its number is inside its slot, clear of the pin and the title`, async () => {
       const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
       try {
         const tab = await context.newPage();
@@ -740,7 +741,7 @@ describe('the controls are as wide as they render', () => {
   }
 
   for (const style of ['studio', 'accessible'] as const) {
-    it(`touch 320 ${style}: the chevron, the pin and ⋯ are 44px each way and never overlap; the title keeps its minimum`, async () => {
+    it.concurrent(`touch 320 ${style}: the chevron, the pin and ⋯ are 44px each way and never overlap; the title keeps its minimum`, async () => {
       const context = await browser.newContext({
         viewport: { width: 320, height: 800 },
         deviceScaleFactor: 2,
@@ -802,7 +803,7 @@ describe('the filter strip', () => {
     { name: 'studio-220-3-digits', style: 'studio', drawer: '220px', kids: 100 },
   ] as const;
   for (const strip of STRIPS) {
-    it(`${strip.name}: every count is in its button's name; no label runs past its button; the tabs never overlap`, async () => {
+    it.concurrent(`${strip.name}: every count is in its button's name; no label runs past its button; the tabs never overlap`, async () => {
       const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
       try {
         const tab = await context.newPage();
