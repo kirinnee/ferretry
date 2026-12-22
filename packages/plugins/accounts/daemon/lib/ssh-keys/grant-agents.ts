@@ -294,12 +294,8 @@ export class GrantAgents {
       entry => entry.lease.account === account,
     );
     for (const entry of entries) void this.#end(entry, 'switch-changed', true);
-    await Promise.all(
-      entries.map(async entry => {
-        if (entry.child !== undefined) await entry.child.exited;
-        await entry.disconnected;
-      }),
-    );
+    const results = await Promise.allSettled(entries.flatMap(entry => [entry.child?.exited, entry.disconnected]));
+    if (results.some(result => result.status === 'rejected')) throw new Error('SSH grant retirement was not confirmed');
   }
 
   auditUnconfirmed(account: string): void {

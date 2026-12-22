@@ -178,7 +178,9 @@ export function buildSsh(
     prepareNever: async (accounts: readonly string[]): Promise<void> => {
       never = new Set(accounts);
       for (const account of accounts) void grants.accountEnded(account).catch(() => undefined);
-      await Promise.all(accounts.map(account => agents.prepareAccountEnd(account)));
+      const results = await Promise.allSettled(accounts.map(account => agents.prepareAccountEnd(account)));
+      if (results.some(result => result.status === 'rejected'))
+        throw new Error('SSH account retirement was not confirmed');
     },
     auditUnconfirmed: (accounts: readonly string[]): void => {
       for (const account of accounts) agents.auditUnconfirmed(account);
