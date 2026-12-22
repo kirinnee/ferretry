@@ -432,20 +432,23 @@ export class SecretImportService {
         incomplete: true,
       });
       const skipped = filed.filed.skipped.map(one => `${one.id} (held as ${one.as})`);
+      // A copy of accounts alone carried no secret: there is nothing to confirm and nothing to copy again, so it says neither.
       const secrets =
-        held === undefined
-          ? `Secrets that could not be confirmed: ${names.join(', ')}.`
-          : [
-              heldNames.length > 0 ? `Secrets held now: ${heldNames.join(', ')}.` : '',
-              notHeld.length > 0
-                ? `Secrets not held: ${notHeld.join(', ')}. This import is spent: to finish, make a new copy of the secrets only.`
-                : 'Every secret is held, so none is left to copy.',
-            ]
-              .filter(part => part !== '')
-              .join(' ');
+        names.length === 0
+          ? ''
+          : held === undefined
+            ? `Secrets that could not be confirmed: ${names.join(', ')}.`
+            : [
+                heldNames.length > 0 ? `Secrets held now: ${heldNames.join(', ')}.` : '',
+                notHeld.length > 0
+                  ? `Secrets not held: ${notHeld.join(', ')}. This import is spent: to finish, make a new copy of the secrets only.`
+                  : 'Every secret is held, so none is left to copy.',
+              ]
+                .filter(part => part !== '')
+                .join(' ');
       throw new SecretCloneError(
         'copy_incomplete',
-        `This copy stopped part-way: ${why}. These accounts were filed on this machine: ${filed.filed.imported.join(', ') || 'none'}.${skipped.length === 0 ? '' : ` Skipped because this machine already held them: ${skipped.join(', ')}.`} ${secrets}${held === undefined ? ' This import is spent: to finish, make a new copy of the secrets only.' : ''} Do not copy the accounts again.`,
+        `This copy stopped part-way: ${why}. These accounts were filed on this machine: ${filed.filed.imported.join(', ') || 'none'}.${skipped.length === 0 ? '' : ` Skipped because this machine already held them: ${skipped.join(', ')}.`} ${secrets === '' ? '' : `${secrets}${held === undefined ? ' This import is spent: to finish, make a new copy of the secrets only.' : ''} `}Do not copy the accounts again.`,
       );
     }
   }
