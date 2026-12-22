@@ -3,13 +3,22 @@
   "unit": [
     {
       "name": "runtimes",
-      "job": "a",
+      "job": "b",
       "prefixes": ["packages/plugins/runtimes/"]
     },
     {
       "name": "kernel-host-config",
       "job": "b",
       "prefixes": ["packages/core/kernel/tests/unit/host-config/"]
+    },
+    {
+      "name": "voice-stream",
+      "job": "a",
+      "prefixes": [
+        "packages/plugins/voice/tests/unit/daemon/stream-session.test.ts",
+        "packages/plugins/voice/tests/unit/daemon/stream-stop-never-lost.test.ts",
+        "packages/plugins/voice/tests/unit/daemon/stream-reply.test.ts"
+      ]
     },
     {
       "name": "voice-daemon",
@@ -36,7 +45,7 @@
     },
     {
       "name": "plugins-a",
-      "job": "b",
+      "job": "a",
       "prefixes": [
         "packages/plugins/registry/",
         "packages/plugins/browsers/",
@@ -46,7 +55,7 @@
     },
     {
       "name": "ferrets-daemon",
-      "job": "a",
+      "job": "b",
       "prefixes": [
         "packages/core/ferrets/tests/unit/daemon/",
         "packages/core/ferrets/tests/unit/tail/data-unreadable-gap.test.ts"
@@ -54,7 +63,7 @@
     },
     {
       "name": "ferrets",
-      "job": "a",
+      "job": "b",
       "prefixes": ["packages/core/ferrets/"]
     },
     {
