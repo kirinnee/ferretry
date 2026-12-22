@@ -277,12 +277,13 @@ export const DiffBody = ({ parsed, lang }: { parsed: ParsedDiff; lang?: string |
                 </>
               )}
               {isRow && <span className="kt-fs-sign">{sign}</span>}
-              {html === null ? (
+              {html === null || line.text === '' ? (
+                // An empty row always holds a space, so copying a diff keeps its blank lines (inside a string or comment too).
                 <span className="kt-fs-diff-text">{line.text || ' '}</span>
               ) : (
                 // The highlighter's own escaped markup, split per line (diff-syntax.ts); plain rows never reach here.
                 // biome-ignore lint/security/noDangerouslySetInnerHtml: highlighter output only, through the trusted-types policy
-                <span className="kt-fs-diff-text" dangerouslySetInnerHTML={{ __html: trustedHighlight(html || ' ') }} />
+                <span className="kt-fs-diff-text" dangerouslySetInnerHTML={{ __html: trustedHighlight(html) }} />
               )}
             </div>
           );

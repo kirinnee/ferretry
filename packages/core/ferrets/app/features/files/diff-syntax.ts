@@ -17,6 +17,9 @@ import type { DiffLine } from './files-model.ts';
 /** The most rows of a diff that are coloured by syntax (measured above); a bigger diff is drawn plain. */
 export const COLOUR_ROW_LIMIT = 400;
 
+/** The most characters coloured: 400 rows of 1,000 characters took the highlighter 160 to 800 ms (minified files), so this keeps it near 100. */
+export const COLOUR_CHAR_LIMIT = 60_000;
+
 type Highlight = (code: string, lang: string | undefined) => string | null;
 
 const TOKEN = /<span[^>]*>|<\/span>|\n/gu;
@@ -62,6 +65,7 @@ export const highlightDiffRows = (
 ): (string | null)[] => {
   const out: (string | null)[] = lines.map(() => null);
   if (lang === undefined || lines.length > COLOUR_ROW_LIMIT) return out;
+  if (lines.reduce((sum, line) => sum + line.text.length, 0) > COLOUR_CHAR_LIMIT) return out;
   let start = 0;
   while (start < lines.length) {
     // A hunk runs from its header to the next header or file header.

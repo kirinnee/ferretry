@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { COLOUR_ROW_LIMIT, highlightDiffRows, splitHighlighted } from '../../../../app/features/files/diff-syntax.ts';
+import {
+  COLOUR_CHAR_LIMIT,
+  COLOUR_ROW_LIMIT,
+  highlightDiffRows,
+  splitHighlighted,
+} from '../../../../app/features/files/diff-syntax.ts';
 import { parseUnifiedDiff } from '../../../../app/features/files/files-model.ts';
 import { highlightToHtml } from '../../../../app/features/files/seams.tsx';
 
@@ -56,5 +61,11 @@ describe('highlightDiffRows', () => {
       ['@@ -1 +1 @@', ...Array.from({ length: rowCount - 1 }, (_, at) => `+const a${at} = 1;`)].join('\n');
     expect(rows(diff(COLOUR_ROW_LIMIT), 'typescript').markup.at(-1)).not.toBeNull();
     expect(rows(diff(COLOUR_ROW_LIMIT + 1), 'typescript').markup.every(entry => entry === null)).toBe(true);
+  });
+
+  it('leaves a short diff of very long lines (a minified file) plain', () => {
+    const diff = (length: number) => ['@@ -1 +1 @@', `+const a = '${'x'.repeat(length)}';`].join('\n');
+    expect(rows(diff(100), 'typescript').markup.at(-1)).not.toBeNull();
+    expect(rows(diff(COLOUR_CHAR_LIMIT), 'typescript').markup.every(entry => entry === null)).toBe(true);
   });
 });

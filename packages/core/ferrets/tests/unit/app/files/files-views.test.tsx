@@ -183,7 +183,10 @@ describe('the diff body', () => {
 
   it('colours the code of each row by syntax when it knows the language, and changes nothing else', async () => {
     const parsed = parseUnifiedDiff(
-      ['@@ -1,2 +1,2 @@', ' const a = 1;', '-const b = "x";', '+const b = "y";'].join('\n'),
+      // The last rows are a multi-line string with a blank row inside: that row must keep its space, or a copy drops the line.
+      ['@@ -1,2 +1,5 @@', ' const a = 1;', '-const b = "x";', '+const b = "y";', '+const c = `x', '+', '+y`;'].join(
+        '\n',
+      ),
     );
     const plain = await mount(<DiffBody parsed={parsed} />);
     const coloured = await mount(<DiffBody parsed={parsed} lang="typescript" />);
