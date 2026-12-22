@@ -261,6 +261,7 @@ describe('PF-real the real workspace', () => {
     expect(publics.map(entry => `${entry.plugin}/${entry.path}`)).toEqual([
       'chatgpt-signin/accounts.json',
       'git-accounts/project-keys.json',
+      'mcp/token-bindings.json',
       'mcp/oauth.json',
     ]);
     for (const entry of publics) expect(entry.reason.length).toBeGreaterThan(20);
