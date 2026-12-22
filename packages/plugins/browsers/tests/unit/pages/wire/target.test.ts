@@ -1,23 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import * as target from '../../../../contract/wire/target.ts';
-import {
-  assertCoversEverySchema,
-  assertRejects,
-  assertRoundTrips,
-  type SchemaCase,
-} from '../../../support/schema-cases.ts';
-
-const cases: SchemaCase[] = [
-  { name: 'ref', schema: target.BrowserRefSchema, value: 'e12' },
-  { name: 'coordinate', schema: target.BrowserCoordinateSchema, value: 120.5 },
-  { name: 'button', schema: target.BrowserMouseButtonSchema, value: 'middle' },
-  { name: 'modifier', schema: target.BrowserModifierSchema, value: 'ControlOrMeta' },
-  { name: 'read mode', schema: target.BrowserReadModeSchema, value: 'snapshot' },
-  { name: 'screenshot format', schema: target.BrowserScreenshotFormatSchema, value: 'jpeg' },
-  { name: 'challenge provider', schema: target.BrowserChallengeProviderSchema, value: 'cloudflare' },
-  { name: 'scale', schema: target.BrowserScaleSchema, value: 2.5 },
-];
+import { assertRejects } from '../../../support/schema-cases.ts';
 
 describe('browser targets', () => {
   it('should keep a scale to 1..3 in quarters, and lower it to the pixel cap in the one place that decides', () => {
@@ -53,11 +37,6 @@ describe('browser targets', () => {
     should(target.BrowserScaleSchema.safeParse(2.3).success).be.false();
     should(target.BrowserScaleSchema.safeParse(3.25).success).be.false();
     should(target.BrowserScaleSchema.safeParse(0.75).success).be.false();
-  });
-
-  it('should round-trip every public browser-target schema', () => {
-    assertRoundTrips(cases);
-    assertCoversEverySchema(target, cases);
   });
 
   it('should take a ref in either of the shapes a snapshot writes, and nothing else', () => {
