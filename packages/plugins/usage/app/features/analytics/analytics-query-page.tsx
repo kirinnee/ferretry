@@ -95,7 +95,7 @@ export function AnalyticsQueryPage({
   );
   return (
     <main
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
+      className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
       aria-label="Insights query"
       data-daemon={connection.daemonId}
     >
