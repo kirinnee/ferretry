@@ -9,7 +9,7 @@ import { McpLaunchParts, type McpLaunchWrappers } from '../../daemon/lib/launch-
 import type { LiveCatalog } from '../../daemon/lib/catalog/service.ts';
 import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
 import { wrappersFeature } from '../../daemon/features/wrappers/index.ts';
-import { TokenLaunchBindings } from '../../daemon/lib/token-bindings.ts';
+import { TokenLaunchBindings, tokenBindingSubject } from '../../daemon/lib/token-bindings.ts';
 import type { McpTokenBindingsFile } from '../../contract/index.ts';
 import type { WrapperLaunch } from '../../daemon/lib/wrapper/launch.ts';
 import { FakeClock, FakeLauncher } from '../support/wrapper-fakes.ts';
@@ -73,7 +73,7 @@ function rig(
     launched: (ferret, servers) => void launched.push({ ferret, servers: [...servers] }),
   };
   const launch = new McpLaunchParts({
-    tokenBindings: { prepared: () => undefined, committed: async () => committed },
+    tokenBindings: { preparing: async () => async () => undefined, committed: async () => committed },
     client: 'fy',
     items: () => ITEMS,
     held: async () => new Set(options.held ?? [NAMES.access, SSE_NAMES.access]),
@@ -326,7 +326,7 @@ describe('the gateway switched off', () => {
     let enabled = true;
     let issued = 0;
     let sweep = async (): Promise<void> => {};
-    let file: McpTokenBindingsFile = { format: 1, launches: {} };
+    let file: McpTokenBindingsFile = { format: 2, evidence: [] };
     const bindings = new TokenLaunchBindings({
       read: async () => file,
       write: async next => {
@@ -361,7 +361,6 @@ describe('the gateway switched off', () => {
       execPath: '/bin/fyd',
       credential: () => String(++issued).padStart(43, 'k'),
       enabled: () => enabled,
-      onCommitted: (ferret, attempt, launchId) => bindings.commit(ferret, attempt, launchId),
     });
     const launch = new McpLaunchParts({
       client: 'fy',
@@ -373,8 +372,23 @@ describe('the gateway switched off', () => {
       wrappers: wrapping.launch,
       wrappersEnabled: () => enabled,
       tokenBindings: {
-        prepared: (ferret, received, attempt) => bindings.prepared(ferret, received, attempt),
-        committed: subject => bindings.committed(subject.ferret, receipt.launchId),
+        preparing: async subject => {
+          const at = clock.nowMs();
+          const previous = receipt.launchId;
+          return async (received, attempt) =>
+            bindings.prepared(
+              {
+                ferret: subject.ferret,
+                at,
+                previous,
+                subject: tokenBindingSubject(subject),
+                attempt: attempt!,
+                bindings: Object.fromEntries(received),
+              },
+              [receipt],
+            );
+        },
+        committed: () => bindings.committed(receipt),
       },
     });
     wrapping.keep({
@@ -389,6 +403,7 @@ describe('the gateway switched off', () => {
     expect(wrapping.wrappers.snapshot().grants).toHaveLength(1);
 
     enabled = false;
+    await clock.advance(2);
     await launch.parts(spec);
     await wrapping.committed('f1'); // Another source can still refuse: Ferrets has not committed a replacement.
     expect(wrapping.wrappers.snapshot().grants).toHaveLength(1);
@@ -401,6 +416,7 @@ describe('the gateway switched off', () => {
     expect((await launch.bindings(spec)).get(NAMES.variable)).toBe(NAMES.access);
     enabled = true;
     expect((await launch.bindings(spec)).get(NAMES.variable)).toBe(NAMES.access);
+    await clock.advance(3);
     await launch.parts(spec);
     expect((await launch.bindings(spec)).get(NAMES.variable)).toBe(NAMES.access);
     receipt = { ...receipt, launchId: 'd'.repeat(64), launchedAt: clock.nowMs() + 3 };
@@ -480,7 +496,7 @@ describe('a repository server the person signed in to goes through its wrapper t
     const asked: Ask[] = [];
     const launch = new McpLaunchParts({
       tokenBindings: {
-        prepared: () => undefined,
+        preparing: async () => async () => undefined,
         committed: async () => new Map([[REPO_SSE_NAMES.variable, REPO_SSE_NAMES.access]]),
       },
       client: 'fy',

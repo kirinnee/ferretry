@@ -88,11 +88,9 @@ interface McpLaunchRenewal {
 
 export interface McpLaunchPartsDeps {
   readonly tokenBindings?: {
-    prepared(
-      ferret: string,
-      bindings: ReadonlyMap<string, SecretName>,
-      attempt: string | undefined,
-    ): void | Promise<void>;
+    preparing(
+      subject: McpLaunchSubject,
+    ): Promise<(bindings: ReadonlyMap<string, SecretName>, attempt?: string) => Promise<void>>;
     committed(subject: McpLaunchSubject): Promise<ReadonlyMap<string, SecretName>>;
   };
   /** Original identities for the servers actually handed to this launch, before their transport rewrite is forgotten. */
@@ -153,7 +151,7 @@ export type McpLaunchSubject = Pick<LaunchSpec, 'ferret' | 'harness' | 'runtime'
  * references, opened by Vault only when the child starts; a racing sign-out leaves the variable unset.
  * Missing access tokens omit the signed-in server, and retryable recovery never becomes a sign-in request.
  * Preparation records the exact direct bindings and wrapper servers; neither replaces the running launch
- * until Ferrets confirms its durable commit. The helper later intersects that receipt with current scope.
+ * until Ferrets confirms its durable commit. The helper derives its evidence row and intersects current scope.
  */
 export class McpLaunchParts implements LaunchPartSource {
   /**
@@ -167,8 +165,9 @@ export class McpLaunchParts implements LaunchPartSource {
 
   async parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]> {
     try {
+      const saveBindings = await this.deps.tokenBindings?.preparing(spec);
       const attempt = await this.deps.wrappers?.preparing?.(spec);
-      return await this.compose(spec, true, undefined, attempt);
+      return await this.compose(spec, true, undefined, attempt, false, this.gatewayOff(), saveBindings);
     } catch (error) {
       // A refusal carries its own plain sentence; any other error is the catalog's or a port's, whose text can carry launch
       // values, so the sentence names MCP and no error text.
@@ -216,6 +215,7 @@ export class McpLaunchParts implements LaunchPartSource {
     attempt?: string,
     direct = false,
     gatewayOff = this.gatewayOff(),
+    saveBindings?: (bindings: ReadonlyMap<string, SecretName>, attempt?: string) => Promise<void>,
   ): Promise<readonly LaunchPart[]> {
     const throughWrapper = (url: string): boolean =>
       !direct && !gatewayOff && this.deps.wrappers !== undefined && !isSseAddress(url);
@@ -392,7 +392,7 @@ export class McpLaunchParts implements LaunchPartSource {
         });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, repoServers));
-    if (renew) await this.deps.tokenBindings?.prepared(spec.ferret, tokenBindingsOf(parts), attempt);
+    if (renew) await saveBindings?.(tokenBindingsOf(parts), attempt);
     if (renew) this.deps.wrappers?.launched?.(spec.ferret, given ?? new Set(), attempt);
     return parts;
   }

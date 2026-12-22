@@ -1,138 +1,118 @@
 import { expect, test } from 'bun:test';
-import { type McpTokenBindingsFile, mcpOAuthSecretNames } from '../../contract/index.ts';
-import { TokenLaunchBindings } from '../../daemon/lib/token-bindings.ts';
+import {
+  MCP_WRAPPER_ATTEMPT_MAX_MS,
+  type McpTokenBindingEvidence,
+  type McpTokenBindingsFile,
+  mcpOAuthSecretNames,
+} from '../../contract/index.ts';
+import { TokenLaunchBindings, tokenBindingSubject } from '../../daemon/lib/token-bindings.ts';
+import type { McpLaunchSubject } from '../../daemon/lib/launch-parts.ts';
+import type { WrapperLaunch } from '../../daemon/lib/wrapper/launch.ts';
 
 const names = mcpOAuthSecretNames('linear', 'https://mcp.example.test/mcp');
-const bindings = new Map([[names.variable, names.access]]);
+const subject = { ferret: 'f1', harness: 'claude-code', folder: '/work' } as McpLaunchSubject;
+const bindings = { [names.variable]: names.access };
+const launch = (launchId = 'one', launchedAt = 11): WrapperLaunch => ({ id: 'f1', subject, launchId, launchedAt });
+const row = (attempt = 'a', at = 10, previous?: string): McpTokenBindingEvidence => ({
+  ferret: 'f1',
+  attempt,
+  at,
+  previous,
+  subject: tokenBindingSubject(subject),
+  bindings,
+});
 function world() {
-  let file: McpTokenBindingsFile = { format: 1, launches: {} };
+  let file: McpTokenBindingsFile = { format: 2, evidence: [] };
   let broken = false;
+  let writes = 0;
   const state = {
     read: async () => file,
     write: async (next: McpTokenBindingsFile) => {
       if (broken) throw new Error('disk');
-      file = next;
+      writes++;
+      file = structuredClone(next);
     },
   };
   return {
     service: new TokenLaunchBindings(state),
     restart: () => new TokenLaunchBindings(state),
+    file: () => file,
+    writes: () => writes,
     fail: (value: boolean) => {
       broken = value;
     },
   };
 }
 
-test('only a matching committed launch may use the helper, including after a daemon restart', async () => {
-  const { service, restart } = world();
-  service.prepared('f1', bindings, 'one');
-  expect([...(await service.committed('f1', 'old'))]).toEqual([]);
-  await service.commit('f1', 'another-attempt', 'new');
-  expect([...(await service.committed('f1', 'new'))]).toEqual([]);
-  await service.commit('f1', 'one', 'new');
-  expect([...(await restart().committed('f1', 'new'))]).toEqual([...bindings]);
-  expect([...(await service.committed('f1', undefined))]).toEqual([]);
-  expect([...(await service.committed('other', 'new'))]).toEqual([]);
-  await service.commit('f1', 'one', 'still-new');
-  expect([...(await service.committed('f1', 'still-new'))]).toEqual([]);
-});
-
-test('failed and superseded preparations cannot replace a committed binding', async () => {
-  const { service, fail } = world();
-  service.prepared('f1', bindings, undefined);
-  await service.commit('f1', 'one', 'old');
-  expect([...(await service.committed('f1', 'old'))]).toEqual([]);
-  service.prepared('f1', bindings, 'one');
-  await service.commit('f1', 'one', 'old');
-  service.prepared('f1', new Map(), 'two');
-  fail(true);
-  await expect(service.commit('f1', 'two', 'new')).rejects.toThrow('disk');
-  expect([...(await service.committed('f1', 'new'))]).toEqual([]);
-  expect([...(await service.committed('f1', 'old'))]).toEqual([...bindings]);
-  fail(false);
-  await service.commit('f1', 'two', 'new');
-  expect([...(await service.committed('f1', 'new'))]).toEqual([]);
-  expect(await service.commit('f1', 'two', 'unrelated-receipt')).toBe(false);
-});
-
-test('a durable failed promotion is retried only for its coordinator-proved committed receipt, even after restart', async () => {
-  let file: McpTokenBindingsFile = { format: 1, launches: {} };
-  let failPublish = true;
-  const state = {
-    read: async () => file,
-    write: async (next: McpTokenBindingsFile) => {
-      if (failPublish && next.launches.f1 !== undefined) throw new Error('history unavailable');
-      file = next;
-    },
-  };
-  const service = new TokenLaunchBindings(state);
-  await service.prepared('f1', bindings, 'one', true);
-  await new TokenLaunchBindings(state).recover({ id: 'f1', launchId: 'unproved' });
-  expect([...(await service.committed('f1', 'unproved'))]).toEqual([]);
-  await expect(service.commit('f1', 'one', 'receipt')).rejects.toThrow('history unavailable');
-  expect(file.promotions?.f1?.launchId).toBe('receipt');
-  const restarted = new TokenLaunchBindings(state);
-  await restarted.recover({ id: 'unknown' });
-  await restarted.recover({ id: 'f1', launchId: 'another-receipt' });
-  expect(await restarted.commit('f1', 'one', 'another-receipt')).toBe(false);
-  expect(file.promotions?.f1?.launchId).toBe('receipt');
-  failPublish = false;
-  await restarted.recover({ id: 'f1', launchId: 'receipt' });
-  expect([...(await restarted.committed('f1', 'receipt'))]).toEqual([...bindings]);
-  expect(file.pending).toEqual({});
-});
-
-test('a failed durable preparation grants nothing, and the next one can save normally', async () => {
+test('reads derive committed helper access from saved preparation across restart without any post-launch write', async () => {
   const w = world();
+  await w.service.prepared(row(), []);
+  expect([...(await w.restart().committed(launch()))]).toEqual(Object.entries(bindings));
+  expect(w.writes()).toBe(1);
+  for (const current of [
+    undefined,
+    { id: 'f1' },
+    { ...launch(), subject: undefined },
+    { ...launch(), launchId: undefined },
+    { ...launch(), launchedAt: undefined },
+    { ...launch(), id: 'other' },
+    launch('one', 9),
+    launch('one', 10 + MCP_WRAPPER_ATTEMPT_MAX_MS + 1),
+    { ...launch(), subject: { ...subject, folder: '/elsewhere' as McpLaunchSubject['folder'] } },
+  ])
+    expect([...(await w.service.committed(current))]).toEqual([]);
+  expect([...(await w.service.committed(launch('one', 10 + MCP_WRAPPER_ATTEMPT_MAX_MS)))]).toEqual(
+    Object.entries(bindings),
+  );
+});
+
+test('a prepared but never launched replacement cannot change the running helper, including same-millisecond preparation', async () => {
+  const w = world();
+  await w.service.prepared(row(), []);
+  await w.service.prepared({ ...row('b', 12, 'one'), bindings: {} }, [launch()]);
+  expect([...(await w.restart().committed(launch()))]).toEqual(Object.entries(bindings));
+  expect([...(await w.service.committed(launch('two', 13)))]).toEqual([]);
+  await w.service.prepared(row('c', 13, 'two'), [launch('two', 13)]);
+  expect([...(await w.service.committed(launch('two', 13)))]).toEqual([]);
+  expect([...(await w.service.committed(launch('three', 14)))]).toEqual(Object.entries(bindings));
+});
+
+test('failed save fences older evidence in memory; restart residual is bounded by subject and launch window', async () => {
+  const w = world();
+  await w.service.prepared(row(), []);
   w.fail(true);
-  await expect(w.service.prepared('f1', bindings, 'one', true)).rejects.toThrow('disk');
-  expect([...(await w.restart().committed('f1', 'receipt'))]).toEqual([]);
+  await expect(w.service.prepared({ ...row('b', 12, 'one'), bindings: {} }, [launch()])).rejects.toThrow('disk');
+  expect([...(await w.service.committed(launch('two', 13)))]).toEqual([]);
+  // The still-running launch is untouched by a replacement's failed preparation save.
+  expect([...(await w.service.committed(launch()))]).toEqual(Object.entries(bindings));
+  expect([...(await w.restart().committed(launch('two', 13)))]).toEqual(Object.entries(bindings)); // Declared restart gap.
+  expect([...(await w.restart().committed(launch('two', 10 + MCP_WRAPPER_ATTEMPT_MAX_MS + 1)))]).toEqual([]);
   w.fail(false);
-  await w.service.prepared('f1', bindings, 'two', true);
-  expect(await w.service.commit('f1', 'two', 'receipt')).toBe(true);
+  await w.service.prepared(row('c', 14, 'two'), [launch('two', 13)]);
+  expect([...(await w.service.committed(launch('three', 15)))]).toEqual(Object.entries(bindings));
 });
 
-test('a newer preparation cannot overwrite a durable proved receipt, and stop retires both records', async () => {
-  let file: McpTokenBindingsFile = { format: 1, launches: {} };
-  let failPublish = true;
-  const state = {
-    read: async () => file,
-    write: async (next: McpTokenBindingsFile) => {
-      if (failPublish && next.launches.f1 !== undefined) throw new Error('history unavailable');
-      file = next;
-    },
-  };
-  const service = new TokenLaunchBindings(state);
-  await service.prepared('f1', bindings, 'one', true);
-  await expect(service.commit('f1', 'one', 'receipt-one')).rejects.toThrow();
-  await service.prepared('f1', new Map(), 'two', true);
-  expect(file.promotions?.f1?.launchId).toBe('receipt-one');
-  expect(file.pending?.f1?.attempt).toBe('two');
-  failPublish = false;
-  const restarted = new TokenLaunchBindings(state);
-  await restarted.recover({ id: 'f1', launchId: 'receipt-one' });
-  expect([...(await restarted.committed('f1', 'receipt-one'))]).toEqual([...bindings]);
-  expect(file.pending?.f1?.attempt).toBe('two');
-  await restarted.commit('f1', 'two', 'receipt-two');
-  expect(file.promotions).toEqual({});
-  expect([...(await restarted.committed('f1', 'receipt-two'))]).toEqual([]);
-  await restarted.prepared('f1', bindings, 'three', true);
-  failPublish = true;
-  await expect(restarted.commit('f1', 'three', 'receipt-three')).rejects.toThrow();
-  failPublish = false;
-  await restarted.stopped('f1');
-  expect(file.pending).toEqual({});
-  expect(file.promotions).toEqual({});
-  expect(await restarted.commit('f1', 'three', 'receipt-three')).toBe(false);
-});
-
-test('a newer preparation queued before an earlier promotion runs cannot steal that promotion candidate', async () => {
+test('one write per completed preparation prunes old evidence and gone ferrets; empty initial bindings need no write', async () => {
   const w = world();
-  await w.service.prepared('f1', bindings, 'one', true);
-  const first = w.service.commit('f1', 'one', 'receipt-one');
-  const nextPreparation = w.service.prepared('f1', new Map(), 'two', true);
-  expect(await first).toBe(true);
-  await nextPreparation;
-  expect([...(await w.service.committed('f1', 'receipt-one'))]).toEqual([...bindings]);
-  expect(await w.service.commit('f1', 'two', 'receipt-two')).toBe(true);
+  await w.service.prepared({ ...row(), bindings: {} }, []);
+  expect(w.writes()).toBe(0);
+  await w.service.prepared(row(), []);
+  await w.service.prepared(row('b', 12, 'one'), [launch()]);
+  await w.service.prepared(row('c', 14, 'two'), [launch('two', 13)]);
+  expect(w.file().evidence.map(row => row.attempt)).toEqual(['b', 'c']);
+  await w.service.prepared({ ...row(), ferret: 'other' }, [launch('one', 0)]); // Unknown launch keeps candidates.
+  expect(w.file().evidence.map(row => row.attempt)).toEqual(['b', 'c', 'a']);
+  await w.service.prepared(row('d', 16, 'three'), []);
+  expect(w.file().evidence.map(row => row.attempt)).toEqual(['d']);
+});
+
+test('serialized preparations preserve the running row and newest evidence wins ties', async () => {
+  const w = world();
+  await w.service.prepared(row(), []);
+  await Promise.all([
+    w.service.prepared(row('b', 12, 'one'), [launch()]),
+    w.service.prepared({ ...row('c', 12, 'one'), bindings: {} }, [launch()]),
+  ]);
+  expect([...(await w.service.committed(launch()))]).toEqual(Object.entries(bindings));
+  expect([...(await w.restart().committed(launch('two', 13)))]).toEqual([]);
 });

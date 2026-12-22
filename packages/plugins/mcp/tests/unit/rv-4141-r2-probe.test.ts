@@ -203,78 +203,6 @@ test('gateway off omits signed-in repository servers for ACP', async () => {
   ).toMatchObject({ kind: 'mcp', config: { url: FIRST } });
 });
 
-test('a failed post-commit helper write can be retried from the committed launch receipt', async () => {
-  const clock = new FakeClock();
-  let sweep = async () => {};
-  let file: McpTokenBindingsFile = { format: 1, launches: {} };
-  let failFirstWrite = true;
-  const receipt: WrapperLaunch = { id: 'f1', subject: spec, launchId: 'a'.repeat(64), launchedAt: clock.nowMs() + 1 };
-  let running: WrapperLaunch[] = [];
-  const bindings = new TokenLaunchBindings({
-    read: async () => file,
-    write: async next => {
-      if (failFirstWrite) {
-        failFirstWrite = false;
-        throw new Error('temporary state write failure');
-      }
-      file = next;
-    },
-  });
-  const wrapping = wrappersFeature({
-    kernel: {
-      clock: { nowMs: () => clock.nowMs(), after: (delay: number, run: () => void) => clock.after(delay, run) },
-      hosted: {},
-      log: { warn: () => undefined },
-      spawn: {},
-      config: { file: () => undefined },
-      lifecycle: { onStop: () => undefined },
-      events: { publish: () => undefined },
-      jobs: {
-        add: (job: { run: () => Promise<void> }) => {
-          sweep = () => job.run();
-        },
-      },
-      state: { read: async () => ({ ok: true }), write: async () => undefined },
-    } as never,
-    oauth: {
-      renewAhead: async () => undefined,
-      signInRequired: async () => undefined,
-      accessExpiry: async () => undefined,
-    },
-    vault: {} as never,
-    launcher: new FakeLauncher(),
-    execPath: '/bin/fyd',
-    credential: () => 'b'.repeat(43),
-    enabled: () => false,
-    onCommitted: (ferret, attempt, launchId) => bindings.commit(ferret, attempt, launchId).catch(() => false),
-  });
-  wrapping.keep({
-    running: async () => running,
-    wrappedBy: async () => undefined,
-    resolve: async () => undefined,
-  });
-  const launch = new McpLaunchParts({
-    client: 'fy',
-    items: () => new Map<string, McpItem>([['linear', { url: URL, auth: 'oauth' }]]),
-    held: async () => new Set([access]),
-    renewal: { refreshForLaunch: async () => undefined },
-    layered: async () => new Set(['linear']),
-    mcpFormat: () => 'json',
-    wrappers: wrapping.launch,
-    wrappersEnabled: () => false,
-    tokenBindings: {
-      prepared: (ferret, found, attempt) => bindings.prepared(ferret, found, attempt),
-      committed: subject => bindings.committed(subject.ferret, receipt.launchId),
-    },
-  });
-  await launch.parts(spec);
-  running = [receipt];
-  await wrapping.committed('f1');
-  expect(failFirstWrite).toBe(false);
-  await sweep();
-  expect((await launch.bindings(spec)).get(mcpOAuthSecretNames('linear', URL).variable)).toBe(access);
-});
-
 test('pending missing-token asks survive an Asks outage and restart without another launch', async () => {
   const store = new StubAsksV2Store();
   let available = false;
@@ -308,11 +236,6 @@ test('pending missing-token asks survive an Asks outage and restart without anot
 });
 
 import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
-import { wrappersFeature } from '../../daemon/features/wrappers/index.ts';
-import { TokenLaunchBindings } from '../../daemon/lib/token-bindings.ts';
-import { FakeClock, FakeLauncher } from '../support/wrapper-fakes.ts';
-import type { WrapperLaunch } from '../../daemon/lib/wrapper/launch.ts';
-import type { McpTokenBindingsFile } from '../../contract/index.ts';
 
 test('a successful sign-in supersedes a pending refusal across restart', async () => {
   const m = asksMachine();
@@ -437,4 +360,56 @@ test('the real config host holds disabling the gateway across restart', async ()
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('sign-out withdraws the old refusal request on the next pass', async () => {
+  const m = asksMachine();
+  const asks = m.boot();
+  const w = world({ expiresIn: 10 }, undefined, undefined, asks.refused, asks.signedIn);
+  m.use(w);
+  await signIn(w);
+  w.clock.at += 20_000;
+  w.provider.refreshError = 'invalid_grant';
+  await w.service.refreshForLaunch([access]);
+  await asks.retry();
+  expect(m.open()).toEqual(['A1']);
+  await w.service.signOut('linear');
+  await asks.retry();
+  expect(m.open()).not.toContain('A1');
+});
+
+test('a withdrawn request can be replaced if an unsigned server is bound again', async () => {
+  const m = asksMachine();
+  const asks = m.boot();
+  const w = world();
+  const bound = new Set(['linear']);
+  m.use({ ...w, service: { signInNeeds: () => w.service.signInNeeds(bound) } as unknown as typeof w.service });
+  await asks.retry();
+  expect(m.open()).toEqual(['A1']);
+  bound.clear();
+  await asks.retry();
+  expect(m.open()).toEqual([]);
+  bound.add('linear');
+  await asks.retry();
+  expect(m.open()).toEqual(['A2']);
+});
+
+test('refusal, Not now, and explicit sign-out produce exactly one fresh unsigned ask', async () => {
+  const m = asksMachine();
+  const asks = m.boot();
+  const w = world({ expiresIn: 10 }, undefined, undefined, asks.refused, asks.signedIn);
+  m.use(w);
+  await signIn(w);
+  w.clock.at += 20_000;
+  w.provider.refreshError = 'invalid_grant';
+  await w.service.refreshForLaunch([access]);
+  await asks.retry();
+  expect(m.open()).toEqual(['A1']);
+  await m.store.view('host').close('A1' as never, { reason: 'dismissed' }, { requestId: 'not-now' });
+  await asks.retry();
+  await w.service.signOut('linear');
+  await asks.retry();
+  await m.boot().retry();
+  expect(m.open()).toEqual(['A2']);
+  expect(m.store.asks.size).toBe(2);
 });

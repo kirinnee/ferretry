@@ -1,45 +1,49 @@
+import { randomUUID } from 'node:crypto';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { StatePort, Log } from '@ferretry/kernel/contract';
 import { MCP_TOKEN_BINDINGS_STATE } from '../../../contract/index.ts';
 import { runningWrapperLaunches } from '../../adapters/wrapper-launches.ts';
 import type { McpLaunchPartsDeps } from '../../lib/launch-parts.ts';
-import { TokenLaunchBindings } from '../../lib/token-bindings.ts';
-import type { WrapperLaunch } from '../../lib/wrapper/launch.ts';
+import { TokenLaunchBindings, tokenBindingSubject } from '../../lib/token-bindings.ts';
 
-/** The helper uses the same durable launch receipt as the wrapper coordinator. Missing history authorizes nothing. */
+/** Preparation records names once. Each helper read derives its authorization from Ferrets' current durable launch. */
 export function tokenBindingsFeature(
   state: StatePort,
   ferrets: Pick<FerretsApi, 'list' | 'handle' | 'launchRecord'>,
   log: Pick<Log, 'warn'>,
-): NonNullable<McpLaunchPartsDeps['tokenBindings']> & {
-  commit(ferret: string, attempt: string, launchId: string): Promise<boolean>;
-  recover(launch: WrapperLaunch): Promise<void>;
-  stopped(ferret: string): Promise<void>;
-} {
+  clock: { nowMs(): number },
+): NonNullable<McpLaunchPartsDeps['tokenBindings']> {
   const bindings = new TokenLaunchBindings({
     read: async () => {
       const read = await state.read(MCP_TOKEN_BINDINGS_STATE);
       if (!read.ok) throw new Error('token binding history is unreadable');
-      return read.value ?? { format: 1, launches: {} };
+      return read.value ?? { format: 2, evidence: [] };
     },
     write: file => state.write(MCP_TOKEN_BINDINGS_STATE, file),
   });
   return {
-    prepared: (ferret, received, attempt) => bindings.prepared(ferret, received, attempt, received.size > 0),
-    commit: async (ferret, attempt, launchId) => {
-      return await bindings.commit(ferret, attempt, launchId).catch(() => {
-        log.warn('The MCP token helper cannot serve this launch until its binding history is saved.');
-        return false;
-      });
+    preparing: async subject => {
+      const at = clock.nowMs();
+      const previous = (await runningWrapperLaunches(ferrets)).find(launch => launch.id === subject.ferret)?.launchId;
+      return async (received, attempt) => {
+        await bindings
+          .prepared(
+            {
+              ferret: subject.ferret,
+              attempt: attempt ?? randomUUID(),
+              at,
+              ...(previous === undefined ? {} : { previous }),
+              subject: tokenBindingSubject(subject),
+              bindings: Object.fromEntries(received),
+            },
+            await runningWrapperLaunches(ferrets),
+          )
+          .catch(() => {
+            log.warn('The MCP token helper cannot serve this launch: its preparation evidence could not be saved.');
+          });
+      };
     },
-    recover: async launch => {
-      await bindings.recover(launch).catch(() => log.warn('The MCP token helper binding promotion will be retried.'));
-    },
-    stopped: ferret => bindings.stopped(ferret),
-    committed: async subject => {
-      const current = (await runningWrapperLaunches(ferrets)).find(launch => launch.id === subject.ferret);
-      if (current !== undefined) await bindings.recover(current);
-      return await bindings.committed(subject.ferret, current?.launchId);
-    },
+    committed: async subject =>
+      bindings.committed((await runningWrapperLaunches(ferrets)).find(launch => launch.id === subject.ferret)),
   };
 }

@@ -6,6 +6,8 @@ export const McpSignInAsksFileSchema = z.strictObject({
   format: z.literal(1),
   open: z.record(z.string(), z.string()),
   suppressed: z.array(z.string()),
+  /** One monotonic need counter per server digest. Saved before an automatic withdrawal. */
+  sequences: z.record(z.string(), z.number().int().nonnegative().safe()).optional(),
 });
 export type McpSignInAsksFile = z.infer<typeof McpSignInAsksFileSchema>;
 export const EMPTY_MCP_SIGN_IN_ASKS: McpSignInAsksFile = { format: 1, open: {}, suppressed: [] };
