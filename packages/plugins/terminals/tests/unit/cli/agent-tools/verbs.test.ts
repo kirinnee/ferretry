@@ -1,3 +1,5 @@
+import { endpointsClient } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../../../../contract/index.ts';
 import { describe, it } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import should from 'should';
@@ -10,7 +12,11 @@ const OPENED = { text: 'Opened %terminal:dev.', data: { summary: 'Opened %termin
 function harness(reply: (call: RecordedCall) => unknown = () => OPENED) {
   const { calls, client } = recordingClient(reply);
   const io = capturedIo();
-  return { calls, io, sut: new TerminalVerbs(new TerminalToolsClient(client), io) };
+  return {
+    calls,
+    io,
+    sut: new TerminalVerbs(new TerminalToolsClient(endpointsClient(TerminalsEndpoints, client), client), io),
+  };
 }
 
 /** A client that also offers the shell's tool dispatch, recording each tool call. */
@@ -28,7 +34,11 @@ function toolHarness(answers: readonly unknown[]) {
     },
   };
   const io = capturedIo();
-  return { tools, io, sut: new TerminalVerbs(new TerminalToolsClient(client), io) };
+  return {
+    tools,
+    io,
+    sut: new TerminalVerbs(new TerminalToolsClient(endpointsClient(TerminalsEndpoints, client), client), io),
+  };
 }
 
 describe('TerminalVerbs on a named ferret (a person acting)', () => {

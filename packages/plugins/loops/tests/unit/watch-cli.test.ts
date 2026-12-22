@@ -187,7 +187,7 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(await r.run('watch stop', ['&F2'])).toBe(0);
     expect(r.sent[0]).toEqual({
       route: 'POST /v1/watches/:task/stop',
-      init: { params: { task: 'F2' }, body: {}, headers: { 'x-fy-request-id': expect.any(String) } },
+      init: { params: { task: 'F2' }, headers: { 'x-fy-request-id': expect.any(String) } },
     });
     expect(r.out.join('')).toContain('F2  active  approved');
   });

@@ -5,7 +5,7 @@
 1 packages/plugins/conversation/daemon/attachments/adapters/originals.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/conversation/daemon/attachments/worker/pdf-decrypt.worker.ts::whole-read  # today: whole file read
 1 packages/plugins/conversation/daemon/delivery/adapters/state-send-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
-15 packages/plugins/conversation/daemon/links/lib/conversation-index.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
+14 packages/plugins/conversation/daemon/links/lib/conversation-index.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
 2 packages/plugins/conversation/daemon/links/lib/conversation-search-table.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
 1 packages/plugins/conversation/daemon/prompts/adapters/state-prompt-records.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/conversation/daemon/questions/adapters/state-answer-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)

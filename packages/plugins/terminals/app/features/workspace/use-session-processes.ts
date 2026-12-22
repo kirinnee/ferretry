@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SessionProcessList, SessionProcessOutput } from '../../lib/protocol/session-processes.ts';
+import type { SessionProcessList, SessionProcessOutput } from '../../../contract/index.ts';
 import {
   applyOutput,
   EMPTY_OUTPUT,

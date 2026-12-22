@@ -21,7 +21,6 @@ const FERRET_READS = [
   'GET /v1/archived-sessions',
   'GET /v1/ferrets/:ferretId/pins',
   'GET /v1/restarts',
-  'GET /v1/ferrets/:ferretId/handover',
   'GET /v1/ferrets/:ferretId/relaunch-settings',
   // Declared by PLUGIN manifests (Conversation, Packs, Lessons): `declaredRoute` loads every manifest, so the same table
   // holds them. What a ferret said, was sent, asked or reported, and the directory that names every ferret.
@@ -38,7 +37,6 @@ const FERRET_READS = [
   'GET /v1/ferrets/:ferretId/handoffs/:name',
   'GET /v1/ferrets/:ferretId/transcript-images/:handle',
   'GET /v1/ferrets/:ferretId/attachments/:attachmentId',
-  'GET /v1/ferrets/:ferretId/result',
   'GET /v1/lessons/directory',
 ] as const;
 

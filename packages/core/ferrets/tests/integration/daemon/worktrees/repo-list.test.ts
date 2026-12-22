@@ -12,7 +12,7 @@ import {
 } from '../../../../daemon/adapters/worktrees/index.ts';
 import { RepoWorktreeLister } from '../../../../daemon/lib/worktrees/repo-list.ts';
 import { WorktreeError } from '../../../../daemon/lib/worktrees/index.ts';
-import { PosixSessionRootPinner, ProcfsSessionRootPinner } from '../../../support/daemon/session-filesystem/index.ts';
+import { PosixSessionRootPinner, ProcfsSessionRootPinner } from '@ferretry/kernel/testing';
 import { NodeWorktreeFileSystem, TestWorktreeClock, testGitRunner } from '../../../support/daemon/host-io.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, setupGit, tempDirectory, tempRepository } from '../support/repository.ts';

@@ -19,7 +19,7 @@ import { fakeLessonsDaemon, lesson } from '../../support/app/lessons.ts';
 const FERRETS = [{ ferretId: 'ferret-hadi', name: 'hadi', folder: '/work/ferretry' }];
 
 const halfOver = (daemon: ReturnType<typeof fakeLessonsDaemon>) =>
-  must(app.build, 'the app half builder')({ manifest, client: daemon.connection.client as never }) as unknown as {
+  must(app.build, 'the app half builder')({ manifest, client: daemon.client as never }) as unknown as {
     readonly screens: Record<string, ComponentType>;
     readonly panels: Record<string, ComponentType<{ subject?: string }>>;
     readonly settings: Record<string, ComponentType>;

@@ -14,8 +14,8 @@ import { ScanSearch, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Floating, useDialogFocus } from '@ferretry/app/ui';
 import { cn } from '@ferretry/app/ui';
-import type { LessonsConnection } from './api.ts';
-import { estimateLessonsScan, lessonsErrorMessage } from './api.ts';
+import { useAction } from '@ferretry/app';
+import { type LessonsConnection, lessonsErrorMessage } from './api.ts';
 import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   basename,
@@ -231,8 +231,6 @@ function ScanForm({
 }: ScanDialogProps & { readonly onStarted: (runId: string) => void }) {
   const [draft, setDraft] = useState<ScanDraft>(() => initialScanDraft(now(), initialScope));
   const [estimate, setEstimate] = useState<EstimateState | null>(null);
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
   const formId = useId();
   const fleet = ferrets ?? [];
   const byId = useMemo(() => new Map(fleet.map(view => [view.ferretId, view])), [fleet]);
@@ -245,7 +243,7 @@ function ScanForm({
     if (key === '') return;
     let current = true;
     const timer = setTimeout(() => {
-      estimateLessonsScan(connection, JSON.parse(key) as LessonsScanRequest).then(
+      connection.api.estimate({ body: JSON.parse(key) as LessonsScanRequest }).then(
         next => {
           if (current) setEstimate({ key, estimate: next });
         },
@@ -263,19 +261,7 @@ function ScanForm({
   const shown = estimate !== null && estimate.key === key ? estimate : null;
   const ready = shown !== null && 'estimate' in shown && shown.estimate.ferrets > 0;
 
-  const start = async () => {
-    if (request === null) return;
-    setStarting(true);
-    setStartError(null);
-    try {
-      const started = await control.start(request);
-      onStarted(started.runId);
-    } catch (reason) {
-      setStartError(lessonsErrorMessage(reason));
-    } finally {
-      setStarting(false);
-    }
-  };
+  const start = useAction(async (asked: LessonsScanRequest) => onStarted((await control.start(asked)).runId));
 
   const update = (patch: Partial<ScanDraft>) => setDraft(current => ({ ...current, ...patch }));
 
@@ -387,9 +373,9 @@ function ScanForm({
           shown={shown}
           names={(id: string) => sessionName(id, byId)}
         />
-        {startError !== null && (
+        {start.error !== undefined && (
           <p role="alert" className="m-0 text-meta text-err">
-            {startError}
+            {lessonsErrorMessage(start.error)}
           </p>
         )}
       </div>
@@ -400,11 +386,11 @@ function ScanForm({
         <Button
           variant="primary"
           className="min-h-[44px] items-center gap-1.5"
-          busy={starting}
+          busy={start.busy}
           busyLabel="Starting…"
           icon={<ScanSearch size={14} aria-hidden="true" />}
           disabled={!ready}
-          onClick={() => void start()}
+          onClick={() => request !== null && void start.run(request)}
         >
           Start scan
         </Button>

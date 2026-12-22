@@ -441,6 +441,6 @@ export type OpenUrlRequest = z.infer<typeof OpenUrlRequestSchema>;
 /** The answer carries the host and nothing else, so a link with a token in its query never travels back out. */
 export const OpenUrlViewSchema = z.strictObject({
   opened: z.literal(true),
-  host: z.string().min(1).max(253),
+  host: z.string().min(1).max(OPEN_URL_MAX_LENGTH),
 });
 export type OpenUrlView = z.infer<typeof OpenUrlViewSchema>;

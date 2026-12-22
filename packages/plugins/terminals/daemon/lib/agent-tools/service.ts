@@ -14,8 +14,9 @@ import {
   type SurfaceOpener,
   type TerminalKey,
 } from '../../../contract/index.ts';
-import type { SurfaceController, SurfaceControlView } from '../protocol/surface-control.ts';
-import { TerminalMountError, type TerminalSubsystem } from '../runtime/mounts/terminals.ts';
+import type { SurfaceController, SurfaceControlView } from '../../../contract/index.ts';
+import { TerminalMountError } from '../runtime/mounts/refusals.ts';
+import type { TerminalSubsystem } from '../runtime/mounts/terminals.ts';
 import type { SurfaceControl } from './control.ts';
 import { clipOutput, isShellForeground, surfaceReference, terminalInput } from './policy.ts';
 import type { AgentToolCaller, AgentToolClock, ResolvedSurface } from './types.ts';

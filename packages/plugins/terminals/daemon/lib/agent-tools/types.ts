@@ -1,5 +1,5 @@
 import type { SurfaceOpener } from '../../../contract/index.ts';
-import type { SurfaceKind } from '../protocol/surface-control.ts';
+import type { SurfaceKind } from '../../../contract/index.ts';
 
 /**
  * The terminal agent tools' seams (today's `lib/agent-tools/types.ts`, the terminal part).

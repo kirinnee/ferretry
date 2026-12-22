@@ -8,7 +8,7 @@ import { ADMIN, admit, carried, declaredRoute, FERRET_TOKEN, local, world } from
  * that loses its demand fails here; the route-table half is `core/ferrets/tests/unit/fleet-write-capability.test.ts`).
  *
  *  - `fleet.use` gates send, interrupt, the ledger and queue writes, shared drafts, stop, resume, rename, signal and pin;
- *  - `fleet.configure` gates fork, move, handover (+ cancel, ask-to-stop-jobs), conversion-preview, start, revoke-credential
+ *  - `fleet.configure` gates fork, move (+ ask-to-stop-jobs), conversion-preview, start, revoke-credential
  *    and the restart queue.
  *
  * A device with the axis off is refused with `grant_device_not_granted` before the body is read; the default device and a
@@ -42,8 +42,6 @@ const CONFIGURE_WRITES = [
   'POST /v1/ferrets/:ferretId/fork',
   'POST /v1/ferrets/:ferretId/move',
   'POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs',
-  'POST /v1/ferrets/:ferretId/handover',
-  'POST /v1/ferrets/:ferretId/handover/cancel',
   'POST /v1/ferrets/:ferretId/conversion-preview',
   'POST /v1/ferrets/:ferretId/revoke-credential',
   'POST /v1/restarts',

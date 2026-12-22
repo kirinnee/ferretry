@@ -12,7 +12,16 @@ describe('the recipe card for a steps proposal', () => {
       v: 1,
       health: 'ready',
       accounts: [
-        { id: 'A', label: 'A', fields: { password: true }, factors: [], signIns: [SI], createdAt: AT, updatedAt: AT },
+        {
+          kind: 'login',
+          id: 'A',
+          label: 'A',
+          fields: { password: true },
+          factors: [],
+          signIns: [SI],
+          createdAt: AT,
+          updatedAt: AT,
+        },
       ],
       signIns: [
         {
