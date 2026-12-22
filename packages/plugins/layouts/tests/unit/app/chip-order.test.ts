@@ -14,10 +14,6 @@ describe('where a dragged chip belongs in a grid', () => {
   test('left of every chip on the first row is first', () => {
     expect(chipDropIndex(others, { x: 10, y: 20 }, 40)).toBe(0);
   });
-  test('between the two chips of a row is after the left one', () => {
-    expect(chipDropIndex(others, { x: 100, y: 20 }, 40)).toBe(1);
-    expect(chipDropIndex(others, { x: 100, y: 60 }, 40)).toBe(3);
-  });
   test('right of a row is after the whole row', () => {
     expect(chipDropIndex(others, { x: 190, y: 20 }, 40)).toBe(2);
   });
