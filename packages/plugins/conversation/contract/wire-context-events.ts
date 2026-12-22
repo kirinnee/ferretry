@@ -88,6 +88,8 @@ interface ContextToolCallEvent extends ContextEventPlace {
   readonly access?: 'url' | 'command';
   /** What a shell call is for, worked out from its masked command; absent for any other call and for an unknown command. */
   readonly command?: ContextCommandKind;
+  /** Codex: a script that starts no shell command and polls none (a patch, another tool called from code): not a command at all. */
+  readonly noCommand?: true;
   /** Codex: a call that polls a command also starts new ones (its script runs `exec_command` too): it is a run as well. */
   readonly starts?: true;
   /** The opaque handle of the background command this call polls (Codex `wait` / `write_stdin`, Claude `TaskOutput`). */

@@ -397,6 +397,36 @@ describe('commands that start several commands, and handles used again', () => {
     expect(cost.rows).toEqual([]);
   });
 
+  test('a session that comes back in a call that names no poll is the same command going on: no new run, its output is the old command’s', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      shell(1, 'x', 'test', 'exec', 0),
+      finished(2, 'x', { running: 'session:4' }),
+      // write_stdin with the session in a variable: the call names no poll, the result carries the session again
+      shell(10, 'y', 'sleep', 'exec', 0),
+      { ...result(11, 'y', 4_000), running: 'session:4' } as ContextEvent,
+      polling(20, 'q', 'session:4'),
+      finished(30, 'q', { ended: { failed: true } }),
+      usage(31, { messageId: 'a' }),
+    ]);
+    expect(cost.rows.map(r => r.group)).toEqual(['test']);
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, failed: 1, totalMs: 29_000, endUnknown: 0 });
+    expect(row(cost, 'test').outputTokens.tokens).toBe(10 + 1_000 + 10);
+  });
+
+  test('a session that comes back together with a new one: the call stays a run, with the new handle only; a cell number is a new command (E)', () => {
+    const cost = costOf([
+      shell(1, 'x', 'test', 'exec'),
+      finished(2, 'x', { running: 'session:4' }),
+      shell(10, 'y', 'build', 'exec'),
+      finished(11, 'y', { running: 'session:4', alsoRunning: ['session:5'] }),
+      polling(20, 'q', 'session:5'),
+      finished(30, 'q', { ended: { failed: false } }),
+    ]);
+    expect(row(cost, 'build')).toMatchObject({ runs: 1, totalMs: 20_000 });
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, endUnknown: 1 });
+  });
+
   test('a result that was cut short is a run whose end is not recorded, never a guess', () => {
     const cost = costOf([shell(1, 'x', 'test', 'exec'), finished(9, 'x', { endUnrecorded: true })]);
     expect(row(cost, 'test')).toMatchObject({ runs: 1, totalMs: 0, endUnknown: 1 });
@@ -437,6 +467,25 @@ describe('commands that start several commands, and handles used again', () => {
     ]);
     expect(row(cost, 'test').outputTokens.tokens).toBe(10 + 10 + 1_000);
     expect(row(cost, 'build').outputTokens.tokens).toBe(10 + 10); // its own result and the poll that saw it end
+  });
+});
+
+describe('a script that runs no command', () => {
+  test('is an other tool, not an other command; a script with a command stays in its group', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      { ...shell(1, 'p', undefined, 'exec', 0), noCommand: true } as ContextEvent,
+      result(2, 'p', 400),
+      shell(3, 'q', undefined, 'exec', 0),
+      result(4, 'q', 400),
+      usage(5, { messageId: 'a' }),
+    ]);
+    expect(cost.rows.map(r => [r.group, r.runs])).toEqual(
+      expect.arrayContaining([
+        ['tool', 1],
+        ['other-command', 1],
+      ]),
+    );
   });
 });
 

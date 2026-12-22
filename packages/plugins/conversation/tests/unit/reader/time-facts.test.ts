@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
-import { messageFrom, polledHandles, scriptOutcome } from '../../../daemon/reader/lib/time-facts.ts';
+import {
+  messageFrom,
+  polledHandles,
+  scriptOutcome,
+  shellCommandOf,
+  startsNoCommand,
+} from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -138,6 +144,16 @@ const readerOver = (format: 'claude' | 'codex', lines: readonly string[]) => {
     now: () => 0,
   }).contextEvents;
 };
+
+describe('the command of a shell call, whatever shape its input has', () => {
+  test('is nothing for an input that is no object, no string and no argv, and for a script literal that is no JSON', () => {
+    expect(shellCommandOf('Bash', null)).toBeUndefined();
+    expect(shellCommandOf('Bash', [1, 2])).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: 5 })).toBeUndefined();
+    expect(shellCommandOf('Bash', { command: ['bun', 'test'] })).toBe('bun test');
+    expect(shellCommandOf('exec', 'await tools.exec_command({"cmd": "echo \\x41"});')).toBeUndefined();
+  });
+});
 
 describe('through the real reader', () => {
   test('Claude: a command left running, its end report and a ferret’s message', async () => {
@@ -398,6 +414,46 @@ describe('what a Codex script’s result says about its commands', () => {
     ).toHaveLength(16);
   });
 
+  test('a script that starts no command and polls none is said to run no command', () => {
+    expect(startsNoCommand('exec', 'await tools.apply_patch({ patch: "…" });')).toBe(true);
+    expect(startsNoCommand('exec', 'tools.exec_command({"cmd":"ls"});')).toBe(false);
+    expect(startsNoCommand('exec', 'tools.write_stdin({session_id: 4});')).toBe(false);
+    // a command whose text is no JSON string is still a command: a template literal, an object with a workdir, a variable
+    expect(startsNoCommand('exec', 'await tools.exec_command({ cmd: `bun test ${file}` });')).toBe(false);
+    expect(startsNoCommand('exec', 'await tools.exec_command({ cmd: "ls", workdir: "/x" });')).toBe(false);
+    expect(startsNoCommand('exec', 'const c = pick(); await tools.exec_command({ cmd: c });')).toBe(false);
+    // a name after character 20,000 still counts: the whole input is read
+    expect(startsNoCommand('exec', `${'// filler\n'.repeat(3_000)}await tools.exec_command({ cmd: x });`)).toBe(false);
+    expect(startsNoCommand('exec', `${'// filler\n'.repeat(3_000)}await tools.apply_patch({});`)).toBe(true);
+    // an object input is no script, and a tool that is not a shell tool is never one
+    expect(startsNoCommand('exec_command', { cmd: 'ls' })).toBe(false);
+    expect(startsNoCommand('apply_patch', 'x')).toBe(false);
+  });
+
+  test('the reader says it on the call event', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const line = JSON.stringify({
+      timestamp: stamp(310),
+      ordinal: 310,
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'n1',
+        name: 'exec',
+        input: 'await tools.apply_patch({ patch: "…" });',
+      },
+    });
+    const page = await readerOver('codex', [...fixture, line]).page('lead', {});
+    expect(page.events.filter(event => event.kind === 'tool-call').at(-1)).toMatchObject({ noCommand: true });
+  });
+
   test('the reader says every polled session of a call: polls is the first, alsoPolls the rest', async () => {
     const fixture = readFileSync(
       new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
@@ -509,7 +565,8 @@ describe('what a Codex script’s result says about its commands', () => {
     expect(calls[0]?.kind === 'tool-call' && calls[0].starts).toBeUndefined();
     expect(calls[1]).toMatchObject({ starts: true });
     expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toEqual(expect.any(String));
-    // opaque handles: never the session number itself
-    expect(JSON.stringify(page)).not.toContain('"session:');
+    // the kind word stays (the fold reads it), the session number itself never leaves
+    expect(calls[1]?.kind === 'tool-call' && calls[1].polls).toMatch(/^session:[0-9a-f]+$/u);
+    expect(JSON.stringify(page)).not.toMatch(/session:[0-9]{1,3}\b/u);
   });
 });

@@ -21,6 +21,7 @@ import {
   leftRunning,
   messageFrom,
   polledHandles,
+  startsNoCommand,
   shellCommandOf,
   scriptOutcome,
 } from './time-facts.ts';
@@ -432,7 +433,10 @@ export class ContextEventReads {
         }
         // What the timeline needs: what a shell call is for, the command it polls, how a command was left running or ended,
         // and who wrote a user message. Each is a fixed word or an opaque handle; none carries text.
-        const handle = (raw: string): string => this.#opaque(namespace, 'task', raw);
+        // The fixed KIND word (session, cell, task) stays in front of the opaque part: the fold needs to tell a session, which
+        // goes on after a restart of nothing, from a cell number, which starts again. The number itself never leaves.
+        const handle = (raw: string): string =>
+          `${raw.slice(0, raw.indexOf(':'))}:${this.#opaque(namespace, 'task', raw)}`;
         if (kept.event.kind === 'tool-call' && item.kind === 'tool-call') {
           const raw = shellCommandOf(item.call.name, item.call.input);
           const command = raw === undefined ? undefined : commandKindOf(await scrub.text(raw.slice(0, 20_000)));
@@ -446,6 +450,7 @@ export class ContextEventReads {
               ...(alsoPolled.length === 0 ? {} : { alsoPolls: alsoPolled.map(handle) }),
               // A script that polls one command may start others in the same breath.
               ...(polled !== undefined && raw !== undefined ? { starts: true as const } : {}),
+              ...(startsNoCommand(item.call.name, item.call.input) ? { noCommand: true as const } : {}),
             },
           };
         } else if (kept.event.kind === 'tool-result' && item.kind === 'tool-result') {

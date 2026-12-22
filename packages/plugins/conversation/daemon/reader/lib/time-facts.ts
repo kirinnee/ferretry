@@ -72,18 +72,28 @@ export function shellCommandOf(tool: string, input: TranscriptJsonValue): string
   return undefined;
 }
 
+/**
+ * A Codex script (a string input of a shell tool) that starts no shell command and polls none: a patch, a file tool, any other
+ * tool called from code mode. `command` is absent for it just as for a command nobody could name, so this says which one it is.
+ */
+export function startsNoCommand(tool: string, input: TranscriptJsonValue): boolean {
+  // Empty `scriptCommands` is not enough: it is also empty when a command IS there but its text is no JSON string (a template
+  // literal, a variable, {cmd, workdir}). Only a script that never NAMES a shell call anywhere, in the whole input, is one that
+  // runs no command.
+  return typeof input === 'string' && SHELL_TOOLS.has(tool.toLowerCase()) && !SHELL_CALLS.test(input);
+}
+
+/** The calls through which a script starts or polls a command. */
+const SHELL_CALLS = /\b(?:exec_command|write_stdin|wait)\b/u;
+
 const text = (value: TranscriptJsonValue | undefined): string | undefined =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
 
 /**
- * The raw handle of the command a call POLLS: Codex `wait` (`cell_id`), `write_stdin` (`session_id`), either of them called
- * from a script, and Claude's `TaskOutput` (`task_id`). The kind is part of the handle so a cell and a session never collide.
+ * Every command a call POLLS, in the order its script names them (a script can poll several), at most {@link MAX_SESSIONS}: Codex
+ * `wait` (`cell_id`), `write_stdin` (`session_id`), either of them called from a script, and Claude's `TaskOutput`
+ * (`task_id`). The kind is part of the handle so a cell and a session never collide.
  */
-export function polledHandle(tool: string, input: TranscriptJsonValue): string | undefined {
-  return polledHandles(tool, input)[0];
-}
-
-/** Every command a call polls, in the order its script names them (a script can poll several), at most {@link MAX_SESSIONS}. */
 export function polledHandles(tool: string, input: TranscriptJsonValue): string[] {
   const name = tool.toLowerCase();
   if (typeof input === 'string') {

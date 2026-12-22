@@ -923,6 +923,50 @@ describe('what each kind of command cost, through the real reader', () => {
     }
   });
 
+  test('Codex through the real reader: a session that comes back in a script naming no poll is the same command (N); a cell that becomes a session too', async () => {
+    const entry = (extra: object) =>
+      JSON.stringify({ chunk_id: 'ab12cd', wall_time_seconds: 1, original_token_count: 5, output: '…', ...extra });
+    const header = 'Script completed\nWall time 1.0 seconds\nOutput:\n';
+    const parts = (...texts: string[]) => [header, ...texts].map(text => ({ type: 'input_text', text }));
+    const exec = (n: number, id: string, input: string) =>
+      record(n, 'response_item', { type: 'custom_tool_call', status: 'completed', call_id: id, name: 'exec', input });
+    const out = (n: number, id: string, output: unknown) =>
+      record(n, 'response_item', { type: 'custom_tool_call_output', call_id: id, output });
+    const { h, id } = await boot([
+      record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),
+      record(1, 'turn_context', { model: 'gpt-6.2-sol', effort: 'high' }),
+      record(2, 'event_msg', { type: 'task_started', turn_id: 'turn-one' }),
+      tokens(3, 0, 1_020),
+      // 1. a test started in a script: it runs under session 7
+      exec(4, 'c1', 'tools.exec_command({"cmd":"bun test invented-a.test.ts"});'),
+      out(5, 'c1', parts(entry({ session_id: 7 }))),
+      // 2. a script that writes to the session held in a variable: it names no poll, and the session comes back
+      exec(6, 'c2', 'const s = sessionOf(); await tools.write_stdin({session_id: s, chars: ""});'),
+      out(7, 'c2', parts(entry({ session_id: 7 }))),
+      // 3. a second test, left running in a CELL that a wait turns into a session
+      exec(8, 'c3', 'tools.exec_command({"cmd":"bun test invented-b.test.ts"});'),
+      out(9, 'c3', 'Script running with cell ID 5\nWall time 1.0 seconds\nOutput:\n'),
+      exec(10, 'c4', 'await tools.wait({"cell_id": 5});'),
+      out(11, 'c4', parts(entry({ session_id: 9 }))),
+      // 4. both end
+      exec(20, 'c5', 'await tools.write_stdin({"session_id": 7}); await tools.write_stdin({"session_id": 9});'),
+      out(30, 'c5', parts(entry({ exit_code: 0 }), entry({ exit_code: 0 }))),
+      tokens(31, 900, 2_040),
+      record(32, 'event_msg', { type: 'task_complete', turn_id: 'turn-one' }),
+    ]);
+    try {
+      const view = (
+        await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+      ).json<ContextAnalysis>();
+      // two tests, no row for the script that only carried the first one on; the first from 4 to 30, the second from 8 to 30
+      expect(view.commands.rows.map(row => [row.group, row.runs, row.failed, row.totalMs, row.endUnknown])).toEqual([
+        ['test', 2, 0, 26_000 + 22_000, 0],
+      ]);
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('Codex: a command run through exec_command is a run of its group, from its call to its output', async () => {
     const { h, id } = await boot([
       record(0, 'session_meta', { id: 'invented-rollout', model_provider: 'openai' }),

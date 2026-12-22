@@ -36,6 +36,9 @@ table, at most 64 runs left running, 16 handles each and 16 remembered requests)
   one); the answer is `partial`, as it is when a transcript was not read to its end or a table of running commands was full.
 - A request reported again replaces its earlier share; one no longer remembered (more than 16 requests ago) leaves the
   difference in `other`, never in a group twice.
+- A Codex script that names no `exec_command`, `write_stdin` or `wait` anywhere in its whole text (a patch, another tool
+  called from code) runs no command: it is an other **tool**, not an other command. One that names them is a command even when
+  its text is no plain string (a template, a variable).
 - A call that only asks a person (a question, a plan to approve) is **not a command**: no run, no time, no row; the answer's
   tokens stay in `other`.
 - A script that starts several commands is **one run**: it ends with the last of them and failed if any command did. A poll
