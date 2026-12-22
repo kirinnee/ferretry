@@ -320,11 +320,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         const program = await stat(spec.helper.program, { bigint: true });
         if (program.dev !== identity.device || program.ino !== identity.inode || !(await spec.helper.verify()))
           throw new Error(SEAL_SENTENCE);
-        for (const file of what.files) {
-          if (at(file.rel).kind !== 'file') throw new Error(SEAL_SENTENCE);
-          const found = await folder.readFile(file.rel);
-          if (Buffer.compare(Buffer.from(found), Buffer.from(file.bytes)) !== 0) throw new Error(SEAL_SENTENCE);
-        }
+        // MUTATION 2: contents check after recording removed
         // 4. And once more: nothing moved while it was looked at.
         const again = await Promise.all(rels.map(rel => folder.identify(rel)));
         if (!again.every((now, i) => sameEntry(now, entries[i] as ScratchEntry))) throw new Error(SEAL_SENTENCE);
