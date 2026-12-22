@@ -73,7 +73,9 @@ describe('what is left out of the time', () => {
     );
     expect(notCountedLine(analysis, NOTHING_LEFT_OUT)).toBeUndefined();
     expect(notCountedLine(timeAnalysis(), START_LEFT_OUT)).toBeUndefined();
-    for (const word of Object.values(KIND_IN_SENTENCE)) expect(word).toBe(word.toLowerCase());
+    expect(Object.keys(KIND_IN_SENTENCE).sort()).toEqual(
+      ['build', 'ci', 'command', 'ferret', 'idle', 'model', 'none', 'sleep', 'you'].sort(),
+    );
   });
 
   it('gives the rows and shares of what is counted only, which still add up to 100', () => {

@@ -11,17 +11,18 @@
  * never wipes out a known total: the total stays a number and the gap is counted beside it, once.
  */
 
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useOptionalRouter } from '@ferretry/app';
-import { RouteLink, useDataView } from '@ferretry/app/ui';
-import { daemonFerretPath } from '../../shell.ts';
+import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
+import type { LiveCost } from '../../../contract/index.ts';
+import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
 import { SplitDonut } from './analytics-cool.tsx';
 import { SideBySide } from './analytics-side-by-side.tsx';
 import type { AnalyticsRequest } from './analytics-custom-query.tsx';
-import { type AnalyticsMachine, type MachineOutcome, machinesSummary, readEveryMachine } from './analytics-fanout.ts';
+import { type AnalyticsMachine, machinesSummary, readEveryMachine } from './analytics-fanout.ts';
 import { type CommandRequest, CommandInsightsSection } from '../commands/command-insights-section.tsx';
 import { AnalyticsMetricChart, type MetricChartPoint, type MetricChartSeries } from '@ferretry/app/ui';
 import {
@@ -61,40 +62,32 @@ import {
   tokenTotal,
   topSessionValue,
 } from './analytics-overview.ts';
-import { type MachineWindowRead, readMachineWindow } from './analytics-overview-load.ts';
+import { readMachineWindow } from './analytics-overview-load.ts';
+import {
+  applyRefresh,
+  EMPTY_LOADED,
+  type Loaded,
+  type MachineReads,
+  OVERVIEW_REFRESH_MS,
+  periodIncludesToday,
+  refreshDelay,
+  updatedWords,
+} from './overview-refresh.ts';
+import {
+  COMMANDS_CLOSED_LINE,
+  METRIC_LABELS,
+  METRIC_TITLES,
+  overTimeSummary,
+  SIDE_BY_SIDE_CLOSED_LINE,
+  SPLIT_TITLES,
+  splitSummary,
+  topSessionsSummary,
+  UNKNOWN_WORDS,
+} from './overview-words.ts';
+import { type CostRead, runningNow, runningNowLine } from './running-now.ts';
 
 /** How many sessions the overview lists before "See all". */
 export const TOP_SESSIONS_SHOWN = 5;
-
-const METRIC_LABELS: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'Cost',
-  tokens: 'Tokens',
-  turns: 'Turns',
-  active: 'Active time',
-};
-
-const METRIC_TITLES: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'Equivalent API cost',
-  tokens: 'Tokens',
-  turns: 'Turns',
-  active: 'Active time',
-};
-
-/** What a session with no figure for the metric is called. */
-const UNKNOWN_WORDS: Readonly<Record<OverviewMetric, string>> = {
-  cost: 'unpriced',
-  tokens: 'not counted',
-  turns: 'not counted',
-  active: 'not timed',
-};
-
-const SPLIT_TITLES: Readonly<Record<OverviewSplit, string>> = {
-  model: 'By model',
-  runtime: 'By runtime',
-  machine: 'By machine',
-  project: 'By project',
-  purpose: 'By purpose',
-};
 
 const ORDER_LABELS: Readonly<Record<TopSessionOrder, string>> = {
   tokens: 'Tokens',
@@ -161,7 +154,11 @@ const splitProps = (rows: readonly OverviewRow[], split: OverviewSplit, metric: 
   limit: split === 'purpose' ? 6 : 5,
 });
 
-type MachineReads = readonly MachineOutcome<MachineWindowRead>[];
+/** The folding memory of the overview page, on this device. */
+export const INSIGHTS_FOLD_PAGE = 'usage-insights';
+
+/** Reads one machine's running ferrets and what they cost so far. */
+export type CostRequest = (daemon: DaemonConnection) => Promise<LiveCost>;
 
 export interface AnalyticsOverviewPageProps {
   readonly machines: readonly AnalyticsMachine[];
@@ -169,6 +166,8 @@ export interface AnalyticsOverviewPageProps {
   readonly now: () => Date;
   /** Reads what each kind of command cost for the period on one machine; absent, the overview shows no Commands. */
   readonly requestCommands?: CommandRequest;
+  /** Reads one machine's running ferrets (`GET /v1/usage/cost`); absent, the overview says nothing of them. */
+  readonly requestCost?: CostRequest;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
 }
@@ -179,33 +178,95 @@ export function AnalyticsOverviewPage({
   now,
   timeZone,
   requestCommands,
+  requestCost,
 }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
-  const [reads, setReads] = useState<MachineReads>([]);
-  const [clock] = useState(now);
-  const days = useMemo(() => analyticsRangeDays(range, clock, timeZone), [clock, range, timeZone]);
-
+  // What is on screen. A new read replaces it whole, and never clears it first (see `overview-refresh.ts`).
+  const [loaded, setLoaded] = useState<Loaded>(EMPTY_LOADED);
+  const [costs, setCosts] = useState<readonly CostRead[] | undefined>(undefined);
+  const visible = useDocumentVisible();
+  // A page that opens while hidden reads nothing until it is looked at.
+  const [seen, setSeen] = useState(visible);
   useEffect(() => {
-    let current = true;
-    setReads([]);
-    void readEveryMachine(
-      machines,
-      connection => {
-        const machine = machines.find(candidate => candidate.connection === connection)!;
-        return readMachineWindow(query => requestAnalytics(connection, query), days, {
-          daemonId: connection.daemonId,
-          name: machine.name,
-        });
-      },
-      outcome => {
-        if (current) setReads(previous => [...previous, outcome]);
-      },
+    if (visible) setSeen(true);
+  }, [visible]);
+  const nowRef = useRef(now);
+  nowRef.current = now;
+  const loadedAt = useRef<number | undefined>(undefined);
+  loadedAt.current = loaded.at;
+  const { reads, days } = loaded;
+
+  const readWindow = useCallback(
+    (window: readonly string[], onOutcome?: (outcome: MachineReads[number]) => void) =>
+      readEveryMachine(
+        machines,
+        connection => {
+          const machine = machines.find(candidate => candidate.connection === connection)!;
+          return readMachineWindow(query => requestAnalytics(connection, query), window, {
+            daemonId: connection.daemonId,
+            name: machine.name,
+          });
+        },
+        onOutcome,
+      ),
+    [machines, requestAnalytics],
+  );
+  const readCosts = useCallback(async (): Promise<readonly CostRead[] | undefined> => {
+    if (requestCost === undefined) return undefined;
+    const outcomes = await readEveryMachine(machines, connection => requestCost(connection));
+    return outcomes.map(outcome =>
+      outcome.status === 'answered'
+        ? { name: outcome.machine.name, status: 'answered', cost: outcome.value }
+        : { name: outcome.machine.name, status: 'failed' },
     );
+  }, [machines, requestCost]);
+
+  // The first read of a period: machines show up one by one as they answer.
+  useEffect(() => {
+    if (!seen) return;
+    let current = true;
+    const window = analyticsRangeDays(range, nowRef.current(), timeZone);
+    setLoaded({ ...EMPTY_LOADED, days: window });
+    void readWindow(window, outcome => {
+      if (current) setLoaded(previous => ({ ...previous, reads: [...previous.reads, outcome] }));
+    }).then(() => {
+      if (current) setLoaded(previous => ({ ...previous, at: nowRef.current().getTime() }));
+    });
+    void readCosts().then(read => {
+      if (current) setCosts(read);
+    });
     return () => {
       current = false;
     };
-  }, [days, machines, requestAnalytics]);
+  }, [seen, range, readWindow, readCosts, timeZone]);
+
+  // Then again while the page is looked at and its period ends today: the old numbers stay until the new ones are all there.
+  const ready = loaded.at !== undefined;
+  useEffect(() => {
+    if (!ready || !visible) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = (): void => {
+      const at = nowRef.current();
+      const window = analyticsRangeDays(range, at, timeZone);
+      if (!periodIncludesToday(window, at, timeZone)) return;
+      void Promise.all([readWindow(window), readCosts()])
+        .then(([outcomes, read]) => {
+          if (!current) return;
+          setLoaded(previous => applyRefresh(previous, window, outcomes, nowRef.current().getTime()));
+          setCosts(read);
+        })
+        .finally(() => {
+          if (current) timer = setTimeout(tick, OVERVIEW_REFRESH_MS);
+        });
+    };
+    timer = setTimeout(tick, refreshDelay(loadedAt.current, nowRef.current().getTime()));
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [ready, visible, range, readWindow, readCosts, timeZone]);
 
   const answered = useMemo(
     () => reads.flatMap(outcome => (outcome.status === 'answered' ? [outcome.value] : [])),
@@ -223,14 +284,24 @@ export function AnalyticsOverviewPage({
   );
   const pending = machines.length - reads.length;
   const summary = machinesSummary(reads, machines.length);
+  const updated = answered.length === 0 ? undefined : updatedWords(loaded, timeZone ?? 'UTC');
+  const running = costs === undefined ? undefined : runningNowLine(runningNow(costs), costs.length);
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
       <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
-        <p className="m-0 min-w-0 text-meta text-muted" data-analytics-status="">
-          Last {range} days{summary === null ? ' · this machine' : ` · ${summary}`}
-          {pending > 0 && reads.length > 0 ? ` · waiting for ${plural(pending, 'machine')}` : ''}
-        </p>
+        <div className="grid min-w-0 gap-xs">
+          {running === undefined ? null : (
+            <p className="m-0 min-w-0 text-cell text-fg" data-analytics-running="">
+              {running}
+            </p>
+          )}
+          <p className="m-0 min-w-0 text-meta text-muted" data-analytics-status="">
+            Last {range} days{summary === null ? ' · this machine' : ` · ${summary}`}
+            {pending > 0 && reads.length > 0 ? ` · waiting for ${plural(pending, 'machine')}` : ''}
+            {updated === undefined ? null : <span data-analytics-updated=""> · {updated}</span>}
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-sm">
           <div className="w-fit max-w-full">
             <Segmented<`${AnalyticsRange}`>
@@ -283,7 +354,12 @@ export function AnalyticsOverviewPage({
             machines={machines.length}
             commands={
               requestCommands === undefined ? undefined : (
-                <CommandInsightsSection machines={machines} request={requestCommands} days={days} />
+                <CommandInsightsSection
+                  machines={machines}
+                  request={requestCommands}
+                  days={days}
+                  {...(loaded.at === undefined ? {} : { refreshedAt: loaded.at })}
+                />
               )
             }
           />
@@ -417,7 +493,7 @@ function OverviewSections({
   const buckets = bucketing === 'day' ? overview.days : overviewWeeks(overview.days, overview.rows);
   const points = overviewChartPoints(buckets, metric, bucketing);
   return (
-    <>
+    <FoldPage page={INSIGHTS_FOLD_PAGE}>
       <Figures overview={overview} />
 
       {overview.partialDays > 0 && (
@@ -427,69 +503,86 @@ function OverviewSections({
         </p>
       )}
 
-      <section aria-label="Over time" className="kt-panel grid min-w-0 gap-sm px-panel py-md">
-        <div className="min-w-0 sm:w-fit sm:min-w-[24rem]">
-          <Segmented<OverviewMetric>
-            fit
-            label="Measure"
-            name="analytics-metric"
-            options={OVERVIEW_METRICS.map(option => ({ id: option, label: METRIC_LABELS[option] }))}
-            value={metric}
-            onChoose={setMetric}
-          />
-        </div>
-        <AnalyticsMetricChart
-          title={`${METRIC_TITLES[metric]} per ${bucketing}`}
-          series={metric === 'tokens' ? TOKEN_SERIES : [{ key: metric, label: METRIC_TITLES[metric], tone: 'accent' }]}
-          points={points}
-          format={value => formatMetric(metric, value)}
-          formatAxis={
-            metric === 'cost' ? formatAxisUsd : metric === 'active' ? formatAxisDuration : value => formatTokens(value)
-          }
-          {...(metric === 'active' ? { axisTicks: durationAxisTicks } : {})}
-          flagNote={`has ${UNKNOWN_WORDS[metric]} sessions`}
-          emptyText="Nothing in this period."
-        />
-      </section>
+      <FoldControls />
 
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-        {OVERVIEW_SPLITS.map(split => (
-          <section
-            key={split}
-            aria-labelledby={`analytics-split-${split}`}
-            className="kt-panel grid min-w-0 content-start gap-sm px-md py-md"
-            data-analytics-split={split}
-          >
-            <h3 id={`analytics-split-${split}`} className="m-0 flex items-baseline justify-between gap-md text-cell">
-              <span className="font-semibold text-fg">{SPLIT_TITLES[split]}</span>
-              <span className="text-meta font-normal text-muted">{METRIC_TITLES[metric]}</span>
-            </h3>
+      <Fold
+        className="border-t border-border"
+        id="over-time"
+        summary={overTimeSummary(overview.totals, metric, overview.days.length)}
+        title="Over time"
+      >
+        <section aria-label="Over time" className="grid min-w-0 gap-sm pb-md">
+          <div className="min-w-0 sm:w-fit sm:min-w-[24rem]">
+            <Segmented<OverviewMetric>
+              fit
+              label="Measure"
+              name="analytics-metric"
+              options={OVERVIEW_METRICS.map(option => ({ id: option, label: METRIC_LABELS[option] }))}
+              value={metric}
+              onChoose={setMetric}
+            />
+          </div>
+          <AnalyticsMetricChart
+            title={`${METRIC_TITLES[metric]} per ${bucketing}`}
+            series={
+              metric === 'tokens' ? TOKEN_SERIES : [{ key: metric, label: METRIC_TITLES[metric], tone: 'accent' }]
+            }
+            points={points}
+            format={value => formatMetric(metric, value)}
+            formatAxis={
+              metric === 'cost'
+                ? formatAxisUsd
+                : metric === 'active'
+                  ? formatAxisDuration
+                  : value => formatTokens(value)
+            }
+            {...(metric === 'active' ? { axisTicks: durationAxisTicks } : {})}
+            flagNote={`has ${UNKNOWN_WORDS[metric]} sessions`}
+            emptyText="Nothing in this period."
+          />
+        </section>
+      </Fold>
+
+      {OVERVIEW_SPLITS.map(split => (
+        <Fold
+          className="border-t border-border"
+          id={`split-${split}`}
+          key={split}
+          summary={splitSummary(overview.rows, split, metric)}
+          title={SPLIT_TITLES[split]}
+        >
+          <div className="grid min-w-0 content-start gap-sm pb-md" data-analytics-split={split}>
+            <p className="m-0 text-meta text-muted">{METRIC_TITLES[metric]}</p>
             {cool ? (
               <SplitDonut {...splitProps(overview.rows, split, metric)} total={METRIC_TITLES[metric]} />
             ) : (
               <MetricSplit {...splitProps(overview.rows, split, metric)} />
             )}
-          </section>
-        ))}
-        {commands === undefined ? null : (
-          <section
-            aria-labelledby="analytics-split-commands"
-            className="kt-panel grid min-w-0 content-start gap-sm px-md py-md lg:col-span-2"
-            data-analytics-split="commands"
-          >
-            <h3 id="analytics-split-commands" className="m-0 flex items-baseline justify-between gap-md text-cell">
-              <span className="font-semibold text-fg">Commands</span>
-              <span className="text-meta font-normal text-muted">what running things cost</span>
-            </h3>
+          </div>
+        </Fold>
+      ))}
+      {commands === undefined ? null : (
+        <Fold className="border-t border-border" id="commands" summary={COMMANDS_CLOSED_LINE} title="Commands">
+          <div className="grid min-w-0 content-start gap-sm pb-md" data-analytics-split="commands">
+            <p className="m-0 text-meta text-muted">what running things cost</p>
             {commands}
-          </section>
-        )}
-      </div>
+          </div>
+        </Fold>
+      )}
 
-      {cool && <SideBySide rows={overview.rows} />}
+      {cool && (
+        <Fold
+          className="border-t border-border"
+          id="side-by-side"
+          summary={SIDE_BY_SIDE_CLOSED_LINE}
+          title="Side by side"
+        >
+          <SideBySide rows={overview.rows} />
+        </Fold>
+      )}
 
       <TopSessions sessions={overview.topSessions} machines={machines} />
-    </>
+    </FoldPage>
   );
 }
 
@@ -518,49 +611,50 @@ function TopSessions({
   const ranked = rankTopSessions(sessions, order);
   const shown = all ? ranked : ranked.slice(0, TOP_SESSIONS_SHOWN);
   return (
-    <section
-      aria-labelledby="analytics-top-sessions"
-      className="kt-panel grid min-w-0 content-start gap-sm px-md py-md"
+    <Fold
+      className="border-t border-border"
+      id="top-sessions"
+      summary={topSessionsSummary(sessions)}
+      title="Top sessions"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
-        <h3 id="analytics-top-sessions" className="m-0 text-cell font-semibold text-fg">
-          Top sessions
-        </h3>
-        <div className="w-60">
-          <Segmented<TopSessionOrder>
-            label="Rank sessions by"
-            name="analytics-top-order"
-            options={TOP_SESSION_ORDERS.map(option => ({ id: option, label: ORDER_LABELS[option] }))}
-            value={order}
-            onChoose={setOrder}
-          />
-        </div>
-      </div>
-      {shown.length === 0 ? (
-        <p className="m-0 text-cell text-muted">No sessions in this period.</p>
-      ) : (
-        <ul aria-label={`Sessions by ${ORDER_LABELS[order].toLowerCase()}`} className="m-0 grid list-none gap-0 p-0">
-          {shown.map(session => (
-            <TopSessionRow
-              key={`${session.daemonId}\n${session.id}`}
-              session={session}
-              order={order}
-              showMachine={machines > 1}
+      <div className="grid min-w-0 content-start gap-sm pb-md">
+        <div className="flex flex-wrap items-center justify-end gap-x-md gap-y-sm">
+          <div className="w-60">
+            <Segmented<TopSessionOrder>
+              label="Rank sessions by"
+              name="analytics-top-order"
+              options={TOP_SESSION_ORDERS.map(option => ({ id: option, label: ORDER_LABELS[option] }))}
+              value={order}
+              onChoose={setOrder}
             />
-          ))}
-        </ul>
-      )}
-      {ranked.length > TOP_SESSIONS_SHOWN && (
-        <button
-          type="button"
-          className="min-h-[44px] justify-self-start text-meta text-accent hover:underline"
-          aria-expanded={all}
-          onClick={() => setAll(current => !current)}
-        >
-          {all ? 'Show fewer' : `See all ${ranked.length}`}
-        </button>
-      )}
-    </section>
+          </div>
+        </div>
+        {shown.length === 0 ? (
+          <p className="m-0 text-cell text-muted">No sessions in this period.</p>
+        ) : (
+          <ul aria-label={`Sessions by ${ORDER_LABELS[order].toLowerCase()}`} className="m-0 grid list-none gap-0 p-0">
+            {shown.map(session => (
+              <TopSessionRow
+                key={`${session.daemonId}\n${session.id}`}
+                session={session}
+                order={order}
+                showMachine={machines > 1}
+              />
+            ))}
+          </ul>
+        )}
+        {ranked.length > TOP_SESSIONS_SHOWN && (
+          <button
+            type="button"
+            className="min-h-[44px] justify-self-start text-meta text-accent hover:underline"
+            aria-expanded={all}
+            onClick={() => setAll(current => !current)}
+          >
+            {all ? 'Show fewer' : `See all ${ranked.length}`}
+          </button>
+        )}
+      </div>
+    </Fold>
   );
 }
 

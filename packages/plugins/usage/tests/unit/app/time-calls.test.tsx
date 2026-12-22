@@ -14,9 +14,11 @@ import { fakeClient, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import type { CallRow } from '../../../contract/index.ts';
 import { pageClock } from './support/page-clock.ts';
+import { openAllSections, startClosed } from './support/folds.ts';
 import { RUNS, timeCalls } from './support/time-calls.ts';
 
 const clock = pageClock();
+startClosed();
 const pause = (ms: number) => clock.wait(ms);
 const choose = async (container: HTMLElement, word: string) =>
   interact(() =>
@@ -36,6 +38,7 @@ const opened = async (calls: unknown, extra: Record<string, unknown> = {}) => {
   await pause(20);
   await choose(view.container, 'Calls');
   await pause(20);
+  await openAllSections(view.container);
   return { client, view };
 };
 

@@ -6,7 +6,18 @@
  *
  * Every state has a sentence: reading, partial, unreadable, no events yet, refused. Nothing is drawn for a number that is not known.
  */
-import { DataViewSwitch, isWhole, SegmentedChoice, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
+import {
+  DataViewSwitch,
+  Fold,
+  FoldControls,
+  FoldPage,
+  isWhole,
+  revealFold,
+  SegmentedChoice,
+  type TimelineWindow,
+  useFoldDrawn,
+  windowOnBar,
+} from '@ferretry/app/ui';
 import { useFerretWorkspace } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CallRow, TimeAnalysis, TimeSpan, TimeTurn } from '../../../contract/index.ts';
@@ -17,7 +28,8 @@ import { usdText } from '../context/format.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { CallsView } from './calls-view.tsx';
 import { PackView } from './pack-view.tsx';
-import { Section } from './time-section.tsx';
+import { KindFilter } from './kind-filter.tsx';
+import { countedMs, type LeftOut, NOTHING_LEFT_OUT, notCountedLine, START_LEFT_OUT } from './left-out.ts';
 import { DearestTurns, LongestWaits } from './time-lists.tsx';
 import {
   costAxisLength,
@@ -28,11 +40,18 @@ import {
   durationHeadline,
   spanKey,
   timeRows,
+  timelineSummary,
   type TimeUnit,
+  turnsSummary,
+  waitsSummary,
+  whereSummary,
 } from './time-model.ts';
 import { covers, TimeTimeline } from './time-timeline.tsx';
 import { useTimeAnalysis, useWindowRead } from './use-time.ts';
 import { WhereItWent } from './where-it-went.tsx';
+
+/** The page's folding memory: one per view of Time, on this device (never per ferret). */
+export const TIME_FOLD_PAGE = 'usage-time';
 
 const UNITS = [
   { value: 'time', label: 'Duration' },
@@ -81,6 +100,10 @@ export function TimePanel({
   const [chosen, setChosen] = useState<string | null>(null);
   const [reveal, setReveal] = useState<{ key: string; n: number } | undefined>(undefined);
   const chart = useRef<HTMLDivElement | null>(null);
+  // The kinds of time not counted in the shares and the sentence; idle and "nothing recorded" at the start.
+  const [leftOut, setLeftOut] = useState<LeftOut>(START_LEFT_OUT);
+  // A closed Timeline is not drawn and reads nothing: its finer read waits until it is open.
+  const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
 
   // Whether the Pack choice is offered: the subject has helpers (a number its own Time answer carries).
   const subjectHelpers = analysis !== undefined && analysis.ferret === subject ? analysis.helpers : undefined;
@@ -112,7 +135,7 @@ export function TimePanel({
     ferret,
     unit === 'time' && set !== null ? set : undefined,
     analysis?.computedAt,
-    shown,
+    shown && timelineDrawn,
   );
   const picture = covers(finer, window) ? finer : analysis;
 
@@ -131,10 +154,14 @@ export function TimePanel({
   const clockAt = (offset: number): string =>
     clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, 60 * 60_000, zone));
   const show = (key: string, from: number, to: number, minimum: number): void => {
+    revealFold(TIME_FOLD_PAGE, 'timeline');
     onWindow(windowOnBar({ from, to }, length, minimum));
     setReveal(previous => ({ key, n: (previous?.n ?? 0) + 1 }));
-    chart.current?.scrollIntoView?.({ block: 'center' });
   };
+  // The chart is scrolled to once it is on the page: a section that was closed draws it a moment after the jump opened it.
+  useEffect(() => {
+    if (reveal !== undefined) chart.current?.scrollIntoView?.({ block: 'center' });
+  }, [reveal]);
   const showSpan = (span: TimeSpan): void => show(spanKey(span), span.from, span.to, 1_000);
   // A call tapped in Calls: back to "This ferret", in Duration. It is zoomed to once THAT ferret's own Time has been read afresh
   // (the one on screen before was another view's, another ferret's or an older length).
@@ -146,6 +173,7 @@ export function TimePanel({
     setScope('self');
     setUnit('time');
     setChosen(null);
+    revealFold(TIME_FOLD_PAGE, 'timeline');
     setTapped({ ferret: subject ?? '', row, seen: analysis?.ferret === subject ? analysis?.computedAt : undefined });
   };
   useEffect(() => {
@@ -154,9 +182,9 @@ export function TimePanel({
     if (fresh.ferret !== tapped.ferret || fresh.computedAt === tapped.seen) return;
     const next = windowOnBar({ from: tapped.row.from, to: tapped.row.to }, fresh.wallMs, 1_000);
     setWindows(previous => ({ ...previous, time: isWhole(next, fresh.wallMs) ? null : next }));
+    revealFold(TIME_FOLD_PAGE, 'timeline');
     setReveal(previous => ({ key: `call:${String(tapped.row.offset)}`, n: (previous?.n ?? 0) + 1 }));
     setTapped(undefined);
-    chart.current?.scrollIntoView?.({ block: 'center' });
   }, [tapped, read]);
   const workspace = useFerretWorkspace();
   const openContext = workspace?.shows('context') === true ? () => workspace.showPanel('context') : undefined;
@@ -169,10 +197,19 @@ export function TimePanel({
 
   if (subject === undefined) return <p className="tm-cap">Open a ferret to see where its time went.</p>;
   const sentence = analysis === undefined ? undefined : stateSentence(analysis);
+  const leftOutNow = unit === 'time' ? leftOut : NOTHING_LEFT_OUT;
   const headline =
-    analysis === undefined ? undefined : unit === 'time' ? durationHeadline(analysis) : costHeadline(analysis);
-  const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis) : costRows(analysis);
+    analysis === undefined
+      ? undefined
+      : unit === 'time'
+        ? durationHeadline(analysis, leftOutNow)
+        : costHeadline(analysis);
+  const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis, leftOutNow) : costRows(analysis);
+  const notCounted = analysis === undefined || unit !== 'time' ? undefined : notCountedLine(analysis, leftOutNow);
   const busy = read.kind === 'loading';
+  const elsewhere = analysis === undefined ? [] : backgroundFailures(analysis, rows, leftOutNow);
+  // A command that failed is a problem the closed line says in words, not by colour alone.
+  const failed = rows.reduce((sum, row) => sum + row.failed, 0) + elsewhere.reduce((sum, each) => sum + each.failed, 0);
 
   return (
     <div className="tm" data-time-panel="" ref={ref}>
@@ -255,7 +292,7 @@ export function TimePanel({
           {sentence}
         </p>
       ) : (
-        <>
+        <FoldPage page={TIME_FOLD_PAGE}>
           {/* Only a timeline whose end was not read says so here; a cut price speaks at the cost, a cut turn list at the list. */}
           {analysis.cut.includes('time') ? (
             <p className="tm-warn" data-time-state="">
@@ -272,21 +309,43 @@ export function TimePanel({
               {analysis.cost.why ?? 'This price covers only part of the ferret, so the real cost is higher.'}
             </p>
           ) : null}
-          <Section title="Where it went">
+          {notCounted === undefined ? null : (
+            <p className="tm-cap" data-time-not-counted="">
+              {notCounted}{' '}
+              <button className="tm-link" onClick={() => setLeftOut(NOTHING_LEFT_OUT)} type="button">
+                Count them
+              </button>
+            </p>
+          )}
+          <FoldControls className="mt-3" />
+          <Fold
+            className="mt-4 border-t border-border"
+            id="where"
+            summary={`${whereSummary(rows, notCounted !== undefined)}${failed > 0 ? `, ${String(failed)} failed` : ''}`}
+            summaryTone={failed > 0 ? 'problem' : undefined}
+            title="Where it went"
+          >
+            {unit === 'time' ? <KindFilter analysis={analysis} leftOut={leftOut} onChange={setLeftOut} /> : null}
             <WhereItWent
-              elsewhere={backgroundFailures(analysis, rows)}
+              elsewhere={elsewhere}
               chosen={chosen}
               onChoose={setChosen}
               rows={rows}
               spell={unit === 'time' ? formatDuration : usdText}
-              total={unit === 'time' ? wall : analysis.cost.usdMicros}
+              total={unit === 'time' ? countedMs(analysis, leftOutNow) : analysis.cost.usdMicros}
             />
-          </Section>
-          <Section title="Timeline">
+          </Fold>
+          <Fold
+            className="mt-2 border-t border-border"
+            id="timeline"
+            summary={timelineSummary(analysis, unit)}
+            title="Timeline"
+          >
             <div ref={chart}>
               <TimeTimeline
                 analysis={analysis}
                 dimGroup={chosen}
+                leftOut={leftOutNow}
                 onWindow={onWindow}
                 partial={analysis.cut.includes('time')}
                 picture={picture ?? analysis}
@@ -296,20 +355,30 @@ export function TimePanel({
                 zone={zone}
               />
             </div>
-          </Section>
-          <Section title={unit === 'time' ? 'Longest waits' : 'Dearest turns'}>
-            {unit === 'time' ? (
+          </Fold>
+          {unit === 'time' ? (
+            <Fold
+              className="mt-2 border-t border-border"
+              id="waits"
+              summary={waitsSummary(analysis)}
+              title="Longest waits"
+            >
               <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />
-            ) : (
-              <>
-                <DearestTurns clock={offset => clockAt(offset)} onShow={showTurn} turns={dearestTurns(analysis, 10)} />
-                {analysis.cut.includes('turns') ? (
-                  <p className="tm-cap">From the newest {analysis.turns.length} turns.</p>
-                ) : null}
-              </>
-            )}
-          </Section>
-        </>
+            </Fold>
+          ) : (
+            <Fold
+              className="mt-2 border-t border-border"
+              id="turns"
+              summary={turnsSummary(analysis)}
+              title="Dearest turns"
+            >
+              <DearestTurns clock={offset => clockAt(offset)} onShow={showTurn} turns={dearestTurns(analysis, 10)} />
+              {analysis.cut.includes('turns') ? (
+                <p className="tm-cap">From the newest {analysis.turns.length} turns.</p>
+              ) : null}
+            </Fold>
+          )}
+        </FoldPage>
       )}
     </div>
   );

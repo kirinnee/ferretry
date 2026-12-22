@@ -3,7 +3,16 @@
  * that started it); Token cost is the same pack on its side, a bar as wide as the ferret and everything under it. Under both, a
  * table that becomes rows on a phone; Cool adds who handed what to whom, from what Ferrets knows and nothing else.
  */
-import { clampWindow, isWhole, TimelineChart, type TimelineWindow, useDataView } from '@ferretry/app/ui';
+import {
+  clampWindow,
+  Fold,
+  FoldControls,
+  FoldPage,
+  isWhole,
+  TimelineChart,
+  type TimelineWindow,
+  useDataView,
+} from '@ferretry/app/ui';
 import { useCallback, useMemo, useState } from 'react';
 import type { TimePack } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
@@ -16,11 +25,13 @@ import {
   durationHeadline,
   durationLanes,
   handoffDiagram,
+  handoffSummary,
   nameList,
   type PackCost,
   packRows,
+  packTableSummary,
+  packTimelineSummary,
 } from './pack-model.ts';
-import { Section } from './time-section.tsx';
 import type { TimeUnit } from './time-model.ts';
 import { usePackAnalysis } from './use-time.ts';
 
@@ -196,54 +207,67 @@ export function PackView({
   const headline = unit === 'time' ? durationHeadline(pack) : costHeadline(pack);
   const unreadable = pack.lanes.filter(lane => lane.status === 'unreadable');
   return (
-    <div data-time-pack="">
-      {read.kind === 'ready' && read.since !== undefined ? (
-        <p className="tm-mut" data-time-stale="">
-          Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+    <FoldPage page="usage-time-pack">
+      <div data-time-pack="">
+        {read.kind === 'ready' && read.since !== undefined ? (
+          <p className="tm-mut" data-time-stale="">
+            Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+          </p>
+        ) : null}
+        {pack.note === undefined ? null : (
+          <p className="tm-warn" data-time-state="">
+            {pack.note}
+          </p>
+        )}
+        {unreadable.map(lane => (
+          <p className="tm-cap" key={lane.ferret}>
+            {lane.name} could not be read, so it has no bars and no cost.
+          </p>
+        ))}
+        <p className="tm-say" data-time-say="">
+          {headline.say}
         </p>
-      ) : null}
-      {pack.note === undefined ? null : (
-        <p className="tm-warn" data-time-state="">
-          {pack.note}
-        </p>
-      )}
-      {unreadable.map(lane => (
-        <p className="tm-cap" key={lane.ferret}>
-          {lane.name} could not be read, so it has no bars and no cost.
-        </p>
-      ))}
-      <p className="tm-say" data-time-say="">
-        {headline.say}
-      </p>
-      <p className="tm-sub">{headline.sub}</p>
-      <Section title="Lead and sub-ferrets">
-        <TimelineChart
-          formatAxis={offset =>
-            unit === 'cost'
-              ? usdText(offset)
-              : clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, window.to - window.from, zone))
-          }
-          formatSpan={unit === 'cost' ? usdText : formatDuration}
-          idle="Point at a bar or tap it."
-          lanes={unit === 'time' ? time : (cost?.lanes ?? [])}
-          legend={unit === 'time'}
-          length={length}
-          {...(unit === 'time' ? { minSpan: MIN_SPAN_MS } : {})}
-          onWindow={onWindow}
-          title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
-          window={window}
-          {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
-          {...(unit === 'cost' ? { overview: false as const } : {})}
-        />
-      </Section>
-      {cool && unit === 'time' ? (
-        <Section title="Who handed what to whom">
-          <Handoffs clock={offset => clock(offset)} pack={pack} />
-        </Section>
-      ) : null}
-      <Section title="As a table">
-        <PackTable open={open} pack={pack} />
-      </Section>
-    </div>
+        <p className="tm-sub">{headline.sub}</p>
+        <FoldControls className="mt-3" />
+        <Fold
+          className="mt-4 border-t border-border"
+          id="lanes"
+          summary={packTimelineSummary(pack, unit)}
+          title="Lead and sub-ferrets"
+        >
+          <TimelineChart
+            formatAxis={offset =>
+              unit === 'cost'
+                ? usdText(offset)
+                : clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, window.to - window.from, zone))
+            }
+            formatSpan={unit === 'cost' ? usdText : formatDuration}
+            idle="Point at a bar or tap it."
+            lanes={unit === 'time' ? time : (cost?.lanes ?? [])}
+            legend={unit === 'time'}
+            length={length}
+            {...(unit === 'time' ? { minSpan: MIN_SPAN_MS } : {})}
+            onWindow={onWindow}
+            title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
+            window={window}
+            {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
+            {...(unit === 'cost' ? { overview: false as const } : {})}
+          />
+        </Fold>
+        {cool && unit === 'time' ? (
+          <Fold
+            className="mt-2 border-t border-border"
+            id="handoffs"
+            summary={handoffSummary(pack)}
+            title="Who handed what to whom"
+          >
+            <Handoffs clock={offset => clock(offset)} pack={pack} />
+          </Fold>
+        ) : null}
+        <Fold className="mt-2 border-t border-border" id="table" summary={packTableSummary(pack)} title="As a table">
+          <PackTable open={open} pack={pack} />
+        </Fold>
+      </div>
+    </FoldPage>
   );
 }

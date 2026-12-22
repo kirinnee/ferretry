@@ -27,12 +27,14 @@ import { SelectBox } from '@ferretry/app/ui';
 import { render, RouterProvider, run, runAsync } from '@ferretry/app/testing';
 import { DaemonResponseError } from '../support/shell.ts';
 import { dayAggregate, rawResponse, rawRow } from '../support/analytics-rows.ts';
+import { startClosed } from '../support/folds.ts';
 
 /** The reads these suites inject are their own; a call that reached this client is a failure. */
 const noClient = fakeClient({});
 
 const renderers: ReactTestRenderer[] = [];
 beforeEach(ownDomAtAppOrigin);
+startClosed();
 
 afterEach(() => {
   act(() => {
@@ -45,8 +47,26 @@ const mount = (element: ReactElement): ReactTestRenderer => {
   renderers.push(renderer);
   return renderer;
 };
-const settle = async (): Promise<void> => {
+const pass = async (): Promise<void> => {
   for (let index = 0; index < 4; index += 1) await runAsync(async () => await Promise.resolve());
+};
+/** Every section starts closed: a person opens them with the page's one "Open all", and these suites read what is inside. */
+const openEverything = async (): Promise<void> => {
+  for (const renderer of renderers) {
+    const button = renderer.root.findAll(
+      node => node.type === 'button' && node.props['data-fold-open-all'] !== undefined,
+    )[0];
+    if (button === undefined || textOf(button) !== 'Open all') continue;
+    await runAsync(async () => {
+      button.props.onClick();
+      await Promise.resolve();
+    });
+  }
+};
+const settle = async (): Promise<void> => {
+  await pass();
+  await openEverything();
+  await pass();
 };
 /** Every text node in the rendered tree, concatenated: JSX interpolation splits a phrase across children. */
 const textOf = (node: unknown): string => {

@@ -6,17 +6,21 @@ import { DaemonCallError } from '../../../app/shell.ts';
 import { fakeClient, type RecordedCall, refusingClient } from './support/client.ts';
 import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 import { pageClock } from './support/page-clock.ts';
+import { openAllSections, startClosed } from './support/folds.ts';
 
 const ROUTE = 'GET /v1/ferrets/:ferretId/time';
 const text = (container: HTMLElement): string => container.textContent ?? '';
 // The page's timers run on a hand-moved clock: a debounce or a settle costs no real time.
 const clock = pageClock();
 const pause = (ms: number) => clock.wait(ms);
+startClosed();
 
 const open = async (answer: (call: RecordedCall) => unknown) => {
   const client = fakeClient({ [ROUTE]: answer });
   const view = await mount(<TimePanel client={client} subject={FERRET} />);
   await pause(20);
+  // Every section starts closed: a person opens them with the page's "Open all".
+  await openAllSections(view.container);
   return { client, view };
 };
 const click = (container: HTMLElement, selector: string) =>
@@ -89,6 +93,7 @@ describe('usage#0 Time page (ferret.side)', () => {
   it('switches to Token cost: the total, the turns and what long waits cost, then the dearest turns', async () => {
     const { view } = await open(() => timeAnalysis());
     await click(view.container, '[data-segment="cost"]');
+    await openAllSections(view.container);
     const shown = text(view.container);
     expect(shown).toContain('$3.35 in 4 turns. $0.68 of it was paid because of long waits.');
     expect(shown).toContain('Cache rebuilt after a long wait');
@@ -151,6 +156,7 @@ describe('usage#0 Time page (ferret.side)', () => {
     const turnsCut = await open(() => ({ ...base, status: 'partial', cut: ['turns'], turnsTotal: 300 }));
     expect(text(turnsCut.view.container)).not.toContain('were read. The rest is not counted yet');
     await click(turnsCut.view.container, '[data-segment="cost"]');
+    await openAllSections(turnsCut.view.container);
     expect(text(turnsCut.view.container)).toContain('From the newest 4 turns.');
     await turnsCut.view.unmount();
   });
@@ -159,6 +165,7 @@ describe('usage#0 Time page (ferret.side)', () => {
     const base = timeAnalysis();
     const { view } = await open(() => ({ ...base, cut: ['turns'], turnsTotal: 300 }));
     await click(view.container, '[data-segment="cost"]');
+    await openAllSections(view.container);
     expect(text(view.container)).toContain('From the newest 4 turns.');
     await view.unmount();
   });
