@@ -10,8 +10,8 @@ import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
 import { CodexProtocolConnections } from '../../daemon/adapters/protocol-threads.ts';
 import { appServerSocketPath, protocolPaneCommand, remoteAddress } from '../../daemon/lib/app-server/launch.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
+import { binary, skipSit } from '../support/sit-binary.ts';
 
-const binary = process.env.CODEX_SIT_BINARY;
 async function until(what: string, condition: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = AbortSignal.timeout(30_000);
   while (!(await condition())) {
@@ -89,7 +89,7 @@ function reply(number: number): Response {
   );
 }
 
-test.skipIf(binary === undefined)(
+test.skipIf(skipSit)(
   'pinned 0.170 streams through the pane app-server into the harness draft, then ends it',
   async () => {
     if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name pinned Codex 0.170.0');

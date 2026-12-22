@@ -98,6 +98,13 @@ if [[ ${mode} == "sit" ]]; then
   [[ -d dist/bin ]] && chmod -R +x dist/bin
   [[ -n ${CLI_BIN:-} ]] && chmod +x "${CLI_BIN}"
   [[ "$(tier_file_count sit)" -eq 0 ]] && empty_tier sit sit
+  # THE PINNED CODEX (config/codex-pin.json): the Codex SIT tests launch it through CODEX_SIT_BINARY and used to skip, with exit 0, where it was unset.
+  # In CI (and wherever CODEX_SIT_REQUIRED=1) it is installed here and a missing one is a red run, never a skip.
+  if [[ -z ${CODEX_SIT_BINARY:-} && (${CI:-} == "true" || ${CODEX_SIT_REQUIRED:-} == "1") ]]; then
+    CODEX_SIT_BINARY="$(bun scripts/ci/pin-codex.ts)" || { echo "❌ the pinned Codex could not be installed (scripts/ci/pin-codex.ts)" >&2 && exit 1; }
+    [[ -n ${CODEX_SIT_BINARY} ]] || { echo "❌ no pinned Codex for this platform: the Codex SIT cannot run here and would skip" >&2 && exit 1; }
+  fi
+  [[ -n ${CODEX_SIT_BINARY:-} ]] && export CODEX_SIT_BINARY
   echo "🧪 Running sit tests..."
   SIT_DRIVER=binary ./scripts/test/swept.sh bun test --config=bunfig.sit.toml "${timeout_flag[@]}"
   echo "✅ sit tests passed"
