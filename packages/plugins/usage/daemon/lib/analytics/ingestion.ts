@@ -67,6 +67,14 @@ interface AnalyticsIngestCandidateSource {
   archived?(): readonly string[] | undefined;
   /** One session's candidate, read on demand: how a never-ingested archived session is brought in. */
   candidate?(sessionId: string): Promise<AnalyticsIngestCandidate | undefined>;
+  /**
+   * Of these stored sessions — the ones a pass is about to forget because the live list and the archive both lack them — the
+   * ones whose folder is REALLY gone (purged, or never held). A session that is not in the answer keeps its row: a record that
+   * could not be loaded at boot is in neither list while its folder is still there. `undefined` is no answer, and keeps them all.
+   * Absent means the source has no such notion, and a session in neither list goes as it always did. A session the live list
+   * names but that is not an ended one (a revive, running again) is never asked about: its row goes as before.
+   */
+  gone?(sessionIds: readonly string[]): Promise<readonly string[] | undefined>;
 }
 
 interface AnalyticsIngestClock {
@@ -261,7 +269,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private waiting: Promise<AnalyticsIngestSummary> | undefined;
   /** When each session's read was last refused, and under which signature. See {@link REFUSAL_RETRY_MS}. */
   private readonly refusals = new Map<string, { readonly signature: string; readonly atMs: number }>();
-  /** When a read of an archived session last gave nothing: see {@link archivedCandidates}. */
+  /** When an archived session was last read without a proven row to show for it: see {@link archivedCandidates}. */
   private readonly archivedMisses = new Map<string, number>();
   /**
    * Passes asked for and not yet finished, including any still queued.
@@ -399,9 +407,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   }
 
   /**
-   * The archived sessions the store does not hold yet, each read once, newest first, at most {@link ARCHIVED_READS_PER_PASS} a
-   * pass; none when the source cannot read one. `left` counts those still owed. A session whose read gave nothing waits
-   * {@link REFUSAL_RETRY_MS} before it is asked again, so one unreadable record never holds the front of the queue.
+   * The archived sessions the store holds no PROVEN row for — none, or one whose transcript could not be read (a harness still
+   * loading, a reader that threw) — each read, newest first, at most {@link ARCHIVED_READS_PER_PASS} a pass; none when the source
+   * cannot read one. `left` counts those still owed. A session read without a proven row to show for it (nothing came back, the
+   * gate refused it, or its transcript was refused) waits {@link REFUSAL_RETRY_MS} before it is asked again, as a live one does,
+   * so one unreadable record never holds the front of the queue. What the map holds is pruned to the sessions still archived.
    */
   private async archivedCandidates(
     archived: readonly string[],
@@ -414,8 +424,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const found: AnalyticsIngestCandidate[] = [];
     let reads = 0;
     let left = 0;
+    const still = new Set(archived);
+    for (const id of this.archivedMisses.keys())
+      if (!still.has(id) || stored.get(id)?.hasUsage === true) this.archivedMisses.delete(id);
     for (const id of archived) {
-      if (stored.has(id) || listed.has(id)) continue;
+      if (stored.get(id)?.hasUsage === true || listed.has(id)) continue;
       const missedAt = this.archivedMisses.get(id);
       if (missedAt !== undefined && nowMs - missedAt < REFUSAL_RETRY_MS) continue;
       if (reads >= ARCHIVED_READS_PER_PASS) {
@@ -423,9 +436,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         continue;
       }
       reads += 1;
+      // Every read is a miss until a pass stores a proven row for it (and the entry goes then): a refused transcript is asked again
+      // after the retry, a nonterminal or unreadable one likewise.
+      this.archivedMisses.set(id, nowMs);
       const candidate = await read.call(this.parts.candidates, id);
-      if (candidate === undefined) this.archivedMisses.set(id, nowMs);
-      else found.push(candidate);
+      if (candidate !== undefined) found.push(candidate);
     }
     return { found, left };
   }
@@ -484,8 +499,21 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     // An archived session's stored row is as true as it was when the session ended: it left the list, not the disk. And when
     // the archive is not known, nothing may be told from "gone": every stored row stays for this pass.
     for (const id of archived ?? stored.keys()) if (stored.has(id)) live.add(id);
+    const going = [...stored.keys()].filter(id => !live.has(id));
+    // Only an id in NEITHER list is asked about: a listed one that is not an ended session (a revive) goes as it always did.
+    const listedIds = new Set(listed.map(each => each.id));
+    const unlisted = going.filter(id => !listedIds.has(id));
+    const answer =
+      unlisted.length === 0 || this.parts.candidates.gone === undefined
+        ? undefined
+        : await this.parts.candidates.gone(unlisted);
+    const kept =
+      this.parts.candidates.gone === undefined
+        ? new Set<string>()
+        : new Set(unlisted.filter(id => !(answer ?? []).includes(id)));
+    const forgotten = going.filter(id => !kept.has(id));
+    for (const id of kept) live.add(id);
     this.admitted = live;
-    const forgotten = [...stored.keys()].filter(id => !live.has(id));
     if (forgotten.length > 0) this.parts.store.forget(forgotten);
 
     const stale = admitted.filter(entry => {

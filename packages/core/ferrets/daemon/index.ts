@@ -15,7 +15,7 @@ import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retr
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { wireTails } from './modules/tails.ts';
-import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
+import { archivedSummaryReader, ferretReviver, readFerretDocuments } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
@@ -1275,6 +1275,20 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ingestEvidence: ingestEvidenceOf,
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
         archivedFerrets: () => (hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst() : undefined),
+        // Purged for good, or never held on this machine (no index row and no record on disk); anything unreadable is kept.
+        foldersGone: async ferrets => {
+          if (!(hydrated && lineageRead)) return undefined;
+          const gone: FerretId[] = [];
+          for (const ferret of ferrets) {
+            if (registry.lineage.get(ferret)?.purge === 'done') gone.push(ferret);
+            else if (
+              !registry.lineage.has(ferret) &&
+              (await readFerretDocuments(kernel.state, ferret)).kind === 'absent'
+            )
+              gone.push(ferret);
+          }
+          return gone;
+        },
         loginTimeline: loginTimelineOf,
         // What live panes prove about their logins, read from the session documents each time and kept nowhere.
         paneLimits: async () =>

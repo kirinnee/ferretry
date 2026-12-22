@@ -5,6 +5,7 @@ import ferrets from '@ferretry/core-ferrets/daemon';
 import { FakeHarness, FakeRunner } from '@ferretry/core-ferrets/contract/testing';
 import {
   ArchiveKeeps,
+  FerretFiles,
   type ArchiveKeepSource,
   Harnesses,
   Runners,
@@ -141,5 +142,18 @@ describe('Insights keep an archived ferret', () => {
     await settle(h);
     expect(await rows(h, id)).toBe(0);
     await h.stop();
+  });
+
+  test('a ferret whose record could not be loaded at boot keeps its row: it is in neither list, its folder is there', async () => {
+    const h = await world();
+    const id = await endedFerret(h, 'aniya');
+    expect(await rows(h, id)).toBe(1);
+    h.state('ferrets').plant(FerretFiles, '{not json', id);
+
+    const again = await h.restart();
+    expect((await again.request('GET', '/v1/ferrets')).json<{ id: string }[]>().map(each => each.id)).not.toContain(id);
+
+    expect(await rows(again, id)).toBe(1);
+    await again.stop();
   });
 });
