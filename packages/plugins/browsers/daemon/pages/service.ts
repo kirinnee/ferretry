@@ -173,6 +173,8 @@ export interface BrowserActOptions {
 /** Told when a page of a session closes, whoever closed it (a tool, the toolbar, the session's end, the browser stopping). */
 export interface BrowserPageClosed {
   closed(sessionId: string, pageId: string, lifetime?: string): void;
+  /** A page of a session changed its title, address or icon (the worker said so); the daemon half publishes `PageChanged` `updated`. */
+  changed?(sessionId: string, pageId: string): void;
 }
 
 /** The ferrets the browser serves: whether one exists, and the spoken name a page is grouped under (Ferrets' own). */
@@ -872,6 +874,18 @@ export class BrowserSessionService implements BrowserSubsystem {
         const page = run.seen.get(pageId);
         if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
         void this.reconcileClose(run, pageId).catch(() => undefined);
+      });
+      driver.onPageChanged?.(pageId => {
+        const run = this.run;
+        if (run === undefined || run.closed || run.driver !== driver || run.closedPages.has(pageId)) return;
+        const page = run.seen.get(pageId);
+        const owner = page === undefined ? undefined : this.ownerOf(run, page);
+        if (owner === undefined) return;
+        try {
+          this.pageClosed?.changed?.(owner, pageId);
+        } catch {
+          // A wake-up only: the port is the truth.
+        }
       });
       const initial = pageOf(await driver.location());
       const snapshot = { ...initial, pages: initial.pages.filter(page => !closedPages.has(page.id)) };

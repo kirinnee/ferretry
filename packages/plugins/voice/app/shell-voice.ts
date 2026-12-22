@@ -24,6 +24,8 @@
  *   - browserFetch / DaemonFetch, browserClipboardWriter, clockOfInstant ... short copies
  */
 
+import { ConfigChanged, HELD_SAVE_WORDS, waitingChangeWords } from '@ferretry/kernel/contract';
+export { HELD_SAVE_WORDS };
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createContext, createElement, type ReactNode, useContext } from 'react';
 import { z } from 'zod';
@@ -80,7 +82,7 @@ export const daemonConnection = (input: {
 // ─── the plugin client ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The only client capability this half uses. */
-export type VoicePluginClient = Pick<PluginClient, 'call' | 'socket'>;
+export type VoicePluginClient = Pick<PluginClient, 'call' | 'socket'> & Partial<Pick<PluginClient, 'subscribe'>>;
 
 /** The refusal the shell's generated client throws (`DaemonCallError` in `@ferretry/app`): a status, a code, a sentence. */
 interface CallRefusal {
@@ -233,6 +235,11 @@ export const MIN_SECRET_VALUE_LENGTH = 8;
 export interface IFyApiClient {
   /** Conversation's history read: a session's newest events (stand-in; the plugin client carries it). */
   history(sessionId: string, after?: number, limit?: number): Promise<readonly FyEvent[]>;
+  /**
+   * Calls `listener` when the kernel says this plugin's file `path` (under `config/`) moved: written, held for the owner, confirmed,
+   * discarded, broken or fixed. The frame carries no text, so the caller reads the file again. Absent when the client cannot listen.
+   */
+  onFileChanged?(path: string, listener: () => void): () => void;
   request<T>(
     path: string,
     schema: { parse(value: unknown): T },
@@ -270,6 +277,14 @@ export function apiClientOver(client: VoicePluginClient): IFyApiClient {
     // GAP: a session's history is Conversation's read, and no package this one declares exposes it yet, so the fallback
     // context read finds nothing. The page-held transcript (`readConversation`) is the context source that works.
     history: async () => [],
+    ...(client.subscribe === undefined
+      ? {}
+      : {
+          onFileChanged: (path: string, listener: () => void) =>
+            (client.subscribe as NonNullable<VoicePluginClient['subscribe']>)(ConfigChanged, frame => {
+              if (frame.plugin === 'voice' && frame.path === path) listener();
+            }),
+        }),
     request: async (path, schema, init, timeoutMs) => {
       try {
         const parsed = init?.body === undefined ? undefined : (JSON.parse(init.body) as unknown);
@@ -383,11 +398,26 @@ import { parseFerretryNotice, parseHandoffPointer, parsePeerEnvelope } from '../
 /** The header a configuration write names the digest it was edited from in (the plugin client carries it as `etag`). */
 const CONFIG_IF_MATCH_HEADER = 'if-match';
 
-const ConfigFileReadSchema = z.looseObject({ text: z.string(), etag: z.string() });
+/** `state` is `pending` while the file holds a change for the owner's confirm (the text on disk is then NOT what is in effect). */
+const ConfigFileReadSchema = z.looseObject({ text: z.string(), etag: z.string(), state: z.string().optional() });
 const ConfigFileWriteSchema = z.looseObject({
   outcome: z.enum(['applied', 'pending']),
   pending: z.looseObject({ changes: z.array(z.string()) }).optional(),
 });
+
+/**
+ * What a form says when its save is held: the kernel's own words (`waitingChangeWords`, one place for every surface), made from
+ * the sentences the daemon gave. A held sentence of this plugin ends with a full stop and the words add their own, so the stop
+ * is taken off first (never "..").
+ */
+export const heldSaveWords = (changes: readonly string[] | undefined, joined = false): string =>
+  waitingChangeWords(
+    (changes ?? []).map(change => change.replace(/\.$/u, '')),
+    joined,
+  );
+
+/** True while the file holds a change for the owner's confirm: its text on disk is then not what is in effect. */
+export const fileIsPending = (read: { readonly state?: string | undefined }): boolean => read.state === 'pending';
 export type ConfigFileRead = z.infer<typeof ConfigFileReadSchema>;
 export type ConfigFileWrite = z.infer<typeof ConfigFileWriteSchema>;
 

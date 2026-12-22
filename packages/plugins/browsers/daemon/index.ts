@@ -395,11 +395,16 @@ export function buildBrowsers(
     { now: () => kernel.clock.nowMs() },
   );
   // One service per identity (each its own Chrome, idle clock and page list), behind the one surface the rest of Browsers uses.
-  const closedPages = forgetsClosedPages(control, (sessionId, pageId, lifetime) => {
-    identities.closed(pageId, lifetime);
-    viewerScope.revoke(sessionId, pageId);
-    kernel.events.publish(PageChanged, { ferret: sessionId, page: pageId, change: 'closed' });
-  });
+  const closedPages = {
+    ...forgetsClosedPages(control, (sessionId, pageId, lifetime) => {
+      identities.closed(pageId, lifetime);
+      viewerScope.revoke(sessionId, pageId);
+      kernel.events.publish(PageChanged, { ferret: sessionId, page: pageId, change: 'closed' });
+    }),
+    // A page's title, address or icon moved (the worker said so): the app reads again, and the record carries none of them.
+    changed: (sessionId: string, pageId: string): void =>
+      kernel.events.publish(PageChanged, { ferret: sessionId, page: pageId, change: 'updated' }),
+  };
   const pages = new IdentityBrowsers({
     make: (identity, quota) =>
       new BrowserSessionService(

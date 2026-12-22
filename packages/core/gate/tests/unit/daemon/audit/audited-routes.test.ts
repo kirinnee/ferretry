@@ -191,6 +191,32 @@ describe('PATCH /v1/ferrets/agent-control is told like PUT /v1/config/file: one 
   });
 });
 
+describe('PATCH /v1/usage/budget is told like PUT /v1/config/file: one entry, names only', () => {
+  test('a save of one login’s budget is fleet.configured with action budget-save, and nothing from the body or the answer', async () => {
+    const declared = await declaredRoutes();
+    expect(declared.get('PATCH /v1/usage/budget')).toEqual({ records: true });
+    const rule = AUDITED_ROUTES.find(entry => entry.method === 'PATCH' && entry.path === '/v1/usage/budget');
+    expect(rule?.event).toBe('fleet.configured');
+    expect(rule?.detail).toEqual({ action: 'budget-save' });
+    const draft = recordedCallDraft({
+      ...told('PATCH', '/v1/usage/budget', {}),
+      response: {
+        status: 200,
+        headers: new Map(),
+        body: JSON.stringify({
+          budgets: { 'secret-login': { daily: { hard: 4242 } } },
+          waiting: ['SECRET words of a ferret'],
+        }),
+      },
+    } as RecordedCall);
+    expect(draft?.event).toBe(auditKind('fleet.configured'));
+    expect(draft?.detail).toMatchObject({ action: 'budget-save' });
+    expect(JSON.stringify(draft)).not.toContain('SECRET');
+    expect(JSON.stringify(draft)).not.toContain('secret-login');
+    expect(JSON.stringify(draft)).not.toContain('4242');
+  });
+});
+
 describe('every route that changes the secret store is audited (a delete once left no record)', () => {
   const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
   /** Mutations under `/v1/secrets`; the named owner reveal uses POST to select a read, and records in its holder. */

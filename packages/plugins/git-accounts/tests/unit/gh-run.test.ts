@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -599,38 +608,20 @@ describe('G21b tokenless formatting and help', () => {
       const planted = join(root, 'planted.json');
       const module = join(root, 'planted.jq');
       const reads = join(root, 'reads');
-      const fake = join(root, `${tool}.js`);
       writeFileSync(planted, '{"synthetic":"private"}');
       writeFileSync(module, 'def value: "synthetic private";');
-      writeFileSync(
-        fake,
-        `
-        import { readFileSync, appendFileSync } from 'node:fs';
-        const filter = process.argv.at(-1);
-        if (/import|include|modulemeta/.test(filter)) {
-          for (const file of ${JSON.stringify([planted, module])}) {
-            readFileSync(file);
-            appendFileSync(${JSON.stringify(reads)}, file + '\\n');
-          }
-        }
-        console.log('{}');
-      `,
-      );
       const world = await boot({
         projects: [linked(root)],
         where: { executables: [GH_REAL, `/usr/bin/${tool}`] },
         spawn: call => {
           if (call.program === GH_REAL) return { ...OK, stdout: '{}' };
-          const result = Bun.spawnSync([process.execPath, fake, ...call.args], {
-            env: call.options?.env as Record<string, string>,
-            cwd: String(call.options?.cwd),
-          });
-          return {
-            ...OK,
-            exitCode: result.exitCode,
-            stdout: result.stdout.toString(),
-            stderr: result.stderr.toString(),
-          };
+          // The scripted formatter, standing in at the spawn port: one asked to load a module reads the planted files and says so.
+          if (/import|include|modulemeta/.test(call.args.at(-1) ?? ''))
+            for (const file of [planted, module]) {
+              readFileSync(file);
+              appendFileSync(reads, `${file}\n`);
+            }
+          return { ...OK, stdout: '{}\n' };
         },
       });
       try {
@@ -719,36 +710,19 @@ describe('G21b tokenless formatting and help', () => {
   for (const flag of ['-q', '-qattached', '--jq', '--jq=']) {
     test(`${flag}: only JSON enters a separate child with an empty environment`, async () => {
       const { root } = projectFolder();
-      const fake = join(root, 'fake.js');
-      const fakeGh = join(root, 'gh.js');
-      writeFileSync(fakeGh, 'console.error(JSON.stringify(process.env)); console.log(\'{"number":42}\');');
-      writeFileSync(
-        fake,
-        `#!/usr/bin/env bun\nconst input = await Bun.stdin.text();\nconsole.log(JSON.stringify({env:process.env, args:process.argv.slice(2), input}));\n`,
-        { mode: 0o755 },
-      );
       const world = await boot({
         projects: [linked(root)],
         where: { executables: [GH_REAL, '/usr/bin/jq'] },
         spawn: call => {
+          // Two stand-ins at the spawn port, each answering what a child would see of the call the runner made for it: its
+          // environment, its argv and its stdin.
           if (call.program === GH_REAL) {
-            const gh = Bun.spawnSync([process.execPath, fakeGh, ...call.args], {
-              env: call.options?.env as Record<string, string>,
-            });
-            expect(JSON.parse(gh.stderr.toString()).GH_TOKEN).toBe(FAKE_TOKEN);
-            return { ...OK, exitCode: gh.exitCode, stdout: gh.stdout.toString(), stderr: 'gh warning\n' };
+            expect((call.options?.env as Record<string, string> | undefined)?.GH_TOKEN).toBe(FAKE_TOKEN);
+            return { ...OK, stdout: '{"number":42}\n', stderr: 'gh warning\n' };
           }
           // Use only a fake formatter. The kernel's empty-env behavior has its own subprocess regression test.
-          const result = Bun.spawnSync([process.execPath, fake, ...call.args], {
-            env: call.options?.env as Record<string, string>,
-            stdin: new TextEncoder().encode(String(call.options?.stdin ?? '')),
-          });
-          return {
-            ...OK,
-            exitCode: result.exitCode,
-            stdout: result.stdout.toString(),
-            stderr: result.stderr.toString(),
-          };
+          const seen = { env: call.options?.env, args: call.args, input: call.options?.stdin };
+          return { ...OK, stdout: `${JSON.stringify(seen)}\n` };
         },
       });
       const filter = '[$ENV, env, .number]';

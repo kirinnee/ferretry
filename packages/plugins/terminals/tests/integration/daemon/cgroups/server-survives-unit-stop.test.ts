@@ -48,6 +48,16 @@ const scopeOf = (pid: number): string =>
     .split('/')
     .at(-1) ?? '';
 
+/** The host's user manager may say NeedDaemonReload (the reaper's `revert --no-reload` sets it for every unit); any other stderr line still fails. */
+const withoutReloadWarning = (stderr: string): string =>
+  stderr
+    .split('\n')
+    .filter(
+      line => !/^Warning: The unit file, source configuration file or drop-ins of .* changed on disk\./u.test(line),
+    )
+    .join('\n')
+    .trim();
+
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -122,7 +132,10 @@ describe('stopping the unit the terminal server was born in', () => {
     await Bun.sleep(1500);
 
     // Assert
-    should({ stop: stopped.exitCode, stderr: stopped.stderr.toString().trim() }).deepEqual({ stop: 0, stderr: '' });
+    should({ stop: stopped.exitCode, stderr: withoutReloadWarning(stopped.stderr.toString()) }).deepEqual({
+      stop: 0,
+      stderr: '',
+    });
     should(state).equal('inactive');
     should(alive(seen.pane)).be.true();
     should(alive(seen.server)).be.true();

@@ -526,7 +526,7 @@ describe('fy machine set (V-0316)', () => {
     await setAgentControl(deps, ['settings', 'off'], false);
     should(
       text().indexOf(
-        'Taken out of what was waiting, it never took effect: "agents may now control Ferretry settings".',
+        'Taken out of what was waiting, it never took effect: “agents may now control Ferretry settings”.',
       ),
     ).equal(0);
     should(text()).containEql('no longer use settings');

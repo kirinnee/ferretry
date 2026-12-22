@@ -14,7 +14,6 @@
 45	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
 58	packages/plugins/codex/tests/integration/fork-rollouts.test.ts
 96	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
-33	packages/plugins/terminals/tests/integration/daemon/jobs/job-hardening.test.ts
 58	packages/plugins/voice/tests/unit/app/use-auto-read.test.tsx
 36	packages/plugins/voice/tests/unit/daemon/stream-reply.test.ts
 125	packages/plugins/voice/tests/unit/daemon/stream-session.test.ts

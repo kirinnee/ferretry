@@ -238,7 +238,13 @@ describe('the Voice app half', () => {
   test('S-0281 S-0518 S-0481 S-0528 VoiceCleanupView (rendered through VoiceCleanupSettings with injected state) offers Off, Fix and Polish', async () => {
     const container = await show(
       <VoiceCleanupSettings
-        state={{ cleanup: DEFAULT_VOICE_CLEANUP, loaded: true, save: async () => ({ kind: 'applied' }) }}
+        state={{
+          cleanup: DEFAULT_VOICE_CLEANUP,
+          loaded: true,
+          waiting: null,
+          readProblem: null,
+          save: async () => ({ kind: 'applied' }),
+        }}
       />,
     );
     for (const label of ['Off', 'Fix mistakes only', 'Polish']) expect(text(container)).toContain(label);
