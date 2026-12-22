@@ -63,11 +63,13 @@ static_parts=(format gates build)
 run_static() {
   local status=0
   ./scripts/ci/parallel.sh coverage/ci/quick/static "${limit}" ./scripts/ci/quick.sh --part -- "${static_parts[@]}" || status=1
+  # `typecheck` and then `guards`, each ALONE after the pool: tsc peaks at 10-11 GB cold and was OOM-killed (exit 137) beside the build twice.
+  ./scripts/ci/parallel.sh coverage/ci/quick/static/typecheck 1 ./scripts/ci/quick.sh --part -- typecheck || status=1
   ./scripts/ci/parallel.sh coverage/ci/quick/static/guards 1 ./scripts/ci/quick.sh --part -- guards || status=1
   return "${status}"
 }
 if [[ ${1:-} == --static ]]; then
-  [[ ${dry_run} == 1 ]] && echo "DRY RUN static parts: ${static_parts[*]} guards" && exit 0
+  [[ ${dry_run} == 1 ]] && echo "DRY RUN static parts: ${static_parts[*]} typecheck guards" && exit 0
   run_static
   exit $?
 fi
@@ -150,6 +152,9 @@ fi
 [[ -z ${only_job} ]] || exit "${status}"
 mkdir -p coverage/ci/quick
 bun scripts/ci/unit-timings.ts || status=1
+# THE 30-SECOND FILE GATE over this run's own JUnit reports: a new file the committed table has never measured is caught on its first slow run.
+mapfile -t slow_reports < <(find coverage/unit coverage/scripts -name junit.xml 2>/dev/null | sort)
+if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
 # Judge even a red run: a missing group or uncovered source is reported alongside test failures.
 ./scripts/ci/coverage-ledger.sh unit --groups coverage/unit/groups || status=1
 if [[ ${FY_CI_STATIC_JOB:-} != 1 ]]; then

@@ -751,3 +751,38 @@ test('guard: a train proof never rescues a gate that failed, said run=true, or a
     }).status,
   ).toBe(1);
 });
+
+const greenNight = (t: ReturnType<typeof setup>) => {
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+};
+
+test('a red perf tier makes an otherwise green night red, and says so in the issue', () => {
+  const t = setup();
+  greenNight(t);
+  const result = t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_PERF_RESULT: 'failure' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('performance tests: failure');
+  expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
+});
+
+test('a green or skipped perf tier changes nothing', () => {
+  for (const perf of ['success', 'skipped', '']) {
+    const t = setup();
+    greenNight(t);
+    expect(t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_PERF_RESULT: perf }).status).toBe(0);
+  }
+});
+
+test('a red night is assigned to the named owner: on a new issue and on one already open', () => {
+  const fresh = setup();
+  writeFileSync(join(fresh.parts, 'shard-1.log'), '');
+  fresh.run(['verdict', fresh.parts, 'failure'], { FY_NIGHTLY_OWNER: 'night-owner' });
+  expect(fresh.calls().find(call => call.startsWith('issue create'))).toContain('--assignee night-owner');
+  const open = setup();
+  writeFileSync(join(open.parts, 'shard-1.log'), '');
+  writeFileSync(join(open.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  open.run(['verdict', open.parts, 'failure'], { FY_NIGHTLY_OWNER: 'night-owner' });
+  expect(open.calls().some(call => call.startsWith('issue edit 7 --add-assignee night-owner'))).toBe(true);
+});

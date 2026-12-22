@@ -58,6 +58,8 @@ gates)
   ./scripts/ci/pre-commit.sh "${part}"
   ;;
 build) ./scripts/ci/build-checks.sh ;;
+# `tsc` ALONE (peak 10-11 GB cold): run after the static pool has finished, never beside the build or the other hooks.
+typecheck) ./scripts/ci/pre-commit.sh typecheck ;;
 # The repository tooling's own tests: the registry generator and the 5.0 checks' planted-violation tests
 # (scripts/gen/tests, scripts/gen/today). They live outside packages/, so no unit group collects them.
 scripts-*)

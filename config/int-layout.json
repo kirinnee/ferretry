@@ -1,0 +1,28 @@
+{
+  "groups": 24,
+  "jobs": ["a", "b", "c", "d"],
+  "movable": ["^packages/app/tests/integration/", "/tests/integration/app/"],
+  "heavySeconds": 280,
+  "wholeFolders": ["packages/core/ferrets/tests/integration/daemon/"],
+  "together": [
+    {
+      "why": "These bind the fixed ports 7488 and 7489 (a connector file picks one by pid): relocate move-machine, access pair-replaced, connector real-daemon, the app durian worker and the agenda folder: two of them in different groups of one part died with EADDRINUSE.",
+      "members": [
+        "packages/plugins/agenda/",
+        "packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts",
+        "packages/plugins/access/tests/integration/app/pair-replaced.visual.test.ts",
+        "packages/plugins/connector/tests/integration/real-daemon-app.test.ts",
+        "packages/app/tests/integration/durian-worker-dev.test.ts"
+      ]
+    },
+    {
+      "why": "The second fixed-port family (7490 and 7491): connections pair-again card and the two browsers capture Chrome files.",
+      "members": [
+        "packages/plugins/connections/tests/integration/app/pair-again-card.visual.test.ts",
+        "packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts",
+        "packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts"
+      ]
+    }
+  ],
+  "spread": ["packages/core/ferrets/tests/integration/daemon/", "packages/core/ferrets/"]
+}

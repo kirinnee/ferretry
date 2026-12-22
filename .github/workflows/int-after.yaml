@@ -49,6 +49,18 @@ name: Integration (5.0-after)
 # workflow. This file has no deploy, no release of a version and no secret: `contents: read`, and `issues: write` (and `actions: read`, to see a newer run) on `verdict` alone, and
 # Release listens to the CI workflow on `main` only. The one thing it can publish is the rolling `v5-preview` pre-release: the last job,
 # `preview`, runs only after a green EXECUTED run on `rebuild/5.0-after` and holds `contents: write` (rolling-preview.yaml). ci.yaml's triggers are unchanged: pull requests stay as they were.
+# THE NIGHTLY (owner order 2026-12-21: pull requests run the cheap set, the night runs everything). This file is the 5.0 nightly:
+#   - the visual tests draw their FULL grid (FY_VISUAL_GRID=full: every style, scheme and width) here; a pull request draws one
+#     phone-light and one desktop-dark cell each (the default of the browser test kit's `cells()`);
+#   - the performance tier (`perf` below, scripts/ci/test.sh perf) runs here and on `main`, never on a pull request that is not a
+#     train head, and a red one makes the night red;
+#   - a red night opens or comments on ONE issue assigned to the named owner (FY_NIGHTLY_OWNER, set once below), with the failing
+#     shards, files and the perf result. Change the name there and nowhere else.
+# It cannot use `schedule` (a file on a non-default branch never fires one), so the lane lead dispatches one run a day; the push
+# trigger below still runs it at most once per 2 h window.
+env:
+  FY_NIGHTLY_OWNER: kirinnee
+
 on:
   push:
     branches: [rebuild/5.0-after]
@@ -145,6 +157,8 @@ jobs:
         # Six streams in every part, as ci.yaml's shards: the ferrets package is split over three groups in three parts, so no part holds the 5.4 GB chunk that OOM-killed part b.
         env:
           FY_INT_MAX_STREAMS: '6'
+          # The night draws every cell of every visual test; a pull request draws two.
+          FY_VISUAL_GRID: full
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()
@@ -164,6 +178,43 @@ jobs:
             coverage/ci/int/*.log
             coverage/ci/int/*.tsv
             coverage/ci/int/*.expected
+          if-no-files-found: warn
+
+  # THE PERFORMANCE TIER, nightly: every speed or size budget (bunfig.perf.toml), on a quiet 4x8 beside the shards, as ci.yaml's `perf`
+  # job runs it on `main`. A failing file is re-run ONCE (scripts/ci/perf-tier.sh) and fails the job only if it fails again; the verdict
+  # job reads this job's result.
+  perf:
+    name: Performance Tests
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-4x8-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      - name: Run the perf tier
+        env:
+          FY_CI_PERF_PARALLEL: '2'
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
+      - name: Upload perf results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-results
+          path: coverage/perf/
           if-no-files-found: warn
 
   # THE JUDGE, named "Integration Tests" because that is the job the gate, the guard and the verdict read from a run (a covering
@@ -203,7 +254,7 @@ jobs:
   # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
-    needs: [gate, int-shards, int]
+    needs: [gate, int-shards, int, perf]
     if: ${{ always() && (needs.int.result != 'skipped' || github.event_name == 'push') }}
     concurrency:
       group: ${{ github.workflow }}-verdict
@@ -230,6 +281,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          FY_NIGHTLY_PERF_RESULT: ${{ needs.perf.result }}
       - name: Upload the per-shard file lists
         if: always()
         continue-on-error: true

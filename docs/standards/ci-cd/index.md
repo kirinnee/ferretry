@@ -250,7 +250,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   runner, so those folders are packed as one unit each and `scripts/ci/test-group-owners.test.ts` fails when they are split.
   Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
   (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
-- **Why the integration set is 24 groups in four parts (measured 2026-12-21; the 20-minute final run, card &I39).** The final root run took 47-53 min:
+- **Why the integration set is 24 groups in four parts (measured 2026-12-21; the 20-minute final run, task &I39).** The final root run took 47-53 min:
   integration part b alone was 47.2 min (five groups, then cut to THREE streams after OOM kills of the ferrets chunk), and Quick Checks 17.4 min
   (one 8x16, one unit group of 747 files alone 769 s). CPU was never the limit: too few streams and a few huge serial units were. The int set is
   **four parts of six groups** (`part` a-d, `FY_INT_MAX_STREAMS` 6 in every part): 14,330 s of test time (`config/test-seconds.tsv`) over 24 groups is ~600 s a
@@ -264,6 +264,27 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   (`bun scripts/ci/test-seconds.ts budget int` prints every group and each part's total; `group-files.sh` fails the build past 780 s, naming the group).
   What a part costs in memory is read from `memory-<part>.log`: `bun scripts/ci/int-memory.ts coverage/ci/int/memory-<part>.log` prints each group's peak and
   each part's largest SUM of its groups at once, and exits 1 over 13,000 MB (an 8x16 holds ~13 GB of its 16).
+- **The time gates (owner order 2026-12-21: each segment under 10 minutes, the whole run under 10; target, not yet met).** Three checks
+  run in Static (`scripts/validate/test-tiers.sh`) and read the measured seconds in `config/test-seconds.tsv`:
+  (1) **no test file over 30 s** (`scripts/ci/slow-files.ts`): a file measured over 30 s must be split, given a fake clock, or cut. The files that were
+  already over when the gate landed are in `config/slow-files.txt`, each with a cap it may not grow past; the list is a ratchet (a cut deletes a line,
+  nothing is added, a file that got fast or was deleted is a warning naming its line). `quick.sh --judge` runs the same rule over the run's own JUnit
+  reports, with 1.5x headroom for a listed file, so a NEW slow file the table never measured fails on its first run. (2) **no group over 780 s**
+  (`group-files.sh`, `test-seconds.ts budget <tier>`). (3) **no segment over its minutes** (`scripts/ci/segment-budget.ts`, budgets in `config/ci-budget.json`):
+  a segment's predicted time is its slowest job (the job's groups fitted longest-first onto the runner's slots, plus the setup seconds); the total is the slowest
+  segment plus the judge. `minutes` is the ratchet that FAILS Static (lowered with every cut that lands, never raised without a stated reason);
+  `targetMinutes` (10) only warns and prints the gap, so the cuts stay visible. Refresh the table from a real run after a batch of cuts
+  (`bun scripts/ci/test-seconds.ts refresh config/test-seconds.tsv <tier> <junit.xml...>`), then lower `minutes` to what it now predicts.
+- **`tsc` runs alone in Static (2026-12-22).** `Static Checks` died twice (trains 16 and 17) with `tsc` "Killed", exit 137: `tsc` over this workspace
+  peaks at 10-11 GB cold (3-6 GB incremental), and `quick.sh --static` ran it as one of the parallel `gates` hooks beside the format and build parts.
+  The `typecheck` hook is now its own static part (`scripts/ci/gate-hooks.ts alone`, `pre-commit.sh typecheck`), run after the pool has finished and before
+  `guards`, by itself; the pool's hook list (`gate-hooks.ts quick`) no longer holds it, and `scripts/test/ci-sets.ts` pins that quick, alone and full
+  together are every pre-commit hook exactly once. Its peak on a server run is recorded below.
+- **The nightly (`int-after.yaml`).** Pull requests run the cheap set; the night runs everything: the visual tests draw their FULL grid
+  (`FY_VISUAL_GRID=full`; a pull request draws one phone-light and one desktop-dark cell), the performance tier runs (on `main` and here, never on a pull
+  request that is not a train head), and a red night opens or comments on ONE issue assigned to the named owner (`FY_NIGHTLY_OWNER` at the top of the
+  workflow: change the name there and nowhere else), listing the failing shards and files and the perf result. `schedule` cannot fire from a non-default
+  branch, so the lane lead dispatches one run a day; the push trigger still runs it at most once per 2 h window.
 - **Why Quick is two jobs, and no group is over 780 s.** The unit groups and the scripts parts add up to ~2,850 s of test time; one 8x16 ran them three at a
   time for 17.4 min. `quick-shards` (a, b) now runs a balanced half each (~1,430 s over three slots, ~9 min on a loaded server), and the judge `Quick Checks` merges
   both reports (ledger, guarantees, parity ticks) in ~2 min. The scripts tests are dealt by `scripts/ci/test-seconds.ts partition` (longest first, the lightest part next)

@@ -136,7 +136,7 @@ const readStdinFiles = async (): Promise<string[]> =>
     .filter(line => line !== '')
     .map(line => normalize(line));
 
-const loadTable = (): Table => parseTable(readFileSync(TABLE_PATH, 'utf8'));
+export const loadTable = (): Table => parseTable(readFileSync(TABLE_PATH, 'utf8'));
 
 const main = async (): Promise<number> => {
   const [command, ...args] = process.argv.slice(2);
@@ -189,8 +189,8 @@ const main = async (): Promise<number> => {
   return usage();
 };
 
-/** Every group of a tier with its measured seconds, longest first; 1 when one is over the limit. */
-const budget = async (tier: string, table: Table): Promise<number> => {
+/** Every group (or scripts part) of a tier with its job and measured seconds. */
+export const tierSums = (tier: string, table: Table): Map<string, { seconds: number; job: string }> => {
   const config = JSON.parse(readFileSync('config/test-groups.json', 'utf8')) as Record<
     string,
     (TestGroup & { job?: string })[] | undefined
@@ -217,6 +217,12 @@ const budget = async (tier: string, table: Table): Promise<number> => {
       sums.set(owner, { ...row, seconds: row.seconds + weightOf(table, tier, file) });
     }
   }
+  return sums;
+};
+
+/** Every group of a tier with its measured seconds, longest first; 1 when one is over the limit. */
+const budget = async (tier: string, table: Table): Promise<number> => {
+  const sums = tierSums(tier, table);
   let status = 0;
   const perJob = new Map<string, number>();
   for (const [group, { seconds, job }] of [...sums].sort((a, b) => b[1].seconds - a[1].seconds)) {

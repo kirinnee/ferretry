@@ -280,6 +280,14 @@ verdict() {
     echo "| --- | --- | --- | --- | --- | --- | --- |"
   } >"${report}"
   [[ ${int_result} == "success" ]] || red=1
+  # The performance tier runs beside the integration set in the nightly (int-after.yaml's `perf` job) and a red one makes the night red:
+  # FY_NIGHTLY_PERF_RESULT is that job's result; empty or skipped is no verdict, so the checks that never set it are unchanged.
+  local perf_result="${FY_NIGHTLY_PERF_RESULT:-}"
+  if [[ -n ${perf_result} && ${perf_result} != "success" && ${perf_result} != "skipped" ]]; then
+    red=1
+    echo "❌ performance tests: ${perf_result}" >&2
+    echo "Performance tests: **${perf_result}** (the \`perf-results\` artifact of ${run_url}).  " >>"${report}"
+  fi
   local detail="${work}/detail.md"
   : >"${detail}"
   local shard
@@ -393,11 +401,15 @@ settle_issue() {
   } >"${body}"
   if [[ -n ${number} ]]; then
     gh issue comment "${number}" --body-file "${body}"
+    [[ -z ${FY_NIGHTLY_OWNER:-} ]] || gh issue edit "${number}" --add-assignee "${FY_NIGHTLY_OWNER}" || true
     echo "📝 commented on issue #${number}"
     return 0
   fi
   gh label create "${issue_label}" --color B60205 --description "The nightly full integration set is red" 2>/dev/null || true
-  gh issue create --title "${issue_title}" --label "${issue_label}" --body-file "${body}"
+  # The named owner (FY_NIGHTLY_OWNER, set once in int-after.yaml) is assigned, so a red night reaches a person, not a channel.
+  local assignee=()
+  [[ -z ${FY_NIGHTLY_OWNER:-} ]] || assignee=(--assignee "${FY_NIGHTLY_OWNER}")
+  gh issue create --title "${issue_title}" --label "${issue_label}" "${assignee[@]}" --body-file "${body}"
 }
 
 case "${1:-}" in

@@ -1630,6 +1630,10 @@ esac
     Bun.spawnSync(['bun', 'scripts/ci/gate-hooks.ts', mode], { stdout: 'pipe' }).stdout.toString().trim().split('\n');
   const quickHooks = hooks('quick');
   const fullHooks = hooks('full');
+  // `tsc` runs ALONE after the static pool (peak 10-11 GB): its own list, so no part ever runs it beside the build.
+  const aloneHooks = hooks('alone');
+  assert.deepEqual(aloneHooks, ['typecheck'], 'typecheck is the one hook that runs alone');
+  assert.ok(!quickHooks.includes('typecheck'), 'the parallel gates pool must not run typecheck');
   assert.deepEqual(fullHooks.sort(), ['a-deadcode', 'a-deadcode-production'].sort());
   const expectedHooks = configured.repos
     .flatMap(repo => repo.hooks)
@@ -1637,9 +1641,9 @@ esac
     .map(hook => hook.id)
     .sort();
   assert.deepEqual(
-    [...quickHooks, ...fullHooks].sort(),
+    [...quickHooks, ...fullHooks, ...aloneHooks].sort(),
     expectedHooks,
-    'Quick + Full must execute every non-format pre-commit hook exactly once',
+    'Quick + Full + the alone hooks must execute every non-format pre-commit hook exactly once',
   );
   const runner = join(temporary, 'part.sh');
   writeFileSync(runner, '#!/usr/bin/env bash\nset -euo pipefail\nprintf "part %s\\n" "$1"\n[[ $1 != bad ]]\n');
