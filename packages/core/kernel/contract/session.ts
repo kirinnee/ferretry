@@ -17,7 +17,7 @@ export type Protocol = typeof PROTOCOL;
  * imports no core contract; Gate re-exports it.
  */
 export interface SessionPrincipal {
-  readonly kind: 'device' | 'member' | 'link';
+  readonly kind: 'device' | 'member' | 'guest' | 'link';
   /** For a Registry member session: the member KEY id (SessionMember.keyId), for per-key tracking, unlock and revoke. */
   readonly holder: HolderId;
   readonly session: SessionId;
@@ -117,6 +117,14 @@ export interface CarrierPeer {
    * called for a pairing or join session, nor for a refused proof.
    */
   readonly proved?: () => void;
+  /**
+   * Called once by the kernel when a keyless public-registry guest's claim arrives, BEFORE any guest admission work and
+   * before it is seated in the carrier's guest pool. A guest is never reported as proved (it stays evictable), so this
+   * is how a carrier decides, first, whether this socket may be a guest at all: `false` is its own guest budget spent
+   * (the kernel then does no admission and seats nobody, so a refused newcomer displaces no seated guest), `true`
+   * counts the socket against the carrier's per-peer guest limit rather than the unproven one.
+   */
+  readonly guest?: () => boolean;
 }
 
 /** A rendezvous challenge to answer (relay protocol §5, R46): the host the carrier dialled and its nonce. */
@@ -200,6 +208,12 @@ export interface SecretOfferSignRequest {
   /** The import's one-time X25519 public key, base64url. */
   readonly publicKey: string;
   readonly expiresAt: string;
+  /** The machine the secrets are copied FROM: the offer is good for no other source. */
+  readonly sourceDaemonId: string;
+  /** Whose secrets: today only `machine`. */
+  readonly scope: string;
+  /** The exact names, in order, the offer is for: the signature covers them. */
+  readonly names: readonly string[];
 }
 
 /** A move offer to sign (Relocate): the fields the target publishes; the kernel adds its own id and key. */
@@ -251,7 +265,7 @@ export interface IdentitySigner {
   signRegistry(request: RegistrySignRequest): Promise<SignedRegistrySignature>;
   /** `ferretry-link-store-{upload,delete,status}-v1` ‖ LP(protocol) ‖ LP(daemonId) ‖ LP(host) ‖ LP(nonce) ‖ the action's fields. */
   signLinkStoreRequest(request: LinkStoreSignRequest): Promise<SignedLinkStoreSignature>;
-  /** LP(`ferretry-secret-import-offer-v1`) ‖ LP(v) ‖ LP(importId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt). */
+  /** LP(`ferretry-secret-import-offer-v2`) ‖ LP(v) ‖ LP(importId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt) ‖ LP(sourceDaemonId) ‖ LP(scope) ‖ LP(count) ‖ LP(name)…. */
   signSecretOffer(request: SecretOfferSignRequest): Promise<SignedSecretOffer>;
   /** LP(`ferretry-relocate-offer-v1`) ‖ LP(v) ‖ LP(offerId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt). */
   signRelocateOffer(request: RelocateOfferSignRequest): Promise<SignedRelocateOffer>;
@@ -368,7 +382,9 @@ export interface ModeRedeemed {
  * refusal (R605) and the kernel's `endMode` closes every session it verified.
  */
 export interface SessionMode {
-  readonly principalKind: 'device' | 'member' | 'link' | 'none';
+  readonly principalKind: 'device' | 'member' | 'guest' | 'link' | 'none';
+  /** Admit a keyless guest to one public registry. Undefined or a throw is the one unknown-credential refusal. */
+  admit?(proof: ModeProof): Promise<{ readonly holder: HolderId } | undefined>;
   /** The holder a credential names and its key; `undefined` for unknown, revoked or expired, all one refusal. Asked again at every lease renewal. */
   holder?(proof: ModeProof): Promise<ModeHolder | undefined>;
   /**

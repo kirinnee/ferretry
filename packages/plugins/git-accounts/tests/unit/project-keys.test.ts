@@ -5,7 +5,8 @@
  */
 import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { connect as netConnect } from 'node:net';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vault/contract';
@@ -23,6 +24,7 @@ import {
 } from '../../contract/index.ts';
 import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
+import type { AgentProcessTable } from '../../daemon/features/ssh-keys/sweep.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { ghHost } from './gh-host.ts';
@@ -47,6 +49,14 @@ class SpySealed extends FakeSealedDocuments {
     const opened = super.open(own, document);
     if (document === GIT_ACCOUNT_KEYS) this.keys = opened;
     return opened;
+  }
+}
+
+/** The sealed documents a restarted daemon still has: the fake keys them by the state port, which a restart replaces. */
+class StickySealed extends SpySealed {
+  readonly #anchor = {} as StatePort;
+  override open(_own: StatePort, document: SealedDocumentDef): SealedDocumentHandle {
+    return super.open(this.#anchor, document);
   }
 }
 
@@ -140,15 +150,36 @@ interface Project {
 
 const lent = lentAgents;
 
-async function boot(github: KeyGithub, initial: Project[]) {
+interface BootOptions {
+  /** Install the test's hook on the boot (default). Off: the daemon runs exactly as in production, where nobody watches the boot. */
+  readonly watch?: boolean;
+  /** A test's own process table for the boot sweep. */
+  readonly table?: AgentProcessTable;
+}
+
+async function boot(
+  github: KeyGithub,
+  initial: Project[],
+  sealed: SpySealed = new SpySealed(),
+  options: BootOptions = {},
+) {
   const rec = recorder();
-  const sealed = new SpySealed();
   const gate = new FakeGate();
   const runFolder = tmpRunFolder();
   folders.push(runFolder);
   const projects = { list: [...initial] as Project[], down: false };
   const held: { source?: Source } = {};
+  /** The boot the host started for the latest build (it does not wait for it): a test that needs a quiet daemon waits for this. */
+  let latestBoot: Promise<void> = Promise.resolve();
   const impl = gitAccountsDaemon({
+    ...(options.watch === false
+      ? {}
+      : {
+          booted: (done: Promise<void>) => {
+            latestBoot = done;
+          },
+        }),
+    ...(options.table === undefined ? {} : { agentProcesses: options.table }),
     runFolder,
     commonDirectory: folder =>
       fakeCheckouts(projects.list as never, {
@@ -194,7 +225,7 @@ async function boot(github: KeyGithub, initial: Project[]) {
   const connect = async (user: { id: number; login: string }) => {
     github.user = { ...user, name: user.login, avatar_url: `https://avatars.example/u/${String(user.id)}` };
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user user:email write:public_key repo read:org' }];
-    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await host.clock.advance(5000);
     await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
   };
@@ -210,8 +241,35 @@ async function boot(github: KeyGithub, initial: Project[]) {
     }
     throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);
   };
+  /** The sealed halves once they are exactly `expected`. The list drops a key a moment before its sealed half is gone, so this waits for the end of the retire; a half that stays is returned, and fails the caller. */
+  const sealedNames = async (expected: readonly string[]): Promise<readonly string[]> => {
+    let names = (await sealed.keys?.names()) ?? [];
+    for (let round = 0; round < 400 && !Bun.deepEquals(names, expected); round += 1) {
+      await host.settle();
+      await new Promise(resolve => setTimeout(resolve, 2));
+      names = (await sealed.keys?.names()) ?? [];
+    }
+    return names;
+  };
   responses.length = 0;
-  return { host, rec, sealed, gate, github, projects, request, connect, read, until, runFolder, held, responses };
+  const booted = async () => await latestBoot;
+  return {
+    host,
+    rec,
+    sealed,
+    gate,
+    github,
+    projects,
+    request,
+    connect,
+    read,
+    until,
+    sealedNames,
+    runFolder,
+    held,
+    responses,
+    booted,
+  };
 }
 
 const app = (extra: Partial<Project> = {}): Project => ({
@@ -241,7 +299,7 @@ describe('a key is made when a project gets an account', () => {
     expect(key.authKeyId).toBe(String(github.keys[0]?.id));
     expect(key.signingKeyId).toBe(String(github.signing[0]?.id));
     // The private half is sealed under <project>:<account>.
-    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, A)]);
+    expect(await world.sealedNames([projectKeyName(P1, A)])).toEqual([projectKeyName(P1, A)]);
     expect(await world.sealed.keys?.get(projectKeyName(P1, A) as never)).toContain('BEGIN OPENSSH PRIVATE KEY');
   });
 
@@ -263,7 +321,7 @@ describe('a key is made when a project gets an account', () => {
     const answer = await world.until(each => each.problems.length === 1);
     expect(answer.keys).toEqual([]);
     expect(answer.problems[0]).toMatchObject({ projectId: P1, accountId: A });
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect(github.keys).toEqual([]);
   });
 
@@ -320,7 +378,7 @@ describe('a project that changes account', () => {
     const lastDelete = github.order.map(entry => entry.startsWith('DELETE')).lastIndexOf(true);
     expect(lastDelete).toBeGreaterThanOrEqual(0);
     expect(lastDelete).toBeLessThan(firstPost);
-    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, B)]);
+    expect(await world.sealedNames([projectKeyName(P1, B)])).toEqual([projectKeyName(P1, B)]);
     expect(github.keys).toHaveLength(1);
   });
 });
@@ -337,7 +395,7 @@ describe('a scan that drops a repository’s own account', () => {
     world.host.emit(ProjectChanged, { id: P1 as never });
     const answer = await world.until(each => each.keys.length === 1);
     expect(answer.keys[0]?.accountId).toBe(A);
-    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, A)]);
+    expect(await world.sealedNames([projectKeyName(P1, A)])).toEqual([projectKeyName(P1, A)]);
   });
 });
 
@@ -355,7 +413,7 @@ describe('a project that goes', () => {
     expect(answer.pending).toEqual([]);
     expect(github.keys).toEqual([]);
     expect(github.signing).toEqual([]);
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect(world.rec.killed).toHaveLength(1);
     expect(world.gate.audits?.some(each => JSON.stringify(each).includes('project-key-removed'))).toBe(true);
   });
@@ -373,7 +431,7 @@ describe('a project that goes', () => {
     expect(waiting.pending[0]).toMatchObject({ accountId: A, kind: 'auth', hostKeyId: authId, projectName: 'App' });
     // The signing registration went; the private half is gone either way.
     expect(github.signing).toEqual([]);
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect(github.keys).toHaveLength(1);
     // GitHub is back: any later change retries it.
     github.refuse.clear();
@@ -409,7 +467,7 @@ describe('a project that goes', () => {
     const removed = (await world.request('DELETE', `/v1/git-accounts/${A}`)).json<{ keysLeftOnProvider: string[] }>();
     expect(removed.keysLeftOnProvider).toEqual([titleFor('test-daemon', 'Other')]);
     expect(github.keys).toEqual([]);
-    expect(await world.sealed.keys?.names()).toEqual([]);
+    expect(await world.sealedNames([])).toEqual([]);
     expect((await world.read()).keys).toEqual([]);
     expect(world.rec.killed.length).toBeGreaterThanOrEqual(0);
   });
@@ -443,6 +501,68 @@ describe('a launch gets the project’s key', () => {
     }
     expect(await world.held.source?.parts(spec('/elsewhere'))).toEqual([]);
     expect(await world.held.source?.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);
+  });
+
+  test('a daemon boot brings the signing-only .sig path back with no launch: a ferret that outlived the restart finds it answering', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })], new StickySealed());
+    // The first boot runs on its own after the daemon listens: let it finish (it has no key to warm), or it could warm the key this
+    // test makes next and put the signing socket there itself.
+    await world.booted();
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sig`;
+    // Making the key started no signing socket: nothing but the boot below can have put one there.
+    expect(existsSync(socket)).toBe(false);
+    const restarted = await world.host.restart();
+    // The SECOND instance's own boot, not the leftover of the first, binds it.
+    await world.booted();
+    await restarted.settle();
+    expect(existsSync(socket)).toBe(true);
+    // It answers a protocol frame (an agent that is not there is answered as a refusal, SSH_AGENT_FAILURE = 5).
+    const answer = await new Promise<Uint8Array>((done, fail) => {
+      const link = netConnect(socket);
+      link.on('error', fail);
+      link.on('connect', () => link.write(Uint8Array.from([0, 0, 0, 1, 11])));
+      link.once('data', (data: Buffer) => {
+        link.destroy();
+        done(new Uint8Array(data));
+      });
+    });
+    expect([...answer]).toEqual([0, 0, 0, 1, 5]);
+  });
+
+  test('a daemon with NO boot hook installed (as in production) still sweeps leftover agents and brings the signing socket back at boot', async () => {
+    let listed = 0;
+    const table: AgentProcessTable = {
+      list: () => {
+        listed += 1;
+        return Promise.resolve([]);
+      },
+      read: () => Promise.resolve(undefined),
+      terminate: () => false,
+    };
+    const github = new KeyGithub();
+    // NO hook: the daemon runs exactly as in production, where nobody watches the boot. Only its own boot can sweep or warm.
+    const world = await boot(github, [app({ accounts: [A] })], new StickySealed(), { watch: false, table });
+    const until = async (done: () => boolean): Promise<boolean> => {
+      for (let round = 0; round < 500; round += 1) {
+        await world.host.settle();
+        if (done()) return true;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return false;
+    };
+    // The first boot swept: it has no key to warm, so let it end before the key is made (or it could put the socket there).
+    expect(await until(() => listed === 1)).toBe(true);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sig`;
+    expect(existsSync(socket)).toBe(false);
+    const restarted = await world.host.restart();
+    // The second boot swept again and brought the signing socket back, with nothing watching it.
+    expect(await until(() => listed === 2 && existsSync(socket))).toBe(true);
+    await restarted.settle();
   });
 
   test('the environment is paths and words: no private key, no token, nothing in an argument', async () => {

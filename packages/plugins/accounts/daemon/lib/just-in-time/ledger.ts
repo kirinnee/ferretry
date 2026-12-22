@@ -14,6 +14,8 @@ export const GRANT_CAP_MS = 8 * 3_600_000;
 
 export interface JustInTimeGrant {
   readonly ferret: string;
+  /** A registry yes never authorizes another registry or an ordinary browser sign-in. */
+  readonly registry?: string;
   readonly profile: string;
   /** The chain's root: the card's name. */
   readonly root: SignInId;
@@ -34,20 +36,24 @@ export class JustInTimeLedger {
    * expiry; only the newly approved ones get this yes's. Answers the record written (no covers when nothing was new).
    */
   grant(
-    who: Pick<JustInTimeGrant, 'ferret' | 'profile' | 'root'>,
+    who: Pick<JustInTimeGrant, 'ferret' | 'profile' | 'root' | 'registry'>,
     covers: readonly SignInId[],
     now: number,
   ): JustInTimeGrant {
-    const fresh = covers.filter(id => !this.covers(who.ferret, who.profile, id, now));
+    const fresh = covers.filter(id => !this.covers(who.ferret, who.profile, id, now, who.registry));
     const grant: JustInTimeGrant = { ...who, covers: fresh, grantedAt: now, expiresAt: now + GRANT_CAP_MS };
     if (fresh.length > 0) this.#grants.push(grant);
     return grant;
   }
 
   /** Whether a live grant of this ferret in this profile covers this sign-in. */
-  covers(ferret: string, profile: string, signIn: SignInId, now: number): boolean {
+  covers(ferret: string, profile: string, signIn: SignInId, now: number, registry?: string): boolean {
     return this.list(now).some(
-      grant => grant.ferret === ferret && grant.profile === profile && grant.covers.includes(signIn),
+      grant =>
+        grant.ferret === ferret &&
+        grant.profile === profile &&
+        grant.registry === registry &&
+        grant.covers.includes(signIn),
     );
   }
 

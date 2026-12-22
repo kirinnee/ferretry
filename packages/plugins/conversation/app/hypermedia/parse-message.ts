@@ -2,7 +2,7 @@ import { type Document, parse, UNTRUSTED_LIMITS } from 'durian-hypermedia';
 import { configureDurian } from './durian.ts';
 import { settleFences } from './fence-boundaries.ts';
 import { type DrawableFyRenderBodiesMap, drawableBodies, fyRenderParseBlock } from './fy-render-parse.ts';
-import { ANIMATION_DRAWS, heldFenceParseBlocks, holdFences } from './held-fence-parse.ts';
+import { heldFenceParseBlocks, holdFences } from './held-fence-parse.ts';
 import { LITERAL_CODE_PARSE_INLINES, mayHoldLiteralCode } from './literal-code-match.ts';
 import {
   exceedsDocumentBudget,
@@ -33,10 +33,6 @@ export interface ReadMessage {
  * message plain code from that fence on, so nothing at or after it draws and a partial body is never run; a block draws
  * only where its parsed fence has a real closing delimiter. Durian is given that one decision, not asked again.
  *
- * ONE INPUT BESIDES THE TEXT: whether the 2D animation engine is here. Without it an animation fence is read as code; with
- * it, as the animation. The Durian worker (`durian-worker.ts`, the one caller in the product) never has it: the scene
- * compiler is a chunk of the page, not of the worker, so an animation in a message is shown as the code it is.
- *
  * THIS MODULE RUNS IN THE DURIAN WORKER (`durian-worker.ts`) AND NOWHERE ELSE IN THE PRODUCT: nothing on the page's main
  * thread reads a message with Durian (`tests/unit/app/hypermedia/durian-main-thread.test.ts` holds the import graph to
  * that), because a parse can take far longer than a frame and only a worker can be stopped. So it imports no React and no
@@ -57,8 +53,6 @@ export function readMessage(
   source: string,
   idPrefix: string,
   arriving = false,
-  /** Whether the 2D animation engine is here. Absent: it is not, and an animation fence is code. */
-  animationReady = false,
   /** Durian's parser: only a test hands another (a stub that is slow, or that expands), so the time budget and the size budget can be proved. */
   parser: typeof parse = parse,
 ): ReadMessage | null {
@@ -68,8 +62,8 @@ export function readMessage(
   configureDurian();
   const settled = settleFences(source, arriving);
   // A chart (unbounded formulas), a code walk and a `:::tabs` or `:::accordion` container are held as code before Durian can read them
-  // (`held-fence-parse.ts`), and so is an animation until it draws again (`ANIMATION_DRAWS`, then its lazy engine).
-  const text = holdFences(settled.text, !(ANIMATION_DRAWS && animationReady));
+  // (`held-fence-parse.ts`), and animations are held as their source too.
+  const text = holdFences(settled.text);
   if (exceedsParserBudget(text)) return null;
   const doc = parser(text, {
     blocks: [fyRenderParseBlock(settled), ...heldFenceParseBlocks(text)],

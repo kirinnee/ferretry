@@ -76,14 +76,10 @@ export type PutSecretBody = z.infer<typeof PutSecretBodySchema>;
 
 // ─── copying to another machine ───────────────────────────────────────────────────────────────────────────────────
 
-/**
- * Version 2 adds the ACCOUNTS PART (`secrets.clone-parts`, docs/secrets.md › Copying secrets to another machine). A machine
- * on 1 cannot read it: the source refuses an offer from one in words ("update that machine first") and never sends a
- * half-copy, and a target refuses a bundle from one the same way.
- */
 export const SECRET_CLONE_SCHEMA_VERSION = 2 as const;
-/** The versions an offer or a bundle may SAY it is, so an older machine is told to update rather than "invalid". */
-const SecretCloneVersionSchema = z.union([z.literal(1), z.literal(SECRET_CLONE_SCHEMA_VERSION)]);
+
+/** Whose secrets a copy carries: the machine's own, never a project's or a ferret's. */
+export const SECRET_COPY_SCOPE = 'machine' as const;
 
 /** The target's half: opening an import, and completing one at `/:importId` (today's `SECRET_IMPORTS_PATH`). */
 export const SECRET_IMPORTS_PATH = '/v1/secrets/imports' as const;
@@ -161,17 +157,33 @@ const hasSomething = (value: { names: readonly unknown[]; accounts?: unknown }):
   value.names.length > 0 || value.accounts !== undefined;
 const SOMETHING = 'a copy names at least one secret or one account';
 
+/**
+ * What a person asks the TARGET for: an import that takes THESE secrets from THAT machine. The target signs what it is
+ * told here into the offer, so an offer is good for one source and one selection and for nothing else. A copy of
+ * accounts alone names no secret, so the list may be empty; what the SOURCE then seals is the accounts part.
+ */
+export const SecretImportOpenRequestSchema = z.strictObject({
+  sourceDaemonId: DaemonIdSchema,
+  names: SecretCloneNamesOrNoneSchema,
+});
+export type SecretImportOpenRequest = z.infer<typeof SecretImportOpenRequestSchema>;
+
 /** What the TARGET publishes about one import. Every field is public; the private half never leaves its memory. */
 export const SecretImportOfferSchema = z.strictObject({
-  v: SecretCloneVersionSchema,
+  v: z.literal(SECRET_CLONE_SCHEMA_VERSION),
   importId: SecretImportIdSchema,
   daemonId: DaemonIdSchema,
+  /** The machine the secrets come FROM: no other machine may seal for this offer. */
+  sourceDaemonId: DaemonIdSchema,
+  scope: z.literal(SECRET_COPY_SCOPE),
+  /** The exact names, in order, the offer is for: a different selection is a different offer. */
+  names: SecretCloneNamesOrNoneSchema,
   /** The target's Ed25519 daemon identity, as SubjectPublicKeyInfo DER. */
   identityKey: Base64UrlSchema,
   /** The import's one-time X25519 public key, raw. */
   publicKey: Base64UrlSchema,
   expiresAt: InstantSchema,
-  /** Ed25519 over the fields above, by `identityKey`. */
+  /** Ed25519 over EVERY field above, by `identityKey`. */
   signature: Base64UrlSchema,
 });
 export type SecretImportOffer = z.infer<typeof SecretImportOfferSchema>;
@@ -190,7 +202,7 @@ export type SecretExportRequest = z.infer<typeof SecretExportRequestSchema>;
 /** The sealed values, as the browser carries them; every field but `ciphertext` and `nonce` is authenticated. */
 export const SealedSecretBundleSchema = z
   .strictObject({
-    v: SecretCloneVersionSchema,
+    v: z.literal(SECRET_CLONE_SCHEMA_VERSION),
     importId: SecretImportIdSchema,
     sourceDaemonId: DaemonIdSchema,
     targetDaemonId: DaemonIdSchema,
@@ -252,8 +264,6 @@ export const SECRET_CLONE_REFUSALS = [
   'import_unknown',
   'import_spent',
   'bundle_invalid',
-  /** The other machine runs a Ferretry that cannot take part in this copy: update it first. */
-  'peer_outdated',
   /** The accounts part was asked for and this machine's Accounts is off or missing. */
   'accounts_unavailable',
   /** Accounts said no to the part, in its own sentence (a handle that does not match, a part that does not read). */

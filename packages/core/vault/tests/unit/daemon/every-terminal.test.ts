@@ -65,7 +65,7 @@ function world(store = new MemoryEveryTerminalStore()) {
     references: NO_REFERENCES,
     uses: new SecretUseService(secretVault, new EchoSecretChildRunner(ENVS, () => ''), ENVS),
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
-    exports: new SecretExportService({ crypto, identity, vault: secretVault, clock: CLOCK }),
+    exports: new SecretExportService({ crypto, identity, vault: secretVault, directory, clock: CLOCK }),
     everyTerminal: marks,
     limits,
     changed: () => {

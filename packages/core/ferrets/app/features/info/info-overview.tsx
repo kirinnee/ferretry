@@ -48,7 +48,7 @@ export function InfoOverview({
   const family = lineage(ferret, ferrets);
   const project = projectFact(ferret);
   const projectName = useProjectName(project);
-  const task = ferret.task ?? ferret.card; // `card` is the former key
+  const task = ferret.task;
   const link = (target: FerretSummary) =>
     onOpenFerret === undefined ? (
       <span key={target.id}>{ferretName(target)}</span>

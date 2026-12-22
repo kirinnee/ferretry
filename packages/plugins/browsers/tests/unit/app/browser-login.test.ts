@@ -3,7 +3,6 @@ import should from 'should';
 import {
   BROWSER_LOGIN_CLOSED_POLL_MS,
   BROWSER_LOGIN_OPEN_POLL_MS,
-  BROWSER_LOGIN_ROUTES,
   type BrowserLoginPort,
   type BrowserLoginPortFactory,
   type BrowserLoginSnapshot,
@@ -12,7 +11,7 @@ import {
   type ScheduleBrowserLoginPoll,
 } from '../../../app/lib/browser-login.ts';
 import type { BrowserDaemon as DaemonConnection } from '../../../app/lib/scope.ts';
-import type { BrowserLoginAction, BrowserLoginStatus } from '../../../contract/index.ts';
+import { type BrowserLoginAction, type BrowserLoginStatus, BrowsersEndpoints } from '../../../contract/index.ts';
 import { daemonConnection, recordingClient } from '../../support/app/client.ts';
 
 const daemonA = daemonConnection({ daemonId: 'daemon-a' });
@@ -132,10 +131,10 @@ describe('browserLoginPort', () => {
 
     const [read, stop, start] = calls;
     // The route is the daemon's own, reached by key through the guarded client: no URL, no header, no credential here.
-    should(read).deepEqual({ route: BROWSER_LOGIN_ROUTES.status, init: { quiet: true } });
+    should(read).deepEqual({ route: BrowsersEndpoints.loginStatus.key, init: { quiet: true } });
     // Closing says which of the two human answers was given; the daemon is never left to infer "I signed in".
-    should(stop).deepEqual({ route: BROWSER_LOGIN_ROUTES.act, init: { body: { action: 'stop', primed: true } } });
-    should(start).deepEqual({ route: BROWSER_LOGIN_ROUTES.act, init: { body: { action: 'start', minutes: 5 } } });
+    should(stop).deepEqual({ route: BrowsersEndpoints.login.key, init: { body: { action: 'stop', primed: true } } });
+    should(start).deepEqual({ route: BrowsersEndpoints.login.key, init: { body: { action: 'start', minutes: 5 } } });
   });
 
   it('reads quietly unless the person pressed for it, and then may ask for the passkey', async () => {
@@ -144,7 +143,7 @@ describe('browserLoginPort', () => {
 
     await port.status({ explicit: true });
 
-    should(calls).deepEqual([{ route: BROWSER_LOGIN_ROUTES.status, init: { quiet: false } }]);
+    should(calls).deepEqual([{ route: BrowsersEndpoints.loginStatus.key, init: { quiet: false } }]);
   });
 
   it('refuses an intent the schema does not know before anything is sent', () => {

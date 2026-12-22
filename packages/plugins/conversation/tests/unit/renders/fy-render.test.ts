@@ -1,7 +1,6 @@
 import { describe, test } from 'bun:test';
 import should from 'should';
 import {
-  FY_RENDER_FORMER_TYPES,
   FY_RENDER_IMAGE_MIMES,
   FY_RENDER_LIMITS,
   FY_RENDER_MEDIA_TYPES,
@@ -61,19 +60,11 @@ describe('fy-render types', () => {
   });
 });
 
-describe('fy-render former types', () => {
-  test('should read the type an older message wrote, as the type it became', () => {
-    should(parseFyRenderHeaders(['type: card', 'alt: A task'])).match({ type: 'task', alt: 'A task' });
+describe('fy-render headers', () => {
+  test('should read the task type', () => {
     should(parseFyRenderHeaders(['type: task', 'alt: A task'])).match({ type: 'task', alt: 'A task' });
   });
 
-  test('should never list a former type among the types a block is written with', () => {
-    should([...FY_RENDER_TYPES]).not.containEql('card');
-    should([...FY_RENDER_FORMER_TYPES.keys()]).eql(['card']);
-  });
-});
-
-describe('fy-render headers', () => {
   test('should accept minimal well-formed headers', () => {
     // Assert — the `src` value is deliberately NOT parsed here: it comes back
     // exactly as authored, because parsing it is the PWA's media layer's job.

@@ -12,7 +12,6 @@ import {
   TierListPart,
 } from 'durian-hypermedia/react/strict';
 import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
-import { GuardedAnimation } from './animation-part.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
@@ -36,9 +35,7 @@ import { HypermediaMermaid } from './mermaid-slot.tsx';
  *                                                     first load), and the build resolves the parser's own chart reader to a
  *                                                     stub (`durian-shims/chart-held.ts`). Our `fy-render` chart is the chart
  *                                                     that draws.
- *   animation                                         Durian's engine, 2D and 3D (decision C4: 3D on). The 3D module is
- *                                                     a lazy chunk, loaded when a reader opens a 3D view, and a lost
- *                                                     WebGL context falls back to the flat view (`animation-part.tsx`).
+ *   animation                                         Held as code before parsing, like chart and codewalk.
  *   mermaid                                           Durian's part with OUR renderer in its slot (`mermaid-slot.tsx`).
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
  *                                                     Trusted Types page refuses. Held as code like `chart`
@@ -64,7 +61,7 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   accordion: withLlmText(AccordionPart),
   human: HumanSegment,
   chart: UndrawnPart,
-  animation: withLlmText(GuardedAnimation),
+  animation: UndrawnPart,
   mermaid: withLlmText(HostMermaidPart),
   codewalk: UndrawnPart,
 };

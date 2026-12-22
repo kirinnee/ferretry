@@ -21,6 +21,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import {
+  LaunchRecords,
   MAILBOX_HOST_KEY,
   MailboxHosts,
   MessageBeforeSend,
@@ -69,6 +70,8 @@ export default fragment({
       { hook: TurnEnded },
       { hook: SearchSources },
       { hook: TranscriptParsers },
+      // The launch record a harness plugin (Codex) wrote, for the pending-call read: provided by that plugin, so Conversation names none.
+      { hook: LaunchRecords },
       { hook: ReferenceCatalog },
     ],
   },

@@ -1,10 +1,15 @@
 import { AskIdSchema, askBuzzPath } from '@ferretry/core-asks/contract/v2';
-import { useOptionalRouter } from '@ferretry/app';
+import { useOptionalRouter, useRead } from '@ferretry/app';
 import { RouteLink, useNow } from '@ferretry/app/ui';
-import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useState } from 'react';
-import { type Finding, type RoundDetail, classifyWithReason, stepBackLine } from '../../contract/index.ts';
-import { type DetailState, type DetailTimer, followDetail } from '../lib/detail-client.ts';
+import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
+import type { ReactNode } from 'react';
+import {
+  type Finding,
+  LoopsEndpoints,
+  type RoundDetail,
+  classifyWithReason,
+  stepBackLine,
+} from '../../contract/index.ts';
 import { ageLabel, runText, watchFacts } from '../lib/detail-view.ts';
 
 function Findings({ title, lines }: { readonly title: string; readonly lines: readonly Finding[] }) {
@@ -62,6 +67,10 @@ function InboxLink({ askId }: { readonly askId: string }): ReactNode {
     </RouteLink>
   );
 }
+
+/** A sentence with `commands` in backticks: the commands are set in code, and no backtick is shown. */
+const commandWords = (sentence: string): ReactNode =>
+  sentence.split('`').map((part, index) => (index % 2 === 1 ? <code key={part}>{part}</code> : part));
 
 /** The panel's read-only sections; a task with neither rounds nor a watch contributes no DOM. */
 export function RoundDetailSections({
@@ -167,6 +176,7 @@ export function RoundDetailSections({
                   </>
                 )}
               </p>
+              {breaker.hold === null ? null : <p data-hold="">{commandWords(breaker.hold)}</p>}
               <ul className="fy-round-detail__list">
                 {breaker.choices.map(choice => (
                   <li key={choice.choice}>
@@ -212,15 +222,20 @@ export function RoundDetailSections({
   );
 }
 
-export const createRoundsPanel = (client: Pick<PluginClient, 'call'>, timer: DetailTimer) =>
-  function RoundsPanel({ subject }: PanelProps): ReactNode {
-    const [state, setState] = useState<DetailState>({ detail: null, error: null });
+/** Read again every 15 s: Loops publishes only watch-start, not every store change, so polling is what shows a quiet watch check. */
+const DETAIL_EVERY_MS = 15_000;
+
+export const createRoundsPanel = (client: Pick<PluginClient, 'call'>) => {
+  const api = endpointsClient(LoopsEndpoints, client);
+  return function RoundsPanel({ subject }: PanelProps): ReactNode {
     const now = useNow();
-    useEffect(() => {
-      setState({ detail: null, error: null });
-      if (subject === undefined) return;
-      return followDetail(client, subject, timer, setState);
-    }, [subject]);
-    if (state.error !== null) return <p role="alert">Review rounds and watch could not be read: {state.error}</p>;
-    return state.detail === null ? null : <RoundDetailSections detail={state.detail} now={now} />;
+    const detail = useRead(
+      async call => (subject === undefined ? undefined : await api.roundDetail({ params: { task: subject }, ...call })),
+      [api, subject],
+      { every: DETAIL_EVERY_MS },
+    );
+    if (detail.error !== undefined)
+      return <p role="alert">Review rounds and watch could not be read: {String(detail.error)}</p>;
+    return detail.value === undefined ? null : <RoundDetailSections detail={detail.value} now={now} />;
   };
+};

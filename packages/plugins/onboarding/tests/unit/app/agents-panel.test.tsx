@@ -42,6 +42,9 @@ const machine = (
       if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
       if (route === 'GET /v1/onboarding')
         return {
+          steps: [],
+          complete: false,
+          setUp: false,
           harnesses: [
             {
               key: 'claude-code',

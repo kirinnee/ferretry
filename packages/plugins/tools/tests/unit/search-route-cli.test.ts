@@ -122,7 +122,7 @@ describe('fy tool search', () => {
 
   test('--json prints the answer as it is', async () => {
     const { run, out } = verbs(FOUND);
-    await run(['jq'], { json: true });
+    expect(await run(['jq'], { json: true })).toBe(0);
     expect(JSON.parse(out.join(''))).toEqual(FOUND);
   });
 

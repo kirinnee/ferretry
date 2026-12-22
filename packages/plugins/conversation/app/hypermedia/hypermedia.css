@@ -26,8 +26,7 @@
   margin-inline-start: -1.5em;
 }
 
-/* One quiet line under an animation whose 3D view lost its graphics context (`animation-part.tsx`), and a diagram's source
-   when nothing can draw it (`mermaid-slot.tsx`): wrapped, never sideways. Quiet by size and ink, never by `opacity`: a
+/* A diagram's source when nothing can draw it (`mermaid-slot.tsx`): wrapped, never sideways. Quiet by size and ink, never by `opacity`: a
    dimmed line is a contrast failure the theme audit measured (4.16:1). */
 .fy-hm .dh-doc .fy-hm-note {
   color: var(--muted);

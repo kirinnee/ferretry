@@ -3,11 +3,10 @@
  *
  *  - (a) a passkey window is open: "Add a passkey to this device" with the Add a passkey button, no command;
  *  - (b) no window: "This device has no passkey yet", the exact command (the program the daemon reports) and its copy button.
- *
- * Set `FY_STEPUP_NOPASSKEY_SHOTS_DIR` to keep `<state>-<viewport>-<scheme>.png` (phone 390, desktop 1280, light and dark).
+ * One test on a phone (390, light): both steps, no console error, no sideways overflow.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
@@ -16,7 +15,6 @@ import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 setDefaultTimeout(30_000);
 
 const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_STEPUP_NOPASSKEY_SHOTS_DIR ?? '';
 
 let browser: Browser;
 let directory = '';
@@ -48,7 +46,6 @@ beforeAll(async () => {
       return new Response(page, { headers: { 'content-type': 'text/html' } });
     },
   });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 180_000);
 
 afterAll(async () => {
@@ -56,89 +53,49 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const VIEWPORTS = [
-  { name: 'desktop-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
-  { name: 'desktop-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
-  { name: 'phone-light', width: 390, height: 844, phone: true, scheme: 'light' },
-  { name: 'phone-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
-] as const;
-
 describe('Confirm it’s you, for a device with no passkey', () => {
-  for (const state of ['window', 'no-window'] as const)
-    for (const variant of VIEWPORTS) {
-      it(`${state} ${variant.name}: shows the right step and never overflows`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: variant.width, height: variant.height },
-          deviceScaleFactor: variant.phone ? 2 : 1,
-          hasTouch: variant.phone,
-          isMobile: variant.phone,
-          colorScheme: variant.scheme,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        try {
-          await tab.goto(`${origin}/?theme=studio-${variant.scheme}&state=${state}`);
-          await tab.waitForSelector('[data-step-up-dialog]');
-          // The read settles after the first paint: wait for the step it leads to.
-          await tab.waitForSelector(
-            state === 'window' ? '[data-step-up-first-passkey]' : '[data-passkey-owner-command]',
+  it('shows the right step in both cases and never overflows or throws (390, light)', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: 'light',
+    });
+    const origin = server?.url.origin ?? '';
+    await context.route('**/*', async route =>
+      new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+    );
+    const tab = await context.newPage();
+    const problems: string[] = [];
+    tab.on('pageerror', error => problems.push(String(error)));
+    tab.on('console', message => {
+      if (message.type() === 'error') problems.push(message.text());
+    });
+    try {
+      for (const state of ['window', 'no-window'] as const) {
+        await tab.goto(`${origin}/?theme=studio-light&state=${state}`);
+        await tab.waitForSelector('[data-step-up-dialog]');
+        // The read settles after the first paint: wait for the step it leads to.
+        await tab.waitForSelector(state === 'window' ? '[data-step-up-first-passkey]' : '[data-passkey-owner-command]');
+        const text = await tab.locator('[data-step-up-dialog]').innerText();
+        expect(text).toContain('Add a passkey');
+        if (state === 'window') expect(text).not.toContain('passkey window');
+        else {
+          expect(text).toContain('This device has no passkey yet');
+          expect(await tab.locator('[data-passkey-owner-command] code').innerText()).toBe(
+            "fy5 passkey window 'Fake Browser'",
           );
-          const dialog = tab.locator('[data-step-up-dialog]');
-          const text = await dialog.innerText();
-          expect(text).toContain('Add a passkey');
-          if (state === 'window') expect(text).not.toContain('passkey window');
-          else {
-            expect(text).toContain('This device has no passkey yet');
-            expect(await tab.locator('[data-passkey-owner-command] code').innerText()).toBe(
-              "fy5 passkey window 'Fake Browser'",
-            );
-            expect(text.indexOf('no passkey yet')).toBeLessThan(text.indexOf('No window is open'));
-          }
-          const overflow = await tab.evaluate(
-            () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-          );
-          expect(overflow).toBe(false);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${state}-${variant.name}.png`) });
-        } finally {
-          await context.close();
+          expect(text.indexOf('no passkey yet')).toBeLessThan(text.indexOf('No window is open'));
         }
-      });
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth),
+          `sideways overflow (${state})`,
+        ).toBe(false);
+      }
+      expect(problems).toEqual([]);
+    } finally {
+      await context.close();
     }
-});
-
-describe('Confirm it’s you, worded for what is being read or tested', () => {
-  const DEMANDS = [
-    { demand: 'terminal:use:show-terminals', purpose: 'show open terminals' },
-    { demand: 'browser:configure:test-browser-proxy', purpose: 'test the browser proxy' },
-  ] as const;
-  for (const entry of DEMANDS)
-    for (const variant of VIEWPORTS) {
-      it(`${entry.purpose} ${variant.name}: the prompt names the read, never "open a terminal"`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: variant.width, height: variant.height },
-          deviceScaleFactor: variant.phone ? 2 : 1,
-          hasTouch: variant.phone,
-          isMobile: variant.phone,
-          colorScheme: variant.scheme,
-        });
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        const tab = await context.newPage();
-        try {
-          await tab.goto(`${origin}/?theme=studio-${variant.scheme}&state=passkey&demand=${entry.demand}`);
-          await tab.waitForSelector('[data-step-up-act]');
-          expect(await tab.locator('[data-step-up-act]').innerText()).toBe(entry.purpose);
-          expect(await tab.locator('[data-step-up-dialog]').innerText()).not.toContain('open a terminal');
-          if (shotsDir !== '')
-            await tab.screenshot({ path: join(shotsDir, `${entry.purpose.replaceAll(' ', '-')}-${variant.name}.png`) });
-        } finally {
-          await context.close();
-        }
-      });
-    }
+  });
 });

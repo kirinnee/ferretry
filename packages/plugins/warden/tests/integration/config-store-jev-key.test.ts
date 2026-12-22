@@ -91,15 +91,3 @@ describe('the Jev key reference in warden.yaml, through the real kernel writer',
     should(store.jevKeyNamed()).equal(false);
   });
 });
-
-describe('the keys no longer read, through the real kernel writer', () => {
-  it('should name revive.cooldownMinutes once warden.yaml states it, and nothing for a file that does not', async () => {
-    const { fs, files, store } = await world();
-    should(store.unreadKeys()).eql([]);
-
-    fs.seed(PATH, 'revive:\n  cooldownMinutes: 30\n');
-    await files.reload();
-
-    should(store.unreadKeys()).eql(['revive.cooldownMinutes']);
-  });
-});

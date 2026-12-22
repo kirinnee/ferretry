@@ -372,7 +372,7 @@ async function boot(github: GpgGithub, projects: readonly object[]) {
     return response;
   };
   github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: github.scopes.join(' ') }];
-  const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+  const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
   await host.clock.advance(5000);
   await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
   responses.length = 0;
@@ -854,7 +854,7 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
         (await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, { purpose: 'signing', format: 'gpg' })).status,
       ).toBe(200);
       github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user repo' }];
-      const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+      const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
       await world.host.clock.advance(5000);
       expect((await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`)).status).toBe(409);
       expect((await world.host.provided(GitAccountsPort).list())[0]?.scopes).toContain('admin:gpg_key');
@@ -976,6 +976,30 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
         await (restarted ?? world.host).stop();
       }
     }, 90_000);
+
+  test('a restart brings the GPG signing socket back with no boot hook installed (the daemon always runs its boot)', async () => {
+    const { world, project } = await setup('restart-warm');
+    let restarted: typeof world.host | undefined;
+    try {
+      expect(
+        (await world.request('POST', `/v1/git-accounts/${ACCOUNT}/keys`, { purpose: 'signing', format: 'gpg' })).status,
+      ).toBe(200);
+      await paneEnvFor(world, project.path); // the launch is what first starts the signing socket
+      const socket = `${world.runFolder.path}/${ACCOUNT}.gpg.sock`;
+      expect(existsSync(socket)).toBe(true);
+      restarted = await world.host.restart();
+      // Nothing watches the boot here: only the daemon's own boot can warm the account's GPG agent again.
+      let back = false;
+      for (let round = 0; round < 600 && !back; round += 1) {
+        await restarted.settle();
+        back = existsSync(socket);
+        if (!back) await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      expect(back).toBe(true);
+    } finally {
+      await (restarted ?? world.host).stop();
+    }
+  }, 90_000);
 
   test('a second request while a signing key exists is refused; the same request again answers what is there', async () => {
     const { github, world } = await setup('twice');

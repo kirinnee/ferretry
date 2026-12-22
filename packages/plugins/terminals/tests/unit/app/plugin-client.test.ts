@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import type { PluginClient, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { TerminalDeckHost } from '../../../app/components/session-terminal-deck.tsx';
-import {
-  pluginTerminalDeckDependencies,
-  pluginTerminalSlotsClient,
-  STREAM_DROPPED_CODE,
-} from '../../../app/lib/plugin-client.ts';
+import { pluginTerminalDeckDependencies, STREAM_DROPPED_CODE } from '../../../app/lib/plugin-client.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
-import { TerminalChanged, TerminalHoldersViewSchema } from '../../../contract/index.ts';
+import { TerminalChanged } from '../../../contract/index.ts';
 import { shouldReopenTerminalStream } from '../../../app/lib/terminal-co-control.ts';
 import { terminalListing, terminalView } from '../../support/app/terminal-deck.ts';
 
@@ -181,18 +177,5 @@ describe('pluginTerminalDeckDependencies', () => {
     await expect(
       deps.attach(DAEMON, scope, TERMINAL, { onOpen() {}, onBytes() {}, onClosed() {}, onRefused() {} }),
     ).rejects.toThrow('cannot open a terminal stream');
-  });
-});
-
-describe('pluginTerminalSlotsClient', () => {
-  it('maps the tab’s two paths to their route keys and refuses any other', async () => {
-    const view = { limit: 24, open: 0, holders: [] };
-    const { calls, client } = recording(() => view);
-    const slots = pluginTerminalSlotsClient(client);
-
-    expect(await slots.request('/v1/terminals', TerminalHoldersViewSchema)).toEqual(view);
-    await expect(slots.request('/v1/terminals', TerminalHoldersViewSchema, { method: 'POST' })).rejects.toThrow();
-    await expect(slots.request('/v1/elsewhere', TerminalHoldersViewSchema)).rejects.toThrow();
-    expect(calls).toEqual([{ route: 'GET /v1/terminals' }]);
   });
 });

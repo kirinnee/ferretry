@@ -14,9 +14,10 @@ import {
   type SecretCloneAccounts,
   type SecretCloneRefusal,
   type SecretImportOffer,
+  type DaemonId,
 } from '../../../../contract/index.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
-import { concatBytes, fromBase64Url, lengthPrefixed, toBase64Url, utf8Bytes } from '@ferretry/std/sealing';
+import { fromBase64Url, toBase64Url } from '@ferretry/std/sealing';
 import type { CloneCrypto as RelayCrypto, DaemonIdentity } from '@ferretry/std/sealing';
 import should from 'should';
 import {
@@ -28,7 +29,11 @@ import {
   SecretImportService,
 } from '../../../../daemon/lib/secrets/clone.ts';
 import { SecretDirectory, SecretVault } from '../../../../daemon/lib/secrets/vault.ts';
-import { SecretStoreError, UnknownSecretError } from '../../../../daemon/lib/secrets/types.ts';
+import {
+  MAX_SEALED_SECRET_IMPORTS,
+  SecretStoreError,
+  UnknownSecretError,
+} from '../../../../daemon/lib/secrets/types.ts';
 import { cloneIdentity, FakeSecretCipher, MemorySecretDocuments } from '../support.ts';
 
 const crypto_ = new WebCryptoCloneCrypto();
@@ -103,6 +108,7 @@ function machine(
       crypto: exportCrypto,
       identity: source,
       vault: new SecretVault(documents, cipher),
+      directory,
       clock: kernel(clock),
       accounts: () => parts.accounts,
       ...(parts.audit === undefined ? {} : { audit: parts.audit }),
@@ -126,6 +132,13 @@ function sealing(replace: () => unknown): RelayCrypto {
     },
   });
 }
+
+/** What a person asks a target to open: an import for this source's secrets of these names (one, by default). */
+const request = (names: readonly string[] = ['API_KEY'], source: DaemonIdentity = sourceIdentity) => ({
+  sourceDaemonId: source.daemonId as DaemonId,
+  // Not parsed: a careless caller's selection is what the sign-in tests need to be able to open.
+  names: names as unknown as ReturnType<typeof named>,
+});
 
 async function refusal(work: Promise<unknown>): Promise<SecretCloneRefusal> {
   try {
@@ -158,7 +171,7 @@ describe('copying secrets between machines', () => {
     const { target } = await pair();
 
     // Act
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
 
     // Assert
     should(offer.daemonId).equal(targetIdentity.daemonId);
@@ -169,16 +182,22 @@ describe('copying secrets between machines', () => {
       'expiresAt',
       'identityKey',
       'importId',
+      'names',
       'publicKey',
+      'scope',
       'signature',
+      'sourceDaemonId',
       'v',
     ]);
+    should(offer.sourceDaemonId).equal(sourceIdentity.daemonId);
+    should(offer.scope).equal('machine');
+    should(offer.names).deepEqual(['API_KEY']);
   });
 
   it('S160 copy the chosen values into the target, and only those', async () => {
     // Arrange
     const { source, target } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
 
     // Act
     const exported = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
@@ -213,7 +232,7 @@ describe('copying secrets between machines', () => {
       await target.directory.put('DB_PASSWORD', OLD_DB);
       await target.directory.put('OTHER_KEY', OLD_OTHER);
       clock.ms += 60_000;
-      const offer = await target.imports.open();
+      const offer = await target.imports.open(request(['API_KEY', 'DB_PASSWORD']));
       const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY', 'DB_PASSWORD') });
       const values = async () => await new SecretVault(target.documents, new FakeSecretCipher()).values();
       return { target, offer, bundle, values, clock };
@@ -247,7 +266,7 @@ describe('copying secrets between machines', () => {
       await source.directory.put('NEW_KEY', 'a-brand-new-value');
       const heldEntry = (await target.documents.read())?.entries.API_KEY;
       clock.ms += 60_000;
-      const offer = await target.imports.open();
+      const offer = await target.imports.open(request(['API_KEY', 'NEW_KEY']));
       const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY', 'NEW_KEY') });
 
       // Act
@@ -281,7 +300,7 @@ describe('copying secrets between machines', () => {
         directory: racing,
         clock: kernel(clock),
       });
-      const offer = await imports.open();
+      const offer = await imports.open(request(['API_KEY', 'DB_PASSWORD']));
       const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY', 'DB_PASSWORD') });
       clock.ms += 60_000;
 
@@ -302,8 +321,8 @@ describe('copying secrets between machines', () => {
       const { source, target } = await pair(clock);
       const other = machine(strangerIdentity, clock);
       await other.directory.put('API_KEY', 'the-other-sources-value');
-      const first = await target.imports.open();
-      const second = await target.imports.open();
+      const first = await target.imports.open(request());
+      const second = await target.imports.open(request(['API_KEY'], strangerIdentity));
       const firstBundle = await source.exports.seal(first.importId, { offer: first, names: named('API_KEY') });
       const secondBundle = await other.exports.seal(second.importId, { offer: second, names: named('API_KEY') });
 
@@ -326,7 +345,7 @@ describe('copying secrets between machines', () => {
   it('S155 S161 refuse a replayed bundle: an import is accepted once', async () => {
     // Arrange
     const { source, target } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
     await target.imports.complete(offer.importId, bundle);
 
@@ -340,7 +359,7 @@ describe('copying secrets between machines', () => {
   it('S155 refuse a tampered bundle, and spend the import on the attempt', async () => {
     // Arrange
     const { source, target } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
 
     // Act
@@ -365,7 +384,7 @@ describe('copying secrets between machines', () => {
     ]) {
       // Arrange
       const { source, target } = await pair();
-      const offer = await target.imports.open();
+      const offer = await target.imports.open(request());
       const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
 
       // Act
@@ -379,8 +398,8 @@ describe('copying secrets between machines', () => {
   it('S161 refuse a bundle sealed to another key (the wrong import)', async () => {
     // Arrange
     const { source, target } = await pair();
-    const first = await target.imports.open();
-    const second = await target.imports.open();
+    const first = await target.imports.open(request());
+    const second = await target.imports.open(request());
     const { bundle } = await source.exports.seal(first.importId, { offer: first, names: named('API_KEY') });
 
     // Act — presented for the second import, whose key never sealed it.
@@ -396,9 +415,9 @@ describe('copying secrets between machines', () => {
     // Arrange
     const { source, target, clock } = await pair();
     const elsewhere = machine(strangerIdentity, clock);
-    const offer = await elsewhere.imports.open();
+    const offer = await elsewhere.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
-    const mine = await target.imports.open();
+    const mine = await target.imports.open(request());
 
     // Act
     const answer = await refusal(target.imports.complete(mine.importId, { ...bundle, importId: mine.importId }));
@@ -410,7 +429,7 @@ describe('copying secrets between machines', () => {
   it('S155 S161 refuse a bundle that arrives after its import expired', async () => {
     // Arrange
     const { source, target, clock } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
     clock.ms += 5 * 60_000;
 
@@ -425,10 +444,10 @@ describe('copying secrets between machines', () => {
   it('S153 call an import it never opened, or swept after expiry, unknown', async () => {
     // Arrange
     const { source, target, clock } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
     clock.ms += 6 * 60_000;
-    await target.imports.open();
+    await target.imports.open(request());
 
     // Act
     const swept = await refusal(target.imports.complete(offer.importId, bundle));
@@ -442,39 +461,121 @@ describe('copying secrets between machines', () => {
   it('should keep only the newest imports open', async () => {
     // Arrange
     const { target } = await pair();
-    const first = await target.imports.open();
-    for (let count = 1; count < MAX_OPEN_SECRET_IMPORTS; count += 1) await target.imports.open();
+    const first = await target.imports.open(request());
+    for (let count = 1; count < MAX_OPEN_SECRET_IMPORTS; count += 1) await target.imports.open(request());
 
     // Act
-    await target.imports.open();
+    await target.imports.open(request());
 
     // Assert
     should(await refusal(target.imports.complete(first.importId, {} as SealedSecretBundle))).equal('import_unknown');
   });
 
   it('S154 refuse to copy a machine to itself, at either end', async () => {
-    // Arrange
-    const { source, clock } = await pair();
-    const offer = await source.imports.open();
-    const other = machine(strangerIdentity, clock);
-    await other.directory.put('API_KEY', VALUE);
-    const { bundle } = await other.exports.seal(offer.importId, { offer, names: named('API_KEY') });
+    // Arrange — an offer that names this very machine as the one that took the import
+    const { source, target } = await pair();
+    const offer = await target.imports.open(request());
 
     // Act
-    const atSource = await refusal(source.exports.seal(offer.importId, { offer, names: named('API_KEY') }));
-    const atTarget = await refusal(
-      source.imports.complete(offer.importId, { ...bundle, sourceDaemonId: sourceIdentity.daemonId }),
+    const atTarget = await refusal(source.imports.open(request(['API_KEY'], sourceIdentity)));
+    const atSource = await refusal(
+      source.exports.seal(offer.importId, {
+        offer: { ...offer, daemonId: sourceIdentity.daemonId },
+        names: named('API_KEY'),
+      }),
     );
 
     // Assert
-    should(atSource).equal('same_machine');
     should(atTarget).equal('same_machine');
+    should(atSource).equal('same_machine');
+  });
+
+  it('refuse an offer signed for another selection or another source, and a second seal of one offer', async () => {
+    // Arrange — the offer is for API_KEY from the source; the source also holds DB_PASSWORD
+    const { source, target, clock } = await pair();
+    const offer = await target.imports.open(request());
+    const stranger = machine(strangerIdentity, clock);
+    await stranger.directory.put('API_KEY', VALUE);
+
+    // Act
+    const otherSelection = await refusal(source.exports.seal(offer.importId, { offer, names: named('DB_PASSWORD') }));
+    const widerSelection = await refusal(
+      source.exports.seal(offer.importId, { offer, names: named('API_KEY', 'DB_PASSWORD') }),
+    );
+    const editedSelection = await refusal(
+      source.exports.seal(offer.importId, {
+        offer: { ...offer, names: named('DB_PASSWORD') },
+        names: named('DB_PASSWORD'),
+      }),
+    );
+    const otherSource = await refusal(stranger.exports.seal(offer.importId, { offer, names: named('API_KEY') }));
+    const editedSource = await refusal(
+      stranger.exports.seal(offer.importId, {
+        offer: { ...offer, sourceDaemonId: strangerIdentity.daemonId as DaemonId },
+        names: named('API_KEY'),
+      }),
+    );
+    const sealed = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
+    const again = await refusal(source.exports.seal(offer.importId, { offer, names: named('API_KEY') }));
+
+    // Assert
+    should([otherSelection, widerSelection, editedSelection, otherSource, editedSource]).deepEqual(
+      Array.from({ length: 5 }, () => 'offer_invalid'),
+    );
+    should(sealed.names).deepEqual(['API_KEY']);
+    should(again).equal('import_spent');
+  });
+
+  it('forget a sealed import when its offer could no longer be presented, and bound how many it remembers', async () => {
+    // Arrange
+    const { source, target, clock } = await pair();
+    const first = await target.imports.open(request());
+    await source.exports.seal(first.importId, { offer: first, names: named('API_KEY') });
+
+    // Act — past its expiry and the clock skew it is forgotten, then the cap bites on a source that is flooded
+    clock.ms += 10 * 60_000;
+    const next = await target.imports.open(request());
+    await source.exports.seal(next.importId, { offer: next, names: named('API_KEY') });
+    for (let count = 1; count < MAX_SEALED_SECRET_IMPORTS; count += 1) {
+      const offer = await target.imports.open(request());
+      await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
+    }
+    const flooded = await target.imports.open(request());
+    const refused = await refusal(source.exports.seal(flooded.importId, { offer: flooded, names: named('API_KEY') }));
+
+    // Assert
+    should(refused).equal('offer_invalid');
+  });
+
+  it('refuse a bundle sealed for another source or another selection than the offer names', async () => {
+    // Arrange — a bundle that is genuine for its own header, but not for what this import was opened for
+    const { source, target, clock } = await pair();
+    const stranger = machine(strangerIdentity, clock);
+    await stranger.directory.put('API_KEY', VALUE);
+    const offer = await target.imports.open(request());
+    const wide = await target.imports.open(request(['API_KEY', 'DB_PASSWORD']));
+    const mine = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
+    const other = await source.exports.seal(wide.importId, { offer: wide, names: named('API_KEY', 'DB_PASSWORD') });
+
+    // Act
+    const reSourced = await refusal(
+      target.imports.complete(offer.importId, {
+        ...mine.bundle,
+        sourceDaemonId: strangerIdentity.daemonId as DaemonId,
+      }),
+    );
+    const reSelected = await refusal(
+      target.imports.complete(wide.importId, { ...other.bundle, names: named('API_KEY') }),
+    );
+
+    // Assert
+    should([reSourced, reSelected]).deepEqual(['bundle_invalid', 'bundle_invalid']);
   });
 
   it('S154 refuse an offer not signed by the machine it names', async () => {
     // Arrange
     const { source, target } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const edits: readonly ((genuine: SecretImportOffer) => SecretImportOffer)[] = [
       genuine => ({ ...genuine, signature: flipped(genuine.signature) }),
       genuine => ({ ...genuine, publicKey: flipped(genuine.publicKey) }),
@@ -496,7 +597,7 @@ describe('copying secrets between machines', () => {
   it('should refuse an offer for another import than the path names', async () => {
     // Arrange
     const { source, target } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
 
     // Act
     const answer = await refusal(
@@ -510,7 +611,7 @@ describe('copying secrets between machines', () => {
   it('S154 refuse an expired offer, and one claiming a longer life than any import has', async () => {
     // Arrange
     const { source, target, clock } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
 
     // Act
     clock.ms -= 2 * 60_000;
@@ -526,7 +627,7 @@ describe('copying secrets between machines', () => {
   it('should refuse to seal a name the source does not hold, naming it', async () => {
     // Arrange
     const { source, target } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request(['API_KEY', 'MISSING']));
 
     // Act
     const sealing = source.exports.seal(offer.importId, { offer, names: named('API_KEY', 'MISSING') });
@@ -543,7 +644,7 @@ describe('copying secrets between machines', () => {
   it('should refuse a peer key no machine could hold', async () => {
     // Arrange — an all-zero X25519 point, signed genuinely, so only the agreement can refuse it.
     const { source, target } = await pair();
-    const genuine = await target.imports.open();
+    const genuine = await target.imports.open(request());
     const zero = toBase64Url(new Uint8Array(32));
     const unsigned = { ...genuine, publicKey: zero };
     const offer = await resign(unsigned);
@@ -560,7 +661,7 @@ describe('copying secrets between machines', () => {
     const { source, target } = await pair();
     const token = 'MCP_LINEAR_0123456789ABCDEF_ACCESS';
     await source.directory.put(token, VALUE);
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request([token] as never));
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: [token] as never });
 
     // Act
@@ -581,7 +682,7 @@ describe('copying secrets between machines', () => {
     );
     const target = machine(targetIdentity, clock);
     await source.directory.put('API_KEY', VALUE);
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
 
     // Act
@@ -602,7 +703,7 @@ describe('copying secrets between machines', () => {
     );
     const target = machine(targetIdentity, clock);
     await source.directory.put('API_KEY', VALUE);
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
 
     // Act
@@ -618,7 +719,7 @@ describe('copying secrets between machines', () => {
     const { source, target } = await pair();
     for (let index = 0; index < MAX_SECRETS_PER_DAEMON; index += 1) await target.directory.put(`HELD_${index}`, VALUE);
     await target.directory.remove('HELD_0');
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request(['API_KEY', 'DB_PASSWORD']));
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY', 'DB_PASSWORD') });
 
     // Act
@@ -637,11 +738,11 @@ describe('copying secrets between machines', () => {
   it('should refuse at either end when the machine cannot read its own identity', async () => {
     // Arrange
     const { source, target, clock } = await pair();
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const blind = machine(undefined, clock);
 
     // Act
-    const opening = await refusal(blind.imports.open());
+    const opening = await refusal(blind.imports.open(request()));
     const sealing = await refusal(blind.exports.seal(offer.importId, { offer, names: named('API_KEY') }));
 
     // Assert
@@ -704,7 +805,7 @@ describe('what a copy carries and never carries', () => {
     // Arrange — one allowed key and one sign-in, the source forced past the type that keeps a sign-in out
     const { source, target } = await pair();
     await source.directory.put(SIGN_IN, VALUE);
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request(['API_KEY', SIGN_IN] as never));
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: ['API_KEY', SIGN_IN] as never });
 
     // Act
@@ -721,7 +822,7 @@ describe('what a copy carries and never carries', () => {
     const { source, target } = await pair(clock);
     await target.directory.put('API_KEY', 'fake-value-held-here');
     const before = JSON.stringify(await target.documents.read());
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
 
     // Act
@@ -739,7 +840,7 @@ describe('what a copy carries and never carries', () => {
     // Arrange
     const clock = new Clock();
     const { source, target } = await pair(clock);
-    const offer = await target.imports.open();
+    const offer = await target.imports.open(request());
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
     clock.ms += 60_000;
 
@@ -773,7 +874,7 @@ describe('what a copy carries and never carries', () => {
       directory: racing,
       clock: kernel(clock),
     });
-    const racingOffer = await imports.open();
+    const racingOffer = await imports.open(request());
     const racingBundle = await source.exports.seal(racingOffer.importId, {
       offer: racingOffer,
       names: named('API_KEY'),
@@ -788,7 +889,7 @@ describe('what a copy carries and never carries', () => {
     should(raced.filedAt).be.undefined();
     // And the plain filing records exactly the creation instant
     const plain = machine(targetIdentity, clock);
-    const plainOffer = await plain.imports.open();
+    const plainOffer = await plain.imports.open(request());
     const plainBundle = await source.exports.seal(plainOffer.importId, { offer: plainOffer, names: named('API_KEY') });
     const filed = await plain.imports.complete(plainOffer.importId, plainBundle.bundle);
     should((await plain.documents.read())?.entries.API_KEY?.createdAt).equal(filed.filedAt);
@@ -827,6 +928,8 @@ async function withAccounts(
     source?: SecretCloneAccounts | undefined;
     target?: SecretCloneAccounts | undefined;
     audit?: CloneAudit;
+    /** The names the target opens the import for (a copy of accounts alone offers none). */
+    offered?: readonly string[];
   } = {},
 ) {
   const clock = new Clock();
@@ -842,29 +945,8 @@ async function withAccounts(
     ...audit,
   });
   await source.directory.put('API_KEY', VALUE);
-  const offer = await target.imports.open();
+  const offer = await target.imports.open(request(options.offered));
   return { clock, source, target, offer, sourceAccounts, targetAccounts };
-}
-
-/** What an offer from a machine on the OLD protocol looks like: the same fields, signed for version 1. */
-async function oldOffer(offer: SecretImportOffer): Promise<SecretImportOffer> {
-  const unsigned = { ...offer, v: 1 as const };
-  const { signature: _signature, ...fields } = unsigned;
-  const bytes = concatBytes(
-    [
-      'ferretry-secret-import-offer-v1',
-      '1',
-      fields.importId,
-      fields.daemonId,
-      fields.identityKey,
-      fields.publicKey,
-      fields.expiresAt,
-    ].map(field => lengthPrefixed(utf8Bytes(field))),
-  );
-  return {
-    ...unsigned,
-    signature: toBase64Url(await crypto_.signEd25519(targetIdentity.privateKey, bytes)),
-  } as SecretImportOffer;
 }
 
 describe('copying accounts with the secrets', () => {
@@ -888,7 +970,7 @@ describe('copying accounts with the secrets', () => {
   });
 
   it('copies accounts alone, with no secret in the bundle', async () => {
-    const { source, target, offer, targetAccounts } = await withAccounts();
+    const { source, target, offer, targetAccounts } = await withAccounts({ offered: [] });
 
     const exported = await source.exports.seal(offer.importId, { offer, names: [], accounts: ASK });
     const result = await target.imports.complete(offer.importId, exported.bundle);
@@ -951,28 +1033,9 @@ describe('copying accounts with the secrets', () => {
     const { source, offer } = await withAccounts();
     const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY'), accounts: ASK });
     const stranger = machine(strangerIdentity, new Clock(), crypto_, { accounts: new FakeAccounts() });
-    const strangerOffer = await stranger.imports.open();
+    const strangerOffer = await stranger.imports.open(request());
 
     should(await refusal(stranger.imports.complete(strangerOffer.importId, bundle))).equal('bundle_invalid');
-  });
-
-  it('tells an old target to update first, and seals nothing for it', async () => {
-    const { source, offer, sourceAccounts } = await withAccounts();
-
-    should(
-      await refusal(
-        source.exports.seal(offer.importId, { offer: await oldOffer(offer), names: named('API_KEY'), accounts: ASK }),
-      ),
-    ).equal('peer_outdated');
-    should((sourceAccounts as FakeAccounts).sealCalls).equal(0);
-  });
-
-  it('tells this target to have an old source updated, never half-importing its bundle', async () => {
-    const { source, target, offer } = await withAccounts();
-    const { bundle } = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
-
-    should(await refusal(target.imports.complete(offer.importId, { ...bundle, v: 1 }))).equal('peer_outdated');
-    should((await target.directory.list()).length).equal(0);
   });
 
   it('refuses a copy of accounts when Accounts is off on the source, and a bundle with accounts when it is off on the target', async () => {

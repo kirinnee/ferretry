@@ -1,33 +1,29 @@
 import { type AuthenticatedCredential, ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
-  type ApiResponse,
   type CallContext,
   decodeParameter,
-  jsonResponse,
-  type RouteHandler,
   type SocketAccept,
   type SocketDownstream,
   type SocketHandler,
 } from '@ferretry/kernel/contract';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
 import {
   type CloseFinishedTerminalsResponse,
   type CloseTerminalResponse,
   type CreateTerminalRequest,
-  CreateTerminalRequestSchema,
-  RenameTerminalRequestSchema,
   type SurfaceOpener,
-  type TerminalErrorCode,
   type TerminalHoldersView,
   TerminalIdSchema,
   type TerminalListView,
+  TerminalsEndpoints,
   type TerminalView,
 } from '../../../../contract/index.ts';
-import { parseBody, parseOptionalBody } from '../../api/body.ts';
+import { restate } from './refusals.ts';
+import { rowsOf } from './rows.ts';
 import type { TerminalCloseTrigger } from '../../terminal/contracts.ts';
 import { decideTerminalOpener, type TerminalOpenerCredential } from '../../terminal/ownership.ts';
 import { terminalClosedBy, type TerminalClosedBy } from '../../terminal/closed-notice.ts';
-import { TerminalPolicyError } from '../../terminal/policy.ts';
 
 /**
  * The credential the ownership decision reads, from Gate's standing (today's `context.credential`): a ferret's own
@@ -105,176 +101,90 @@ export interface TerminalSubsystem {
 }
 
 /**
- * A terminal refusal, in the protocol's own vocabulary.
- *
- * The service and the tmux runtime raise their own error classes, and both live in `src/adapters`
- * where a route may not look. The composition root translates them into this once, so the mount
- * answers `capacity` with 409 instead of turning a full terminal list into a 500 about tmux.
- */
-export class TerminalMountError extends Error {
-  constructor(
-    readonly code: TerminalErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'TerminalMountError';
-  }
-}
-
-/**
- * How each refusal is reported.
- *
- * `capacity` is a CONFLICT rather than a bad request — the request was well-formed and the fleet's
- * current terminal count is what refused it — so a client can tell "close one and retry" apart from
- * "you asked wrongly". `upstream_failed` is 502: tmux answered, and it answered with a failure, which
- * is not the caller's fault and not a bug in the daemon either.
- */
-const TERMINAL_ERROR_STATUS: Readonly<Record<TerminalErrorCode, number>> = {
-  bad_request: 400,
-  forbidden: 403,
-  not_found: 404,
-  capacity: 409,
-  conflict: 409,
-  unavailable: 503,
-  upstream_failed: 502,
-};
-
-/** Re-raises a terminal refusal as its HTTP answer, and anything else as itself so a genuine bug
- *  still becomes a 500 rather than being blamed on the caller. */
-function reraise(error: unknown): never {
-  if (error instanceof TerminalMountError)
-    throw new ApiError(TERMINAL_ERROR_STATUS[error.code], error.message, error.code);
-  // A policy refusal is always about the values in the request — a title of control characters, a
-  // size that is not a number — so it is the caller's mistake wherever it is raised.
-  if (error instanceof TerminalPolicyError) throw new ApiError(400, error.message, 'bad_request');
-  throw error;
-}
-
-/** A decoded path parameter. `decodeParameter` refuses a traversal or a separator, so a crafted
- *  value can never name a terminal outside the session that owns it. */
-function pathParameter(context: CallContext, name: string, code: string): string {
-  const decoded = decodeParameter(context.params.get(name) ?? '');
-  if (decoded === undefined || decoded === '') throw new ApiError(400, `the ${name} in the path is not usable`, code);
-  return decoded;
-}
-
-const pathSessionId = (context: CallContext): string => pathParameter(context, 'ferretId', 'invalid_session_id');
-
-/**
- * The terminal named in the path.
+ * The terminal a path or an id names.
  *
  * The id is PARSED against the protocol's own shape rather than passed through: a terminal id is a
  * twelve-character hex string, and anything else cannot name a terminal this daemon ever minted, so
  * it is refused as a bad request instead of being looked up and reported as a 404 the caller would
  * read as "it was closed".
  */
-function pathTerminalId(context: CallContext): string {
-  const raw = pathParameter(context, 'terminalId', 'invalid_terminal_id');
+function terminalIdOf(raw: string): string {
   const parsed = TerminalIdSchema.safeParse(raw);
   if (!parsed.success) throw new ApiError(400, 'the terminalId in the path is not a terminal id', 'bad_request');
   return parsed.data;
 }
 
-/** Who holds the open terminals across every session. */
-async function holders(subsystem: TerminalSubsystem): Promise<ApiResponse> {
-  return jsonResponse(await subsystem.holders().catch(reraise));
-}
-
-/** Closes what finished ferrets left open, and says who held it. */
-async function closeFinished(subsystem: TerminalSubsystem): Promise<ApiResponse> {
-  return jsonResponse(await subsystem.closeFinished('owner').catch(reraise));
-}
-
-/** Every terminal the session owns, with the limits the caller is being held to. */
-async function list(subsystem: TerminalSubsystem, context: CallContext): Promise<ApiResponse> {
-  const sessionId = pathSessionId(context);
-  return jsonResponse(await subsystem.list(sessionId).catch(reraise));
-}
-
 /**
- * Opens one terminal in the session's own working directory, and records who opened it.
- *
- * OWNERSHIP IS DECIDED HERE BECAUSE THIS IS WHERE THE CREDENTIAL IS. `context.credential` is
- * server-derived — the dispatcher sets it from the token that authenticated the request — so a class
- * derived from it is evidence, while anything read out of the body would be a claim. The refusal
- * matters as much as the derivation: a paired device that names an agent owner is answered 403
- * rather than silently recorded as a human, because a reader who consults ownership before typing
- * into a shell is owed a refusal instead of a plausible wrong answer.
- */
-async function create(subsystem: TerminalSubsystem, context: CallContext): Promise<ApiResponse> {
-  const sessionId = pathSessionId(context);
-  // Every field is optional, so an empty body means "open me a terminal, you choose" rather than a
-  // malformed request — which is exactly what a PWA button sends.
-  const request = await parseOptionalBody(context.request, CreateTerminalRequestSchema);
-  const decision = decideTerminalOpener(openerCredential(context), request.agentSessionId);
-  if (decision.outcome === 'refused') throw new ApiError(403, decision.reason, 'forbidden');
-  const opened =
-    decision.outcome === 'attributed'
-      ? await subsystem.create(sessionId, request, decision.openedBy).catch(reraise)
-      : await subsystem.create(sessionId, request).catch(reraise);
-  return jsonResponse(opened, 201);
-}
-
-/** One terminal, as it stands now. */
-async function detail(subsystem: TerminalSubsystem, context: CallContext): Promise<ApiResponse> {
-  const sessionId = pathSessionId(context);
-  const terminalId = pathTerminalId(context);
-  return jsonResponse(await subsystem.get(sessionId, terminalId).catch(reraise));
-}
-
-/** Retitles one terminal. */
-async function rename(subsystem: TerminalSubsystem, context: CallContext): Promise<ApiResponse> {
-  const sessionId = pathSessionId(context);
-  const terminalId = pathTerminalId(context);
-  const request = await parseBody(context.request, RenameTerminalRequestSchema);
-  return jsonResponse(await subsystem.rename(sessionId, terminalId, request.title).catch(reraise));
-}
-
-/** Closes one terminal, killing the shell behind it. */
-async function close(subsystem: TerminalSubsystem, call: CallContext): Promise<ApiResponse> {
-  const sessionId = pathSessionId(call);
-  const terminalId = pathTerminalId(call);
-  // Who asked is read from Gate's standing on the call, never from the request.
-  const closedBy = terminalClosedBy({
-    warden: (call as { readonly credential?: AuthenticatedCredential }).credential?.tokenClass === 'warden',
-    ferret: ferretOf(call),
-    agent: isFerretCall(call),
-    terminalOwner: sessionId,
-  });
-  await subsystem.close(sessionId, terminalId, closedBy).catch(reraise);
-  const response: CloseTerminalResponse = { closed: true, id: terminalId };
-  return jsonResponse(response);
-}
-
-/**
- * The route handlers, keyed as the manifest declares them. `operator` throughout: a terminal is an unsupervised
- * shell in the ferret's working directory, which is the most powerful thing this API can hand out. `noStore` (the
- * descriptor's) because the list is what a person is looking at to decide whether to open another.
+ * The route handlers of the terminal rows. `operator` throughout: a terminal is an unsupervised shell in the ferret's
+ * working directory, which is the most powerful thing this API can hand out. `noStore` (the descriptor's) because the
+ * list is what a person is looking at to decide whether to open another.
  */
 export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
-  return {
-    'GET /v1/terminals': async () => await holders(subsystem),
-    'POST /v1/terminals/close-finished': async () => await closeFinished(subsystem),
-    'GET /v1/ferrets/:ferretId/terminals': async (call: CallContext) => await list(subsystem, call),
-    'POST /v1/ferrets/:ferretId/terminals': async (call: CallContext) => await create(subsystem, call),
-    'GET /v1/ferrets/:ferretId/terminals/:terminalId': async (call: CallContext) => await detail(subsystem, call),
-    'PATCH /v1/ferrets/:ferretId/terminals/:terminalId': async (call: CallContext) => await rename(subsystem, call),
-    'DELETE /v1/ferrets/:ferretId/terminals/:terminalId': async (call: CallContext) => await close(subsystem, call),
-  } as const satisfies Readonly<Record<string, RouteHandler>>;
+  return serveEndpoints(
+    rowsOf(TerminalsEndpoints, 'holders', 'closeFinished', 'list', 'create', 'rename', 'close'),
+    {
+      /** Who holds the open terminals across every session. */
+      holders: async () => await subsystem.holders(),
+      /** Closes what finished ferrets left open, and says who held it. */
+      closeFinished: async () => await subsystem.closeFinished('owner'),
+      /** Every terminal the session owns, with the limits the caller is being held to. */
+      list: async ({ params }) => await subsystem.list(params.ferretId),
+      /**
+       * Opens one terminal in the session's own working directory, and records who opened it.
+       *
+       * OWNERSHIP IS DECIDED HERE BECAUSE THIS IS WHERE THE CREDENTIAL IS. `call.credential` is server-derived — the
+       * dispatcher sets it from the token that authenticated the request — so a class derived from it is evidence, while
+       * anything read out of the body would be a claim. The refusal matters as much as the derivation: a paired device
+       * that names an agent owner is answered 403 rather than silently recorded as a human, because a reader who consults
+       * ownership before typing into a shell is owed a refusal instead of a plausible wrong answer.
+       */
+      create: async ({ call, params, body }) => {
+        const decision = decideTerminalOpener(openerCredential(call), body.agentSessionId);
+        if (decision.outcome === 'refused') throw new ApiError(403, decision.reason, 'forbidden');
+        return decision.outcome === 'attributed'
+          ? await subsystem.create(params.ferretId, body, decision.openedBy)
+          : await subsystem.create(params.ferretId, body);
+      },
+      rename: async ({ params, body }) =>
+        await subsystem.rename(params.ferretId, terminalIdOf(params.terminalId), body.title),
+      /** Closes one terminal, killing the shell behind it. Who asked is read from Gate's standing, never the request. */
+      close: async ({ call, params }) => {
+        const terminalId = terminalIdOf(params.terminalId);
+        const closedBy = terminalClosedBy({
+          warden: call.credential?.tokenClass === 'warden',
+          ferret: ferretOf(call),
+          agent: isFerretCall(call),
+          terminalOwner: params.ferretId,
+        });
+        await subsystem.close(params.ferretId, terminalId, closedBy);
+        const closed: CloseTerminalResponse = { closed: true, id: terminalId };
+        return closed;
+      },
+    },
+    restate,
+  );
 }
 
 /**
  * Terminal input and output, over the socket transport the protocol always described for them.
  *
  * AUTHORIZATION AND EXISTENCE ARE BOTH PROVEN BEFORE THE SWITCH. `accept` runs on the admitted call, and it reads the
- * terminal through `get` — the same lookup the detail route serves — so an upgrade aimed at a terminal that was never
+ * terminal through `get`, so an upgrade aimed at a terminal that was never
  * opened, or at a ferret this daemon does not hold, is refused with the 404 a viewer can act on.
  */
 export function terminalStreamAccept(subsystem: TerminalSubsystem): SocketAccept {
+  /** A socket is not a row: it decodes its own path, with the refusal a row's would give. */
+  const named = (call: CallContext, name: string, code: string): string => {
+    const decoded = decodeParameter(call.params.get(name) ?? '');
+    if (decoded === undefined || decoded === '') throw new ApiError(400, `the ${name} in the path is not usable`, code);
+    return decoded;
+  };
   return async call => {
-    const sessionId = pathSessionId(call);
-    const terminalId = pathTerminalId(call);
-    await subsystem.get(sessionId, terminalId).catch(reraise);
+    const sessionId = named(call, 'ferretId', 'invalid_ferret_id');
+    const terminalId = terminalIdOf(named(call, 'terminalId', 'invalid_terminal_id'));
+    await subsystem.get(sessionId, terminalId).catch((error: unknown) => {
+      throw restate(error);
+    });
     return async downstream => await subsystem.stream(sessionId, terminalId, downstream);
   };
 }

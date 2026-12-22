@@ -6,6 +6,11 @@ import { AttemptsFile } from '../../../contract/attempts.state.ts';
 import { AttemptStateStore } from '../../../daemon/adapters/attempt-store.ts';
 import { AttemptLedger } from '../../../daemon/lib/attempts/ledger.ts';
 
+/** The nightly run (FY_TEST_FULL=1) drives the full counts; the blocking run keeps every promise on fewer. */
+const FULL = process.env.FY_TEST_FULL === '1';
+const FOREIGN = FULL ? 1_000 : 200;
+const SENDS = FULL ? 300 : 60;
+
 const flush = async () => {
   for (let at = 0; at < 8; at += 1) await new Promise<void>(resolve => setImmediate(resolve));
 };
@@ -90,7 +95,7 @@ test('foreign user records append no bytes and keep no disk proofs when nothing 
   const folder = new MemoryStateFolder();
   const store = await AttemptStateStore.open(folder.port([AttemptsFile]), 'ferret-a');
   const r = world(store);
-  for (let at = 0; at < 1_000; at += 1) {
+  for (let at = 0; at < FOREIGN; at += 1) {
     r.texts.set(`foreign-${at}`, `invented words ${at}`);
     r.proof({ key: `uuid-${at}`, recordId: `foreign-${at}`, via: 'transcript' });
   }
@@ -98,16 +103,16 @@ test('foreign user records append no bytes and keep no disk proofs when nothing 
   expect(folder.raw(AttemptsFile, 'ferret-a')).toBeUndefined();
   expect((await store.snapshot()).proofs).toHaveLength(0);
   expect(r.textReads()).toBe(0);
-  console.log(JSON.stringify({ foreignRecords: 1_000, proofBytesWritten: 0, retainedProofs: 0 }));
+  console.log(JSON.stringify({ foreignRecords: FOREIGN, proofBytesWritten: 0, retainedProofs: 0 }));
   r.ledger.dispose();
 });
 
-test('three hundred equal sends with one missing record use proof deltas and keep the ambiguity', async () => {
+test(`${SENDS} equal sends with one missing record use proof deltas and keep the ambiguity`, async () => {
   const folder = new MemoryStateFolder();
   const store = await AttemptStateStore.open(folder.port([AttemptsFile]), 'ferret-a');
   const r = world(store);
   let worstProofMs = 0;
-  for (let at = 0; at < 300; at += 1) {
+  for (let at = 0; at < SENDS; at += 1) {
     const sendId = `send-${at}`;
     await r.ledger.send({ sendId, text: 'continue', order: ['typed'] });
     r.settle({ sendId, n: 1, result: at === 0 ? { result: 'unknown', reason: 'answer lost' } : { result: 'acked' } });
@@ -128,12 +133,12 @@ test('three hundred equal sends with one missing record use proof deltas and kee
     .split('\n')
     .map(line => JSON.parse(line) as { addProofs?: readonly unknown[] });
   for (const line of lines) if (line.addProofs !== undefined) expect(line.addProofs).toHaveLength(1);
-  expect((await store.pending()).filter(entry => entry.words !== undefined)).toHaveLength(300);
-  expect((await r.ledger.status('send-299'))?.state).toBe('unconfirmed');
-  expect(r.textReads()).toBe(299); // Each record's words were read and hashed once.
+  expect((await store.pending()).filter(entry => entry.words !== undefined)).toHaveLength(SENDS);
+  expect((await r.ledger.status(`send-${SENDS - 1}`))?.state).toBe('unconfirmed');
+  expect(r.textReads()).toBe(SENDS - 1); // Each record's words were read and hashed once.
   console.log(
     JSON.stringify({
-      sends: 300,
+      sends: SENDS,
       missingRecords: 1,
       fileBytes: Buffer.byteLength(bytes),
       worstProofMs,
