@@ -19,7 +19,7 @@ import type { z } from 'zod';
 
 type Command = z.infer<typeof TimeCommandSchema>;
 
-export interface BreakdownCell {
+interface BreakdownCell {
   readonly kind: TimeKind;
   readonly waiting: boolean;
   readonly command?: Command;
