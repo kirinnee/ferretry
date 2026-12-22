@@ -16,6 +16,7 @@
 
 import type { JsonValue } from '@ferretry/std';
 import type { SocketListeners, TransportSocket } from '../client/transport.ts';
+import { browserDraftStores, type DraftStores } from '../storage/held-drafts.ts';
 import { browserHeldStores, type DeviceHeldStore, type HeldStores } from '../storage/held-store.ts';
 import type { DaemonClient } from '../client/daemon-client.ts';
 import { IndexedDbSyncCache, MemorySyncCache, type SyncCache } from '../sync/cache.ts';
@@ -244,12 +245,13 @@ export function browserSyncPorts(
 
 /**
  * What the page keeps of each machine, made together because Device Sync's cache is sealed with the held store's own vault:
- * the held reads (none where IndexedDB is refused) and Device Sync's ports.
+ * the held reads (none where IndexedDB is refused), Device Sync's ports, and the unsaved file drafts (a store of their own:
+ * they outlive a standing change).
  */
 export function browserDeviceStores(
   page: Parameters<typeof browserSyncPorts>[0],
   now: () => number,
-): { readonly held: HeldStores | null; readonly sync: SyncPorts } {
+): { readonly held: HeldStores | null; readonly sync: SyncPorts; readonly drafts: DraftStores | null } {
   const held = browserHeldStores(page, now);
-  return { held, sync: browserSyncPorts(page, held, now) };
+  return { held, sync: browserSyncPorts(page, held, now), drafts: browserDraftStores(page, now) };
 }

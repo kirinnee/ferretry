@@ -660,3 +660,37 @@ describe('the step-up prompt for a device with no passkey (A555)', () => {
     }
   });
 });
+
+describe('the passkey prompt of an accounts copy names the source machine', () => {
+  const SOURCE = 'fy_daemon_ugA_1THY953Ix0HUK3vboYhWTP3kEydUdRzKhtApzJs';
+  const words = `save these logins on this machine. Save 1 account copied from ${SOURCE}, without 2FA keys`;
+  const subject = `imp_${'d'.repeat(64)}` as never;
+  const lines = async (describeLine?: (line: string) => string) => {
+    const { gate } = harness();
+    const mounted = await mount(
+      <StepUpDialog
+        gate={gate}
+        machineName={id => `Name of ${id}`}
+        {...(describeLine === undefined ? {} : { describeLine })}
+      />,
+    );
+    try {
+      await interact(() => void gate.require(studio, words, 'explicit', STEP_UP_ACTS.importAccounts, subject));
+      await interact(async () => await Promise.resolve());
+      const summary = must(mounted.container.querySelector('[data-step-up-summary]'), 'the summary');
+      return [...summary.querySelectorAll('li')].map(item => item.textContent);
+    } finally {
+      await mounted.unmount();
+    }
+  };
+
+  it('draws the line as the shell words it, so a known machine shows its name', async () => {
+    expect(await lines(line => line.replace(SOURCE, 'Alpha'))).toEqual([
+      'save these logins on this machine. Save 1 account copied from Alpha, without 2FA keys',
+    ]);
+  });
+
+  it('keeps the daemon’s own words when the shell names nothing', async () => {
+    expect(await lines()).toEqual([words]);
+  });
+});
