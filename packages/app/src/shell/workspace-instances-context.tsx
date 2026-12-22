@@ -48,6 +48,10 @@ export function useWorkspaceInstanceList(
           ...(item.opener === undefined ? {} : { opener: item.opener }),
           state: item.state ?? 'running',
           inUse: item.inUse ?? false,
+          ...(item.status === undefined ? {} : { status: item.status }),
+          ...(item.glyph === undefined ? {} : { glyph: item.glyph }),
+          ...(item.favicon === undefined ? {} : { favicon: item.favicon }),
+          ...(item.iconNote === undefined ? {} : { iconNote: item.iconNote }),
         },
         callbacks,
       );

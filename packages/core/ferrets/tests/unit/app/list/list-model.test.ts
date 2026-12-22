@@ -12,6 +12,7 @@ import {
   emptyMessage,
   ferretDirectory,
   ferretListView,
+  groupOf,
   groupByFolder,
   isPinned,
   isStopped,
@@ -293,5 +294,35 @@ describe('sub-ferrets nest under their parent', () => {
     expect(openByDefault(lead, each => each.id === 'kin')).toBe(true);
     const needing = new Map([['kid', { count: 1, ask: '', latestAt: ago(1) }]]);
     expect(openByDefault(lead, () => false, needing as never)).toBe(true);
+  });
+});
+
+describe('a ferret on a linked machine, which has no folder here', () => {
+  const linked = ferret('far', { folder: undefined, machine: 'h1', machineFolder: 'api' });
+
+  test('files with the other linked ones, under a key no folder can be, and shows the folder name there', () => {
+    expect(groupOf(linked, () => ({ key: '/never', name: 'asked' }))).toEqual({
+      key: 'linked-machines',
+      name: 'on linked machines',
+    });
+    expect(ferretDirectory(linked)).toBe('api on a linked machine');
+    expect(ferretDirectory({ ...linked, machineFolder: undefined })).toBe(' on a linked machine');
+  });
+});
+
+describe('a focus on one folder', () => {
+  const inApp = ferret('main', { mode: 'interactive', folder: '/work/app' });
+  const elsewhere = ferret('far', {
+    mode: 'interactive',
+    folder: '/work/solo',
+    pinnedAt: '2026-11-01T10:00:00.000Z',
+  });
+  const focus = { scope: '/work/app', known: true, groupOf: () => null } as const;
+
+  test('counts the whole list but draws neither the groups nor the Pinned of any other folder', () => {
+    const view = ferretListView([inApp, elsewhere], { mode: 'all', showStopped: false }, undefined, undefined, focus);
+    expect(view.counts.all).toBe(2);
+    expect(view.groups.flatMap(group => group.rows).map(row => String(row.id))).toEqual(['main']);
+    expect(view.pinned).toEqual([]);
   });
 });

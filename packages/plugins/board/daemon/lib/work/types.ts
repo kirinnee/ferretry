@@ -84,6 +84,8 @@ const SchedulerCardSchema = z.object({
   waitsCode: StalledCodeSchema.optional(),
   /** The unit (W2) the card is a step of: only ONE step of a unit starts, and none while the unit is in `activeUnits` (W1). */
   unit: z.string().min(1).optional(),
+  /** Its place in its unit's build order (W2: 0 is built first). A unit's steps are tried in this order, whatever their priority (W1). */
+  unitOrder: z.number().int().nonnegative().optional(),
   /** The idle live ferret that would take this step instead of a new one (the unit's own agent): it needs no new place, and takes one step per plan (W1). */
   carrier: z.string().min(1).optional(),
   /** What starting it is expected to spend today, in whole USD MICROS (1 USD = 1_000_000). Optional: absent means free for the budget check. */

@@ -13,6 +13,7 @@ export type TestCaller =
   | { readonly kind: 'ferret'; readonly id: string }
   | { readonly kind: 'device'; readonly holder: string; readonly capabilities?: readonly string[] }
   | { readonly kind: 'member'; readonly holder: string }
+  | { readonly kind: 'guest'; readonly holder: string }
   | { readonly kind: 'warden'; readonly remedies?: readonly string[] }
   | { readonly kind: 'anonymous' };
 
@@ -28,6 +29,7 @@ export const ownerWithPasskey = (claim: (...claim: readonly unknown[]) => boolea
 export const ferret = (id: string): TestCaller => ({ kind: 'ferret', id });
 export const device = (holder: string, capabilities?: readonly string[]): TestCaller =>
   capabilities === undefined ? { kind: 'device', holder } : { kind: 'device', holder, capabilities };
+export const guest = (holder: string): TestCaller => ({ kind: 'guest', holder });
 export const member = (holder: string): TestCaller => ({ kind: 'member', holder });
 export const warden = (remedies?: readonly string[]): TestCaller =>
   remedies === undefined ? { kind: 'warden' } : { kind: 'warden', remedies };
@@ -41,7 +43,7 @@ export function testArrival(caller: TestCaller): Arrival {
 }
 
 export function testPrincipal(caller: TestCaller, leaseUntil: Instant): ApiRequest['principal'] {
-  if (caller.kind !== 'device' && caller.kind !== 'member') return undefined;
+  if (caller.kind !== 'device' && caller.kind !== 'member' && caller.kind !== 'guest') return undefined;
   return {
     kind: caller.kind,
     holder: caller.holder as HolderId,
@@ -120,8 +122,9 @@ export function standInAdmission(callerOf: (request: ApiRequest) => TestCaller):
       if (!meetsMinimum('warden', d.minimum)) return belowMinimum();
       return admitted;
     }
+    if (caller.kind === 'member' || caller.kind === 'guest') return belowMinimum();
     if (d.minimum === 'none') return admitted;
-    if (caller.kind === 'anonymous' || caller.kind === 'member') return refuse(401, 'Sign in first.', 'unauthorized');
+    if (caller.kind === 'anonymous') return refuse(401, 'Sign in first.', 'unauthorized');
     if (d.caller === 'person' && caller.kind === 'ferret')
       return refuse(
         403,
@@ -157,7 +160,10 @@ export function standInAdmission(callerOf: (request: ApiRequest) => TestCaller):
     },
     admitMember: (input: AdmissionInput & { readonly table: 'member' }) => {
       const caller = callerOf(input.request);
-      if (caller.kind !== 'member')
+      if (
+        (caller.kind !== 'member' && caller.kind !== 'guest') ||
+        (caller.kind === 'guest') !== (input.descriptor.member === 'guest')
+      )
         return refuse(403, 'Member routes are for members.', 'forbidden') as AdmissionDecision<MemberStanding>;
       return { outcome: 'admitted', standing: { caller } as unknown as MemberStanding, actor: 'owner-tools' as const };
     },

@@ -391,7 +391,7 @@ function OverviewSections({
         </p>
       )}
 
-      <section aria-label="Over time" className="kt-panel grid min-w-0 gap-sm px-md py-md">
+      <section aria-label="Over time" className="kt-panel grid min-w-0 gap-sm px-panel py-md">
         <div className="min-w-0 sm:w-fit sm:min-w-[24rem]">
           <Segmented<OverviewMetric>
             fit

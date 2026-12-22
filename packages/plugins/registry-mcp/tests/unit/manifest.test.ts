@@ -31,7 +31,13 @@ describe('the MCP Registry manifest', () => {
     expect(manifest.actions.routes.map(route => route.key)).toEqual([
       'GET /v1/registry-mcp',
       'PUT /v1/registry-mcp/added',
+      'POST /v1/registry-mcp/offers',
     ]);
+    // reading its servers once reaches an outside host, so it is a person's act and keeps nothing
+    expect(manifest.actions.routes.find(route => route.key === 'POST /v1/registry-mcp/offers')).toMatchObject({
+      caller: 'person',
+      capability: { capability: 'sharing', axis: 'use' },
+    });
   });
 
   test('keeps only a switch and a cache (a head and its parts) under its own state', () => {

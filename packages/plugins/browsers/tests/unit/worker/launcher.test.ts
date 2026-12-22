@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, SpawnOptions } from '@ferretry/kernel/contract';
 import { BrowserControlError } from '../../../daemon/worker/control/index.ts';
 import type { BrowserProfileLease, BrowserProfilePort } from '../../../daemon/worker/control/profile.ts';
-import type { StartWorker } from '../../../daemon/worker/client.ts';
+import { BrowserWorkerClient, type StartWorker } from '../../../daemon/worker/client.ts';
 import {
   type LauncherPorts,
   type MachineState,
@@ -36,7 +36,11 @@ interface FakeChild {
   exit(code: number | null): void;
 }
 
-function fakeChild(pid: number, onSignal: (signal: string, child: FakeChild) => void = () => undefined): FakeChild {
+function fakeChild(
+  pid: number,
+  onSignal: (signal: string, child: FakeChild) => void = () => undefined,
+  onWrite: (line: string, child: FakeChild) => void = () => undefined,
+): FakeChild {
   let speak!: ReadableStreamDefaultController<Uint8Array>;
   let settle!: (code: number | null) => void;
   const stdout = new ReadableStream<Uint8Array>({
@@ -68,7 +72,10 @@ function fakeChild(pid: number, onSignal: (signal: string, child: FakeChild) => 
       closePipes: () => undefined,
       stdout,
       stderr: new ReadableStream<Uint8Array>({ start: controller => controller.close() }),
-      write: chunk => void child.written.push(String(chunk)),
+      write: chunk => {
+        child.written.push(String(chunk));
+        onWrite(String(chunk), child);
+      },
       kill: signal => {
         child.signals.push(signal ?? 'SIGTERM');
         onSignal(signal ?? 'SIGTERM', child);
@@ -77,6 +84,14 @@ function fakeChild(pid: number, onSignal: (signal: string, child: FakeChild) => 
     },
   };
   return child;
+}
+
+/** Today's worker answers a close request and then exits, so a polite shutdown never waits out a timeout. */
+function answerClose(line: string, child: FakeChild): void {
+  const request = JSON.parse(line) as { id: number; method: string };
+  if (request.method !== 'close') return;
+  child.say(JSON.stringify({ id: request.id, ok: true, result: null }));
+  child.exit(0);
 }
 
 const lease = (released: string[]): BrowserProfileLease => ({
@@ -133,7 +148,7 @@ function world(
   const startWorker: StartWorker = (args, env) => {
     workerStarts.push({ args, env });
     // The worker exits on the close request or any signal, as today's does once it has closed its connection.
-    const worker = fakeChild(5000 + workers.length, (_signal, child) => child.exit(0));
+    const worker = fakeChild(5000 + workers.length, (_signal, child) => child.exit(0), answerClose);
     workers.push(worker);
     queueMicrotask(() => worker.say('{"type":"ready"}'));
     return worker.handle;
@@ -143,7 +158,8 @@ function world(
     startWorker,
     ports,
     { FY_CHROME_BIN: CHROME, PATH: '/usr/bin', HOME: '/home/example', FY_SECRET: 'must-not-be-forwarded' },
-    undefined,
+    // The worker's own shutdown budget is as short as Chrome's: a far end that never answers costs 0.1 s, not 2 s.
+    options => BrowserWorkerClient.connect({ ...options, shutdownTimeoutMs: 100 }),
     {
       cdpPort: async () => 9333,
       listenerProver: { prove: async () => ({ kind: 'proven' }), holder: async () => undefined },
@@ -304,11 +320,15 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     };
 
     /** A far end that is the worker program itself: it says ready at once and records what it is sent. */
-    function farWorld(answer: 'ok' | { refuse: string } = 'ok', modes: Partial<SessionBrowserModeOptions> = {}) {
+    function farWorld(
+      answer: 'ok' | { refuse: string } = 'ok',
+      modes: Partial<SessionBrowserModeOptions> = {},
+      politeClose = true,
+    ) {
       const launches: string[] = [];
       const options: (RemoteOpenOptions | undefined)[] = [];
       const audits: AuditDraft[] = [];
-      const far = fakeChild(0);
+      const far = fakeChild(0, undefined, politeClose ? answerClose : undefined);
       const closed: string[] = [];
       const w = world({
         modes: {
@@ -325,7 +345,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
               ok: true,
               process: {
                 output: far.handle.stdout,
-                write: line => void far.written.push(line),
+                write: line => far.handle.write(line),
                 close: () => {
                   closed.push('close');
                   far.exit(0);
@@ -342,11 +362,16 @@ describe('the agent browser launcher, with the worker as a process of its own', 
 
     test('starts nothing here: the daemon decides the launch, the worker machine carries it out, and Chrome stays there', async () => {
       // Arrange
-      const w = farWorld('ok', {
-        mode: async () => 'window',
-        proxy: async () => PROXY,
-        stealth: async () => ({ timezone: 'Europe/Berlin' }),
-      });
+      // The far end ignores the polite close request, so closing the browser must close the link to it (the escalation).
+      const w = farWorld(
+        'ok',
+        {
+          mode: async () => 'window',
+          proxy: async () => PROXY,
+          stealth: async () => ({ timezone: 'Europe/Berlin' }),
+        },
+        false,
+      );
 
       // Act
       const browser = await w.launcher.launch(VIEWPORT, 'work');
@@ -358,7 +383,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
       const [machine, ...rest] = (w.launches[0] ?? '').split(':');
       expect(machine).toBe('mac-mini');
       expect(RemoteBrowserLaunchSchema.parse(JSON.parse(rest.join(':')))).toEqual({
-        v: 1,
+        v: 2,
         identity: 'work',
         viewport: VIEWPORT,
         mode: 'window',
@@ -392,7 +417,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
 
       const plain = farWorld();
       await (await plain.launcher.launch(VIEWPORT, 'work')).close();
-      expect(plain.options[0]).toEqual({});
+      expect(plain.options[0]?.valid?.()).toBe(true);
       expect(plain.audits).toEqual([]);
     });
 
@@ -405,11 +430,12 @@ describe('the agent browser launcher, with the worker as a process of its own', 
 
       // Assert
       expect(JSON.parse((w.launches[0] ?? '').slice('mac-mini:'.length))).toEqual({
-        v: 1,
+        v: 2,
         identity: 'agent',
         viewport: VIEWPORT,
         mode: 'headless',
         engine: 'chromium',
+        proxy: null,
       });
     });
 

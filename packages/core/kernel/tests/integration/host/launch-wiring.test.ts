@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -183,13 +183,17 @@ afterEach(async () => {
   await rm(fixture, { recursive: true, force: true });
 });
 
-async function boot(runner: RecordingRunner, fixed: string | null = STALE_FIXED): Promise<TestHost> {
+async function boot(
+  runner: RecordingRunner,
+  fixed: string | null = STALE_FIXED,
+  rootsIn: string = fixture,
+): Promise<TestHost> {
   // The login's key is held by the secret store (a fixture value, not a credential); the launch environment names it.
   const vault = new FakeVault();
   await vault.put('LOGIN_WORK' as SecretName, 'fixture-not-a-credential');
   const h = await testHost({
     everyDirectory: true,
-    harnessHomeFolders: await diskFolders(await mkdtemp(join(fixture, 'roots-'))),
+    harnessHomeFolders: await diskFolders(await mkdtemp(join(rootsIn, 'roots-'))),
     plugins: [
       real('ferrets'),
       real('runtimes'),
@@ -231,6 +235,26 @@ async function boot(runner: RecordingRunner, fixed: string | null = STALE_FIXED)
   h.putRoot('fleet', 'manifest.json', JSON.stringify(manifest));
   if (fixed !== null) h.putRoot('fleet', `homes/${ID}/.fy/fixed.json`, fixed);
   return h;
+}
+
+/**
+ * ONE host for the cases of a describe that each drive a ferret of their own name (and publish their own manifest, when it
+ * matters): none of them needs a host of its own, and booting one costs more than the case. Cases that break the host
+ * (a folder mode, a swapped directory, an absolute launch count) keep their own.
+ */
+function sharedHost(): { h: TestHost; runner: RecordingRunner } {
+  const world = {} as { h: TestHost; runner: RecordingRunner };
+  let dir = '';
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'launch-wiring-shared-'));
+    world.runner = new RecordingRunner();
+    world.h = await boot(world.runner, STALE_FIXED, dir);
+  });
+  afterAll(async () => {
+    await world.h?.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return world;
 }
 
 /** Start options every start of the current test adds (a ferret's own compaction choice rides the start, like v4's). */
@@ -294,8 +318,6 @@ const outcome = (r: { status: number; body: string }, launches: number): Outcome
   ...(r.status < 300 ? { ferret: (JSON.parse(r.body) as { id: string }).id } : {}),
 });
 
-const ADOPTED = '11111111-2222-4333-8444-555555555555';
-
 const ROWS: readonly Row[] = [
   {
     name: 'start',
@@ -334,13 +356,15 @@ const ROWS: readonly Row[] = [
     name: 'adopt',
     drive: async (h, runner, name, plant) => {
       const where = await folder(name);
+      // Its own conversation each time: one host serves many adoptions, and a conversation belongs to one ferret.
+      const adopted = randomUUID();
       h.state('claude-code').files.set(
-        `history-pool/projects/${where.replaceAll(/[^a-zA-Z0-9]/gu, '-')}/${ADOPTED}.jsonl`,
+        `history-pool/projects/${where.replaceAll(/[^a-zA-Z0-9]/gu, '-')}/${adopted}.jsonl`,
         '{"type":"user"}\n',
       );
       await plant(where);
       const before = runner.starts;
-      const started = await start(h, { folder: where, harnessConversation: ADOPTED });
+      const started = await start(h, { folder: where, harnessConversation: adopted });
       return outcome(started, runner.starts - before);
     },
   },
@@ -385,12 +409,12 @@ const NOT_REFUSED: readonly { readonly name: string; readonly plant: Plant }[] =
 
 describe.each(ROWS.map(row => [row.name, row] as const))('launch wiring: %s', (name, row) => {
   const isMove = name === 'move';
+  const shared = sharedHost();
 
   test.each(NOT_REFUSED.map(c => [c.name, c] as const))(
     'a folder where %s is not refused: it launches, and the project’s env is the project’s',
     async (_case, planted) => {
-      const runner = new RecordingRunner();
-      const h = await boot(runner);
+      const { h, runner } = shared;
 
       const result = await row.drive(h, runner, `planted-${randomUUID()}`, planted.plant);
 
@@ -400,20 +424,17 @@ describe.each(ROWS.map(row => [row.name, row] as const))('launch wiring: %s', (n
         expect(JSON.parse(result.body)).toMatchObject({ code: 'move_refused' });
         expect((JSON.parse(result.body) as { error: string }).error).toContain('in-flight inventory');
         expect(result.launches).toBe(0);
-        await h.stop();
         return;
       }
       expect(result.status).toBeLessThan(300);
       expect(result.launches).toBe(1);
       // Nothing of the login's environment is pinned over the project: the settings file carries no `env`.
       expect(overlayOf(h, result.ferret as string)?.env).toBeUndefined();
-      await h.stop();
     },
   );
 
   test('a clean folder launches; the credential is in no argv and no login environment is in the private settings file', async () => {
-    const runner = new RecordingRunner();
-    const h = await boot(runner);
+    const { h, runner } = shared;
 
     const result = await row.drive(h, runner, `clean-${randomUUID()}`, async () => undefined);
 
@@ -422,7 +443,6 @@ describe.each(ROWS.map(row => [row.name, row] as const))('launch wiring: %s', (n
       expect(JSON.parse(result.body)).toMatchObject({ code: 'move_refused' });
       expect((JSON.parse(result.body) as { error: string }).error).toContain('in-flight inventory');
       expect(result.launches).toBe(0);
-      await h.stop();
       return;
     }
     expect(result.status).toBeLessThan(300);
@@ -438,7 +458,6 @@ describe.each(ROWS.map(row => [row.name, row] as const))('launch wiring: %s', (n
     // A stale fixed.json env (an earlier apply's pins) is never read into the launch.
     expect(overlayOf(h, result.ferret as string)?.env).toBeUndefined();
     expect(h.rootText('agent-homes', `${result.ferret as string}/launch-settings.json`)).not.toContain(TOKEN);
-    await h.stop();
   });
 });
 
@@ -464,13 +483,14 @@ describe('a start on no runtime', () => {
 const LAUNCHING = ROWS.filter(row => row.name !== 'move');
 
 describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and compaction: %s', (_name, row) => {
+  const shared = sharedHost();
   const overlay = (h: TestHost, id: string) =>
     JSON.parse(h.rootText('agent-homes', `${id}/launch-settings.json`) as string) as {
       fastMode?: boolean;
       autoCompactWindow?: number;
       env?: Record<string, string>;
     };
-  const publish = (h: TestHost, compactAt: unknown) =>
+  const publish = (h: TestHost, compactAt: unknown, context: number | null = 1_000_000) =>
     h.putRoot(
       'fleet',
       'manifest.json',
@@ -480,15 +500,14 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and com
           {
             ...manifest.accounts[0],
             compactAt,
-            models: [{ id: 'm', displayName: 'M', available: true, context: 1_000_000 }],
+            models: [{ id: 'm', displayName: 'M', available: true, ...(context === null ? {} : { context }) }],
           },
         ],
       }),
     );
 
   test('a published account compactAt reaches the private settings file as autoCompactWindow, and no env beside it', async () => {
-    const runner = new RecordingRunner();
-    const h = await boot(runner);
+    const { h, runner } = shared;
     publish(h, 200_000);
 
     const result = await row.drive(h, runner, `compact-${randomUUID()}`, async () => undefined);
@@ -499,25 +518,36 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and com
     expect(overlay(h, result.ferret as string).env).toBeUndefined();
     // The value rides the private file only, never the argv.
     expect(JSON.stringify(runner.specs.at(-1)?.command)).not.toContain('200000');
-    await h.stop();
   });
 
-  test('compactAt auto adds no compaction setting', async () => {
-    const runner = new RecordingRunner();
-    const h = await boot(runner);
+  test('compactAt auto on a model KNOWN to hold 1M writes the 1M window, so Claude’s 400k autocompact screen never appears', async () => {
+    const { h, runner } = shared;
     publish(h, 'auto');
 
     const result = await row.drive(h, runner, `auto-${randomUUID()}`, async () => undefined);
 
     expect(result.status).toBeLessThan(300);
-    expect(overlay(h, result.ferret as string).autoCompactWindow).toBeUndefined();
-    await h.stop();
+    expect(overlay(h, result.ferret as string).autoCompactWindow).toBe(1_000_000);
   });
+
+  test.each([200_000, null])(
+    'compactAt auto on a model whose window is %p (below 1M or unstated) adds no compaction setting: no window larger than the model can hold',
+    async context => {
+      const { h, runner } = shared;
+      publish(h, 'auto', context);
+
+      const result = await row.drive(h, runner, `auto-small-${randomUUID()}`, async () => undefined);
+
+      expect(result.status).toBeLessThan(300);
+      expect(overlay(h, result.ferret as string).autoCompactWindow).toBeUndefined();
+    },
+  );
 });
 
 describe.each(LAUNCHING.map(row => [row.name, row] as const))(
   '#1587 compaction keeps v4 resolveCompactAt: own value over the login default, capped by the model window: %s',
   (_name, row) => {
+    const shared = sharedHost();
     const windowAt = (h: TestHost, id: string): number | undefined =>
       (JSON.parse(h.rootText('agent-homes', `${id}/launch-settings.json`) as string) as { autoCompactWindow?: number })
         .autoCompactWindow;
@@ -544,15 +574,12 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
       extras: Record<string, unknown> = {},
     ) => {
       startExtras = extras;
-      const runner = new RecordingRunner();
-      const h = await boot(runner);
+      const { h, runner } = shared;
       publish(h, accountAt, context);
       const result = await row.drive(h, runner, `compact-${randomUUID()}`, async () => undefined);
       expect(result.status).toBeLessThan(300);
       expect(result.launches).toBe(1);
-      const at = windowAt(h, result.ferret as string);
-      await h.stop();
-      return at;
+      return windowAt(h, result.ferret as string);
     };
 
     test.each([200_000, 1_000_000])(
@@ -585,15 +612,21 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
       expect(await run(200_000, 1_000_000, { compactAt: 300_000 })).toBe(300_000);
     });
 
-    test('a ferret’s own Auto suppresses a numeric account default', async () => {
-      expect(await run(200_000, 1_000_000, { compactAt: 'auto' })).toBeUndefined();
+    test('a ferret’s own Auto suppresses a numeric account default: a model known to hold 1M gets the 1M window, any other nothing', async () => {
+      expect(await run(200_000, 1_000_000, { compactAt: 'auto' })).toBe(1_000_000);
+      expect(await run(200_000, 200_000, { compactAt: 'auto' })).toBeUndefined();
+    });
+
+    test('an account default of auto on a model known to hold 1M writes the 1M window (the 400k screen); on a smaller or unstated window nothing', async () => {
+      expect(await run('auto', 1_000_000)).toBe(1_000_000);
+      expect(await run('auto', 128_000)).toBeUndefined();
+      expect(await run('auto', undefined)).toBeUndefined();
     });
 
     if (row.name === 'revive') {
       test('a ferret’s own number the model can no longer honour gives Auto on a LATER relaunch; the account default is not used in its place', async () => {
         startExtras = { compactAt: 250_000 };
-        const runner = new RecordingRunner();
-        const h = await boot(runner);
+        const { h, runner } = shared;
         publish(h, 100_000, 1_000_000);
         // Planted after the stop and before the resume: the model's window shrinks under the ferret's own 250k.
         const result = await row.drive(h, runner, `shrunk-${randomUUID()}`, async () => {
@@ -602,7 +635,6 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
         expect(result.status).toBeLessThan(300);
         expect(result.launches).toBe(1);
         expect(windowAt(h, result.ferret as string)).toBeUndefined();
-        await h.stop();
       });
     } else {
       // v4's `checkCompactAt` on the plan's window, before the callsign was kept or anything written: an EXPLICIT start
@@ -611,8 +643,7 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
         'a start’s OWN number of %i larger than the 128k window is REFUSED with v4’s sentence, and nothing launches',
         async own => {
           startExtras = { compactAt: own };
-          const runner = new RecordingRunner();
-          const h = await boot(runner);
+          const { h, runner } = shared;
           publish(h, 100_000, 128_000);
           const result = await row.drive(h, runner, `oversized-${randomUUID()}`, async () => undefined);
           expect(result.status).toBe(409);
@@ -620,7 +651,6 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
           expect(result.body).toContain(
             `${own === 500_000 ? '500k' : '128,001'} is larger than this model's 128k window, so it could never trigger. Pick 128k or less.`,
           );
-          await h.stop();
         },
       );
 

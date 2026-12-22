@@ -24,7 +24,7 @@ export function planLines(report: WorkPlanReport): readonly string[] {
     ...(plan === null ? [] : planOnly(plan)),
     ...report.continues.map(each => `would continue ${ref(each.task)} with ${each.ferret} (its unit's agent)`),
     ...report.failed.map(id => `would fail ${ref(id)}: deadline passed`),
-    ...report.stopping.map(id => `would stop the work of ${ref(id)}: it failed and a live ferret still holds it`),
+    ...report.intents.map(each => `would commit the ${each.kind} of ${ref(each.task)}`),
     ...report.stalled.map(id => `would stall ${ref(id)}`),
     ...report.resumed.map(id => `would resume ${ref(id)}`),
     ...report.refused.map(each => `${ref(each.task)} refused: ${each.why}`),

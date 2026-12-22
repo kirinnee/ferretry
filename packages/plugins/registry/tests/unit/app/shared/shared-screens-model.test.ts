@@ -8,6 +8,8 @@ import {
   WINDOW_CLOSED_SENTENCE,
 } from '../../../../app/features/shared/shared-model.ts';
 import {
+  ENDED_ACCESS_SENTENCE,
+  endedAccessInstalledLine,
   cardState,
   registryBlock,
   createPasskeyFor,
@@ -215,6 +217,8 @@ describe('withdrawnSummary', () => {
     expect(summary.installed[0]?.itemId).toBe('a');
     expect(summary.installed[0]?.name).not.toContain('\u202E');
     expect(summary.rest).toBe("1 more item was withdrawn by the publisher. It can't be installed.");
+    expect(withdrawnInstalledLine('standup', true)).toContain('code plugin is parked');
+    expect(withdrawnInstalledLine('standup', true)).not.toContain('keeps working');
     expect(withdrawnInstalledLine('pdf-merge')).toBe(
       "pdf-merge was withdrawn by the publisher. If you installed it, it keeps working but gets no updates; it can't be installed again.",
     );
@@ -251,5 +255,12 @@ describe('the sentences of an invite for a named person', () => {
       noPasskeyHere(hidden, INVITE_SENDER),
     ])
       expect(plainSentence(sentence)).not.toContain('\u202E');
+  });
+});
+
+describe('the sentence when the publisher ended access', () => {
+  it('says it once, and names the copy it is about', () => {
+    expect(ENDED_ACCESS_SENTENCE).toBe('The publisher ended your access. No more updates.');
+    expect(endedAccessInstalledLine('pdf-tools')).toBe('pdf-tools: The publisher ended your access. No more updates.');
   });
 });

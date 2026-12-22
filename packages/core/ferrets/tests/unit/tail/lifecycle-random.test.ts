@@ -29,7 +29,7 @@ async function healthyBound(seed: number): Promise<void> {
     live: () => live.map(ferretId => ({ ferretId, harness: 'fake' })),
     nowMs: time.nowMs,
     after: time.after,
-    transcript: async id => (id === sick ? await new Promise<string | undefined>(() => {}) : `/h/${id}`),
+    transcript: async id => (id === sick ? await new Promise<undefined>(() => {}) : { file: `/h/${id}` }),
   });
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const looking = roster.tick();
@@ -127,11 +127,11 @@ for (const seed of [17, 83, 149, 307, 991]) {
         const file = wanted.get(id);
         if (chaos) {
           const fault = random();
-          if (fault < 0.15) return await new Promise<string | undefined>(() => {});
+          if (fault < 0.15) return await new Promise<undefined>(() => {});
           if (fault < 0.3) await rig.time.sleep(milliseconds(1_500));
           else if (fault < 0.45) await rig.time.sleep(milliseconds(30));
         }
-        return file;
+        return file === undefined ? undefined : { file };
       },
     });
     const peer = (): BusPeer<TailsApi> => {
@@ -154,7 +154,7 @@ for (const seed of [17, 83, 149, 307, 991]) {
         },
       } as unknown as BusPeer<TailsApi>;
     };
-    const supervisor = createTailSupervisor({ mirror, roster, peer });
+    const supervisor = createTailSupervisor({ clock: rig.time, mirror, roster, peer });
     const followers = new Map<string, { seen: string[]; unhook: () => void }>();
     const followWindows = (): void => {
       for (const name of names) {

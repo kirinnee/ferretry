@@ -14,9 +14,17 @@ export const LAUNCH_SCHEMA: readonly string[] = [
      ferret TEXT PRIMARY KEY, seq INTEGER NOT NULL, launch INTEGER NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
      folder TEXT NOT NULL, sentence TEXT) WITHOUT ROWID`,
   'ALTER TABLE launches ADD COLUMN prompt TEXT',
+  // One row: which ledger this is. A state folder that was replaced has another one, and cannot speak for the old.
+  'CREATE TABLE ledger (one INTEGER PRIMARY KEY CHECK (one = 1), id TEXT NOT NULL)',
+  // The newest launch of each ferret whose row was pruned: kept for ever (a ferret id and a number), so a replayed start of an ended
+  // launch is still refused. About 100 bytes per ferret this machine ever ran.
+  'CREATE TABLE forgotten (ferret TEXT PRIMARY KEY, launch INTEGER NOT NULL) WITHOUT ROWID',
 ];
 /** The most ended launches kept. Those that run are always kept. */
 export const ENDED_KEPT = 4_096;
+/** The ended launches beyond the newest `ENDED_KEPT` (the one parameter): what a write prunes. */
+const PRUNED_ROWS =
+  "SELECT ferret FROM launches WHERE state IN ('stopped', 'failed') ORDER BY seq DESC LIMIT -1 OFFSET ?";
 /** Rows read at once: well inside one page's byte cap. */
 const PAGE = 200;
 
@@ -61,7 +69,28 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
       });
     return all;
   };
+  const write = async (statements: readonly { sql: string; params: readonly unknown[] }[]): Promise<void> => {
+    const written = await db.mutate({
+      // Its own id each time: the same words twice are two writes, never a replay of the first.
+      request: { caller, requestId: `launch-${randomUUID()}`, digest: '-', result: '{}' },
+      statements,
+    });
+    if (!written.ok) throw new Error('the launch ledger could not be written');
+  };
   return {
+    id: async () => {
+      const read = async (): Promise<string | undefined> => {
+        const found = await db.page('SELECT id FROM ledger WHERE one = ? LIMIT 1', [1]);
+        if (!found.ok) throw new Error('the launch ledger could not be read');
+        return (found.value as readonly { readonly id: string }[])[0]?.id;
+      };
+      const held = await read();
+      if (held !== undefined) return held;
+      await write([{ sql: 'INSERT OR IGNORE INTO ledger (one, id) VALUES (1, ?)', params: [randomUUID()] }]);
+      const made = await read();
+      if (made === undefined) throw new Error('the launch ledger could not be named');
+      return made;
+    },
     // Far fewer than a page run at once (the start path admits eight).
     live: async () => into(new Map(), await rowsOf("state IN ('starting', 'running')", [])),
     all: async () => {
@@ -74,34 +103,36 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
         after = last.seq;
       }
     },
+    forgotten: async ferret => {
+      const found = await db.page('SELECT launch FROM forgotten WHERE ferret = ? LIMIT 1', [ferret]);
+      if (!found.ok) throw new Error('the launch ledger could not be read');
+      return (found.value as readonly { readonly launch: number }[])[0]?.launch;
+    },
     put: async (ferret, entry) => {
-      const written = await db.mutate({
-        // Its own id each time: the same words twice are two writes, never a replay of the first.
-        request: { caller, requestId: `launch-${randomUUID()}`, digest: '-', result: '{}' },
-        statements: [
-          {
-            sql:
-              'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence, prompt) ' +
-              'VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM launches), ?, ?, ?, ?, ?, ?)',
-            params: [
-              ferret,
-              entry.launch,
-              entry.digest,
-              entry.state,
-              entry.folder,
-              entry.sentence ?? null,
-              entry.prompt ?? null,
-            ],
-          },
-          {
-            sql:
-              "DELETE FROM launches WHERE ferret IN (SELECT ferret FROM launches WHERE state IN ('stopped', 'failed') " +
-              'ORDER BY seq DESC LIMIT -1 OFFSET ?)',
-            params: [ENDED_KEPT],
-          },
-        ],
-      });
-      if (!written.ok) throw new Error('the launch ledger could not be written');
+      await write([
+        {
+          sql:
+            'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence, prompt) ' +
+            'VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM launches), ?, ?, ?, ?, ?, ?)',
+          params: [
+            ferret,
+            entry.launch,
+            entry.digest,
+            entry.state,
+            entry.folder,
+            entry.sentence ?? null,
+            entry.prompt ?? null,
+          ],
+        },
+        // What is about to be pruned is remembered first, in the same write: its number stays taken.
+        {
+          sql:
+            'INSERT OR REPLACE INTO forgotten (ferret, launch) SELECT ferret, launch FROM launches WHERE ferret IN ' +
+            `(${PRUNED_ROWS})`,
+          params: [ENDED_KEPT],
+        },
+        { sql: `DELETE FROM launches WHERE ferret IN (${PRUNED_ROWS})`, params: [ENDED_KEPT] },
+      ]);
     },
   };
 }

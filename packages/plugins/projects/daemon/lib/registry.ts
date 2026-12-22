@@ -1,4 +1,4 @@
-import { basename, join, resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { isAtOrUnder, isHomeOrAbove } from '../features/folders/fence.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import {
@@ -24,6 +24,7 @@ import {
   type TombstoneRef,
   ProjectPathSchema,
   type ProjectRefusal,
+  repoCommonDirectories,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
@@ -35,6 +36,22 @@ import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
 export const addressKey = (address: string): string => {
   const parsed = parseGitRemote(address);
   return (parsed === null ? address.trim() : `${parsed.host}/${parsed.repo}`).toLowerCase();
+};
+
+/**
+ * Whether two rows at one path are the SAME repository, which is what lets an account pin survive a rescan. A pin carries only on
+ * POSITIVE identity evidence: the same normalized origin; or, when either row names no origin, the same Git common directory both
+ * recorded (a local-only checkout, or a remote added later). Two different origins are two repositories, and no evidence at all
+ * is no proof, so the pin is dropped and the project's default account applies until the owner picks again.
+ */
+const sameRepository = (
+  before: Pick<ProjectRepo, 'remote' | 'commonDirectories'>,
+  found: Pick<ProjectRepo, 'remote' | 'commonDirectories'>,
+): boolean => {
+  if (before.remote !== undefined && found.remote !== undefined)
+    return addressKey(before.remote) === addressKey(found.remote);
+  const directories = new Set(before.commonDirectories ?? []);
+  return (found.commonDirectories ?? []).some(directory => directories.has(directory));
 };
 
 /** What is left of a deleted project: its id, name, folder and repository addresses, and when it went. */
@@ -74,15 +91,16 @@ const projectsInside = (projects: readonly ProjectInfo[], root: string): Project
 const overlaps = (a: string, b: string): boolean => isAtOrUnder(a, b) || isAtOrUnder(b, a);
 
 /**
- * The Git common directories a project is known to hold: its folder's, the repositories its scan found (a main checkout keeps
- * its own `.git`), and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
+ * The Git common directories a project is known to hold: its folder's, the repositories its scan found (every checkout it lists and
+ * every directory the scan recorded, the one shared rule of `repoCommonDirectories`, not only the first checkout's own `.git`),
+ * and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
  * checkout and its linked work trees share one common directory), so a clash is judged on these, not on checkout paths alone.
  * A project that is the home folder or above lists whatever its scan reaches, which owns nothing: its scan rows are left out.
  */
 const commonDirectoriesOf = (project: ProjectInfo, home: string): string[] => [
   ...(project.git === undefined ? [] : [project.git.commonDirectory]),
-  ...(isHomeOrAbove(project.path, home) ? [] : (project.repos ?? [])).map(repo =>
-    join(project.path, repo.path, '.git'),
+  ...(isHomeOrAbove(project.path, home) ? [] : (project.repos ?? [])).flatMap(repo =>
+    repoCommonDirectories(project.path, repo),
   ),
   ...(project.extraRepos ?? []).map(extra => extra.commonDirectory),
 ];
@@ -473,7 +491,7 @@ export class ProjectRegistry {
   }
 
   /**
-   * Keeps what a scan found. A repository found again keeps the account it was given (by path). When the scan saw
+   * Keeps what a scan found. A repository found again keeps the account it was given (by path) while it is the SAME repository (see {@link sameRepository}). When the scan saw
    * everything (`complete`), one no longer found is dropped with it; when it did not (a bound, a refusal, a read that
    * failed), what it did not see is NOT known to be gone, so every stored repository it did not find stays as it was, with
    * its account link, and only what was found is added or refreshed. Nothing is written when nothing changed.
@@ -481,18 +499,25 @@ export class ProjectRegistry {
    * `listChanged` is called when THIS record step changed the stored list. That is decided inside the serial store update,
    * against the list that step read, never against a snapshot taken before the scan: two scans that overlap each see the
    * other's write, so the one that persists a change is the one that says so.
+   *
+   * `scannedRoot` is the folder the scan read. It is compared with the project's folder INSIDE that serial update: a scan that
+   * began before a move read the old folder, so its rows are dropped (nothing is written) and the record answers as it stands.
    */
   async recordRepos(
     id: ProjectId,
     found: readonly Omit<ProjectRepo, 'account'>[],
     complete: boolean,
     listChanged: () => void = () => undefined,
+    scannedRoot?: string,
   ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     let moved = false;
     const kept = await this.change(id, project => {
+      if (scannedRoot !== undefined && project.path !== scannedRoot) return project;
       const before = project.repos ?? [];
       const seen = found.map(repo => {
-        const account = before.find(known => known.path === repo.path)?.account;
+        // A pin is the owner's choice for ONE repository: a different origin that now sits at the same path starts unpinned.
+        const prior = before.find(known => known.path === repo.path);
+        const account = prior !== undefined && sameRepository(prior, repo) ? prior.account : undefined;
         return account === undefined ? repo : { ...repo, account };
       });
       const unseen = complete ? [] : before.filter(known => !found.some(repo => repo.path === known.path));

@@ -502,7 +502,9 @@ describe('SessionObserver.step: the model the provider served', () => {
     const actual = subject.step(INITIAL_OBSERVER_STATE, look([prompted, usage('glm-5.3'), usage('MiniMax-M3')]));
 
     // Assert
-    should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'MiniMax-M3', at: NOW } }]);
+    should(runtimePatches(actual.patches)).deepEqual([
+      { kind: 'runtime', observed: { model: 'MiniMax-M3', at: NOW, modelAt: NOW } },
+    ]);
   });
 
   it('should ignore a <synthetic> record, which no model spoke', () => {
@@ -513,7 +515,9 @@ describe('SessionObserver.step: the model the provider served', () => {
     const actual = subject.step(INITIAL_OBSERVER_STATE, look([usage('MiniMax-M3'), synthetic]));
 
     // Assert
-    should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'MiniMax-M3', at: NOW } }]);
+    should(runtimePatches(actual.patches)).deepEqual([
+      { kind: 'runtime', observed: { model: 'MiniMax-M3', at: NOW, modelAt: NOW } },
+    ]);
   });
 
   it('should record the model a Codex settings event applied', () => {
@@ -524,7 +528,9 @@ describe('SessionObserver.step: the model the provider served', () => {
     const actual = subject.step(INITIAL_OBSERVER_STATE, look([prompted, settings('gpt-5.6')]));
 
     // Assert
-    should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'gpt-5.6', at: NOW } }]);
+    should(runtimePatches(actual.patches)).deepEqual([
+      { kind: 'runtime', observed: { model: 'gpt-5.6', at: NOW, modelAt: NOW } },
+    ]);
   });
 
   it('should record the model but no instant when the record carries a timestamp that does not parse', () => {
@@ -542,7 +548,7 @@ describe('SessionObserver.step: the model the provider served', () => {
   it('should write nothing when the document already holds what the tail says, or the tail says nothing', () => {
     // Arrange
     const subject = new SessionObserver(digest, UNWIRED_QUESTIONS);
-    const known = { ...running, observedModel: 'MiniMax-M3', observedModelAt: NOW };
+    const known = { ...running, observedModel: 'MiniMax-M3', observedModelAt: NOW, observedModelEvidenceAt: NOW };
 
     // Act
     const same = subject.step(INITIAL_OBSERVER_STATE, look([usage('MiniMax-M3')], known));

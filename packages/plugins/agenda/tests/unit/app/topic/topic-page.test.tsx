@@ -9,7 +9,7 @@ import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useState } from 'react';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
-import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import { openAgenda, placeOf, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -255,7 +255,7 @@ describe('Log', () => {
     const world = topicWorld();
     world.topic = topicRead({
       agendas: [summary(2, { state: 'answered', at: '2026-12-18T09:00:00.000Z' }), summary(3)],
-      moreClosed: 'A2' as never,
+      moreClosed: placeOf(2),
     });
     world.closed = {
       agendas: [summary(1, { state: 'dismissed', at: '2026-12-10T09:00:00.000Z' }), summary(2, { state: 'answered' })],
@@ -269,14 +269,14 @@ describe('Log', () => {
       [...root.querySelectorAll('[data-log] [data-agenda]')].map(each => each.getAttribute('data-agenda')),
     ).toEqual(['A2', 'A1']);
     expect(world.asked.find(each => each.route === 'GET /v1/agendas')?.init).toMatchObject({
-      query: { topic: 'A1', state: 'closed', before: 'A2' },
+      query: { topic: 'A1', state: 'closed', before: placeOf(2) },
     });
     expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
   });
 
   it('says so when the earlier agendas cannot be read, and lets the owner try again', async () => {
     const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(2, { state: 'answered' })], moreClosed: 'A2' as never });
+    world.topic = topicRead({ agendas: [summary(2, { state: 'answered' })], moreClosed: placeOf(2) });
     world.closed = { status: 500 };
     const root = await draw(world, { tab: 'log' });
     await click(root, { text: 'Earlier' });

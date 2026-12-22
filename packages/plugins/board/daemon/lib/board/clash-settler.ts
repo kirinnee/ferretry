@@ -10,9 +10,8 @@
  *   name), through ONE shared read (`openIndex`), for the scan and for the re-judge inside each write. The settle can
  *   never see a narrower board than the gate, so a wait the gate holds is never retired or missed because its helper closed.
  */
-import { factsOf, type BoardProjectId, type Task, type TaskId } from '../../../contract/index.ts';
+import { factsOf, type Task, type TaskId } from '../../../contract/index.ts';
 import { settleClashes } from './clash-queue.ts';
-import type { LaneSets } from './graph.ts';
 import type { BoardStore } from './ports.ts';
 import { openIndex } from './working-index.ts';
 
@@ -23,7 +22,6 @@ export const MAX_SETTLE_ROUNDS = 1000;
 export interface SettlerPorts {
   readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>;
   readonly machineId: string;
-  readonly laneSetsOf: (projects: readonly BoardProjectId[]) => Promise<LaneSets>;
   readonly now: () => string;
   /**
    * The one write of a task, inside the dependency section: `decide` gets the stored task (`undefined` when it vanished) and
@@ -48,17 +46,16 @@ export const settleBoard = async (ports: SettlerPorts): Promise<void> => {
   const skipped = new Set<TaskId>();
   for (let rounds = 0; rounds < MAX_SETTLE_ROUNDS; rounds += 1) {
     const index = await openIndex(ports.store, ports.machineId);
-    const laneSets = await ports.laneSetsOf(index.cards.map(card => card.projectId));
     const now = ports.now();
     const unsettled = index.cards.find(
-      card => !skipped.has(card.id) && claims(card) && settleClashes(card, { index, laneSets, now }) !== card,
+      card => !skipped.has(card.id) && claims(card) && settleClashes(card, { index, now }) !== card,
     );
     if (unsettled === undefined) return;
     const id = unsettled.id;
     const settled = await ports.write(id, async current => {
       if (current === undefined) return null;
       const fresh = await openIndex(ports.store, ports.machineId);
-      const next = settleClashes(current, { index: fresh, laneSets, now: ports.now() });
+      const next = settleClashes(current, { index: fresh, now: ports.now() });
       return next === current ? null : next;
     });
     if (settled === null) {

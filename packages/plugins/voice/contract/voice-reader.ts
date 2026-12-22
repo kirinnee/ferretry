@@ -7,11 +7,20 @@
  * Whatever is not known to be progress is kept.
  *
  * WHAT IT NEVER DOES. It never hands on a line that was already there when it started looking (voice mode switched on in a
- * conversation with history; a cached copy of the rows the daemon has not confirmed), a line of a tab nobody is looking at,
- * or a line still being written (the grammar's `open` line is drawn, never said). Those are consumed in silence, once.
+ * conversation with history: the FIRST look, whatever copy it is of the rows, is the history mark and is taken once, at switch-on, never
+ * again on a reconnect), a line of a tab nobody is looking at, or a line still being written (the grammar's `open` line is drawn,
+ * never said). A later look at a copy the daemon has not confirmed (a transcript reconnecting) hands on nothing and consumes
+ * nothing: what closed meanwhile is said once the daemon's own word is back, so a block that closed after the switch-on during a
+ * reconnect is never lost. A block that closes in the same look as the person's NEXT message is the turn before's last words,
+ * and is said (it is reported in `earlier`); one the person's bare stop began is not.
  *
  * A LINE IS KNOWN BY ITS ID: its row and its place in the row. Its words are not an identity (a result can open with the very
  * sentence a progress line said), so progress, playback and the end-of-turn reading all follow ids.
+ *
+ * VOICE MODE SPEAKS ONLY THE `<voice>` BLOCKS THAT ARRIVE AFTER IT WAS TURNED ON (owner call 2026-12-20: "voice mode mid-reply shouldn't
+ * cause the old reply and onwards to speak"). What a silent look finds already on screen (the first look, or a copy the daemon has
+ * not confirmed) is HISTORY: its lines are never said live, and the end-of-turn reading never says them either, nor the plain text
+ * of a reply that was already under way (only the `<voice>` blocks that closed after the switch-on are owed from it).
  *
  * `unsaid` answers one question for the end-of-turn reading: which of the reply's spoken lines were not said live? Each line
  * handed on is followed to what became of it: `played`, `hushed` (the tab went to the background) and `dropped` (outdated, or
@@ -54,6 +63,12 @@ export interface LiveRow {
    * `speechId ?? id`, so a draft and the message that covered it are ONE row: lines the draft already closed are not said again.
    */
   readonly speechId?: string;
+  /**
+   * The row is the transcript's finished message of a reply that was a draft (it carries a `speechId`): a `<voice>` block it leaves
+   * unclosed is its spoken answer and is said NOW, not once something comes after it. Absent on a draft, on a row that may still be
+   * growing and on the tail host's growing records.
+   */
+  readonly landed?: true;
   /** When the row was logged (ms): the voice compares it with the turn state's date. */
   readonly at?: number;
   readonly sent?: unknown;
@@ -64,6 +79,11 @@ export interface LiveRow {
 interface LiveObservation {
   /** The rows are the daemon's live word, not this device's cached copy. */
   readonly live: boolean;
+  /**
+   * The turn is over (the daemon's word, dated after the person's last message): every row of it is final, so a `<voice>` block a
+   * row left unclosed is its spoken answer and is said now, whether or not anything came after it.
+   */
+  readonly ended?: boolean;
   /** Somebody is looking at the page. A line that finishes while nobody is, is never said. */
   readonly visible: boolean;
 }
@@ -73,6 +93,8 @@ interface LiveLooked {
   readonly newTurn?: true;
   /** Lines finished since the last look, oldest first. */
   readonly lines: readonly { id: string; text: string; kind: LineKind }[];
+  /** Of `lines`, the ids of those that close the turn BEFORE the person's new message (it arrived in the same look): said at once, in order. */
+  readonly earlier?: readonly string[];
   /** Lines (by id) that are now known to be progress, once each: the ferret went on working after them. */
   readonly progress: readonly string[];
 }
@@ -120,7 +142,14 @@ type Said = 'pending' | 'played' | 'dropped';
 export function createReader(closedLines: ClosedLines, silencesTurn?: (message: string) => boolean): LiveReader {
   /** Per row: how many closed lines of it were already handled. */
   let consumed = new Map<string, number>();
-  let seeded = false;
+  /** The history mark was taken (the first look after a start); it is never taken again. */
+  let marked = false;
+  /** The reply rows a silent look found, and how many closed lines each held then: history, never said by anyone. */
+  const past = new Map<string, number>();
+  const isHistory = (id: string): boolean => {
+    const at = id.lastIndexOf('#');
+    return Number(id.slice(at + 1)) < (past.get(id.slice(0, at)) ?? 0);
+  };
   let turnKey: string | undefined;
   let linesThisTurn = 0;
   /** The person cut in on this turn: nothing more of it is said. */
@@ -135,19 +164,27 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
   let epoch = 0;
 
   return {
-    observe(rows, { live, visible }) {
+    observe(rows, { live, visible, ended }) {
       const held = Array.isArray(rows) ? rows : [];
       const lastPerson = held.findLastIndex(isPerson);
       const key = lastPerson === -1 ? '' : (held[lastPerson]?.id ?? '');
       const out: { id: string; text: string; kind: LineKind }[] = [];
+      const earlier: string[] = [];
       const progress: string[] = [];
-      // The first look, and any look at a copy the daemon has not confirmed, only learns what is already there.
-      const silent = !seeded || !live;
-      const wasSeeded = seeded;
+      // The first look only learns what is already there (the history mark); a later look at a copy the daemon has not confirmed
+      // hands on nothing and consumes nothing.
+      const first = !marked;
+      marked = true;
+      const silent = first || !live;
       let newTurn = false;
-      if (live) seeded = true;
-      if (key !== turnKey) {
-        newTurn = wasSeeded && live && turnKey !== undefined;
+      // Where the turn the reader was following began: what closed since is the turn before's, when the person's next message came with it.
+      const before = turnKey === undefined || turnKey === key ? -1 : held.findIndex(row => row.id === turnKey);
+      // The person cut in on the turn this look finds the end of: what closed of it since is never said, even in the look that carries
+      // his next message (which starts the next turn clean).
+      const cutBefore = cutTurn;
+      // A new turn is noticed on the daemon's word: a copy it has not confirmed waits, so what closed before it is still this turn's.
+      if (key !== turnKey && (first || live)) {
+        newTurn = !first && turnKey !== undefined;
         // A turn the person's bare stop began (its message is the instruction to wait) is shown and never spoken.
         cutTurn = silencesTurn?.(held[lastPerson]?.text ?? '') === true;
         turnKey = key;
@@ -167,16 +204,25 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       const finishedBefore = Math.max(lastOwn, lastPerson);
       held.forEach((row, index) => {
         if (!isAssistantWords(row)) return;
-        const lines = closedLines(row.text, index < finishedBefore);
+        const lines = closedLines(row.text, index < finishedBefore || row.landed === true || ended === true);
         const followed = rowKey(row);
         const from = consumed.get(followed) ?? 0;
-        consumed.set(followed, Math.max(from, lines.length));
-        // A row from before the person's last message belongs to an earlier turn: it is never said now.
-        if (silent || index < lastPerson || !visible || cutTurn) return;
+        if (first || live) consumed.set(followed, Math.max(from, lines.length));
+        if (first) past.set(followed, Math.max(past.get(followed) ?? 0, lines.length));
+        if (silent || !visible || cutTurn) return;
+        // A row from before the person's last message is an earlier turn's: only what closed since the turn this reader was following
+        // (in the same look as the person's next message) is its last words, and is said; anything older is never said now.
+        const carried = index < lastPerson;
+        if (carried && (before < 0 || index <= before || cutBefore)) return;
         lines.slice(from).forEach((text, offset) => {
           const id = lineId(followed, from + offset);
           // A line the end-of-turn reading already took (or the voice already has) is never offered again.
           if (said.has(id)) return;
+          if (carried) {
+            out.push({ id, text, kind: 'line' });
+            earlier.push(id);
+            return;
+          }
           out.push({
             id,
             text,
@@ -184,14 +230,19 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
           });
           linesThisTurn += 1;
         });
-        // The ferret used a tool after these words: they were narration, not the end of the turn.
-        if (lastWork > index) {
+        // The ferret used a tool after these words: they were narration, not the end of the turn. (The turn before's are not this turn's.)
+        if (!carried && lastWork > index) {
           const before = reported.get(followed) ?? 0;
           progress.push(...lines.slice(before).map((_, offset) => lineId(followed, before + offset)));
           reported.set(followed, lines.length);
         }
       });
-      return { lines: out, progress, ...(newTurn ? { newTurn: true as const } : {}) };
+      return {
+        lines: out,
+        progress,
+        ...(earlier.length > 0 ? { earlier } : {}),
+        ...(newTurn ? { newTurn: true as const } : {}),
+      };
     },
     cut() {
       cutTurn = true;
@@ -218,21 +269,26 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       const lines = (pick.rows ?? []).flatMap(row =>
         closedLines(row.text, true).map((text, index) => ({ id: lineId(rowKey(row), index), text })),
       );
-      if (lines.length === 0) return pick.markdown;
-      const owed = lines.filter(line => !said.has(line.id));
+      // A reply that was already on screen when voice mode came on: its first lines are history, and its plain text is never read.
+      const underway = (pick.rows ?? []).some(row => past.has(rowKey(row)));
+      // Voice mode speaks NOTHING that is not inside a `<voice>` block: a reply with none says nothing at the turn's end either.
+      if (lines.length === 0) return '';
+      const owed = lines.filter(line => !said.has(line.id) && !isHistory(line.id));
       const pending = lines.filter(line => said.get(line.id) === 'pending').map(line => line.id);
       waiting = again !== undefined && pending.length > 0 ? { ids: new Set(pending), again } : undefined;
       if (owed.length === 0) return '';
       // What is handed to the reading is the reading's: a failure later must not hand it out a second time.
       for (const line of owed) said.set(line.id, 'played');
-      if (owed.length === lines.length) return pick.markdown;
+      // A reply that began after voice mode came on and had nothing said live is read whole, as before; one under way never is.
+      if (owed.length === lines.length && !underway) return pick.markdown;
       // A line's words may hold a literal tag (it was inline code): it goes back in a code span, so reading the lines again
       // neither ends a line early nor drops it (the words never hold a backtick: the grammar takes them out).
       return owed.map(line => `<voice>${line.text.replace(/<\/?voice>/gu, '`$&`')}</voice>`).join('\n\n');
     },
     reset() {
+      past.clear();
       consumed = new Map();
-      seeded = false;
+      marked = false;
       turnKey = undefined;
       linesThisTurn = 0;
       cutTurn = false;
@@ -292,7 +348,7 @@ export function capRecordText(text: string): string {
 /** One record, as far as the reader needs it (a `TailRecord` of Ferrets' tail port satisfies it). `tool-result` bodies are never read. */
 export interface TailInput {
   readonly recordId: string;
-  readonly kind: 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn';
+  readonly kind: 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn' | 'error' | 'note';
   readonly text?: string;
 }
 
@@ -343,7 +399,9 @@ export function createTailReader(closedLines: ClosedLines): TailReader {
 
   return {
     record(input) {
-      if (input.kind === 'tool-result') return { lines: [], progress: [] };
+      // A tool result's body and a harness's failure words are never read aloud.
+      if (input.kind === 'tool-result' || input.kind === 'error' || input.kind === 'note')
+        return { lines: [], progress: [] };
       if (input.kind === 'user' || (input.kind === 'turn' && input.text === 'start')) {
         // A new turn: what came before is done with (the reader follows the person's row to know it).
         rows = [];

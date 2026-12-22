@@ -317,6 +317,7 @@ describe('the caps and the document rules', () => {
           entries: Array.from({ length: 256 }, (_, index) => ({
             itemId: filler(index + 10).itemId,
             addedAt: registry.createdAt,
+            sinceVersion: 1,
           })),
         },
       ],

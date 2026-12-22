@@ -8,12 +8,13 @@
 import { Button, Textarea } from '@ferretry/app/ui';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
-import { agendaTitle, hasOpenTaskAsk } from '../../../contract/index.ts';
+import { hasOpenTaskAsk } from '../../../contract/index.ts';
 import { reasonOf } from './asks-api.ts';
 import {
   type WaitingAsk,
   choiceResponse,
   controlOf,
+  headingOf,
   headlineOf,
   permissionResponse,
   replyResponse,
@@ -43,7 +44,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
   const [failure, setFailure] = useState<string | null>(null);
   const [text, setText] = useState('');
   const headingId = useId();
-  const title = agendaTitle(item);
+  const title = headingOf(item);
   const since = sinceLabel(item.waitingSince, new Date());
 
   const send = (key: string, response: AgendaResponse | undefined): void => {
@@ -164,16 +165,18 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         </form>
       ) : null}
       {control.kind === 'cancel' ? (
-        <Button
-          busy={busy === 'cancel'}
-          className="min-h-[44px] w-full"
-          disabled={busy !== null}
-          onClick={() => send('cancel', undefined)}
-          type="button"
-          variant="outline"
-        >
-          Cancel
-        </Button>
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <Button
+            busy={busy === 'cancel'}
+            className="min-h-[44px]"
+            disabled={busy !== null}
+            onClick={() => send('cancel', undefined)}
+            type="button"
+            variant="outline"
+          >
+            Cancel
+          </Button>
+        </div>
       ) : null}
       {control.kind === 'answered' ? (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-muted" data-ask-answered="">

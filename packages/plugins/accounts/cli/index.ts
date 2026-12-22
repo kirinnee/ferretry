@@ -7,19 +7,19 @@ import { ProtocolAccountGateway } from './lib/account-gateway.ts';
 import { accountVerbs } from './lib/commands.ts';
 import { copyVerbs } from './lib/copy/commands.ts';
 import { CopyController } from './lib/copy/controller.ts';
-import { ProtocolCopyGateway, ProtocolPlanGateway } from './lib/copy/gateway.ts';
-import { PlanController } from './lib/copy/plan-controller.ts';
+import { ProtocolCopyGateway } from './lib/copy/gateway.ts';
 import { TwoFactorSeedController } from './lib/factor-controller.ts';
 import { ProtocolTwoFactorSeedGateway } from './lib/factor-gateway.ts';
 import { FactorKeyController } from './lib/factor-keys-controller.ts';
 import { SignInController } from './lib/sign-in-controller.ts';
+import { registryVerbs } from './lib/registry-run.ts';
 import { rulesVerbs } from './rules.ts';
 import { ExitStatus } from './shell.ts';
 
 /**
  * Accounts' `fy` half (§2.3). Half a: `fy account …` (accounts, sign-ins, defaults, 2FA keys), today's
  * `cli/src/lib/secrets/account-*` composition with the gateways on `ctx.client` and the manifest's route keys. Half b
- * (`copy …`, `plan …`, `rules …`, `account site recipe …`) is `./rules.ts` and `./lib/copy`; every declared verb
+ * (`copy …`, `rules …`, `account site recipe …`) is `./rules.ts` and `./lib/copy`; every declared verb
  * neither half answers says the skeleton sentence and exits 1.
  */
 export default implementCli(manifest, {
@@ -35,7 +35,7 @@ export default implementCli(manifest, {
       out,
       prompt,
       interactive: io.isTty,
-      readRecipe: recipeReader(ctx as typeof ctx & { readText?: (path: string) => Promise<string> }),
+      readRecipe: recipeReader(ctx),
     };
     const controllers = () => ({
       accounts: new AccountController(ports),
@@ -62,13 +62,6 @@ export default implementCli(manifest, {
         sleep,
         nowMs,
       }),
-      plans: new PlanController({
-        ...owner,
-        gateway: new ProtocolPlanGateway(client),
-        out: copyOut,
-        sleep,
-        nowMs,
-      }),
     });
     const notBuilt: VerbHandler = async () => {
       io.err(`${skeletonSentence(manifest.title)}\n`);
@@ -78,6 +71,7 @@ export default implementCli(manifest, {
       ...rulesVerbs({ client, io, clock: ctx.clock, sleep: ctx.sleep }),
       ...copyVerbs(copyControllers, io, exit),
       ...accountVerbs(controllers, io, exit),
+      ...registryVerbs({ client, io }),
     };
     return {
       verbs: Object.fromEntries(manifest.actions.cli.map(each => [each.verb, answered[each.verb] ?? notBuilt])),

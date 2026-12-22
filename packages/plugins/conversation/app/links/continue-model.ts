@@ -40,7 +40,7 @@ export const CONTINUE_SOURCES: readonly { readonly id: ContinueSource; readonly 
 ];
 
 /** How many times `limit` the "On this computer" chip reads, since it keeps only some of what comes back. */
-export const COMPUTER_LIMIT_FACTOR = 4;
+const COMPUTER_LIMIT_FACTOR = 4;
 
 export interface ContinueSearch {
   readonly text: string;
@@ -77,10 +77,10 @@ export const ferretActivityAt = (ferret: FerretSummary): string => ferret.stateA
  * Whether a ferret can be resumed in place: nothing is working it (today's `reviveOffer`, whose rule is "stopped,
  * finished, failed or stalled"; Ferrets' summary says all of those as `stopped`).
  */
-export const ferretResumable = (ferret: FerretSummary): boolean => ferret.state === 'stopped';
+const ferretResumable = (ferret: FerretSummary): boolean => ferret.state === 'stopped';
 
 /** A ferret as its marks name it: its callsign, else its label or name, and its state. */
-export const ferretMark = (ferret: FerretSummary): FerretMark => ({
+const ferretMark = (ferret: FerretSummary): FerretMark => ({
   id: ferret.id,
   name: displayCallsign(ferret.name) || ferret.label || ferret.name,
   status: ferret.state,
@@ -153,7 +153,7 @@ export const continueEntries = (
     if (source !== 'all' && source !== 'ferretry' && view.harness !== source) continue;
     const ferret = ferretMark(view);
     if (since !== undefined && Date.parse(ferretActivityAt(view)) < Date.parse(since)) continue;
-    const haystack = `${ferret.name}\n${view.folder}`.toLowerCase();
+    const haystack = `${ferret.name}\n${view.folder ?? view.machineFolder ?? ''}`.toLowerCase();
     if (wanted.every(word => haystack.includes(word))) entries.push({ kind: 'ferret', view, ferret });
   }
   return entries.sort((left, right) => Date.parse(entryActivityAt(right)) - Date.parse(entryActivityAt(left)));

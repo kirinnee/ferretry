@@ -302,6 +302,7 @@ describe('the hook’s adapter', () => {
     should(await hook.of(SESSION)).eql({});
     await should(hook.observeSignIn('si_0123456789abcdef' as never, {} as never)).fulfilled();
     await should(hook.checkedByUse('GITHUB' as never, 'tf_0123456789ab' as never, true)).fulfilled();
+    await should(hook.usedPassword('GITHUB' as never, { by: 'you', where: 'x.example' })).fulfilled();
   });
 
   it('should refuse a listing with a field the card may not show, and an order that carries more than it needs', async () => {
@@ -349,6 +350,7 @@ describe('the hook’s adapter', () => {
         choice: async id => ({ folder: `/work/${id}`, home: '/home/kirin' }),
         observeSignIn: async (...args) => void seen.push(['observe', ...args]),
         checkedByUse: async (...args) => void seen.push(['checked', ...args]),
+        usedPassword: async (...args) => void seen.push(['used', ...args]),
       }),
     );
 
@@ -357,12 +359,14 @@ describe('the hook’s adapter', () => {
     should(await hook.of(SESSION)).eql({ folder: `/work/${SESSION}`, home: '/home/kirin' });
     await hook.observeSignIn('si_0123456789abcdef' as never, { at: 'github.com' } as never);
     await hook.checkedByUse('GITHUB' as never, 'tf_0123456789ab' as never, false);
+    await hook.usedPassword('GITHUB' as never, { by: 'you', where: 'x.example' });
 
     should(seen).eql([
       ['fill', 'GITHUB', 'totp', 7, { factor: 'tf_0123456789ab' }],
       ['save', 'GITHUB', 'GitHub', 'github.com', { username: 'kirin' }, 'new', 'kirin'],
       ['observe', 'si_0123456789abcdef', { at: 'github.com' }],
       ['checked', 'GITHUB', 'tf_0123456789ab', false],
+      ['used', 'GITHUB', { by: 'you', where: 'x.example' }],
     ]);
   });
 });

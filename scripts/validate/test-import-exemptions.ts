@@ -4,10 +4,16 @@ import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
+import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
+import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
+import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
+import { registryRunInstalledExemption } from './registry-run-installed-exemption.ts';
+import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
+import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
@@ -40,6 +46,66 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // FT-13: one linked native-key proof needs the actual Claude translator, never a guessed transcript key.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-mailbox' &&
+    inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
+    toPkg.name === '@ferretry/plugin-claude-code' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
+  // Only this named integration test may reach these five tail composition entry points.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/integration/daemon/producer-chat.test.ts' &&
+    ['claude-code', 'codex', 'copilot', 'opencode', 'acp'].some(
+      name =>
+        toPkg.name === `@ferretry/plugin-${name}` &&
+        resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+    ),
+  // The ACP record file's proof reads what the real fold writes with the real Tail host and today's readers (dsh's and Ferretry's own
+  // agent's) side by side: parity needs those exact files and no other part of any of them. Only this one test may; the route-switch test
+  // adds the real supervisor for the one case it proves (a file switch waits for the runner's last write).
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-acp' &&
+    ['tests/integration/tail-proof.test.ts', 'tests/integration/route-switch.test.ts'].includes(inside(edge)) &&
+    [
+      ['@ferretry/core-ferrets', 'tail/lib/process.ts'],
+      ['@ferretry/core-ferrets', 'tail/lib/supervisor.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail/masking.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail-log/support.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/tail/support.ts'],
+      ['@ferretry/plugin-dsh', 'daemon/lib/transcript.ts'],
+      ['@ferretry/plugin-ferretry-harness', 'daemon/lib/transcript.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+  // What the chat is given for a gap in the ACP record file is the conversation's own projection of the real Tail host's records.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-acp' &&
+    inside(edge) === 'tests/integration/gap-rows.test.ts' &&
+    [
+      ['@ferretry/core-ferrets', 'tail/lib/process.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail/masking.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail-log/support.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/tail/support.ts'],
+      ['@ferretry/plugin-conversation', 'daemon/lib/tail/rows.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+  // The worker-consent boot proof must open real Vault-sealed records; a fake cannot prove authentication of stored bytes.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-proxies' &&
+    inside(edge) === 'tests/integration/worker-approval.test.ts' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/core-vault' &&
+    edge.specifier === '@ferretry/core-vault/daemon',
   // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&
@@ -68,6 +134,15 @@ const ROWS: readonly Row[] = [
     ['host/state/memory-fs.ts', 'host/state/state-port.ts'].some(
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
+  // These two exact composition proofs read real Conversation records for accounting and bounded cold reads.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts`) &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon',
 
   // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
   // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
@@ -92,6 +167,16 @@ const ROWS: readonly Row[] = [
     edge.fromPkg.name === '@ferretry/plugin-conversation' &&
     toPkg.name === '@ferretry/core-mailbox' &&
     to === 'daemon',
+
+  // Usage's one accounting composition proof reads real Conversation records through both Usage views (carried from PR 3902,
+  // which moves this row into the table too).
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon',
 
   // SECOND EXEMPTION: a step page's behaviour (a skip is recorded on the machine and drops the page for the run; Back, Later and
   // busy live in the frame) exists only in Onboarding's setup flow, so the Claude Code and Codex import pages' tests
@@ -151,8 +236,6 @@ const ROWS: readonly Row[] = [
     edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
     [
       'tests/unit/golden/host-import.golden.test.ts',
-      'tests/unit/golden/setup-import.golden.test.ts',
-      'tests/unit/golden/consumers.golden.test.ts',
       'tests/unit/lib/import-kit-threading.test.ts',
       'tests/unit/daemon/host-harness-scan.test.ts',
       'tests/unit/daemon/host-harness-scan-projects.test.ts',
@@ -176,8 +259,8 @@ const ROWS: readonly Row[] = [
     ['@ferretry/plugin-claude-code', '@ferretry/plugin-codex'].includes(toPkg.name) &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/runtimes-kit/index.ts'),
 
-  // EIGHTH EXEMPTION: E-276 PR 12 moved three Codex-only modules into the Codex plugin, and the two frozen Runtimes goldens
-  // that exercise them still do. Only these two named golden tests may import only these named modules, by path; no glob.
+  // EIGHTH EXEMPTION: E-276 PR 12 moved Codex-only modules into the Codex plugin, and one frozen Runtimes golden
+  // still exercises two of them. Only that named golden test may import only these named modules, by path; no glob.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
@@ -189,7 +272,6 @@ const ROWS: readonly Row[] = [
           'daemon/lib/runtimes-kit/codex-runtime.ts',
           'daemon/lib/runtimes-kit/runtime-end-supervision.ts',
         ],
-        'tests/unit/golden/mcp.golden.test.ts': ['daemon/lib/runtimes-kit/model-catalog.ts'],
       } as Readonly<Record<string, readonly string[]>>
     )[inside(edge)]?.some(module => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, module)) ===
       true,
@@ -224,7 +306,21 @@ const ROWS: readonly Row[] = [
     toPkg.name === '@ferretry/core-ferrets' &&
     /\/ferrets\/tail\/lib\/mirror\.ts$/u.test(edge.specifier),
 
+  // A send to a ferret just moved onto another Claude login is proved through the REAL mailbox and conversation halves over the
+  // REAL Claude Code harness: only the harness's own transcript read can show the mailbox's first look finds the message in the
+  // copy the move resumed. Only that one Conversation test may reach exactly two Claude Code adapters: the harness and its pane directory.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    edge.from.endsWith('/conversation/tests/integration/daemon/moved-ferret-send.test.ts') &&
+    toPkg.name === '@ferretry/plugin-claude-code' &&
+    /\/claude-code\/daemon\/adapters\/(claude-harness|tmux-pane)\.ts$/u.test(edge.specifier),
+
   // The exemptions named in their own files, each with its own reason.
+  ({ edge }) => registryRunInstalledExemption(edge), // Exact registry proof seam
+  ({ edge }) => registryRunPublishExemption(edge), // Exact registry proof seam
+  ({ edge }) => registryRunNpmExemption(edge), // Exact registry proof seam
+  ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),
   ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption
@@ -238,6 +334,8 @@ const ROWS: readonly Row[] = [
   ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
   ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
+  ({ edge }) => secureCopyOriginExemption(edge), // Secure copy's page-host proof over the Vault's real input service (W2-4a2)
+  ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

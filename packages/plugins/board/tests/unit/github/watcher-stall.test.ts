@@ -2,7 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import { GitHubWatcher, UnfiledRefiler } from '../../../daemon/lib/github/index.ts';
-import { boardTask, FakeLanes, ferretActor, lanes, NOW, PROJECT, world } from '../board/support.ts';
+import { boardTask, ferretActor, NOW, world } from '../board/support.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { answer, prNode, prUrl } from './support.ts';
 
@@ -32,10 +32,9 @@ const stored = (index: number) => {
   return boardTask({
     id,
     laneId: 'implement',
-    workflow: 'quick',
     history: Array.from({ length: HISTORY }, (_, seq) =>
       seq === 0
-        ? { seq: 1, at: NOW, actor: ferretActor('lead'), type: 'created' as const, laneId: 'implement' }
+        ? { seq: 1, at: NOW, actor: ferretActor('lead'), type: 'created' as const, laneId: 'doing' }
         : {
             seq: seq + 1,
             at: NOW,
@@ -90,8 +89,7 @@ describe('the watcher tick over many changed cards', () => {
       const task = stored(index);
       await store.write(task.id, async () => ({ task, result: null }));
     }
-    const boardLanes = new FakeLanes(new Map([[PROJECT, lanes(PROJECT)]]));
-    const service = new BoardService(world({ store: store as never, lanes: boardLanes }));
+    const service = new BoardService(world({ store: store as never }));
     const board = {
       snapshot: async () => {
         await yieldToLoop();
@@ -128,13 +126,11 @@ describe('the watcher tick over many changed cards', () => {
       unfiled: new UnfiledRefiler({
         board: board as never,
         sessions: { boardOf: async () => null },
-        lanes: { laneSet: async project => await boardLanes.laneSet(project), propose: async () => null },
         projects,
         copies,
         clock: { now },
         diagnostics,
       }),
-      version: '4.114.0',
     });
 
     const report = await watcher.tick();

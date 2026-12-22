@@ -1,5 +1,4 @@
 import { taskVisibility } from '../../daemon/lib/board/visibility.ts';
-import { snoozeHolds } from '../../daemon/lib/work/view-facts.ts';
 import {
   type TaskActor,
   type BoardChangedEvent,
@@ -9,16 +8,12 @@ import {
   type CardStage,
   type Task,
   type TaskId,
-  defaultLaneTargets,
   factsFromHistory,
-  LANE_TEMPLATES,
-  type Lane,
-  type LaneSet,
-  type LaneTemplateName,
   type TaskKind,
   type TaskRef,
   TASK_KIND_PREFIX,
-  WorkflowSchema,
+  workLaneOfTask,
+  type WorkLaneId,
   taskIdPrefix,
 } from '../../contract/index.ts';
 import {
@@ -31,31 +26,25 @@ import {
   BoardUnavailableError,
   type BoardCreated,
   type BoardEventsPage,
-  type BoardEffect,
   type ClosedCountScope,
   type BoardChanges,
   type LanePageCursor,
   type LaneRef,
   type TaskPage,
-  type LeasedBoardEffect,
   BoardError,
   type BoardStore,
   type WriteGuard,
   type WriteOptions,
   type WriteStamp,
   type BoardWrite,
-  type DoneNotice,
-  type DoneNotifier,
-  type LaneSetSource,
   LivenessActivityDeriver,
-  type ReopenNotice,
-  type ReopenNotifier,
   type FerretFocus,
   type FerretLiveness,
   type FerretLivenessSource,
   type FerretNames,
   type FerretParents,
   type FerretRoster,
+  type ProjectBoards,
 } from '../../daemon/lib/board/index.ts';
 
 /** An agenda that names no task. */
@@ -65,104 +54,6 @@ export const MACHINE = 'machine-1';
 export const NOW = '2026-10-30T10:00:00.000Z';
 export const PROJECT = '11111111-1111-4111-8111-111111111111';
 export const OTHER_PROJECT = '22222222-2222-4222-8222-222222222222';
-
-// The PR templates as they were before board v3 folded Review/CI into In progress and merged Released with
-// To test. Boards stored before then, and hand-made ones, still have these lanes, and every rule (a review
-// lane, `release.running`) still runs over them, so the engine's tests keep exercising them here.
-const todo: Lane = { id: 'todo', name: 'Todo', category: 'backlog', staleAfter: '3d' };
-const plan: Lane = {
-  id: 'plan',
-  name: 'Plan/Design',
-  category: 'active',
-  enterOn: ['work.started'],
-  ownerGate: true,
-  staleAfter: '2h',
-};
-const implement: Lane = {
-  id: 'implement',
-  name: 'Implement',
-  category: 'active',
-  enterOn: ['work.started'],
-  staleAfter: '2h',
-};
-const review: Lane = {
-  id: 'review',
-  name: 'Review/CI',
-  category: 'review',
-  enterOn: ['pr.opened', 'pr.ready', 'signal.done'],
-  staleAfter: '24h',
-};
-const merged: Lane = { id: 'merged', name: 'Merged', category: 'shipped', enterOn: ['pr.merged'], staleAfter: '3d' };
-const released: Lane = { id: 'released', name: 'Released', category: 'shipped', enterOn: ['release.published'] };
-const tested: Lane = {
-  id: 'tested',
-  name: 'To test',
-  category: 'verify',
-  enterOn: ['release.running'],
-  ownerGate: true,
-};
-const closed: Lane = { id: 'closed', name: 'Closed', category: 'closed', ownerGate: true };
-
-const classicVariants = (layout: readonly Lane[]): LaneSet['variants'] => {
-  const ids = layout.map(lane => lane.id);
-  return {
-    ...Object.fromEntries(WorkflowSchema.options.map(workflow => [workflow, [...ids]])),
-    quick: ids.filter(id => id !== 'plan'),
-  };
-};
-
-const classic = (layout: readonly Lane[]): Pick<LaneSet, 'lanes' | 'variants'> => ({
-  lanes: [...layout],
-  variants: classicVariants(layout),
-});
-
-/** The pre-v3 layouts of the PR templates, by the template's name. */
-const CLASSIC_LAYOUTS = {
-  'pr-release-verify': classic([todo, plan, implement, review, merged, released, tested, closed]),
-  'pr-release': classic([
-    todo,
-    plan,
-    implement,
-    review,
-    merged,
-    { id: 'released', name: 'Released', category: 'closed', enterOn: ['release.published'] },
-  ]),
-  pr: classic([
-    todo,
-    plan,
-    implement,
-    review,
-    { id: 'merged', name: 'Merged', category: 'closed', enterOn: ['pr.merged'] },
-  ]),
-} as const satisfies Partial<Record<LaneTemplateName, Pick<LaneSet, 'lanes' | 'variants'>>>;
-
-/** A lane set from the live template, on a project. */
-export const templateLanes = (
-  projectId: BoardProjectId = PROJECT,
-  template: LaneTemplateName = 'pr-release-verify',
-): LaneSet => ({
-  projectId,
-  version: 1,
-  confirmedBy: 'owner',
-  proposedBy: 'lead',
-  ...LANE_TEMPLATES[template],
-  lanes: [...LANE_TEMPLATES[template].lanes],
-});
-
-/**
- * A lane set on a project: the PR templates in their pre-v3 shape ({@link CLASSIC_LAYOUTS}, Review/CI and To
- * test included), every other template as it ships. {@link templateLanes} is the live template.
- */
-export const lanes = (
-  projectId: BoardProjectId = PROJECT,
-  template: LaneTemplateName = 'pr-release-verify',
-): LaneSet => {
-  const layout = template in CLASSIC_LAYOUTS ? CLASSIC_LAYOUTS[template as keyof typeof CLASSIC_LAYOUTS] : undefined;
-  if (layout === undefined) return templateLanes(projectId, template);
-  const targets = defaultLaneTargets(layout.lanes);
-  if (targets === undefined) throw new Error(`the classic ${template} layout has no Done or Not good lane`);
-  return { projectId, version: 1, confirmedBy: 'owner', proposedBy: 'lead', ...layout, ...targets };
-};
 
 /** The names fake every world uses: a ferret is named by its id, so a recorded actor is predictable. */
 export const NAMES: FerretNames = { nameOf: async ferret => ferret };
@@ -176,10 +67,47 @@ export const ferretActor = (ferret: string): Extract<TaskActor, { kind: 'ferret'
 
 const ferret = ferretActor;
 
-/** A stored task: `F1` by ferret `lead`, in Todo, unless told otherwise. */
-export const boardTask = (overrides: Partial<Task> = {}): Task => {
+/**
+ * The lane a fixture task should read as, by name. The pre-5.0 lane names stay as spellings of the stage that reads as that lane
+ * (`todo` is New, `implement` is Doing, `review` and `merged` are Built…): a fixture says where the task stands, and the
+ * stage and the holder it gets are what make that lane derive.
+ */
+const FIXTURE_LANES: Readonly<
+  Record<string, { readonly stage: CardStage; readonly held?: true; readonly proving?: true }>
+> = {
+  new: { stage: 'triage' },
+  todo: { stage: 'triage' },
+  discovery: { stage: 'discovery' },
+  investigate: { stage: 'discovery' },
+  spec: { stage: 'spec' },
+  plan: { stage: 'spec' },
+  ready: { stage: 'work' },
+  doing: { stage: 'work', held: true },
+  implement: { stage: 'work', held: true },
+  built: { stage: 'built' },
+  review: { stage: 'built' },
+  merged: { stage: 'built' },
+  released: { stage: 'built' },
+  proving: { stage: 'built', proving: true },
+  tested: { stage: 'built', proving: true },
+  done: { stage: 'done' },
+  closed: { stage: 'done' },
+  parked: { stage: 'parked' },
+};
+
+/** A stored task: `F1` by ferret `lead`, in New (stage triage), unless told otherwise (`laneId` names the lane it should read as). */
+export const boardTask = (given: Omit<Partial<Task>, 'laneId'> & { readonly laneId?: string } = {}): Task => {
+  const { laneId: named, ...rest } = given;
+  const overrides: Partial<Task> = rest;
   const id = overrides.id ?? 'F1';
-  const laneId = overrides.laneId ?? 'todo';
+  const fixture = named === undefined ? undefined : FIXTURE_LANES[named];
+  const work: Task['work'] =
+    overrides.work ??
+    (fixture?.proving === true
+      ? { kind: 'make', stage: 'built', proof: { via: 'watch', since: NOW } }
+      : { kind: 'make', stage: fixture?.stage ?? 'triage' });
+  const assignee = 'assignee' in overrides ? (overrides.assignee ?? null) : fixture?.held === true ? 'worker' : null;
+  const laneId = workLaneOfTask({ work, assignee });
   const built: Task = {
     format: 1,
     id,
@@ -202,7 +130,7 @@ export const boardTask = (overrides: Partial<Task> = {}): Task => {
     dependsOn: [],
     blocked: null,
     dropped: null,
-    workflow: 'design-first',
+    work,
     links: { prs: [], branch: null, commits: [], docs: [] },
     files: [],
     order: null,
@@ -306,9 +234,6 @@ export class MemoryBoardStore implements BoardStore {
     { readonly digest: string; readonly id: TaskId; readonly answer?: unknown }
   >();
 
-  /** The effects written with changes and not yet completed (the real outbox, without leases' clock). */
-  readonly outbox: { readonly effect: BoardEffect; attempts: number; dueAt: number; dead: boolean }[] = [];
-
   async childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]> {
     return [...this.cards.values()].filter(
       task => task.dropped === null && task.parent !== null && ids.includes(task.parent.id),
@@ -323,11 +248,11 @@ export class MemoryBoardStore implements BoardStore {
     return { events: shown, before: found.length > shown.length ? (shown.at(-1)?.seq ?? null) : null };
   }
 
-  /** Closed here means a card in a lane called `closed` (the memory store knows no lane sets). */
+  /** Closed here means a card in the Done lane. */
   async closedCount(scope: ClosedCountScope): Promise<number> {
     return [...this.cards.values()].filter(
       task =>
-        task.laneId === 'closed' &&
+        task.laneId === 'done' &&
         task.dropped === null &&
         (scope.project === undefined || task.projectId === scope.project) &&
         (scope.ferret === undefined || task.owner === scope.ferret || task.assignee === scope.ferret) &&
@@ -420,13 +345,22 @@ export class MemoryBoardStore implements BoardStore {
       [...this.cards.values()].filter(
         task => ferrets.includes(task.owner) || (task.assignee !== null && ferrets.includes(task.assignee)),
       ),
-      page,
+      // the SQLite store never answers more than fifty
+      { ...page, limit: Math.min(page.limit, 50) },
     );
   }
 
   async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
     return [...this.cards.values()].filter(
       task => task.work !== undefined && stages.includes(task.work.stage) && task.dropped === null,
+    );
+  }
+
+  async openIntents(): Promise<readonly Task[]> {
+    return [...this.cards.values()].filter(
+      task =>
+        (task.work?.intent !== undefined && task.work.intent.outcome === undefined) ||
+        (task.work?.helpers?.length ?? 0) > 0,
     );
   }
 
@@ -452,22 +386,6 @@ export class MemoryBoardStore implements BoardStore {
     const counts: Record<string, number> = {};
     for (const task of this.cards.values())
       if (task.projectId === project && taskVisibility(task) !== 'private' && task.dropped === null)
-        counts[task.laneId] = (counts[task.laneId] ?? 0) + 1;
-    return counts;
-  }
-
-  async snoozedCounts(project: BoardProjectId, nowMs: number): Promise<Readonly<Record<string, number>>> {
-    const counts: Record<string, number> = {};
-    for (const task of this.cards.values())
-      if (
-        task.projectId === project &&
-        taskVisibility(task) !== 'private' &&
-        task.dropped === null &&
-        task.work === undefined &&
-        task.snoozed != null &&
-        task.snoozed.laneId === task.laneId &&
-        snoozeHolds(task.snoozed.until, nowMs)
-      )
         counts[task.laneId] = (counts[task.laneId] ?? 0) + 1;
     return counts;
   }
@@ -530,43 +448,8 @@ export class MemoryBoardStore implements BoardStore {
     this.cards.set(id, decision.task);
     this.writes.push(decision.task);
     this.mark(id);
-    this.enqueue(decision.effects);
     if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
     return { id, replayed: false, result: decision.result };
-  }
-
-  private enqueue(effects: readonly BoardEffect[] | undefined): void {
-    for (const effect of effects ?? [])
-      if (!this.outbox.some(entry => entry.effect.effectId === effect.effectId))
-        this.outbox.push({ effect, attempts: 0, dueAt: 0, dead: false });
-  }
-
-  async claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]> {
-    const now = Date.now();
-    const due = this.outbox.filter(entry => !entry.dead && entry.dueAt <= now).slice(0, limit);
-    for (const entry of due) {
-      entry.attempts += 1;
-      entry.dueAt = now + leaseMs;
-    }
-    return due.map(entry => ({ ...entry.effect, token: entry.attempts }));
-  }
-
-  async completeEffect(effect: LeasedBoardEffect): Promise<void> {
-    const at = this.outbox.findIndex(
-      entry => entry.effect.effectId === effect.effectId && entry.attempts === effect.token,
-    );
-    if (at >= 0) this.outbox.splice(at, 1);
-  }
-
-  /** The tries an effect gets before a release kills it (the kernel's own cap, which a test can lower). */
-  maxAttempts = Number.POSITIVE_INFINITY;
-
-  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }> {
-    const entry = this.outbox.find(each => each.effect.effectId === effect.effectId && each.attempts === effect.token);
-    if (entry === undefined) return { dead: false };
-    entry.dueAt = retryAtMs;
-    entry.dead = entry.attempts >= this.maxAttempts;
-    return { dead: entry.dead };
   }
 
   async write<T>(
@@ -603,20 +486,15 @@ export class MemoryBoardStore implements BoardStore {
         this.writes.push(each);
         this.mark(each.id);
       }
-      this.enqueue(decision.effects);
       guard.committed?.(this.feed.length);
     }
     return decision.result;
   }
 }
 
-/** Lanes for every project, unless the project is in `missing`. */
-export class FakeLanes implements LaneSetSource {
+/** The board a ferret works on (the first project unless told) and each project's repo order. */
+export class FakeProjects implements ProjectBoards {
   constructor(
-    private readonly sets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([
-      [PROJECT, lanes(PROJECT)],
-      [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
-    ]),
     private readonly projects: ReadonlyMap<string, BoardProjectId> = new Map(),
     /** Each project's repo order (`owner/name`, first merges first). */
     private readonly orders: ReadonlyMap<string, readonly string[]> = new Map(),
@@ -628,10 +506,6 @@ export class FakeLanes implements LaneSetSource {
 
   async repoOrder(projectId: BoardProjectId): Promise<readonly string[]> {
     return this.orders.get(projectId) ?? [];
-  }
-
-  async laneSet(projectId: BoardProjectId): Promise<LaneSet | null> {
-    return this.sets.get(projectId) ?? null;
   }
 }
 
@@ -733,29 +607,7 @@ export class FakeFocus implements FerretFocus {
   }
 }
 
-export class FakeReopen implements ReopenNotifier {
-  readonly notices: ReopenNotice[] = [];
-
-  constructor(private readonly failing = false) {}
-
-  async reopened(notice: ReopenNotice): Promise<void> {
-    if (this.failing) throw new Error('nobody to tell');
-    this.notices.push(notice);
-  }
-}
-
-export class FakeDone implements DoneNotifier {
-  readonly notices: DoneNotice[] = [];
-
-  constructor(private readonly failing = false) {}
-
-  async done(notices: readonly DoneNotice[]): Promise<void> {
-    if (this.failing) throw new Error('nobody to tell');
-    this.notices.push(...notices);
-  }
-}
-
-export class FakeChanges implements BoardChangeSink {
+class FakeChanges implements BoardChangeSink {
   readonly events: { readonly ferret: string; readonly event: BoardChangedEvent }[] = [];
 
   constructor(private readonly failing: unknown = undefined) {}
@@ -769,8 +621,6 @@ export class FakeChanges implements BoardChangeSink {
 export interface ServiceWorld extends BoardServiceDependencies {
   readonly store: MemoryBoardStore;
   readonly focus: FakeFocus;
-  readonly reopen: FakeReopen;
-  readonly done: FakeDone;
   readonly changes: FakeChanges;
   readonly warnings: string[];
   readonly sections: string[];
@@ -782,12 +632,10 @@ export const world = (overrides: Partial<ServiceWorld> = {}): ServiceWorld => {
   const sections: string[] = [];
   return {
     store: new MemoryBoardStore(),
-    lanes: new FakeLanes(),
+    projects: new FakeProjects(),
     parents: new FakeParents({ child: 'lead', grandchild: 'child' }),
     names: NAMES,
     focus: new FakeFocus(),
-    reopen: new FakeReopen(),
-    done: new FakeDone(),
     activity: new LivenessActivityDeriver({ sessions: new FakeSessions(), clock: { now: () => NOW } }),
     asks: NO_ASKS,
     changes: new FakeChanges(),
@@ -806,24 +654,17 @@ export const world = (overrides: Partial<ServiceWorld> = {}): ServiceWorld => {
   };
 };
 
-/** The `quick` lanes as they were stored before To test: Todo → Doing → Closed, closing on `signal.done`. */
-export const oldQuickLanes = (projectId: BoardProjectId = PROJECT): LaneSet => ({
-  projectId,
-  version: 1,
-  confirmedBy: 'owner',
-  proposedBy: 'ferretry',
-  lanes: [
-    { id: 'todo', name: 'Todo', category: 'backlog', staleAfter: '3d', emphasis: 'progress' },
-    { id: 'doing', name: 'Doing', category: 'active', enterOn: ['work.started'], staleAfter: '2h' },
-    { id: 'closed', name: 'Closed', category: 'closed', enterOn: ['signal.done'], emphasis: 'info' },
-  ],
-  variants: Object.fromEntries(WorkflowSchema.options.map(workflow => [workflow, ['todo', 'doing', 'closed']])),
-  doneLane: 'closed',
-  notGoodLane: 'doing',
-});
-
 /** `child` and `grandchild` are helpers; `lead` (callsign `lizzette`) and `stranger` are leads. */
 export const DIRECTORY: HelperDirectory = {
   leadOf: async ferret => ({ child: 'lead', grandchild: 'child' })[ferret],
   addressOf: async ferret => (ferret === 'lead' ? 'lizzette' : ferret),
 };
+
+/** A task as the view derives it: its display lane is its stored lane, and it wears no badge. */
+export const withLane = <T extends { readonly laneId: WorkLaneId }>(
+  task: T,
+): T & { readonly lane: WorkLaneId; readonly badges: never[] } => ({
+  ...task,
+  lane: task.laneId,
+  badges: [] as never[],
+});

@@ -6,8 +6,17 @@ import type { HarnessHistorySource } from '../history.ts';
 import type { LaunchSpec } from './launch.ts';
 import type { AdoptedConversation, PortableConversation } from './portable-conversation.ts';
 import type { HarnessRuntimeSwitch, RuntimeSwitchPane } from './runtime-switch.ts';
-import type { HarnessScreenReader, HarnessStop, Runner, RunnerHandle, RunningFerret, StartRefusal } from './runner.ts';
+import type {
+  HarnessScreenReader,
+  HarnessStop,
+  Runner,
+  RunnerHandle,
+  RunningFerret,
+  SendNowChord,
+  StartRefusal,
+} from './runner.ts';
 import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
+import type { ChannelKind } from '../tail/send.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -595,6 +604,8 @@ export interface Harness {
    * client id, so a queued message can be proved when its own UserMessage appears in the rollout. Never types.
    */
   sendProtocol?(ferret: FerretId, text: string): Promise<HarnessProtocolSendResult>;
+  /** The running launch's channel, for Mailbox admission only. Reads no current configuration and dispatches nothing. */
+  deliveryChannel?(ferret: FerretId): Promise<ChannelKind | undefined>;
   /**
    * Additive (U3, today's `RuntimeSupervisedLauncher` explanation): the sentence a person can act on for a start whose
    * first turn could not be typed or whose pane died while starting, read off what the pane last showed
@@ -608,6 +619,12 @@ export interface Harness {
    * names no safe stop, and an interrupt is refused rather than guessed.
    */
   readonly turnStop?: HarnessStop;
+  /**
+   * Additive (burst send): the chord that sends a message to a BUSY pane now (Claude Code: `C-x C-s`, `chat:sendNow`: cut the
+   * running turn and submit), in place of the harness's own queue. The harness pins it where it reads its key bindings, so a
+   * person's bindings cannot change it. Absent: a message to a busy pane goes to the harness's queue as it always did.
+   */
+  readonly sendNow?: SendNowChord;
   /**
    * Additive (U5): one stat of the transcript this harness proved to be the ferret's own (the same file `transcript` and
    * `usage` read), or `undefined` while none is proved or the file cannot be read. Cheap by contract: the live readout

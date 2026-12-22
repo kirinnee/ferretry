@@ -141,3 +141,35 @@ describe('saved-copy management', () => {
     await screen.unmount();
   });
 });
+
+describe('a publisher that stopped answering', () => {
+  it('says since when, and that what you installed keeps working', async () => {
+    const screen = await mount(
+      <SavedCopyInfo
+        view={await savedView()}
+        publisherLabel="kirin-box"
+        now={now}
+        copiesKeepWorking
+        onRemoved={() => undefined}
+      />,
+    );
+    expect(screen.container.querySelector('[data-saved-copy-status]')?.textContent).toMatch(
+      /^kirin-box has not answered since .+\. Your copies keep working\.$/u,
+    );
+    await screen.unmount();
+  });
+
+  it('says it the short way in the compact line too', async () => {
+    const screen = await mount(
+      <SavedCopyInfo
+        view={await savedView()}
+        publisherLabel="kirin-box"
+        now={now}
+        compact
+        onRemoved={() => undefined}
+      />,
+    );
+    expect(screen.container.textContent).toContain('kirin-box last answered 3 hours ago.');
+    await screen.unmount();
+  });
+});

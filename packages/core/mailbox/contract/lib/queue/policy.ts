@@ -3,7 +3,8 @@ import type { PeerMessageLabel } from '../../peer-messages.ts';
 import type { QueuedMessage } from '../../wire-send.ts';
 import { laneOf } from './lane.ts';
 import type { SendSenderKind } from '../../stores.ts';
-import { type SendTarget, TERMINAL_SEND_STATUSES } from '../send/types.ts';
+import { routeSend } from '../send/policy.ts';
+import { type SendPaneObservation, type SendTarget, TERMINAL_SEND_STATUSES } from '../send/types.ts';
 import type { QueueCoalesceSettings } from './settings.ts';
 
 /**
@@ -88,6 +89,20 @@ function isDue(message: QueuedMessage, label: EffectiveLabel, target: SendTarget
   return label === 'fyi' ? expired || turnEndedSince(message, target) : expired;
 }
 
+/**
+ * The instant a message BECAME due (epoch ms), for a message `isDue` says is due: its enqueue time for the owner's and
+ * for a blocker, the end of its hold for an action, the earlier of the hold's end and the turn end for an FYI. A flurry's
+ * window opens then, not when the message was merely accepted.
+ */
+function dueAt(message: QueuedMessage, label: EffectiveLabel, target: SendTarget): number {
+  const accepted = Date.parse(message.enqueuedAt);
+  if (message.sender === 'human' || label === 'blocker') return accepted;
+  const holdEnd = message.holdUntil === undefined ? accepted : Math.max(accepted, Date.parse(message.holdUntil));
+  return label === 'fyi' && turnEndedSince(message, target)
+    ? Math.min(holdEnd, Date.parse(target.turnStateAt as string))
+    : holdEnd;
+}
+
 /** What the deliverer does next with a session's queue. */
 export type DeliveryPlan =
   /** One message, alone, under its own id. */
@@ -99,18 +114,74 @@ export type DeliveryPlan =
    */
   | { readonly kind: 'hold'; readonly until?: string };
 
-/** What `planDelivery` reads of the session. */
-export type PlanView = { readonly target: SendTarget };
+/** What `planDelivery` reads of the session: its record, and — for a flurry to a busy pane — its pane and its harness. */
+export interface PlanView {
+  readonly target: SendTarget;
+  readonly pane?: SendPaneObservation | undefined;
+  readonly sendsNow?: boolean | undefined;
+}
 
 /** Every status from which an FYI alone must not revive the session. */
 const isStopped = (target: SendTarget): boolean => TERMINAL_SEND_STATUSES.has(target.status);
+
+/**
+ * A FLURRY TO A BUSY PANE THAT IS SENT TO WITH A SEND-NOW CHORD (Claude Code: `C-x C-s` cuts the running turn and submits),
+ * where every send cuts the turn, so N quick messages would cut it N times. The first message that is due (any message of
+ * the owner's; a ferret's that its label lets go) starts a window of `sendNowWindowMs`; when it ends, EVERY message of the
+ * owner's and ferrets' that is waiting goes as ONE turn, in the order they arrived (up to `batchMax`; the rest follow as the
+ * next turn). A daemon notice is never part of it. `undefined` when none of that applies: the pane is idle (a plain submit),
+ * the harness does not send now, the kill switch is off, or nothing waiting is due.
+ */
+function flurryPlan(
+  messages: readonly QueuedMessage[],
+  waiting: readonly QueuedMessage[],
+  view: PlanView,
+  instant: number,
+  settings: QueueCoalesceSettings,
+): DeliveryPlan | undefined {
+  if (!settings.coalesce || settings.sendNowWindowMs <= 0 || view.sendsNow !== true || view.pane === undefined)
+    return undefined;
+  if (routeSend(view.target, view.pane) !== 'busy') return undefined;
+  const arrival = new Map(messages.map((message, index) => [message.id, index]));
+  const riders = waiting
+    .filter(message => message.sender !== 'daemon')
+    .toSorted(
+      (left, right) =>
+        Date.parse(left.enqueuedAt) - Date.parse(right.enqueuedAt) ||
+        (arrival.get(left.id) ?? 0) - (arrival.get(right.id) ?? 0),
+    );
+  const due = riders.filter(
+    message =>
+      message.sender === 'human' ||
+      isDue(message, effectiveLabel(message, view.target, settings), view.target, instant),
+  );
+  if (due.length === 0) return undefined;
+  const until =
+    Math.min(
+      ...due.map(message =>
+        message.sender === 'human'
+          ? Date.parse(message.enqueuedAt)
+          : dueAt(message, effectiveLabel(message, view.target, settings), view.target),
+      ),
+    ) + settings.sendNowWindowMs;
+  if (instant < until) return { kind: 'hold', until: new Date(until).toISOString() };
+  // The cutoff is exact: what arrived after the window ended starts the NEXT window.
+  const members = riders
+    .filter(message => Date.parse(message.enqueuedAt) <= until)
+    .slice(0, Math.max(1, settings.batchMax));
+  const [only, ...rest] = members;
+  return only !== undefined && rest.length === 0 ? { kind: 'single', message: only } : { kind: 'batch', members };
+}
 
 /**
  * WHAT TO DELIVER NEXT, and whether to deliver yet — the one decision for a session's queue. Pure: the
  * clock and the receiver's live state come in as arguments.
  *
  *  1. A message `typing` stops everything: one is in flight at a time.
- *  2. A person's message goes at once, alone, never combined — so its bubble, its read tick and the
+ *  1b. A FLURRY to a busy pane sent to with a send-now chord (`flurryPlan`): the owner's and ferrets' messages wait a
+ *     short window and go as ONE turn in the order they arrived, so the running turn is cut once, not N times; every
+ *     bubble still gets its own tick (`deliveredAs`). Anything else falls to the rules below.
+ *  2. A person's message goes at once, alone, never combined (except in a flurry, 1b) — so its bubble, its read tick and the
  *     agenda's reply stay one-to-one with what was typed.
  *  3. A ferret's message that is DUE (see `isDue`) flushes every pending ferret message with it, in
  *     acceptance order, up to `batchMax`: a blocker carries the actions and FYIs waiting, a due action
@@ -131,6 +202,8 @@ export function planDelivery(
   const waiting = deliveryOrder(messages, view.target.mode);
   const [first] = waiting;
   if (first === undefined) return undefined;
+  const flurry = flurryPlan(messages, waiting, view, Date.parse(now), settings);
+  if (flurry !== undefined) return flurry;
   const human = waiting.find(message => message.sender === 'human');
   if (human !== undefined) return { kind: 'single', message: human };
   // A stopped session is never started by a message of a ferret or of the daemon, so none waits on one that would: each
@@ -143,7 +216,9 @@ export function planDelivery(
     .map(message => ({ message, label: effectiveLabel(message, view.target, settings) }));
   if (ferrets.some(entry => isDue(entry.message, entry.label, view.target, instant))) {
     // The kill switch is today's queue: one turn per message.
-    const members = ferrets.slice(0, settings.coalesce ? Math.max(1, settings.batchMax) : 1);
+    const retry = ferrets.findIndex(entry => entry.message.retryOf !== undefined);
+    const maximum = settings.coalesce ? Math.max(1, settings.batchMax) : 1;
+    const members = ferrets.slice(0, retry < 0 ? maximum : Math.min(maximum, Math.max(1, retry)));
     const flushed = members.map(entry => entry.message);
     const [only, ...rest] = flushed;
     return only !== undefined && rest.length === 0

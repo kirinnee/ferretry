@@ -1,10 +1,9 @@
+import { OwnerReveal } from '@ferretry/app/ui';
 /**
  * Managing this daemon's secrets from a browser.
  *
- * WRITE-ONLY. A person can create a secret, replace one, and delete one. They cannot read one back, and neither can
- * this browser: the daemon serves no route that returns a value, so there is nothing here to hide behind a "reveal"
- * affordance. The mask is not a UI decision that could be undone by a button — it is the only thing that exists. A
- * listed secret shows its name, that it exists, and when it last changed (S4).
+ * Rows show names and instants only. The governed owner may reveal one scoped value with a fresh passkey,
+ * through its own no-store route and 30-second sheet. Ordinary reads and all ferret reads remain masked.
  *
  * THE VALUE IS HELD ONLY IN THE UNCONTROLLED FIELD, read through a ref when Save is pressed. It is never a `value` prop:
  * React copies a controlled value into the input's `value` attribute, where outerHTML and DOM snapshots show it. React
@@ -20,23 +19,61 @@ import './vault.css';
 import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
+  keyOfRow,
+  MACHINE_TARGET,
   MIN_SECRET_VALUE_LENGTH,
   type PutSecretLimitsBody,
+  scopedKey,
   type SecretList,
   SecretNameSchema,
+  type SecretSummary,
 } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from '../../shell.tsx';
 import { limitsSummary, SecretLimitsDialog } from './secret-limits.tsx';
-import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
+import {
+  EVERY_TERMINAL_LABEL,
+  EVERY_TERMINAL_PAUSED,
+  EVERY_TERMINAL_WARNING,
+  SECRET_LIMIT,
+  SECRET_MASK,
+  SECRET_PROMISE,
+  SECRET_REVEAL_NOTE,
+} from './secrets-api.ts';
 
 export interface SecretsCardProps {
   readonly list: SecretList;
+  readonly onReveal?: (secret: SecretSummary) => Promise<string>;
   readonly busy?: string | null;
   readonly error?: string | null;
   readonly onPut: (name: string, value: string) => void | Promise<void>;
-  readonly onRemove: (name: string) => void | Promise<void>;
-  /** Saves one secret's limits; absent where there is nothing to edit them with. */
-  readonly onLimits?: (name: string, body: PutSecretLimitsBody) => Promise<void>;
+  /** `key` is the machine name or a scoped key: the row's own, so a project's value is never mistaken for the machine's. */
+  readonly onRemove: (key: string) => void | Promise<void>;
+  readonly onKeep: (key: string) => void | Promise<void>;
+  /** Marks or unmarks one MACHINE secret "In every terminal" (a project's or a ferret's row offers no switch). */
+  readonly onEveryTerminal: (name: string, on: boolean) => void | Promise<void>;
+  /** Saves the limits of the ONE secret a row is, by its stored key; absent where there is nothing to edit them with. */
+  readonly onLimits?: (key: string, body: PutSecretLimitsBody) => Promise<void>;
+}
+
+/** The row's own key: the plain name for the machine, `project:<id>:NAME` or `ferret:<id>:NAME` for the others. */
+const rowKey = (secret: SecretSummary): string =>
+  scopedKey(
+    secret.scope === undefined || secret.scopeId === undefined
+      ? MACHINE_TARGET
+      : { scope: secret.scope, id: secret.scopeId },
+    secret.name,
+  );
+
+/** Which layer a row is on, short enough for a phone: "Machine", "Project 1111aaaa", "Ferret mx12ab". */
+function layerLabel(secret: SecretSummary): string {
+  if (secret.scope === undefined || secret.scopeId === undefined) return 'Machine';
+  return `${secret.scope === 'project' ? 'Project' : 'Ferret'} ${secret.scopeId.slice(0, 8)}`;
+}
+
+/** "Project value hides the machine value." — the wider values a narrower one stands in front of. */
+function hidesNote(secret: SecretSummary): string | undefined {
+  if (secret.hides === undefined || secret.hides.length === 0 || secret.scope === undefined) return undefined;
+  return `${secret.scope === 'project' ? 'Project' : 'Ferret'} value hides the ${secret.hides.join(' and ')} value.`;
 }
 
 /** Why a draft cannot be saved yet, or nothing. Kept beside the form so the button's disabled state and the message a
@@ -61,14 +98,25 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onLimits }: SecretsCardProps) {
+export function SecretsCard({
+  list,
+  busy = null,
+  error = null,
+  onPut,
+  onRemove,
+  onKeep,
+  onEveryTerminal,
+  onLimits,
+  onReveal,
+}: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
   // The field itself holds the value; this is only how much of it is typed, never what it says.
   const valueField = useRef<HTMLInputElement>(null);
   const [valueLength, setValueLength] = useState(0);
-  const held = list.secrets.map(secret => secret.name);
+  // Saving here writes the machine's value, so only the machine's names are ones it replaces.
+  const held = list.secrets.filter(secret => secret.scope === undefined).map(secret => secret.name);
   const problem = secretDraftProblem(name, valueLength, held);
   const ready =
     name.trim() !== '' &&
@@ -77,12 +125,16 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
     busy === null;
   const unresolved = list.references.filter(reference => !reference.resolved);
   // Delete asks first: this is the name being asked about, never its value (there is no value here to show).
-  const [asking, setAsking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<SecretSummary | null>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
-  const [limiting, setLimiting] = useState<string | null>(null);
-  const limitsOf = (secret: string) => list.limits?.find(entry => entry.name === secret);
-  const usesWords = `\${secret:${asking ?? ''}}`;
-  const usedBy = asking === null ? [] : list.references.filter(reference => reference.name === asking);
+  const [limiting, setLimiting] = useState<SecretSummary | null>(null);
+  // A row's limits are its OWN: found by the stored key, so a project's value never shows the machine value's limits.
+  const limitsOf = (secret: SecretSummary) => list.limits?.find(entry => keyOfRow(entry) === rowKey(secret));
+  const usesWords = `\${secret:${asking?.name ?? ''}}`;
+  const usedBy =
+    asking === null || asking.scope !== undefined
+      ? []
+      : list.references.filter(reference => reference.name === asking.name);
   // The dialog lands on its own panel; the safe answer is the one under the cursor.
   useEffect(() => {
     if (asking !== null) keepButton.current?.focus();
@@ -123,11 +175,24 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
       <div className="flex flex-wrap items-center gap-2">
         {/* The tab's title ("Secrets") is the Settings shell's one heading for this panel; the card draws none of its own. */}
         <KeyRound size={16} className="text-accent" aria-hidden="true" />
-        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">write-only</span>
+        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">
+          list shows no values
+        </span>
       </div>
 
       <p className="m-0 text-cell leading-base text-muted">{SECRET_PROMISE}</p>
+      {onReveal === undefined ? null : (
+        <p className="m-0 text-cell leading-base text-muted" data-testid="secrets-reveal-note">
+          {SECRET_REVEAL_NOTE}
+        </p>
+      )}
       <p className="m-0 text-meta leading-base text-faint">{SECRET_LIMIT}</p>
+
+      {list.marksProblem !== undefined && (
+        <p role="alert" className="m-0 rounded-control bg-warn-bg px-3 py-2 text-cell leading-base text-fg">
+          {list.marksProblem}
+        </p>
+      )}
 
       {list.health === 'damaged' ? (
         <div role="alert" className="flex gap-2 rounded-control bg-warn-bg px-3 py-2" data-testid="secrets-damaged">
@@ -149,15 +214,20 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
         <ul className="m-0 list-none p-0 [&>li+li]:border-t [&>li+li]:border-border" aria-label="Stored secrets">
           {list.secrets.map(secret => (
             <li
-              key={secret.name}
+              key={rowKey(secret)}
               className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
               data-secret={secret.name}
+              data-secret-scope={secret.scope ?? 'machine'}
             >
               <span className="mono min-w-0 truncate text-ui font-medium text-fg">{secret.name}</span>
+              <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">
+                {layerLabel(secret)}
+                {secret.kept === true ? ' · kept' : ''}
+              </span>
               {/* Not a placeholder for a value this browser holds — it holds none. */}
               <span
                 data-secret-mask=""
-                title="the value is never shown"
+                title="the list never shows the value"
                 className="mono text-ui tracking-widest text-faint"
               >
                 {SECRET_MASK}
@@ -165,44 +235,100 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
               <span className="text-meta text-faint">
                 {secret.updatedAt === secret.createdAt ? 'set' : 'changed'} {secret.updatedAt.slice(0, 10)}
               </span>
-              {limitsSummary(limitsOf(secret.name)) !== undefined && (
+              {limitsSummary(limitsOf(secret)) !== undefined && (
                 <span className="basis-full text-meta text-muted" data-secret-limits-summary="">
-                  {limitsSummary(limitsOf(secret.name))}
-                  {(limitsOf(secret.name)?.held ?? []).length > 0 && ' (a widening waits for the owner)'}
+                  {limitsSummary(limitsOf(secret))}
+                  {(limitsOf(secret)?.held ?? []).length > 0 && ' (a widening waits for the owner)'}
                 </span>
               )}
-              <span className="ml-auto flex flex-wrap gap-2">
+              <span className="ml-auto flex max-w-full flex-wrap gap-2">
+                {onReveal === undefined ? null : (
+                  <OwnerReveal
+                    key={rowKey(secret)}
+                    title={secret.name}
+                    context={secret.scope === undefined ? 'Machine' : `${secret.scope} ${secret.scopeId}`}
+                    reveal={() => onReveal(secret)}
+                  />
+                )}
                 {onLimits !== undefined && (
                   <button
                     type="button"
                     className="kt-btn min-h-[44px]"
                     disabled={busy !== null}
-                    onClick={() => setLimiting(secret.name)}
-                    aria-label={`Limits for ${secret.name}`}
+                    onClick={() => setLimiting(secret)}
+                    aria-label={`Limits for ${secret.name}${secret.scope === undefined ? '' : ` (${layerLabel(secret)})`}`}
                   >
                     <ShieldCheck size={14} aria-hidden="true" /> Limits
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="kt-btn min-h-[44px]"
-                  disabled={busy !== null}
-                  onClick={() => setName(secret.name)}
-                  aria-label={`Replace ${secret.name}`}
-                >
-                  <RefreshCw size={14} aria-hidden="true" /> Replace
-                </button>
+                {secret.scope === undefined && (
+                  <button
+                    type="button"
+                    className="kt-btn min-h-[44px]"
+                    disabled={busy !== null}
+                    onClick={() => setName(secret.name)}
+                    aria-label={`Replace ${secret.name}`}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" /> Replace
+                  </button>
+                )}
+                {secret.scope === 'ferret' && secret.kept !== true && (
+                  <ActionButton
+                    className="min-h-[44px]"
+                    busyLabel="Keeping…"
+                    disabled={busy !== null}
+                    onAction={async () => await onKeep(rowKey(secret))}
+                    aria-label={`Keep ${secret.name} after the ferret ends`}
+                    title="A ferret's secret ends with the ferret unless you keep it"
+                  >
+                    Keep
+                  </ActionButton>
+                )}
                 <button
                   type="button"
                   className="kt-btn min-h-[44px]"
                   data-variant="danger"
                   disabled={busy !== null}
-                  onClick={() => setAsking(secret.name)}
-                  aria-label={`Delete ${secret.name}`}
+                  onClick={() => setAsking(secret)}
+                  aria-label={`Delete ${secret.name}${secret.scope === undefined ? '' : ` (${layerLabel(secret)})`}`}
                 >
                   <Trash2 size={14} aria-hidden="true" /> Delete
                 </button>
               </span>
+              {/* The warning is beside the switch whether it is on or off: the owner reads it BEFORE turning one on. */}
+              {/* It marks a MACHINE secret only: a project's or a ferret's row has no switch. */}
+              {secret.scope === undefined && (
+                <label className="flex min-h-[44px] basis-full cursor-pointer items-start gap-2 text-cell text-fg">
+                  <input
+                    type="checkbox"
+                    className="mt-3 size-4 shrink-0 accent-[var(--color-accent)]"
+                    checked={secret.everyTerminal === true}
+                    disabled={busy !== null}
+                    data-every-terminal={secret.name}
+                    onChange={event => void onEveryTerminal(secret.name, event.target.checked)}
+                  />
+                  <span className="flex min-w-0 flex-col py-2.5">
+                    <span className="font-medium">
+                      {EVERY_TERMINAL_LABEL}
+                      {secret.everyTerminalPaused === true && (
+                        <span className="ml-2 text-meta font-normal text-warn" data-every-terminal-paused={secret.name}>
+                          {EVERY_TERMINAL_PAUSED}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`text-meta leading-base ${secret.everyTerminal === true ? 'text-warn' : 'text-faint'}`}
+                    >
+                      {EVERY_TERMINAL_WARNING}
+                    </span>
+                  </span>
+                </label>
+              )}
+              {hidesNote(secret) !== undefined && (
+                <span className="basis-full text-meta text-muted" data-secret-hides="">
+                  {hidesNote(secret)}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -226,17 +352,21 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
 
       {onLimits !== undefined && (
         <SecretLimitsDialog
-          name={limiting}
+          name={
+            limiting === null
+              ? null
+              : `${limiting.name}${limiting.scope === undefined ? '' : ` (${layerLabel(limiting)})`}`
+          }
           limits={limiting === null ? undefined : limitsOf(limiting)}
           onClose={() => setLimiting(null)}
-          onSave={onLimits}
+          onSave={body => (limiting === null ? Promise.resolve() : onLimits(rowKey(limiting), body))}
         />
       )}
 
       <Dialog
         open={asking !== null}
         onClose={() => setAsking(null)}
-        title={`Delete ${asking ?? ''}?`}
+        title={`Delete ${asking?.name ?? ''}${asking?.scope === undefined ? '' : ` (${layerLabel(asking)})`}?`}
         width="28rem"
         footer={
           <>
@@ -257,8 +387,8 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
               data-secret-delete-confirm=""
               onAction={async () => {
                 // The box stays open while the daemon answers, so the spinner and a refusal both show where it was pressed.
-                const name = asking;
-                if (name !== null) await onRemove(name);
+                const row = asking;
+                if (row !== null) await onRemove(rowKey(row));
                 setAsking(null);
               }}
             >

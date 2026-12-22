@@ -80,7 +80,7 @@ export interface PasskeyWords {
 /**
  * A step-up asked BEFORE a press (today's `useStepUpRequest`): the same one prompt, never a second. With only `act`
  * it is the machine's ordinary window; with `actId` (and, for an act bound to one staged thing — a sign-in rule, a
- * paste rule, a task plan, a 2FA seed — its `subject`) the proof is stamped for that act alone. `actId` and
+ * paste rule, a 2FA seed — its `subject`) the proof is stamped for that act alone. `actId` and
  * `subject` are the daemon's own names, re-read by the handler, which refuses (answers `false`) anything it cannot
  * parse rather than ask unbound.
  */

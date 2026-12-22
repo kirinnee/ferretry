@@ -4,7 +4,6 @@ import {
   authorizationServerFrom,
   authorizationServerMetadataUrls,
   bearerChallenge,
-  canonicalResource,
   DiscoveryRefusal,
   endpointAllowed,
   isPrivateLiteral,
@@ -126,15 +125,15 @@ describe('MCP sign-in discovery', () => {
     });
   });
 
-  describe('canonicalResource', () => {
-    it('should drop a fragment and a trailing slash but keep a root path and a query', () => {
-      should(canonicalResource('https://mcp.example.com/v1/mcp/#x')).equal('https://mcp.example.com/v1/mcp');
-      should(canonicalResource('https://mcp.example.com/')).equal('https://mcp.example.com/');
-      should(canonicalResource('https://mcp.example.com/v1/?a=1')).equal('https://mcp.example.com/v1/?a=1');
-    });
-  });
-
   describe('protectedResourceFrom', () => {
+    it('should ask for the address exactly as written when the document names no resource, a / at the end included', () => {
+      const read = protectedResourceFrom(
+        JSON.stringify({ authorization_servers: ['https://auth.example.com/tenant'] }),
+        'https://mcp.example.com/v1/mcp/#part',
+      );
+      should(read.resource).equal('https://mcp.example.com/v1/mcp/');
+    });
+
     it('should accept a document naming this server and an allowed authorization server', () => {
       should(
         protectedResourceFrom(

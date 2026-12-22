@@ -28,10 +28,16 @@ export const TAIL_LOG_SCHEMA: readonly string[] = [
      ferret TEXT PRIMARY KEY, epoch INTEGER NOT NULL, v INTEGER NOT NULL, registers TEXT NOT NULL, cursors TEXT NOT NULL,
      bytes INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
   'ALTER TABLE tail_view ADD COLUMN format INTEGER NOT NULL DEFAULT 1',
+  // Where a row's own LINE sits in the transcript it came from: the file's identity ('' = no proof) and the byte the line STARTS
+  // at. Offsets repeat in every file of one ferret, so a place is found by (ferret, identity, start), never by an offset alone.
+  // `src_offset` above is where the whole BATCH ended (the resume point), which is not a line's place.
+  "ALTER TABLE tail_log ADD COLUMN src_identity TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE tail_log ADD COLUMN src_start INTEGER NOT NULL DEFAULT 0',
+  'CREATE INDEX tail_log_place ON tail_log (ferret, src_identity, src_start)',
 ];
 
-/** Earlier logs can hold missing or misordered rows and must be replayed into a fresh epoch. */
-export const TAIL_LOG_FORMAT = 2;
+/** Earlier logs can hold missing or misordered rows, or rows without the row contract's fields (a place, pictures, notes), and must be replayed into a fresh epoch: no row of an older format is read. */
+export const TAIL_LOG_FORMAT = 3;
 
 /** Where a read of one page of one ferret's records goes: `(ferret, epoch, v > n) LIMIT 50`, by the unique index. */
 export const PAGE_RECORDS = 50;

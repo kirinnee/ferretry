@@ -90,19 +90,14 @@ it runs in rides on every call. The switch lives in `<home>/board/switch.json`
 (`packages/daemon/src/lib/board-projects/board-switch.ts`); a damaged one is refused and never overwritten, and a
 board whose switch cannot be read is treated as off.
 
-**Migration.** The first daemon with the switch decides every existing board once, at boot: **on** exactly where the
-owner sent a task back (**Not good**, a `reopened` event by the owner) in the last 14 days, and **off** everywhere
-else. Unfiled is always off. Only Not good counts, because it is the one act no ferret makes (see the GAP below); on
-the machine this was built on that switched on Ferretry alone. The boot log says which
-boards it switched on and off (`board switch: on for …; off for …`); the owner flips any of them afterwards. A board
-registered later starts off.
+**A board starts off.** A board nobody switched on is off, and Unfiled is always off.
 
 **GAP: a ferret without its own credential has the owner's authority.** A call on the admin token with no session
 (an older `fy` or harness without `FY_SESSION_ID`, a tool outside Ferretry) cannot be told from the owner at the
 machine, so it passes every owner-only board gate — the switch included. It is no longer RECORDED as the owner: a
 task's history says `admin-token` — "the admin token (the owner at this machine, or a ferret without its own
 credential)" — and only a paired device's act reads as `owner`. A ferret on its own session credential is always
-itself (`ferret`), never the owner. That is why the migration counts only Not good. Closing the gap for good is
+itself (`ferret`), never the owner. Closing the gap for good is
 `fy` presenting the session credential in every pane (RF-3, &F291).
 
 ## Tidy: dropping what nobody asked for
@@ -121,16 +116,15 @@ applies the plan with the same task drop and agenda "done" the ferret could type
 change keeps its history and its authority check, and it names each failure without stopping. A failure makes
 the command exit non-zero.
 
-| It **drops** a task when …                                         | It **never** drops …                                      |
-| ------------------------------------------------------------------ | --------------------------------------------------------- |
-| the caller owns or is assigned it, and it is not closed or dropped | a task the owner asked for (`askedBy: person`)            |
-| its project's board is **off** ([switch](#the-board-is-opt-in))    | a task on a board that is on                              |
-| `askedBy` is `agent`: it is the ferret's own work                  | a task assigned to another live session (a sub-ferret)    |
-|                                                                    | a task waiting at a gate on the owner (an open gate item) |
+| It **drops** a task when …                                         | It **never** drops …                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------ |
+| the caller owns or is assigned it, and it is not closed or dropped | a task the owner asked for (`askedBy: person`)         |
+| its project's board is **off** ([switch](#the-board-is-opt-in))    | a task on a board that is on                           |
+| `askedBy` is `agent`: it is the ferret's own work                  | a task assigned to another live session (a sub-ferret) |
 
 | It **closes** an item when … (any open state: active, snoozed, replied, in discussion)       | It **never** closes …                                                                                                                       |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| it is on the caller's own agenda and the caller raised it                                    | a gate item or gate follow-up, or anything the daemon raised                                                                                |
+| it is on the caller's own agenda and the caller raised it                                    | anything the daemon raised                                                                                                                  |
 | it is kind `info`, or linked (`--task`) to a task this run drops, or an ask with no question | an item on the owner's turn mid-reply (a reply held or being sent)                                                                          |
 |                                                                                              | an item with a question, fields, options or a confirm: listed as "kept: needs the owner" with the `fy agenda done <id>` to close it by hand |
 
@@ -144,7 +138,7 @@ tracking items. An older daemon without the route answers 404; the CLI says to r
 - A **board** is one registered project, or the machine-wide **Unfiled** board for work outside any git repository.
 - A **task** is one piece of work. Its id is `<B|F|I|C><n>`, the prefix set by its kind (bug, feature, infra,
   chore). Ids come from one machine-wide counter and are never reused.
-- A **lane** is a column of a board. Lanes are arbitrary names, each in one of six fixed categories.
+- A **lane** is a column of a board: nine fixed lanes (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked), each derived from the task's stage and each in one of five categories.
 - Only the daemon and the CLI write tasks. The types live in `packages/protocol/src/lib/board*.ts`, the rules in
   `packages/daemon/src/lib/board/`.
 
@@ -157,7 +151,7 @@ ferret launched with older words is told the new ones on the owner's next messag
 name for `fy`:
 
 ```text
-Board: opt-in, enforced; overrides other task rules. Task only if the project's board is on (`fy board`), under your task (`--parent`), or on the owner's Yes (`--approval <ask>`). Public=the owner's asks ("everything I asked?"): top-level, never `--private`; private=your helper tasks. Tasks (&F<n>) never ask: answers, tests, Done ride the task's ask on the agenda, which moves it. One outcome, no umbrellas; add to a related task. Planning is a lane. Title+summary=what it's doing (sitrep). Each step: `fy task show <id> --yaml`, rewrite stale title, summary, progress (PRs in doneSoFar), howToTest (where/do/see) before try, then `fy task patch <id> --file f`. `fy task move <id> <lane> --reason "<why>"`. Blocked: `fy task depend`/`block`. Owner's bug: `fy task reopen <id> --to <lane> --ask "<words>"`. PRs, merges, `fy signal done` self-move. A task has no answer of its own and is named on an ask at most once ("For &F<n> Badge colour"); the owner's answer moves linked tasks (Done closes a tried task, Not good sends it back with their words): you are told the outcome, never move a task to stand in for an answer. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Who holds the pen: every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen on the spec differs. Owner's pen: he has an intent but the scope is not settled, so every change to the spec goes back to him as an ask on that agenda item; do not tune it yourself. Agent's pen: he knows what he wants, so the lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop. Which: never guess from tone; triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?); anything open is his pen, nothing open is the agent's; if he names the mode, that wins. Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked. Three objects. Topic: the record (premise, context, free-form pages); the page carries the type, so a topic and an agenda item have none; rewrite it whole every time, it needs no "where we are". Agenda item: one ask or one update, the only thing the owner replies on; it always links its topic, has premise, context, where we are and its thread, and ALWAYS an action: Got it, Later, a choice (options and your pick) or a form; approvals happen on the agenda item. Task: the work, never his screen. One click per thing: independent things are separate agenda items; steps in sequence are the next round of the same item (say what happens after he replies); things that depend on each other are one item with a form. When a topic or an item grows too complex, suggest a split; split only on his yes. Rewrite whole, never append; no stale premise; open asks and decisions are fields; every ask has options and your recommendation, redone when things change; the to-do list comes from the tasks. A long question becomes its intent plus a short question; his full words stay on the task. Intent: every spec starts with its Intent (what it is for, why, what done looks like), even when you hold the pen; the owner always sees it; a task you spin off gets an intent that traces to its parent's, and if it says something new, ask on the topic first. Whose idea: mark each task as his or yours. His idea: put the spec (or at least the intent) on an agenda item for his yes before it goes on. Your own idea or experiment: write the spec and carry on, no approval. Discovery: intent, question and bound only; it goes ahead. Ask him once per topic, before non-Discovery work starts: run on its own, or ask for every experiment. A crossed bound and anything hard to undo always come to him. Plans need no separate yes. Writing: write in Durian Markdown, following the owner's writing guide (a config file he owns); add no style of your own; until it exists: titles of 2 to 6 words, the answer first, one idea per line, plain words.
+Board: opt-in, enforced; overrides other task rules. Task only if the project's board is on (`fy board`), under your task (`--parent`), or on the owner's Yes (`--approval <ask>`). Public=the owner's asks ("everything I asked?"): top-level, never `--private`; private=your helper tasks. Tasks (&F<n>) never ask: answers, tests, Done ride the task's ask on the agenda, which moves it. One outcome, no umbrellas; add to a related task. Planning is a stage. Title+summary=what it's doing (sitrep). Each step: `fy task show <id> --yaml`, rewrite stale title, summary, progress (PRs in doneSoFar), howToTest (where/do/see) before try, then `fy task patch <id> --file f`. Stage moves: `fy task stage <id> <stage> --reason "<why>"`. Blocked: `fy task depend`/`block`. PRs and merges self-move; `fy signal done` records the result. A task has no answer of its own and is named on an ask at most once ("For &F<n> Badge colour"); the owner's yes on a spec moves its task: you are told the outcome, never move a task to stand in for an answer. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Who holds the pen: every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen on the spec differs. Owner's pen: he has an intent but the scope is not settled, so every change to the spec goes back to him as an ask on that agenda item; do not tune it yourself. Agent's pen: he knows what he wants, so the lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop. Which: never guess from tone; triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?); anything open is his pen, nothing open is the agent's; if he names the mode, that wins. Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked. Three objects. Topic: the record (premise, context, free-form pages); the page carries the type, so a topic and an agenda item have none; rewrite it whole every time, it needs no "where we are". Agenda item: one ask or one update, the only thing the owner replies on; it always links its topic, has premise, context, where we are and its thread, and ALWAYS an action: Got it, Later, a choice (options and your pick) or a form; approvals happen on the agenda item. Task: the work, never his screen. One click per thing: independent things are separate agenda items; steps in sequence are the next round of the same item (say what happens after he replies); things that depend on each other are one item with a form. When a topic or an item grows too complex, suggest a split; split only on his yes. Rewrite whole, never append; no stale premise; open asks and decisions are fields; every ask has options and your recommendation, redone when things change; the to-do list comes from the tasks. A long question becomes its intent plus a short question; his full words stay on the task. Intent: every spec starts with its Intent (what it is for, why, what done looks like), even when you hold the pen; the owner always sees it; a task you spin off gets an intent that traces to its parent's, and if it says something new, ask on the topic first. Whose idea: mark each task as his or yours. His idea: put the spec (or at least the intent) on an agenda item for his yes before it goes on. Your own idea or experiment: write the spec and carry on, no approval. Discovery: intent, question and bound only; it goes ahead. Ask him once per topic, before non-Discovery work starts: run on its own, or ask for every experiment. A crossed bound and anything hard to undo always come to him. Plans need no separate yes. Writing: every title, summary and spec you write follows the owner's writing prompt (given when you start; `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write), in Durian Markdown.
 ```
 
 Tasks are `&F412` and agenda items are `^A48`; nothing prints the retired `#F412`
@@ -220,11 +214,10 @@ session identity — in `BoardService` (`create`, `act`) and on the lane route �
 
 | A sub-ferret may                                                                                           | A sub-ferret is refused                                                                                                     |
 | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| read the board, `fy task note` on a task, `fy task edit --status-*` / `--how-to-test` on the task it holds | `fy task create`, `move`, `reopen`, `depend` / `undepend`, `block` / `unblock`,                                             |
+| read the board, `fy task note` on a task, `fy task edit --status-*` / `--how-to-test` on the task it holds | `fy task create`, `depend` / `undepend`, `block` / `unblock`,                                                               |
 | `fy task link --pr <url>` / `--branch <branch>` on a task                                                  | `reparent`, `focus`, `edit` (but `status` and `howToTest`), `file`, `order`, `refile`, `clarify`, `link --commit` / `--doc` |
 | `fy task drop` / `assign` on a task **in its own subtree**                                                 | `drop` / `assign` on any task outside it (see [Authority](#authority))                                                      |
-| `fy task trigger` (`deploy.done`) on its task                                                              |                                                                                                                             |
-| `fy send` its lead (and peers the lead names)                                                              | editing a project's lanes (`PATCH` of the lane list: `403 sub-ferret`)                                                      |
+| `fy send` its lead (and peers the lead names)                                                              |                                                                                                                             |
 
 The refusal is `forbidden` and speaks to the caller, never of "sub-ferrets" at large: it says what it can't do, what it MAY do, and who can do the rest, e.g.
 `You are a sub-ferret, so you can't move tasks. You may note on and link a PR or branch to your own task, and drop or reassign tasks in your own subtree. For anything else ask your lead: fy send <lead-callsign> "…"`.
@@ -233,9 +226,8 @@ A sub-ferret's own PR or branch link is always allowed; a commit or doc link, a 
 "Your lead holds this task: claim it first: fy task claim &F12", because claiming is what makes the sub-ferret the holder
 ([Claiming a task](#claiming-a-task-your-lead-holds)). That hint is given only for those operations: every other refusal (`edit`, `block`, `reparent`, …)
 stays "ask your lead", since a claim does not unlock them. A drop or assign outside the caller's subtree reads "…you can't drop a task outside your own subtree…". A sub-ferret that leads a subtree of its own
-is therefore never told it can't manage that subtree ([Authority](#authority)); the agenda and the lanes route say what they allow the same way.
-The daemon still makes the sub-ferret's task when `fy new` starts it (that is the lead's act), enters its working lane
-for it when the session starts (`work.started`, below), and a PR or release still moves it. A directory that cannot place a caller refuses nothing: the limit narrows a ferret known to be a
+is therefore never told it can't manage that subtree ([Authority](#authority)); the agenda says what it allows the same way.
+The daemon still makes the sub-ferret's task when `fy new` starts it (that is the lead's act), and a PR or release still moves it. A directory that cannot place a caller refuses nothing: the limit narrows a ferret known to be a
 sub-ferret, it never locks one out it cannot find.
 
 A sub-ferret's system prompt drops the Board rules above and the Notify rule and the Agenda mode section, and
@@ -249,7 +241,7 @@ Sub-ferret: you were started by a lead ferret. Never raise agenda items or notif
 Its task lines are Board's own, `instructions/board-helper.md` (role `helper`, section `board`), so they are given only while Board is on (the `work` switch):
 
 ```text
-With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge, `fy signal done`). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary.
+With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Writing: every title, summary and spec you write follows the owner's writing prompt (given when you start; `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write), in Durian Markdown.
 ```
 
 Nudges about a sub-ferret's task — the turn that closes without a PR, a reopen, a go-ahead — go to its **lead** instead
@@ -268,9 +260,7 @@ belongs to (worktrees included), else the registered folder that contains it, el
 1. **Automatically, by a ferret's first task.** When a ferret on the Unfiled board makes a task (`fy task create`,
    or the task `fy start` / `fy new` makes) while it stands in a **git repository** whose main checkout is inside
    one of the daemon's `projectRoots` (`config/daemon.json`; default `~/Workspace` and `~/.config`), the daemon
-   registers that repository, moves the ferret onto its board, and proposes the project's lanes from what the folder
-   suggests. A project with no lanes has nothing to protect, so that first proposal is live at once; the owner gets
-   one agenda choice to accept or edit it. A linked
+   registers that repository and moves the ferret onto its board. A linked
    worktree registers the checkout it was made from. This is `ProjectAdoption`
    (`packages/daemon/src/lib/board-projects/project-adoption.ts`).
 2. **By hand, with `fy project add <path> [--name <name>]`.** It registers a folder (`fy project add .` for the one
@@ -282,13 +272,11 @@ belongs to (worktrees included), else the registered folder that contains it, el
 The automatic path never registers the home folder itself, a temp or scratch folder (`/tmp`, a harness's sandbox),
 a folder that is not a git repository, or a repository outside every project root. Those stay Unfiled. It is
 idempotent and safe under races: the registry dedupes on the folder and on the repository, one repository is
-adopted one session at a time, and a project that already has lanes is never proposed again, so two ferrets in the
-same repository at once make one project and one proposal. A failure leaves the task Unfiled, as before.
+adopted one session at a time, so two ferrets in the same repository at once make one project. A failure leaves the task Unfiled, as before.
 
 **Unfiled is only for work outside any git repository** (an ad-hoc chat in `~` or `/tmp`). A task that belongs on a
 project's board moves there with `fy task refile <id> --project <name>`. A refile keeps the task's state: a task that
-is already closed lands in the other board's closed lane without the owner's gate, because the owner already closed
-it; moving an open task into Closed stays the owner's.
+is already done stays done on the other board.
 
 **The daemon refiles Unfiled tasks that belong on a board, at once** (`UnfiledRefiler`,
 `packages/daemon/src/lib/board-github/unfiled.ts`): on every GitHub watcher tick and once at boot, an open Unfiled
@@ -300,321 +288,86 @@ task moves to a project's board when
    the home folder, a temp or scratch folder, a folder that is not a git repository, or one outside every project
    root).
 
-The refile goes through `BoardService` as the daemon, and its history says which rule moved it. A refiled task whose
-PRs say something lands where work resumes on the new board (its last active lane) and its PR facts move it on from
-there — stopping at the first gate on the way, as every fact does ([Tasks show progress](#tasks-show-progress-their-asks-ride-the-agenda)) — so a task merged but not released lands in Merged, never in Released because it sat in the Unfiled
-board's Ready to try. A task with nothing to say lands by its lane's category, as a refile by hand does. It is idempotent
+The refile goes through `BoardService` as the daemon, and its history says which rule moved it. A refiled task keeps its stage, so it lands in the same lane on the new board. It is idempotent
 and safe under races: runs never overlap, a task someone (not the daemon) refiled to Unfiled on purpose stays there,
 and a ferret whose folder names no board is asked again only after ten minutes.
 
-A project registered before projects got lanes (or by hand, with none proposed yet) is given the lanes its folder
-suggests first (`InferredLaneProposer`: unconfirmed, live at once, the owner's one agenda choice raised as the task's
-ferret), and the task is refiled in the same pass. A project whose `origin` uses an SSH host alias
+A project whose `origin` uses an SSH host alias
 (`github-personal:kirinnee/ferretry.git`, with `HostName github.com` in `~/.ssh/config`) is known by its GitHub
 repository too: the daemon asks `ssh -G <alias>` where the alias goes, which reads the ssh config and connects to
 nothing.
 
-`fy board lanes show|propose|edit --project <name|id>` and `fy board --project <name|id|all>` name a board by its
+`fy board --project <name|id|all>` names a board by its
 name or id, wherever the flag is written on the line.
 
-## The lane design rule
+## Lanes
 
-**Lanes show progress; what the owner must DO rides the task's agenda.** The owner, verbatim (their build-time addition to the agenda redesign, &F559):
+A board has nine **lanes**, fixed: New, Discovery, Spec, Ready, Doing, Built, Proving, Done and Parked. A task's **stage**
+(`work.stage`) is the one fact; its lane is derived from the stage and stored beside it, so a lane page is one indexed
+read ([The `work` block](#the-work-block-a-tasks-stage-and-the-lane-that-follows-it)). Nothing edits a lane on its own.
+Every task is born in New (stage `triage`), whatever its kind: triage's sizing decides the path ([A task nobody triaged](#a-task-nobody-triaged)
+is the one that skips the spec step).
 
-> make sure that the whole new attention system also changes how tasks works. task no longer have 'need human'
-> lanes, and you need to remove those!
+| Category  | Means                                    | Lanes                  |
+| --------- | ---------------------------------------- | ---------------------- |
+| `backlog` | not started, or waiting for a slot       | New, Ready, Parked     |
+| `active`  | a ferret is finding out, speccing, doing | Discovery, Spec, Doing |
+| `shipped` | built, merged or released                | Built                  |
+| `verify`  | being proved                             | Proving                |
+| `closed`  | finished                                 | Done                   |
 
-The earlier rule (2026-10-30) still decides which progress is worth a lane:
+### A task nobody triaged
 
-> remember the lane design is always about ACTION -- when user need to have action and INFORMATION -- its good for
-> the user to feel like there is SOME progress, but action is more important. for example, in-progress tells the
-> user its being worked on. merge/release tbh doesnt matter THAT much, but release tells user it can be tested. and
-> closed keeps the board lean.
+A helper's task, or one a person asked a ferret for, is born in New and nobody writes its triage. So that it never sits in New for
+good, the Board gives it a **quick path**:
 
-So every template, every proposal and every lane a ferret adds follows it:
+1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
+   record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
+   (Doing). There is **no spec step**: the move from triage to work is allowed for a task that carries the `quick` mark and for
+   no other. **A dependency holds it like any stage move**: the quick path uses the same admission as an explicit move (the stage
+   rules, handed what the task still waits on, read inside the write after the clash queue is settled). A start or a claim of a task
+   with an open blocking dependency (`build-after` and the rest) is refused `blocked-by` with the same reason, and the task stays
+   where it is, unassigned. **Every path that hands a task to a ferret asks the one admission** (`admitQuickStart`, inside its own
+   write): `fy start --task`, `fy new --task` and a claim, so a handover of a blocked task assigns nothing and anchors nothing.
+2. A merged PR whose checks are green moves it to **built** (Built); it needs no spec to ask for it.
+3. `fy signal done` from its helper moves a quick task to **done** (through built when it has not been built yet) when no PR of
+   it is open (**open** means neither merged nor closed, so a PR that was just linked and GitHub has not answered for yet counts).
+   If a PR of it is **still open**, the done is not lost: the Board records it on the task (`work.doneSignalledAt`, a
+   typed field) and the task stays at work. When the **last open PR merges green** (or **closes unmerged**) the task goes to
+   **done** in that same write. A quick task that merges green with **no recorded done** goes to **built** (step 2) and a later
+   `fy signal done` finishes it. A task someone triaged is unchanged: it never reads the recorded done. A recorded done finishes
+   on a merge whatever the checks say (a merge with no done recorded builds the task only when green).
+   **Watch-off trade-off:** when the Board's GitHub watch is OFF (`github.watch: false`), nothing will ever resolve a PR that
+   was just linked and never polled, so such a PR holds no done: `fy signal done` finishes the quick task at once, as before.
+   The done reaches the Board through Ferrets' `ferret.done` hook (observe), which Ferrets tells once per launch, when `signal done` newly retires the ferret (a repeat delivery is a replay and tells nobody; a new launch can finish again); with the Board off nothing hears it.
+   A PR already polled `open` still holds it.
+   **An open dependency holds the done the same way**: the done is recorded (`work.doneSignalledAt`) and the task is never built or
+   done while a dependency is open, so no downstream wait is freed early. A recorded done finishes only when BOTH holds clear (no
+   open PR and no open dependency) and is looked at again whenever either changes: a PR merges or closes (the watcher's write), or a
+   write leaves a task of which a dependency event has happened (a spec approved, a build, a proof, a merge, a done, a release, a drop) or
+   removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
+   the watcher's next tick after the dependency clears.
 
-- **No lane waits on the owner.** Plan/Design and Released are where the work is; the owner's OK to build and Done /
-  Not good are [task asks](#tasks-show-progress-their-asks-ride-the-agenda) on the task's agenda. A `verify` lane still
-  stores `emphasis: action`, only as the mirror an app that predates task asks requires.
-- **One lane that says work is moving.** In progress. Review and CI fold into it: they are the ferret's to finish,
-  not the owner's to act on. A separate review lane is only for a project where the OWNER reviews (the `writing`
-  template's Review). These are `emphasis: progress` lanes, drawn as ordinary lanes.
-- **Information only where it costs nothing.** Merged is kept as a compact, de-emphasised lane (`emphasis: info`).
-  A release is what the owner can try, so Released is one lane, never two.
-- **Closed keeps the board lean.** It is hidden from the Kanban (`emphasis: info`), and only the owner's Done
-  enters it. The one exception is a [sub-task, which closes itself](#sub-tasks-close-themselves).
-- **No lane the workflow does not need.** A ferret proposing lanes starts from a template and renames; it does not
-  add lanes.
+A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
+The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
 
-This section is the one owner of the rule; templates and the lane editor implement it.
-
-## Lanes and categories
-
-A project's lane set is a list of lanes plus, per workflow, which of them a task walks. A lane is a name the owner
-can change; its **category** is one of six fixed values that the rest of the system reasons about.
-
-| Category  | Means                                             |
-| --------- | ------------------------------------------------- |
-| `backlog` | not started                                       |
-| `active`  | a ferret is planning or building it               |
-| `review`  | built, waiting on review and CI                   |
-| `shipped` | merged or released, not yet confirmed done        |
-| `verify`  | waiting for the owner to try it                   |
-| `closed`  | done; the owner closes (a sub-task closes itself) |
-
-Each lane has an `id`, a `name`, a `category`, and optionally:
-
-| Field        | Meaning                                                                                                                                                                                                                                                                                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enterOn`    | triggers that move a task here ([the table](#workflows-gate-and-automatic-stages)): `work.started`, `pr.opened`, `pr.ready`, `ci.green`, `pr.review_approved`, `pr.merged`, `release.published`, `release.running`, `signal.done`, `deploy.done`                                                                                                            |
-| `stage`      | the lane's stage in the workflow: a gate the owner answers, or automatic ([Workflows](#workflows-gate-and-automatic-stages)); absent, it is read from `enterOn` and `ownerGate`                                                                                                                                                                             |
-| `ownerGate`  | only the owner moves a task into this lane (`owner-gate` for a ferret)                                                                                                                                                                                                                                                                                      |
-| `staleAfter` | how long a task may sit untouched here before it counts as stale                                                                                                                                                                                                                                                                                            |
-| `emphasis`   | how the Board draws it: `action` (the owner acts here: prominent), `progress` (work moving: ordinary) or `info` (information only: compact). Absent, it follows the category: `verify` and an owner-gated lane are `action`, `shipped` and `closed` are `info`, the rest `progress`. A `verify` lane is always `action` and the `closed` lane always `info` |
-
-A lane set also names the two lanes the owner's verdicts send a task to: **`doneLane`**, where Done (or Works)
-moves it, which is the set's `closed` lane, and **`notGoodLane`**, where Not good sends it back, which is an
-`active` lane where work resumes (In progress, Fix, Draft, Doing; a backlog lane only in a set with no active lane).
-Templates declare both, the Kanban, the Table and the task detail all read them, and a set stored before they
-existed reads with them derived: the closed lane, and the last active lane. An edit that names neither keeps the
-set's own while those lanes are still there, so an app that predates them never resets them.
-
-**Templates.** A ferret proposes a lane set from a template, then renames lanes if the project calls for it
-(`packages/protocol/src/lib/board-lanes.ts`). Each is built by [the lane design rule](#the-lane-design-rule):
-
-| Template            | Lanes                                                    | Done → / Not good →    |
-| ------------------- | -------------------------------------------------------- | ---------------------- |
-| `pr-release-verify` | Todo, Plan/Design, In progress, Merged, Released, Closed | Closed / In progress   |
-| `pr-release`        | Todo, Plan/Design, In progress, Merged; Released closes  | Released / In progress |
-| `pr`                | Todo, Plan/Design, In progress; Merged closes            | Merged / In progress   |
-| `ops`               | Todo, Investigate, Fix, Verify, Closed                   | Closed / Fix           |
-| `writing`           | Todo, Research, Draft, Review, Published, Closed         | Closed / Draft         |
-| `quick`             | Todo, Doing, Ready to try, Closed                        | Closed / Doing         |
-
-In the PR templates In progress keeps its old id `implement` and is entered on `work.started`, `pr.opened` and
-`pr.ready`; Released (id `released`, category `verify`, owner-gated) is entered on `release.published`, its agenda
-asks Done / Not good, and the owner's Done moves it on. A task that signals done with no PR goes to Released for the
-owner to check. In `quick` (the Unfiled board's lanes) Ready to try (id `to-test`, category `verify`, owner-gated) is entered on
-`pr.merged`, `release.published` and `signal.done`: quick work has no release step, so a merge is what the owner
-tries, and only the owner's Done closes. No shipped template uses `release.running`; it stays a trigger for a
-hand-made set.
-
-**`fy signal done` with no PR** moves a task still in an active lane to the lane its variant enters on `signal.done`,
-else the first review or verify lane ahead: a review lane where one comes first (today's behaviour on a board that
-has one), else the verify lane where the owner tries it. It never moves a task into a closed lane, because only the
-owner closes, never out of a gate, and stops at a gate on the way. A task with an OPEN PR goes to the review lane and waits there until the PR merges (never closed, never past it); one whose PR merged is left to its PR.
-
-**A session starting on a task fires `work.started`.** `SessionCards` does it, for a task it just made (`fy new`,
-`fy start`) and for one handed over by `fy new --task`, so a sub-ferret, who may not move tasks, still lands in the
-lane its workflow works in (In progress / Doing; Plan for `design-first`). A task already past that lane stays
-where it is, and a failed move only warns: the session still starts. A task the lead makes with `fy task create`
-has no session yet, so it stays in Todo until the lead passes `--lane` or moves it.
-
-**Which lane, by what the work is.** `fy board lanes show`, and the refusal of `fy task move` to a lane the board lacks, give the rule by lane category,
-and `lanes show` adds a "use when" per lane (`laneUse`, single-sourced in `@ferretry/protocol`): planning or designing
-in the planning lane, building in the active lane, a PR, a merge, a release and
-`fy signal done` move a task by themselves, and blocked is not a lane (`fy task block`, `depend`).
-
-A task's **workflow** (`quick`, `design-first`, `research-first`, `investigate`) selects its variant of the lane
-set and cannot change after creation. In the PR templates only `design-first` and `research-first` work walks
-Plan/Design.
-
-**Released and To test became one lane.** Boards stored before board v3 had a `shipped` Released lane and a
-`verify` To test lane after it, entered when this machine ran the release. At every boot the daemon folds any set
-that still has that pair into one Released lane (`mergeReleaseLanes`): the Released lane's id and place,
-category `verify`, entered on release, gated as To test was. The tasks of both end up in it, each moved task's
-history says "Released and To test are one lane now: Released", the set's version rises, its confirmation
-stands, and the owner is asked nothing. It is idempotent. Nothing else on an existing board changes: Review/CI
-stays a lane there until the owner edits it out.
-
-**Quick lanes gained To test.** A `quick` set stored before it (Todo → Doing → Closed, closing on `signal.done`) had
-nowhere for a merged task to go: facts never enter Closed, so a task whose PRs all merged sat in Doing. At every boot
-the daemon gives such a set its To test lane between Doing and Closed (`addQuickToTestLane`): every lane keeps its
-id, name and place, Closed becomes owner-gated and is no longer entered on `signal.done`, every variant walks To test
-where it walked Doing or Closed, the version rises, the confirmation stands and the owner is asked nothing. No task
-moves in the migration itself; the tasks whose PRs merged then move to To test on their facts, each with its own
-history ("PR #985 merged"). It is idempotent. The Unfiled board with no stored set reads the new template directly.
-
-A FIRST proposal, on a project with no lanes, is live at once but unconfirmed. The owner gets one agenda choice,
-Accept or Edit ([agenda.md](agenda.md)); accepting confirms the set. Any later change a ferret makes waits for the
-owner instead ([below](#a-ferrets-lane-change-waits-for-the-owner)). Edits are version-checked (a stale edit is a
-`version-conflict`), and a lane cannot be removed without naming where its tasks go. A project with no lane set
-gets an inferred proposal: a repository with `v*` tags gets `pr-release-verify`, one
-without gets `pr`, a folder with no repository gets `quick`.
-
-### A ferret's lane change waits for the owner
-
-Lanes are where the owner's gates live, so changing them is the owner's to decide. **A ferret's `propose` or
-`edit` of a project that already HAS lanes never goes live.** The daemon stores it beside the live set as the
-set's `pending` proposal (`LaneSet.pending`, `decideLaneChange` in
-`packages/daemon/src/lib/board-projects/lane-set-policy.ts`), and the live set stays in force: no gate changes, no
-task moves, nothing the board decides is different. A ferret could otherwise make Plan/Design or Released
-an automatic step and watch its task move on, or remove Released with its tasks sent to Closed.
-
-- **What the owner sees.** One Accept / Edit choice on the proposing ferret's agenda, "Lanes for <project>: A →
-  B → …", which says the board keeps its lanes until the owner accepts and names EVERYTHING the change would do
-  that is the owner's to decide (`laneGateProblems`, `@ferretry/protocol`): each lane it removes and where that
-  lane's tasks go — into the closed lane (named by its category, never by a name the proposal gives it), into a
-  lane that is new, or past a gate — each gate it makes automatic or whose `ownerGate` it drops, each answer of a
-  gate that would send tasks somewhere else (resolved per workflow, so a reorder that moves where `next` goes counts:
-  "changes where "OK to build" on Plan/Design sends tasks: In progress → the closed lane, which closes them"), is
-  removed or is added, each lane it makes the closed lane and the closed lane it makes an open one (reopening its
-  tasks), and each gate workflows would skip or reach from a different place (one line per gate). A warning is never
-  cut short: the proposer's name is capped, and when some do not fit on the task they are counted and the task has
-  no Accept (Edit or Later): a change the owner has not read in full is accepted only in the lane editor. `fy board lanes show` adds one line, "Proposed by <ferret>, waiting for the owner",
-  and the lane editor a banner with the same warnings, in the same words; when there are any, its Accept takes a
-  second tap ("Accept these changes"), saying that tasks move and may close.
-- **Accept makes it live, as the owner.** The owner's Accept on that task (only a person's answer counts: a lead
-  may answer the daemon's items on its sub-ferret's agenda, and the daemon its own, but neither accepts lanes), or a
-  `confirm` of the proposal's version from the lane editor, makes the proposal the live set, confirmed, and only
-  THEN moves the tasks of the lanes it removes. Those moves are recorded as the owner's, so they may close a task.
-- **One proposal waits at a time, and it is its proposer's.** Only the ferret that made it (`proposerSession`), a
-  lead above that ferret, or the owner replaces it; any other ferret is refused `proposal-waiting` (409), naming
-  whose it is. Every proposal is numbered above the live set and every earlier proposal, so an older task never
-  names a newer one. A proposal also carries the live version it was made against: once the live set moves on,
-  accepting it is a `version-conflict`.
-- **A task goes when its proposal does.** A proposal replaced by a newer one, accepted in the lane editor, or
-  dropped (the owner's own edit, a boot migration) has its task closed on the proposer's agenda with the reason
-  ("A newer proposal replaced this one; its own task is on the agenda."), so the owner never answers a task that
-  would do nothing.
-- **The owner's own edit stays immediate** and drops a waiting proposal. The owner confirming the live set itself
-  leaves the proposal waiting, for its own answer.
-- **The closed lane is last.** Every layout a change submits, and every waiting proposal, keeps the closed lane as
-  the last lane of the set (and so of every workflow): nothing comes after done, so no answer's `next` can close a
-  task. A set stored before keeps reading as it was.
-- **A ferret's propose on unconfirmed lanes** waits too, and is refused `relocation-missing` when the template
-  drops a lane: a template cannot say where that lane's tasks go, so the ferret edits instead. Once the owner has
-  confirmed a set, `propose` is refused `already-confirmed` as before.
-- **Nothing flips at boot.** A set a ferret proposed before this, unconfirmed and live, stays live; only a change
-  made from now on waits. A boot migration that rewrites a set's lanes (the release merge, quick's To test) drops a
-  waiting proposal, since it was made against the lanes before.
-
-**No relocation but the owner's closes a task or passes a gate.** Every move of a removed lane's tasks runs the
-checks an owner-less move does (`relocationProblems`): a relocation that is not the owner's never puts a task in
-a closed lane, never takes it forward out of a gate (even into another gate: that skips the owner's answer) and
-never carries it forward past one, nor into a lane the set lacks; a move back is allowed. A ferret's change moves
-no task at all (it waits, or it is a first proposal on a board with no tasks), a boot migration that would need
-such a move is reported and left undone, and `BoardService.relocate` runs the same checks itself on every move
-that is not the owner's, judged from the lanes the tasks were in: a task it may not move stays put, and the
-diagnostics say why.
-
-## Workflows: gate and automatic stages
-
-A project's lanes are its workflow, and each lane is one **stage** of it, of one of two kinds:
-
-- A **gate** asks the owner. It has one to three options, and each option has an outcome: `next` (the next lane of
-  the task's variant), `lane` (a lane of the set, by id), `reopen-with-agenda` (back to the set's `notGoodLane`,
-  with the owner's words, which a conversation about them follows) or `close` (the set's `doneLane`). The Inbox
-  draws the options as →, ← and a button, so their ids are unique, at most one reopens with an agenda conversation,
-  and a label is one line of at most 24 characters. A gate lane is still entered the way any lane is, on its
-  `enterOn` triggers: its stage says how a task leaves it.
-- An **automatic** stage moves a task in on its triggers. With none, the ferret moves it there.
-
-Ferretry's own workflow is build → merge → release → **try it** (Done / Not good). A labelling project's is prepare
-the PRs → **send for review?** → wait for approval (`pr.review_approved`) → merge and deploy (`deploy.done`) →
-**confirm deployed?**. Raising one agenda item when a task reaches a gate, and answering it, is work in flight
-([below](#gaps-and-work-in-flight)); this section is the model it is built on.
-
-**A stage is optional, and `enterOn` and `ownerGate` stay its compatibility mirror.** `stage` is optional on the
-wire and in storage. A lane without one reads the stage its other fields describe (`laneStage`, in
-`@ferretry/protocol`, pure and total):
-
-| A lane with no `stage`                        | Reads as                                                          |
-| --------------------------------------------- | ----------------------------------------------------------------- |
-| a `verify` lane, owner-gated or not           | a gate: Done (`close`), Not good (`reopen-with-agenda`)           |
-| any other owner-gated lane but the closed one | a gate: OK to build (`next`), as Plan/Design                      |
-| the `closed` lane                             | automatic on its own `enterOn`; only the owner enters a gated one |
-| anything else                                 | automatic on its `enterOn`, or on nothing when it has none        |
-
-A lane that states a stage keeps its mirror agreeing with it, settled where a lane is parsed (`LaneSchema`), so
-either spelling round-trips. A gate is owner-gated: a lane that leaves `ownerGate` out gets `true` (a `verify` lane is
-the owner's by its category, so its `ownerGate` is left as it is). An automatic stage enters on its triggers: a lane
-that leaves `enterOn` out gets them. A field that disagrees is refused: a gate on the closed lane, a gate with
-`ownerGate: false`, an automatic stage whose triggers are not its `enterOn`, an automatic lane that is owner-gated. So
-an app that predates stages reads every lane right, and the helpers that read the mirror (`laneForTrigger`,
-`laneUse`) answer as they did. `needsOwner` reads the stage as well as `ownerGate`: a move forward out of any gate
-is the owner's, so a ferret's move out of a `verify` lane is refused `owner-gate` even where the lane is not
-owner-gated (before stages it went through), and a move and a report agree on every gate. An app that predates stages drops the field when it saves a set,
-and the lanes then read their derived stages again: only options the owner had changed are lost.
-
-**The lane editor sets the stage.** Each lane row (the closed lane excepted, which only the owner moves tasks into)
-has a segmented switch, **Gate** or **Automatic**. A gate shows its options, one to three: a label of at most 24
-characters and where it sends the task (the next lane, a named lane, **Not good** (reopen and talk, at most one per
-gate) or **Close**). Switching a lane to Gate starts from `PLAN_GATE`, or `VERIFY_GATE` on a `verify` lane, and sets
-`ownerGate`; switching back to Automatic clears it. An automatic lane shows its trigger chips, and the two that
-nothing watches (`pr.review_approved`, `deploy.done`) are marked "reported with fy task trigger". The editor sends
-the `stage` it drew with the lane and lets the protocol normalise the mirrors. It drops a lane's stored stage when its
-category changes, so a saved lane is never refused for a stage its fields no longer describe.
-
-`gateOptions(lane)` lists a lane's options, none for an automatic stage. `gateOutcomeLane(laneSet, workflow,
-laneId, optionId)` says where an option sends a task: `{ option, lane }`, or `not-a-gate`, `unknown-option`,
-`no-next-lane` (a `next` from the variant's last lane) or `unknown-lane`. Who may answer a gate is the daemon's to
-decide, not this function's.
-
-**Triggers.** What moves a task into a lane by itself. Most are facts Ferretry sees; the **external** ones happen
-where it cannot look, and somebody reports them (`EXTERNAL_LANE_TRIGGERS`).
-
-| Trigger              | When                             | Who knows                                                                       |
-| -------------------- | -------------------------------- | ------------------------------------------------------------------------------- |
-| `work.started`       | a session starts on the task     | the daemon                                                                      |
-| `pr.opened`          | a linked PR opens                | the GitHub watcher                                                              |
-| `pr.ready`           | it is out of draft               | the watcher                                                                     |
-| `ci.green`           | its checks pass                  | the watcher                                                                     |
-| `pr.review_approved` | a reviewer approves it           | **reported**: the watcher reads a PR's state, checks and merge, not its reviews |
-| `pr.merged`          | it merges                        | the watcher                                                                     |
-| `release.published`  | a release contains its merge     | the watcher                                                                     |
-| `release.running`    | this machine runs that release   | the daemon                                                                      |
-| `signal.done`        | the ferret runs `fy signal done` | the daemon                                                                      |
-| `deploy.done`        | a deploy finished                | **reported**: it happens where Ferretry does not run                            |
-
-**Reporting an external trigger.** `POST /v1/board/tasks/:taskId` with
-`{ "action": "trigger", "event": "deploy.done", "reason": "deployed to production" }` (`reason` optional). Only an
-external trigger is taken: any other is `400 invalid` before it reaches the board, because a merge or a release is
-read from GitHub, never taken on a caller's word. The owner, the task's owner ferret, its leads and its assignee may
-report one, and so may a sub-ferret on the task it is doing, since it is the one that saw the deploy; anyone else is
-`403 forbidden`. The move is the daemon's, through the same `triggerMove` every fact uses: into the first lane of
-the task's variant that enters on the trigger, recorded `auto` with the trigger and with `reportedBy` naming who
-reported it (an owner on the admin token is `{ kind: "owner", via: "admin-token" }`). It never goes back: a
-task already there or past it is unchanged, and the answer is the task as it is. A dependency holds it as it holds a
-move: a blocked task is not moved on to a later category (`409 blocked-by`, naming the blockers); sideways it moves,
-and says what blocked it, and the owner's report moves it on as a fact would. A sub-ferret reports only on the task it
-is doing (its assignee, else its owner): on any other task its standing reaches it is told to tell its lead. In the
-task's history the move reads as by whoever reported it, never as Ferretry's own ("denisha · reported deploy.done →
-moved In progress → Deployed"; the admin token is said for what it is), in the app and in `fy task show` alike
-(`boardEventActor`). It is `400 invalid` for a dropped task or a board with no lane for the event. It is
-`403 owner-gate` for a move into an owner-gated closed lane, whoever reports it, and, unless the owner is the one
-reporting, for a move into any closed lane (a fact may close a set with no verify lane, a caller's word may not) or
-past a gate the owner has not answered: the task's own lane, or one its variant walks between that lane and the
-target. Entering a gate is not passing it.
-
-So a report never takes a task anywhere the owner decides. A report after the owner's Not good may move the task on
-again, and that is accepted: with every gate, every closed lane and every unshipped dependency out of its reach, it
-only reaches a lane its lead could `fy task move` it to anyway, and the history says who reported what.
-
-**Every lane's stage is written out at boot.** Every template lane states its stage. A set stored before stages has
-none, so at every boot, after the two migrations above, the daemon gives each lane without one the stage it already
-reads as (`stageLanes`): nothing a reader decides changes and no task moves, a lane that has a stage keeps it, the
-confirmation stands and the owner is asked nothing. The VERSION STAYS, unlike the migrations above, because the set
-means what it meant: an edit made against it still applies, and the Accept on a pending proposal's task still
-confirms it. A damaged set is refused by the store, as on any read, reported, and the other projects go on, and a
-staged set the next read would refuse is never written. It is idempotent: a set whose every lane has a stage does
-not match.
+**Retired in 5.0** (owner rule 2026-12-20: no backward compatibility): there is no lane set to propose, edit or confirm,
+no lane template, no `enterOn` trigger, no gate lane or `ownerGate`, no workflow, no lane proposal ask and no lane editor;
+a stage move or an approval does what they did. A board file holds only whether the project uses the board
+(`state/board/boards/<project>.json`). Old tasks are not read by an old layout: a machine that holds any wipes its board
+state ([board-import.md](board-import.md)).
 
 ## Tasks and their fields
 
 Tasks live in ONE sqlite file, `<state>/board/board.sqlite`, opened on a worker thread (`kernel/worker-db`): a `tasks`
 row per task (without its history), a `card_events` row per history entry, `card_links` rows (PRs, branch,
-commits, docs, dependency edges, file claims) and the id counter; the lane sets stay under `<home>/board/lanes`.
+commits, docs, dependency edges, file claims) and the id counter; `state/board/boards/<project>.json` holds only whether the project uses the board.
 Nothing is held in memory and booting reads no task. A write is ONE mutation (the task row guarded on its `version`,
 the new history rows, a change mark and the request row); a retry that carries the same `x-fy-request-id` and body
 answers the first write and decides nothing twice (a create included: its stamp covers the id, so a retry makes no
 second task), and a stale write is a `version-conflict` that stores nothing. The daemon's own writes are named by the
-event that caused them (a watcher edge, a gate entry, a sweep tick and the task), so the same event applied twice is one
-write. The messages a write sends to a ferret (a reopen, a done) are outbox rows written in the same mutation and
-delivered after it, leased and retried, with the receiver's idempotency key as the effect id; **declared GAP:** the
-watcher's and the sweep's nudges and the gate asks are still sent inline (their routing and dedupe live outside this
-file until the asks train merges). A message that runs out of its tries is said so once, in the daemon's log. A user's
-act delivers only its own messages before it answers; any other due message it leased is tried in the background.
+event that caused them (a watcher edge, a sweep tick and the task), so the same event applied twice is one
+write. There is no outbox: the nudges of the watcher and the sweep are sent inline, and a write sends no done or reopen message (a task is finished by its stage).
 
 A task's history is **never read whole**. A read carries a window of it — the newest 60 structural events (moves,
 links, dependencies, claims… every kind except the bulk ones below) and the newest 5 events of any kind — and the rest
@@ -624,12 +377,11 @@ events shows its newest 60 and a cursor, and a read that is too large for its pa
 **bulk** kinds — `note`, `clarified` and `field-edited` (one per field `fy task patch` changes) — are never in the
 structural window, only in the newest 5. **No decision reads the window.** What a task needs to remember of its history
 is a **fact kept on the task**, written in the same mutation as the event that sets it (`contract/facts.ts`, one fold
-over the events a write adds): the lane the last landing put it in and that event's `seq` (the gate entry), when a person
-or a ferret last sent it back, whether a person put it on Unfiled, when each claimed file was claimed (`card_links`
+over the events a write adds): whether a person put it on Unfiled, when each claimed file was claimed (`card_links`
 `file` rows, `state_at`), the waits a ferret released on purpose (`undepended` rows) and the dependencies the daemon
-wrote when a claim queued it (`depends` rows, `state = 'claim'`). The gate, the merge queue, the clash queue, the
+wrote when a claim queued it (`depends` rows, `state = 'claim'`). The merge gate, the clash queue, the
 Unfiled refiler and the watcher read those, never the history. The default board page reads the open set from its
-index, and counts the closed tasks it hides in SQL. The schema is an append-only list: later PRs append CREATE TABLE/INDEX statements (kernel CORE-9a); an existing statement is never edited or reordered. It already holds
+index, and counts the closed tasks it hides in SQL. The schema is a list of CREATE statements (kernel CORE-9a), and 5.0 keeps no migrations: the list may change between releases, a file built from an older list is refused as damaged (`StoreDamagedError`, the file is left untouched) and the board store is wiped (delete `state/board/board.sqlite`). It holds
 the columns and indexes the archive and the steps read by (`closed_at`, `ferret`, `(category, closed_at)`,
 `(ferret)`, `(parent)`). The archive's "archived with its ferret" `UPDATE` uses `(ferret)`; the archive pass uses
 `(category, closed_at)`; the 30-day purge and the removal of an archived task's events use `archived_at` (`tasks_archived`,
@@ -652,7 +404,7 @@ The board offers retention the kernel's `Archivable` of kind `task`. `due` takes
 Closed or dropped tasks are archived (one id per call, never an open task), and an archived task's history rows are
 deleted in transactions of at most 500 rows (the task row stays, so `&F123` still opens). **Only a task that is closed
 AND archived loses history**: the delete re-checks that in the same transaction, and **a write that leaves a task open
-clears `archived_at`** (a reopened task is back on its lane, and a note written after the reopen is kept), as a session
+clears `archived_at`** (a task that is open again is back on its lane, and a note written after is kept), as a session
 archive's "a write brings it back"; **a write to a task that stays closed and archived restarts `archived_at` to now**
 (it stays archived and the 30-day purge clock starts again, so a late note is never purged with the old history). The
 board offers its `Archivable` with `kernel.retention.offer` at start and withdraws it on stop. A ferret's focus is a `focus_rows` row (not `focus.json`, which is deleted), removed
@@ -681,7 +433,7 @@ Reads return the **view**, the stored fields plus the ones the daemon derives.
 | Field                   | Meaning                                                                          |
 | ----------------------- | -------------------------------------------------------------------------------- |
 | `id`, `kind`            | `<B\|F\|I\|C><n>`; the kind is fixed because the prefix must match it            |
-| `projectId`, `laneId`   | the board and the lane the task is on                                            |
+| `projectId`, `laneId`   | the board and the Work lane the task is on (derived from its stage)              |
 | `title`, `summary`      | a short name, and the one line the task face shows                               |
 | `ask`, `clarifications` | the owner's words verbatim and where they were said; later words are appended    |
 | `premise`, `context`    | why the work exists; what a newcomer needs to know                               |
@@ -694,7 +446,6 @@ Reads return the **view**, the stored fields plus the ones the daemon derives.
 | `dependsOn`             | tasks this one waits on, each with an `until`                                    |
 | `blocked`               | an external block with its reason, or none                                       |
 | `dropped`               | why the task was dropped, or none                                                |
-| `workflow`              | selects the lane variant; immutable                                              |
 | `links`                 | PRs, branches, commits and documents                                             |
 | `files`                 | advisory: the files or folders the work expects to touch; a clash queues it      |
 | `order`                 | the owner's manual order within a lane                                           |
@@ -779,8 +530,8 @@ as an agenda item does, with nothing folded:
 4. **How to test**: a list is drawn as numbered steps, each with a box the owner ticks as they go (on that screen
    only — a tick is a reminder, never a verdict). Steps keep the number they were written with (a list that
    starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a sub-heading above the steps
-   that follow, and text before the first step is the lead. The task draws no answer of its own: a task waiting to
-   be tested is answered on its agenda ([Done and Not good](#done-and-not-good));
+   that follow, and text before the first step is the lead. The task draws no answer of its own: a spec
+   waiting for its yes is answered on its agenda ([The spec and its yes](#the-spec-and-its-yes));
 5. the **brief**, then the **terms** — and each term is also a dotted tap tip wherever the task's text uses it (every use; Conversation's prose view draws it, so with Conversation off, or while its view loads, the text shows no marks and the Terms table lists them; see [hypermedia.md](hypermedia.md)).
 
 A good How to test says where to go, what to do and what the owner should see, on which machine and version:
@@ -790,7 +541,7 @@ On the Mac, once it runs v4.157:
 
 1. Open the Inbox and tap the task's "Try it" ask.
 2. Follow How to test, and tick each step as you check it.
-3. You should see Done and Not good right under the steps.
+3. You should see the spec's yes right under the steps.
 ```
 
 The kanban task face shows the summary as one truncated line under the title (not in the side pane, which keeps
@@ -1012,65 +763,6 @@ and falls back to the ask's source (`cardAskedBy`) only for a task not yet backf
 sends nothing and the app reads that as `agent`. The tasks left out are still on the Board, and each task shown names
 its project beside its machine.
 
-## Sub-tasks close themselves
-
-A **sub-task** is a task with a parent: a ferret made it under a bigger task for one piece of work (one PR, one review,
-one fix round). The owner tests the PARENT and never the sub-task, so a sub-task never waits for the owner and never
-sits in Released. `isSubCard` (protocol) is the one test: `parent !== null`. The daemon closes it, in three
-places, and always as the daemon (`auto`, with the trigger that caused it):
-
-| When                                                                               | Reason in history                               | Where it is decided                  |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------ |
-| its PR merged or released, no PR open: where a top-level task would go to be tried | `sub-task shipped; the parent carries the test` | `reconcileFacts` (every PR update)   |
-| its ferret signals done (`fy signal done`) and it has no PR open or merged         | `helper finished`                               | `BoardService.signalDone`            |
-| it was handed to another ferret that has ended (gone two minutes) and it has no PR | `helper finished`                               | the board sweep (`closeEndedHelper`) |
-
-A sub-task with a PR still **open** stays open, whoever signals. A sub-task the lead keeps for itself (assigned to its
-own owner) is bookkeeping, not a helper: the sweep never closes it. The close goes to the lane set's Done lane, else its
-first `closed` lane, and is not a verdict: it records nothing for the owner and asks nothing of them. On boot the daemon
-also closes the sub-tasks that were already waiting in a verify lane from before this rule (`closeStrandedSubCards`,
-idempotent).
-
-**No task ask and no agenda item is ever raised for a sub-task** (`gateOf` returns nothing for one in a verify lane),
-and a sub-task is never "awaiting the owner" in the app. The parent's roll-up (`rollup`) is unchanged by this: a closed
-child counts under `closed`, so the parent still reads shipped, active or waiting from the children it has.
-
-**On the Board** sub-tasks are private (unless a person asked for them and the owner made one public): hidden by default, with the
-**Show private** toggle to bring them back (URL `agents=1`; on a phone it is in the Filters sheet). Choosing a ferret
-or an activity shows them, because a sub-ferret's own task is a sub-task. While hidden they are in no lane and in none of the header counts (Active,
-Stale, Orphaned), so a count and its tasks agree. They are always in the **parent's detail**, under
-"Sub-tasks", open or closed. The Archive follows the same filter; the ferret's own Tasks tab always lists its tasks.
-
-## A finished helper's task goes back to its lead
-
-When the ferret a task is assigned to **ends** (it signalled done, was stopped, or completed) and the task is still open work, the daemon assigns the task back
-to the nearest **live** ancestor of that ferret: the lead that started it, else that lead's lead, an ended one skipped. It happens as the daemon, on the board
-sweep once the ferret has been gone the same two minutes a helper needs ([above](#sub-tasks-close-themselves)), and the task's history reads
-`returned to <lead>: <ferret> finished` (the `assigned` event carries `returnedFrom`). It is journalled and pushed like every other automatic move; nobody is
-asked and nobody is messaged. The task stays in its lane: only its assignee changes, so the lead sees it on its own tasks and decides.
-
-The sub-task closes win, and the return takes what they leave:
-
-| The task, when its ferret has ended                                  | What the daemon does                                         |
-| -------------------------------------------------------------------- | ------------------------------------------------------------ |
-| a sub-task handed to the ferret, no PR open or merged                | closes it: `helper finished` (the sweep, `closeEndedHelper`) |
-| a sub-task whose PR merged or released                               | closes it: `sub-task shipped; the parent carries the test`   |
-| a sub-task with a PR still **open**, in an active or review lane     | returns it to the nearest live lead                          |
-| a top-level task a sub-ferret owns or was assigned, active or review | returns it to the nearest live lead                          |
-| any task in a backlog, shipped, verify or closed lane, or dropped    | nothing: not work in flight                                  |
-| no ancestor of the ferret is alive                                   | nothing: the task is **orphaned** and the Warden says so     |
-
-A lead's own bookkeeping sub-task (assigned to its owner) is never closed or returned by this, and neither is a sub-task whose helper has no PR (it closes instead). The check runs again inside the task's write, against the stored task and a fresh read of the sessions the return rests on: if the ended ferret came back, the chosen lead ended or a nearer one is alive, the task moved, was reassigned, dropped or closed, or its PR closed so that the helper-finished close now applies, the return is declined and the next sweep plans or closes it afresh. The orphan alert ([Activity](#activity-and-staleness),
-[who a board alert is for](#who-a-board-alert-is-for)) therefore fires only when nobody above the ended ferret is alive to take the task back.
-
-**The return is atomic with the sessions it rests on.** A return rests on three facts about sessions: the ferret has ended, each ended session between it and the lead is still ended, and the lead is alive. The sweep names that line of sessions (the ferret, the ones above it, the lead; `lineageThrough`) and the commit takes the serial lane of every one of them at once (`DaemonStorage.holdSessions`, one claim of all the keys, so two holds cannot wait on each other and a queued exclusive pass cannot wait on a hold that waits on it). Only after the hold is taken are those sessions read again, from the files, and only those, never the fleet; the decision is made on that read and the task is written while the hold is still taken. The lane is the one every write of a session's status goes through (a stop, a completion, a resume, the pane's exit, a turn change), so such a write either landed before the read, and the return declines or follows the lead up, or it waits for the task to land and the return is ordered BEFORE it. Nothing is handed to an ended or unrelated session on any interleaving of those. The journal and the notices of the move run after the hold is released. The sweep's earlier whole-fleet roster only plans; it never decides.
-
-Declared GAPs of the return's atomicity:
-
-- **A transition decided but not yet written is ordered after the return.** A stop that has killed the pane and not yet recorded `stopped` still reads as alive, so the task can reach a lead a moment before its end lands. The lead's end then makes the task the lead's ended task, and the next sweep returns it one lead further up; the task is never lost, and never handed to somebody that had already ended when it was written.
-- **Only writes through the daemon take the lane.** A hand edit of a session's state document, or a session ended by the host outside the daemon's knowledge, is seen by the next read and not held back.
-- **A task written by something other than the sweep is not covered.** A lead's own `fy task assign` runs under the task's lock only; whether the person it names is alive is a fact of that request, not of this guarantee.
-
 ## Authority
 
 Who may write a task follows from the task itself and from the lineage of the session asking; there are no roles to
@@ -1084,7 +776,7 @@ grant. This replaced the old `task-boards` access list. The code is `packages/da
 |                 |                                                                   | and, on an INTERNAL task, passing its gates                                                                                     |
 | `ancestor`      | a ferret above the task's OWNER in the `parent` chain of sessions | the same as the owner                                                                                                           |
 | `assignee-lead` | a ferret above the task's ASSIGNEE, but not above its owner       | drop and reassign the task, nothing else: never a gate, a close or a re-plan                                                    |
-| `assignee`      | the ferret doing it                                               | move, note, link, block, edit files, clarify, reopen, report an external trigger                                                |
+| `assignee`      | the ferret doing it                                               | note, link, block, edit files, clarify                                                                                          |
 | `daemon`        | the daemon's own automation                                       | trigger moves, link cache, refile, note (a withheld alert on a public ancestor), relocate a removed lane's tasks (never closed) |
 | `reader`        | any other ferret                                                  | read; depend, but only from its own task                                                                                        |
 
@@ -1124,11 +816,7 @@ ferret (a miner, guide builder or warden takes no task); all of it is judged bef
 re-judges the task, so a task dropped, closed or reassigned after that check is refused there: the new session is stopped with the reason, the task is
 left as it was, and the start answers `card_refused`. Nothing launches on a task it was not given.
 
-Re-plan means retitle, rewrite the brief, reassign, drop and reorder. The one re-plan write an `assignee` has is handing the task DOWN: it may assign it to one of its own descendants (`fy new --task`, `fy task assign <child>`), recorded as "handed down by" the assignee; never sideways, upward or to nobody. A sub-ferret that is the assignee may do it too: it is the one reassign the sub-ferret limit lets through. A ferret never moves a task on out of a gate
-or past one (a lane whose stage is a gate, owner-gated or a `verify` lane), and only the owner closes — except on an internal task, whose owner ferret and its leads pass its gates
-and close it ([Tasks show progress](#tasks-show-progress-their-asks-ride-the-agenda)), and a sub-task, which the daemon closes when its work
-ships or its helper finishes ([Sub-tasks close themselves](#sub-tasks-close-themselves)). A ferret's change to a project's lanes waits for the owner
-([above](#a-ferrets-lane-change-waits-for-the-owner)). Reaching the routes at all is a `fleet` capability matter for a caller
+Re-plan means retitle, rewrite the brief, reassign, drop and reorder. The one re-plan write an `assignee` has is handing the task DOWN: it may assign it to one of its own descendants (`fy new --task`, `fy task assign <child>`), recorded as "handed down by" the assignee; never sideways, upward or to nobody. A sub-ferret that is the assignee may do it too: it is the one reassign the sub-ferret limit lets through. A ferret never moves a task past an approval: the spec's yes is the owner's (or the lead's, by the spec's own rule), and a proof is the loop's. A task nobody triaged is finished by its helper (see [A task nobody triaged](#a-task-nobody-triaged)). Reaching the routes at all is a `fleet` capability matter for a caller
 who is not on this host ([grants.md](grants.md)).
 
 ### An orphaned task is adopted
@@ -1154,230 +842,39 @@ An adoption makes the caller the task's **owner ferret and assignee**, in one wr
 `adopted: { from: <the ended owner ferret>, reason }` (read as "adopted by <ferret> from <ferret>, whose ferrets ended: <reason>").
 `reason` is the lead's own words, else "owner ferret X and assignee Y ended". From then on the adopter is judged as an owner
 ferret: it may `assign`, `drop`, `edit` and re-plan the task like any other. **Nothing else about the task's authority changes.**
-A task a person asked for (`askedBy: person`, public) still closes only through the owner's agenda answer; an internal task
-(a ferret's own errand, private) is closed by its owner ferret, which after an adoption is the adopter. So "orphaned and
-private" is the case a lead can close.
-
-## Done and Not good
-
-**A task has no owner buttons** (the owner, 2026-11-04: _"TASK no longer have user interactivity anymore! agenda tracks
-all those and are the one request user to test so it can move it. the board is almost fully autonomous!"_). The Board's
-surfaces — the Kanban task, the Table row, the side pane and the task detail — draw the task's state (its lane, its
-Status, its How to test) and no answer. The owner answers a task only on its agenda: the task ask
-([below](#tasks-show-progress-their-asks-ride-the-agenda)) on the Inbox deck, a to-test row in the Inbox list and the
-Answer-quickly run, which move the task.
-
-### The owner's Board is read-only
-
-The Board page and the task view are for **reading**. The owner has no hand control on them (the owner, 2026-11-04, on
-!A358: _"Remove them all"_). Gone from the PWA — the Kanban, Table, Tree, Dependencies and Archive views, the per-chat
-Tasks tab (side and expanded), and the task drawer / phone task page:
-
-- the lane pill dropdown ("Review/CI ▾") and every "Move to…" menu — the task ⋯ menu, the drawer's lane menu — and
-  **drag-and-drop between lanes**, including the "Done" drop target; the lane is now plain text or a badge;
-- **Add dependency** and the × on a dependency chip (the chips stay, and open the other task);
-- the **"Comment to <ferret>…" box** — the owner talks to a ferret in its own chat, which the task's **Open chat** opens;
-- the drawer's **⋯ More actions** menu: Move to…, **Reparent…** and **Drop…**;
-- the **Add task** button (header and phone floating button) and its new-task form, and the **Lanes ✎** links to the
-  lane editor (the editor itself stays at the project's page).
-
-Tasks stay fully readable: the lane, the Status, links, history, sub-tasks, dependencies and the agenda asks — each ask
-is a link that opens its item in the ferret's chat, with no answer buttons. What stays, because it reads or navigates
-and writes to no task: **Open chat**, **Copy link**, **Add to chat** (puts the task's `&F18` in that chat's draft), the
-view switches, the filters, **Show private**, the scope toggle, the theme switch, and the ticks on How to test steps
-(a reading aid on that screen only, never saved). The daemon routes and the `fy` commands that make, move, link, edit, reparent,
-drop and comment on a task are unchanged: ferrets and the CLI still use them, and the owner's only way to move a task is
-to answer where it asks, in the agenda.
-
-The owner's two answers about a task, on the agenda surfaces:
-
-- **Done** moves the task to the project's Closed lane, and its ferret is told in one plain line.
-- **Not good** opens the chat's own composer, detached from any chat: the words, plus any images or files, with the
-  same mic, Enter to send and Shift+Enter for a new line. What is typed is kept nowhere — never the ferret's chat draft,
-  never queued as a message — and the box is as wide as the column it sits in (under the Inbox deck's item it takes the
-  item's own inset; one rule in `board.css` and `agenda-inbox.css`, one component for the Board, a to-test row, the
-  Answer-quickly run and the Inbox deck). It is the owner's move back, so it
-  is a reopen: the task goes back to the rework lane, the words are added to its clarifications, and the
-  ferret is sent them through its queue as the owner. The `reopened` history event names the files, so the
-  task reads "reopened Released → Implement … with 2 images".
-
-Where the box opens is one rule too: **inline, directly under the task it answers, at the task's exact width** — under the
-Inbox deck's item, under a to-test row in the Inbox list and in the Answer-quickly run (no sheet, no popup over the page).
-It ends at the field: a
-detached composer draws no empty status row under it, and its placeholder is short enough for a phone (`What went wrong?`).
-
-The files travel as ordinary chat attachments. The app uploads them to the task's ferret (its assignee, else
-its owner ferret) through the session attachment route, then names them on the move (`attachments: { from,
-ids }`). The daemon refuses files from anyone but the owner, files in any other session, and files on a move
-that sends nothing back. Whichever ferret the reopen reaches gets a copy in its own session; if the copy
-fails, the line still lands with a sentence saying the files did not. A daemon reports
-`board.reopen.attachments.1` on `GET /v1/health` when it takes files; the app offers attaching only there.
-
-The upload rides the same carrier as every other call to that machine (the router's fetch), because a paired
-device holds no bearer value: the device key that opened the session is the credential, and a request sent over
-the raw network reaches the daemon as nobody and is refused `401 unauthorized`. The session attachment store
-keeps files by session id and does not require the session to be running, so a task whose ferret has stopped or
-finished still takes files; they wait in that session until the reopen carries them to whichever ferret it
-reaches. A `401 unauthorized` on an upload reads "pair it again from Settings", not the bare word.
-
-While a move is in flight, the pressed button shows a spinner and both answers are disabled; a refusal is
-shown next to them.
+A task a person asked for (`askedBy: person`, public) is still finished only by its own stages and the owner's yes at its spec, never by its adopter's say-so; an internal task
+(a ferret's own errand, private) is dropped by its owner ferret, which after an adoption is the adopter. So "orphaned and
+private" is the case a lead can drop.
 
 ## Tasks show progress; their asks ride the agenda
 
-A task never asks the owner itself, and no lane means "waiting on you". Lanes show where the work is. When the work
-needs the owner — a plan to approve (Plan/Design's **OK to build**) or a release to try (Released's **Done / Not
-good**) — the daemon puts a **task ask** on the agenda that carries the task, with the task's How to test, and the
-owner answers it there ([agenda.md](agenda.md#task-asks) has the wire). The code is `GateItems`
-(`packages/daemon/src/lib/board/gate-items.ts`); the pure half is `gate-policy.ts` and `agenda/task-asks.ts`.
-
-Internally the lane's stage is still a **gate** (`laneStage` in `@ferretry/protocol`): it is what makes the daemon put
-a task ask, and what refuses a ferret's move past it. A lane stored without a stage reads with one.
-
-**Attaching.** After every committed write of a task, by any path — a move, a trigger, PR facts, a refile,
-`fy signal done`, a lane edit's relocation — a task the owner asked for (external, below) that sits in a gate lane
-has its ask on exactly ONE open agenda, found in this order:
-
-1. an open agenda that already **carries the task**: it is about the task (`task`, or a task a merge brought in), or it
-   carries one of the task's asks;
-2. else an open agenda that carries its **parent task**;
-3. else a **new agenda** named after the task, raised by the daemon on behalf of the task's ferret on its **agenda home**
-   (the assignee's, else the owner ferret's; [agenda.md](agenda.md#the-agenda-home)), `sourceRef` `card-agenda:<task>`,
-   stage `test` or `plan`. Its own ask is only a reply; the task ask's buttons move the task.
-
-Of several candidates, the one on the task's ferret's home wins, then one on the owner's turn, then the newest. A
-ferret's item that the daemon acts on (an input, a held configuration change, a plan) never carries one. The
-ask is named `gate:<task>:<lane>:<entry>`, where `entry` is the history `seq` of the event that put the task there:
-the same entry is restated in place (a renamed lane, new steps), never asked twice, and an ask the owner answered —
-or that was still open when the owner closed its agenda (Not needed) — is never asked again. At boot every task
-already at a gate gets its ask once, in the background. The daemon never raises a standalone gate item.
-
-**It wakes the agenda.** A new task ask puts its agenda in Needs you, fresh — even out of a snooze or a discussion,
-because it is a blocker of its task — and it stays ONE entry in the unique queue, blockers first. Its ferret cannot
-rest the agenda or mark it done while the ask is open: only the owner answers it.
-
-**One agenda per machine, whoever has the task.** A task changes hands and its agenda stays where it is, so the agendas
-that carry a task are looked for on **every** agenda that ever held an item about it (read once from every session at
-boot, then kept as they are written). A second open copy of the same ask is withdrawn.
-
-**Answering** is the owner's alone: at the machine (the admin token, recorded `admin-token` on the task) or from a
-paired device the `fleet` grant lets use the board — exactly who could have moved the task on the Board. The task
-moves FIRST, through `BoardService` as the owner, so authority, history and the done and reopen ladders are the
-board's own; only a move that went through records the answer, and a refused move leaves the ask open with the
-reason (`409 gate_not_moved`; `409 gate_moved_on` when the task left that gate). The answer is kept on the ask with a
-receipt of everything it said, so an exact repeat (a lost response, a second tap) moves nothing again and comes back
-unchanged, and the same choice with other words or files is refused.
-
-**After the answer the agenda RESTS**, waiting on its ferret, and the ferret is told. The answer never closes it: the
-ferret marks it done once nothing more is expected.
-
-| Option outcome          | The task                                                                                                             |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `next`, `lane`, `close` | moves there, reason "<option> (from the Inbox)"; the ferret is told the owner's answer                               |
-| `reopen-with-agenda`    | needs the owner's words (`400` without): reopened to the set's Not good lane as the owner's Not good is, the words a |
-|                         | clarification sent to the ferret by the reopen ladder; the talk about the rework stays on the same agenda            |
-| "Not yet"               | the extra answer of a gate with one option: the task stays and the ask stays open; words reach the ferret            |
-| Not needed (dismiss)    | the owner closes the agenda: the task stays where it is, quietly, and that entry asks nothing again (`fleet` grant)  |
-
-**Leaving.** A task that leaves the gate any other way — the owner's move on the Board, a drop, a refile — has its open
-ask withdrawn quietly. If that was the last open ask, the agenda rests waiting on its ferret, or closes when it is the
-daemon-opened task agenda with no conversation; a ferret's thread that carried it goes back to the turn the ask woke it out of
-(the owner's, or the park, rest or wait it was in), unless it has moved on since. A Not good conversation raised before task asks
-(`gate-followup:`) still closes by itself when the task next reaches a gate, unless it is still going with the owner or
-now carries the ask.
-
-**Only the owner passes a gate.** Their answer to its task ask, or their own move or report (and, on an internal task,
-its owner ferret's or a lead's move, below). Every other path may bring a task INTO a gate and move it between
-automatic stages, never out of one or past one: a ferret's `fy task move` (refused `owner-gate`, naming the lane),
-a daemon trigger (`work.started`, a PR, a release — it stops in the first gate on its way, and the history says
-"stopped at <lane>, which waits for the owner"), PR facts (they never pull a task back out of a gate for an open PR
-either), `fy signal done` (held, or stopped at the gate) and a refile's facts. A refile by anyone else never lands a task
-past a gate of the other board's variant: it stops in the first one on the way, and a lane named past one is refused;
-and a task waiting at a gate lands at a gate of the same stage or earlier, never a later one; a dropped task is reopened by anyone else only where it was dropped, or earlier. Leaving a gate is
-`needsOwner`'s and a gate on the way `gatesBetween`'s (`task-actions.ts`), both from each lane's stage
-(`laneStage`), so a `verify` lane with no `ownerGate` is a gate too. A ferret may still move a task back out of a
-gate, with a reason. A task's workflow never changes, so no variant can skip one.
-
-**Lane changes.** A ferret's lane edit or proposal over a live set never goes live: it waits for the owner
-([A ferret's lane change waits for the owner](#a-ferrets-lane-change-waits-for-the-owner)), and what it would do to a
-gate (`laneGateProblems`, `@ferretry/protocol`) is what its Accept task and the lane editor say: remove a gate lane,
-make it automatic, drop its `ownerGate`, move it among the lanes a variant walks, let a variant skip it, rewire its
-options, or send tasks into a closed lane, into a new lane, or past a gate of the new layout.
-
-**Answers, one at a time.** Answers to one task take turns, and each move is written only if the task still sits in
-that gate by the entry the ask names. The owner's bare done on an agenda with an open task ask is refused: they
-answer the ask or say Not needed. Clearing the agent ferrets' backlog and the duplicate sweep never close an agenda
-that carries a task ask.
-
-**A PR opened while the task waits.** The task stays at the gate; a task agenda says so in its context ("A new PR is
-open for this task: <url>"), so the owner waits or says Not good. Done while it is open closes the task as usual.
-
-**Nobody else answers.** A ferret, a lead over its sub-ferret (`overSubFerret`) and the daemon's other producers are
-refused every verb that would answer, rest or close an agenda's open task ask; a raise that carries `cardAsks`, a
-`gate`, a `gate:` or `card-agenda:` reference, or a discussion start is the daemon's alone. Only the daemon writes a
-task ask (the state machine's `card-ask` command), and it records an answer only after the owner's check passed and
-the task moved.
-
-**Notifications.** A task ask buzzes the phone once, when it is put on its agenda, and that agenda is left out of
-a stop's push only while its sole open items are task asks ([notifications.md](notifications.md#when-the-phone-buzzes)). A daemon that puts task asks lists
-`agenda.card-asks.1` on `GET /v1/health`.
+A task never asks the owner itself, and no lane means "waiting on you". Lanes show where the work is. When the work needs
+the owner (a spec's yes) the daemon puts the **ask** on the agenda that carries the task, and the owner answers it there
+([agenda.md](agenda.md#task-asks) has the wire; [The spec and its yes](#the-spec-and-its-yes) says what a yes does). Only
+the owner answers it: a ferret is refused every verb that would answer, rest or close an agenda's open ask for a task.
+There is no gate lane, no `gate:<task>:<lane>:<entry>` ask and no Done / Not good answer.
 
 **Tasks carry no "waiting on you".** `waitingOnOwner`, the activity `waiting`, the `toTest` and `waitingOnYou` counts
-and the `to_test` and `waiting_on_you` filters are deprecated, and the app draws none of them (no board pills, no badge on the Board tab): the daemon sends `waitingOnOwner: []` and both counts as
-0, never derives `waiting`, and the two filters match no task, so an app that predates task asks still reads the board.
-`fy board` shows none of them, and a task's detail lists the agendas that carry it.
-
-**Internal tasks.** A task that is positively a ferret's own errand never asks, never buzzes and is not in the Inbox.
-Only what the daemon recorded decides it, never what a ferret wrote: the daemon made the task (`createdBy`
-`daemon`: a board import, or the task `fy new` makes for a sub-ferret — written by that start alone, kept by every
-hand-over, refile and reopen), or the session that wrote it was started by a ferret (a sub-lead's own task); AND no
-person asked for it (`askedBy` is not `person`). Anything else — a top-level ferret's `fy task create`, whatever its
-ask's source says; a lineage that could not be read — is EXTERNAL. One function decides it for the task asks and for
-who passes the gate alike (`BoardService.audienceOf`, `cardAudience` in `origin.ts`), so an external task at a gate
-always has its ask, and an internal one always has someone who may pass it. By design a lead's `fy new` sub-task is internal even when the lead is top-level: the owner's own session task
-stays external and gated, so the owner still passes the gate that matters. An imported legacy task that recorded no
-creator is read as the owner's. A sub-task never asks at a lane the owner tries things in: the owner tests the parent.
-
-| Standing             | External task's gate | Internal task's gate |
-| -------------------- | -------------------- | -------------------- |
-| `owner-human`        | passes               | passes               |
-| `owner`, `ancestor`  | refused              | passes               |
-| `assignee`, `reader` | refused              | refused              |
-| `daemon`             | PR facts only        | PR facts only        |
-
-**The migration.** Agendas are read into task asks, read-time and losslessly ([agenda.md](agenda.md#task-asks)): an
-open gate item becomes its task's agenda (same id, history, snooze and turn), or puts its ask on the task's open thread
-and closes saying where it went; a thread's old `gateAttached` becomes its task ask. Answered gate items keep their
-receipt. Stored lane sets are renamed as progress at boot: a lane still named as the template named it
-("Released · to test", "To test") becomes "Released" or "Ready to try", and the template's Plan/Design and Review are
-no longer drawn as the owner's action. A lane the owner renamed keeps its name; no task moves.
-
-**GAPS.** Every guarantee here holds against a ferret on its own session credential. The admin token with no session
-(an older `fy`, `fy --as-owner`) still has the owner's authority and is only RECORDED as `admin-token`
-([The board is opt-in](#the-board-is-opt-in), &F291). A Not good takes files only on a machine that reports
-`agenda.gate.attachments.1`. An app that predates task asks answers the ask `gateAttached` shows and names none: a
-answer with the same receipt given in the last two minutes, or in the two minutes after the shown ask took another one's place, is never
-applied to another ask on that agenda (`409 gate_moved_on`); with no ask left to show, an exact repeat comes back unchanged. The app now names the ask. An answered ask is remembered only as long as the agenda keeps it
-(the newest 16 answered asks of an open agenda, `MAX_AGENDA_RESOLUTIONS` closed agendas).
+and the `to_test` and `waiting_on_you` filters are not drawn: the daemon sends `waitingOnOwner: []` and both counts as 0.
 
 ## Activity and staleness
 
 Activity is attributed to a session's focus task (`config.focusTask`, set by `fy task focus` and by creating a
 task). The first state that applies wins:
 
-| State      | When                                                                                                                                                                           |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `active`   | an attributed session is working now                                                                                                                                           |
-| `orphaned` | its ferrets are gone while the task sits in an active or review lane, and no lead above them is alive ([returned to its lead](#a-finished-helpers-task-goes-back-to-its-lead)) |
-| `idle`     | blocked, waiting on another task, or its agenda carries its open task ask: someone else's clock, never stale (`waiting` is deprecated, never derived)                          |
-| `stale`    | idle past its lane's `staleAfter`                                                                                                                                              |
-| `idle`     | none of the above                                                                                                                                                              |
+| State      | When                                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `active`   | an attributed session is working now                                                                                                                  |
+| `orphaned` | its ferrets are gone while the task sits in an active or review lane, and no lead above them is alive                                                 |
+| `idle`     | blocked, waiting on another task, or its agenda carries its open task ask: someone else's clock, never stale (`waiting` is deprecated, never derived) |
+| `stale`    | idle past its lane's `staleAfter`                                                                                                                     |
+| `idle`     | none of the above                                                                                                                                     |
 
 A lane without its own `staleAfter` uses the category default: backlog 3 days, active 2 hours, review 24 hours,
 shipped 3 days. Verify and closed never go stale. An unassigned child task still in a backlog lane is nobody's work yet, so it
 never keeps its parent from being `orphaned`; an assigned or started child does.
 
-The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It closes a helper whose ferret ended and hands any other task of an ended ferret back to its lead ([above](#a-finished-helpers-task-goes-back-to-its-lead)). It nudges the ferret
+The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It hands a task of an ended ferret back to its lead. It nudges the ferret
 of a stale task ([who a board alert is for](#who-a-board-alert-is-for)), at most once per task per `staleAfter`
 however the recipient changes, never one that declared a wait, never for a task that is blocked or whose ask is open.
 It also queues quiet events: a child's move, block, drop or new blocking ask goes to its lead, and `&F20 unblocked`
@@ -1418,35 +915,16 @@ task's owner; either way a sub-ferret's lead stands in for it. An assignee that 
 tool) is alive, so it is now nudged itself; it used to fall through to the owner. The go-ahead
 (`&F20 can go ahead`) is not an alert and keeps going to the assignee's lead.
 
-## Lanes follow PR facts
+## PR facts move stages
 
-A task never sits behind its own PR. `laneFromFacts` (`packages/plugins/board/daemon/lib/board/lane-facts.ts`) is the one
-owner of where PR facts put a task: all PRs merged and released is the `release.published` lane (Released · to
-test; in a hand-made set that still has a `release.running` lane, that one once this machine runs the release), any
-merged with none open is `pr.merged`, any open is `pr.opened` / `pr.ready`, and otherwise no opinion. It moves a
-task FORWARD only, with no exception: an open PR beside a merged one changes nothing (it once pulled a shipped task
-back to Review/CI three times in two hours, &F6753). A trigger fires on an EDGE — the link's cached state changed — and
-never because a poll saw the same state again. A person's or ferret's **send-back** (a reopen, or a move to an earlier
-lane) wins over a fact that happened before it. A forward move by hand, an owner passing a gate, and the refile when a
-lane is removed win over nothing, so a task is never held behind its own PR. A merge from before the send-back is spent:
-a release counts only for PRs merged after it. Facts are dated as GitHub dates them where it does: a merge by
-`mergedAt`, a release by its `at`, and an open PR by `createdAt` when the poll RECONCILES; an EDGE of `pr.opened`,
-`pr.ready` or `ci.green` is dated by the POLL that saw it, since GitHub does not date those, and an undated fact
-counts as older. So a task sent back within one poll (about a minute, longer if the daemon was off) of a PR going ready
-is moved forward again by that edge — a declared window, not a bug. A PR closed unmerged says nothing. Nor does a fact move a task out of Closed or a drop, or into a Closed lane in a set with a
-`verify` lane. A fact never passes a gate: it moves a task into one and stops there, and it neither moves nor pulls back
-a task waiting at one (Plan/Design, Released), whatever its PRs say
-([Tasks show progress](#tasks-show-progress-their-asks-ride-the-agenda)).
-The sweeps, the gates and the watcher walk the open tasks only: a closed task's view is derived when something asks for it, and the watcher stops watching a to-test task once every PR it links is final (a `shipped` task stays watched until the running version reaches its release).
-The GitHub watcher reconciles every linked task on every poll, refile and `fy task link --pr` re-evaluate at once, and a
-PR nobody has asked GitHub about is polled on the next tick. A task a person or ferret moved stays where it was put until a PR event newer
-than that move. History names the fact; no move is ever typed into a chat
+A task never sits behind its own PR. The GitHub watcher records the PR facts on the task (opened, ready, CI, merged,
+released), dated as GitHub dates them, and the stage rules move a task forward from them
+([Triage and stage moves](#triage-and-stage-moves)). A fact moves a task FORWARD only, and nothing moves a task out of
+Done or a drop. History names the fact; no move is ever typed into a chat
 ([ferret-messages.md](ferret-messages.md#what-the-board-types-into-a-chat)).
 
-The watcher itself polls GitHub through the host's `gh` about once a minute while a repository has an open linked
-PR, and every ten minutes otherwise, and after `gh` is missing or signed out. Every tick also re-reads each open task's lane set
-and reconciles the task against it, PRs that can no longer change included, so a lane set that gains a lane (the
-boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
+The watcher polls GitHub through the host's `gh` about once a minute while a repository has an open linked PR, and every ten
+minutes otherwise, and after `gh` is missing or signed out.
 
 A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
 task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE per tick instead of once per
@@ -1469,7 +947,7 @@ names, as GitHub does.
 
 A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`
 (`find-out`, `make`, `act`, `watch`), `stage`, `triage`, `discovery`, the current `spec` and the yes it holds, `priority`,
-`emergency`, `deadline`, `milestones`, a live `proof`, `topic`, and the `starts` count (the scheduler's, E6). A task with a block is a feature: it keeps the old kind
+`emergency`, `deadline`, `milestones`, a live `proof`, `topic`, the `launches` count and the one latest `intent` (the scheduler's, E6 and E6h-v2). A task with a block is a feature: it keeps the old kind
 `feature` and its `F…` id, and a block on any other kind is refused (a bug stored with no block stays valid).
 
 - **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
@@ -1511,7 +989,7 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   a task parked after it was built stays shipped. Nothing writes `builtAt` or the approval yet (E2 does), so until then the stage is the only record.
 - **The existing `drop` on a Work task writes stage `dropped`** (lane Done) beside the old `dropped` reason, so the
   response, the row and every listing agree. A task at a terminal stage (`done`, `superseded`, `dropped`) is finished for
-  good and is refused with a sentence; `failed`, `proven`, `parked` and `stalled` may drop. A lane `move` or `reopen` of a Work task is refused: its lane follows its stage.
+  good and is refused with a sentence; `failed`, `proven`, `parked` and `stalled` may drop. A task's lane follows its stage and nothing edits it.
 - **Topic** is the agenda item a task belongs to. It is stored on a top task only (indexed in the `topic` column); a child
   reads its top task's as `effectiveTopic`. A task that has a parent never stores one: the store clears it, so putting a task
   under another drops its own topic and lifting it out again does not bring it back. A change of topic or parent marks every
@@ -1525,25 +1003,14 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 - **Assumptions have two caps, so Discovery always has room.** Triage raises at most 48 (`MAX_TRIAGE_ASSUMPTIONS`); the
   tracked list the block stores holds at most 64 (`MAX_ASSUMPTIONS`: triage's, then Discovery's), leaving 16 after a full
   triage. `trackAssumptions` and `addAssumptions` return a typed refusal when a list would pass 64, never a throw and never a cut.
-- **The app draws the nine lanes** (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked) whenever every task of a
-  project's board says its `lane`; an older daemon sends none, and its board is drawn from its own lane set as before. A task
-  stands in the lane the daemon says (the app never works a lane out of a stage), and the lanes are the same on a laptop
-  (columns, scrolling sideways) and a phone (a strip of lane chips with counts, one lane at a time). A task face names a
-  Work task's kind and stage after its id, then its badges (`needs you`, `waiting for a slot` for a stalled task, `deadline`,
-  `blocked`, and `failed`, `superseded`, `dropped` in Done). A lane page is read by a Work lane id too (`GET /v1/board/find?lane=doing`),
-  because a Work task is stored under its Work lane, which no project's lane set names. The board shows no "Edit lanes" link;
-  the lane editor stays at `?lanes=1` until it is retired. A lane header's number comes from the counts read
-  (`GET /v1/board/counts`): `lanes` is what each STORED lane holds and `snoozed` is the share of it that is a snoozed old
-  task (a snooze that holds at the injected clock, in the lane it was snoozed in, on a task with no `work`). Such a task
-  stays stored under its old lane but reads as Parked, so the app adds `snoozed` to Parked and only the rest to the lane that
-  old lane feeds, and Parked is read from every open old lane. The `snoozed` count reads `tasks_snoozed`, an index of only the
-  snoozed tasks per project (a snooze naming the lane the task is stored in, public, live, not closed, no `work`; one appended
-  schema statement, an expression over the body, so a task stored before it needs no backfill) and never walks the open set; a
-  snooze that ends with no write still counts as Parked until the counts cache (30 s, keyed by the change counter) turns over.
-  A lane the board's state filter hides counts as read and adds nothing; the counts ignore every other filter, so an unread
-  lane shows the daemon's unfiltered number. A dropped task stays stored under the lane it was dropped from and reads as
-  Done: while the state shows dropped tasks (`dropped`, `all`) a Done chip and "Show more" read every stored lane, and under
-  `dropped` the counts (which leave dropped tasks out) add nothing to any lane, and a lane with another page marks Done.
+- **The app draws the nine lanes** (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked). A task stands in the lane
+  the daemon says (the app never works a lane out of a stage), and the lanes are the same on a laptop (columns, scrolling
+  sideways) and a phone (a strip of lane chips with counts, one lane at a time). A task face names a Work task's kind and
+  stage after its id, then its badges (`needs you`, `waiting for a slot` for a stalled task, `deadline`, `blocked`, and
+  `failed`, `superseded`, `dropped` in Done). A lane page is read by a Work lane id (`GET /v1/board/find?lane=doing`). A lane
+  header's number comes from the counts read (`GET /v1/board/counts`): `lanes` is what each lane holds, public and not
+  dropped. A lane the board's state filter hides counts as read and adds nothing; the counts ignore every other filter, so an
+  unread lane shows the daemon's unfiltered number.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Triage and stage moves write the
   block ([next section](#triage-and-stage-moves)); the spec is written by [its own three writes](#the-spec-and-its-yes).
 
@@ -1637,7 +1104,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   is of the PR's head commit, carried as `checksRevision`; a rollup of another commit, or none, is not green), and the task waits on nothing
   (the shared dependency rule). The watcher judges a Work task at `work` on a stable cache too, and keeps polling a merged pull request of a
   make task until it leaves `work`. A repository with more pull requests than one query holds is asked in turns, round and round, so none is
-  starved. The old lane triggers never move a Work task.
+  starved.
 - **An archived board is read-only to a person and a ferret, not to the daemon's own upkeep.** `BoardService.write` takes
   `archived: 'refuse' | 'maintain'` (default `refuse`): a person's or a ferret's write (`act`, `create`, a triage or a stage move) is refused,
   and the watcher's PR-cache and stage writes skip the board quietly (a later poll tries again, and an archived project's tasks are left
@@ -1659,6 +1126,19 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
   or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
   proof even when the fix held. The lead can still move the task by hand.
+- **A round run's end is written by the Board (Work wiring, the round outcome).** The loops runner judges rounds and tells the board ONE of two facts
+  through `BoardApi.work`; the BOARD writes the stage (`daemon/lib/work/round-outcome-service.ts`, the board's own task write, never a second copy of the rules).
+  **`roundPassed(task, {sha, specVersion})`**: a judged pass moves a make task `work → built` through `stagedWork` (open waits refuse it like any move; a
+  deadline that passed refuses it), and the write checks the approved spec **version** the run was judged against, so a spec replaced since refuses the pass
+  with a sentence and the task stays at work. **`roundTripped(task, {stage, words, ask})`**: a breaker trip moves the task `work → stalled` and records
+  `work.ownerHold` (who: the rounds, the key of the owner's one Inbox question, when, the words). **The hold is cleared only by the owner's disposition**:
+  the scheduler never resumes a held task (it is read as kept, and a free slot is no disposition), a new round start is refused (the task is not at work), and a stage
+  move out of `stalled` or `parked` into a phase is refused unless the OWNER makes it (a lead's move, or parking and resuming, does not get round it); a drop closes the task
+  and the scheduler and the rounds ignore it. A trip for the deadline is the deadline sweep's to write (`failed`): the write answers it and writes
+  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **Declared GAP:** the owner's answer to the trip's Inbox question does not lift the hold by
+  itself (Asks lets only the raiser read its asks, and Loops registers no answer source yet): the owner's answer records the choice, and the owner frees the task with `fy task stage <id> work` before more rounds can start; the trip's Inbox item says so with the real task id.
+  A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
+  proof for a merge (`judgePassed`).
 
 ### The spec and its yes
 
@@ -1681,16 +1161,31 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   keeps a `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
 - **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
   topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
-  that ASKS the owner: a step is `no undo` unless its own lines say how to undo it, and an undo
-  clause that says nothing (`Undo: TBD`, n/a, unknown, "?" or empty) is no undo (an act spec whose `Steps` is a paragraph is one step with
-  no undo); a `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
+  that ASKS the owner: an act is **reversible only in the strict `Steps` form** and nothing else is read: numbered steps, each
+  followed by its own `Undo: <instruction>` line (a real instruction: not empty, not `none`, `n/a`, `N.A.`, `not applicable`, `TBD`, `?` or nothing but punctuation) and optionally one
+  `Check:` line, one `Undo:` line per step. The form follows MARKDOWN BLOCKS: the steps are a real top-level ordered list (a step
+  written as an indented code block, four or more spaces outside a list, is no step), the `## Steps` heading appears once (a second
+  `## Steps`, or a step and its `Undo:` held apart by another heading, is not strict), and an `Undo:` line after a blank line stays
+  indented under its own step. Any other shape is NOT reversible and asks the owner (`step-without-undo`): a fenced or
+  prose step, a bullet instead of a number, a step without its `Undo:` line, an undo written on the step's own line, two `Undo:` lines,
+  an indented code block, a second `## Steps` section, an unlabelled line, a comment beside words, a line that says it cannot be undone, a missing or empty section. No word is ever read
+  as an undo: "rollback", "revert" or "restore" in a check says nothing, and only the labelled line counts. There is ONE reader:
+  the section scanner classifies every line (fence, comment, words), the validator fills `Steps` from it and the approval input
+  reads the same lines, so a fenced step cannot fill the section for one and vanish for the other. The act spec template shows the
+  form with one example (`1. Publish the announcement.` / `Check: the page shows it.` / `Undo: delete it.`), and the sentence the
+  owner and lead read is "an act is reversible only when its Steps are numbered and each step has its own `Undo: <instruction>`
+  line …; these are not in that form, so it asks you". A `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
   "none" sentinel, and a sentinel such as "None" or "No decisions" is the WHOLE sentence: "None of the templates cover it" is a decision); a
-  `Bound` that reads "none" in a list, a labelled line or a paragraph is no bound, and so is one that is no real limit ("until we know",
-  "as needed", "open-ended"): a bound is a time, a count, a cost or a named stopping event. Any task a person asked for (`askedBy: person`, or what its ask names
+  find-out's `Bound` is bounded ONLY in a strict form, and nothing else is read: the section is nothing but labelled lines, `Time: <number>
+<minutes|hours>` (required, above zero) and optionally `Money: <amount>` (`5 USD`, `$5`) or `Money: none`, at most one line per label,
+  blank lines allowed (`Time: 20 minutes` then `Money: none` on the next line). The label and the unit may be in any case, with spaces
+  around the colon; a bullet, bold, `=`, a code block (a fence on ANY line, one opened after a comment included), a comment beside words on the same line, prose ("as long as needed", "no limit", "at most 5 minutes, then ..."), a second
+  `Time` line or a missing `Time` is NOT bounded. No word around a number is ever read, and there is ONE reader: the section scanner classifies every line (fence, comment, words) and the approval input, `SpecService.write` and `SpecService.supersede` all use that one result. The find-out spec template shows the form with one
+  example, and the lead's approval sentence says "not in the Time: … form, so it asks you". Any task a person asked for (`askedBy: person`, or what its ask names
   when it has not been stamped; a child of his included) is an `owner` idea: his yes, on his agenda. A ferret's task is the agent's:
   no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A spec that names a suggestion he
-  pinned on the topic is a `mix`: the intent comes to him first. A find-out inside its stated bound runs on; with no bound the lead is
-  asked. A crossed bound (a discovery that ended at its bound, or a replacement that moved the `Bound` of an approved spec: recorded as
+  pinned on the topic is a `mix`: the intent comes to him first. A find-out whose `Bound` is in the strict form runs on; with any other `Bound` the lead is
+  asked. A crossed bound (a discovery that ended at its bound, or a replacement that changed the cap an approved spec stated, or took it away: a valid `Time:` cap that became another cap, or no cap at all (a fence, prose, a second `Time` line, no section); a spec that stated no cap has none to cross: recorded as
   `spec.boundCrossed`), a step with no undo, a hard-to-undo risk tag and a `new` decision are always his. The mitigation an emergency's
   triage made (`work.origin.kind: mitigation`) runs on whatever the idea and the topic say, and only what is hard to undo (a step with no
   undo, a data, money or hard-to-undo tag), a new decision or a crossed bound comes to him. A plan has no yes of its own.
@@ -1699,8 +1194,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
   **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
   `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
-  the normal way reaches the owner's inbox. DECLARED GAP: the topic of the request or agenda a task came from is not carried yet, because
-  Asks cannot link an ask or agenda to a task on this daemon (`AsksThreads.link` refuses); a build with no topics, or a topic that cannot
+  the normal way reaches the owner's inbox. **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own
+  read-only `readAgenda` names it, the task stores it (`topic`), and triage puts the top task's first Work block on it (`work.topic`),
+  so the owner's yes is asked there and not on the standing topic. DECLARED GAP: Asks keeps no link from an ask to a task, so one agenda
+  may carry more than one task (`AsksThreads.link` writes nothing). A build with no topics, or a topic that cannot
   be made, leaves a note and `fy task approve` as the owner says the yes. Raising is once per
   key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
   (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the
@@ -1915,13 +1412,13 @@ that stores the write, so any other commit in between (a block, a dependency, a 
 roster's holdings and that counter are one snapshot (read between two looks at the counter; a board that keeps changing is refused, `problem`: roster
 unknown). Writes in one pass are chained: each stands on the counter the one before left. A write the board moved under is reported ("the board
 changed under it") and the pass is planned again from the board as it now is, up to three passes a tick, then the next tick takes over. Nothing
-else guards them: a ferret that starts or stops, a lane file that is edited or a spend figure that moves between the read and the commit can at worst
+else guards them: a ferret that starts or stops, a spend figure that moves between the read and the commit can at worst
 make a decision that the NEXT tick corrects (a task resumed into a slot a ferret has since taken is stalled again). The fails are written BEFORE the
 stalls and resumes and take no part in the counter; the board is then read again, at the counter they left, for the writes that do.
 
-**One project never stops the planner.** Lane sets are read ONE PROJECT AT A TIME. A damaged lane file, or a money figure the scheduler cannot
+**One project never stops the planner.** Projects are read ONE AT A TIME. A damaged board file, or a money figure the scheduler cannot
 hold (a spend figure from Usage that is no whole number of micro-dollars), leaves THAT project alone for the pass: nothing starts, stalls or
-resumes there, a dependency on one of its tasks waits (whatever kind of task it is, a lane-only legacy task included), a warning names the
+resumes there, a dependency on one of its tasks waits, a warning names the
 project once, and the report lists it (`closed`, with why; `fy board plan` prints it). **Left alone is never "its slots are free":** its running
 tasks still hold their slots in the project and machine ceilings, and the scheduler is told they are not preemptible (an input set, not a filter
 on the plan), so an emergency never takes a slot from a project the pass could not read. A lead of such a project holds its slot and **lends none of it**: it
@@ -2020,160 +1517,131 @@ value stays in force meanwhile (so `dispatch: off` stays in force until the owne
 
 ## Dispatch: the board acts on its plan (Work wiring E6)
 
-The planning tick PLANS, and then a tick (never a preview) ACTS on the plan (`daemon/lib/work/dispatch.ts`) **only while `work.dispatch` is `on`**. It is the
-one place the scheduler starts ferrets, so every start is bounded:
+The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only while `work.dispatch` is `on`**. It acts through ONE mechanism, the
+**intent reconciler** (E6h-v2, `daemon/lib/work/reconciler.ts` and the pure `daemon/lib/work/intent.ts`), and the invariant it keeps is one sentence:
 
-- **THE SWITCH: `work.dispatch: off | on` in `config/board.yaml`, OFF by default** (breaker #4: eight review rounds each found new edge cases in LIVE dispatch, so
-  it ships dark and is hardened behind the switch). **Off:** the plan job plans, reports and runs the deadline sweep exactly as it did before dispatch
-  existed (a plain reading: nothing asks the takers, nothing is reserved for a run, an unheld make task is assigned in the plan, an emergency names
-  its victim), and the dispatcher starts, stops, orders and resumes NOTHING, whatever the plan says; each tick logs one line, `dispatch off`, and
-  its report says `held: dispatch off`. **On:** everything below. Turning it on starts ferrets and spends money, so it is a **loosening: held for the
+> Every dispatcher effect executes one durable per-task intent committed in the planner's revision-guarded write (revision + config digest); one pure
+> `nextStep(intent, fresh facts)` drives retry, undo and give-up; and no scheduler-launched ferret lives unless an intent or an assignee names it.
+
+- **THE SWITCH: `work.dispatch: off | on` in `config/board.yaml`, OFF by default.** It ships dark and is hardened behind the switch. **Off:** the plan job plans,
+  reports and runs the deadline sweep exactly as before dispatch existed (a plain reading), and the reconciler launches, sends, resumes and orders NOTHING.
+  The only two things that run while it is off are an intent's **undo** (a launch the board no longer wants) and the **orphan sweep**: both only ever stop
+  a ferret the scheduler itself launched. **On:** everything below. Turning it on starts ferrets and spends money, so it is a **loosening: held for the
   owner's confirmation** like a higher cap (docs/config-files.md), and `off` stays in force meanwhile; turning it off applies at once. The switch is read
-  afresh every tick. `fy board plan` and `GET /v1/board/work/plan` say `dispatch: off|on` (`dispatchMode`) first, and show what the scheduler
-  would do either way.
+  afresh at every decision. `fy board plan` and `GET /v1/board/work/plan` say `dispatch: off|on` first and show what the scheduler would do either way,
+  including each intent a tick would commit (`would commit the start of &F3`).
+- **The intent is the only source of an effect** (`work.intent` on the Work block; one latest intent per task, OPEN while it has no `outcome`):
+  `{id, kind: start|continue|lead|stop, key, ferret?, config, attempt, nextAt?, outcome?}`. The planner commits it in the SAME reversible, revision-guarded
+  chain as its stalls and resumes (at most 8 a pass; none while a spend figure it needs could not be read, none for a project the pass left alone), and
+  stores nothing a person reads. The deadline sweep commits a failed task's `stop` intent in **the write that sets `failed`**. `config` is a digest of the
+  Work config the decision read; an intent whose digest moved, or whose task no longer wants it, is **undone** (a live launch is stopped, nothing else is
+  needed). A closed intent is never reopened: the next intent has the next id, so a key is never reused.
+- **Keys.** A start is `work:<task>:<id>` (Ferrets' request id under the board plugin's principal: the same key is ONE ferret, so a crash between the
+  launch and the commit replays as the same ferret); a unit's next step is `work-next:<task>:<id>`, a lead's `work-lead:…`, a stop's `work-stop:…`. Only the
+  start key spells `work:`, **and a request id is a namespace per plugin principal (`by: 'board'` is the board's alone)**, so a ferret a person or a lead
+  started (`fy new`, a helper) can never carry it. The brief and title of a start are STABLE for a key (never the task's title, spec or lead), because
+  Ferrets binds a key to a digest of the whole request.
+- **`nextStep(intent, facts)` is pure and total**, with one step per (kind × fact) cell, and its table test lists every cell: `wait`, `launch`, `commit`,
+  `send`, `retry`, `resume`, `stopFerret`, `order`, `notify`, `undo`, `cancel`, `refuse`, `giveUp`, `close`. The reconciler reads the fresh facts every tick
+  (the task row, the roster, Ferrets' `reservationOf(key)`, the Mailbox ledger, the taker), runs at most 4 steps an intent a tick, and holds no rule of its
+  own. **A fact that cannot be read is `unknown`, and unknown is a WAIT** (a reservation it cannot read, Conversation off, an unreadable ledger): it is never
+  read as "none", so nothing is launched, re-sent, given up on or stopped on a guess. Launches, resumes, stops and orders are paced (30 s doubling to 10 min,
+  at most 5 attempts, then `gave-up` / `refused`); a send's own attempts belong to the Mailbox's ledger alone.
+- **Every effect re-checks what it stands on.** The facts a step was chosen from are read across several awaits, so right before each effect (after its last await) the
+  reconciler re-reads the task (the same open intent, still at work, no block, not past its deadline; a failed one for a stop), the carrier (live and holding nothing
+  else) and then, with no await left, the switch and the work config. A start, send, retry, resume, stop or order never runs under a switch that went off, a cap that
+  moved or a task a person changed in the meantime.
+- **The commit is one write**: it assigns the task, adds one to `work.launches` (a start or a lead taking it) and closes the intent `done`, from the row as it is read THERE:
+  the task must still be at work, open, not past its deadline and held as it was (or already by the very ferret being given it, so a helper that claimed its own task
+  before the commit landed is committed, never undone). A row a person moved meanwhile writes nothing and the next look undoes or cancels the intent. A continue intent assigns only once the
+  Mailbox says `delivered`, **and a delivered hand-over is committed whatever the work config did since** (the agent already has it); a queued or unreadable one settles before any
+  replacement is queued, so one hand-over is never queued twice under two keys.
+- **A REFUSAL IS A FACT.** A start the board cannot make (no topic lead, no project folder here, no start authority, a runtime that refused) closes the intent
+  `refused{code, why, after}` ONCE, before anything is launched. The planner reads it as a wait that **takes no place**: the task stays in the plan, stalled
+  with its reason, and the tasks behind it start. It stands until the fact it names changes (a lead appears, a folder is registered, authority is granted),
+  a person moves the task (`after` is the history seq of the reconciler's own note), or the work config moves; a runtime's own refusal stands until one of the
+  last two. A task stalled on its way back to `work` is read the same way, so a stall never flaps back into a start (N ticks, ONE write).
+- **ONE occupancy list** (`daemon/lib/work/occupancy.ts`): the assignees (a built, proven or done step whose agent is idle is marked `idle`), the live round roles
+  and the OPEN intents (a start intent holds a place by its key before the ferret exists; a continue or lead intent holds its ferret). The plan's capacity
+  count, the resume rule, a task's state and the unit steps all read this one list.
+- **The ORPHAN SWEEP** is the backstop for "no scheduler-launched ferret lives unless an intent or an assignee names it": it lists the board's own `work:` start
+  reservations (`reservationsWith`) AND the helpers it recorded itself in the commit that assigned them (`work.helpers`, kept while the ferret lives, so a reservation Ferrets has swept
+  after 7 days loses nobody), and politely stops a live one that no open intent names (its start key, or the carrier or holder it concerns) and no task holds, at most 8 a pass,
+  with ownership read again right before each stop. A launch is recorded in `work.helpers` in the step that made it (before the commit), as a `{key, ferret}` pair, so a crash between the launch and the commit still names the ferret beyond the 7 days; an open start protects only the ferret of ITS OWN key, never an older helper of the same task. A start whose reservation Ferrets has swept (it deletes by age while the helper lives on) recovers the launch from that record while its ferret is live, so a replay never launches a second ferret and the record of a live ferret is never dropped: only the sweep forgets one, once it has ended. An effect reads the task LAST, after every other read it makes: a start is admitted only while the task is still held by the ferret it was driven from, a hand-over only while the task has no block. A stop of a failed task's holder compares the holder again right before it, and a hand-over and a release of its carrier make ONE observation first: the task and every page of what the carrier holds are read at one stable board revision, with its live round roles read inside that window before and after (a board that keeps changing is no answer: nothing is sent or stopped and the intent stays open), then the task must still carry the same open intent (and not be given to the carrier), then the switch is read, and the effect is the next thing done. An undo reads the intent and the task again right before the stop: a helper that holds the task is never undone. It only ever sees keys and ferrets the scheduler launched, so it can stop nothing a person started. It runs whether dispatch is
+  on or off.
+- **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`), for a start AND for a unit's next step: keep,
+  replace, or hand to the lead. Its inputs are the holder (none, live — a lead or not —, ended) and `work.launches` (how many helpers the scheduler launched
+  for the task); it never reads the task's rounds.
+  - **A make task's rounds are never started or paused by the scheduler.** The only order the scheduler gives Loops is `stop`, for a task that FAILED. A make or
+    watch task nobody holds is not started here: its rounds or timer are the lead's own (`fy round start`) until the wave starter, so the plan says so and gives it
+    no place (stalled, code `lead`), and the tasks behind it start.
+  - **ONE capacity rule, keyed by the RUN.** `used` in a project, and on the machine, is the deduplicated LIVE ferrets the cap counts + (for every ACTIVE make run, its
+    start weight less its ferrets that are live) + the open start intents that have no ferret yet. `startFerrets` (the taker's answer, `2 + reviewers` for an
+    active run) is the weight. A taker that cannot answer makes capacity unknown for the tick ("start weights unknown, so nothing was planned").
+  - **An end somebody CHOSE is never undone.** A helper's own `fy signal done` and the owner's stop go to the lead ONCE: the planner PARKS the task in its own
+    chain (returning to the stage it left, nobody holding it) with a note saying why; the lead moves it back to `work` or assigns a helper itself.
+  - **A crash is replaced, at most 3 times** (`MAX_REPLACEMENTS`): a new start intent, the next key. The fourth crash is handed to the lead ("failed 4 times").
+- **The board sweep leaves a Work task alone only at the stages the scheduler owns** (`work` and `stalled`) **and only while dispatch is on**; while it is off
+  nothing is the scheduler's and the sweep, `closeEndedHelper`, the return to the lead and the close on `fy signal done` behave as before dispatch existed.
+- **A helper is always started with its topic's lead as `parent`** (the lead of the topic its TOP task carries), `by: 'board'`, in the task's project folder, under
+  the machine's default runtime, with a brief built from the task (`start-scheduled.ts`). The task is assigned to it and it takes its focus. A task with no lead
+  or no folder is refused (a fact, above), never started.
+- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume, **write-ahead paced**: the try is counted and the next one delayed BEFORE the resume is made, so a crash after it and a lead that ends again is one resume, never two within the backoff; Ferrets' resume takes no request id)
+  under a lead intent; a live one takes the task and is told once, best effort, after the commit. A lead that keeps CRASHING is handed back to like a helper (`holderAction`, the
+  replacement cap). A lead session is never started anew and never stopped for one task. A lead resume and a unit hand-over are guarded by the same start authority as a start.
+- **A failed task's stop is an intent too.** A deadline-failed task that a helper holds, or a make or watch task, carries a `stop` intent from the sweep's own write,
+  so a stop that throws once is retried by every later tick until it ends (the helper stop and the order of the rounds are independent: each is tried every tick, and one failing never suppresses the other), a daemon exit between the fail and the stop loses nothing, and no derivation from "what is
+  still held" is needed. A task that fails while it holds an OPEN start, continue or lead intent has it SUPERSEDED by the stop in the same write (the next id), so the stop is never
+  lost behind the intent it replaced; the old key's ferret is then named by nothing and the orphan sweep stops it. The reconciler stops the helper politely (only when Ferrets' lineage proves it is a helper and
+  not the topic's lead; a lead, or a holder it cannot classify, is told once and never stopped) and orders the task's rounds stopped through Board's hook `board.work-dispatch`
+  (Board declares it, Loops contributes the taker, which stops the active run it finds and is idempotent by `key`, and Loops ends the active rounds with the board's words). The
+  order is made whatever holds the task: a lead-held failed make task has its rounds ordered stopped first and its lead told once the order is clear. **A ferret nobody launched is
+  never stopped, except as the holder of a failed task or a unit carrier that was given up on and released** (the holder rule above is Ferrets' lineage: a helper the lead started by hand
+  that holds an overdue task is stopped; the lead and a person's session never are). The plan is made again IN THE SAME TICK once, so an emergency
+  does not wait a beat behind a failed task.
+- **EMERGENCY PREEMPTION is NOT built here (follow-up E6p).** The plan the board APPLIES pauses nothing (`ScheduleInput.preemption: false`): an emergency waits for a free slot.
+- **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the first (`kick-gate.ts`).
 
-- **A start is only ever the plan's** (`plan.assign`), from a plan the board was read for. **Nothing starts** when the plan has a `problem`
-  (the board or the roster could not be read), when `spendUnread` is set (a start costs money and the figure is unknown), for a task in `kept`
-  (stalled because its limit cannot be read) or in a project the pass left `closed`. A deadline fail, a stall and a resume never wait on this.
-- **The task is read again at the start** and must still be at `work`, not dropped, not past its deadline and not held by a live ferret.
-  The write that hands it over re-checks the row, so a close that raced the start wins (the new ferret is stopped).
-- **A start is named `work:<task>:<starts>`** (`work.starts`, how many times the scheduler has handed the task to a ferret). Ferrets makes
-  the same name ONE ferret, so a daemon that dies between the start and the write that records it replays as the same start; a later hand-over
-  (after that ferret is gone for good) is a new name. The brief and the title of a start are STABLE for a key (the task's ref and how to read it,
-  `fy task show <id>`; never its title, summary, spec or lead), because Ferrets binds a key to a digest of the whole request: a replay after the
-  task was edited must be byte-identical. A hand-over that fails, or a key that names the very ferret that stopped, spends the key
-  (`work.starts` moves on), so a start never replays into a stopped ferret.
-- **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`); the dispatcher only executes it
-  and keeps no rule about a holder in `startHelper`. Its inputs are the holder (none, live — a lead or not —, ended) and `work.starts`, and
-  **nothing about the task's rounds**; it answers exactly one of `keep`, `replace`, `hand-to-lead`. The table test lists every cell.
-  - **A make task's rounds are never started or paused by the scheduler** (round 6). The only order the scheduler gives Loops is `stop`, for a
-    task that FAILED. A make or watch task nobody holds is not started here either: its rounds or timer are the lead's own (`fy round start`) until
-    the wave starter, so the plan says so and **gives it no place**. It stays in the plan, stalled with its reason ("its rounds or timer are the
-    lead's own: nothing starts it here yet"; code `lead`), its deadline and any run reservation unchanged, and the tasks behind it start (round 7:
-    under a cap of 1 an unheld urgent make task no longer starves a normal one behind it). This is set only when a dispatcher acts on the plan;
-    a planner with none is a plain reading.
-  - **ONE capacity rule, keyed by the RUN** (round 7, replacing the per-holder weights of round 6). `used` in a project, and on the machine, is
-    (the deduplicated LIVE ferrets the cap counts, by session id) + (for every ACTIVE make run, its start weight less its ferrets that are live: the
-    holder and the roles already running) + this tick's starts. `startFerrets` (the taker's answer, `2 + reviewers` for an active run, nothing
-    for no run or one that ended) is the weight; the pending part is `ScheduleInput.rounds`, one row per run, keyed by the run's task and
-    independent of who holds the task and of whether it has children. So a role Loops has not launched yet (between two Board ticks, or between two
-    rounds) is never handed to another task, three ready children under an active run never start past the cap, and two runs that share one holder
-    each keep their own places. A lead that holds a run's task is working (it runs the rounds): it lends no slot. Nothing else adds or frees a
-    place: no hypothetical pause, no unheld assignment, no assignee slot, no parent/child shape. A taker that cannot answer makes capacity unknown for
-    the tick ("start weights unknown, so nothing was planned").
-  - **An end somebody CHOSE is never undone.** A helper's own `fy signal done` and the owner's stop (Ferrets' `endedOnPurpose`: cause
-    `completed` or `stopped`) go to the lead ONCE: the task is PARKED through Part A's `moveTo`, returning to the stage it left (`work`; a parked task
-    is nobody's phase for capacity, so no plan reads it as waiting for a slot and nothing starts on it), **nobody holds it** (the assignee clears, so
-    the lead's own move back to `work` is not read as the ended helper's end again and handed straight back), the task gets
-    a note and the lead ONE message ("assign a helper to restart its rounds", or move it back to work and the scheduler starts a new helper).
-    The lead cannot restart the rounds itself: nobody holds the task, so a real `fy round start` by the lead is refused unless it is the task's owner.
-    The old behaviour replaced every ended helper, so a helper that finished the way its brief says started a new paid ferret on the same task
-    for ever.
-  - **A crash is replaced, at most 3 times** (`MAX_REPLACEMENTS`): the scheduler starts a new helper under the next key, hands the task over and
-    writes ONE note (`<old> ended without anyone choosing it; <new> took the task`). The fourth crash goes to the lead ("failed 4 times").
-    The old ferret, if the Warden revives it, is no longer the assignee, so every board write of it is refused by authority; until it notices,
-    **two ferrets work the task** (the revived one still runs and spends): accepted, because the owner ruled replace over refuse.
-- **The board sweep leaves a Work task alone only at the stages the scheduler owns** (`work` and `stalled`) **and only while dispatch is on**. There the
-  scheduler owns the holder, so a gone helper never reads as "helper finished": `helperEnded`, `returnLead` and `helperCloseReason` answer none, and
-  `closeEndedHelper` refuses it. **While dispatch is off (the default) nothing is the scheduler's**: the sweep, `closeEndedHelper`, the return to the lead
-  and the close on `fy signal done` behave exactly as they did before dispatch existed. The switch is read afresh at every decision (`schedulerOwns`). At `spec`, `discovery`, `built` and every other stage the scheduler starts nothing, so the sweep's return-to-lead and close rules
-  apply as for any task. A task without a `work` block keeps today's sweep.
-- **A helper is always started with its topic's lead as `parent`** (the lead is the ferret of the topic its TOP task carries). Part M's lineage
-  rule reads `parent` alone, so a helper with no parent would read as a lead: a task with no lead is refused and nothing starts on it. It is
-  started `by: 'board'`, for its lead (an agent's origin: fenced out of the state home), in the task's project folder, under the machine's
-  default runtime, with a brief built from the task (`start-scheduled.ts`). The task is assigned to it and it takes its focus.
-- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume); a live one is told. A lead session is never
-  started anew and never stopped for one task.
-- **A failed make or watch task is ordered to stop.** No single ferret holds it: the one who runs its rounds or its timer takes the order through
-  Board's hook `board.work-dispatch` (Board declares it, Loops contributes the taker; Board never imports Loops). The order is
-  `{action: stop, task, project, as, kind, key, why}` and the taker must be idempotent by `key`. Loops takes it for a make task: it ends the
-  active rounds at once (every role stopped) with the board's words as the reason. A stop with no taker, or no active rounds, is not taken; a live
-  non-lead helper that holds the task is stopped like any other.
-- **EMERGENCY PREEMPTION is NOT built here (follow-up E6p).** The owner's model line is "may pause (never kill) one lower running task", but the
-  plan the board APPLIES pauses nothing (`ScheduleInput.preemption: false`, set when a dispatcher acts on it): no task is paused, stopped or resumed
-  for an emergency, an emergency waits for a free slot like any task of its rank, and no start counts on a place a pause that never happens would free
-  (round 7: both caps, a victim heavier than the emergency). `fy board plan` with no dispatcher still names who WOULD be paused. Pausing a make task is
-  two halves that are never one write (the board's helper, Loops' rounds); it ships as its own change with ONE durable pause record per task. The code
-  of the earlier rounds is kept on the branch `work/c65-e6p-preempt`.
-- **A task the sweep failed has its work stopped** (a make or watch task through the hook; a HELPER politely), and the plan is made again IN THE
-  SAME TICK (once more), so an emergency does not wait a beat behind a failed task (B12). **A session is stopped ONLY when Ferrets' lineage proves it
-  is a helper** (it has a parent) and it is not the topic's own lead; a lead, a session Ferrets cannot read and a holder nothing can classify get a
-  mailbox note and are never stopped, whether or not the task has a topic ("a lead session is never stopped for one task"). Every task a sweep fails
-  in the tick, the second sweep's included, is stopped by the pass that sees it: the bound on replanning never drops a stop.
-- **A pass starts at most 8**; the rest wait for the next plan.
-- **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the
-  first (`kick-gate.ts`), so the job never reads the open board twice back to back. The 30-second beat still runs when nobody asks.
+### Where each of the old hardening items lives now (E6h → E6h-v2)
 
-### Must fix before dispatch defaults on (E6h)
+The first executor (`dispatch.ts`, `ActGate`, `starts`/`startGeneration`/`work.delivery`, the planner's `stopping`/`delivering`/`cannotStart` derivations) was replaced
+by the reconciler above, which keeps every rule it fixed and has no gate: an effect is made from an intent that is already committed, so there is no snapshot to defer on.
 
-**Status: round-one hardening is implemented; the executor is superseded by E6h-v2 (intent reconciler) before dispatch can default on** (dispatch still ships DARK; turning it on stays the owner's held loosening). Where each lives, and what is still declared:
+| #   | What was found                                                                           | Where it is answered now                                                                                                                                                                                            |
+| --- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | closed-round reviewers counted against the reservation                                   | Loops marks each unended role of a closed round `open: false` (`board.round-roles`); the occupancy list counts every live role, deducting only open-round roles                                                     |
+| 2   | ended helpers of make and watch tasks never reached holder recovery                      | the lead-wait applies only to a genuinely unassigned make or watch task; an ended helper reaches `holderAction`                                                                                                     |
+| 3   | assignments that cannot start starve eligible work                                       | a refusal is a fact (a closed intent's outcome), read by the planner as a wait that takes no place                                                                                                                  |
+| 4   | a transient stop failure drops the stop                                                  | the sweep commits a `stop` intent in the write that fails the task; every tick retries it, paced, until it ends                                                                                                     |
+| 5   | switching the mode during a tick                                                         | the reconciler reads the switch afresh before every step and each taker; only undo and the orphan sweep run while it is off                                                                                         |
+| 6   | who may lead the scheduler to start a ferret                                             | a start needs start authority (`start-authority.ts`: the newest move into `work` that is not the scheduler's own was made by the owner, a ferret, or a `fleet.configure` caller); otherwise it is refused as a fact |
+| 7   | the hand-over to a unit's agent does not reach it, and is not retried                    | a `continue` intent sends under its key and reads the **Mailbox ledger** (the only delivery-attempt store); `unknown` waits; exhausted gives up and releases the carrier                                            |
+| 8   | a continuation bypasses readiness and the owner's limits                                 | the plan admits a continuation through the same readiness and limit rules as a start, and the planner commits it only on a readable spend figure                                                                    |
+| 9   | a continuation skips the chosen-end and replacement-cap rule                             | the planner applies `holderAction` to a unit's next step before it commits a `continue`                                                                                                                             |
+| 10  | the scheduler's unit membership differs from W2's                                        | units come from W2's complete eligible snapshot (`workAt` with `requireWhole`); units and trains keep answering with quarantine notices                                                                             |
+| 11  | agent continuity across a real completion; one agent holding two units                   | continuity uses W2's membership; a carrier is a live helper, not the lead, idle across every stage and role, reserved once per pass                                                                                 |
+| 12  | a unit's members were tried in the wrong order, and a blocked one suppressed a ready one | units are ranked by their best member and the members are tried in W2's build order; a blocked member does not suppress a ready one                                                                                 |
 
-| #   | Fixed by                                                                                                                                                                                                                                                                                                                                 | Declared edge                                                                                                                                                                                    |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Loops marks each unended role of a closed round `open: false` (`board.round-roles`); Board counts every live role toward occupancy and deducts only open-round roles from the run's weight                                                                                                                                               | a round whose `ended_at` is never written reads as open (conservative: it over-reserves nothing)                                                                                                 |
-| 2   | the lead-wait applies only to a genuinely unassigned make or watch task; an ended helper reaches the holder rule                                                                                                                                                                                                                         | none                                                                                                                                                                                             |
-| 3   | `startability` judges the same effective work stages and ended-holder candidates as the plan; a persistent refusal writes one stall and one note, takes no slot, and survives the second plan. Retiring a terminal request advances `startGeneration`, never `starts` or `launches`                                                      | the second plan runs once per tick (the existing replan bound)                                                                                                                                   |
-| 4   | the plan reports `stopping` (a failed task a live ferret still holds); every tick hands them to the dispatcher again, which re-checks holder and lineage                                                                                                                                                                                 | none                                                                                                                                                                                             |
-| 5   | every effect crosses `ActGate` after preparation: it reads the effective switch and one revision-guarded snapshot (open board, roster holdings, W2 eligibility and live roles); assignments carry that revision into the write transaction                                                                                               | any intervening board revision conservatively defers the effect to the next tick, with the reason recorded                                                                                       |
-| 6   | a paired device Gate proves lacks `fleet.configure` is recorded as `owner via limited-device`; the scheduler starts a helper only when the newest move into `work` that is not the scheduler's own was made by the owner, a ferret, the daemon for a ferret or a device with `fleet.configure`; otherwise the task waits with the reason | a move recorded BEFORE this change has no marker and reads as the owner's; an unattributable task waits                                                                                          |
-| 7   | the assignment durably stores `work.delivery` (stable generation key, message, carrier and retry state) before sending. Send, fate and retry use that same key even after `starts` changes or a daemon restart. A missing Mailbox record, including Conversation off, is retried after a minute, doubling, at most four times            | a carrier given up on is released and excluded for this assignment; its helper is stopped only when idle on every other step and role, freeing the slot for a new helper under the ordinary caps |
-| 8   | the scheduler admits continuations through the same readiness and limit rules as starts; `ActGate` rechecks current blocks, stage, holder and unit availability immediately before the assignment and each delivery effect                                                                                                               | a board revision that moves during preparation defers the effect to the next tick                                                                                                                |
-| 9   | starts and continuations use `holderAction` for chosen ends and the replacement cap; the durable helper-launch count is separate from assignment and request generations                                                                                                                                                                 | legacy rows without `launches` use their existing `starts` count until the next assignment                                                                                                       |
-| 10  | the dispatch snapshot reads the open board, holdings and W2 eligibility under one guarded revision and explicitly requires whole reads; units and trains keep answering with quarantine notices                                                                                                                                          | dispatch has no open-board fallback                                                                                                                                                              |
-| 11  | continuity uses W2’s same-project file and dependency membership, including a completed step without a dependency, without widening eligibility. A carrier is a live helper, not the topic lead, and idle across every current stage and live round role; the scheduler reserves it once per pass                                        | an idle helper in two disjoint units takes one step; the other starts a new helper                                                                                                               |
+**Declared gaps** (E6h-v2):
 
-The original findings follow as the record of what each fix answers.
+- A task that fails while dispatch is OFF gets no stop intent (nothing is the scheduler's then); a ferret it holds is left to its lead.
+- A start whose reservation ended `start_failed` (its launch never ran) is refused (`start-refused`, a fact that stands until the task is moved or the config changes): nothing is assigned and no replacement is spent. Five transient launch failures park the task the same way.
+- The hand-over retry policy (4 attempts, doubling from a minute) lives in the Board's hand-over adapter, which writes the Mailbox's ledger; the Mailbox is the only store of the attempts.
+- A real Loops replay across the taker's two steps (the runner stops its roles, then the durable end) is not exercised by the model: its taker is a fake that stops the active run it finds.
+- Switching dispatch from on to off undoes the open starts (`stop now`) and cancels continues and leads; open stops wait for it to come back on.
+- The old "tell the lead" message of a hand-back is dropped: the task is parked with a note the lead reads on the board.
+- An unreachable carrier (the Mailbox gave up) is released only when it is idle on every other step and role.
+- The orphan sweep also stops a scheduler-launched helper whose assignee a person changed: nothing names it any more (by design).
+- A task handed back after the crash cap that the lead moves back to `work` WITHOUT assigning a helper is parked again at once.
+- The live roster read at the start is the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the next plan sees it.
 
-The reviews of rounds 8 and 9 of E6 and of round 1 of W1 (GPT) found these edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders, and every other behaviour is the base's), so they are
-listed here, not fixed in E6; they are the inputs of **E6h** (the hardening that turns the default on, built with the wave starter W1, by the same author). Each has a
-named probe in the review (`reviews/3752-r8-gpt.md`, `reviews/3752-r9-gpt.md`):
-
-1. **Closed-round reviewers still count against the reservation (r8 2).** Live reviewers of a CLOSED round are subtracted from the run's weight as if they filled the
-   next round's places, so another task starts and the next round's roles then make more workers than the cap. Count earlier live roles toward occupancy and
-   deduct only the roles that fill the active round's reservation (Loops supplies the run and seat facts, or enforces the shared cap at role admission).
-2. **Ended helpers of make and watch tasks never reach holder recovery (r8 3).** A make or watch task whose stored assignee is not live reads as "unheld" and waits on
-   its lead, so a completed helper is never handed back and a crashed one is never replaced. The wait must apply only to genuinely unassigned ordered tasks.
-3. **Assignments that cannot start can still starve eligible work (r8 4).** A task the dispatcher refuses (no topic lead, no folder) or whose start Ferrets refuses with
-   a terminal `start_failed` reservation keeps getting the only assignment while startable work waits. Keep ineligible work visible without taking a place, let the same
-   tick consider the next eligible task, and reconcile or retire a terminal start key.
-4. **A transient stop failure drops the stop for ever (r8 5).** A deadline-failed task's stop that throws once is not retried on later ticks (and a daemon exit between
-   the failed write and the dispatch loses it). Persist the stop intent with the failure, or reconcile failed work that still needs stopping on later ticks, re-checking
-   the holder and its lineage so a retry never stops a lead.
-
-5. **Switching the mode during a tick (r9 1).** The planner reads the config for the plan and again for the report, and the dispatcher reads the switch again before each start, so
-   turning dispatch on or off while a tick runs can apply a plan made under the other mode (a plan made off, with no reservations, applied on; or a second start sent after
-   the switch went off). Capture the config used for the applied plan together with its reported mode, replan if the effective mode changed before application, and recheck the
-   mode before each start, stop, resume or order after an async read.
-6. **Who may lead the scheduler to start a ferret (train 10 security check).** With dispatch on, the tick starts a helper for a ready make task, and
-   a device holding only `fleet.use` can create a task or move one to `work`. Today the only governed door is the owner-held switch
-   (`work.dispatch`, a held loosening), so the scheduler's starter (`adapters/scheduled-ferrets.ts`) is named in the fleet-write STARTERS
-   table with no route. Before the default turns on, decide and enforce how a start is authorized per task (for example: the scheduler starts
-   only for a task whose move into `work` was made by the owner, a ferret, or a caller holding `fleet.configure`, as `POST /v1/rounds/:task/start` asks).
-
-7. **The hand-over to a unit's agent does not reach it, and a failed delivery is not retried (W1 r1 1; `reviews/3939-r1-gpt.md`).** The next-step message goes through `boardTell`, whose
-   Conversation adapter redirects a board nudge to the helper's LEAD, so the agent is focused but never told; and a `told` that throws still reports the step as continued and persists the
-   assignee, so no later plan retries. Use an authorized direct-to-helper delivery seam with a durable, idempotent pending delivery (or a reconcile after a failed or held one), and test the
-   production adapter path, the retry, and Conversation being unavailable.
-8. **A continuation bypasses scheduler readiness and the owner's limits (W1 r1 2).** The agent is added to the plan as a holder BEFORE the scheduler judges the step, so a step with an open block,
-   a scope with `maxRunning: 0` or a spent `usdPerDay` is still handed over, and a blocked first step suppresses a genuinely ready one behind it. Choose the unit's front from the scheduler's
-   own ready candidates (dependencies, world blocks, closed, deadline) and let the scheduler admit a named existing holder with the right incremental slot and spend accounting; dispatch only
-   accepted continuations and re-check eligibility at the hand-over.
-9. **A continuation skips E6's chosen-end and replacement-cap rule (W1 r1 3).** A step whose previous holder ended by its own `signal done`, by the owner's stop, or after the replacement cap is
-   handed to the unit's agent instead of going through `holderAction` (hand to the lead, or replace at most 3 times). Apply `holderAction` to the step's current holder and start count first, honour
-   the hand-to-lead path, and continue only when a replacement is allowed.
-10. **The scheduler's unit membership differs from W2's (W1 r1 4).** The planner derives units from the open Work tasks plus roster stand-ins, while W2's read uses the eligible set (`workAt`: plans,
-    work, built, proven and stalled; dropped and archived left out). A proven file-only bridge task joins F2 and F3 into one unit in W2 and in none for the plan, so both are assigned. Read W2's
-    authoritative eligible set on the same guarded snapshot, keep occupancy and unit membership distinct, and test the proven bridge, dropped and archived exclusions and several rows of one live ferret.
-11. **Agent continuity does not survive a real completion, and the agent is not picked from real availability (W1 r1 5).** A find-out or act task completes `work -> done`, which is in no unit, so its
-    live agent is never found and the next step starts a NEW ferret; the rule only matches `built`/`proven` (make milestones). A built make step held by the lead yields a continuation the dispatcher
-    refuses every tick and never falls back from; a `plans`-stage holder is treated as idle; one agent holding built steps of two disjoint units gets BOTH continuations in one pass. Keep the unit
-    agent across completion without changing W2's eligibility, select it from live-helper and idle facts (role and work occupancy), reserve it once per pass, and fall back to a start for a non-helper.
-
-Declared gaps: a task handed back after the crash cap ("failed 4 times") that the lead moves back to `work` WITHOUT assigning a helper is parked again at once (the lead is told once per start count: assign a helper instead); an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
-until E11 lands; a failed task whose ferret could not be stopped keeps its slot and is retried by each tick;
-the live roster read at the start is
-the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the
-next plan sees it. Realworld note: this needs a real harness, so there is no SIT; the dispatch is proved against a real store with a fake roster.
+**Proof.** `tests/unit/work/intent.test.ts` is the table of `nextStep`; `tests/unit/work/intent-model.test.ts` is a fault-injection MODEL test of the invariant (random
+ticks, commits, refusals, sender failures, switch flips, a crash at every call, a person reassigning a helper's task, the lead's session ending), asserting after every
+tick that no effect ran without its committed intent, that at quiescence every live `work:` ferret is named and nothing is left open, that a start never takes a slot the project does not
+have (the caps come from the config), that a ferret nobody launched is never stopped (switch on or off) except as the holder of a failed task or a released carrier, that a failed make
+task's rounds are ordered stopped whatever held it, and that no start or send ran twice for one intent unless a fault hid the first answer. Its fakes stop asynchronously, stop the run a taker
+finds, fail every store read and change the world (the switch, a cap, a person taking a task) between a read and the effect that stands on it, over two projects. Dispatch is proved against a real store with a fake roster; there
+is no SIT because it needs a real harness.
 
 ### One agent per unit: the wave starter (Work wiring W1)
 
@@ -2183,8 +1651,8 @@ included), and **a unit has ONE agent**: the pure rule is `daemon/lib/work/unit-
 - A **step** is a leaf Work task at `work` (or stalled on its way back to it) that no live ferret holds. A make or watch task nobody holds is no step (see the declared gap below).
 - Of the ready steps of ONE unit only the **first in the unit's build order** runs; the others wait with the stalled code `unit` ("its unit's step &F2 is built first, by the unit's
   one agent") and take no place. While a live ferret holds a step of the unit at `work`, every ready step of it waits for that one.
-- When the unit's agent has **finished its step and is still alive** (its steps are built or proving, it holds nothing at `work`), the SAME agent takes the next step: the tick hands
-  the task over (the same write, `assigned` event and `starts` + 1 as a start), tells the agent ("the next step of your unit") and focuses it, and **starts no ferret**. The plan
+- When the unit's agent has **finished its step and is still alive** (its steps are built or proving, it holds nothing at `work`), the SAME agent takes the next step: the planner commits a `continue` intent, the reconciler
+  sends "the next step of your unit" straight to the agent under the intent's key (the Mailbox ledger records it) and, once it is delivered, hands the task over (one write, the `assigned` event) and focuses it, and **starts no ferret**. The plan
   holds the step as that agent's, so it adds no place: a unit's next step never waits behind a cap its own agent is already counted in. The agent must be a live helper (Ferrets'
   lineage) and not the topic's lead; anything else is refused in words and the step stays unstarted.
 - When the agent is gone, the next step starts a new helper like any ready task. `fy board plan` shows the hand-over as "would continue &F3 with <agent>" and the report's `continues`
@@ -2275,6 +1743,7 @@ for that feature to be built before merging."_ (&I38; the design is
 shipped)`, or `merge AtomiCloud/zinc#12 first`) when it does; 2 when it cannot tell — the daemon is down or predates the gate, a task on the machine is
   unreadable (it might link the PR), or the URL is not a PR. The merger treats 2 as "do not merge". A task inside the
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
+  **A ferret's governed `gh pr merge` reads this same gate** (Pulls' one merge-order reader, `readMergeOrder`): it refuses while ANY of `waits` (a stack, a dependency, a clash) or `repoWaits` holds, saying which, before consent is asked for. The answer is typed (`free` | `held` | `unknown`, `PullsApi.mergeOrder`): a gate that cannot be read (Board rejects, or Board is there and Pulls is not, or Board is there with no gate method) is `unknown` and refuses with a sentence that says the waits could not be read, never a clear. The gate is read again before the owner's yes is spent, and once more after the claim and the merge-intent audit, and the final consent check is the very last await before the merge is sent (nothing waits between them), so a stack made while any of those waited still holds and an owner who turned merging off meanwhile is honoured. What a hold says is bounded: ten waits by name IN TOTAL (task waits and repo waits share one cap), then `and K more` counting both, and a pointer to `fy task merge-gate`, cut to 1000 characters (the count and the pointer are reserved first, so a long name is shortened and the count never is); the decision is made from the whole gate. The owner's Merge bar reads the same waits and may go on anyway.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
 "<why>"` (when the gate names a wait the board has no depends-on for, `fy task depend` it first). The owner may
   override a SHIP wait instead (that is a waiver too: the gate honours it). An owner override of any other kind (`legal-review`,
@@ -2360,26 +1829,6 @@ You changed code this turn without a task. Create one (fy task new …) or recor
 
 The check is a queued nudge, not a refusal to end the turn (`board-design.md` §7, decision 2).
 
-### The gate check
-
-A task that reaches a gate stage asks the owner through **one** agenda: the daemon puts its task ask on the agenda
-that carries the task, so there is never a task notice and a second agenda item for the same thing. A ferret that
-also raises its own item on that task makes the owner answer twice, so a second check reads the same turn end
-(`packages/daemon/src/lib/board/gate-check.ts`, `BoardGateCheck`). If the turn raised an agenda item (`fy agenda add`,
-or an `*_ask_owner` tool) that is open on a task **currently** in a gate lane, and ANOTHER open item on the same
-agenda carries that task's open ask, the ferret gets one queued message per item:
-
-```text
-&F412 already asks the owner on ^A31, which carries the task: say yours there (fy agenda answer A31 "<what you need>"), then drop ^A44: fy agenda dismiss A44
-```
-
-- **Once per item.** The send id carries the item, so a turn end seen twice is one message.
-- **A turn the check started is never checked**, so answering it cannot loop.
-- **Only on a board that is on**, and never for a sub-ferret (it raises no agenda items).
-- **When in doubt it says nothing**: no carrying agenda to point to, a task or session it cannot read, or a turn whose
-  start time is unknown sends no message.
-- Each nudge is journalled on the session as `board.gate-nudged`, with the items it named and their tasks.
-
 ## `fy task skip "<why>"`
 
 Records that this session's work needs no task — chit-chat, or the owner said not to track it — as
@@ -2404,8 +1853,6 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task show <id>`                               | print one task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fy task show <id> --yaml`                        | the editable document `fy task patch` takes back                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `fy task patch <id> --file <f\|->`                | change the task as ONE YAML or JSON document: one atomic edit ([Patch](#patch-a-task-as-one-document))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `fy task move <id> <lane>`                        | move it; `--reason` is required for a move back                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `fy task trigger <id> <event>`                    | report an external event for a task (`pr.review_approved`, `deploy.done`); the daemon moves it if a lane waits on it. A sub-ferret may run it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fy task focus <id>`                              | attribute this session's work to the task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -2415,19 +1862,15 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy board trains`                                 | which ready units merge together in each train, and why a unit waits; reads only, `--json` ([Work trains](work-trains.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `fy task clarify <id> --source`                   | append verbatim words to the original ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `fy task link`                                    | attach one `--pr`, `--branch`, `--commit` or `--doc`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `fy task assign`, `note`, `order`, `file`, `edit` | assignee, a note, manual order, expected files or folders (a clash queues the task), edit the text fields; `edit --visibility public\|private` ([Public and private tasks](#public-and-private-tasks))                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `fy task refile <id> --project`                   | move a task to another project's board; `--lane`, `--reason`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `fy board`                                        | the board; `--project <name\|all>`, `--ferret`, `--mine`, `--private`, `--all`, `--kind`, `--pr`, `--activity`, `--state`, `--closed`, `--query`, `--json`, `--md`                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `fy board lanes propose\|show\|edit`              | read or change a project's lane set; `--project`, `--rename`, `--remove`, `--into`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `fy topic tasks <topic>`                          | a topic's tasks: lanes, counts and the live to-do list ([Topics on the board](#topics-on-the-board-work-wiring-e7b))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `fy topic split <topic> <task>...`                | suggest a split: raises ONE agenda for the owner; `--title`, `--why`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `fy topic move <topic> <task>...`                 | move top tasks to `--to <topic>`: the owner, or the lead with the owner's yes (`--agenda`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy board decisions`                              | the owner's open decisions ranked by what they free; `--topic`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `fy board workflow show`                          | each lane in order as a GATE (its options and where each sends the task) or AUTO (what moves a task in); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `fy board workflow edit --lane <id>`              | make a lane a gate (`--gate "<Label>=<next\|close\|reopen\|lane:<id>>"`, up to 3) or automatic (`--auto <trigger,...>\|none`); version-checked through the lanes edit route, so a sub-ferret is refused as for `lanes edit`                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy board history`                                | what happened to tasks across a project, newest first, one line each; `--project`, `--topic`, `--before`, `--limit`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([The board is opt-in](#the-board-is-opt-in)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `fy board import`                                 | import the old task files ([board-import.md](board-import.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -2452,7 +1895,6 @@ The routes behind them, all needing the `fleet` capability at operator minimum f
 | `POST /v1/board/skip`                           | record `fy task skip`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `POST /v1/board/import`                         | run the import                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `GET /v1/board/projects`                        | list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `GET, POST /v1/board/projects/:projectId/lanes` | read, propose or edit a lane set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `GET /v1/board/projects/:projectId/needs`       | what waits on the owner in a project, as two parts the app adds up: `tasks` (the board's indexed counts of the project's to-test lanes, Work's Proving included; the one task's id; the first lane that holds one) and `asks` (the owner's open asks on the boards of the ferrets at work in the project, by the board's own rule, that no counted task stands for; the one ask), `asks: null` when the caller may not read the owner's asks (a ferret). Asks `fleet.use`; 404 for a project the registry does not know; 503 with a sentence when the count could not be made in full |
 | `GET, PUT /v1/board/projects/:projectId/switch` | read whether the project uses the board; set it (the owner only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `GET /v1/search`                                | find tasks and agenda items by any words ([work-search.md](work-search.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -2460,7 +1902,7 @@ The routes behind them, all needing the `fleet` capability at operator minimum f
 | `POST /v1/tidy/plan`                            | the calling ferret's tidy plan: what to drop, close and keep (read-only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 A write that fails answers with one of these codes: `invalid`, `not-found`, `forbidden`, `reason-required`,
-`owner-gate`, `blocked-by`, `cycle`, `unknown-lane`, `no-lane-set`, `version-conflict`.
+`blocked-by`, `cycle`, `version-conflict`.
 
 **The app reads the board one page at a time; it never reads it whole.** `GET /v1/board/find` answers one
 scope: a lane of a project (`project` + `lane`), a task's live children (`parent`) or the tasks some ferrets own or hold
@@ -2488,27 +1930,9 @@ wherever it appears ([reference-standard.md](reference-standard.md)). It is **re
 
 ## Gaps and work in flight
 
-- **Lane proposals: what is not covered yet.**
-  - A daemon or app from before waiting proposals reads a lane file without `pending` and, on its next write,
-    drops it; a later proposal can then be given a number an old, still-open task names. Its Accept takes the
-    newer content.
-  - A first proposal raised by `InferredLaneProposer` for a sub-ferret puts the task on that sub-ferret's agenda,
-    where its lead may edit the daemon's item (not answer it).
-  - An Accept on the agenda records the owner without saying it came on the admin token (`confirmedVia`), unlike
-    the lanes route.
-  - When the owner accepts, the lanes are stored first and the tasks moved after; a move that fails leaves those
-    tasks in a removed lane, with nothing that retries it.
-  - Anything running as the same user can delete a project's lane file under the state home, after which a
-    ferret's proposal for it goes live as a first one (the admin-token GAP's class: the host's user is the owner).
-
-- **`fy` cannot report a trigger yet.** The lane editor marks `pr.review_approved` and `deploy.done` as "reported
-  with fy task trigger"; until that command exists they are reported with `{ "action": "trigger" }`.
-- **`pr.review_approved` is reported, not watched.** The watcher asks GitHub for a PR's state, checks and merge,
-  not its review decision, so for now an approval is reported (`{ "action": "trigger" }`).
-- **A daemon or an app that predates the two new triggers cannot read a lane that uses one.** Its trigger list is
-  closed, so a lane set naming `deploy.done` or `pr.review_approved` fails to parse there: an older daemon reads
-  that lane file as damaged, and a cached older app cannot load the board. No template uses them; add one to a lane
-  only once every machine and app runs this release.
+- **Old board data does not read.** A board whose state was written before lane sets were retired (task rows with no `work` block, lane
+  files under `<home>/board/lanes`, lane-proposal and `gate:` asks, the `answered` map of `state/board/answers.json`) is not mapped
+  on read: wipe the board state of that machine ([board-import.md](board-import.md)).
 
 - **Only `&F412` is a link in a task's text, and it is not proved.** The task detail sits outside any session and draws
   its text with the Board's own `taskProse` (`packages/plugins/board/app/views/prose.tsx`), not through a reference

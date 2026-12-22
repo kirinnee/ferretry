@@ -6,6 +6,7 @@ import type { ProjectsClient } from '../lib/client.ts';
 import { activeProjectFerrets, projectFerrets } from '../lib/ferrets.ts';
 import { projectPath, projectsPath } from '../lib/paths.ts';
 import { ProjectGone } from '../features/archive/project-gone.tsx';
+import { useFolderPresence } from '../features/move-folder/use-folder-present.ts';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
 import { type FerretsPhase, FerretsTab } from '../features/project-page/ferrets-tab.tsx';
 import { FilesTab } from '../features/project-page/files-tab.tsx';
@@ -25,12 +26,15 @@ function ProjectDetailView({
   client,
   daemon,
   project,
+  projects,
   onNavigate,
   onBack,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
   readonly project: ProjectInfo;
+  /** Every project on this daemon: a ferret belongs to the one that holds its folder, not only to the one rooted there. */
+  readonly projects: readonly ProjectInfo[];
   readonly onNavigate: (to: string) => void;
   readonly onBack: (to: string) => void;
 }) {
@@ -48,11 +52,16 @@ function ProjectDetailView({
   const read = useFerretRoster(client, offered.selected === 'ferrets' || offered.selected === 'files');
   const reading: FerretsPhase =
     read.ferrets === null ? (read.failure === null ? 'unread' : 'failed') : read.failure === null ? 'ready' : 'stale';
-  const set = useMemo(() => (read.ferrets === null ? [] : projectFerrets(project.path, read.ferrets)), [project, read]);
+  const set = useMemo(
+    () => (read.ferrets === null ? [] : projectFerrets(project, projects, read.ferrets)),
+    [project, projects, read],
+  );
   const active = useMemo(() => activeProjectFerrets(set), [set]);
   // The project's settings file: whether its setup was finished (the banner) and the runtime a start begins with. Read
   // once; closing the steps reads it again, so the banner goes as soon as the setup is done.
   const settings = useProjectSettings(client, project.id);
+  // Read here, once, for the notice that offers the move AND the header's Start (which has no folder to start in while it is missing).
+  const folder = useFolderPresence(client, project.id, project.path);
   const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
   // A saved link or a clone changes the project record, so the registry is read again and the list re-renders from the daemon's word.
   const onAccountsSaved = (): void => {
@@ -72,6 +81,9 @@ function ProjectDetailView({
         daemon={daemon}
         project={project}
         runtime={runtime}
+        boardOffered={offered.boardOffered}
+        folder={folder.presence}
+        onCheckFolderAgain={folder.reload}
         onNavigate={onNavigate}
         onBack={onBack}
       />
@@ -80,6 +92,7 @@ function ProjectDetailView({
         daemon={daemon}
         project={project}
         settings={settings}
+        folder={folder}
         onChanged={onAccountsSaved}
         onNavigate={onNavigate}
       />
@@ -107,7 +120,7 @@ function ProjectDetailView({
             client={client}
             daemon={daemon}
             project={project}
-            ferret={reading === 'ready' || reading === 'stale' ? (set[0] ?? null) : null}
+            ferrets={reading === 'ready' || reading === 'stale' ? set : []}
             onNavigate={onNavigate}
           />
         )}
@@ -165,6 +178,7 @@ export function ProjectDetailPage({
       client={client}
       daemon={daemon}
       project={project}
+      projects={projects.projects}
       onNavigate={navigate}
       onBack={back}
     />

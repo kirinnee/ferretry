@@ -10,6 +10,7 @@
  * queue, and says so only when the pane shows it there.
  */
 
+import { SEND_NOW_CHORDS, type SendNowChord } from '@ferretry/core-ferrets/contract';
 import {
   composerHoldsOtherText,
   composerInput,
@@ -58,6 +59,11 @@ const DEFAULTS = {
   queueKeySettleMs: 300,
 } as const;
 
+/** Whether `keys` is exactly one of the chords a harness may name (`SEND_NOW_CHORDS`). */
+function isSendNowChord(keys: readonly string[]): boolean {
+  return SEND_NOW_CHORDS.some(chord => chord.length === keys.length && chord.every((key, at) => key === keys[at]));
+}
+
 /** A message could not be put into the pane's queue, and the message says which half failed. */
 class PaneQueueError extends Error {
   constructor(message: string) {
@@ -96,7 +102,9 @@ export class TmuxPaneQueue {
    * had just gone idle would be reported as `queued`, and the caller would wait at a turn boundary
    * for a message the harness consumed seconds earlier.
    */
-  async queue(session: string, text: string): Promise<PaneQueueOutcome> {
+  async queue(session: string, text: string, sendNow?: SendNowChord): Promise<PaneQueueOutcome> {
+    // Checked before ANY key: a chord that is not one a harness may name is never pressed (a lone `C-s` stashes the draft).
+    if (sendNow !== undefined && !isSendNowChord(sendNow)) throw new PaneQueueError('that is not a send-now chord');
     const { evidence, chip } = await this.fill(session, text);
     // Somebody typed beside the payload after the fill: Enter would queue their words with it (B144).
     const before = await captureFrame(this.tmux, session);
@@ -117,15 +125,23 @@ export class TmuxPaneQueue {
         `the message was typed into tmux session ${session}, and other text joined it in the composer before Enter; Enter was not pressed`,
         1,
       );
-    const submitted = await this.tmux.sendKey(session, 'Enter').then(
-      () => true,
-      () => false,
-    );
+    // A harness that names a send-now chord sends with it, as ONE key press (never Enter, and never a lone key of it): the
+    // text leaves the composer, the running turn is cut and the message starts the next one.
+    const submitted =
+      sendNow === undefined
+        ? await this.tmux.sendKey(session, 'Enter').then(
+            () => true,
+            () => false,
+          )
+        : await this.tmux.sendKeys(session, sendNow).then(
+            () => true,
+            () => false,
+          );
     if (!submitted) throw new PaneQueueError(`tmux could not submit into the queue of session ${session}`);
     await this.sleep(this.settings.submitSettleMs);
     let frame = await captureFrame(this.tmux, session);
     // Tab moves a selection in a prompt that came up meanwhile: it is pressed only at an undialogued pane.
-    if (needsQueueKey(frame, text, evidence) && !blockedByDialog(frame.visible)) {
+    if (sendNow === undefined && needsQueueKey(frame, text, evidence) && !blockedByDialog(frame.visible)) {
       await this.tmux.sendKey(session, 'Tab');
       await this.sleep(this.settings.queueKeySettleMs);
       frame = await captureFrame(this.tmux, session);

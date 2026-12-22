@@ -86,6 +86,8 @@ export interface CleanUpStartRequest {
 }
 
 export interface CleanUpPorts {
+  /** The shared machine hold, checked before a runtime probe can launch a harness. */
+  startHeld(): boolean;
   inventory(): Promise<PackInventory>;
   runtime(name: string): Promise<CleanUpRuntime | undefined>;
   probeSettings(): Promise<PackConfig['probe']>;
@@ -152,6 +154,7 @@ export class CleanUpService {
    * none — a default is not the owner's to build on).
    */
   async start(request: PackCleanUpRequest): Promise<PackCleanUpStart> {
+    if (this.ports.startHeld()) return refused('The machine is busy; try again in a few minutes. Nothing was started.');
     const home = this.ports.home;
     if (home === undefined) return refused(NO_CLEAN_UP_FOLDER);
     const mode = request.mode ?? 'clean-up';

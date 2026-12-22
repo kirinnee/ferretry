@@ -531,6 +531,10 @@ export interface FleetCredentialsServiceDeps {
   readonly status: CredentialStatusReader;
   /** The display email of one login, when the harness recorded one. */
   email(source: CredentialEmailSource): Promise<string | undefined>;
+  /** The two ids a Claude login's account file records for its account (non-secret), when it records both. Absent where nothing reads them. */
+  accountIds?(
+    source: CredentialEmailSource,
+  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
   /** The organisation type a Claude login's account file records (non-secret), when it does. Absent where nothing reads it. */
   organizationType?(source: CredentialEmailSource): Promise<string | undefined>;
   /** This machine's name, as the sign-out sentence says it. */
@@ -756,6 +760,19 @@ export class FleetCredentialsService {
       );
     }
     return await this.checkForLaunch(id);
+  }
+
+  /**
+   * The two account ids this login signs a Claude ferret in as, from the login's own account file (`LoginKind.account`):
+   * `undefined` for a login with no such file (a key, a token, a proxy, Codex) or one that cannot be read.
+   */
+  async accountIds(
+    id: string,
+  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined> {
+    const source = this.deps.catalog.emailSource(await this.deps.catalog.entry(id));
+    return source === undefined || this.deps.accountIds === undefined
+      ? undefined
+      : await this.deps.accountIds(source).catch(() => undefined);
   }
 
   /**

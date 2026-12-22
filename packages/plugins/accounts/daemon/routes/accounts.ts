@@ -6,6 +6,7 @@
  *
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
+import type { AccountsHealth } from '../../contract/routes/health.ts';
 import { createHash } from 'node:crypto';
 import {
   CAPABILITIES,
@@ -60,6 +61,7 @@ import {
   PutAccountRequestSchema,
   PutSignInRequestSchema,
   RemovedTwoFactorKeySchema,
+  GeneratePasswordRequestSchema,
   RenameAccountRequestSchema,
   type RecipeStep,
   type SignInId,
@@ -69,6 +71,7 @@ import {
   type TwoFactorId,
   TwoFactorIdSchema,
   TwoFactorSeedConfirmingSchema,
+  searchAccounts,
   TwoFactorSeedSavedSchema,
   TwoFactorSeedStagedSchema,
   TwoFactorSeedStageViewSchema,
@@ -82,8 +85,10 @@ import {
   AccountDefaultsFileBroken,
   AccountSwitchNeedsRule,
   AccountSwitchUnknown,
+  AccountSwitchArchived,
 } from '../lib/account-defaults.ts';
-import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
+import type { AccountVault } from '../lib/account-vault.ts';
+import { type AccountDirectory, type AccountListing, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity, signInTrees } from '../lib/identity-graph.ts';
 import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';
@@ -122,6 +127,7 @@ export interface RecipeMasking {
 
 /** Everything these routes need, already built. */
 export interface AccountRoutesDeps {
+  readonly health?: { read(): Promise<AccountsHealth> };
   /** Management only: it seals and never opens. */
   readonly accounts: AccountDirectory;
   readonly recipes?: RecipeMasking & {
@@ -168,6 +174,7 @@ const STORE_STATUS: Readonly<Record<SecretStoreError['failure'], number>> = {
 
 const LOGIN_STATUS: Readonly<Record<LoginEntryError['refusal'], number>> = {
   unknown_login: 404,
+  account_archived: 409,
   login_exists: 409,
   label_required: 400,
   no_such_field: 400,
@@ -249,8 +256,12 @@ function pathStageId(call: Call): TwoFactorStageId {
 }
 
 /** The listing as a route may answer it: every recipe and proposal masked at READ time, or left out (S78, I133). */
-async function servedAccounts(accounts: AccountDirectory, recipes: RecipeMasking | undefined): Promise<AccountListing> {
-  const listing = await accounts.list();
+async function servedAccounts(
+  accounts: AccountDirectory,
+  recipes: RecipeMasking | undefined,
+  archived: 'hide' | 'include' = 'hide',
+): Promise<AccountListing> {
+  const listing = archived === 'include' ? await accounts.listAll() : await accounts.list();
   if (recipes !== undefined) return await recipes.scrubbedAccounts(listing);
   return {
     accounts: listing.accounts,
@@ -267,9 +278,18 @@ async function servedSignIn(signIn: SignInSummary, recipes: RecipeMasking | unde
   return bare;
 }
 
-async function listAccounts(accounts: AccountDirectory, recipes: RecipeMasking | undefined): Promise<ApiResponse> {
+async function listAccounts(
+  accounts: AccountDirectory,
+  recipes: RecipeMasking | undefined,
+  show: { readonly archived: 'hide' | 'include' | 'only'; readonly q: string },
+): Promise<ApiResponse> {
   try {
-    return jsonResponse({ v: 1, health: 'ready', ...(await servedAccounts(accounts, recipes)) } satisfies AccountList);
+    const listing = await servedAccounts(accounts, recipes, show.archived === 'hide' ? 'hide' : 'include');
+    const kept = listing.accounts.filter(account => show.archived !== 'only' || account.archived === true);
+    const found = searchAccounts({ accounts: kept, signIns: listing.signIns }, show.q);
+    const ids = new Set(found.map(account => account.id));
+    const signIns = listing.signIns.filter(signIn => ids.has(signIn.account));
+    return jsonResponse({ v: 1, health: 'ready', accounts: found, signIns } satisfies AccountList);
   } catch (error) {
     if (!(error instanceof SecretStoreError)) throw error;
     return jsonResponse({
@@ -479,8 +499,18 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     // worked, every username and place. A ferret reads `/v1/accounts/hint` instead.
     'GET /v1/accounts': async (call: Call) => {
       ownerOnly(call, 'list the accounts');
-      return await listAccounts(accounts, deps.recipes);
+      // The owner's list: `?archived=include|only` shows archived accounts (the default hides them), `?q=` searches
+      // names, labels, tags, kinds and hosts and never a value.
+      const archived = call.request.query.get('archived')?.[0];
+      return await listAccounts(accounts, deps.recipes, {
+        archived: archived === 'include' || archived === 'only' ? archived : 'hide',
+        q: call.request.query.get('q')?.[0] ?? '',
+      });
     },
+    'GET /v1/accounts/health': owned('see account health', async () => {
+      if (deps.health === undefined) throw new ApiError(503, 'Account health is unavailable.', 'health_unavailable');
+      return await deps.health.read();
+    }),
     'GET /v1/accounts/hint': async (call: Call) =>
       jsonResponse(await accountHint(deps, call.request.query.get('site')?.[0] ?? '', callingSession(call))),
     // WHERE EACH ACCOUNT LIVES (W-124 U8): the graph's edges joined to their sign-ins. The owner's view, like the listing it
@@ -628,6 +658,7 @@ export function accountRoutes(deps: AccountRoutesDeps) {
               return jsonResponse((await defaults.setSwitch(id, value)) satisfies AccountSwitchesView);
             } catch (error) {
               if (error instanceof AccountSwitchUnknown) throw new ApiError(404, error.message, 'unknown_login');
+              if (error instanceof AccountSwitchArchived) throw new ApiError(409, error.message, 'account_archived');
               if (error instanceof AccountSwitchNeedsRule) throw new ApiError(409, error.message, 'rule_required');
               if (error instanceof AccountDefaultsFileBroken)
                 throw new ApiError(409, error.message, 'defaults_file_invalid');
@@ -639,6 +670,37 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     'PUT /v1/accounts/:id': owned('change an account', async call => {
       const id = pathAccountId(call);
       return await accounts.putAccount(id, await parseBody(call.request, PutAccountRequestSchema));
+    }),
+    // A PASSWORD MADE IN THIS DAEMON (W4-1a): sealed as the account's current one, the old one kept in history. The answer is its
+    // length and whether a site rule shaped it: the value never leaves the vault. A ferret is refused before the body is read.
+    'POST /v1/accounts/:id/password/generate': owned('make a new password', async call => {
+      const id = pathAccountId(call);
+      return await accounts.generatePassword(id, await parseBody(call.request, GeneratePasswordRequestSchema));
+    }),
+    // WHEN EACH OLD PASSWORD WAS REPLACED and who used this one, where and when: names and times, never a value.
+    'GET /v1/accounts/:id/history': owned(
+      'see the history of an account',
+      async call => await accounts.historyOf(pathAccountId(call)),
+    ),
+    // ARCHIVE (W3-1): hides the account from ferrets and the default list. Only ever narrows, so no passkey; the switch is
+    // stepped down first so no path leaves it Use automatically. Unarchive returns it to Ask first and refuses if that
+    // step-down cannot be written: it must never come back automatic.
+    'POST /v1/accounts/:id/archive': owned('archive an account', async call => {
+      const id = pathAccountId(call);
+      await deps.defaults?.stepDown(id).catch(() => undefined);
+      return await accounts.archive(id);
+    }),
+    'POST /v1/accounts/:id/unarchive': owned('unarchive an account', async call => {
+      const id = pathAccountId(call);
+      try {
+        await deps.defaults?.stepDown(id);
+      } catch (error) {
+        if (error instanceof AccountDefaultsFileBroken) throw new ApiError(409, error.message, 'defaults_file_invalid');
+        if (error instanceof AccountDefaultsNotWritten)
+          throw new ApiError(409, error.message, error.outcome === 'held' ? 'held_for_owner' : 'conflict');
+        throw error;
+      }
+      return await accounts.unarchive(id);
     }),
     'POST /v1/accounts/:id/rename': owned('rename an account', async call => {
       const id = pathAccountId(call);

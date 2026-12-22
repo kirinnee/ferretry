@@ -139,6 +139,8 @@ function fakeAcp(
     async records(_ferret, limit) {
       return (options.records ?? RECORDS).slice(-limit);
     },
+    written: async () => undefined,
+    recordFile: async (ferret: string) => `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
     draft: ferret =>
       options.draft === undefined ? undefined : { id: `${ferret}:${options.draft.block}`, text: options.draft.text },
   };

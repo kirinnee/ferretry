@@ -113,7 +113,8 @@ describe('the mirror and the Tail host over a real bus', () => {
     expect(rows()).toBe(8);
     const afterCrash = rig.files.reads.slice(readsBefore).filter(read => read.file === FILE);
     const bytesOf4 = lines(1, 4).length;
-    expect(afterCrash.every(read => read.from >= bytesOf4)).toBe(true);
+    // A saved offset is trusted over its last line, read again with the data: the read may start that line early, never earlier.
+    expect(afterCrash.every(read => read.from >= bytesOf4 - lines(4, 4).length)).toBe(true);
     const reading = listen(mirror.feed);
     await catchUp();
     await reading.stop();

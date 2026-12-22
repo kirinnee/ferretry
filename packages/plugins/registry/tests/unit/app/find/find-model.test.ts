@@ -10,6 +10,7 @@ import {
   isNarrowed,
   listChips,
   listLines,
+  PHONE_COPY_NOTE,
   resultsSummary,
 } from '../../../../app/features/find/find-model.ts';
 import { RegistryFindQuerySchema } from '../../../../contract/index.ts';
@@ -85,6 +86,24 @@ describe('a row', () => {
 });
 
 describe('lists', () => {
+  it('says how old a list from this phone’s saved copy is, or only where it is from when no age is known', () => {
+    expect(
+      listLines(
+        [
+          list('a', { name: 'Alpha', note: PHONE_COPY_NOTE, readAt: '2026-12-20T09:00:00Z' }),
+          list('b', { name: 'Beta', note: PHONE_COPY_NOTE }),
+        ],
+        NOW,
+      ),
+    ).toEqual(['Alpha: From the copies on this device, checked 3 hours ago.', 'Beta: From the copies on this device.']);
+  });
+
+  it('marks a row whose item is not saved on this phone, and only that row', () => {
+    expect(findRow(item(1), 'list-only').badges).toContain('Not saved on this device');
+    expect(findRow(item(1), 'saved').badges).not.toContain('Not saved on this device');
+    expect(findRow(item(1)).badges).not.toContain('Not saved on this device');
+  });
+
   it('chips every list, and keeps a chosen list that has gone so it can be left', () => {
     expect(listChips([list('mine'), list('mcp')], 'all').map(chip => chip.key)).toEqual(['all', 'mine', 'mcp']);
     expect(listChips([list('mine')], 'gone').map(chip => chip.key)).toEqual(['all', 'mine', 'gone']);

@@ -104,6 +104,18 @@ function fixture(withParts = true) {
 }
 
 describe('signed package installs', () => {
+  test('lists a receipt removed through its provider as removed instead of installed', async () => {
+    const subject = fixture();
+    const preview = await subject.service.preview('machine', await request(identity, item(), { scope: 'machine' }));
+    await subject.service.apply(
+      'machine',
+      { previewId: preview.previewId, secretBindings: { TOOL_LOGIN: null } },
+      GOVERNANCE,
+    );
+    expect((await subject.inner.list()).installs[0]?.removed).toBeUndefined();
+    subject.providers.get('test.program')!.status = async () => 'removed';
+    expect((await subject.inner.list()).installs[0]?.removed).toBe(true);
+  });
   test('a signed code plugin is refused at preview and apply through the public address door', async () => {
     const subject = fixture();
     const target = { scope: 'machine' } as const;
@@ -652,3 +664,30 @@ describe('signed package installs', () => {
     ).toBe(false);
   });
 });
+
+test.each(['plugin', 'trusted-part'] as const)(
+  'a public registry manifest refuses %s even when the package claims a private origin',
+  async mode => {
+    const subject = fixture();
+    if (mode === 'trusted-part') {
+      const provider = subject.providers.get('test.program')!;
+      const prepare = provider.prepare;
+      provider.prepare = async input => {
+        const prepared = await prepare(input);
+        return { ...prepared, view: { ...prepared.view, trustedSourceOnly: true } };
+      };
+    }
+    const input = await request(identity, item(mode === 'plugin' ? 'plugin' : 'tool'), { scope: 'machine' });
+    const { crypto } = await import('../../support/registry-fixtures.ts');
+    const { signRegistryManifest } = await import('../../support/registry-crypto.ts');
+    const signed = await signRegistryManifest(crypto, identity, {
+      ...input.signedManifest.manifest,
+      visibility: 'public',
+    });
+    if (!signed.ok) throw new Error(signed.reason);
+    await expect(subject.service.preview('machine', { ...input, signedManifest: signed.value })).rejects.toMatchObject({
+      code: 'registry_not_installable',
+    });
+    expect(subject.state.size).toBe(0);
+  },
+);

@@ -69,7 +69,9 @@ function fromEvents(
       continue;
     }
     if ('ignored' in read) continue;
-    records.push(...read.records);
+    // Every record of a line says where the line is: where it starts in the file and its own bytes.
+    const place = { via: 'transcript' as const, offset: input.from + line.offset, length: line.length };
+    records.push(...read.records.map(record => ({ ...record, source: place })));
     proofs.push(...read.proofs);
     if (read.working === true) working = read.at;
     if (read.usage !== undefined) usage = read.usage;

@@ -30,7 +30,7 @@ export interface ApprovedCopies {
   /** Writes the files under `<id>/<hash>/` and answers the folder's absolute path. */
   write(id: string, hash: string, files: FileSet): Promise<FencedPath>;
   /** Reads a copy back, to prove at boot that it still hashes to its name. */
-  read(id: string, hash: string): Promise<FileSet | undefined>;
+  read(id: string, hash: string, options?: { readonly strict: true }): Promise<FileSet | undefined>;
   /** The absolute path of a copy's folder. */
   dir(id: string, hash: string): FencedPath;
   /** Keeps the BUILT file of one half of a copy, beside it and named by the copy's hash: the bytes that run or are served, byte for byte. */

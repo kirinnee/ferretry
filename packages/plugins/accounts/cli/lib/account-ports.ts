@@ -1,8 +1,11 @@
 import type { DaemonCaller } from '../shell.ts';
 import type {
+  ImportPreview,
   AccountList,
   AccountLookAlike,
   AccountHintList,
+  GeneratedPassword,
+  GeneratePasswordRequest,
   AccountSummary,
   AddSignInRequest,
   AddTwoFactorKeyRequest,
@@ -27,6 +30,8 @@ export interface IAccountGateway {
   /** Create the account or change the fields named; a password travels IN here and nowhere else. */
   putAccount(id: string, body: PutAccountRequest): Promise<AccountSummary>;
   renameAccount(id: string, to: string): Promise<AccountSummary>;
+  /** The daemon makes a password and keeps it as the current one. The answer is its length, never the value. */
+  generatePassword(id: string, body: GeneratePasswordRequest): Promise<GeneratedPassword>;
   removeAccount(id: string): Promise<RemovedAccount>;
   /** Fold `from` into `id`: its sign-ins and 2FA keys move; the daemon refuses different seeds or an overlapping place. */
   merge(id: string, from: string): Promise<AccountSummary>;
@@ -44,6 +49,8 @@ export interface IAccountGateway {
   /** A 2FA key with no value (sms, email, push, security key, an authenticator only the owner holds). */
   addFactor(account: string, body: AddTwoFactorKeyRequest): Promise<TwoFactorKeySummary>;
   removeFactor(account: string, factor: string): Promise<RemovedTwoFactorKey>;
+  /** Stages an export file's text on the daemon and answers its preview (names, hosts, flags; never a value). */
+  stageImport(text: string): Promise<ImportPreview>;
 }
 
 /**
@@ -69,5 +76,5 @@ export interface AccountPorts {
   readonly prompt: IAccountPrompt;
   /** Whether stdin and stdout are a terminal a person is typing at. */
   readonly interactive: boolean;
-  readonly readRecipe: (file: string) => Promise<string>;
+  readonly readRecipe: (file: string, limitBytes?: number) => Promise<string>;
 }

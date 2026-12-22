@@ -1,3 +1,4 @@
+import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
 import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
@@ -13,14 +14,19 @@ import {
   MintedExchangeRequestSchema,
   MintsFile,
   CredentialPlacementSchema,
+  EVERY_TERMINAL_READER,
+  EveryTerminalFile,
   type OutboundHttpRequest,
   OutboundHttpRequestSchema,
   RedactionSources,
   ProfileSecrets,
+  SecretScopes,
   SecretsChanged,
   type SecretName,
+  type SecretScope,
   SecretUseRequestSchema,
   type SecretUseCommand,
+  type SecretUseBoundary,
   type SecretUseRefusal,
   type SecretUseResult,
   type VaultApi,
@@ -35,6 +41,10 @@ import { kernelSealedFiles } from './adapters/secrets/kernel-sealed-files.ts';
 import { KernelSecretChildRunner } from './adapters/secrets/kernel-secret-child-runner.ts';
 import { FileSecretDocumentStore } from './adapters/secrets/file-secret-document-store.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
+import { keychainFinder } from './adapters/secrets/keychain-finder.ts';
+import { placedKeyFiles } from './adapters/secrets/placed-key-files.ts';
+import { KeyPlacement } from './lib/secrets/key-placement.ts';
+import { keyDoctor } from './lib/secrets/key-doctor.ts';
 import { FileSecretKey, WebCryptoSecretCipher } from './adapters/secrets/webcrypto-secret-cipher.ts';
 import { buildInputs } from './inputs.ts';
 import type { AccountId, TwoFactorId } from './lib/inputs/borrowed.ts';
@@ -44,7 +54,8 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
-import { type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
+import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
+import { admitUse, hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -64,6 +75,7 @@ import { type SecretCloneIdentitySource, SecretExportService, SecretImportServic
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
+import { callerOf, isPlainName, lookupFor, resolveSecret, type SecretCaller } from './lib/secrets/resolve.ts';
 import { DeclaredMaskSource } from './lib/secrets/mask-source.ts';
 import { combinedValues, SecretRedactor } from './lib/secrets/redaction.ts';
 import { savedRedaction } from './lib/secrets/saved-redaction.ts';
@@ -103,7 +115,19 @@ const PHONE_APPROVAL_RAISERS: readonly string[] = ['browsers', 'terminals'];
 export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
-    const files = kernelSealedFiles(kernel.state);
+    const sealedFiles = kernelSealedFiles(kernel.state);
+    // Where the key rests (a keychain where there is one, the file otherwise): the store, the cipher and every sealed
+    // document read "the key file" through this and follow the key with no change of their own.
+    const placement = new KeyPlacement({
+      files: sealedFiles,
+      hasSealedDocuments: () => key.hasSealedDocuments(),
+      keychain: keychainFinder({
+        paths: kernel.paths,
+        spawn: kernel.spawn,
+        daemonId: kernel.identity.daemonId,
+      }),
+    });
+    const files = placedKeyFiles(sealedFiles, placement);
     const store = new FileSecretDocumentStore(files);
     const key = new FileSecretKey(files);
     const cipher = new WebCryptoSecretCipher(key);
@@ -140,15 +164,22 @@ export default implementDaemon(manifest, {
       const state = ferretStates.get(ferret);
       return state === 'stopped' || state === 'gone';
     };
-    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded });
+    // The project a ferret was started in, asked of Ferrets (which stamped it) and of nobody else. Absent, unavailable or
+    // throwing: no project, so the caller reaches the machine's secrets only (docs/secrets.md › Scopes).
+    const projectOf = async (ferret: string): Promise<string | undefined> => {
+      if (ctx.hooks.declaredProvider(SecretScopes, 'ferrets') === undefined) return undefined;
+      const provider = ctx.hooks.provider(SecretScopes, 'ferrets');
+      return provider === 'unavailable' ? undefined : await provider.projectOf(ferret);
+    };
+    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
+    const limits = new ConfigSecretLimits(kernel.config);
+    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded, projectOf, limits });
     // The operator's `secretEnvironment` recipes are `config/vault.yaml` (`VaultConfigFile`), read on every use so an
     // edit lands without a restart; the one adapter is both the recipe source and the listing's references, so the two
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered
     // by those ports yet, so the listing shows the recipes' only.
     const recipes = new ConfigSecretRecipes(() => kernel.config.file(VaultConfigFile)?.secretEnvironment ?? {});
-    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
-    // A refusal is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
-    const limits = new ConfigSecretLimits(kernel.config);
+    // A refusal of a limit is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
     const limitRefusals: LimitRefusals = {
       refused: event => {
         void ctx.needs.gate
@@ -162,13 +193,14 @@ export default implementDaemon(manifest, {
           .catch(() => undefined);
       },
     };
+    const programProof = new KernelProgramProof(kernel.paths);
     const uses = new SecretUseService(
       vault,
       new KernelSecretChildRunner(kernel.spawn, kernel.clock),
       environments,
       recipes,
       masks,
-      { limits, proof: new KernelProgramProof(kernel.paths), refusals: limitRefusals },
+      { limits, proof: programProof, refusals: limitRefusals },
     );
     const mints = new MintLedger({
       read: async () => {
@@ -181,6 +213,46 @@ export default implementDaemon(manifest, {
         if (!done.ok) throw new Error('the mint ledger could not be written');
       },
     });
+    // The names the owner marked "In every terminal": their own file, read afresh at every use (never a value).
+    const everyTerminal = new EveryTerminalMarks(
+      {
+        read: async () => {
+          const read = await kernel.state.read(EveryTerminalFile);
+          if (!read.ok) throw new Error('the every-terminal marks could not be read');
+          return read.value;
+        },
+        update: async change => {
+          const done = await kernel.state.update(EveryTerminalFile, current =>
+            change(current ?? { format: 1, names: [] }),
+          );
+          if (!done.ok) throw new Error('the every-terminal marks could not be written');
+        },
+        // A damaged file is removed (which clears the damage note) and a fresh empty document written in its place.
+        reset: async () => {
+          await kernel.state.remove(EveryTerminalFile);
+          await kernel.state.write(EveryTerminalFile, { format: 1, names: [] });
+        },
+      },
+      // A mark names a MACHINE secret: a stored scoped key (a hand-edited marks file) is never opened, so no scope is read.
+      async name => (isPlainName(name) ? await vault.openEntry(name) : undefined),
+      // A terminal is an unrestricted shell: a secret with ANY limit (or limits that cannot be read) is never given to one.
+      name => hasAnyLimit(limits, name),
+      // Said once per name, by name, never a value: the open still goes ahead without it (docs/secrets.md › In every terminal).
+      // ONE bounded record PER name (a secret name is at most 64 characters, so a batch never overflows a field and each
+      // pause is its own row in the journal, never folded into another's).
+      names => {
+        for (const name of names)
+          void ctx.needs.gate
+            .audit({
+              event: auditKind('secrets.used'),
+              actor: { kind: 'host' },
+              subject: name,
+              outcome: 'refused',
+              detail: { action: 'every-terminal-paused', name, why: 'has limits' },
+            })
+            .catch(() => undefined);
+      },
+    );
     const authorizer = new OutboundProviderAuthorizer(
       vault,
       new KernelOutboundTransport(kernel.fetch, kernel.clock),
@@ -218,12 +290,31 @@ export default implementDaemon(manifest, {
       }
     };
 
+    const callerFor = async (ferret: string | undefined): Promise<SecretCaller> => await callerOf(ferret, projectOf);
+    // A name that resolved from a narrower scope than the machine is written to the security log by NAME and SCOPE, never a value.
+    const auditScope =
+      (action: string, event: 'secrets.used' | 'secrets.changed', ferret?: string) =>
+      (name: string, scope: SecretScope): void => {
+        void ctx.needs.gate
+          .audit({
+            event: auditKind(event),
+            actor: { kind: 'host' },
+            subject: name,
+            outcome: 'succeeded',
+            detail: ferret === undefined ? { action, scope } : { action, scope, ferret },
+          })
+          .catch(() => undefined);
+      };
+
     const run = async (
       command: SecretUseCommand,
-      _ferret?: FerretId,
+      ferret?: FerretId,
+      boundary?: SecretUseBoundary,
     ): Promise<Result<SecretUseResult, SecretUseRefusal>> => {
       try {
-        return ok(await uses.run(command));
+        return ok(
+          await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used', ferret), boundary),
+        );
       } catch (error) {
         if (error instanceof SecretUseError) return err(error.refusal);
         if (error instanceof UnknownSecretError) return err('unknown_secret');
@@ -237,13 +328,32 @@ export default implementDaemon(manifest, {
     const mintChildEnvironment = async (
       env: Readonly<Record<string, string>>,
       requester: string | undefined,
+      ferret: string | undefined,
       refuseSubscriptionLogin?: boolean,
+      program?: string,
     ): ReturnType<VaultApi['childEnvironment']> => {
       // ONE reading of the caller's object: the PATH judged for a secret reference is the PATH that is resolved.
       const asked: Readonly<Record<string, string>> = Object.freeze({ ...env });
-      const values = await vault.values();
+      // The ferret's own view: its ferret scope, its project's and the machine's, the narrowest winning.
+      const caller = await callerFor(ferret);
+      const noted = auditScope('launch', 'secrets.used', ferret);
+      const held = await vault.values();
+      const values = lookupFor(held, caller, noted);
       const resolved = launchEnvironment(asked, values);
       if (!resolved.ok) return err({ unknown: resolved.unknown });
+      // EACH RESOLVED SECRET'S OWN PROGRAM LIMIT, against the program this launch runs: the stored key the name resolved
+      // to for THIS caller (a ferret's, a project's or the machine's) is what is asked, as a use asks it.
+      let admittedKeys: readonly string[] | undefined;
+      if (program !== undefined) {
+        const keys: string[] = [];
+        for (const name of secretsNamedBy({ secrets: [], env: asked })) {
+          const found = resolveSecret(name, caller, held);
+          if (found.kind === 'resolved') keys.push(found.key);
+        }
+        const admission = await admitUse(limits, programProof, limitRefusals, keys, program);
+        if (admission.kind === 'refused') return err({ unknown: [], code: 'secret_limited', sentence: admission.why });
+        admittedKeys = keys;
+      }
       // Classify only inside the sealed Vault -> child path, regardless of variable or provider.
       if (refuseSubscriptionLogin === true) {
         const referenced = Object.values(asked).flatMap(raw => {
@@ -259,29 +369,45 @@ export default implementDaemon(manifest, {
         environments.mint(resolved.value, {
           ...(requester === undefined ? {} : { requester }),
           pathFromSecret: namesSecret(asked.PATH),
+          ...(admittedKeys === undefined ? {} : { admittedKeys }),
         }),
       );
     };
+    // The launch's admission, ASKED AGAIN with the program that is about to run: the harness's program is read again at
+    // the final start, so one that changed since (a new path, another install) is judged against the same secrets' limits
+    // BEFORE the sealed handle is opened. The same decision as the first admission; a refusal is a sentence, never a value.
+    const stillAdmitted: VaultApi['stillAdmitted'] = async (env, program) => {
+      const keys = environments.admittedKeysOf(env);
+      if (keys === undefined) return undefined;
+      const admission = await admitUse(limits, programProof, limitRefusals, keys, program);
+      return admission.kind === 'refused' ? admission.why : undefined;
+    };
     const childEnvironment = async (
-      _ferret: FerretId,
+      ferret: FerretId,
       env: Readonly<Record<string, string>>,
       refuseSubscriptionLogin?: boolean,
-    ): ReturnType<VaultApi['childEnvironment']> => await mintChildEnvironment(env, undefined, refuseSubscriptionLogin);
+      program?: string,
+    ): ReturnType<VaultApi['childEnvironment']> =>
+      await mintChildEnvironment(env, undefined, ferret, refuseSubscriptionLogin, program);
 
     // Kernel-only `${secret:NAME}` lookup: an unreadable store raises, answered as `unknown`.
     // No route, tool or other plugin receives this resolver.
     const secretResolver: SecretResolver = {
-      resolve: async name => (await vault.values()).get(name as SecretName),
+      // The kernel resolves a plugin's OWN configured secret: the machine's, whoever the plugin later serves.
+      resolve: async name => lookupFor(await vault.values(), {}).get(name),
       // The secret's own host limit on the kernel's own send path (and `resolve`, which names no host).
       mayGoTo: (name, host) =>
-        host === undefined
-          ? refuseUnnamedHost(limits, limitRefusals, name as SecretName)
-          : refuseHost(limits, limitRefusals, name as SecretName, host.toLowerCase()),
+        !isPlainName(name)
+          ? 'a stored key is not a secret name'
+          : host === undefined
+            ? refuseUnnamedHost(limits, limitRefusals, name as SecretName)
+            : refuseHost(limits, limitRefusals, name as SecretName, host.toLowerCase()),
     };
 
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
     const copyRunner = new KernelSecretChildRunner(kernel.spawn, kernel.clock, undefined, true);
     const full: VaultApi = {
+      maskOwnerCode: code => values.hold('owner-reveal', code, 'owner reveal', 120),
       names: async () => await directory.list(),
       has: async name => (await directory.list()).some(secret => secret.name === name),
       put: async (name, value) => {
@@ -290,11 +416,14 @@ export default implementDaemon(manifest, {
       },
       // A core caller's create-only write is not recorded: the ledger is for what a non-core plugin placed itself.
       putNew: async (name, value) => {
+        if (!isPlainName(String(name))) throw new Error('a stored key is not a secret name');
         const written = await directory.putNewIdentified(name, value);
         if (written.kind === 'stored') changed();
         return written.kind;
       },
       remove: async name => {
+        // A removed secret takes its "In every terminal" mark with it (first: a failed removal then only tightens).
+        await everyTerminal.forget(name);
         const removed = await directory.remove(name);
         if (removed) changed();
         return removed;
@@ -307,6 +436,7 @@ export default implementDaemon(manifest, {
         placement?: CredentialPlacement,
       ): Promise<AuthorizedOutcome> => await authorizer.send(name, hostAllowlist, request, placement),
       childEnvironment,
+      stillAdmitted,
       raiseInput: async (ferret, raise) => {
         try {
           return ok(await inputs.service.raiseForFerret(ferret, raise));
@@ -369,6 +499,35 @@ export default implementDaemon(manifest, {
       },
     };
 
+    /**
+     * "In every terminal": the marked secrets as one open's environment, for Terminals alone. The security log gets one
+     * record per open that carried any (the NAMES, never a value); a refusal is logged too, naming the secret that
+     * could not be had. A log that cannot be written never decides the open.
+     */
+    const everyTerminalEnvironment: NonNullable<VaultApi['everyTerminalEnvironment']> = async () => {
+      // The FINAL check comes first and nothing is awaited after it: the record below says what was actually delivered, so a
+      // name the check withheld gets only its pause record (said by the check itself) and never a `succeeded` one.
+      const outcome = everyTerminal.settle(await everyTerminal.environment());
+      const names = outcome.ok
+        ? Object.keys(outcome.value)
+        : outcome.error.kind === 'missing'
+          ? [outcome.error.name]
+          : [];
+      // One bounded record per name given (a refusal with no name is one record of its own). Written without being awaited,
+      // so a slow or failing log neither decides the open nor lets a limit saved meanwhile outlast the final check.
+      for (const name of outcome.ok ? names : names.length > 0 ? names : [undefined])
+        void ctx.needs.gate
+          .audit({
+            event: auditKind('secrets.used'),
+            actor: { kind: 'host' },
+            subject: name ?? 'every-terminal',
+            outcome: outcome.ok ? 'succeeded' : 'refused',
+            detail: { action: 'every-terminal', ...(name === undefined ? {} : { name }) },
+          })
+          .catch(() => undefined);
+      return outcome;
+    };
+
     /** The names a runtime's profile references, from Runtimes (the hook's one provider); none when it is off or fails. */
     const profileReferences = async (runtime: string): Promise<ReadonlySet<string>> => {
       try {
@@ -387,6 +546,8 @@ export default implementDaemon(manifest, {
       neederId: string,
       name: SecretName,
     ): Promise<{ readonly write: string; readonly value: string } | undefined> => {
+      // A STORED KEY is never a name: refused before the store is opened, so a scoped entry cannot be read as a plugin's mint.
+      if (!isPlainName(name)) return undefined;
       const opened = await vault.openEntry(name);
       return opened !== undefined && (await mints.mintedBy(neederId, name, opened.write)) ? opened : undefined;
     };
@@ -409,6 +570,8 @@ export default implementDaemon(manifest, {
       );
       if (!request.success || !placed.success) return { kind: 'refused' };
       const secret = String(name);
+      // A stored key is never a name: refused before any limit is read for it.
+      if (!isPlainName(secret)) return { kind: 'refused' };
       // A name the needer only CREATED (`putNew`) is never placed: it may add and take back such a key, not use it.
       if (!isMintedSecret(needer, secret)) return { kind: 'refused' };
       let parsed: URL;
@@ -486,8 +649,8 @@ export default implementDaemon(manifest, {
      */
     const apiFor = (needer: Needer): VaultApi => {
       // Every needer's handles name it as their requester (`searchPathOf`), the core ones included.
-      const ownChildEnvironment: VaultApi['childEnvironment'] = async (_ferret, env, refuseSubscriptionLogin) =>
-        await mintChildEnvironment(env, needer.id, refuseSubscriptionLogin);
+      const ownChildEnvironment: VaultApi['childEnvironment'] = async (ferret, env, refuseSubscriptionLogin, program) =>
+        await mintChildEnvironment(env, needer.id, ferret, refuseSubscriptionLogin, program);
       if (isCoreNeeder(needer)) return { ...full, childEnvironment: ownChildEnvironment };
       // The phone approval's reach is by name: the service that looks (Accounts) and the tools that raise (Browsers, Terminals).
       // Every other needer is handed none of it, so a plugin cannot read a page's number or the prompt of
@@ -500,6 +663,7 @@ export default implementDaemon(manifest, {
         raisePhoneApproval,
         captureCommand,
         maskCopy,
+        maskOwnerCode,
         pageTakenOver,
         pageNoticed,
         inputOpen,
@@ -508,9 +672,11 @@ export default implementDaemon(manifest, {
       } = full;
       return {
         ...rest,
-        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
+        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy, maskOwnerCode } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
+        // Terminals alone opens terminals and jobs, so it alone is handed the marked secrets' environment.
+        ...(needer.id === EVERY_TERMINAL_READER ? { everyTerminalEnvironment } : {}),
         ...(needer.id === PHONE_APPROVAL_LOOKER
           ? { pushNumber, observeTerminal, terminalLook, tainted, inputOpen }
           : {}),
@@ -546,6 +712,8 @@ export default implementDaemon(manifest, {
           ? {
               putNew: async (name: SecretName, value: string) => {
                 const secret = String(name);
+                // A stored key is never a name: refused before anything is created or recorded as this plugin's mint.
+                if (!isPlainName(secret)) throw new UndeclaredSecretError(needer, secret, 'write');
                 const written = await directory.putNewIdentified(secret as SecretName, value);
                 if (written.kind === 'exists') {
                   await auditCreate(needer.id, secret, 'refused');
@@ -593,13 +761,13 @@ export default implementDaemon(manifest, {
           : {}),
         // Every narrowed call reads what the caller passed ONCE, into plain data of its own, checks that copy and uses
         // only that copy: a getter on the caller's object cannot show a declared value to the check and another to the use.
-        run: async (asked, ferret) => {
+        run: async (asked, ferret, boundary) => {
           const command = SecretUseRequestSchema.parse(asked);
           const program = command.command[0];
           if (program === undefined || !mayRunProgram(needer, program))
             throw new UndeclaredProgramError(needer, program ?? '');
           if (!secretsNamedBy(command).every(name => mayUseSecret(needer, name))) return err('unknown_secret');
-          return await full.run(command, ferret);
+          return await full.run(command, ferret, boundary);
         },
         authorizeFetch: async (name, hostAllowlist, request, placement) => {
           const secret = String(name);
@@ -616,11 +784,11 @@ export default implementDaemon(manifest, {
             placed?.data,
           );
         },
-        childEnvironment: async (ferret, asked, refuseSubscriptionLogin) => {
+        childEnvironment: async (ferret, asked, refuseSubscriptionLogin, program) => {
           const env = SecretUseRequestSchema.shape.env.parse({ ...asked });
           const refused = secretsNamedBy({ secrets: [], env }).filter(name => !mayUseSecret(needer, name));
           if (refused.length > 0) return err({ unknown: refused });
-          return await ownChildEnvironment(ferret, env, refuseSubscriptionLogin);
+          return await ownChildEnvironment(ferret, env, refuseSubscriptionLogin, program);
         },
         ...(needer.permissions.profileSecrets === true
           ? {
@@ -633,7 +801,8 @@ export default implementDaemon(manifest, {
                   name => !mayUseSecret(needer, name) && !granted.has(name),
                 );
                 if (refused.length > 0) return err({ unknown: refused });
-                return await ownChildEnvironment('runtime-check' as FerretId, env);
+                // Not a ferret's start: the machine's secrets only.
+                return await mintChildEnvironment(env, needer.id, undefined);
               },
             }
           : {}),
@@ -641,8 +810,22 @@ export default implementDaemon(manifest, {
     };
 
     return {
+      doctor: { 'vault-key': keyDoctor(() => placement.report()) },
       routes: {
-        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, limits, changed }),
+        'POST /v1/secrets/reveal': secretRevealRoute(ctx.needs.gate, new SecretOwnerReveal(store, cipher)),
+        ...secretRouteHandlers({
+          directory,
+          references: recipes,
+          uses,
+          imports,
+          exports,
+          everyTerminal,
+          limits,
+          changed,
+          callerFor,
+          projectOf,
+          scopeNoted: auditScope,
+        }),
         ...inputs.routes,
       },
       tools: { ...inputs.tools },
@@ -658,9 +841,15 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         'ferrets.changed': async ({ ferret, state, gone }) => {
+          const wasGone = ferretStates.get(ferret) === 'gone';
           if (gone === true) ferretStates.set(ferret, 'gone');
           else if (state !== undefined) ferretStates.set(ferret, state);
-          if (await ferretEnded(ferret as FerretId)) await inputs.service.sessionEnded(ferret);
+          if (await ferretEnded(ferret as FerretId)) {
+            await inputs.service.sessionEnded(ferret);
+            // A ferret's own secrets end with it, except the ones the owner kept: only on a FINAL end (it left Ferrets' live
+            // list), once. A `stopped` ferret can resume, and a restart stops every ferret before it revives, so a stop keeps them.
+            if (!wasGone && gone === true && (await directory.dropFerret(ferret)) > 0) changed();
+          }
         },
         // The owner's dismissal of an input card ends its request: a wake-up only, the truth is the answers feed.
         'asks.v2.changed': async () => await inputs.drainAnswers(),

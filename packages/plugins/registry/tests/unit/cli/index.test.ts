@@ -49,6 +49,33 @@ describe('fy registry / fy member', () => {
     expect(Object.keys(harness().verbs).toSorted()).toEqual(manifest.actions.cli.map(verb => verb.verb).toSorted());
   });
 
+  test('fy registry site asks the daemon to make the files, and writes nothing without a folder', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fy-site-verb-'));
+    try {
+      const preview = {
+        registryId: REGISTRY_ID,
+        namespace: 'io.github.kirin',
+        files: [{ path: 'v0.1/servers', text: '{"servers":[]}\n' }],
+        leftOut: [],
+        servers: 0,
+        carriedOnlyBySignedFile: 0,
+      };
+      const { run, sent, err, out } = harness({
+        'GET /v1/registries': registryList(),
+        'POST /v1/registry-site/preview': preview,
+      });
+      expect(await run('registry site', [REGISTRY_ID], { out: dir })).toBe(1);
+      expect(err.at(-1)).toContain('--namespace');
+      expect(await run('registry site', [REGISTRY_ID], { namespace: 'io.github.kirin', out: dir, yes: true })).toBe(0);
+      expect(sent.map(call => call.route)).toContain('POST /v1/registry-site/preview');
+      expect(await readFile(join(dir, 'v0.1', 'servers'), 'utf8')).toBe('{"servers":[]}\n');
+      expect(out.join('\n')).toContain('Nothing was uploaded');
+      expect(await run('registry site', [])).toBe(2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('a verb missing its positionals answers 2 with its usage, and sends nothing', async () => {
     const { run, err, sent } = harness();
     expect(await run('registry rename', ['only-one'])).toBe(2);
@@ -176,4 +203,21 @@ describe('BlockQrEncoder', () => {
     for (const line of compact) expect(Array.from(line)).toHaveLength(modules);
     expect(large[0]).toBe('█'.repeat(modules * 2));
   });
+});
+
+test('public on/off and link use the public owner routes', async () => {
+  const { run, sent, out } = harness({
+    'GET /v1/registries': registryList(),
+    'PUT /v1/registries/:id/visibility': registry({ visibility: 'public' }),
+    'GET /v1/registries/:id/public-link': { link: 'https://app.example/registry#v1', notice: 'Relay notice.' },
+  });
+  // Publishing needs a passkey a terminal cannot give: "on" is refused with where to go, and sends nothing.
+  expect(await run('registry public', [REGISTRY_ID, 'on'])).toBe(1);
+  expect(await run('registry public', [REGISTRY_ID, 'off'])).toBe(0);
+  expect(await run('registry link', [REGISTRY_ID])).toBe(0);
+  expect(sent.filter(call => call.route === 'PUT /v1/registries/:id/visibility').map(call => call.init)).toEqual([
+    { params: { id: REGISTRY_ID }, body: { visibility: 'members' } },
+  ]);
+  expect(out.join('')).toContain('Public sharing stopped');
+  expect(out.join('')).toContain('https://app.example/registry#v1');
 });

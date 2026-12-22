@@ -2,7 +2,7 @@ import { optionalElement, requiredElement, requiredTarget } from './act-target.t
 import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
-import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
+import { loginEvidenceSource, recogniseLogin, unreadableFacts } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
 import { pageOf, PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
@@ -30,7 +30,7 @@ import {
   type BrowserPageLifecycleReply,
   type BrowserPageLifecycleRequest,
 } from '../../contract/wire/page-lifecycle.ts';
-import { type BrowserElementTarget, browserReadModeOf } from '../../contract/wire/target.ts';
+import { type BrowserElementTarget, browserReadModeOf, cappedBrowserScale } from '../../contract/wire/target.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
@@ -1145,9 +1145,13 @@ export class BrowserSessionService implements BrowserSubsystem {
         return await run.driver.forward(pageId);
       case 'reload':
         return await run.driver.reload(pageId);
-      case 'resize':
-        run.viewports.set(pageId, { width: action.width, height: action.height });
-        return await run.driver.resize(pageId, { width: action.width, height: action.height });
+      case 'resize': {
+        // Lowered to the pixel cap here too, so the status says what the page is really drawn at; a screen that asked for 1 sends nothing.
+        const scale = cappedBrowserScale(action.width, action.height, action.scale);
+        const viewport = { width: action.width, height: action.height, ...(scale > 1 ? { scale } : {}) };
+        run.viewports.set(pageId, viewport);
+        return await run.driver.resize(pageId, viewport);
+      }
       case 'human-activity': {
         const snapshot = await run.driver.location(pageId);
         return { ...snapshot, actedPageId: pageId };
@@ -1294,7 +1298,17 @@ export class BrowserSessionService implements BrowserSubsystem {
     return {
       login: async names => {
         const read = await run.driver.evaluate(pageId, { source: loginEvidenceSource(names) });
-        return recogniseLogin(JSON.parse(read.text ?? 'null'));
+        try {
+          return recogniseLogin(JSON.parse(read.text ?? 'null'));
+        } catch {
+          // A reply the daemon cannot parse whole (clipped, or not JSON) is a refusal, never a page that showed nothing:
+          // the step is kept as "rules unreadable" so no password is generated from an older recipe or a default.
+          const where = await run.driver.inputDocument(pageId).catch(() => undefined);
+          const origin = where?.origin === undefined ? undefined : URL.parse(where.origin)?.origin;
+          return origin === undefined || where?.host === undefined
+            ? undefined
+            : unreadableFacts(`${origin}/`, where.host);
+        }
       },
       pairingState: async () => await this.pairingStateOf(run, pageId),
       document: async () =>

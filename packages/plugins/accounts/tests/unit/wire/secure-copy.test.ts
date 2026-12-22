@@ -11,9 +11,6 @@ import {
   CopyMetaSchema,
   CopyNameSchema,
   CopyOriginSchema,
-  CopyPlanApproveSchema,
-  CopyPlanItemSchema,
-  CopyPlanSchema,
   CopyRouteFromSchema,
   CopyRouteToSchema,
   CopySourceSchema,
@@ -152,7 +149,7 @@ describe('the secure copy schemas never hold a value', () => {
   });
 });
 
-describe('pasting, rules and plans', () => {
+describe('pasting and rules', () => {
   it("should name a rule's ends by program, origin or exact secret name, and nothing looser", () => {
     should(CopyRouteFromSchema.safeParse({ kind: 'command', program: '/usr/bin/gh' }).success).be.false();
     should(
@@ -160,6 +157,13 @@ describe('pasting, rules and plans', () => {
     ).be.false();
     should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'vercel_token' }).success).be.false();
     should(CopyRouteToSchema.safeParse({ kind: 'secret' }).success).be.false();
+    should(
+      CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scope: 'project', scopeId: 'shop' }).success,
+    ).be.true();
+    // A place is its scope AND its id; one without the other, or the machine spelled out, is not a rule.
+    should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scope: 'project' }).success).be.false();
+    should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scopeId: 'shop' }).success).be.false();
+    should(CopyRouteToSchema.safeParse({ kind: 'secret', name: 'TOKEN', scope: 'machine' }).success).be.false();
     should(CopyRouteToSchema.safeParse({ kind: 'terminal', program: 'vercel' }).success).be.true();
     should(
       PasteRuleCreateSchema.safeParse({
@@ -170,19 +174,11 @@ describe('pasting, rules and plans', () => {
     ).be.false();
   });
 
-  it('should hold a plan to its item cap and its words to one bounded line', () => {
-    const item = {
-      from: { kind: 'command', program: 'gh' },
-      to: { kind: 'terminal', program: 'vercel' },
-      why: 'token',
-    };
-
-    should(CopyPlanItemSchema.safeParse({ ...item, why: 'two\nlines' }).success).be.false();
-    should(CopyPlanItemSchema.safeParse({ ...item, why: 'x'.repeat(141) }).success).be.false();
-    should(CopyPlanApproveSchema.safeParse({ items: [10] }).success).be.false();
+  it('should refuse a paste rule that still carries a plan key: the rule shape has no plan field', () => {
+    should(Object.keys(PasteRuleSchema.shape)).not.containEql('plan');
   });
 
-  it("should give a rule, a plan and an input request's source no field for a value", () => {
+  it("should give a rule and an input request's source no field for a value", () => {
     const VALUE_LIKE = /^(value|values|token|secret|text|content|data|raw|padded|stdout|digest)$/iu;
     const names = (schema: z.ZodType): string[] => {
       const found: string[] = [];
@@ -196,7 +192,7 @@ describe('pasting, rules and plans', () => {
       return found;
     };
 
-    for (const schema of [PasteRuleSchema, CopyPlanSchema, PasteRuleCreateSchema])
+    for (const schema of [PasteRuleSchema, PasteRuleCreateSchema])
       should(names(schema).filter(name => VALUE_LIKE.test(name))).eql([]);
   });
 });
@@ -284,6 +280,12 @@ describe('a staged paste rule (^A244)', () => {
       'a field on https://vercel.com',
     );
     should(secureCopy.pasteToWords({ kind: 'secret', name: 'VERCEL_TOKEN' })).equal('the secret VERCEL_TOKEN');
+    should(secureCopy.pasteToWords({ kind: 'secret', name: 'TOKEN', scope: 'project', scopeId: 'shop' })).equal(
+      'the secret TOKEN in project shop',
+    );
+    should(secureCopy.pasteToWords({ kind: 'secret', name: 'TOKEN', scope: 'ferret', scopeId: 'abc' })).equal(
+      'the secret TOKEN for ferret abc',
+    );
     should([until(86_400), until(3 * 86_400), until(3_600), until(2_700), until(61), until(60)]).deepEqual([
       'For 1 day from approval',
       'For 3 days from approval',

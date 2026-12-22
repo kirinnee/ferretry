@@ -1241,3 +1241,34 @@ describe('a ferret the owner drives: only the owner’s list, only while idle', 
     should(second.toTell).eql([dialog]);
   });
 });
+
+describe('dialog keys share the conditional live launch', () => {
+  for (const mode of ['auto', 'interactive'] as const)
+    for (const later of ['idle', 'held', 'typing', 'unknown'] as const)
+      it(`rechecks ${mode} screen state inside the key queue (${later})`, async () => {
+        const screen = SCREENS.find(value => value.rule === 'claude-chrome-notice')!;
+        const fake = fakePane(screen);
+        let inside = false;
+        const launches: string[] = [];
+        const { clear } = stand(
+          {
+            ...fake.ports,
+            frame: async () => ({ ...(await fake.ports.frame())!, launch: 'launch-1' }),
+            key: async (id, key, stillOn, only) => {
+              should(only).not.equal(undefined);
+              launches.push(only!.launch);
+              inside = true;
+              if (!(await only!.confirm())) return false;
+              const live = await fake.ports.frame();
+              return live !== undefined && stillOn(live) && (await fake.ports.key(id, key));
+            },
+          },
+          BUILT_IN,
+          { screenState: async () => (inside ? later : 'idle') },
+        );
+        const result = await clear.clear([watched(screen, 'claude', mode)]);
+        should(launches).eql(['launch-1']);
+        should(fake.state.pressed).eql(later === 'idle' ? ['Escape'] : []);
+        should(result.cleared).equal(later === 'idle' ? 1 : 0);
+      });
+});

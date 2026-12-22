@@ -41,8 +41,12 @@ interface ReadOptions {
   /** The chosen voice's id. */
   readonly voiceId?: string | null;
   readonly rate?: number;
+  /** The reading restarts the one being said (it holds that reading's unsaid words again): see `SpeakRequest.restarts`. */
+  readonly restarts?: boolean;
   /** The longest the reading runs, in seconds; null for no limit. Absent: one minute. */
   readonly maxSeconds?: number | null;
+  /** Voice mode: only a `<voice>` block of the markdown is said; a reply with none says nothing. */
+  readonly voiceOnly?: boolean;
 }
 
 export interface ReadAloudDeps {
@@ -164,10 +168,12 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
       const rate = clampSpeechRate(options.rate ?? deps.rate?.() ?? DEFAULT_SPEECH_RATE);
       const reading = speakableSegments(markdown, {
         maxCharacters: readingCapForSeconds(rate, options.maxSeconds === undefined ? 60 : options.maxSeconds),
+        ...(options.voiceOnly === true ? { voiceOnly: true } : {}),
       });
       const segments = reading.segments.map(segment => segment.text);
       if (segments.length === 0) {
-        speaking().stop();
+        // A reading with nothing to say never cuts the machine's voice off the one before it (voice mode queues readings, it replaces none).
+        if (attached === null) speaking().stop();
         set({ ...IDLE, key });
         return;
       }
@@ -195,7 +201,14 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
         voiceNote: machine === null ? voiceNote(voice) : null,
       });
       const live = (): boolean => mine === token;
-      const request: SpeakRequest = { segments, rate, voice, language };
+      const request: SpeakRequest = {
+        segments,
+        rate,
+        voice,
+        language,
+        key,
+        ...(options.restarts === true ? { restarts: true } : {}),
+      };
       const handle = (viaMachine: boolean) => (event: SpeakerEvent) => {
         if (!live()) return;
         switch (event.type) {

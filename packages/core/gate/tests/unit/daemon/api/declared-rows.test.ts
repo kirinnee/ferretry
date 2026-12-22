@@ -76,7 +76,6 @@ describe('download links', () => {
 describe('narrowing', () => {
   /** The 5.0 spelling of every route G128a–G128i names (each is tested by the plugin that serves it). */
   const NARROWING_ROUTES = [
-    'POST /v1/ferrets/:ferretId/task-plans/:planId/revoke', // plan revoke
     'POST /v1/sign-in-rules/:id/narrow', // sign-in rule narrow
     'DELETE /v1/sign-in-rules/:id', // sign-in rule revoke
     'POST /v1/accounts/:id/sign-in-rules/revoke', // sign-in rules revoked for an account
@@ -127,13 +126,14 @@ describe('the --open redirect page', () => {
 });
 
 describe('the start doors', () => {
-  test('promptsAsUse sits on exactly the doors that start a ferret, always on the fleet.configure grant', async () => {
+  test('promptsAsUse sits on exactly the doors that start a ferret (fleet.configure) and the one door that makes a password (secrets.configure)', async () => {
     const { declaredRoutes } = await import('../support.ts');
     const marked = [...(await declaredRoutes())]
       .filter(([, route]) => (route.capability as { promptsAsUse?: true } | undefined)?.promptsAsUse === true)
       .map(([key, route]) => ({ key, capability: route.capability?.capability, axis: route.capability?.axis }));
     // The board task Start is also served under its former path: one door, one descriptor.
     expect(marked.map(row => row.key).sort()).toEqual([
+      'POST /v1/accounts/:id/password/generate',
       'POST /v1/board/cards/:cardId/start',
       'POST /v1/board/tasks/:taskId/start',
       'POST /v1/ferrets',
@@ -143,9 +143,49 @@ describe('the start doors', () => {
     ]);
     for (const row of marked)
       expect({ capability: String(row.capability), axis: row.axis }).toEqual({
-        capability: 'fleet',
+        capability: row.key === 'POST /v1/accounts/:id/password/generate' ? 'secrets' : 'fleet',
         axis: 'configure',
       });
+  });
+});
+
+describe('making a password (W4-1a)', () => {
+  const GENERATE = 'POST /v1/accounts/:id/password/generate';
+
+  test('a paired owner device that is unlocked is served with per-act confirmation off, asked a passkey with it on, and never past a missing grant; a ferret is refused', async () => {
+    const generate = await declaredRoute(GENERATE);
+    expect(generate.capability).toEqual(cap('secrets', 'configure', { promptsAsUse: true }));
+    expect(generate.caller).toBe('person');
+
+    const w = world();
+    w.enrol('locked', FULL_DEVICE_GRANTS, false);
+    w.enrol('phone');
+    expect(admit(w, generate, { device: 'locked', method: 'POST' }).outcome).toBe('401 unlock_required');
+    // Unlocked, no proof held, per-act confirmation off (the default): admitted, as a plain use would be.
+    expect(admit(w, generate, { device: 'phone', method: 'POST' }).outcome).toBe('admitted');
+    // Per-act confirmation on: the passkey is asked, and a held proof serves it.
+    w.policy = perAct;
+    expect(admit(w, generate, { device: 'phone', method: 'POST' }).outcome).toBe('403 grant_step_up_required');
+    w.stepUps.grant({ deviceId: 'phone', appSession: 's-phone' });
+    expect(admit(w, generate, { device: 'phone', method: 'POST' }).outcome).toBe('admitted');
+
+    // The grant is never waived: a device without secrets.configure is refused whatever it prompts.
+    w.policy = DEFAULT_GATE_CONFIG;
+    w.enrol('narrow', { ...FULL_DEVICE_GRANTS, secrets: { use: true, configure: false } });
+    expect(admit(w, generate, { device: 'narrow', method: 'POST' }).outcome).toBe('403 grant_device_not_granted');
+
+    // A device holding NO proof at all (unlock off for it, per-act confirmation off): the Gate holds the unlock to be the
+    // step-up (access's `held`), so it is admitted here; with confirmation on it is asked, and a held proof serves it.
+    w.enrol('bare');
+    w.unlockOff.add('bare');
+    expect(admit(w, generate, { device: 'bare', method: 'POST' }).outcome).toBe('admitted');
+    w.policy = perAct;
+    expect(admit(w, generate, { device: 'bare', method: 'POST' }).outcome).toBe('403 grant_step_up_required');
+    w.policy = DEFAULT_GATE_CONFIG;
+
+    // The owner's own gate: a ferret is refused before the body is read; the owner at the machine is served.
+    expect(admit(w, generate, { ...ferretCall, method: 'POST' }).outcome).toBe('403 owner_only');
+    expect(admit(w, generate, { bearer: ADMIN, arrival: local(), method: 'POST' }).outcome).toBe('admitted');
   });
 });
 

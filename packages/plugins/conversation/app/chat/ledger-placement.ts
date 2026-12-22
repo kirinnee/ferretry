@@ -204,7 +204,42 @@ const distance = (entry: TranscriptEntry, record: LedgerSendRecord, texts: Reado
 interface Wearing {
   readonly worn: ReadonlyMap<number, LedgerSendRecord>;
   readonly inside: ReadonlySet<string>;
+  /** A worn row that is SEVERAL of the owner's messages sent as one turn, cut back into one bubble per message. */
+  readonly turns: ReadonlyMap<number, readonly TurnPart[]>;
+  /** The owner's own messages that rode in a turn the row could not be cut into: each keeps a bubble of its own. */
+  readonly kept: ReadonlySet<string>;
 }
+
+/** One message of a turn the owner's burst was sent as, and the words it said. */
+interface TurnPart {
+  readonly record: LedgerSendRecord;
+  readonly text: string;
+}
+
+/** The owner's own words that rode in a combined turn under another send's id: each has a bubble of its own and a tick. */
+const isOwnerRider = (record: LedgerSendRecord): boolean =>
+  record.senderKind === 'human' && record.queue?.deliveredAs !== undefined;
+
+/**
+ * Cuts a row that is one combined turn back into one part per message, or `undefined` when it cannot be cut. The owner's
+ * words ride plain and blank-line joined after the lead's, in the order they arrived, so each rider is peeled off the end
+ * in turn; what is left is the lead's. A turn whose text is anything else (a redaction, a rewording) is never guessed at.
+ */
+const cutTurn = (
+  text: string,
+  lead: LedgerSendRecord,
+  riders: readonly LedgerSendRecord[],
+): readonly TurnPart[] | undefined => {
+  let rest = text;
+  const parts: TurnPart[] = [];
+  for (const rider of riders.toReversed()) {
+    const tail = `\n\n${rider.message}`;
+    if (!rest.endsWith(tail)) return undefined;
+    rest = rest.slice(0, rest.length - tail.length);
+    parts.unshift({ record: rider, text: rider.message });
+  }
+  return rest.trim() === '' ? undefined : [{ record: lead, text: rest }, ...parts];
+};
 
 /**
  * Puts each send on the transcript row that IS its message, ONE-TO-ONE: every legal pairing is ranked by
@@ -246,11 +281,24 @@ const wearSends = (entries: readonly TranscriptEntry[], records: readonly Ledger
   // A message delivered inside a combined turn whose send a row wears but found no row of its own (the
   // turn travelled as a file, so its row is one hand-off) is in the conversation: that row draws it.
   const wornSends = new Set([...worn.values()].map(record => record.sendId));
+  // The owner's own messages never vanish into a turn: cut it into their bubbles, or keep each one drawn as it was.
+  const turns = new Map<number, readonly TurnPart[]>();
+  const kept = new Set<string>();
+  for (const [index, lead] of worn) {
+    const riders = records
+      .filter(record => isOwnerRider(record) && record.queue?.deliveredAs === lead.sendId && !placed.has(record.sendId))
+      .toSorted((left, right) => (instant(left.acceptedAt) ?? 0) - (instant(right.acceptedAt) ?? 0));
+    if (riders.length === 0) continue;
+    const parts = cutTurn(entries[index]?.text ?? '', lead, riders);
+    if (parts === undefined) for (const rider of riders) kept.add(rider.sendId);
+    else turns.set(index, parts);
+  }
   for (const record of candidates) {
     const into = record.queue?.deliveredAs;
-    if (!placed.has(record.sendId) && into !== undefined && wornSends.has(into)) inside.add(record.sendId);
+    if (!placed.has(record.sendId) && into !== undefined && wornSends.has(into) && !isOwnerRider(record))
+      inside.add(record.sendId);
   }
-  return { worn, inside };
+  return { worn, inside, turns, kept };
 };
 
 /**
@@ -376,8 +424,11 @@ export const placeLedgerRows = (
   anchors: SendAnchors = new Map(),
 ): readonly TranscriptEntry[] => {
   const folded = foldLedgerSendRecords(records);
-  const { worn, inside } = wearSends(entries, folded);
-  const shown = new Set([...worn.values()].map(record => record.sendId));
+  const { worn, inside, turns, kept } = wearSends(entries, folded);
+  const shown = new Set([
+    ...[...worn.values()].map(record => record.sendId),
+    ...[...turns.values()].flatMap(parts => parts.map(part => part.record.sendId)),
+  ]);
   const unplaced = folded.filter(
     record =>
       !shown.has(record.sendId) &&
@@ -390,12 +441,16 @@ export const placeLedgerRows = (
   const travelling = unplaced
     .filter(
       record =>
-        !isSettledUndelivered(record) && (keepsItsRow(record, nowMs) || stillLanding(record, entries, worn, nowMs)),
+        !isSettledUndelivered(record) &&
+        (keepsItsRow(record, nowMs) || kept.has(record.sendId) || stillLanding(record, entries, worn, nowMs)),
     )
     .reverse();
-  const conversation = entries.map((entry, index) => {
+  const conversation = entries.flatMap((entry, index): TranscriptEntry[] => {
+    const parts = turns.get(index);
+    if (parts !== undefined)
+      return parts.map(part => ({ ...entry, id: sendRowId(part.record.sendId), text: part.text, send: part.record }));
     const send = worn.get(index);
-    return send === undefined ? entry : { ...entry, id: sendRowId(send.sendId), send };
+    return send === undefined ? [entry] : [{ ...entry, id: sendRowId(send.sendId), send }];
   });
   const aliases = new Map(
     [...worn].flatMap(([index, send]) => {

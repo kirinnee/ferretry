@@ -10,23 +10,13 @@
  *      ferret's first task follows (`ProjectAdoption`: never the home folder, a temp or scratch folder, a
  *      folder that is not a git repository, or one outside every project root).
  *
- * A project that has no lanes yet (one registered before projects got lanes, or by hand) is given the lanes its
- * folder suggests first, unconfirmed and raised as the owner's one agenda choice, and the task is refiled in the
- * same pass.
- *
  * It runs on every watcher tick and once at boot, and is idempotent: a refiled task is no longer Unfiled, a
  * task someone put on the Unfiled board on purpose stays there, and two runs never overlap — a run asked for
  * while one is going gets that one's answer. A ferret whose folder said nothing is asked again only after
  * {@link SESSION_BOARD_RETRY_MS}, so a board of old tasks costs no git call per task per tick. It never
  * throws: a task it cannot refile is reported once, and the rest go on.
  */
-import {
-  type BoardProjectId,
-  type Task,
-  formatTaskRef,
-  type LaneSet,
-  UNFILED_PROJECT_ID,
-} from '../../../contract/index.ts';
+import { type BoardProjectId, type Task, formatTaskRef, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import type { BoardDiagnostics } from '../board/index.ts';
 import { type ArchivedBoards, isArchivedBoard } from '../board/archived.ts';
 import { isRefilable, PROJECT_REMOTES_TTL_MS, type RefileTarget, refileTargets, repoKey } from './plan.ts';
@@ -47,21 +37,10 @@ export interface FerretBoards {
   boardOf(ferret: string): Promise<BoardProjectId | null>;
 }
 
-/**
- * A target project's lanes, and the proposal that gives a project with none the lanes its folder suggests:
- * unconfirmed, live at once, and raised as the one agenda choice on `ferret`. `null` when it could not.
- */
-interface TargetLanes {
-  laneSet(projectId: BoardProjectId): Promise<LaneSet | null>;
-  propose(projectId: BoardProjectId, ferret: string): Promise<LaneSet | null>;
-}
-
 export interface UnfiledRefilerPorts {
   readonly archived?: ArchivedBoards;
   readonly board: Pick<WatchedBoard, 'snapshot' | 'act'>;
   readonly sessions: FerretBoards;
-  /** The target's lanes, and the inferred proposal for a project that has none (`InferredLaneProposer`). */
-  readonly lanes: TargetLanes;
   /** Read when a run is not handed the remotes (the boot run); the watcher hands its own. */
   readonly projects: ProjectFolders;
   readonly copies: Pick<WorkingCopies, 'repositoryOf'>;
@@ -107,11 +86,11 @@ export class UnfiledRefiler {
 
   private async refileAll(given: readonly ProjectRemote[] | undefined): Promise<readonly string[]> {
     try {
-      const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
-      const open = tasks.filter(task => isRefilable(task, laneSets));
+      const { cards: tasks } = await this.ports.board.snapshot('open');
+      const open = tasks.filter(task => isRefilable(task));
       if (open.length === 0) return [];
       const remotes = given ?? (await this.remotes());
-      const byPr = refileTargets(open, laneSets, owners(remotes));
+      const byPr = refileTargets(open, owners(remotes));
       const claimed = new Set(byPr.map(target => target.card.id));
       const byFolder = await this.folderTargets(
         open.filter(task => !claimed.has(task.id)),
@@ -172,13 +151,11 @@ export class UnfiledRefiler {
   }
 
   /**
-   * Refiles one task as the daemon; `true` when it moved. A project with no lanes yet gets the ones its folder
-   * suggests first, proposed as the task's ferret (the owner's one agenda choice), so the refile can land.
+   * Refiles one task as the daemon; `true` when it moved.
    */
   private async refile(target: RefileTarget): Promise<boolean> {
     try {
       if (await isArchivedBoard(this.ports.archived, target.projectId)) return false;
-      if (!(await this.hasLanes(target))) return false;
       await this.ports.board.act(
         target.card.id,
         { action: 'refile', projectId: target.projectId, reason: target.reason },
@@ -193,20 +170,6 @@ export class UnfiledRefiler {
       );
       return false;
     }
-  }
-
-  /** Whether the target has lanes, proposing them when it has none; a project it could not propose for waits. */
-  private async hasLanes(target: RefileTarget): Promise<boolean> {
-    if ((await this.ports.lanes.laneSet(target.projectId)) !== null) return true;
-    if ((await this.ports.lanes.propose(target.projectId, target.card.owner)) !== null) {
-      this.warned.delete(`lanes:${target.projectId}`);
-      return true;
-    }
-    this.warnOnce(
-      `lanes:${target.projectId}`,
-      `Unfiled board: could not propose lanes for project ${target.projectId}, so its tasks stay Unfiled for now`,
-    );
-    return false;
   }
 
   private warnOnce(key: string, message: string): void {

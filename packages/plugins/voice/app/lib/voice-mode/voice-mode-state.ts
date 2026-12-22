@@ -12,6 +12,8 @@ export interface SpeechOffer {
   readonly machine: string;
   readonly sizeBytes: number;
   readonly installing: boolean;
+  /** A later Talk or a started call has replaced the press this offer came from: it must not start by itself. */
+  readonly stale?: () => boolean;
 }
 
 /** What the runner is doing while voice mode is on: what the Talk button shows and says. */
@@ -74,6 +76,8 @@ export const OFF: VoiceModeState = {
 
 export interface VoiceModeStore {
   get(ferretId: string): VoiceModeState;
+  /** Claims the one call for a press that has to wait: true until a later claim or a later start. */
+  claim(): () => boolean;
   /** Starts voice mode on the machine. `player` is the sound output made inside the tap. */
   start(ferretId: string, machine: string, player?: ReplyPlayer): void;
   /** The person's Mute / Unmute. Kept across a reopened stream; a new voice mode starts unmuted. */

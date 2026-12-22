@@ -14,6 +14,7 @@ import type {
 import {
   EMPTY_MEMBERS_DOCUMENT,
   EMPTY_SHARES_DOCUMENT,
+  SharesDocumentSchema,
   type MembersDocument,
   type SharesDocument,
   type StoredMember,
@@ -128,6 +129,7 @@ export const joinReservation = (n: number, memberN: number): JoinReservation => 
   memberId: memberId(memberN),
   memberLabel: `Member ${String(memberN)}`,
   registryIds: [],
+  entry: 'first-browser',
 });
 
 /** A probe with the plain equality compare; every field can be overridden. */
@@ -186,6 +188,8 @@ class MemoryStore<D> {
   reads = 0;
   writes = 0;
   failing = false;
+  /** The next this-many writes fail, then writes work again (a disk that hiccups). */
+  failNext = 0;
   unreadable: Error | undefined;
   /** The upgrade the next `read` is said to have found due (members only). */
   upgrade: never | undefined;
@@ -197,6 +201,8 @@ class MemoryStore<D> {
     public document: D,
     private readonly name: string,
     private readonly log: string[],
+    /** What the production store does: a document the schema refuses is never written. */
+    private readonly check?: (document: D) => void,
   ) {}
 
   async read(): Promise<D> {
@@ -216,6 +222,11 @@ class MemoryStore<D> {
     this.log.push(`${this.name}.write`);
     if (this.#gate !== undefined) await this.#gate;
     if (this.failing) throw new Error(`${this.name} disk full`);
+    if (this.failNext > 0) {
+      this.failNext -= 1;
+      throw new Error(`${this.name} disk hiccup`);
+    }
+    this.check?.(document);
     this.document = document;
     this.history.push(JSON.stringify(document));
   }
@@ -258,7 +269,9 @@ export async function rig(options: RigOptions = {}) {
   const clock = { now: T0 };
   const members = new MemoryStore<MembersDocument>(options.members ?? EMPTY_MEMBERS_DOCUMENT, 'members', log);
   members.upgrade = options.upgrade;
-  const shares = new MemoryStore<SharesDocument>(options.shares ?? EMPTY_SHARES_DOCUMENT, 'shares', log);
+  const shares = new MemoryStore<SharesDocument>(options.shares ?? EMPTY_SHARES_DOCUMENT, 'shares', log, document => {
+    SharesDocumentSchema.parse(document);
+  });
   const renamed: (readonly MemberRename[])[] = [];
   const audit = new MemoryAudit();
   const randomness = { calls: 0 };

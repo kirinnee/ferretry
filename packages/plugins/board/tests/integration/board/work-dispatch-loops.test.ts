@@ -38,7 +38,7 @@ const setup = async (config: ReturnType<typeof capacity>, over: { deadline?: str
       top(),
       child(
         'F12',
-        { kind: 'make', starts: 1, ...(over.deadline === undefined ? {} : { deadline: over.deadline }) },
+        { kind: 'make', launches: 1, ...(over.deadline === undefined ? {} : { deadline: over.deadline }) },
         { assignee: 'fy-lead' },
       ),
       child('F13'),

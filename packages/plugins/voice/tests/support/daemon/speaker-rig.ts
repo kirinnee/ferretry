@@ -1,4 +1,5 @@
 import { fixedClock } from '@ferretry/kernel/testing';
+import { decodedOnce } from './decoded.ts';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
   type SpeakerAvailability,
@@ -14,6 +15,7 @@ import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';
 import { turnsOver } from './turns.ts';
+import { nextTurn } from '../turns.ts';
 
 /**
  * SPEAKER LOCK on a stream: the real `VoiceStream` over a FAKE embedder. Every voice reaches the stream as the same fake
@@ -77,7 +79,7 @@ export class FakeEmbedder implements SpeakerEmbedder {
 }
 
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await nextTurn();
 };
 
 type Logged = { message: string; fields?: Record<string, string | number | boolean> | undefined; at: number };
@@ -104,6 +106,8 @@ export async function rig(
       sendOptions?: SendOptions,
     ) => Promise<{ ok: true } | { ok: false; code: string }>;
     mayChat?: () => boolean;
+    /** The speaker print kept across reopens of one voice-mode session (`speaker/keep.ts`): a suite shares one between rigs. */
+    prints?: StreamParts['prints'];
   } = {},
 ) {
   const clock = fixedClock();
@@ -154,6 +158,7 @@ export async function rig(
     ...(options.reply === undefined ? {} : { reply: options.reply }),
     ...(options.spotter === undefined ? {} : { spotter: options.spotter }),
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
+    ...(options.prints === undefined ? {} : { prints: options.prints }),
     clock,
     downstream,
     streamId: 'spk123',
@@ -177,7 +182,8 @@ export async function rig(
   });
   await stream.open();
   let echo: string | undefined;
-  const snapshots = (): StreamSnapshot[] => frames.map(snapshotOf);
+  const snapshotsOf = decodedOnce(frames, snapshotOf);
+  const snapshots = (): StreamSnapshot[] => [...snapshotsOf()];
   return {
     clock,
     sent,

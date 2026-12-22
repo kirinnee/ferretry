@@ -7,12 +7,12 @@
  *
  * | Standing      | Who                                                    | May                                  |
  * |---------------|--------------------------------------------------------|--------------------------------------|
- * | `owner-human` | the owner: loopback, or a device the `fleet` grant let in | everything, incl. gates and overrides |
+ * | `owner-human` | the owner: loopback, or a device the `fleet` grant let in | everything, incl. overrides         |
  * | `owner`       | the task's owner ferret                                | the assignee's writes, plus re-plan   |
  * | `ancestor`    | a ferret above the task's owner                        | the same as the owner                |
  * | `assignee`    | the ferret doing it (`assignee`, else the owner)       | move, note, link, report, files, …   |
  * | `assignee-lead` | a ferret above the task's assignee, not its owner    | drop and reassign, nothing else      |
- * | `daemon`      | the daemon's own automation                            | trigger moves, link cache, refile    |
+ * | `daemon`      | the daemon's own automation                            | stage moves, link cache, refile     |
  * | `reader`      | any other ferret                                       | read; depend from ITS OWN task only   |
  *
  * Re-plan means retitle, rewrite the brief, reassign, drop, reorder and re-parent (which also needs `adopt` on
@@ -44,7 +44,6 @@ export type BoardOperation =
   | 'unblock'
   | 'depend'
   | 'undepend'
-  | 'reopen'
   | 'clarify'
   | 'link'
   | 'note'
@@ -54,12 +53,10 @@ export type BoardOperation =
   | 'drop'
   | 'assign'
   | 'order'
-  | 'snooze'
   | 'replan'
   | 'reparent'
   | 'adopt'
   | 'override'
-  | 'pass-gate'
   | 'trigger'
   | 'report';
 
@@ -71,8 +68,8 @@ const HUMAN: readonly BoardStanding[] = ['owner-human'];
 
 /**
  * The standings each operation admits. `replan` is a retitle or a brief rewrite inside an `edit`;
- * `adopt` is naming a task as the parent of a new one; `pass-gate` and `override` are the owner's. `trigger`
- * is the daemon's move on what it observes; `report` is a task's own people telling it what it cannot see.
+ * `adopt` is naming a task as the parent of a new one; `override` is the owner's. `trigger`
+ * is the daemon's update from what it observes; `report` is a task's own people telling it what it cannot see.
  */
 export const OPERATION_STANDINGS: Readonly<Record<BoardOperation, readonly BoardStanding[]>> = {
   move: WORKERS,
@@ -82,7 +79,6 @@ export const OPERATION_STANDINGS: Readonly<Record<BoardOperation, readonly Board
   unblock: [...WORKERS, 'daemon'],
   depend: [...WORKERS, 'daemon'],
   undepend: WORKERS,
-  reopen: WORKERS,
   clarify: WORKERS,
   link: [...WORKERS, 'daemon'],
   note: [...WORKERS, 'daemon'],
@@ -92,12 +88,10 @@ export const OPERATION_STANDINGS: Readonly<Record<BoardOperation, readonly Board
   drop: SUBTREE_PLANNERS,
   assign: SUBTREE_PLANNERS,
   order: PLANNERS,
-  snooze: HUMAN,
   replan: PLANNERS,
   reparent: PLANNERS,
   adopt: WORKERS,
   override: HUMAN,
-  'pass-gate': HUMAN,
   trigger: ['daemon'],
   report: WORKERS,
 };
@@ -126,24 +120,6 @@ export const standingOf = (
   if (assigneeAncestors.includes(caller.ferret)) return 'assignee-lead';
   return 'reader';
 };
-
-/**
- * Who a task's gates ask (docs/board.md § Tasks show progress): an EXTERNAL task is one a person asked for, and its
- * gates are the owner's alone, asked as agenda items; an INTERNAL task is a ferret's own bookkeeping, and the owner
- * never sees it, so its owner ferret or a lead above that ferret passes its gates with an ordinary move.
- */
-export type TaskAudience = 'external' | 'internal';
-
-/** The standings that pass an INTERNAL task's gate besides the owner: its owner ferret and that ferret's leads. */
-const INTERNAL_GATE_KEEPERS: readonly BoardStanding[] = ['owner-human', 'owner', 'ancestor'];
-
-/**
- * Whether a standing passes an owner gate (out of a gated lane, or into a gated closed lane) on a task of this
- * audience. The owner always; the owner ferret or an ancestor only on an internal task; an assignee, a helper,
- * a reader and the daemon never (the daemon's own moves are its triggers, which never enter a gated closed lane).
- */
-export const mayPassGate = (standing: BoardStanding, audience: TaskAudience): boolean =>
-  audience === 'internal' ? INTERNAL_GATE_KEEPERS.includes(standing) : standing === 'owner-human';
 
 /** Whether a standing admits an operation. */
 export const mayDo = (operation: BoardOperation, standing: BoardStanding): boolean =>
@@ -208,7 +184,6 @@ const OPERATION_WORDS: Readonly<Record<BoardOperation, string>> = {
   unblock: 'unblock',
   depend: 'add a dependency to',
   undepend: 'remove a dependency from',
-  reopen: 'reopen',
   clarify: 'clarify',
   link: 'link to',
   note: 'note on',
@@ -218,12 +193,10 @@ const OPERATION_WORDS: Readonly<Record<BoardOperation, string>> = {
   drop: 'drop',
   assign: 'reassign',
   order: 'reorder',
-  snooze: 'snooze',
   replan: 'retitle or rewrite the brief of',
   reparent: 'move under another task',
   adopt: 'add a child task under',
   override: 'override a dependency of',
-  'pass-gate': 'pass the owner gate of',
   trigger: 'trigger a move of',
   report: 'report an event on',
 };

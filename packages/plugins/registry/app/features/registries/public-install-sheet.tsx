@@ -38,6 +38,8 @@ import {
 } from './registry-install-model.ts';
 import { applyRegistryInstall } from './registry-installs-api.ts';
 import { MarkedText } from './registry-review-view.tsx';
+import { registryItemKindLabel } from '../../../contract/words.ts';
+import { WILL_INSTALL_LINE } from '../../../contract/wire/registry-site.ts';
 import { openPublicItem, previewPublicItem } from './public-installs-api.ts';
 import { previewDownload } from './link-open-api.ts';
 import {
@@ -102,7 +104,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
         setAddress(result.fetchedFrom);
         if (result.items.length === 1 && result.items[0]?.kind === 'mcp') setTarget({ scope: 'machine' });
       } catch (error) {
-        if (mine === generation.current) setFailure(installRefusal(error).sentence);
+        if (mine === generation.current) setFailure(installRefusal(error, true).sentence);
       } finally {
         if (mine === generation.current) setReading(false);
       }
@@ -240,11 +242,30 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
                   />
                   <span className="min-w-0 break-words text-cell">
                     <strong>{item.name}</strong>
+                    <span className="block text-meta text-muted" data-public-item-kind="">
+                      {registryItemKindLabel(item.kind)}
+                    </span>
                     <span className="block text-meta text-muted">{item.summary}</span>
                   </span>
                 </label>
               ))}
+              <p className="m-0 text-cell font-semibold text-warn" data-will-install-line="">
+                {WILL_INSTALL_LINE}
+              </p>
             </fieldset>
+          ) : null}
+          {opened.items.length === 1 && opened.items[0] !== undefined ? (
+            <div className="flex min-w-0 flex-col gap-xs" data-public-one-item="">
+              <p className="m-0 min-w-0 break-words text-cell">
+                <strong>{opened.items[0].name}</strong>
+                <span className="block text-meta text-muted" data-public-item-kind="">
+                  {registryItemKindLabel(opened.items[0].kind)}
+                </span>
+              </p>
+              <p className="m-0 text-cell font-semibold text-warn" data-will-install-line="">
+                {WILL_INSTALL_LINE}
+              </p>
+            </div>
           ) : null}
           {entry?.kind === 'plugin' ? (
             <p className="m-0 text-cell text-warn">{CODE_REGISTRY_NOTE}</p>
@@ -393,7 +414,7 @@ export function PublicReview({
         }
       } catch (error) {
         if (mine === serial.current) {
-          const failure = installRefusal(error);
+          const failure = installRefusal(error, true);
           setFailure(
             'openedId' in locator && failure.previewAgain
               ? { ...failure, sentence: LINK_REVIEW_ENDED_SENTENCE }
@@ -412,9 +433,9 @@ export function PublicReview({
       serial.current += 1;
     };
   }, [run]);
-  const install = async (): Promise<void> => {
+  const install = async (beforeWait = false): Promise<void> => {
     if (preview === null || applying.current) return;
-    const request = installRequest(preview, picks);
+    const request = installRequest(preview, picks, beforeWait);
     if (request === null) return;
     applying.current = true;
     setBusy(true);
@@ -526,7 +547,7 @@ export function PublicReview({
               )}
               busy={busy}
               busyLabel={applying.current ? 'Installing…' : 'Reading…'}
-              onInstall={() => void install()}
+              onInstall={beforeWait => void install(beforeWait)}
               showExpiry={!('openedId' in locator)}
               beforeInstall={
                 isMcp ? (

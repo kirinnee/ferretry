@@ -1,3 +1,4 @@
+import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import { GLOBAL_LESSONS_FILE, type GlobalLessonsPort, type LessonFilesPort, LessonsError } from '../lib/index.ts';
@@ -35,6 +36,7 @@ export class WorkRootLessonFiles implements LessonFilesPort {
   /** Every ferret whose folder holds `path`, the deepest first, each with its `work` root. */
   private async holdersOf(path: string): Promise<readonly RootHandle[]> {
     return (await this.ferrets.list())
+      .filter(hasLocalFolder)
       .filter(ferret => inside(ferret.folder, path))
       .toSorted((left, right) => right.folder.length - left.folder.length)
       .map(ferret => this.roots.root('work', { ferret: ferret.id as FerretId }));

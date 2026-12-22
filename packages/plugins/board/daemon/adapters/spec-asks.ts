@@ -1,17 +1,18 @@
 import { createHash } from 'node:crypto';
 import { type AgendaCreate, type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef } from '../../contract/index.ts';
+import { formatTaskRef, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
   specEntry,
   type AutonomyDraft,
   type SpecApprovalDraft,
   type SpecAsks,
+  type SpecClose,
 } from '../lib/work/spec-service.ts';
 import { boardKeyOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
-export const SPEC_APPROVE = 'approve';
+export { SPEC_APPROVE };
 export const SPEC_CHANGE = 'change';
 export const SPEC_NOT_NOW = 'not-now';
 /** The options of the once-per-topic word (core/asks reads these two ids exactly when it applies the owner's answer). */
@@ -106,10 +107,19 @@ export class AsksSpecAsks implements SpecAsks {
     });
   }
 
-  async withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void> {
-    const open = await this.asks.find({ key: boardKeyOf(entry), state: ['open'] });
-    for (const ask of open.rows)
+  /**
+   * The question of an entry ends with `reason`: an open one is closed with it; one the owner already ANSWERED (the agenda's own buttons)
+   * keeps its answer and the time it ended and gains the reason, so the Log reads "approved", "changes asked" or "not now" and not "answered".
+   */
+  async withdraw(entry: string, reason: SpecClose): Promise<void> {
+    const found = await this.asks.find({ key: boardKeyOf(entry), state: ['open', 'answered'] });
+    for (const ask of found.rows)
       await this.asks.close(ask.id, { reason }, { requestId: requestIdOf('spec-close', ask.id, reason) });
+  }
+
+  async open(entry: string): Promise<string | undefined> {
+    const open = await this.asks.find({ key: boardKeyOf(entry), state: ['open'] });
+    return open.rows[0]?.id;
   }
 
   private async raise(entry: string, input: AgendaCreate): Promise<void> {

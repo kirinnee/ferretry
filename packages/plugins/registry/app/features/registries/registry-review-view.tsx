@@ -122,7 +122,7 @@ function LineBlock({
       <span className="text-meta font-semibold text-muted">{row.label}</span>
       <span
         className={cn(
-          'break-words font-mono text-cell text-fg',
+          'whitespace-pre-wrap break-words font-mono text-cell text-fg',
           row.placeholder !== undefined && installerView && 'font-sans',
         )}
       >

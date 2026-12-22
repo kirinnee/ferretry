@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import {
   bootHost,
   fileLogSink,
+  hosted,
   listenLocal,
   realAdapters,
   type RunningHost,
@@ -128,6 +129,12 @@ export interface StartDaemonOptions {
   readonly meterRoutes?: boolean;
   /** How long after serving the background lane opens (the state check of a collection's members runs in it); omitted, the host's default. */
   readonly backgroundDelayMs?: number;
+  /**
+   * Runs the REAL Tail host as the daemon's child (`fyd.ts` from source), as a production daemon does. Under `bun test` the daemon's
+   * own entry (`Bun.main`) is the test file and cannot run a hosted word, so the planner is pointed at `fyd.ts`; everything else
+   * (spawn, build, private folders, transcript roots) stays production's. Off by default so the synthetic registries stay as they are.
+   */
+  readonly tailHost?: true;
 }
 
 /**
@@ -146,6 +153,28 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
     }
   });
   const real = realAdapters(home, sink, { binary: BINARY, childEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
+  const production = real.hosted;
+  if (options.tailHost === true && production === undefined)
+    throw new Error('the real adapters carry no hosted adapters, so the Tail host cannot be run');
+  const hostedAdapters: typeof production =
+    options.tailHost === true && production !== undefined
+      ? {
+          ...production,
+          planner: (kind, environment) =>
+            hosted.scopePlanner({
+              kind,
+              product: PRODUCT_BINARIES.daemon,
+              platform: process.platform,
+              executable: [
+                process.execPath,
+                '--no-env-file',
+                '--config=/dev/null',
+                join(import.meta.dir, '../../../packages/core/kernel/host/fyd.ts'),
+              ],
+              environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...environment },
+            }),
+        }
+      : production;
   const boot = async () =>
     await bootHost({
       home,
@@ -156,6 +185,7 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
       // No network: the same adapters as `fyd`, with `fetch` refusing.
       adapters: {
         ...real,
+        hosted: hostedAdapters,
         fetch: {
           request: () => Promise.reject(new Error('the two-release fixture reaches no network')),
         },

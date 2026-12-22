@@ -9,6 +9,9 @@ import { createSpeechSynthesisSpeaker } from '../../../app/lib/voice-chat/speech
 import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * "Read replies aloud" as the panel Voice contributes to Conversation's `conversation.above-composer` slot: the chat
@@ -65,7 +68,7 @@ const tree = (r: ReturnType<typeof rig>, panel: ConversationAboveComposerProps, 
 );
 
 const settle = async (ms = 560): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+  await clockWait(ms);
 };
 const said = (r: { readonly controller: ReadAloudController }): string => r.controller.getState().segments.join(' ');
 
@@ -163,12 +166,12 @@ describe('the Read replies aloud panel above the composer', () => {
 });
 
 describe('voice mode forces the replies to be read', () => {
-  test('with Auto-read OFF on this device, a reply that finishes while voice mode is on for the ferret is still read; for another ferret it is not', async () => {
+  test('with Auto-read OFF on this device, a <voice> reply that finishes while voice mode is on for the ferret is still read (a reply with no block is not: review 4015, round 1); for another ferret it is not', async () => {
     const r = rig(false);
     const store = r.voiceMode;
     store.start('ferret-1', 'desk');
     mounted = await mount(tree(r, props()));
-    await mounted.render(tree(r, finished([asked, row('a1', 'assistant', 'The fix is in.', 9000)])));
+    await mounted.render(tree(r, finished([asked, row('a1', 'assistant', '<voice>The fix is in.</voice>', 9000)])));
     await settle();
     expect(said(r)).toBe('The fix is in.');
     await interact(() => r.controller.stop());
@@ -181,5 +184,23 @@ describe('voice mode forces the replies to be read', () => {
     );
     await settle();
     expect(r.synth.spoken).toHaveLength(1);
+  });
+});
+
+describe("voice mode off: the person's own Auto-read reads a reply whole, with or without a <voice> block (review 4015, round 1)", () => {
+  test('a plain reply is read when voice mode is off, and not when it is on', async () => {
+    const off = rig(true);
+    mounted = await mount(tree(off, props()));
+    await mounted.render(tree(off, finished([asked, row('a1', 'assistant', 'Plain words, no tag.', 9000)])));
+    await settle();
+    expect(said(off)).toBe('Plain words, no tag.');
+    await mounted.unmount();
+    const on = rig(true);
+    on.voiceMode.start('ferret-1', 'desk');
+    mounted = await mount(tree(on, props()));
+    await mounted.render(tree(on, finished([asked, row('a1', 'assistant', 'Plain words, no tag.', 9000)])));
+    await settle();
+    expect(said(on)).toBe('');
+    expect(on.synth.spoken).toHaveLength(0);
   });
 });

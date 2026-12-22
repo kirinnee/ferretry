@@ -31,7 +31,6 @@ export class InputGateAudit implements InputAudit {
       ...(entry.requestId === undefined ? {} : { requestId: entry.requestId }),
       ...(entry.actor.kind === 'agent' ? { by: 'agent' } : {}),
       ...(entry.actor.kind === 'rule' ? { by: 'rule', rule: entry.actor.ruleId } : {}),
-      ...(entry.actor.kind === 'plan' ? { by: 'plan', plan: entry.actor.planId, line: entry.actor.line } : {}),
       ...(entry.actor.kind === 'sign-in-rule'
         ? { by: 'rule', signInRule: entry.actor.rule, revision: entry.actor.revision }
         : {}),
@@ -77,6 +76,10 @@ export class InputGateAudit implements InputAudit {
         action: entry.uncertain === true ? 'paste-uncertain' : entry.replaced ? 'paste-replace' : 'paste',
         requestId: entry.requestId,
         session: entry.sessionId,
+        ...(entry.scope === undefined || entry.scopeId === undefined
+          ? {}
+          : { scope: entry.scope, scopeId: entry.scopeId }),
+        ...(entry.from === undefined ? {} : { from: entry.from }),
         ...(entry.actor.kind === 'rule' ? { by: 'rule', rule: entry.actor.ruleId } : {}),
       },
     });

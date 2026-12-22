@@ -38,6 +38,70 @@ fy secret rm ANTHROPIC_API_KEY
 The same store is managed from the PWA under **Settings → this daemon → Secrets**: create, replace,
 delete, and see _that_ a secret exists with its name and when it last changed.
 
+## Scopes: machine, project, ferret
+
+A secret applies at one of three scopes, and **the narrower one wins**: ferret, then project, then machine. The same name
+in two scopes is two secrets; the Secrets screen says "Project value hides the machine value" on the row that stands in
+front of another.
+
+```bash
+printf %s "$KEY" | fy secret set STRIPE_KEY --project <project-id>   # ferrets started in that project
+printf %s "$KEY" | fy secret set STAGING_KEY --ferret <ferret-id>     # that one ferret; it ends with the ferret
+fy secret keep STAGING_KEY --ferret <ferret-id>                       # …unless you keep it
+fy secret rm STRIPE_KEY --project <project-id>
+```
+
+- **One store, one resolver.** A project's or a ferret's value rests in the SAME sealed document under a scoped key
+  (`project:<id>:NAME`, `ferret:<id>:NAME`); a machine name is `^[A-Z][A-Z0-9_]*$`, so a scoped key can never be taken for one,
+  and no plugin's `names()`, `has()` or minted-secret pattern reaches a scoped key (a name with a colon is never a machine
+  name). Every lookup by name — a `use` child's environment, the `${secret:NAME}` expansion of a ferret's launch
+  environment, the kernel's own-secret resolver and the outbound send — is `resolveSecret` (`core/vault/daemon/lib/secrets/resolve.ts`),
+  and a grep test (`scopes.test.ts`) fails when a path reads the vault without it.
+- **Which project: Ferrets' word, fixed at start.** The Vault asks Ferrets through the `secrets.ferret-projects` hook; Ferrets
+  answers from the ferret's record, whose `projectId` is stamped once when the ferret is born from who started it. A
+  sub-ferret answers its ROOT lead's project, never its own folder's: Ferrets walks the parent chain to the root and answers
+  nothing (the machine only) when the helper's own stamp differs from the root's or the chain cannot be read. A later folder
+  change rewrites nothing. A terminal does not yet launch with its ferret named, so a `${secret:NAME}` in a terminal's environment reaches
+  the machine's secrets only (it fails closed; GAP).
+  The caller never supplies its own project. A ferret outside any project (`unfiled`), one Ferrets does not hold (an
+  archived record has left memory), an unreadable answer or no Ferrets at all reaches **the machine's secrets only** —
+  never another project's.
+- **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
+  `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
+  (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
+- **A ferret secret ends with the ferret** — when it ENDS FOR GOOD (the change that says it is `gone`: archived or purged,
+  once), not when it stops: a stopped ferret can resume, and a daemon restart stops every ferret before it revives, so a
+  stop or a restart keeps its secrets. The owner can tap **Keep** to survive even that end (`kept: true` on the entry
+  beside its seal; nothing is opened to keep one, and replacing a kept value keeps it kept).
+  GAP: a ferret secret set for a ferret that has already ended stays until it is deleted; an end the Vault did not see (a
+  daemon down at the time) is not swept until the ferret's next change.
+- **Running programs keep the value they started with**: a child gets its environment once, at exec; a rotation reaches the
+  next program only.
+- **What is masked.** Every scoped value is masked wherever any secret is, as `[redacted:NAME]` (the plain name: a mask never
+  says which project or ferret a value belonged to).
+- **Not scoped (declared).** The machine copy (`Copying secrets to another machine`) and a plugin's `VaultApi.names/has` see
+  the machine's secrets only; `authorizeFetch` and the kernel's resolver serve plugins, not ferrets, so they resolve the
+  machine's. Per-secret hosts and programs (`Per-secret limits`, below) attach to the `Resolution` `resolveSecret` returns for each
+  resolved secret: a use asks the limits of the secret the name RESOLVED to for that caller, never of one it hides.
+- **Plugin ports take plain names only.** A stored key (`project:<id>:NAME`, a name with a colon) is refused before the
+  store is opened or anything is created on every machine-name port: the minted-secret reads (`filedSame`, `mintedValue`,
+  `fetchMinted`), the create-only `putNew` and a core caller's `putNew` (`isPlainName`, the resolver's own check).
+- **The listing shows a ferret only what it reaches.** `GET /v1/secrets` answers a FERRET caller the machine's rows, its
+  own project's (Ferrets' answer, as the resolver asks it) and its own ferret's, with their limits; another project's or
+  another ferret's names and limits are not sent. The owner and devices are shown every scope. The reach is the
+  resolver's own (`reachesScope` over the list `resolveSecret` walks), applied before the "hides" notes and limits are
+  worked out: a ferret with no project, an unfiled one, a malformed project id or a project Ferrets cannot name reaches its
+  own ferret scope and the machine's, in the listing exactly as in a lookup. A stored key is also refused before a limit is
+  read on every by-name door (the kernel resolver's `mayGoTo`, the minted exchange).
+- **A secure copy can be saved at a scope.** `secure.paste` with `to: { kind: "secret", scope }` asks the owner to save
+  the copy into the ferret's own project or the ferret itself (`docs/secure-copy.md` › Into the secret store); the ferret never
+  sees the value and never names the project. Only the owner's Allow writes it, and it is filed under the scoped key.
+  **A key saved from a page starts with its source host as its only host** (`Per-secret limits`, below; `docs/secure-copy.md`
+  › The source host): written in the store's own turn before the value, and the save is refused when it cannot be.
+- **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
+  (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
+  delete's subject is the scoped key. Never a value.
+
 ## Why `use` instead of injecting into the agent
 
 The obvious design puts the secret in the agent's own environment. That is honest but weak: a
@@ -48,17 +112,51 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value** (two named, narrow exceptions, both a running ferret getting its OWN renewed token, and one bus command that carries a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). Not to an agent, not to `fy`, not
-to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
+**There is no ordinary route, command or API that returns a secret value**. Three named, narrow exceptions return a value: [the owner’s reveal and export](#the-owners-reveal-and-export) (to the owner’s own paired device, one passkey per value), and the two token-renewal routes, each a running ferret getting back its OWN renewed token ([MCP’s](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token) and [ChatGPT’s](#the-second-exception-same-shape-a-running-ferret-gets-its-own-renewed-chatgpt-access-token)). One more thing carries a token without returning it: [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host), a bus command that is not a route. And, by the owner’s own mark, [In every terminal](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job) is a port member handed to Terminals alone. Ordinary routes return no value to an agent, to `fy`, to the browser or to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
-things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
+things hold a `SecretVault` (plus the [every-terminal opener](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job),
+which opens one entry per marked name for Terminals alone) — the redactor, the use executor, the fleet launch environment that
 resolves a runtime's credential and profile into the pane being started, the [MCP sign-in](mcp-oauth.md)
 service, which opens an access token only to revoke it at sign-out (and alone holds a second vault over
 its own sealed document of refresh tokens and client secrets), the
 [outbound provider authorizer](#speed-up-keys-the-fifth-holder), and the
 [secret export](#copying-secrets-to-another-machine), which answers only ciphertext that another machine
 alone can open — and none of them returns what it read.
-A getter added "just for testing" would delete the whole property.
+A getter added "just for testing" would delete the whole property. The separately constructed `SecretOwnerReveal` holder opens one scoped entry for its own owner-device route; it holds the store and cipher directly, and adds no getter to either class.
+
+### The owner's reveal and export
+
+The owner's reveal and export is a named, narrow exception, and the only one that shows a value to a person. Only a governed paired
+device holding `secrets.configure` (Vault) or `fleet.configure` (Accounts) may call it. Host admin
+tokens, `arrivedOnHost` and all ferret/session credentials are refused before reading the body.
+Every call requires a new passkey for `reveal-value` or `export-accounts`, even on an unlocked
+device and whatever `stepUpOnActions` says, **in every build**: a try or preview build, which asks no passkey for
+anything else, still asks this one. The route asks no unnamed step-up first: the browser is asked exactly one passkey,
+the one bound to the staged reveal or export. The single-use proof binds one staged subject: an
+account and field, a scoped secret name, or the exact export selection digest.
+
+Reveals and exports share ONE hourly ledger, capped at ten for the machine and for each device; the eleventh is
+refused in words. An export hands over every selected account at once, so it spends one slot, and it is refused,
+nothing exported, when the ledger is full or cannot be read or written (fail closed), exactly like a reveal. The slot
+is committed before any value is opened, so an attempt that claimed its proof also uses a slot if opening the value fails. Each reveal or export alerts the owner's other devices with names only. Audit records
+contain device id, account id and field label (or secret name and scope), act and outcome; never
+a value, prefix, length or hash. Revoking a device ends its pending stages.
+
+Each exception has its own named holder that answers one value to its own route; it adds no
+getter to `SecretVault`, `AccountVault` or either directory. Every other route retains the
+never-opening directory. Responses use `Cache-Control: no-store`. The app keeps revealed values
+only in memory, hides them after 30 seconds, and copies only on an explicit tap; IndexedDB,
+Cache Storage and the service worker never store them. There is no CLI reveal or export verb.
+
+Account export sends Bitwarden-compatible CSV directly to the paired browser's download as one buffered
+response: the browser saves the file only after it has received all of it, and the app revokes its Blob URL.
+The daemon writes no plaintext file, including temporary files. Only selected accounts and
+explicitly selected seeds/recovery codes are included, and the passkey summary names exactly
+what is included. Sealed machine-to-machine export remains a separate operation.
+
+**GAP:** the daemon cannot distinguish a phone from a laptop browser, so it cannot promise
+"not on the computer". A ferret holding the admin token could pair a fake device; today that
+same-user process can already read the key file. Review this boundary again when the sandbox lands.
 
 [Accounts](#accounts-and-sign-ins-the-store) (the former saved logins) — the input bridge's password manager — follow the
 same rule over a **separate** sealed document (`login-secrets.json`, under the same key). The route table is
@@ -212,7 +310,7 @@ not make an opaque file safe. Restart that identity's browser to reset the in-me
 unaffected. Downloads generated in a protected context are cancelled and permanently unclaimable, and staging paths
 never contain page-provided names. An isolated new context has its own guard.
 There is no terminal quarantine (removed 2026-12-17 on top of !A607): an answered input request adds **zero seconds** of read delay, for a terminal and for a page.
-Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted plan/rule
+Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted rule
 password fill clears two seconds before it, after about three seconds (previously about eight or 118). An unsubmitted
 fill (`submit=agent`) keeps the 120-second deadline and clears after about 118 seconds, so the agent can still submit.
 
@@ -320,11 +418,62 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
   one that reads the admin token off the disk and leaves its session out.
 - **A credential in shell history or in `/proc`.** `fy secret set` takes no value argument, so it
   cannot be typed onto a command line.
-- **One file travelling without the other.** The vault at `<FY_HOME>/state/secrets.json` is
-  AES-256-GCM ciphertext; the key is in `<FY_HOME>/state/secrets.key`. Both are `0600`. The most
+- **One file travelling without the other.** The vault at `<FY_HOME>/state/vault/vault.json` is
+  AES-256-GCM ciphertext; the key is in `<FY_HOME>/state/vault/vault.key` — **or, where the machine has a system
+  keychain, in the keychain** ([Where the key rests](#where-the-key-rests)). Both files are `0600`. The most
   common way a secret escapes a machine is one file moving somewhere it should not — a backup, a
   tarball for a bug report, a synced directory, a paste into a chat — and every one of those fails
-  safe now.
+  safe now. With the key in a keychain, a copy of the **whole** state folder fails safe too.
+
+### Where the key rests
+
+The vault key also seals Accounts' `login-secrets.json`, git-accounts documents and MCP sign-in tokens.
+A new key is born in the system keychain when it is usable, or in `state/vault/vault.key` when discovery confirms
+there is no backing service. There is no master password, migration, marker or placement setting.
+
+| Where                                   | Verified program                                                         | Key transport and creation                                                                                |
+| --------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| macOS Keychain                          | `/usr/bin/security`                                                      | `security -i` receives `add-generic-password` on stdin, without `-U`: an existing item is never updated.  |
+| Secret Service (GNOME Keyring, KWallet) | `/usr/bin/gjs`, `/run/current-system/sw/bin/gjs` or `/usr/local/bin/gjs` | A bundled Gio/D-Bus script receives the key on stdin; `CreateItem(replace=false)` never replaces an item. |
+| File                                    | none                                                                     | `state/vault/vault.key`, mode `0600`, beside `state/vault/vault.json`.                                    |
+
+Linux's keychain integration needs **gjs** (GObject JavaScript / Gio), installed in one of those system locations.
+The helper is bound by the kernel and verified before every run. The child receives only the ordinary base environment
+and the two session-bus names, `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`; no inherited tokens or loader options.
+The key never goes in an argument, environment variable, log or route response.
+
+**Linux never asks to unlock.** `SearchItems` reports locked matches separately. The helper never calls `Unlock`,
+`CreateCollection` or `Prompt`; a locked item, locked default collection or returned prompt path refuses the operation.
+No prompt is shown and a dismissal cannot become an empty lookup. On macOS, `security` may still invoke the login
+keychain's access UI; its timeout bounds waiting, not whether that UI appears. Unattended use requires the keychain to
+be unlocked and to permit the helper's access already.
+
+**Three discovery results.** A usable service may hold an item or answer that none exists. An unavailable service
+(locked, unreachable, timed out, malformed or an unprovable helper) refuses with “can't open”, and is never cached as
+absence. A positively absent service permits a file key. On Linux, neither session-bus variable in the daemon's
+environment also means no session bus for this integration. A bus present without gjs permits file birth only while
+there are no existing sealed documents; `fy doctor` says “key: file beside the store - install gjs to use the Secret Service”.
+A reachable bus whose installed service fails to answer is unavailable, never absent.
+
+**Where a key is born is where it stays.** An existing file key keeps working if a keychain appears later. A keychain
+key is never moved into a file. All Vault and plugin document writes share one in-process first-use lock, and backing
+keychain creation is create-only. The stored key must read back before any document is sealed.
+
+**Damaged is not empty.** Before minting a key, placement checks the Vault and every registered plugin sealed document,
+including an Accounts-only installation with no `vault.json`. Existing ciphertext with no key refuses with:
+“can't open: the store is here but its key is not where it was put. Nothing was changed. Move the state folder aside
+and set this machine up again”. An unavailable keychain also refuses; it never authorizes file fallback or a new key.
+
+**Doctor and proof scope.** `fy doctor` reports the key's location and birth rule. A file includes the exact warning
+“key: file beside the store — protects against a stray copy of the store file only”. `fyd --check` is stateless and
+does not read the state home. Keys are read on use, not retained between calls. A same-user process may still ask an
+unlocked keychain for its key.
+
+Unit tests cover placement rules; integration tests cover production child-environment wiring, overlapping first
+writes to distinct documents, restarts and Accounts-only damage. The real Linux adapter test uses gjs/Gio against a
+private D-Bus protocol fixture (locked matches, a prompt-required/dismissed creation, and create-only readback).
+It is skipped when gjs or dbus-daemon is missing and is proved separately on the test server with those tools installed.
+This is **not** proof against a real GNOME Keyring/KWallet or macOS login keychain; those platform checks remain a gap.
 
 ### What this does NOT protect against
 
@@ -333,10 +482,13 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
   of those share a substring with the secret, and nothing can recognise an encoding it was not told
   about. **This is the same boundary `sudo` has.** It stops accidents and casual reading; it is not
   a sandbox.
-- **Anyone who can read both files.** The key sits beside the ciphertext, so any process running as
-  your user — or a backup that took the whole directory — has everything. This is encryption at rest
-  against _accidents_, not against local access. A passphrase-derived key or an OS keychain would be
-  a stronger claim; this is not that.
+- **Anyone who can read both files, where the key is still in its file.** The key sits beside the ciphertext, so any
+  process running as your user — or a backup that took the whole directory — has everything. This is encryption at
+  rest against _accidents_, not against local access. **Where the key is in a keychain the claim is stronger, and
+  only there:** a copy of the state folder alone opens nothing. What a keychain does NOT stop: a process of the
+  same user can still ask the keychain for the key on most Linux setups (an unlocked Secret Service answers any
+  program on the session bus), and on macOS the first ask by a new program may show a prompt or may not,
+  depending on the item's access list — so a ferret running as the owner is not stopped by it. See below.
 - **Anyone who already has your user account on that machine.**
 - **A ferret that drops its identity, or reads the vault directly.** The refusal above is an
   **honest-client guard**, like the other owner-only rules (updating the daemon, confirming a configuration
@@ -559,8 +711,7 @@ admin token. In order:
   notify, session, work-search and `--session` terminal and browser commands still send `x-ferretry-session-id`
   under it, so those acts stay the ferret's (`peer:<id>`) and are still refused on person routes; only
   commands that send no session header (config, secrets, the daemon group, …) act as the owner.
-- **The owner-only verbs refuse in a pane whatever `--as-owner` says.** `fy rules`, `fy plan` (and its alias
-  `fy copy plan`), `fy copy` and `fy input` refuse inside a ferret's pane before they ask the daemon anything,
+- **The owner-only verbs refuse in a pane whatever `--as-owner` says.** `fy rules`, `fy copy` and `fy input` refuse inside a ferret's pane before they ask the daemon anything,
   read or change alike, on the environment alone (`FY_SESSION_ID`, or an agent credential in the pane): "this is
   the owner's command; a ferret's pane can't run it". `--as-owner` changes which credential is presented, not
   where the command runs, so it does not lift this; run them from your own shell. The daemon refuses a ferret on
@@ -1049,9 +1200,51 @@ its body is read, exactly as for the vault (honest-client until a ferret has its
 | `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
 | `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
 | `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
+| `POST /v1/accounts/:id/password/generate`                 | owner only: make a password in the daemon as the current one (below)        |
+| `GET /v1/accounts/:id/history`                            | owner only: when old passwords were replaced, and the uses (below)          |
 | `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
+
+### The password generator and history
+
+The generator runs **inside the daemon** (`daemon/lib/generator.ts`, pure, its only chance an injected `Rng`; the default
+is `node:crypto` `randomInt`, which rejection-samples, and nothing takes a remainder of a random number). Three styles:
+random (24 characters with a lower, an upper, a digit and a symbol each), words (four words from the EFF short wordlist #1,
+CC BY 3.0 US, with a separator) and an 8 digit PIN (a saved value under 8 characters cannot be masked out of output, so none is made). A recipe step that saw the field's `maxlength` or a `passwordrules`
+attribute passes them in (`maxlength`, `rules`; the sheet has a field for each); the Apple/WHATWG grammar is read (`required`, `allowed`, `minlength`,
+`maxlength`, `max-consecutive`; the comma-separated classes of ONE `required` clause are ONE requirement that any of them
+meets, as in Apple's grammar), a rule it cannot read is skipped, and rules that cannot all be met are refused (409
+`invalid_change`) with a sentence that names no value. **The floor:** a generated value goes through the same minimum as
+any saved password (8 characters, `LOGIN_PASSWORD_MIN_LENGTH`), so the redaction can always hide it; a site whose field
+takes fewer than 8 is refused before anything is replaced, and the old password stays. Words falls back to random when the rules need a kind it cannot make.
+
+**`POST /v1/accounts/:id/password/generate` seals the made value straight in as the account's current password.** The
+answer is the style, the length, whether a site rule shaped it and whether an old password was kept: **never the value**
+(the schema has no field for one). `fy account password generate <account> [--words|--pin] [--length N] [--separator S]
+[--maxlength N] [--rules TEXT] [--yes]` asks first when a password exists. It is the owner's: a ferret is refused before the
+body is read. **Its grant is `secrets.configure` with `promptsAsUse`** (`CONFIGURE_PROMPTS_AS_USE`; the rule is
+`decideCapability` in `packages/core/gate/contract/capability-rule.ts`, the same one that lets a device start a ferret): the
+grant, the daemon-wide one and the device's own, must hold, and a passkey is asked only where a plain `use` would be. A
+paired owner device that is unlocked with per-act confirmation off is therefore not refused after the owner's own amber
+"Replace the current password?"; with it on, the passkey is asked as for any use. Seeing one is a later piece.
+
+**History.** Any replacement of a password (an edit, the generator, a saved-login "Update") moves the old seal into the
+account's `history` (sealed, oldest first, **at most 10**); the 11th drops the oldest, whose seal is no longer named by the
+index, so the next sweep deletes it (`sealedNamesOf` lists history seals, so a sweep keeps the kept ones and a test fails
+if a kept one is swept). A history value is masked under a **generic** name (`login:history:<12 hex of a digest>`), never the
+account handle or its position, so the marker an agent reads names neither. The same value typed again, a first password and a removed password add nothing. The owner's list
+says `history: { kept, lastChangedAt }`; `GET /v1/accounts/:id/history` says when each old password was replaced.
+An account written before history reads as having none; no upgrade step. **A merge keeps the source's history and uses**: the
+newest 10 old passwords of both are kept (the source's resealed under the destination's key, the rest swept), the uses are
+interleaved by time and the newest 200 kept; a daemon that cannot move sealed values refuses the merge with a sentence.
+
+**Uses.** The last **200** times the machine typed the account's password: who (`you` for the owner's tap or the machine's
+admin token, otherwise the ferret session), where (a host, or `tool@host`) and when. **Names and times only**, no value and
+no page text. They are written where a password typing is already recorded (the Vault's login observer sets `by` once per
+typing; `AccountDirectory.observeSignIn` appends it), do not change `updatedAt`, and are owner-only like the rest. A password the owner picks by hand at a place with no
+matching sign-in is still one use, by account and observed destination (`usedPassword`); no sign-in fact (steering, echo
+looks) is kept for it.
 
 **The default account per place** is `config/account-defaults.yaml`, not a part of the account store: its lines hold
 **handles only**, never a value, and every change to it is held for the owner when anyone else makes it, a ferret's removal included; the OWNER's own write
@@ -1091,6 +1284,18 @@ that sign-in's own places; anything else is not kept.
 its offers name the sign-in, and a deliver's `signIn` must be one of the account's. The daemon reports
 `accounts.signins.1` and `accounts.2fa-keys.1` now that the app draws the [Accounts screen](#the-accounts-screen); an
 older daemon, which reports neither, keeps today's saved-logins surface.
+
+### A copy saved onto an account
+
+A ferret's [secure copy](secure-copy.md#onto-an-account) can be kept on an account: as a sealed extra field on an
+account its project uses, or as a new API key account whose place is the host the copy was read on. **The owner's Save
+is the only way in**: the save is raised as an Accounts ask (`accounts.copy-save:<id>`, the id alone), answered on the
+owner-only routes `GET /v1/copy-saves`, `POST /v1/copy-saves/:saveId/save` and `/decline`, and a ferret's credential
+is refused each. Accounts writes the value itself, through the same seal path as any extra field, inside one turn of its
+directory: it opens the copy only there, bound to the capture the owner saw, and writes nothing when the account changed
+since or the copy is gone. No answer, ask, audit line or list carries the value, a prefix or a digest. A passkey is not
+asked; an account set to **Use automatically** is refused at the ferret's call instead, because saving onto it would
+widen what a ferret can do without asking.
 
 ### 2FA keys
 
@@ -1138,7 +1343,7 @@ pairing code, widening a device or any other act takes. Both directions are test
   seed (that still takes your passkey). A paired device always keeps its own slot, so the app can always stage.
 - **The old seed path is refused in the store itself** (`applySeed`), not only at its route: no caller, now or later,
   writes a seed except through the passkey-bound save.
-- **Write-only.** No route, command, log, agenda item or push answers a seed or a code made from it. After the save
+- **Write-only seeds.** No route, command, log, agenda item or push answers a seed. The owner’s separately guarded `totp-code-now` reveal answers one current code after its own passkey and masks that code from other reads for two minutes. After the save
   the owner sees "Automatic codes: on".
 - **Removing a key never asks for a passkey**: it only narrows what this machine can do. Its seed is swept with it.
 
@@ -1155,7 +1360,7 @@ the item under the most recently active live session, so the item still reaches 
 is not needed (it still works, and names the session when you want a particular one). Where no session is running at
 all the daemon answers `409 no_session` and says so. A ferret's pane is refused as before. When
 the app's address is known (`FY_APP_URL`, or the hosted default) it prints the item's link,
-`<app>/#agenda/<id>?session=<sid>&machine=<this daemon's id>`, as `fy plan approve` does. The CLI has no way to save a seed itself.
+`<app>/#agenda/<id>?session=<sid>&machine=<this daemon's id>`. The CLI has no way to save a seed itself.
 
 The rest of `fy account` is in [input requests](input-requests.md#managing-them): accounts, sign-ins (`site`), recipes,
 defaults, and 2FA keys that hold no value (`factor add --authenticator|--sms|--email|--push|--security-key`). Each write
@@ -1192,6 +1397,117 @@ the key.
 Each is a kept `secrets.changed` record by account and key id (`factor-added`, `factor-relabelled`,
 `factor-removed`, `factor-seed-staged`, …); a seed's save records `proof: passkey`. None records a value.
 
+### Accounts store: password health
+
+The owner's `GET /v1/accounts/health` returns only account ids, a strength bucket and flags. It is a
+person-only, no-store read with the same capability and audit policy as look-alikes. Ferrets cannot read
+health or receive it in account hints. The holder closure in
+`packages/plugins/accounts/daemon/lib/health.ts` opens the passwords once, in one pass over one sealed snapshot, to compute
+each bucket and to group equal values inside the holder; only groups of account ids leave it. No password, prefix, length or password hash leaves the holder
+or is persisted for this feature. No network request is made.
+
+- **Reused:** the same password is held by another account, even with a different username. Each flagged
+  account names the other accounts. This is independent of the owner's look-alike “keep apart” decision.
+- **Weak / fair / good:** a deliberately small heuristic, not an entropy estimate. A case-folded match in the
+  bundled top-1,000 list or fewer than 10 characters is weak. At least 16 characters with three of lowercase,
+  uppercase, digits and other characters is good; the rest is fair. These buckets do not prove safety.
+- **Old:** the account record's `updatedAt` is more than 365 days ago. The store has no separate password-change
+  date yet; editing other account metadata also resets this date. Age alone does not mean a password is compromised.
+- **2FA available:** every account is checked, even one whose password is kept elsewhere: a sign-in host matches a bundled TOTP site (or its subdomain), and the account has no 2FA key.
+  It offers setup advice; it cannot establish whether 2FA is already enabled at the site. The small snapshot is
+  incomplete, so absence of this flag says nothing about support.
+
+Accounts with no saved password get strength `unchecked` (no reuse or age flag) but still get the 2FA check. The Accounts list loads first and health arrives after it, never blocking it. It has a **Health** filter and badges; account details name reused accounts and explain the
+flags. A failed health read is visible as unavailable, never treated as a clean bill of health.
+
+Health is computed lazily. Process-local buckets are cached by immutable seal name; the sealed document's
+identity invalidates caches if any writer changes it. Reuse groups are recomputed when the seals change.
+Age and 2FA metadata are evaluated on each read. Reads share the store's mutation lock, and processing yields
+every 200 operations, so a large store does not monopolize the event loop.
+
+**Breach checks are off and are not implemented here.** There is no external breach lookup or opt-in switch
+in this piece. Health does not check compromised accounts, leaked credentials, live site settings or passwords
+in other stores.
+
+Bundled data (snapshot 2026-12-21): [SecLists](https://github.com/danielmiessler/SecLists), the first 1,000 entries
+of `Passwords/Common-Credentials/10k-most-common.txt` (MIT, Daniel Miessler), and selected TOTP entries from
+[2fa.directory](https://github.com/2factorauth/twofactorauth) (MIT, 2factorauth and Contributors).
+Exact upstream revisions, extraction rules and full licence notices are in
+`packages/plugins/accounts/daemon/lib/health-data/`.
+
+### Import from another password manager (W4-2)
+
+Design: [ferretry-secrets.pages.dev/accounts](https://ferretry-secrets.pages.dev/accounts/) "Import and export". The file is read
+on this machine, the owner picks which logins to keep, and a passkey saves them. Code: `packages/plugins/accounts/daemon/lib/import/`
+(one reader per format, one staging service) and `daemon/routes/imports.ts`.
+
+**Formats read (CSV only).** The format is told from the header row; an unknown header is refused in words naming them.
+
+| Format          | Header it is told by                                            | Code seed column |
+| --------------- | --------------------------------------------------------------- | ---------------- |
+| 1Password       | `Title`, `Url` or `Website`, `Username`, `Password`, `Favorite` | `OTPAuth`        |
+| Bitwarden       | `login_uri`, `login_username`, `login_password`                 | `login_totp`     |
+| Chrome          | `name`, `url`, `username`, `password`                           | none             |
+| Apple Passwords | `Title`, `URL`, `Username`, `Password`, `OTPAuth`               | `OTPAuth`        |
+| KeePassXC       | `Group`, `Title`, `Username`, `Password`                        | `TOTP`           |
+
+1Password's CSV holds **logins only**, and the screen says so; Bitwarden's non-login items (notes, payment card entries, identities) are left
+out. **Not yet:** 1PUX and Bitwarden JSON, a passkey, a custom field, an attachment, a folder or a tag (each is dropped, not
+guessed at). KeePass 1.x CSV is not supported; export through KeePassXC instead. Broken quoting, duplicate or empty
+headers and rows with the wrong column count are refused before any mapping. Unusable code seeds, sites, passwords,
+missing, overlong or hidden-character names (a joined emoji), overlong or hidden-character usernames and notes over 4,000
+characters are flagged in the preview and cannot be selected. A username is kept exactly as supplied (only the edge spaces
+the store trims go) and is never collapsed or changed; one the store cannot keep is flagged, not rewritten. A file is
+refused, holding nothing, if its preview could not be sent, so one bad import never hides the others. When two existing
+accounts share a site and username, the one with the lowest immutable key is the match, in the preview and the commit alike.
+A private note is never silently cut. The browser checks the file size before reading; the CLI reads at most
+2 MiB plus one byte, refusing an oversized export with the same sentence as the daemon.
+
+**What is kept.** Title → name; the url's host (never a path) → the one site the login signs in at (an exact-host match, the
+default width); username; password (sealed); notes → a private note (sealed: imports are private by default). Every imported
+account is a **Login**, and its switch is **Ask first**: nothing is written to `accounts.yaml`, so no import can ever make an
+account "Use automatically". A code seed is kept **only** when the owner ticks "also import code seeds".
+
+**The route set** (all the owner's; a ferret is refused before the body is read):
+
+| Route                                  | What it does                                                                                         | Passkey                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------- |
+| `POST /v1/accounts/imports`            | `{ text }` (at most 2 MiB and 2,000 rows) → a staged import and its preview                          | no                         |
+| `GET /v1/accounts/imports`             | the previews of what waits                                                                           | no                         |
+| `DELETE /v1/accounts/imports/:id`      | cancel: the file is zeroed and dropped                                                               | no                         |
+| `POST /v1/accounts/imports/:id/commit` | `{ items: [{ row, replacePassword?, duplicateKey? }], seeds }` saves the picked rows, all or nothing | **yes, `import-accounts`** |
+
+**The staged file** lives in daemon memory only (a `Buffer`, never written to disk), for 10 minutes, at most 4 at once. It is
+zeroed on commit, cancel and a scheduled timeout even while imports are idle. Accounts › Import logins lists waiting
+imports, including files staged by `fy account import` on the host: a paired phone can open or cancel the preview without
+uploading the file again. The preview carries names, hosts, usernames and flags (has password, has note, has seed,
+already saved as, cannot be saved) and **never a password, a note's text or a seed**; no answer, log or audit record quotes a
+row. (The request body that carried the text is a JavaScript string the runtime frees on its own schedule: the zeroing is of
+the held bytes, which is a declared limit, not a wipe of every copy the process ever made.)
+
+**The passkey** is `import-accounts`, asked of EVERY caller (the machine's own admin token holds no passkey, so `fy account
+import` shows the preview and says to finish in the app). Its subject is `imp_` and 24 hex digits of the SHA-256 of the import's
+id and the exact selection: which rows, which duplicates replace a password, and which rows' seeds go. The daemon derives it
+from the staged import and names it in the `403 grant_step_up_required`, so a proof for one selection saves that selection
+only; rows whose seeds would actually be saved change the subject when seeds are turned on. The daemon's bound summary
+appears inside the passkey prompt and reads "Save N logins, includes M code seeds". Password-only replacements and repeated
+rows that are skipped save no code seeds and are excluded from that seed count. Access reads each act's subject through
+Gate's shared schema for that named act.
+
+**Duplicates.** The same host and username (case aside) as an existing account is skipped by default; the owner may tick
+"replace its password" for that one login, and only the password is changed (the old one is not kept in history until the
+password history lands). A duplicate that is ticked without that is skipped and counted, never written. The preview and
+selection carry its immutable `duplicateKey`, included in the passkey subject. The transaction rechecks that identity
+before claiming a proof or writing anything. A stale preview is refused; the panel refreshes the matches and resets the
+selection so the owner reviews again before a fresh passkey.
+
+**All or nothing.** The commit is one directory turn: the checks, every sealed value and the index are one change, so a failure
+anywhere (a full store, a value that will not seal) writes nothing and leaves the import waiting for another try. More than 256
+accounts is refused by the store's own cap, in its words.
+
+**Audit.** The commit records a `secrets.changed` entry with the import id, created and replaced account ids, saved seed
+and skipped duplicate counts. Its answer names those ids and counts too, never a value.
+
 ## Standing sign-in rules
 
 > **Since W1-12 a page rule is made only by the account switch** ([input requests › The account switch](input-requests.md#the-account-switch)):
@@ -1207,7 +1523,7 @@ Each is a kept `secrets.changed` record by account and key id (`factor-added`, `
 A standing rule is **one owner-signed permission for Ferretry to fill one sign-in, for any ferret** (unless the
 owner narrowed its scope to one board project or one session): **a page sign-in for up to 90 days, or sudo, su or doas
 in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules are owner state on disk,
-`<state>/accounts/sign-in-rules.json` (directory 0700, file 0600, written atomically). Task-plan grants stay in memory.
+`<state>/accounts/sign-in-rules.json` (directory 0700, file 0600, written atomically).
 
 > This stops a ferret putting the password anywhere else, or granting itself a rule, through Ferretry. It can't stop
 > a ferret that reads Ferretry's own files, and any ferret may use this sign-in while the rule lasts.
@@ -1220,7 +1536,7 @@ sign-in rules, where a rule staged on the machine with `fy rules add` waits for 
 is never drawn there. Every warning (root, one factor, the automatic recipe) is drawn from the
 rule's structured flags, never from its words. Each is one protocol constant, said the same in the app and `fy rules`:
 
-- One factor (`SIGN_IN_RULE_TOTP_WARNING`, the same `AUTOMATED_CODE_WARNING` a plan line's code tick says): "Ferretry
+- One factor (`SIGN_IN_RULE_TOTP_WARNING`, the same sentence as `AUTOMATED_CODE_WARNING`): "Ferretry
   types the password and the 2FA code, so a ferret it fills for has both factors." Its tick needs
   `AUTOMATED_CODE_ACK_WORDS`: "I understand this makes the sign-in one factor, with no one to approve a code."
 - The automatic recipe (`SIGN_IN_RULE_AUTO_RECIPE_WARNING`, amber): "This sign-in applies its recipe by itself, so the
@@ -1323,7 +1639,6 @@ echo off in line mode, into sudo, su or doas the KERNEL proved every process of 
 (`rootPromptProved`), and `false` (the count starts again) into anything else. A terminal is not asked to "move on":
 the ferret can steer what the screen shows, and the setuid proof is the gate. These never count:
 
-- task-plan fills;
 - rule fills;
 - the admin token's deliveries (`host`: the owner at the machine, or a ferret that read `api-token`).
 
@@ -1382,7 +1697,7 @@ the `root` flag. The summary carries no warnings at all: the red block (`SIGN_IN
 `SIGN_IN_RULE_TERMINAL_RESIDUAL`) is drawn from the structured `root` flag, on the sheet, the machine view, the
 passkey dialog, Settings and `fy rules`, never from the summary's words.
 
-It fills only where every check of a terminal plan line holds ([input requests › Standing rule
+It fills only where every check of a terminal sign-in holds ([input requests › Standing rule
 fills](input-requests.md#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret)): the program **proved by
 the kernel**, never by its name (a shell that renamed itself `sudo` has no key, so no rule is even tried and the input is
 a plain one); every process of its foreground group setuid root; echo off; line mode; the proved tool and this machine
@@ -1475,6 +1790,7 @@ Every route is `caller: 'person'` ([grants.md](grants.md)).
 | `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health       | `secrets.use`                       |
 | `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not (a website: `use-switch`)       | `secrets.use`                       |
 | `POST /v1/accounts/:id/switch/stage`                  | stage the account switch's rule (built by the daemon)                   | `secrets.configure` + `browser.use` |
+| `DELETE /v1/accounts/:id/switch/codes`                | turn "codes made here" off for the switch's rule (no passkey)           | `secrets.configure`                 |
 | `POST /v1/sign-in-rules/stages`                       | stage a sudo, su or doas rule (a website sign-in: `409 use_the_switch`) | `secrets.configure` + `browser.use` |
 | `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                           | `secrets.use`                       |
 | `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                         | `secrets.configure` + `browser.use` |
@@ -1579,6 +1895,19 @@ programs: [curl]
   it runs. The canonical path is what is compared (`curl` matches a proven file named `curl`; `/usr/bin/curl` matches
   that path exactly) and it is that path, not the argv word, which is run. A program that cannot be proven — a
   user-writable file, one in a worktree or `/tmp`, one not found — is refused.
+- **Limits belong to the resolved (scoped) secret.** A name resolves to ONE secret for a caller (ferret, then project, then
+  machine, [Scopes](#scopes-machine-project-ferret)), and that secret's own limits are the ones that hold: a project secret
+  limited to `api.groq.com` refuses any other host for a ferret in that project, while the same-named machine secret it
+  hides keeps its own (or none), and a caller outside the project reaches that one. Every use goes through `resolveSecret`
+  first and the limits check runs on the `Resolution`'s stored key. A machine secret's file is
+  `config/vault-limits/<NAME>.yaml` as before; a project's or a ferret's is `config/vault-limits/project.<id>.<NAME>.yaml` /
+  `ferret.<id>.<NAME>.yaml` (the stored key with colons as dots; an id has none, so the spelling is one-to-one). The
+  limits routes take the stored key as `:name`, as delete does (`PUT /v1/secrets/project:<id>:NAME/limits`), and only the
+  owner writes them; `fy secret limits NAME --project <id> | --ferret <id>` and the Limits button on a scoped row do the same.
+  The listing carries a row per scoped secret, so the screen and `fy secret limits` show the layer ("hides") and the limits
+  together. A refusal names the scope (`NAME (project <id>)`) and the security log's subject is the scoped key. The store is
+  now read (in the daemon, no value leaves it) BEFORE the host check on the outbound path, because the check needs to know
+  which secret the name resolved to; a name that resolves to nothing is `secret_missing`, with no limit to ask.
 - **Where it lives.** `config/vault-limits/<NAME>.yaml`, a config collection beside the store and **never inside the
   sealed vault**: the sealed file's format is unchanged and the limits file holds host and program names only (a raw
   secret in it is refused like in any config file). A broken edit keeps the last good version.
@@ -1620,12 +1949,29 @@ programs: [curl]
   program can send it anywhere".
 - A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
   secret can stop that secret from being used until the file is fixed. It cannot widen one.
-- **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
-  program there is the harness the machine launches under the owner's own configuration, not a command an agent named.
-  A secret limited to programs is still handed to such a launch if the owner's configuration names it.
-- **GAP:** a secret's limits file stays when the secret is deleted (a later secret with the same name is then limited
-  the same way: fail-safe, and visible as a file).
-- Out of scope here: a secure copy's key starting with its source host as its only host, and scopes.
+- **A ferret's launch asks the same program limit.** Ferrets tells the Vault the program the launch runs (the harness's
+  binary, `discover()`; `''` when it cannot say) when the launch references any secret, and the Vault asks each secret a
+  reference RESOLVED to for that ferret (its own, its project's or the machine's) as a use does: a secret limited to other
+  programs, or to programs that cannot be proven for this harness's binary, refuses the launch with a plain sentence naming
+  the secret and its limit (never a value). The launch's environment is the machine's own composition, so the use's
+  environment allowlist does not apply to it. **The admission is bound to what runs:** the Vault remembers the stored keys
+  it admitted for the handle, and Ferrets reads the harness's program AGAIN right before the runner is handed the sealed
+  environment (`VaultApi.stillAdmitted`); the same decision is taken for that program, so a program that changed since
+  (a new path, another install, a binary that no longer proves) is refused by name before the handle is opened, and a
+  program that is still permitted launches. The remaining window is the one between that check and the harness's own exec.
+- **GAP — the harness picks its executable again.** The Claude Code and Codex harnesses choose the executable inside their
+  own launch method, so the file that runs is not bound to the one the recheck admitted: a harness path changed in the
+  instant between the recheck and that launch (an owner edit of `config/harness-claude-code.yaml` or `harness-codex.yaml`, or a reinstall) can
+  start a program the limit never saw. Binding it means handing the admitted path into each harness's launch; until
+  then, a program limit on a launch secret is a check, not a lock.
+- **GAP:** a plugin's own `childEnvironment` (an MCP server's variables, a check) names no program and resolves machine
+  scope only, so it is not program-checked; a program-limited secret there is handed over if that plugin's manifest names it.
+- **GAP:** a secret's limits file stays when the secret is deleted, and a ferret secret's stays after the ferret ends (a
+  later secret with the same scope and name is then limited the same way: fail-safe, and visible as a file).
+- **GAP:** `kernel.secrets.resolve`, a plugin's minted exchange and `authorizeFetch` serve plugins and are machine-scope
+  only, so they ask the machine secret's limits.
+- A secure copy saved from a page starts with its source host as its only host (`docs/secure-copy.md`); a copy from a command
+  starts with none.
 
 ## Copying secrets to another machine
 
@@ -1998,7 +2344,7 @@ answers a SANITIZED reply, so the plugin never holds it.
 
 ## The one exception: a running ferret gets its own renewed MCP token
 
-"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once; besides those two routes there is **one bus command** that carries a token, which is not a route and returns nothing to a caller ([below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
+Besides [the owner’s reveal and export](#the-owners-reveal-and-export), there are **two token-renewal exceptions**, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once; besides those two routes there is **one bus command** that carries a token, which is not a route and returns nothing to a caller ([below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
 `POST /v1/ferrets/:ferretId/mcp/token` (MCP, [mcp-oauth.md](mcp-oauth.md#a-ferret-that-outlives-its-token)) hands a RUNNING
 Claude ferret the renewed access token of an MCP server its own launch already holds, so Claude's `headersHelper`
 (`fy mcp token <VARIABLE>`) can keep a ferret that outlives a twelve-hour token working.
@@ -2090,6 +2436,75 @@ wrapper (the operating system writes it, not Ferretry) can hold it too. "Never i
 writes itself. A host on another machine is refused today, and runs no wrapper at all (a linked host builds no plugin service); the owner's yes to send a token there is a later change, not built. Tests:
 `packages/plugins/mcp/tests/unit/tail-wrapper-host.test.ts`, `packages/plugins/mcp/tests/unit/tail-link-wrapper.test.ts` and
 `packages/plugins/mcp/tests/integration/tail-wrapper-child.test.ts`.
+
+## In every terminal: a secret you mark is in every terminal and job
+
+Design: Secrets › Scopes › Three ways in, #3 (the owner's words: "all terminals and process should contain it"). This is the
+**least safe** of the three ways a secret reaches a program, and it is **off for every secret**.
+
+- **What it is.** The owner marks one secret **In every terminal** (Settings › Secrets, a switch beside each secret; `PUT` and
+  `DELETE /v1/secrets/:name/every-terminal`). Every terminal and every job Terminals opens **afterwards** (the owner's and a
+  ferret's alike) carries that secret in its environment under its own name, like a line in a shell profile.
+- **Say it plainly, on screen, beside the switch, on or off: "Every ferret can read these. They share your user."** Any
+  process of the user can read another's environment (measured on this machine), and every ferret can type into or read any
+  terminal. A marked secret is **not hidden from a ferret**; "use by name, never read" does not hold for it. Output that
+  shows the value is still masked in a ferret's reads, as for any secret.
+- **Who may turn it on.** Only the owner (`caller: person`; a ferret is refused 403). Turning it **on** loosens, so a governed
+  device proves a passkey **for that act** (`loosen-config`, claimed before anything is written, one proof per act: `403
+grant_step_up_required` otherwise) and the owner at the machine is asked nothing. Turning it **off** tightens and is free.
+  Both are recorded as `secrets.changed` (the name, never a value).
+- **What is kept.** The marked **names**, in `state/vault/every-terminal.json` (`0600`). Never a value, never inside the sealed
+  store, never in `config/terminals.yaml` or any other file. Removing a secret removes its mark first. `terminals.yaml`'s own
+  `environment` still refuses `${secret:…}` ("a secret reaches a command only through the secret store").
+- **How a value reaches a shell.** At each terminal or job open the Vault opens the marked secrets **for that one open** and
+  answers `NAME → value` to **Terminals alone** (`VaultApi.everyTerminalEnvironment`, handed only to `EVERY_TERMINAL_READER`;
+  every other plugin and every core piece has no such member). Terminals puts them in that new tmux session's environment as
+  `new-session -e NAME=value`, which the tmux adapter sends on stdin (`lib/tmux/script.ts`), so a value is in no process's argv.
+  Nothing is cached. The security log gets one `secrets.used` record per secret given in an open (`action: every-terminal`,
+  subject and `name` the secret's name, never a value).
+- **Running terminals keep what they started with.** Turning a mark on or off, or changing the secret's value, reaches only
+  the NEXT open; a terminal already running keeps the value it started with and is never rewritten.
+- **A secret with limits never goes in every terminal.** A terminal is an unrestricted shell and it passes its environment to
+  every program it runs, so a program limit cannot be kept once a value is in it, and a host limit is kept only for what the
+  Vault itself sends. So a secret with **any** host or program limit (see [Per-secret limits](#per-secret-limits)), or whose limits
+  file cannot be read, is never handed to a terminal. (a) Turning the mark **on** for such a secret is refused `409
+every_terminal_limited` — "STRIPE_KEY has limits on which programs or sites may use it, so it can't go in every terminal; remove
+  its limits first" — before the passkey is asked for, so no proof is spent. (b) A limit added to an **already marked** secret
+  **pauses** the mark: limits are read afresh at every open, that open **skips** the secret (the terminal or job still opens, with
+  the others), and the skip is said once by name in the security log: **one record per name** (`secrets.used`, subject the
+  name, `action: every-terminal-paused`, `why: has limits`; never a value), so long names never overflow a field and no two
+  names fold into one. It is said again only after the secret was last in effect. Settings shows the mark as "Paused: has
+  limits"; turning the mark off still works as before. Removing the limits resumes the mark at the next open.
+  **The limits are read again as the very last step** before the Vault hands the environment to Terminals (after the Vault read;
+  nothing is awaited after it, and the success record `secrets.used` is written only for the names that final check delivered, so a
+  withheld name has only its pause record for that open), and Terminals takes that snapshot as the last thing it waits on before asking tmux, so a
+  limit saved while an open is in flight drops its secret. **GAP:** the instant between that answer and tmux creating the
+  session (the tmux server's own setup can sit inside it) is not ordered against a limit write: if the owner saves a limit in that
+  instant, the new shell can still start with the value. The next open honours the limit; running terminals never change.
+- **A marked secret that cannot be had refuses the open.** If a marked secret is no longer held, the store or the marks file
+  cannot be read, the name is one no shell may carry (`PATH`, `HOME`, `SHELL`, `FY_*`, `LD_*`, `DYLD_*`) or the value holds a
+  NUL, the terminal or job is **not opened** and the sentence names the secret and never a value ("The secret X is marked "In
+  every terminal" but the Vault no longer holds it, so this terminal was not opened. The owner can set it again or turn it off
+  in Settings › Secrets."). It reaches an agent as a tool error and the app as `upstream_failed` (a job: 502). A marked secret
+  wins a name `terminals.yaml`'s environment also sets; the machine proxy's environment (an agent's open) is added after both.
+- **A damaged marks file never blocks the way back.** The refusal above stays (no terminal or job opens), and its sentence
+  says what the owner can do: turn the marks off in Settings › Secrets, or remove `state/vault/every-terminal.json`. The
+  listing still shows every secret (none marked, with a `marksProblem` note); deleting a secret does not read the marks
+  (its mark is dropped best effort, and one left behind refuses by name); turning a mark off over an unreadable file
+  writes a fresh empty one (clearing marks only tightens, so no passkey). `SecretsChanged` carries a generation number only.
+- **Scope: the machine's.** A marked secret reaches every terminal and job of every project and ferret on the machine. The
+  per-project and per-ferret scopes of the Scopes design are a separate piece (the scope seam, `secrets/w2-1-scope-seam`); until
+  it lands there is one flat list and this mark is a machine-wide one. **GAP:** a marked secret cannot yet be limited to one
+  project or ferret.
+- **GAP: this is the third place a secret value leaves the Vault** (after the two [renewed-token exceptions](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)):
+  deliberately, to one plugin, only for what the owner marked, through a port member and never a route. It exists because the
+  owner asked for exactly this and a shell cannot be handed a value any other way; the safer ways (use by name, through the
+  machine) remain the default.
+
+Tests: `packages/core/vault/tests/unit/daemon/every-terminal.test.ts` (who may mark, the passkey, the file holds names, Terminals
+alone is handed it, a removed secret loses its mark, a secret with limits is refused and a limit added later pauses the mark), `packages/plugins/terminals/tests/unit/daemon/every-terminal-environment.test.ts`
+(marked present in a new terminal and job, unmarked absent, a refused open, nothing written to a file) and
+`packages/core/vault/tests/unit/app/secrets-surface.test.tsx` (the switch and its warning).
 
 ## Device-held speed-up keys
 
@@ -2690,11 +3105,20 @@ may **use** it and can never **read** it. There is no key per account any more, 
   the old private half is gone. Boot and every later change retry it, and the account screen says it is waiting.
   Disconnect writes records for every key before destroying any local capability or removing the token. Missing accounts
   do not discard waiting records: reconnect retries them, including registrations whose POST response was lost.
-- **Used through an ssh-agent, one per project key.** The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
+- **Used through an ssh-agent, one per project key, supervised by Accounts (W3-3b).** The ONE supervisor of the machine's
+  `ssh-agent`s is Accounts' (`packages/plugins/accounts/daemon/lib/ssh-agents/`), lent to this plugin through `SshAgentsPort`
+  (a port, because the borrower is the plugin that uses it); Git accounts passes its own folder, its pinned GitHub
+  `known_hosts` text and its own `agent_unavailable` refusal, and runs the supervisor over its own spawn, clock and log, so its
+  agents are its children and every path below is byte-for-byte what it was. The loan is built for ONE borrower (`perNeeder`,
+  the kernel's id of the plugin): a supervisor is a frozen object of its own methods that signals only children it started, a
+  folder belongs to the first borrower that supervises it, and no process table, listing or sweep is reachable through it, so a
+  borrower cannot see or stop another's agents. The agents' NAMES and the BOOT SWEEP stay Git accounts' own, so they work with
+  Accounts off: an unclean exit's leftover agent is ended at the next boot and an unlink removes its files whether or not
+  Accounts can start new agents; with Accounts off only a new start refuses, and a push says its key is unavailable. The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
   key's socket (a launch asks, as does `GitAccountsApi.agentSocket(account, project)`), then feeds the key with `ssh-add -`
   **on stdin**. The key is never an argument, an environment variable or a file; the children run `sealed` (only the
   nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key files live in one
-  private folder at a **stable path**: the plugin's own kernel-made `downloads` folder
+  private folder at a **stable path**: Git accounts' own kernel-made `downloads` folder
   (`<home>/state/git-accounts/downloads`, checked private before each use). The socket is `pk-<16 hex>.sock`, a short digest
   of the project and account ids; the actual path is checked in UTF-8 bytes before starting, with a 100-byte limit below
   macOS's 104-byte maximum. A state path too long is refused. The socket is
@@ -2717,8 +3141,15 @@ may **use** it and can never **read** it. There is no key per account any more, 
   key is not a request of its own: the project change that causes it is the act, and each is recorded in the audit log as
   `git-account.project-key-made` / `git-account.project-key-removed` (account id, project id, never a key).
 
-**GAP — use is real.** Any process that can open a project key's agent socket (every process of a ferret that was given it,
-and any other process of the same OS user) can push and sign as that account while the agent runs, and a GitHub SSH key
+**GAP — use is real.** A ferret is NOT given the project key's agent socket: its `SSH_AUTH_SOCK` is a **signing-only** proxy
+(`git-accounts/daemon/adapters/signing-agent.ts`) that lists identities and answers a sign request only when the data is an SSH
+signature blob (it begins with `SSHSIG`), and refuses SSH authentication and every other message; a project with no signing
+key gives the ferret no agent socket at all. The real socket is named to the managed SSH helper the push check runs, and that helper
+runs as the same OS user as the ferret. **GAP — a same-user ferret that works around the helper** (it lists the private folder and finds the real
+`.sock` beside its `.sig`, or it asks `ssh/check` itself, whose answer names the real socket) **can still authenticate with the project key and push past the guards**
+(the repository fence, the account fence and the default-branch guard are honest-client guards, like reading `secrets.key`). Closing it needs one of two things: the
+daemon runs ssh itself and the agent answers only that child, or ferrets run outside the owner's user account. Any
+other process of the same OS user that can open the project key's agent socket can push and sign as that account while the agent runs, and a GitHub SSH key
 opens every repository the account can reach, **not just the project's**: GitHub cannot narrow a user key to a repository.
 That is the point of "use"; narrowing to the project's repositories is Ferretry's own check (the push check), not GitHub's.
 It cannot extract the key through the socket, but a process running as the owner that can read the daemon's memory or its
@@ -2865,8 +3296,9 @@ unchecked, until setup.
 
 P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
 mode for linked projects. Until P7 is connected here, a linked account with an own key or no managed push key gets no
-SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing; another Git client that uses
-that socket directly can bypass the helper.
+SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing, and that socket is the
+signing-only proxy: it lists identities and signs an SSH signature blob, and refuses SSH authentication, so a Git client that
+uses it directly cannot push. The way past the helper is the declared GAP above (the real `.sock` beside the proxy's `.sig`).
 
 **GAP — the folder is judged by its spelling.** The resolver compares paths as written; a folder reached through a link
 is not matched to a project registered under the link's target.
@@ -3221,3 +3653,105 @@ command is not on the list the value reaches the tool's own output with only the
 in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
+
+## Export selected accounts
+
+`POST /v1/accounts/export` takes `{ accounts: [id, ...], seeds: false, recoveryCodes: false }`.
+A governed paired device needs `fleet.configure` before the body is read. Its passkey proves
+`export-accounts`, bound to the canonical selection digest and a single-use stage nonce;
+changing an account or either inclusion tick requires another proof. The sheet lists selected
+accounts and included fields before confirmation. Seeds and recovery codes start unchecked.
+
+The dedicated `AccountExport` holder reads only selected sealed entries under the account lock.
+It prepares UTF-8 CSV in memory and returns it as the no-store download response, with no plaintext
+state, temporary file or agent folder. The browser creates a download Blob and revokes its URL.
+The [Bitwarden individual-vault columns](https://bitwarden.com/help/condition-bitwarden-import/)
+carry login fields, notes and extra fields; an opted-in first TOTP seed includes its parameters
+in `login_totp`, further seeds go in custom fields, and opted-in recovery codes go in notes
+(including their used marks). A missing selected field refuses the whole export.
+
+CSV quoting preserves values, including formula-leading strings: this is a password-manager import
+file, not a spreadsheet. Once downloaded, the plaintext file belongs to the owner and the app cannot
+erase it. The export spends one slot of the same ten-per-hour ledger a reveal spends, before the holder opens anything, and is
+refused if that ledger is full or unreadable. The export is audited per selected account by name and inclusion flags,
+never by value or selection digest, and the owner's other devices are alerted.
+
+## Worker proxy sign-ins
+
+A proxy sign-in used by a remote browser is a **copy to another machine**. The daemon resolves it at launch and sends it
+only inside the end-to-end session to the approved worker's device key, after recording the identity name and worker id
+(no value). A machine-switch entry with a sign-in needs its own owner passkey act in Settings › Proxies for that exact
+worker and current entry. An identity's own proxy retains its existing owner-approved placement requirement. A host admin
+token, agent or YAML edit cannot approve a machine proxy pair. Edits or removal destroy consent permanently.
+
+On the worker, the value lives only in the browser proxy relay's memory. It is never written to argv, environment,
+profiles, logs, audit or a file. It is dropped with the relay on browser retirement, identity departure or link loss.
+The standalone worker and browser host confirm hard and soft core limits are zero; Linux also confirms dumpability is
+off before reading secret-bearing input. The daemon's existing core-limit guard stays separate: its descriptor-pinning
+needs leave its Linux piped-core-dump limitation open.
+
+**GAP:** the relay is a process of the same user as that worker's ferrets. A same-user process there could read its memory,
+as with “In every terminal”. End-to-end transport and crash-dump guards do not protect a compromised worker user.
+
+Worker proxy approvals are authenticated with Vault’s existing per-plugin sealed documents; a same-user process that can use the vault key, or restore an older sealed file, can restore consent here too (it can already read the store).
+
+## npm: the account's token in the authenticated step (W3-3a: `accounts`)
+
+**What works.** Run `fy account run npm -- whoami`, `ping`, or
+`fy account run npm -- publish /absolute/prepared.tgz`. The token is the password of an **API key** account whose
+credential-destination domain exactly matches the registry host (default `registry.npmjs.org`). Site-association metadata never authorizes sending a token. Name another host with `--registry <host>`
+on `fy account run`. The result contains the program's masked output, never a credential.
+
+**Prepare first, without the token.** Run package preparation, lifecycle hooks and `npm pack` in the normal working
+folder before this command. The authenticated phase accepts only an absolute prepared `.tgz`, never a directory,
+workspace, URL or package script. The daemon reads a regular gzip file of at most 64 MiB (128 MiB unpacked) through the kernel fence and snapshots it in the private run folder before opening the token; swapping the original path afterward changes nothing. It always passes `--ignore-scripts=true`, pins the HTTPS registry, and runs in a private
+empty folder. The npmrc contains a reference (`${NPM_TOKEN_0}`); only that child's environment holds its value.
+Before token access, the daemon rejects any package.json `publishConfig` (npm lets it change transport/configuration), duplicate paths, links and PAX/GNU extensions. Only ordinary ustar files/directories with an unambiguous `package/package.json` are supported, with at most 10,000 entries. Remove `publishConfig` and run `npm pack` again when refused.
+Supported publish options are `--tag <tag>`, `--access public|restricted`, `--json` and `--dry-run`.
+Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
+
+**Who decides, at use.** Never refuses without opening a token. Ask first raises a just-in-time request for the calling
+ferret and registry sign-in. Its approval prompt names only the exact registry host receiving the token, and both its grant and
+the final spawn lease carry that host. A yes for one host cannot authorize another host on the same saved sign-in.
+Use automatically also requires the approved rule to cover that exact registry and the
+ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a
+caller-supplied project never grants that scope. An automatic rule outside that scope refuses; the owner can approve
+the right scope or choose Ask first. **GAP:** the account switch is read last, just before exec; a flip in the milliseconds between that read and the spawn is not seen, and the run then follows the switch as it was (never a state nobody chose). Vault's existing use executor opens the masking lease, mints the opaque child
+environment, and captures bounded output. This constrained child gets no daemon environment or configured recipes.
+For a standard Node/npm installation (`bin/npm` links to `lib/node_modules/npm/bin/npm-cli.js`), the kernel binds both
+the canonical script and the same installation's Node runtime. Vault preserves that executable identity through spawn;
+the script's `/usr/bin/env` shebang never selects another Node from PATH. Other script layouts fail closed.
+This bundled-script binding is opt-in for the registry runner. A general program-limited Vault use never accepts its
+Node runtime as a plain Node match while dropping the fixed npm entry point.
+
+**Transport.** Before reading the token, the daemon writes a `0600` transport preload in the isolated run folder and
+passes it as Node's own `--require` argument before the pinned npm entry point. Failure to load it stops Node before npm
+runs. It refuses every 300–399 response before npm can follow it, and every credential-phase request outside the exact
+approved HTTPS origin (scheme, host and port), with a clear refusal sentence. Use the final registry address directly.
+The isolated step sets `NPM_CONFIG_FETCH_RETRIES=0`: it fails fast instead of retrying a refused transport request.
+A transient network error also gets one attempt; the failure sentence tells the caller to try again if it was transient.
+
+**Revocation.** The approval is checked again after preparation, after Vault opens its mask source and after program
+lookup, immediately before spawn. A synchronous final check makes a revoke or ferret stop win over an asynchronous
+check already in flight. A new approval does not revive that old use. Revocation prevents a pending authenticated
+step from starting; it cannot undo a request already sent or remove a token from an already running npm process.
+The current run finishes or times out; rotate the registry token to invalidate a credential already delivered.
+There is no outstanding Docker helper authority: Docker runs never start.
+
+**Docker is not supported yet.** Every `fy account run docker` request refuses before account selection, token access
+or spawn. Use your own signed-in Docker client in an owner terminal. No registry credential route, retrieval verb,
+nonce or credential-helper script is installed. This also refuses every Engine/context/config override spelling.
+
+**Audit.** One `agent.tool` record per attempted authenticated run: ferret, account id, tool, registry and outcome.
+No token, child environment or internal exception is included.
+
+**Declared gaps.**
+
+- The preload guards the Node `http`/`https` request layer used by the installed npm transport. If npm moves to another
+  transport, that new layer needs its own enforced boundary and installed-CLI proof before credential use is supported.
+- **docker credential helper: needs a peer-attested helper channel**. A readable environment nonce and a live Docker PID
+  do not authenticate its helper. Before enabling Docker, bind delivery to the exact helper process on a daemon-owned
+  private channel; pin an owner-approved local Engine with a command/option allowlist; check scope and revocation again
+  before delivery; prove the installed helper, Docker Hub's canonical key and saved credential types with a real client.
+- A same-user process can inspect the running npm child's environment, as the general use boundary already declares.
+  Masking does not protect against transformed output or an approved program deliberately exfiltrating a credential.

@@ -68,8 +68,12 @@ function world(script: {
   let now = DELIVERED;
   const start = now;
   const seen: { id: string; observation: LoginObservation }[] = [];
+  const used: { account: string; by: string; where: string }[] = [];
   const observer = new LoginObserver({
-    sink: { observeSignIn: async (id, observation) => void seen.push({ id, observation }) },
+    sink: {
+      observeSignIn: async (id, observation) => void seen.push({ id, observation }),
+      usedPassword: async (account, use) => void used.push({ account, ...use }),
+    },
     probe: {
       shows: async () => (typeof script.shows === 'function' ? script.shows(now - start) : script.shows),
       where: async () => script.where?.(now - start),
@@ -79,7 +83,7 @@ function world(script: {
       now += ms;
     },
   });
-  return { observer, seen, advance: (ms: number) => (now += ms) };
+  return { observer, seen, used, advance: (ms: number) => (now += ms) };
 }
 
 const delivery = (extra: Partial<LoginDelivery> = {}): LoginDelivery => ({
@@ -234,24 +238,68 @@ describe('what is seen after a submit', () => {
         domains: [],
       }),
     );
-    should(seen).deepEqual([{ at: 'sudo@kirin-box', surface: 'terminal', identity: seen[0]?.identity, masked: true }]);
+    should(seen).deepEqual([
+      { at: 'sudo@kirin-box', surface: 'terminal', identity: seen[0]?.identity, masked: true, by: 's1' },
+    ]);
   });
 
   it('should record nothing after a write that was not submitted, and nothing for a value no login typed', async () => {
     const w = world({ shows: false });
     await w.observer.delivered(delivery({ submitted: false }));
     should(w.seen.map(entry => Object.keys(entry.observation).sort())).deepEqual([
-      ['at', 'identity', 'masked', 'surface'],
+      ['at', 'by', 'identity', 'masked', 'surface'],
     ]);
     const none = world({ shows: false });
     await none.observer.delivered(delivery({ login: undefined, signIn: undefined }));
     should(none.seen).deepEqual([]);
   });
 
-  it('should keep nothing for an account picked by hand where it has no sign-in', async () => {
+  it('should keep no sign-in fact for an account picked by hand where it has no sign-in, but record the use', async () => {
     const w = world({ shows: false, where: () => ({ navigationId: 'doc-2', host: 'vercel.com' }) });
-    await w.observer.delivered(delivery({ signIn: undefined }));
+    await w.observer.delivered(delivery({ signIn: undefined, by: 'device' }));
     should(w.seen).deepEqual([]);
+    // One use: who (the owner) and where (the observed destination), never a value; no after-submit looks were made.
+    should(w.used).deepEqual([{ account: 'GOOGLE', by: 'you', where: 'accounts.google.com' }]);
+  });
+
+  it("should name the ferret session for a hand-picked use that is not the owner's, and nothing for a code or no account", async () => {
+    const ferret = world({ shows: false });
+    await ferret.observer.delivered(delivery({ signIn: undefined }));
+    should(ferret.used.map(use => use.by)).eql(['s1']);
+    const code = world({ shows: false });
+    await code.observer.delivered(delivery({ signIn: undefined, fields: [field('code')], submitted: false }));
+    should(code.used).eql([]);
+    const none = world({ shows: false });
+    await none.observer.delivered(delivery({ login: undefined, signIn: undefined }));
+    should(none.used).eql([]);
+  });
+
+  it('should record no password use for an account that supplied only the username', async () => {
+    const hand = world({ shows: false });
+    await hand.observer.delivered(delivery({ signIn: undefined, accountPassword: false }));
+    should(hand.used).eql([]);
+    const matched = world({ shows: false });
+    await matched.observer.delivered(delivery({ accountPassword: false }));
+    should(matched.used).eql([]);
+    should(facts(matched.seen).by).be.undefined();
+    const supplied = world({ shows: false });
+    await supplied.observer.delivered(delivery({ signIn: undefined, accountPassword: true }));
+    should(supplied.used).have.length(1);
+  });
+
+  it('should drop a use the sink cannot keep, never the delivery', async () => {
+    const observer = new LoginObserver({
+      sink: {
+        observeSignIn: async () => undefined,
+        usedPassword: async () => {
+          throw new Error('Accounts is off');
+        },
+      },
+      probe: { shows: async () => false, where: async () => undefined },
+      now: () => DELIVERED,
+      sleep: async () => undefined,
+    } as never);
+    await observer.delivered(delivery({ signIn: undefined }));
   });
 });
 
@@ -646,6 +694,14 @@ describe('checked by use: did a code Ferretry made go through?', () => {
     should(w.verdicts).deepEqual([['GITHUB', FACTOR, true]]);
   });
 
+  it('W1-18 should judge a code the owner typed (no account, no key) and keep nothing on any key', async () => {
+    const w = checking({ where: () => ({ navigationId: 'doc-1', host: 'github.com' }) });
+    const { account: _account, factor: _factor, ...typedByOwner } = onPage;
+
+    should(await w.observer.codeTyped(typedByOwner)).be.false();
+    should(w.verdicts).deepEqual([]);
+  });
+
   it('should call a page that stayed for the whole window a code that did not', async () => {
     const w = checking({ where: () => ({ navigationId: 'doc-1', host: 'github.com' }) });
     should(await w.observer.codeTyped(onPage)).be.false();
@@ -744,9 +800,8 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     should((await tapOn(proved()))?.tapped).equal(true);
     for (const weaker of [proved({ echo: 'on' }), proved({ trustedProgram: false }), proved({ canonical: false })])
       should((await tapOn(weaker))?.tapped).equal(false);
-    // Never set by a plan fill, a rule fill or the admin token's delivery, whatever the prompt proved.
-    for (const by of ['plan', 'rule', 'host'] as const)
-      should(await tapOn(proved(), { by })).not.have.property('tapped');
+    // Never set by a rule fill or the admin token's delivery, whatever the prompt proved.
+    for (const by of ['rule', 'host'] as const) should(await tapOn(proved(), { by })).not.have.property('tapped');
     // Nor once the ferret acted on a terminal after the card was raised.
     const steered = world({ shows: false });
     steered.observer.acted('s1', 'terminal');
@@ -763,7 +818,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     );
     should(steered.seen[0]?.observation).not.have.property('tapped');
 
-    // A page: the owner's device fill writes it beside the page moving on; the admin token, a plan or a rule never does.
+    // A page: the owner's device fill writes it beside the page moving on; the admin token or a rule never does.
     const left = async (by: LoginDelivery['by'], steer = false) => {
       const w = world({
         shows: false,
@@ -778,8 +833,25 @@ describe('a terminal write that counts toward a standing rule’s history', () =
       return facts(w.seen);
     };
     should((await left('device')).tapped).equal(true);
-    for (const by of ['plan', 'rule', 'host'] as const) should(await left(by)).not.have.property('tapped');
+    for (const by of ['rule', 'host'] as const) should(await left(by)).not.have.property('tapped');
     should(await left('device', true)).not.have.property('tapped');
+  });
+
+  it('W4-1a should name who typed a password, once, as `you` for the owner and the session for a rule or a ferret', async () => {
+    const byOf = async (extra: Partial<LoginDelivery>) => {
+      const w = world({ shows: false });
+      await w.observer.delivered(delivery({ submitted: false, ...extra }));
+      return w.seen.map(entry => entry.observation.by);
+    };
+    should(await byOf({ by: 'device' })).eql(['you']);
+    should(await byOf({ by: 'host' })).eql(['you']);
+    should(await byOf({ by: 'rule' })).eql(['s1']);
+    should(await byOf({})).eql(['s1']);
+    // A code or a username is no use of the password, and the after-submit looks never name anyone again.
+    should(await byOf({ fields: [field('code')] })).eql([undefined]);
+    const submitted = world({ shows: false, where: () => ({ navigationId: 'doc-2', host: 'vercel.com' }) });
+    await submitted.observer.delivered(delivery({ by: 'device' }));
+    should(submitted.seen.map(entry => entry.observation.by).filter(by => by !== undefined)).eql(['you']);
   });
 
   it('should not call it a tap when any fact the matcher asks of a terminal grant fill is missing', async () => {
@@ -795,8 +867,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
   });
 
   it('I137 should say nothing about a tap for a write that is not the owner’s device, or that carries no password', async () => {
-    for (const by of ['plan', 'rule', 'host'] as const)
-      should(await tapOn(proved(), { by })).not.have.property('tapped');
+    for (const by of ['rule', 'host'] as const) should(await tapOn(proved(), { by })).not.have.property('tapped');
     should(await tapOn(proved(), { by: undefined })).not.have.property('tapped');
     should(await tapOn(proved(), { fields: [field('code')] })).not.have.property('tapped');
   });
@@ -845,10 +916,9 @@ describe('the rows of who filled it and what was looked at', () => {
       device: observerByOf({ kind: 'device', deviceId: 'd1' }),
       host: observerByOf({ kind: 'host' }),
       rule: observerByOf({ kind: 'rule', ruleId: 'a'.repeat(32) }),
-      plan: observerByOf({ kind: 'plan', planId: 'p' as never, line: 1 as never }),
       'sign-in-rule': observerByOf({ kind: 'sign-in-rule', rule: 'r' as never, revision: 1 as never }),
     };
-    should(mapped).deepEqual({ device: 'device', host: 'host', rule: 'rule', plan: 'plan', 'sign-in-rule': 'rule' });
+    should(mapped).deepEqual({ device: 'device', host: 'host', rule: 'rule', 'sign-in-rule': 'rule' });
     // Exhaustive: the table holds exactly the kinds the actor schema holds.
     should(Object.keys(INPUT_ACTOR_OBSERVER_BY).sort()).deepEqual(
       InputActorSchema.options.map(option => option.shape.kind.value).sort(),

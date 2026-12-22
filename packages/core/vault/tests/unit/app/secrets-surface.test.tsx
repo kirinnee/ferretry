@@ -13,7 +13,15 @@ const CHANGED = '2026-08-05T10:00:00.000Z';
 
 const REFERENCE = { name: 'ANTHROPIC_KEY', origin: 'config/daemon.json → agentEnvironment.API_KEY', resolved: true };
 
-const list = (secrets: readonly { name: string; createdAt: string; updatedAt: string }[]) => ({
+const list = (
+  secrets: readonly {
+    name: string;
+    createdAt: string;
+    updatedAt: string;
+    everyTerminal?: true;
+    everyTerminalPaused?: true;
+  }[],
+) => ({
   v: 1,
   health: 'ready',
   secrets,
@@ -54,12 +62,12 @@ const button = (root: ParentNode, label: string) =>
   );
 
 const dialog = () => q<HTMLElement>(document.body, '[role="dialog"]');
-const removals = (calls: readonly { route: string }[]) =>
+const removals = (calls: readonly { route: string; init?: unknown }[]) =>
   calls.filter(each => each.route === 'DELETE /v1/secrets/:name');
 
 describe('the Secrets page', () => {
-  it('S4 lists a secret by its name, a mask and when it changed, and never a value', async () => {
-    const { client } = daemon();
+  it('S4 keeps listings masked and offers the separate owner-confirmed reveal', async () => {
+    const { client, calls } = daemon();
     const mounted = await mount(<SecretsSurface client={client} />);
     await settle();
     try {
@@ -67,12 +75,29 @@ describe('the Secrets page', () => {
       expect(row.textContent).toContain('ANTHROPIC_KEY');
       expect(row.textContent).toContain('••••••••••••');
       expect(row.textContent).toContain('changed 2026-08-05');
-      // The only controls on a listed secret limit it, replace it or delete it: nothing reveals, copies or reads it back.
+      // A reveal is an explicit, separately passkeyed read; listing never reads a value on its own.
       expect([...row.querySelectorAll('button')].map(each => each.getAttribute('aria-label'))).toEqual([
+        'Reveal ANTHROPIC_KEY · Machine',
         'Limits for ANTHROPIC_KEY',
         'Replace ANTHROPIC_KEY',
         'Delete ANTHROPIC_KEY',
       ]);
+      expect(calls.some(call => call.route === 'POST /v1/secrets/reveal')).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('S4 says the list shows no values and names Reveal as the one owner-only exception, never a plain write-only promise', async () => {
+    const { client } = daemon();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const text = mounted.container.textContent ?? '';
+      expect(text).not.toContain('write-only');
+      expect(text).not.toContain('Values never reach this browser');
+      expect(text).toContain('never a value');
+      expect(q(mounted.container, '[data-testid="secrets-reveal-note"]').textContent).toContain('fresh passkey');
     } finally {
       await mounted.unmount();
     }
@@ -351,6 +376,232 @@ describe('the Secrets page', () => {
       await mounted.unmount();
     }
   });
+
+  it('says when the "In every terminal" marks could not be read, and still lists the secrets', async () => {
+    const stamp = '2026-01-01T00:00:00.000Z';
+    const { client } = recordingClient(async () => ({
+      v: 1,
+      health: 'ready',
+      marksProblem: 'The "In every terminal" marks could not be read, so none is shown.',
+      secrets: [{ name: 'GITHUB_TOKEN', createdAt: stamp, updatedAt: stamp }],
+      references: [],
+    }));
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      expect(mounted.container.textContent).toContain('marks could not be read');
+      expect(mounted.container.querySelector('[data-secret="GITHUB_TOKEN"]')).not.toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the Secrets page: In every terminal', () => {
+  const WARNING = 'Every ferret can read these. They share your user.';
+
+  /** A daemon with one secret that remembers its mark; `refuse` makes turning it on fail the way a cancelled passkey does. */
+  function marking(refuse = false) {
+    let marked = false;
+    return recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return list([
+          { name: 'GITHUB_TOKEN', createdAt: CREATED, updatedAt: CHANGED, ...(marked ? { everyTerminal: true } : {}) },
+        ]);
+      if (route === 'PUT /v1/secrets/:name/every-terminal') {
+        if (refuse)
+          throw Object.assign(new Error('to put a secret in every terminal from this device, confirm with a passkey'), {
+            status: 403,
+            code: 'grant_step_up_required',
+          });
+        marked = true;
+        return { name: init?.params?.name, everyTerminal: true };
+      }
+      if (route === 'DELETE /v1/secrets/:name/every-terminal') {
+        marked = false;
+        return { name: init?.params?.name, everyTerminal: false };
+      }
+      throw new Error(`unexpected ${route}`);
+    });
+  }
+
+  const box = (root: ParentNode) => q<HTMLInputElement>(root, 'input[data-every-terminal="GITHUB_TOKEN"]');
+
+  it('shows the plain warning beside the mark whether it is off or on, and the mark starts off', async () => {
+    const { client } = marking();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const row = q(mounted.container, '[data-secret="GITHUB_TOKEN"]');
+      expect(row.textContent).toContain('In every terminal');
+      expect(row.textContent).toContain(WARNING);
+      expect(box(row).checked).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('turning it on asks the daemon to mark that name and shows it on; turning it off unmarks it', async () => {
+    const { client, calls } = marking();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(box(mounted.container));
+      await settle();
+      expect(box(mounted.container).checked).toBe(true);
+      await click(box(mounted.container));
+      await settle();
+      expect(box(mounted.container).checked).toBe(false);
+      const marks = calls.filter(each => each.route.endsWith('/every-terminal'));
+      expect(marks.map(each => [each.route, each.init?.params])).toEqual([
+        ['PUT /v1/secrets/:name/every-terminal', { name: 'GITHUB_TOKEN' }],
+        ['DELETE /v1/secrets/:name/every-terminal', { name: 'GITHUB_TOKEN' }],
+      ]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('a mark the daemon paused because the secret has limits says so beside the switch, and the switch still turns it off', async () => {
+    const { client, calls } = recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return list([
+          {
+            name: 'GITHUB_TOKEN',
+            createdAt: CREATED,
+            updatedAt: CHANGED,
+            everyTerminal: true,
+            everyTerminalPaused: true,
+          },
+        ]);
+      if (route === 'DELETE /v1/secrets/:name/every-terminal')
+        return { name: init?.params?.name, everyTerminal: false };
+      throw new Error(`unexpected ${route}`);
+    });
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const row = q(mounted.container, '[data-secret="GITHUB_TOKEN"]');
+      expect(row.textContent).toContain('Paused: has limits');
+      expect(box(row).checked).toBe(true);
+      await click(box(mounted.container));
+      await settle();
+      expect(calls.some(each => each.route === 'DELETE /v1/secrets/:name/every-terminal')).toBe(true);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('a refused turn-on says why and leaves the mark off', async () => {
+    const { client } = marking(true);
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(box(mounted.container));
+      await settle();
+      expect(mounted.container.textContent).toContain('confirm with a passkey');
+      expect(box(mounted.container).checked).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the Secrets page across scopes', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111';
+  const at = { createdAt: CREATED, updatedAt: CHANGED };
+
+  /** One name on three layers, a ferret one the owner has not kept. */
+  function layered() {
+    let kept = false;
+    return recordingClient(async route => {
+      if (route === 'GET /v1/secrets')
+        return {
+          v: 1,
+          health: 'ready',
+          references: [],
+          secrets: [
+            { name: 'API_KEY', ...at },
+            { name: 'API_KEY', ...at, scope: 'project', scopeId: PROJECT, hides: ['machine'] },
+            {
+              name: 'API_KEY',
+              ...at,
+              scope: 'ferret',
+              scopeId: 'mxferret1',
+              hides: ['machine', 'project'],
+              ...(kept ? { kept: true } : {}),
+            },
+          ],
+        };
+      if (route === 'POST /v1/secrets/:name/keep') {
+        kept = true;
+        return { name: 'API_KEY', kept: true };
+      }
+      if (route === 'DELETE /v1/secrets/:name') return { name: 'API_KEY', removed: true };
+      throw new Error(`unexpected ${route}`);
+    });
+  }
+
+  it('shows each row’s layer and what it hides, one row per scope even for one name', async () => {
+    const { client } = layered();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const rows = [...mounted.container.querySelectorAll('[data-secret="API_KEY"]')];
+      expect(rows.map(row => row.getAttribute('data-secret-scope'))).toEqual(['machine', 'project', 'ferret']);
+      expect(rows[0]?.textContent).toContain('Machine');
+      expect(rows[1]?.textContent).toContain('Project 11111111');
+      expect(rows[1]?.textContent).toContain('Project value hides the machine value.');
+      expect(rows[2]?.textContent).toContain('Ferret value hides the machine and project value.');
+      // A narrower value is set with `fy secret set --project|--ferret`: only the machine's can be replaced here.
+      const replaces = [...mounted.container.querySelectorAll('button')].filter(each =>
+        (each.getAttribute('aria-label') ?? '').startsWith('Replace'),
+      );
+      expect(replaces).toHaveLength(1);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('Keep is offered on a ferret secret only, and sends that row’s own key', async () => {
+    const { client, calls } = layered();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const keeps = [...mounted.container.querySelectorAll('button')].filter(each =>
+        (each.getAttribute('aria-label') ?? '').startsWith('Keep'),
+      );
+      expect(keeps).toHaveLength(1);
+      await click(must(keeps[0], 'keep'));
+      await settle();
+      expect(calls.find(call => call.route === 'POST /v1/secrets/:name/keep')?.init).toEqual({
+        params: { name: 'ferret:mxferret1:API_KEY' },
+      });
+      expect(mounted.container.textContent).toContain('Ferret mxferret · kept');
+      expect(
+        [...mounted.container.querySelectorAll('button')].some(each =>
+          (each.getAttribute('aria-label') ?? '').startsWith('Keep'),
+        ),
+      ).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('Delete on a project row removes that scope’s value, never the machine’s of the same name', async () => {
+    const { client, calls } = layered();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(button(mounted.container, `Delete API_KEY (Project 11111111)`));
+      await settle();
+      await click(q(dialog(), '[data-secret-delete-confirm]'));
+      await settle();
+      expect(removals(calls).map(call => call.init)).toEqual([{ params: { name: `project:${PROJECT}:API_KEY` } }]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
 });
 
 describe('the Secrets page: per-secret limits', () => {
@@ -429,3 +680,63 @@ async function typeIntoArea(element: HTMLTextAreaElement, value: string): Promis
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+
+describe('the Secrets page: limits belong to the scoped secret a row is', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111';
+  const at = { createdAt: CREATED, updatedAt: CHANGED };
+
+  /** One name on two layers: the machine one limited to one host, the project one (which hides it) to another. */
+  function layered() {
+    return recordingClient(async route => {
+      if (route === 'GET /v1/secrets')
+        return {
+          v: 1,
+          health: 'ready',
+          references: [],
+          secrets: [
+            { name: 'API_KEY', ...at },
+            { name: 'API_KEY', ...at, scope: 'project', scopeId: PROJECT, hides: ['machine'] },
+          ],
+          limits: [
+            { name: 'API_KEY', hosts: ['machine.example'], programs: [], suggestedHosts: [] },
+            {
+              name: 'API_KEY',
+              scope: 'project',
+              scopeId: PROJECT,
+              hosts: ['api.groq.com'],
+              programs: [],
+              suggestedHosts: [],
+            },
+          ],
+        };
+      if (route === 'PUT /v1/secrets/:name/limits')
+        return { name: 'API_KEY', scope: 'project', scopeId: PROJECT, hosts: [], programs: [], held: [] };
+      throw new Error(`unexpected ${route}`);
+    });
+  }
+
+  it('shows each row its own limits, and saves the project row’s under its stored key, never the machine’s', async () => {
+    const { client, calls } = layered();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const summaries = [...mounted.container.querySelectorAll('[data-secret-limits-summary]')].map(
+        each => each.textContent,
+      );
+      expect(summaries).toEqual(['Limited: only to machine.example', 'Limited: only to api.groq.com']);
+      await click(button(mounted.container, 'Limits for API_KEY (Project 11111111)'));
+      const hosts = q<HTMLTextAreaElement>(document.body, '[data-secret-limits] textarea');
+      expect(hosts.value).toBe('api.groq.com');
+      expect(document.body.textContent).toContain('Limits for API_KEY (Project 11111111)');
+      await typeIntoArea(hosts, '');
+      await click(q(document.body, '[data-secret-limits-save]'));
+      await settle();
+      const puts = calls.filter(each => each.route === 'PUT /v1/secrets/:name/limits');
+      expect(puts.map(each => each.init)).toEqual([
+        { params: { name: `project:${PROJECT}:API_KEY` }, body: { hosts: [], programs: [] } },
+      ]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});

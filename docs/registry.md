@@ -97,8 +97,22 @@ no longer has is 404, and so is one of yours for a caller who may not read them.
   does), all at once, each bounded in time (8 s), rows and bytes. It searches and filters them with the index's rules (exact
   name, then starts-with, then text) and shows an item the machine also has once (the row id is the index's own:
   `fit_` and the first 22 characters of the SHA-256 of the registry id, a NUL byte and the item id). A slow or unreachable one
-  is named in the quiet line and never holds the page. Nothing is stored (offline copies are RG-9), and nothing read over
+  is named in the quiet line and never holds the page. Nothing is stored by Find itself, and nothing read over
   a membership is sent to the machine: a `list` chosen that only this browser has joined is not put in a request.
+- **Offline copies in Find (RG-9).** When a publisher does not answer (it is unreachable, or silent past the 8 s), Find
+  shows the registry from the copies SAVED on this device (`app/lib/saved-copies.ts`: at most 50 MiB in all and 20 MiB a registry, each item re-checked on every read): the same rows,
+  the same search, one quiet line "‹registry›: From the copies on this device, checked 3 hours ago." (the copy's own
+  `checkedAt`, shown on every list read only from this device, because it cannot know the friend left or revoked access), and a
+  row whose item was never opened carries "Not saved on this device" (shown only once the live read has ended, so it never flashes; its Download then says the publisher is needed).
+  This device's rows are read first from this device alone, after first paint, and the live read then REPLACES them whole
+  (same `fit_` ids, so no row jumps and none is shown twice; the machine's own row wins over either). The same
+  matcher and order are used: the saved rows are ordinary live rows. A copy is read through `SharedController.savedBrowse`,
+  which drops any registry this member left, lost the grant for, or whose key is gone, and `SavedCopies` re-verifies the
+  signature of every copy on every read. **Download** from a saved copy opens the ordinary review; the install carries the
+  signed list and the item as bytes and **this machine checks signature, publisher pin, revision and digest itself**
+  (nothing about a copy is trusted). A machine that cannot be reached for a READ (review, preview), or by a call proved never
+  to have left, says "Your machine is offline. Connect it, then install." (nothing queues); a connection that drops DURING
+  the install says "It may already be installed: check Installed before you try again."
 - **An item of this machine's own registry opens through the owner's way in**: the machine's signed export of that one
   item, checked as any file is, in the same review sheet with every gate. A public list's item has no review until
   RG-5: its row, `fy item show` and `fy item get` say the same sentence, and `get` exits 1.
@@ -116,6 +130,15 @@ The official MCP Registry is the first public list: its own small plugin (`packa
   (`GET /v1/registry-mcp` says where it stands). The switch is the plugin's own file, `state/registry-mcp/switch.json`
   (absent or damaged reads as off). The route is a **person's** (a ferret cannot) on `sharing.use`, the same grant, passkey
   step-up and `registry.changed` audit line as making any other registry. Off, the list is not in Find and nothing is asked.
+- **A first look before Add.** The row calls `POST /v1/registry-mcp/offers` once while it is off: ONE page of 10 servers
+  (`limit=10`) through the same guarded request, from the same one host, newest version only. A person's route on
+  `sharing.use` (it reaches an outside host), no audit line (it records nothing and keeps nothing: no cache, no switch,
+  no count). It answers `{ state: "read", offers: [{ name, version? }], more }` (servers that are gone or whose name
+  hides a character are left out) or `{ state: "unavailable", sentence }`; a failed look is **not** a failed read: it
+  sets no failure and never makes the next real read wait, though while the registry has asked to be left alone it asks
+  nothing. The row shows the names and the kind ("MCP server · 1.4.2"), "A first look at what this list offers today; it
+  can change.", and the disclosure line; if the look fails, or has no names to show (even when the registry says it goes on), it says the list could not be read just now, still names the
+  kind, and still offers Add.
 - **Read in the background, gently.** Find reads it at boot and hourly, never during a search. A first read is the whole
   list, a pause of 100 ms between pages. After that it asks only for what changed since the last read began
   (`updated_since`, minus five minutes of overlap), merges it into the kept rows (a server the registry marks deleted or
@@ -140,6 +163,73 @@ The official MCP Registry is the first public list: its own small plugin (`packa
 a `public-item` sheet (list and key) whose install is RG-5. Registries joined with a code live on
 the phone, which merges them itself. A search for a rare word reads every row: about 75 ms at 150,000 items on a test
 server, over the design's 50 ms target.
+
+## Marketplace sites
+
+A **marketplace site** is any static site, or git repository, that serves the official MCP registry's list answer at one
+address: `<base>/v0.1/servers`, a file with **no ending**, the exact path other tools ask the official registry for. It is read
+as one more **public list** in Find, and an MCP registry of your own can be written out as one. The format is the registry's own:
+the list answer is `{ "servers": [{ "server": … }], "metadata": { "nextCursor": … } }` and each `server` follows
+[server.schema.json](https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json) (the newest dated schema this
+was built against; the aggregator rules are at <https://modelcontextprotocol.io/registry/registry-aggregators>).
+
+### Reading one
+
+- **Add it** (Settings › Registries › Add › Marketplace site, `POST /v1/registry-sites`, a person's act on `sharing.use`, recorded as
+  `registry.changed`). Paste `https://host/folder/` or the file's own address, or `https://github.com/owner/repo` (or `…/tree/<branch>`),
+  which is read from `raw.githubusercontent.com` at that branch or `HEAD`. A query or fragment is dropped; a user name, a password,
+  a port or anything but `https` is refused. Adding reads the first page once, so an address that is not a marketplace is refused with
+  a sentence before anything is kept. At most 16 sites; `GET /v1/registry-sites` lists them, `DELETE /v1/registry-sites/:id` removes one.
+- **It is one public list**: named by its host (a GitHub repository: `github.com/owner/repo`), never signed ("not signed by a person"),
+  with the age of its last good read; a list that fails keeps its last rows and says why. Find reads it at boot and hourly, like every
+  public list. The same item on a site and in the official MCP Registry is two rows from two sources, each with its host; they are never
+  merged, because neither is signed.
+- **Guarded reads only** (`kernel.publicWeb`, [public-web.md](public-web.md)): `https` on the standard port, public addresses only, **the
+  site's own host for the first request and every redirect**, 2 MiB and 20 s a page, at most 20 pages and 5,000 rows a site. A page is
+  judged only by parsing, never by the content type (a static host serves a file with no ending as plain bytes). A `nextCursor` is a
+  **value**, asked as `?cursor=<value>` at the same file, never an address. The public reader lets a caller choose only `Accept`, so
+  **no `If-None-Match` is sent**: there is no 304 and no ETag is kept (a kernel option would be needed; declared gap).
+- **Download is the public download that exists**: the same review, "not signed", landing stored and switched off. The daemon reads the
+  list again from the site's host, follows its pages until it finds the name and version, and interprets that `server` with the same
+  parser the official list uses (`contract/mcp-server-json.ts`): an exact npm, PyPI or OCI version, or one remote; anything else is
+  refused in a sentence. Per-server pages (`/v0.1/servers/<name>/versions`) are **not** read or made.
+
+### Making one
+
+`fy registry site <registry> --namespace <ns> --out <folder> [--yes]` and the **Make a site** button on a registry's page build the files
+with `POST /v1/registry-site/preview` (a person's act; it signs the registry as an export does and writes nothing):
+
+| File                     | What it is                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `v0.1/servers`           | the official list answer: this registry's MCP items, one `server` each, named `<namespace>/<item>` |
+| `ferretry-registry.json` | the signed export of the same registry; it **carries skills too**, which the MCP format cannot     |
+| `README.md`              | three lines on what the folder is                                                                  |
+| `.ferretry-site.json`    | a ledger of the other files' **names and SHA-256 hashes**, nothing else                            |
+
+- **Every file is shown in full first**, and the bytes shown are the bytes written. Nothing is uploaded. Only secret **names** appear
+  (`{ "name": "KEY", "isSecret": true }`, no value); a setup holds no value to leak. The namespace is yours to name (`io.github.<you>`)
+  and `io.modelcontextprotocol.*` is refused.
+- **Left out, by name, with the reason**: a command that is not an exact `npx -y pkg@x.y.z`, `uvx pkg==x.y.z` or `docker run --rm -i
+[-e NAME]… image:x.y.z`, a secret named differently from its variable, an OAuth server. Each `server` is read back through the reader's
+  own interpreter and must give the setup it came from; one that does not is left out. It stays in the signed file.
+- **A folder is written only if it is empty** (a `.git` folder beside nothing else is fine) **or holds files this wrote before and
+  nobody changed**: each is compared with the ledger, and a changed file, a stranger file or a link is refused **by name**. Nothing is
+  deleted. The terminal and the app share one rule (`planSiteWrite`). The app writes through the browser's folder picker and says
+  "Saves on this device"; where there is none (Safari, Firefox, phones) it shows the command to copy instead of downloading loose files.
+  A link cannot be seen through the browser's folder API; the terminal refuses it.
+
+### Putting the folder on a static host
+
+1. Make the site with `fy registry site "<registry>" --namespace io.github.<you> --out ./mcp-market`.
+2. Put the folder in a git repository and push it (`cd mcp-market && git init && git add -A && git commit -m site && git push`).
+3. **GitHub Pages**: Settings › Pages › deploy from the branch root. **Cloudflare Pages** or any static host: serve that folder.
+4. Check `https://<your-host>/<folder>/v0.1/servers` in a browser: it is the list, with no ending.
+5. Paste the host's address into Registries › Add › Marketplace site (a GitHub repository address works without Pages).
+
+**Declared gaps.** A host that will not serve a file with no ending (measure before trusting one) cannot carry a site. No conditional
+request, so every read downloads the file (bounded). A site over 20 pages or 5,000 rows is read as far as that and says so. The app's
+folder picker cannot see a link. A site is read by the daemon, not
+through a relay (a relay carries shares between people).
 
 ## The one rule
 
@@ -310,8 +400,57 @@ what gets written can never disagree:
     prefix, or a long value right after `token`, `key`, `password` and the like). A guess and a warning, not a
     refusal: a skill may show an example key. The publisher's freeze also leaves out credential files by
     name (see [What a freeze does](#what-a-freeze-does)).
-  - Only the installer can know `first-publisher`, `older-version` and `edited-locally`, so it adds those
-    itself.
+  - `tells-to-run` (RG-15): a skill's own text — every file that is not a script — asks a ferret to run
+    commands or reach the web. A word-based guess (a shell code block, a `$ ` prompt line, "run `npm test`",
+    `allowed-tools: Bash`, `curl`, "fetch https://…", a web tool by name), so a warning and never a verdict.
+    It is computed from the item alone, so it shows for every source: a registry, a public download and a link.
+  - Only the installer can know `first-publisher`, `older-version`, `edited-locally`, `brand-new` and
+    `looks-like-another`, so it adds those itself.
+
+### Safety signals (RG-15)
+
+Computed by this machine's daemon at preview, from pure functions in `contract/wire/safety-signals.ts`. No network.
+
+- **Age.** The preview carries `publishedAt` only when a source the machine trusts to date its own entries says so:
+  the **official MCP Registry's own `publishedAt`** (the compiled-in list), a joined registry's signed version line,
+  a link's `issuedAt`. **Nothing else dates an item.** A marketplace site (including one Ferretry's own site maker
+  wrote, which has no dates), a signed export reached through the public door, a GitHub folder and a bare SKILL.md
+  address have no trustworthy date (a site, a signer, a committer or a host says whatever it likes), so the age reads
+  **"Age unknown"** and a missing date is **never** treated as old. Under 3 days old (`NEW_PUBLIC_ITEM_WAIT_DAYS`, one
+  constant) the age line is yellow and a `brand-new` warning is added.
+- **The wait.** The **intake door** decides, not the signature: an item reached through the public door as a public
+  list, a marketplace site or a signed public export waits when it is under 3 days old **or its age is unknown**. An
+  unknown age counts from **this daemon's first look**: the first time it saw that exact source, item, version and
+  digest (`<FY_HOME>/state/first-seen.json`, `0600`; keys are SHA-256 hex, at most 2,000 entries, none kept past 90
+  days, the oldest dropped first). The same unchanged item previewed again after 3 days opens normally; a new version
+  or digest is a new key and starts a new wait. The shown age stays **"Age unknown"** (the first look is when we
+  saw it, never when it was published), and a file that cannot be read only restarts waits, never shortens one. The preview carries `waitsUntil`, the install button says when it
+  opens, and **Download now** applies with `installBeforeWait: true` and the same confirm and passkey as any install.
+  An apply without it, before that time, is refused `registry_waiting` (409), nothing is installed, and the held review
+  stays. Joined registries and private download links never wait. A direct one-item address (a GitHub folder, a bare
+  SKILL.md) shows "Age unknown" and stays outside the wait (the brief scopes the hold to lists and sites).
+- **Look-alike names.** `looks-like-another`: "Looks like ‹name›, which you already have." for a near miss of
+  anything of the same kind this machine has: this daemon's install records AND the whole inventory (every skill and
+  MCP setup the Skills and MCP inventories declare, from any path); the same name from a different publisher (a public
+  origin is identified by the list or site it came through, so the official registry and a custom site are two
+  publishers even for one namespace); or a near miss of a well-known name ("Looks like ‹name›, a well-known name.").
+  A near miss is a different separator or case, a digit or symbol for a letter, a swapped, doubled or dropped letter,
+  or 1 edit from 4 letters / 2 edits from 7. A name that only adds or drops a common ending (`postgres` /
+  `postgresql`, `-mcp`, `-server`) is not a near miss. At most 3 flags.
+- **Tells a ferret to run things.** The scan covers every skill file, including the skills carried inside a tool
+  bundle (read in the bundle preview), and counts `fy` among the commands. A negated mention ("never use curl") is not
+  an ask, but a ban covers only its own action: "Never use curl, but visit https://…" and
+  "Without signing in, visit https://…" still warn, because "without …" is an introductory phrase that ends at its
+  comma and a ", but" / ", instead" starts a new request. The comparison reads a receipt and an inventory entry as the
+  same thing only when **kind and name** both match, so an MCP setup named `linear-tracker` never hides a skill of that
+  name.
+- **The will-install list.** Shown wherever a list is added: the built-in MCP Registry's row (real server names from one
+  first page of the official list and the kind, labelled "A first look at what this list offers today; it can
+  change.", or a plain "could not be read just now" with the kind and the line, before Add), a marketplace site (its first page read once through `POST /v1/registry-sites/offers`, nothing kept,
+  labelled "A first look at what this site lists today; it can change." because adding reads the site again), a source
+  that opens as one or several items (each with its kind), and a registry joined by a share link: its catalog is
+  private before admission, so the join page says "The list appears after you join" and the list follows right after
+  admission, from the publisher's verified manifest. Every list ends with "This lists what it installs, not what it does."
 
 ## The publisher side
 
@@ -484,9 +623,6 @@ the current version, is the owner's and answers a ferret 403 `forbidden` (older 
 not something an agent needs). The `changes` and the version reads are the same bytes whoever asks. A version read reads the kept copy, and
 refuses a copy that no longer matches its digest.
 
-The feature flag is `registries.versions.1`: a daemon reports it when it answers the item routes above (making a version current and retiring one are `registries.versions.2`, see 3d-2 below), so the app
-dials them only where the machine says it can.
-
 ### Making a version current, retiring one, and the signed version list (registries 3d-2)
 
 Publishing always makes the new version current. This slice adds the other two things an owner does with versions
@@ -567,10 +703,6 @@ written, no revision raised) is not an audit entry. The action comes from the re
 unretire is recorded as an `unretire` that did not succeed, never as a retire; a body that cannot be read is recorded
 as `retirement`.
 
-The feature flag is `registries.versions.2`: a daemon reports it when it answers these three routes, so an owner app
-dials the two owner routes only where the machine says it can. A member app has no flag to read and uses the 404 rule
-above.
-
 **For 3d-3 (recorded, not built).** An install chosen from the version list must keep the existing
 `registry_revision_older` pin: an install chosen from a version list is checked against the manifest the list was
 verified with, and a manifest older than the revision of that registry the app has already seen is refused, so a stale or
@@ -595,8 +727,7 @@ registry that lists the item live.
 `PATCH` with `role: "default"` makes a registry the default **without a revision** (it is not in any manifest). There is
 no demoting to none: another registry replaces it, and deleting the default clears it. `role` and `defaultRegistryId` are
 optional response fields. The CLI: `fy registry ls` marks the default, `fy registry default <registry>` sets it, and
-`fy registry add <registry> --item <itemId>` prints the frozen review and asks y/N. The feature flag is
-`registries.items.1`. The app's use of these is [The app (registries 3c-4)](#the-app-registries-3c-4).
+`fy registry add <registry> --item <itemId>` prints the frozen review and asks y/N. The app's use of these is [The app (registries 3c-4)](#the-app-registries-3c-4).
 
 ### One-tap Add, and Undo (registries 3c-3)
 
@@ -621,8 +752,10 @@ the daemon decides.
   `POST /items`, so its audience starts at its **current** version (`sinceVersion`); older versions are not served.
 - **Undo** (`POST …/quick-add/undo` with `{token}`) is bound to the credential that tapped (a paired device, or the host),
   good once, for 60 seconds. A token is used up only when its write has landed, so a failed write leaves it good. It **retracts** (the entry is removed with no withdrawal record, and the item with it when this
-  tap made it and no registry lists it) only while the registry is still on the revision the add made **and** no signed
-  manifest of that revision was ever produced (a member reading it, or an export). Otherwise it **withdraws**, the ordinary
+  tap made it and no registry lists it) only while the registry is still on the revision the add made, no signed
+  manifest of that revision was ever produced (a member reading it, or an export), **and the registry is not public**: a
+  public registry's Undo always records a withdrawal, because a stranger's read of it is not seen by that record and a
+  trace-free Undo could erase a listing a guest was already sent. Otherwise it **withdraws**, the ordinary
   withdrawal that members see. An item relisted over an earlier withdrawal is always withdrawn again. The default registry
   the tap made stays. An unknown, lapsed, used or other caller's token is 410 `undo_expired` with nothing changed; withdraw the item the ordinary way.
 - Every write, and every manifest or export that signs, runs in the one write queue, so a manifest read and an Undo cannot
@@ -630,15 +763,12 @@ the daemon decides.
   alongside it.
 - Declared gap: **the undo record is in memory.** A restart forgets every token, so Undo then answers 410 and the person
   must withdraw the item the ordinary way (nothing does it for them); it also forgets which revisions were signed, which is why no add survives a restart as
-  retractable. The feature flag is `registries.quick-add.1`. Audit: `registry.changed`, `publish` or `undo`, ids only
+  retractable. Audit: `registry.changed`, `publish` or `undo`, ids only
   ([audit.md](audit.md)); a `review` or `already` answer changed nothing and is not recorded.
 
 ### The app (registries 3c-4)
 
-The skill and MCP rows (`features/registries/registry-item-row.tsx`) use the two routes above. The app ships before the
-daemon, so it asks `GET /v1/health` once per read and uses a route only when the matching flag is there:
-`registries.quick-add.1` for one-tap Add, `registries.items.1` for the default registry, **Make default** and **Add to another
-registry…**. A machine that cannot be asked (the read fails) offers neither, and every row keeps the sheet it had before.
+The skill and MCP rows (`features/registries/registry-item-row.tsx`) use the two routes above.
 
 - **Publish is one tap** when the machine says it can: the row's ⋯ item says where it goes, "Publish in ‹default
   registry›", or "Publish in a new registry, ‹machine›’s skills" while no default exists yet. The app never claims a
@@ -661,22 +791,19 @@ registry…**. A machine that cannot be asked (the read fails) offers neither, a
 - **A refused tap** (`registries_full`, `items_full`, `source_ambiguous`, `source_refused` and the rest) opens the same
   sheet with the refusal in one sentence, so the person can pick a registry by hand.
 - **Sharing › My registries** marks the default registry with a **default** badge, in the list and on the detail. On the
-  detail of any other registry, **⋯ › Make default** (`PATCH role: "default"`) makes it the default and says so; it is
-  shown only when the machine has `registries.items.1`.
+  detail of any other registry, **⋯ › Make default** (`PATCH role: "default"`) makes it the default and says so.
 - **Add to another registry…** (the row's ⋯, for an item already in a registry) reads `GET /v1/registry-items`, finds the
   item by source, and opens the sheet in **add-existing** mode: the registries that already list the item live are
   left out of the picker; the sheet opens already showing the **frozen current version** (a preview by `{itemId}`, no source read; Preview re-reads it); Add sends
   `{itemId, version}` with the version that was reviewed. If the item moved on (409 `current_changed`, or
   `changed_since_preview`) the sheet reads the frozen version again, shows it, and says so, and the person adds
-  again. Without `registries.items.1` the entry opens the ordinary sheet.
+  again.
 
 Versions are in the next section.
 
 ### The owner's versions in the app (registries 3d-4)
 
-The owner sees, compares, rolls back and retires versions from the app. It is built only where the machine
-advertises the flag: `registries.versions.1` for reading (the sheet, the changes, the changes in Publish update) and
-`registries.versions.2` for the three buttons that write. Without them today's screens stay as they were. Everything is
+The owner sees, compares, rolls back and retires versions from the app. Everything is
 the owner's: it appears only on the surfaces that already show owner actions (the row's ⋯ on the skill and MCP rows,
 and Sharing › My registries), never to a member.
 
@@ -995,6 +1122,197 @@ carries exactly one protocol payload: the
 applied install with its notes, the install list, or what was removed. The preview still goes out in full,
 as JSON on stderr, so a script never skips the review a person would have read.
 
+## Pulled items (RG-16)
+
+What a publisher takes back, and a publisher whose code you will not run. Two facts, both about **one machine**, kept in
+Registries' state folder as `pulls.json` (ids and names only; `0600`; a damaged file shows no withdrawal and refuses a new
+code plugin from anyone, never guesses) apart from `installs.json`.
+
+- **Withdrawn.** A publisher's signed list names the items it withdrew. The app hands the list it read to each machine it is
+  connected to: `POST /v1/registry-pulls/withdrawn` with `{ signedManifest }`. The machine **checks the signature itself**,
+  counts the list only for a registry it is already pinned to that publisher for (any other list changes nothing; a different
+  publisher for a pinned registry is `registry_publisher_changed`), and ignores a revision older than the **floor** (below). It
+  then marks the installs of those items. Marked installs list as `withdrawn: true` (and `codePlugin: true` when the copy
+  carries a code plugin) in `GET /v1/registry-installs`. A withdrawal stays until a **strictly newer** verified list **names the item again**: a list that merely leaves the item out, or one at the same revision, clears nothing. A committed install from such a newer list records the same decision: the install ledger stores the revision of the verified list it came from (`listedAtRevision`) in the SAME write as the install, the mark and the hold are lifted right after it, and if that second step fails (or the daemon stops between the two) the install says so in its notes and boot finishes the job from the ledger. No browser report is needed. The answer is what
+  is withdrawn there now, how many code plugins were parked, and how many could **not** be (`incomplete`). It needs only
+  `fleet.use` (it can only stop things) and is a person's act; it is recorded as `fleet.configured`.
+- **One floor, one decision.** The floor of a registry is the newer of the revision an install came from (`installs.json`) and the
+  newest list a withdrawal report took (`pulls.json`); both outlive an uninstall. Intake, preview and apply all read it, so an
+  older list changes no hold and installs nothing. A withdrawal the machine already knows refuses a preview or an apply made
+  from a list that is not strictly newer; only a **newer, verified list that has the item again** lets it be installed, and the
+  next report from the app clears the mark.
+- **One queue.** Installs, removals, withdrawal reports, blocks and unblocks take their turn in the same queue, and apply judges
+  the block and the withdrawal again at the write. A block that succeeds therefore covers every install that was in flight: it
+  waits for the write, then parks what landed.
+- **A withdrawn item** keeps working (a withdrawn code plugin is parked, below) and gets no updates. It cannot be installed again:
+  a preview of it is refused `registry_item_withdrawn`, whatever version is asked for. Remove is the ordinary uninstall (one
+  confirm, no passkey).
+- **A withdrawn code plugin is parked at once**, with the reason "Withdrawn by its publisher". Parked here means the same
+  as a crashing plugin that was parked: stopped, with a reason, shown as `parked`. It differs in one way: a crash is cleared by
+  approving a newer version, **a hold is not** (see below).
+- **Block this publisher** (`POST /v1/registry-pulls/blocked` with `{ publisher, name }`; `DELETE …/blocked/:publisher` lifts it;
+  `GET /v1/registry-pulls` lists them). Its code plugins are parked at once, with "You blocked plugins from ‹name›", and a new
+  install of a code plugin (or a tool that carries one) from it is refused `registry_publisher_blocked` with the sentence "You
+  blocked plugins from ‹name›, so ‹item› was not installed. Unblock them in Settings › Registries to install it." Skills, MCP
+  servers and tools without code are not affected. Blocking and unblocking are a **configure act with the same gate as
+  installing a code plugin**: `fleet.configure` and a fresh passkey for the `registry-install` act from **every** person,
+  the machine's own shell included (an unblock can resume code that was approved long ago). Unblocking releases only the plugins
+  that were held for the block; one that was also withdrawn stays parked.
+- **Parking that did not finish.** A provider that fails to hold or release a plugin, or that has no way to hold one it recorded, is counted in `incomplete` (the report, the
+  block and the unblock say so); nothing is swallowed. The durable record already says what must be true, so the daemon settles
+  it again at boot and every later report, block or unblock does too.
+- **Holding a plugin.** A registry part provider may offer `hold(receipt, reason | undefined)`. Plugin Host's does: it keeps a
+  durable record of held plugins (`plugin-host/holds.json`), stops the process at once, never starts a held plugin at boot or at
+  an approval, serves none of its client half, and shows the reason on its row. Releasing starts it again from its approval.
+  An ordinary removal forgets the hold; a registry removal keeps it through a rollback and drops it only after the registry has
+  written the removal down (`committed`), so a failed uninstall never restarts held code. A plugin the person already removed is
+  passed over.
+- **Remove everything from it** (Settings › Registries › a publisher). The app lists every install that publisher gave this
+  person — from a registry **and from a signed link** — on **every machine this browser is paired with** (it reads each machine's
+  `GET /v1/registry-installs`), then removes them one after another through the ordinary uninstall after one confirm: only the
+  files each install wrote, checked by hash; a file the person edited is left and named in the result; a removal that fails is
+  named and the rest go on. Every removal is the ordinary `DELETE`, so each is in the security log (names and ids only). The
+  screen says it covers **only the paired machines** and names each machine it could not check. **Declared gap:** a machine this
+  browser is not paired with is not listed, and no machine lists another's installs. **Block** goes on past a failing machine,
+  reports each machine, and **Finish blocking** asks only the machines that do not hold it, so the ones that took it are never undone. A machine that answers a block with `incomplete > 0` is shown as "Not fully blocked" with the count, and stays a Finish blocking target even though its policy entry exists. The count is **that publisher's** only (another publisher's unfinished parking is not reported by this block), and the machine keeps it on the publisher's blocked entry, so `GET /v1/registry-pulls` returns `incomplete` for that publisher and a reload restores the warning. A new block is written already **pending** (every plugin of that publisher counts as not yet parked) in the same write as the block, and the count is replaced only once reconciliation confirms it, so a count write that fails still reads as not fully blocked. The app drops the count only when a later block or unblock on that machine succeeds; a retry that fails keeps it.
+- **A registry that stopped answering.** Where the person has something installed from that publisher, its line says
+  "‹publisher› has not answered since ‹time›. Your copies keep working." (or "‹publisher› is not answering. Your copies keep
+  working." when no copy of its list was saved).
+- **Delivery needs no open page.** The shell mounts Registries' withdrawal forwarder as a **background view once per allowed paired
+  daemon**, so the app reads **every** registry of every publisher this browser joined — shortly after the page loads, every 15
+  minutes, and when the tab comes back — and hands each live, signed list to every machine it is connected
+  to. A list a machine could not take waits in a small durable queue in this browser (newest list per machine and registry, at
+  most 40, given up after 8 refusals or 7 days) and is tried at the next pass; it is written to the queue **before** it is sent, so a browser closed mid-pass keeps the retry. **Declared gap:** the registry is read over the
+  browser's membership, so a machine learns of a withdrawal only while some paired browser is open on it (or was within the
+  last pass); one nobody opens hears nothing. Nothing here removes a file by itself; removal is always the person's act.
+- **Matching a withdrawal to a copy** uses publisher, **registry** and item id, so Remove never targets a live copy from another
+  registry that lists the same item id.
+
+## Public registries
+
+Public means anyone can read and install the registry. No code or sign-in is needed.
+Code plugins are never offered through public sharing. Making a registry public does not publish it in a marketplace.
+
+The owner makes a registry first, then turns on public sharing. `PUT /v1/registries/:id/visibility`
+accepts `{ visibility: 'public' | 'members' }`. **Making a registry public ALWAYS takes a fresh passkey for
+`publish-registry`, claimed once, whoever arrives** (owner rule: an act that outlasts one login always needs a fresh
+passkey, as Secrets' reveal does). There is no bypass: the host's admin token holds no device and so can never hold the
+proof, and a ferret's credential is refused outright — both are answered `403`, and only a governed device that holds
+`sharing.configure` and just proved `publish-registry` can publish, once (the proof is spent by the claim and does not
+buy a second publication). Turning public sharing off narrows access, so the proof is not asked for it — from the
+host's admin token or a device — though Gate's ordinary unlock and `sharing.configure` checks still apply before the
+handler runs.
+Creating or patching a registry with `visibility: 'public'` is refused: use the visibility action.
+The visibility route needs `sharing.configure` (a device with only `sharing.use` is refused, public or private);
+copying the link needs `sharing.use`. A ferret cannot change public access or copy its link. The security log
+records each change as `registry.public.changed` naming the device (or the host) that made it.
+
+`GET /v1/registries/:id/public-link` returns `{ link, notice }` while public. The link is
+`https://<app>/registry#v1;url=…;fp=…;registry=<id>`. It uses the same reachable address and
+app origin as a share link. A machine with no reachable carrier refuses to make one.
+If the relay carries the session, it sees the machine's fingerprint, the person's IP address,
+when they connect and how much is sent. It can tell someone opened the link. It cannot read the
+registry or items; sizes and timing can suggest their number and changes.
+
+A guest session belongs to one registry and reads only these three routes:
+
+- `GET /v1/shared/public/:registryId/manifest`
+- `GET /v1/shared/public/:registryId/items/:itemId/versions`
+- `GET /v1/shared/public/:registryId/items/:itemId/:version`
+
+A private registry and an unknown one give the same refusal. Guests cannot read a second registry,
+use member passkeys or reach the main API. Members cannot use guest routes.
+
+**What a guest can and cannot take on this machine's own carriers.** Guests have a pool of their own on each
+carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
+is never reported as proved, so its socket stays evictable. **A guest budget never refuses an upgrade.** A socket's mode
+is only known from its first sealed record, so the direct and tunnel carriers admit every upgrade by the checks they
+always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are, and the
+carrier's total) and know nothing about guests there. Only when the first record says "guest" does the carrier apply
+guest bounds, and only to that guest: one **network** (see below) is admitted at most 10 guests a minute and
+holds at most 2 at once. A guest past the 10-a-minute limit has its own socket closed at that moment, which hands its slot
+back; a guest that arrives while the network already holds 2 is admitted and the **oldest** guest from that network is closed.
+Past that, the guest is refused before the kernel does any admission work or seats it, so a refused guest displaces no
+seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, but it **still counts in the
+carrier's total of 16 sockets that have not identified themselves**, so guests and unidentified sockets together never pass
+16, and a newcomer that finds the carrier full ends the oldest of them (guest or not) before it is refused.
+
+**Which address each limit reads, per carrier.** The two address-keyed families read different things, and the table says
+exactly what is built:
+
+| Carrier | Where the address comes from                                           | Upgrade allowance (30 a minute) and the 2 unidentified sockets per address                   | Guest window (10 a minute) and guests held (2)      | Guest request budget (30 a minute)    |
+| ------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------- |
+| Direct  | the socket's own peer address, as the operating system reports it      | the **whole address**, so an IPv6 subscriber's /64 holds as many of each as it has addresses | the address's **network**: IPv4 whole, IPv6 its /64 | the same network                      |
+| Tunnel  | `CF-Connecting-IP` from the Cloudflare edge, read once at the listener | the **network**: IPv4 whole, IPv6 its /64 (the listener keys it before the carrier sees it)  | the same network                                    | the same network                      |
+| Relay   | none: the relay hides the peer                                         | not this daemon's (the relay's own allowance, see the declared gap below)                    | not applicable: guests have a pool of 2 sessions    | one shared source for the whole relay |
+
+An IPv4-mapped IPv6 address is read as the IPv4 address it carries wherever a network is taken. On the tunnel, a missing or
+garbled `CF-Connecting-IP` falls into one shared bucket, so those callers share every limit above. The network is taken by one
+function, `ipNetwork` in `@ferretry/std`, that the tunnel listener, the direct carrier's guest bounds and the guest budget all
+call. **What this does not do:** a guest's upgrade is charged to its address's
+30-a-minute allowance exactly as any other arrival's is, admitted or refused. Someone holding the link who makes 30
+connections in a minute from one address can therefore use up that address's allowance, and a paired device or a member
+behind the same NAT or proxy is then refused at the upgrade until the minute ends. That was already true of any caller
+at that address before guests existed, and this change leaves it as it was (on the direct carrier the allowance is keyed by
+the whole address, on the tunnel by its network, as the table says). What it does guarantee: guests alone never exceed 10 admitted a minute and 2 held, so a few
+guests, or a full guest window, leave the rest of that allowance to the others. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
+the app opens a new one when it needs one.
+
+**Declared gap, pre-existing: guest traffic can fill an address's ordinary upgrade allowance.** The 30-a-minute upgrade
+allowance of one address (one network on the tunnel) existed before guests, and any unauthenticated client could already
+fill it with garbage upgrades, so guests add no new lockout. **Who it affects:** only devices and members behind the
+flooding address (the same NAT, proxy or network); nobody on another address is touched. **What to do:** pair or connect
+over another network, or use the relay, which has its own allowance. This change does not narrow it: the guest bounds above
+limit only ADMITTED guest sessions, and refused guest upgrades can still use the ordinary 30-a-minute allowance in full.
+
+**Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its
+arrival window before the daemon can see what kind of session it is, and it counts every byte against one daily
+allowance per daemon. This daemon caps its guests at 2 relay sessions, but that cap is applied after the relay has
+already accepted them. In plain words: **someone holding a public link can use up the relay's 30 client arrivals a
+minute and its daily byte allowance for this machine, and then the owner's own devices cannot connect over the hosted
+relay until the minute or the day ends.** Nothing is read or changed by this, and direct and tunnel connections are not
+affected. It was already true for anyone who had seen a pairing QR or a member link; a public link only makes the
+audience larger. What is guaranteed: no more than 2 relay sessions at a time are guests, and a guest cannot get past
+its own request and byte budgets. What is not: the other relay slots are free of guests, but not of strangers who
+connect and never send a credential. Closing it needs a guest allowance, an arrival budget of its own and a guest byte
+budget at the relay (`packages/plugins/connections/worker`), which this change does not touch.
+
+**The request budget follows the source, not the session.** Each source (a peer address on the direct and tunnel
+carriers, an IPv6 address as its /64; every relay session together, because the relay hides the peer) gets 30 requests
+a minute and 16 MiB a minute, and one registry gets 120 requests and 64 MiB a minute across all sources, then
+`429 guest_rate_limited`. Bytes are counted as encoded (UTF-8) bytes of what is sent, never UTF-16 units. The budget
+is checked before the registry file is read, so an over-budget request costs a counter. The byte allowance is a cap, not a tally: once an
+answer's encoded size is known, both windows (the source's and the registry's) are checked and debited in one step
+before the payload is returned, and an answer that would take either past its allowance is refused with the same
+`429 guest_rate_limited`, so reads that started together cannot all cross it. The signed public manifest and
+version lists are made once and kept until the registry changes (or a minute passes), an unchanged manifest answers
+`304` from the revision without signing, and an answer over 4 MiB is refused `413 guest_response_too_large`.
+
+**A guest never waits in the owner's write queue.** A guest's cache miss (a cold manifest, a version list, an item) is
+computed from the committed snapshot of the registries file, not through the owner's serial queue: at most 2 at a
+time with 16 waiting, then `503 guest_busy`; concurrent misses for the same answer share one computation; and an
+answer that a write superseded while it was being made is discarded and made again from the new document. A guest
+handshake never reads or validates the registries file: it is answered from which registries are public, which the
+daemon learns once at start (before it accepts a guest) and every owner write updates directly. If that has gone a
+minute without being confirmed, one shared refresh runs in the background (the handshake gets the known answer, it does
+not wait), and after a failed refresh nothing counts as public and no new try is made for a minute, so a flood of
+strangers costs at most one read of the file per minute, and none inside the handshake. Turning a registry private or
+deleting it still takes effect at once; a file that cannot be read stops counting as public from the first failed refresh.
+
+The link carries the machine's fingerprint, so everyone who holds it holds the fingerprint too. That is the same
+exposure as a pairing link and gives no way in without a registry made public.
+The manifest is signed again with code plugins removed, at the honest registry revision, and says `visibility: public`;
+a member's copy of the same registry says `members` and keeps its plugins. Plugin,
+withdrawn and retired item reads answer `404 item_unknown`.
+
+Turning public sharing off or deleting the registry ends its live guest sessions and stops new reads.
+Copies already taken stay. Installing still uses the installer's ordinary review, safety signals and
+public wait; public access gives no permission to install on another machine.
+
+At the terminal: `fy registry public <registry> off` and `fy registry link <registry>`. `fy registry public <registry> on`
+sends nothing: a terminal cannot give the fresh passkey that publishing always needs, so it says to make the registry
+public from the app (Registries › the registry › Public). Off asks nothing. `fy registry ls` shows visibility.
+
 ## Members (phase 2)
 
 **Status: the contract (2a) is written; 2b-1 and 2b-2 serve the publisher's half of it.** The relay's `join`
@@ -1013,10 +1331,10 @@ so a person can tell their passkeys apart. That name is the publisher's own text
 passkey is filed under its browser's key id, so a synced password manager never replaces one browser's
 passkey with another's.
 
-**Sharing.** The owner mints a **share**: the registries it grants, who it is for (a new person, or a
-member who already exists), how long the code works (15 minutes, 1, 3 or 8 hours, or 1 day), and single
-use (the code burns when used) or many (one member named by the share, until it expires or reaches its
-cap, at most 200). Minting needs the `sharing` capability and, from a device, a passkey proved for this
+**Sharing.** The owner mints a **share**: the registries it grants and either one person (a new person, or a
+member who already exists) with a **single-use** code that burns when used, or a **sharing code** (below) that any
+browser exchanges for an identity of its own. A code works for 15 minutes, 1, 3 or 8 hours, 1, 7 or 30 days, or, when
+it has a cap on exchanges, with no time limit. Minting needs the `sharing` capability and, from a device, a passkey proved for this
 act alone (`share-registry`), as minting a pairing code does.
 
 - **The code is shown once.** `fy_share_` and 16 random bytes (128 bits). The answer to the mint is the
@@ -1066,8 +1384,9 @@ step, the code is found, room is checked (a refusal for room leaves the code liv
 
 **Already a member?** The browser signs in first, then spends the new code inside its session. A
 single-use code is burned whatever happens next; one made for a different member, or for a new member, is
-refused and the owner is told (owner decision Q5). A multi-use code counts a use only when it adds a
-registry, so reopening a workshop link costs nothing. Q5 is enforced for a browser that signs in first; a
+refused and the owner is told (owner decision Q5). A multi-use (sharing) code spends nothing on a redeem, so
+reopening a workshop link costs nothing, and a member it was not made for is refused without telling the owner
+(below). Q5 is enforced for a browser that signs in first; a
 browser that joins instead becomes whichever member the code names, once it has proved one of that person's passkeys (or the owner marked the invite for a new passkey), which is what the code and the person allowed.
 
 **What a member can reach** is a **separate route table**, `/v1/shared/*`: their own summary, the signed
@@ -1075,11 +1394,80 @@ manifests and items of the registries they hold now, redeeming a code, registeri
 and leaving. Every request re-checks their grants, so a revoke works on the very next request. Members
 never see each other (Q14) and never share onward (Q16).
 
-**Bounds.** 128 members and 512 member keys per publisher, 200 keys per member (so one leaked multi-use
-code fills its own member, never the publisher), 64 live shares, 64 registries per share, 60 successful joins
+**Bounds.** 128 members and 512 member keys per publisher, 200 keys per member (a sharing code makes a member per exchange, so a leaked one is bounded by its cap, its
+time limit and the 60 an hour, and fills members only until the owner ends it), 64 live shares, 64 registries per share, 60 successful joins
 and redeems an hour per share, 10 failed joins a minute per peer on the direct carrier. A full publisher refuses a
 join and leaves the code live. A member key unused for 90 days is removed; the member stays. Until the sweep reaches it, such a key is already
 refused (`4403`) and opening a session never refreshes it: one predicate decides both.
+
+### Sharing mode (owner decision 2026-12-21)
+
+The owner's words: _"private we can allow sharing mode, where a one time code will allow any client to exchange for an perma
+identity with it, much like v4's design. the code can be controlled to allow X number of exchanges or time limited or
+both, and ppl who are all registered won't count against the limit."_ A **sharing code** is a share with
+`uses: { "kind": "multi", "cap"?: n }` and no person named.
+
+- **Each exchange is its own identity.** A browser that opens the link joins as a NEW member, named after the code and
+  numbered ("workshop 1", "workshop 2", the next free number if the owner already holds that name; `exchangeName`),
+  with its own browsers and passkeys, listed under the code that made it (`viaShareId` on the member). No proof is
+  asked, because nobody is being claimed. The owner can rename or remove each one alone, like any person.
+- **The limits.** A number of exchanges (`cap`, 2 to 200) and/or a time limit (15 minutes to 30 days). The mint refuses a
+  code with neither, and "no time limit" exists only on a sharing code that has a cap: the API refuses a single-use invite
+  with no time limit too, because that would be a forever invite for one named person (the app never makes one). The CLI's
+  `--multi` takes a cap of 50 when none is given, and needs `--expires` or `--cap`; it is never silently unlimited.
+- **An exchange counts when its join COMMITS.** A join that is refused or fails (a browser key already registered here, a
+  registry taken away meanwhile, a failed write of the member) spends nothing. Admission only checks that the cap has a
+  place left, counting the joins already in flight, so the cap is never passed; a place is held for up to 30 seconds or
+  until its join commits or fails, and a code whose last places are all held answers like a spent one while it stays live.
+  So a cap of 30 means at most 30 identities, and a stranger who cannot finish a join cannot use the cap up. The one thing
+  admission does count is the hourly limit (60 an hour per code), which is what limits a stranger. A join whose
+  identity could not be written after the use was saved stays counted (burn first), as a single-use code does.
+- **The counters are bounded.** A code's count stops at 1,000,000 and its history keeps the latest 50 exchanges (the whole
+  count is `used` on the share's view), so a busy code with a time limit and no cap can never write a share file the
+  schema refuses, and the lists the owner reads (the app's Members screen, `fy registry shares`) load however many people
+  exchanged it. The history is trimmed to the latest 50 on every write, and a share file holding up to 1,000 is still read
+  (and trimmed as it loads), so a share this build wrote always loads and never takes the owner's controls down. The app
+  and the CLI say how many earlier uses are not listed. A time-only code has no cap: its limits are
+  the 60 an hour, the 128 members and 512 browsers of the publisher, and its time limit or End code.
+- **A name another invitation holds is never taken.** An identity's name is the code's name and the next free number; a
+  user ID a live named invitation holds for someone who has not joined, or a join in flight holds, counts as taken. A
+  lookup of a user ID (`GET /v1/registry-members?name=`) answers the person an invitation reserved it for before a member
+  that happens to hold it.
+- **When a code stops.** A code that is spent or ended records when (`endedAt`), and the sweep forgets it 30 days after
+  THAT (or after its expiry), never from its last use: a code with no time limit can sit idle for months and still take its
+  last exchange, and ending an old code keeps it listed as ended until the normal sweep. While any code is live the agent
+  browser refuses to act on the app's pages (Never show it to an agent, docs/pairing.md), so a 30 day code or a capped code
+  with no time limit keeps agents off the app until it is spent, ended or over; spending or ending it closes that
+  interval at once, whichever act did. A new code's interval opens only once its write has succeeded, before the link is
+  returned, so a mint that fails leaves none; a failed End keeps the protection for links already issued, and a join that
+  fails writes through the same queue as a mint, so it can never switch off the guard for the code made meanwhile.
+- **Registered people do not count.** A browser that already belongs here and opens the code inside its own session
+  (`POST /v1/shared/redeem`) is recognised and spends nothing when its member either was made by this very code or
+  already holds every registry it gives. It is given nothing (a registry the owner took from it stays taken). Any
+  other member is refused (`share_other_member`), the code stays live, nothing is counted and the owner is not told:
+  a code for strangers never widens an existing person. A browser whose storage was cleared has no key to prove, so
+  it exchanges again as a new identity and counts once more.
+- **End code** (`DELETE /v1/registry-shares/:shareId`) stops new exchanges and leaves every identity it made. The owner
+  removes one identity (`DELETE /v1/registry-members/:memberId`, it does not end the code) or all of one code's
+  (`DELETE /v1/registry-shares/:shareId/members`, after one confirmation). **Remove all runs on the daemon**, in the
+  queue the joins run in: it removes every identity the code made at that moment, including one made after the list the
+  app loaded, and refuses any join of that code that was admitted but has not committed. It reports how many went and
+  each person who could not be removed, keeps going past a failure, and asking again finishes the ones that failed. A
+  person whose removal could not be saved stays listed (memory matches the disk), and the app keeps a "Try removing N
+  again" on the code from the reported failures, whatever the lists then show. It never says everything was removed
+  when something was not.
+- **An identity left with no browser** because its passkey window closed without one is removed by the sweep and frees
+  its place and its name; a person the owner invited by name stays, as before.
+- **Removed people lose access, not their copies.** When a removed person's browser is refused, its installed copies on a
+  paired machine show "The publisher ended your access. No more updates." with **Remove** (the ordinary uninstall),
+  under the Access refused panel; they keep working until removed.
+- **Kept:** the code shown once, only its SHA-256 stored, the hourly limit of 60 exchanges per code, and the passkey step-up
+  for minting.
+- **What existed before this change:** the hash-only code, expiries up to a day, single use or many, the hourly limit, the
+  passkey step-up, End code, removing one person, the Access refused panel (kept, never forgotten) and the install records
+  that stay installed. What changed: many-use no longer means one shared member, expiries 7 and 30 days and "no time
+  limit" were added, redeem by a recognised identity is free, the sweep drops empty sharing identities, and the ended-access
+  sentence with **Remove** was built. Not changed: the join wire, `join-options` and the passkey window.
 
 ### A member's name is their user ID
 
@@ -1103,12 +1491,9 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
   (`existing`), and an ID nobody holds makes a new person. The older arms stay accepted. `{ "kind": "new",
 "label" }` for an ID that is taken is refused `409 member_exists` with the `memberId` that holds it ("Someone
   here already has the user ID ‹id›. Pick another."), so a mint never makes a second person of the same ID. A
-  code for many people (a **group link**) takes only a name **nobody holds or reserves**: every browser then joins
-  that one new person. For a name that is **reserved** (an invite for it is waiting, nobody has joined) it is refused
-  `409 member_exists` with the `memberId` that holds it, because a reserved name IS the person: the second code
-  would let every stranger who held it join as them, with no passkey to prove, once the first browser had one. Use a
-  single-use code for them, or a name nobody holds. For someone **already in**, a code for many people is allowed and
-  each browser proves a passkey of the person to join (join by proof, below).
+  **sharing code** takes a name too, but it is the CODE's name, not a person's: nobody holds or reserves it, a member
+  may have the same name, and every exchange makes a new person named after it ("workshop 1", "workshop 2"; see
+  [Sharing mode](#sharing-mode-owner-decision-2026-12-21)). A sharing code can never name an existing member.
 - **A new ID is reserved.** An invite for an ID nobody holds yet holds it, as the shares themselves do (nothing
   is stored apart): the ID is held while any live share that names the person has not been used, and while a join
   with it is in flight, and lets go by itself when every invite naming them is used up, ended or expired and they
@@ -1148,9 +1533,6 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
 
 ### Joining as someone who is already here
 
-**Feature flag: `registries.join-proof.1`**, reported on `/v1/health`, so the app knows this machine asks. An older
-daemon does not, and the app then joins as it always did.
-
 A share code for a person who already has a passkey is **not enough** to add a browser to them: whoever held a
 forwarded invite for Alice would be Alice. So a later join **proves** the person first, and nothing is filed and no
 code is spent until the proof holds.
@@ -1182,7 +1564,7 @@ person's user ID with hidden characters spelled out (`revealHidden`); ‹machine
 screen, because the machine has not named itself before the join: one name from the first screen to the last.
 
 - **The heading** is "You're signing in as **alice** on ‹machine›." on every screen after the Join tap.
-- **A first invite** (`join-open`, or an older daemon): once joined, "Create a passkey for **alice**. You'll use it to
+- **A first invite** (`join-open`): once joined, "Create a passkey for **alice**. You'll use it to
   sign in here." The join answer is what names the person, so this line is shown after the join, not before.
 - **A later invite** (`join-challenge`): "Sign in with your **alice** passkey to add this browser." and a **Sign in
   with passkey** button. The challenge is asked for on the **Join tap**, never on page load, and the passkey on the
@@ -1195,8 +1577,7 @@ screen, because the machine has not named itself before the join: one name from 
   is "the person who sent you this link", because the owner's own name is not known before joining.
 - **On a relay** the same screens appear: `join-options` and `join` are each their own session, over the same carrier
   walk as a plain join (direct first, then the rendezvous), and only a transport failure moves the walk on. The two
-  sessions carry the same browser key, because the challenge is per (share, browser key). An older daemon's `4400` on
-  `join-options` makes the app send a plain `join`, but only once the options record has actually been sent.
+  sessions carry the same browser key, because the challenge is per (share, browser key).
 
 #### Lost devices: "They need a new passkey"
 
@@ -1215,12 +1596,8 @@ even though the person exists; the browser then registers its own passkey as usu
 
 #### The decisions behind it
 
-- **A group link is exempt.** A multi-use code made for a name nobody held or reserved (a workshop) has nobody to
-  prove, so every browser joins that new person as before. The mint decides this, not the join: a code for many
-  people is refused for a reserved name (above), so a multi-use code that names a new person can only be a group link.
-  It stays open even when everyone has removed that person's browsers or skipped the passkey prompt: no passkey and no
-  open window never blocks a group link. (Codes minted before this rule keep their old meaning for their lifetime, at
-  most a day.)
+- **A sharing code needs no proof.** Every exchange makes a person of its own, so there is nobody to prove, and
+  nothing a person can skip (their passkey, or an open window) closes it. It never takes the D8 mark.
 - **An existing person with no passkey and no D8 mark is blocked.** The join is refused (the code stays live) rather
   than opened by default. The owner marks the invite, or mints one that does. A second invite for a person who
   has not joined (`memberKind: 'new'`) joins freely **only while a browser of theirs is inside its passkey window**
@@ -1261,11 +1638,13 @@ SHA-256 of a code is stored.
   sweep, the stored list holds at most 500, and a mint past that is refused with a sentence.
 - **Redeem rules (owner decision Q5).** A single-use code burns before it is compared with the redeeming
   browser's member; another member, or a code made for a new member, is refused and the owner is told
-  (`registry.share.cross-member`). A multi-use code counts a use only when the redeem adds a registry, and a
-  different member's browser is refused without counting.
+  (`registry.share.cross-member`). A sharing code spends nothing on a redeem
+  (below): an identity that holds what it gives is recognised, and any other member is refused without counting or
+  telling the owner.
 - **Sweep.** Passkey-less keys are removed when their 600 s window closes and idle keys after 90 days; a timer
   adapter calls the pure sweep every minute.
 - **Owner routes**, all `sharing.use`: `POST/GET /v1/registry-shares`, `DELETE /v1/registry-shares/:shareId`,
+  `DELETE /v1/registry-shares/:shareId/members` (remove every identity a sharing code made, run on the daemon),
   `PUT|DELETE /v1/registry-shares/:shareId/new-passkey` (the D8 mark, above),
   `GET /v1/registry-members`, `PATCH|DELETE /v1/registry-members/:memberId`, and `DELETE` of one browser or one
   registry of a member. A ferret may list and nothing else. Minting needs a fresh `share-registry` passkey from a
@@ -1338,11 +1717,11 @@ means: for someone already here "**alice** already has access here (2 browsers �
 the same person: they sign in with their alice passkey."; for an ID nobody holds "New user ID. The person who opens
 this invite creates a passkey for **alice**."; for an ID with a hidden character the daemon's refusal ("A user ID
 can't contain hidden or invisible characters. Type it again.") and no invite. The app sends the typed ID as the
-member name and the daemon decides whether it is a new, an existing or a reserved person. A multi-use invite for an ID
-somebody holds or has reserved shows the daemon's 409 `member_exists` sentence ("Someone here already has the user
+member name and the daemon decides whether it is a new, an existing or a reserved person. A single-use invite for an ID
+somebody has reserved shows the daemon's 409 `member_exists` sentence ("Someone here already has the user
 ID **sam**.") plainly. **GAP:** an ID reserved by an invite nobody has used is not in the people list, so the
-sheet calls it "New user ID" and the daemon's 409 is the only thing that stops a multi-use invite for it.
-The warning "whoever opens this can read everything they can read" is shown before anything is made, for 15 minutes, 1 hour, 3 hours, 8 hours or 1 day, for one person or many (at most 200). It asks for a passkey
+sheet calls it "New user ID" and the daemon's 409 is what stops a second invite for it.
+The warning "whoever opens this can read everything they can read" is shown before anything is made, for 15 minutes, 1, 3 or 8 hours, 1, 7 or 30 days, for one person or a sharing code (the sheet's second choice, see Sharing mode). It asks for a passkey
 (act `share-registry`) and shows the link **once**: a QR drawn in the page, Copy link, a countdown and **End this code
 now**. The app keeps and logs nothing about the code. **People and codes** lists each person, titled by their
 **user ID** (the row's title is the ID itself, with no repeated "User ID" label), with their registries and browsers (remove one browser, take away a registry,
@@ -1425,7 +1804,28 @@ withdrawn items by id only), in one sentence: "pdf-merge was withdrawn by the pu
 working but gets no updates; it can't be installed again." The count then says "1 more item". With no machine to read,
 only the count shows. A name the publisher chose is shown with hidden and format characters marked. An item opens in the phase 1c review, and
 **Install on a machine** hands the signed manifest and item to the member's **own** daemon's install preview, which
-verifies them again. The offline library is phase 3 and is not built.
+verifies them again. The offline library is built: [Offline copies in Find](#find).
+
+### The app: public registries
+
+Sharing › My registries offers **Make public…** on each registry. The sheet explains that anyone
+can read and install it without a code or sign-in. Making it public asks for the owner's fresh
+`publish-registry` passkey through the ordinary carrier. The returned link and locally drawn QR
+stay in the sheet until it closes. The relay notice explains what the relay sees. Public registries
+have a **Public** chip and **Stop sharing publicly**; stopping asks for no further confirmation.
+Copies already taken stay.
+
+The `/registry` page takes its code-free link fragment from the shell, which removes it from the
+address and history before rendering. It opens a guest session pinned to that publisher and registry,
+verifies the manifest and each opened item, and uses the subscription store row and existing signed
+file review. **Install** asks for the person's own paired machine. That machine verifies the bytes
+again and applies the normal safety signals, public wait and passkey rules. Code plugins are refused.
+
+**Follow** saves a guest subscription beside member subscriptions in the same browser database,
+under a distinct publisher-and-registry key. It saves no member key or other credential and installs
+nothing. Sharing › Subscriptions and Find read followed public registries live. Public copies are
+online only. An unavailable, private or unknown registry says **“This registry is not available.”**
+**Stop following** removes only that public subscription, leaving memberships and other follows intact.
 
 ### The skill and MCP rows (registries 3b, reworked by &B131 A1)
 
@@ -1451,8 +1851,8 @@ ACTIVE in this session … the add button is too overloaded").
   The ⋯ holds, in order:
   - **Open SKILL.md** or, on an MCP row, **Show details** / **Hide details** (so
     every MCP row has a ⋯);
-  - **Publish in ‹default registry›**, one tap with Undo, on a machine with `registries.quick-add.1` ([The app (registries
-    3c-4)](#the-app-registries-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
+  - **Publish in ‹default registry›**, one tap with Undo
+    ([The app (registries 3c-4)](#the-app-registries-3c-4)). Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;
   - **Share…**, for this machine's own items: **Send a copy** makes a download link; where a registry holds it,
@@ -1955,16 +2355,19 @@ What this does **not** protect against, said plainly (more in design §4.8):
 - **Retiring hides a version, it does not recall one.** A retired version stays in the store and in anything already
   installed from it, and a member who already holds its bytes keeps them. It stops being offered by the list and
   the item route. The owner's app shows retired versions (3d-4); nothing installs from the version list yet (3d-3).
-- `public` and members are not available; a file is the only way a registry leaves.
+- Public registries and member sharing are built. Public guests read one registry online; code plugins stay members only.
 
 ## What is built
+
+Public registry owner controls, guest sessions, filtered signed reads, public links and CLI verbs are built. See [Public registries](#public-registries).
 
 | Phase                                                                                                        | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **0. The contract**: items, manifests, files, canonical JSON, signing and checking, the review, the warnings | **Built.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                                |
 | **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/registries-members.e2e.test.ts`). |
-| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **4. Public registries**: guest sessions, owner controls, signed reads, public links and CLI                 | **Built.** Anyone can read and install one public registry. Code plugins stay members only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 3, 5–7. The offline library, revoke clean-up, hosted artifacts, passkey-locked ones                          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ### Find pagination while lists change
 
@@ -2004,3 +2407,42 @@ review text, never silently filled values, and secret placeholders still require
 
 Declared gap: a container's exact image tag can still be replaced by its owner after review. The review says,
 “The owner of this container can change what this version holds later.” The tag is not an immutable image digest.
+
+## Code plugin source folders
+
+The `plugin` part provider belongs to Plugin Host. Installing a signed plugin writes its reviewed
+source folder and leaves it waiting for the existing plugin approval. Publishing and installation do
+not grant runtime approval: each version still needs the owner's separate plugin passkey. Updates
+retain the running approved copy. Uninstall stops the plugin and forgets its approval through Plugin
+Host's ordinary removal path. Public sources remain refused. The part plan carries an optional
+`replaceEdited: true` only when the owner chose that option in the held review, and forwards the same
+choice at apply; other part providers may ignore it. Plugin Host's full format and crash-recovery
+limits are in [Code plugins](code-plugins.md#signed-registry-installation).
+
+## Publish an approved code plugin
+
+Settings › Plugins offers Add to registry for an added plugin, and `fy registry add <registry> --plugin <id>`
+uses the same review. Plugin Host reads its immutable approved source copy through the existing part-provider
+contract; Registry imports no Plugin Host code. An unapproved plugin, a folder edited since approval, a built-in
+plugin, or a registry-installed plugin is refused. Plugin Host records its publisher, item, version and digest
+before downloaded source becomes visible, including after an interrupted install. Editing it does not make it
+locally authored: “This plugin came from <publisher>. You can only publish plugins you made.”
+
+Every carried text file is shown in full. Accepted image/font files include their byte count, SHA-256 and exact
+base64. Private top-level state, settings, config and secrets, all dotfiles and dependencies are left out with
+named reasons. Known credential shapes refuse by file name; personal paths and suspect words carry file/line
+warnings. The recipient's exact payload and manifest parser checks the source before a preview is offered.
+Static and literal imports are parsed without running code; an import outside the carried files or Bun/Node's
+builtins is refused with “Bundle it first”. A plugin's declared runtime code loading keeps the ordinary approval
+warning; static import inspection cannot promise which code arbitrary runtime expressions will load.
+
+Adding the same plugin name publishes its next immutable version; unchanged approved bytes write nothing.
+Every confirmation re-reads the approved source and binds it to the reviewed digest. Publishing and exporting
+an item holding a plugin require a fresh `publish-code` passkey proof, including the machine's own CLI. It is bound to a held review id,
+which covers that operation and its reviewed digest. Unanswered reviews last two minutes, are bounded,
+and are discarded after a successful confirmation. Partial exports sign only the selected entries.
+An export confirmation covers every selected item and whether the manifest is full or partial.
+A ferret may prepare a preview but cannot publish or export with any proof.
+Declared runtime loading stays eligible; both reviews say, “This plugin loads code while it runs. Ferretry cannot
+check whether everything it needs is inside.” Code plugins leave as signed registry files,
+never as public download links, and installation still requires its own passkey and the separate plugin approval.

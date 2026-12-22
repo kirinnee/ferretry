@@ -157,8 +157,22 @@ export function itemLine(entry: SharedRegistryManifestEntry): ItemLine {
 }
 
 /** One sentence for a withdrawn item one of this person's machines installed: what still works, and what does not. */
-export const withdrawnInstalledLine = (name: string): string =>
-  `${name} was withdrawn by the publisher. If you installed it, it keeps working but gets no updates; it can't be installed again.`;
+export const withdrawnInstalledLine = (name: string, parked = false): string =>
+  parked
+    ? `${name} was withdrawn by the publisher. Its code plugin is parked: it is stopped and gets no updates, and it can't be installed again.`
+    : `${name} was withdrawn by the publisher. If you installed it, it keeps working but gets no updates; it can't be installed again.`;
+
+/** The sentence for what a paired machine installed from a publisher that ended this person's access: it keeps working, with no updates. */
+export const ENDED_ACCESS_SENTENCE = 'The publisher ended your access. No more updates.';
+
+/** "pdf-tools: The publisher ended your access. No more updates.": one installed copy, named, beside its Remove. */
+export const endedAccessInstalledLine = (name: string): string => `${name}: ${ENDED_ACCESS_SENTENCE}`;
+
+/** A registry that stopped answering, said once: when it last did, and that what is installed carries on. */
+export const stoppedAnsweringLine = (label: string, since: string | undefined): string =>
+  since === undefined
+    ? `${label} is not answering. Your copies keep working.`
+    : `${label} has not answered since ${since}. Your copies keep working.`;
 
 /** What a registry says of the items its publisher took out. The signed list keeps their ids, never their names. */
 export interface WithdrawnSummary {

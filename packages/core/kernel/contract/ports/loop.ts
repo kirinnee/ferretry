@@ -1,7 +1,8 @@
 /** Numeric machine counters without process identities or paths. */
 export interface MachinePressure {
   readonly loadPerCpu: number;
-  readonly freeMemoryRatio: number;
+  /** Absent when the platform supplies no supported available-memory opinion. */
+  readonly freeMemoryRatio?: number;
   readonly daemonRssBytes: number;
 }
 
@@ -14,7 +15,7 @@ export interface MachineHold {
   readonly pressureMissing?: true;
   readonly shedOptional: boolean;
   readonly holdStarts: boolean;
-  readonly reason: 'healthy' | 'delay' | 'memory' | 'load' | 'disk' | 'unknown';
+  readonly reason: 'healthy' | 'delay' | 'memory' | 'daemon-memory' | 'load' | 'disk' | 'unknown';
 }
 
 /** The event loop's read-only account of its lateness and sampled machine pressure. No write or restart lever. */

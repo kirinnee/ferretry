@@ -1,3 +1,4 @@
+import type { OwnerValues } from './owner-values.ts';
 import { type CapabilityDemand, definePort, defineEvent } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import type { AuditDraft } from './audit.ts';
@@ -9,8 +10,11 @@ import { CAPABILITY_NOUNS, type GrantRefusal, coreCapabilityName } from './polic
  * is the kernel-bound `AdmissionPort` (re-exported from this contract); nothing here can admit a call.
  */
 export interface GateApi {
+  readonly ownerValues?: OwnerValues;
   /** Appends one record to `audit.jsonl`. Names and ids only; Gate stamps the time. */
   audit(draft: AuditDraft): Promise<void>;
+  /** Appends THIS entry now, without folding/deferment. True only after append; failure rejects. */
+  auditNow(draft: AuditDraft): Promise<boolean>;
   /** The `gate.yaml` in effect (its last good version), or `undefined` when undetermined: read as a refusal. */
   policy(): GateConfig | undefined;
   /**

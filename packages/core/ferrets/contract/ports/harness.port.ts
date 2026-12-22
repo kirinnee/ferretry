@@ -1,5 +1,6 @@
 import type { FerretId, RefusalCode } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
+import type { ChannelKind } from '../tail/send.ts';
 import type {
   DeliveryOutcome,
   FormKey,
@@ -104,6 +105,8 @@ export interface FormKeyOnly {
    * If a caller breaks that rule, the deadline releases the lane; its late answer never presses a key.
    */
   readonly confirm: () => Promise<boolean>;
+  /** An unattended Escape uses the runner's existing final prompt/question refusal. Unsupported runners must refuse. */
+  readonly refuseOverPrompt?: true;
 }
 
 export type HarnessKeyOnlyFailure =
@@ -121,6 +124,8 @@ export interface HarnessForm {
   paste(text: string): Promise<Result<void, HarnessDeliveryFailure>>;
   /** Additive (live model switch): a numbered picker's row digit, from its own closed set (never a {@link FormKey}). */
   pickerKey?(key: PickerKey): Promise<Result<void, HarnessDeliveryFailure>>;
+  /** Additive (ST-C): the harness's confirm after a Ferretry-sent model change, answered for `requested` only (`Runner.answerModelSwitch`). */
+  answerModelSwitch?(requested: string): Promise<Result<'answered' | 'absent' | 'awaiting', HarnessDeliveryFailure>>;
 }
 /**
  * The harness seam (decision #18): what Conversation needs to type into a ferret, interrupt it and read its transcript.
@@ -133,6 +138,8 @@ export interface HarnessForm {
  * value — only `composer_occupied` carries the person's own draft, as today's refusal does.
  */
 export interface FerretHarness {
+  /** Admission only: how this running process was launched. Unknown never supplies evidence or permission to retry. */
+  deliveryChannel?(): Promise<ChannelKind | undefined>;
   /** The current runner process (handle, pid, process start). Unknown is never proof of the same process. */
   processIdentity?(): Promise<string | undefined>;
   /** One protocol attempt on this ferret, with its proof key. Uncertain is never a reason to type it again. */
@@ -159,6 +166,11 @@ export interface FerretHarness {
    * `text` answers `plugin_unavailable` and nothing is typed.
    */
   queue(text: string, options?: HarnessQueueOptions): Promise<Result<QueueOutcome, HarnessDeliveryFailure>>;
+  /**
+   * Additive (burst send): whether this ferret's harness takes a message to a BUSY pane with a send-now chord (see
+   * `Harness.sendNow`), so the send path can plan for a flurry: a burst is held a moment and goes as one turn.
+   */
+  sendsNow?(): boolean;
   /**
    * Stops the current turn with the HARNESS's stop key (its `turnStop.key`, today's `Escape`; never the runner's raw
    * `C-c`, which quits an idle Codex), pressed by the runner's `stopTurn` only under {@link shouldPressStopKey}: at a

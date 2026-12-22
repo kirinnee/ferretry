@@ -7,12 +7,13 @@ import {
   CLASS_SWITCH_MS,
   createLinkSwitch,
   currentPlace,
+  openingPlace,
   placeOf,
-  REOPEN_AFTER_MS,
+  STEP_DOWN_AFTER_MS,
   testClassOf,
 } from '../../../app/lib/voice-mode/link-switch.ts';
 
-const FREE = { turnInFlight: false, backlogged: false } as const;
+const FREE = { ready: true, busy: false, backlogged: false } as const;
 
 describe('the slow-link mode', () => {
   test('saver mode stays on the machine in class A whatever the link class reads (never the phone); otherwise the class decides', () => {
@@ -34,7 +35,7 @@ describe('the slow-link mode', () => {
     watch.reset();
     expect(watch.observe({ nowMs: BACKLOG_FOR_MS, ...behind })).toBe(false);
     const s = createLinkSwitch('a');
-    expect(s.boundary(CLASS_SWITCH_MS, { turnInFlight: false, backlogged: true, reading: 'a' })).toEqual({
+    expect(s.boundary(CLASS_SWITCH_MS, { ...FREE, backlogged: true, reading: 'a' })).toEqual({
       kind: 'stay',
     });
   });
@@ -54,56 +55,108 @@ describe('which stream place a link class buys', () => {
   });
 });
 
-describe('the class changes only on the timer boundary, and quickly down but slowly up', () => {
-  test('a worse link moves the stream down at the very next boundary', () => {
+describe('a call opens in one class and stays: it steps down once, after a sustained failure, and never back up', () => {
+  /** Boundaries every 10 s from `from`, each reading `reading`; the first non-stay decision (or the last `stay`). */
+  const run = (
+    s: ReturnType<typeof createLinkSwitch>,
+    from: number,
+    count: number,
+    input: Parameters<typeof s.boundary>[1],
+  ) => {
+    for (let each = 0; each < count; each += 1) {
+      const decision = s.boundary(from + each * CLASS_SWITCH_MS, input);
+      if (decision.kind === 'switch') return { decision, at: from + each * CLASS_SWITCH_MS };
+    }
+    return { decision: { kind: 'stay' } as const, at: undefined };
+  };
+
+  test('a worse reading does not move the stream at the very next boundary: it must hold for a minute without a break', () => {
     const s = createLinkSwitch('clean');
-    expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+    // The timer ticks every 10 s: six failing samples (0 to 50 s) are not yet a minute; the seventh (60 s) is.
+    expect(run(s, 0, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    expect(s.place()).toBe('clean');
+    expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
     expect(s.place()).toBe('a');
   });
 
-  test('a better link must hold for 60 s of boundaries before the stream goes up, and a dip resets the wait', () => {
-    const s = createLinkSwitch('a');
-    let now = -CLASS_SWITCH_MS; // the first boundary sees the better link at 0
-    const tick = (reading: 'clean' | 'a') => {
-      now += CLASS_SWITCH_MS;
-      return s.boundary(now, { reading, ...FREE });
-    };
-    const results = [];
-    for (let each = 0; each <= REOPEN_AFTER_MS / CLASS_SWITCH_MS; each += 1) results.push(tick('clean'));
-    expect(results.slice(0, -1).every(result => result.kind === 'stay')).toBe(true);
-    expect(results.at(-1)).toEqual({ kind: 'switch', to: 'clean' });
-    // And a dip in the middle of a wait starts it over.
-    const t = createLinkSwitch('a');
-    expect(t.boundary(0, { reading: 'clean', ...FREE }).kind).toBe('stay');
-    expect(t.boundary(30_000, { reading: 'a', ...FREE }).kind).toBe('stay');
-    expect(t.boundary(40_000, { reading: 'clean', ...FREE }).kind).toBe('stay');
-    expect(t.boundary(40_000 + REOPEN_AFTER_MS - 1, { reading: 'clean', ...FREE }).kind).toBe('stay');
-    expect(t.boundary(40_000 + REOPEN_AFTER_MS, { reading: 'clean', ...FREE })).toEqual({
-      kind: 'switch',
-      to: 'clean',
-    });
-  });
-
-  test('a turn in flight settles first: nothing changes at that boundary, the next one asks again', () => {
+  test('a detector flap never moves it: one boundary that reads well starts the wait over', () => {
     const s = createLinkSwitch('clean');
-    expect(s.boundary(0, { reading: 'a', turnInFlight: true, backlogged: false })).toEqual({ kind: 'stay' });
+    // Bad for 50 s, one good boundary, bad for 50 s again, and so on for an hour: never a switch.
+    for (let round = 0; round < 60; round += 1) {
+      expect(run(s, round * 60_000, 5, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+      expect(s.boundary(round * 60_000 + 50_000, { reading: 'clean', ...FREE })).toEqual({ kind: 'stay' });
+    }
     expect(s.place()).toBe('clean');
-    expect(s.boundary(CLASS_SWITCH_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
   });
 
-  test('the backlog steps clean down to A, whatever the reading says, and A stays A (no phone to step to)', () => {
+  test('the backlog alone, once, never moves it; a backlog that holds past the wait does, and then only to A', () => {
     const s = createLinkSwitch('clean');
-    expect(s.boundary(0, { reading: 'clean', turnInFlight: false, backlogged: true })).toEqual({
-      kind: 'switch',
-      to: 'a',
+    expect(s.boundary(0, { reading: 'clean', ...FREE, backlogged: true })).toEqual({ kind: 'stay' });
+    expect(s.boundary(10_000, { reading: 'clean', ...FREE })).toEqual({ kind: 'stay' });
+    const sustained = run(s, 20_000, 8, { reading: 'clean', ...FREE, backlogged: true });
+    expect(sustained.decision).toEqual({ kind: 'switch', to: 'a' });
+    expect(sustained.at).toBe(20_000 + STEP_DOWN_AFTER_MS);
+  });
+
+  test('two bad samples a minute apart across a busy stretch are not a sustained failure (review 4015, round 1)', () => {
+    const s = createLinkSwitch('clean');
+    expect(run(s, 0, 3, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    // A turn, a reading or a live line is active at a boundary: nothing can be judged, so the wait starts over.
+    expect(s.boundary(30_000, { reading: 'a', ...FREE, busy: true })).toEqual({ kind: 'stay' });
+    expect(run(s, 40_000, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    expect(s.place()).toBe('clean');
+    // It then takes a whole minute of failing boundaries counted from the one after the busy one.
+    expect(s.boundary(40_000 + STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+  });
+
+  test('a boundary the timer missed breaks the wait: two bad samples a minute apart with none between are not unbroken (review 4015, round 2)', () => {
+    const s = createLinkSwitch('clean', STEP_DOWN_AFTER_MS, CLASS_SWITCH_MS);
+    expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    // The page was frozen for a minute: the next sample is the first of a new wait, not the sixtieth second of the old one.
+    expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    expect(s.place()).toBe('clean');
+    expect(run(s, STEP_DOWN_AFTER_MS + CLASS_SWITCH_MS, 5, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    expect(s.boundary(2 * STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+  });
+
+  test('the wait counts only from the first boundary of a ready stream (review 4015, round 1)', () => {
+    const s = createLinkSwitch('clean');
+    // The stream is still opening for the first 50 s: those boundaries start nothing.
+    expect(run(s, 0, 5, { reading: 'a', ...FREE, ready: false }).decision.kind).toBe('stay');
+    expect(run(s, 50_000, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
+    expect(s.boundary(50_000 + STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+  });
+
+  test('it never steps back up, however long and however well the link reads afterwards', () => {
+    const s = createLinkSwitch('a');
+    expect(run(s, 0, 360, { reading: 'clean', ...FREE })).toEqual({ decision: { kind: 'stay' }, at: undefined });
+    const down = createLinkSwitch('clean');
+    expect(run(down, 0, 8, { reading: 'a', ...FREE }).decision).toEqual({ kind: 'switch', to: 'a' });
+    expect(run(down, 100_000, 360, { reading: 'clean', ...FREE })).toEqual({
+      decision: { kind: 'stay' },
+      at: undefined,
     });
-    expect(s.boundary(10_000, { reading: 'clean', turnInFlight: false, backlogged: true })).toEqual({ kind: 'stay' });
+    expect(down.place()).toBe('a');
   });
 
   test('a link that reads the same as the stream changes nothing', () => {
     const s = createLinkSwitch('a');
     for (let each = 0; each < 10; each += 1)
       expect(s.boundary(each * CLASS_SWITCH_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+  });
+
+  test("the call opens clean, a detector-chosen slow-link mode included: it is no choice of the person's (review 4015, round 1)", () => {
+    let mode: LinkMode = 'normal';
+    const withdraw = publishLinkMode({ linkMode: () => mode, subscribe: () => () => undefined });
+    try {
+      expect(openingPlace()).toBe('clean');
+      mode = 'saver';
+      expect(openingPlace()).toBe('clean');
+      // The same reading still counts as a failed sample once the stream is up.
+      expect(currentPlace()).toBe('a');
+    } finally {
+      withdraw();
+    }
   });
 });
 

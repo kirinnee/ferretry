@@ -61,6 +61,10 @@ launch overrides that file anyway.
 
 `auto` passes nothing, so the harness's own trigger and the login's own environment stay in charge.
 
+**One exception on Claude Code.** On Auto, a model whose window is known to be 1M or more is launched with `autoCompactWindow: 1000000`, because
+Claude Code 2.1.353 otherwise stops the ferret on its "Autocompact now defaults to 400k tokens" screen. A model with a smaller or unstated
+window still gets nothing. The rule and its declared gap are in [launch-settings.md](launch-settings.md).
+
 ### An environment variable beats it
 
 Claude Code reads `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from the environment before its settings. A login that sets

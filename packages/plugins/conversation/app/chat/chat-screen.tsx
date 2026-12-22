@@ -1,7 +1,7 @@
 /**
  * THE CHAT SCREEN (`screens.chat`, `/ferrets/:ferret/chat`): one ferret's conversation, kept fresh. Today's
  * `SessionRoute` in `App.tsx`, cut down to what is Conversation's: the refresh that reads the ferret's view, its
- * transcript pages, its send ledger and its queue (`chat-refresh.ts`); the ledger rows placed into the transcript;
+ * conversation log, its send ledger and its queue (`chat-companions.ts`); the ledger rows placed into the transcript;
  * Retry, Cancel and Press Enter on a row; the queue's Edit and Cancel; the question it is asking; and the device
  * outbox every composer below saves into first.
  *
@@ -20,7 +20,7 @@
  *     "Updating…" over it; the shell has no session cache, so the chat opens on "Opening…" until the first read.
  */
 
-import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useOptionalRouter } from '@ferretry/app';
+import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useDeviceSync, useOptionalRouter } from '@ferretry/app';
 import { StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
@@ -42,46 +42,24 @@ import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
-import { chatReadApi, readQuestion } from './chat-reads.ts';
+import { browserChatCompanionEnvironment } from './browser-refresh-environment.ts';
+import { chatCompanionApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
 import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
 import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
 import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
-import {
-  type ChatRefreshControl,
-  type ChatRefreshEnvironment,
-  type HeldPaint,
-  queueWatcher,
-  sendCanceller,
-  sendRetrier,
-  sendSubmitter,
-  startChatRefresh,
-} from './chat-refresh.ts';
+import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-send-actions.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
-import type { TranscriptEntry } from './transcript-entries.ts';
-import type { TranscriptHistoryStatus } from './transcript-history.ts';
+import { startChatCompanions, type ChatCompanionControl } from './chat-companions.ts';
+import { useConversationLog } from './use-conversation-log.ts';
+import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
-
-/** The browser's clock, timers and visibility, for the refresh (today's `browserWorkspaceRefreshEnvironment`). */
-const browserChatRefreshEnvironment: ChatRefreshEnvironment = {
-  visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
-  setInterval: (callback, milliseconds) => globalThis.setInterval(callback, milliseconds),
-  clearInterval: handle => globalThis.clearInterval(handle as ReturnType<typeof globalThis.setInterval>),
-  onVisibility: callback => {
-    if (typeof document === 'undefined') return () => undefined;
-    document.addEventListener('visibilitychange', callback);
-    return () => document.removeEventListener('visibilitychange', callback);
-  },
-  now: () => Date.now(),
-  setTimeout: (callback, milliseconds) => globalThis.setTimeout(callback, milliseconds),
-  clearTimeout: handle => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
-};
 
 type ChatState = 'opening' | 'connected' | 'failed';
 
@@ -145,46 +123,40 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // Per ferret, not per history entry: coming back to a conversation by any route finds the reading position.
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
-  const [entries, setEntries] = useState<readonly TranscriptEntry[]>([]);
-  /** Whether a live read of the transcript has landed: until it has, the copy this device held (if any) is what is drawn. */
-  const [landed, setLanded] = useState(false);
-  /** The chat as the device store held it from the last visit: drawn until the first live read lands, never sent again. */
-  const [held, setHeld] = useState<HeldPaint | null>(null);
-  const heldEntries = landed || held === null ? null : held.entries;
+  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId);
+  useEffect(() => {
+    if (
+      (view?.state.status === 'stopped' || view?.state.status === 'completed') &&
+      log.status === 'gone' &&
+      log.history === 'unavailable'
+    )
+      void log.control.loadOlder();
+  }, [view?.state.status, log.status, log.history, log.control]);
+  const entries = log.entries;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
   /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
   const [queue, setQueue] = useState<readonly QueuedMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
-  /** The daemon can prove no transcript is this ferret's: Chat cannot fill and no send can be confirmed. */
-  const [transcriptUnbound, setTranscriptUnbound] = useState(false);
-  /** What the top of the chat offers: older messages to load, the first message, or nothing to page. */
-  const [historyStatus, setHistoryStatus] = useState<TranscriptHistoryStatus>('unavailable');
-  const refreshControl = useRef<ChatRefreshControl | null>(null);
+  const refreshControl = useRef<ChatCompanionControl | null>(null);
   /** Bumped to read the question again (a wake-up, or a refresh after a failed read). */
   const [questionTick, setQuestionTick] = useState(0);
   /** Whether the last question read FAILED: the summary's status cannot say it changed, so a refresh retries it. */
   const questionFailed = useRef(false);
   const history = useMemo<TranscriptHistoryControl>(
-    () => ({ status: historyStatus, loadOlder: press => void refreshControl.current?.loadOlder(press) }),
-    [historyStatus],
+    () => ({ status: log.history, loadOlder: press => void log.control.loadOlder(press) }),
+    [log.history, log.control],
   );
 
   useEffect(() => {
     const ledger = ledgerFeed(setSends);
-    const control = startChatRefresh({
-      api: chatReadApi(client),
+    const control = startChatCompanions({
+      api: chatCompanionApi(client),
       ferretId,
-      environment: browserChatRefreshEnvironment,
-      onTranscript: rows => {
-        setEntries(rows);
-        setLanded(true);
-      },
-      onHistory: setHistoryStatus,
+      environment: browserChatCompanionEnvironment,
       // DISPLAY ONLY: the held tail, ledger and queue are drawn and nothing is sent for them. The held ledger's open
       // rows are marked unread from the moment the store saw them, so none claims the daemon's current word.
       onHeld: copy => {
-        setHeld(copy);
         if (copy.sends !== undefined)
           setSends(
             markLedgerUnread(parseLedgerSendsResponse(copy.sends), {
@@ -197,7 +169,6 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       },
       // A grant refusal: the chat stops drawing the copy it held, and the ledger and queue rows drawn from it go too.
       onHeldDropped: drawn => {
-        setHeld(null);
         if (drawn.sends) setSends([]);
         if (drawn.queue) setQueue([]);
       },
@@ -210,7 +181,6 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         if (questionFailed.current) setQuestionTick(tick => tick + 1);
       },
       onError: setError,
-      onTranscriptUnbound: setTranscriptUnbound,
       // A lost carrier is said once by the connection model: the last good view stays, and this says nothing.
       // A device refusal (`4403`) is said out loud (not quiet); the shell wipes what this device held, the outbox stays.
       quiet: isCarrierOutage,
@@ -290,9 +260,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const conversationSearch = useMemo<ChatSearchPort>(
     () => ({
       search: logSearchOf(client, ferretId),
-      reach: async (offset, file) => (await refreshControl.current?.loadUntil(offset, file)) ?? false,
+      reach: async (offset, file) => await log.control.reach(offset, file),
     }),
-    [client, ferretId],
+    [client, ferretId, log.control],
   );
 
   /**
@@ -308,10 +278,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   );
   const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
-  const machineShown = useMemo(
-    () => machineShownIds(heldEntries ?? entries, machineSends, Date.now()),
-    [heldEntries, entries, machineSends],
-  );
+  const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
   const joinedSends = useMemo(
     () => joinOutbox(machineSends, outboxEntries, machineShown),
     [machineSends, outboxEntries, machineShown],
@@ -338,10 +305,10 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     const scope = `${daemonId}:${ferretId}`;
     const known =
       drawMemory.current?.scope === scope ? drawMemory.current.memory : emptyDrawMemory(readSendAnchors(scope));
-    const drawn = drawConversation(heldEntries ?? entries, joinedSends, draft, known, Date.now(), sendViewState);
+    const drawn = drawConversation(entries, joinedSends, draft, known, Date.now(), sendViewState);
     drawMemory.current = { scope, memory: drawn.memory };
     return drawn;
-  }, [heldEntries, entries, joinedSends, sendViewState, settledTick, draft, draftClock, daemonId, ferretId]);
+  }, [entries, joinedSends, sendViewState, settledTick, draft, draftClock, daemonId, ferretId]);
   useEffect(() => {
     writeSendAnchors(`${daemonId}:${ferretId}`, conversationRows.memory.anchors);
   }, [daemonId, ferretId, conversationRows.memory.anchors]);
@@ -385,67 +352,76 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   }, []);
 
   const chatState: ChatState = view !== null ? 'connected' : error !== null ? 'failed' : 'opening';
-  const issue = error === null ? null : `Conversation issue: ${error}`;
+  const logError =
+    log.error ??
+    (!log.available
+      ? 'Transcript: conversation sync is unavailable.'
+      : log.status === 'gone'
+        ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
+        : null);
+  const issue =
+    error === null && logError === null ? null : `Conversation issue: ${[logError, error].filter(Boolean).join(' · ')}`;
   /**
    * DEGRADE, NEVER BLANK. A ferret whose read failed — refused, unreachable, or answered in a shape this build cannot
    * read — still gets its page from the id alone: the toolbar and side panels (theirs to read), the transcript (read on
    * its own route) and the composer, with the issue line naming what failed. Only the very first read is waited on.
    */
   const unread = useMemo(() => unreadChatSession(ferretId), [ferretId]);
-  const drawn = view ?? (error === null && heldEntries === null ? null : unread);
+  const drawn = view ?? (issue === null && log.status === 'loading' ? null : unread);
   // What this chat last read of the ferret's turn, for the toolbar's turn word (`toolbar/turn-panel.tsx`): one reading,
   // the refresh's own, so the word follows every turn change the conversation does and never draws an older read.
   const drawnTurn = drawn?.state.turnState;
   const chatTurn = useMemo(() => ({ ferret: ferretId, turnState: drawnTurn }), [ferretId, drawnTurn]);
 
   return (
-    <div className="h-full min-h-0 w-full" data-daemon={daemonId} data-session={ferretId}>
-      {/* These live regions outlive every loading/error/content swap. */}
-      <p aria-live="polite" className="sr-only" data-session-state={chatState} role="status">
-        {CHAT_STATE_MESSAGE[chatState]}
-      </p>
-      <p className="sr-only" data-session-error="" role="alert">
-        {issue ?? ''}
-      </p>
-      {heldEntries === null || held === null ? null : (
-        <StaleMark className="px-3 py-1" now={Date.now()} refreshed={landed} savedAt={held.savedAt} />
-      )}
-      {drawn !== null ? (
-        <QueueActionsContext.Provider value={queueActionsValue}>
-          <ChatTurnContext.Provider value={chatTurn}>
-            <SessionChatPage
-              chatWidth={controls.chatWidth}
-              compact={compact}
-              client={client}
-              conversationSearch={conversationSearch}
-              daemonId={daemonId}
-              embedded={embedded}
-              {...(ask === undefined ? {} : { ask })}
-              entries={drawnEntries}
-              history={history}
-              liveActivity={liveActivity}
-              onCancel={cancelSend}
-              onDismiss={dismissSend}
-              onExpand={toggleSend}
-              {...(navigate === undefined ? {} : { onNavigate: (to: string) => navigate(to) })}
-              onRefresh={refresh}
-              onRetry={retrySend}
-              onSubmit={submitSend}
-              {...(question === undefined ? {} : { question })}
-              {...(readingPosition === undefined ? {} : { readingPosition })}
-              refreshError={issue}
-              sends={sends}
-              session={drawn}
-              transcriptUnbound={transcriptUnbound}
-            />
-          </ChatTurnContext.Provider>
-        </QueueActionsContext.Provider>
-      ) : (
-        <p className="fy-shell-line fy-shell-line--info" data-session-opening="">
-          Opening…
+    <ConversationBodyContext.Provider value={log.bodies}>
+      <div className="h-full min-h-0 w-full" data-daemon={daemonId} data-session={ferretId}>
+        {/* These live regions outlive every loading/error/content swap. */}
+        <p aria-live="polite" className="sr-only" data-session-state={chatState} role="status">
+          {CHAT_STATE_MESSAGE[chatState]}
         </p>
-      )}
-    </div>
+        <p className="sr-only" data-session-error="" role="alert">
+          {issue ?? ''}
+        </p>
+        {log.heldAt === undefined ? null : (
+          <StaleMark className="px-3 py-1" now={Date.now()} refreshed={log.status === 'live'} savedAt={log.heldAt} />
+        )}
+        {drawn !== null ? (
+          <QueueActionsContext.Provider value={queueActionsValue}>
+            <ChatTurnContext.Provider value={chatTurn}>
+              <SessionChatPage
+                chatWidth={controls.chatWidth}
+                compact={compact}
+                client={client}
+                conversationSearch={conversationSearch}
+                daemonId={daemonId}
+                embedded={embedded}
+                {...(ask === undefined ? {} : { ask })}
+                entries={drawnEntries}
+                history={history}
+                liveActivity={liveActivity}
+                onCancel={cancelSend}
+                onDismiss={dismissSend}
+                onExpand={toggleSend}
+                {...(navigate === undefined ? {} : { onNavigate: (to: string) => navigate(to) })}
+                onRefresh={refresh}
+                onRetry={retrySend}
+                onSubmit={submitSend}
+                {...(question === undefined ? {} : { question })}
+                {...(readingPosition === undefined ? {} : { readingPosition })}
+                refreshError={issue}
+                sends={sends}
+                session={drawn}
+              />
+            </ChatTurnContext.Provider>
+          </QueueActionsContext.Provider>
+        ) : (
+          <p className="fy-shell-line fy-shell-line--info" data-session-opening="">
+            Opening…
+          </p>
+        )}
+      </div>
+    </ConversationBodyContext.Provider>
   );
 }
 

@@ -26,12 +26,21 @@ import {
   systemBlockTitle,
 } from '../chat/system-blocks.ts';
 import { CodeBlock } from '@ferretry/app';
+import { RecordRest } from '../chat/conversation-rest.tsx';
 
 type Rhythm = Record<string, string | undefined>;
 
 const MESSAGE_LABELS = new Set(['agent message', 'coordinator message']);
 
-export function HarnessEventRow({ event, rhythm }: { readonly event: SystemBlockInfo; readonly rhythm: Rhythm }) {
+export function HarnessEventRow({
+  event,
+  rhythm,
+  rest,
+}: {
+  readonly event: SystemBlockInfo;
+  readonly rhythm: Rhythm;
+  readonly rest?: string;
+}) {
   const tasks = event.tasks ?? [];
   return (
     <div
@@ -49,7 +58,12 @@ export function HarnessEventRow({ event, rhythm }: { readonly event: SystemBlock
         ))
       ) : (
         <EventLine
-          body={<CodeBlock code={event.raw} />}
+          body={
+            <>
+              <CodeBlock code={event.raw} />
+              {rest === undefined ? null : <RecordRest id={rest} />}
+            </>
+          }
           icon={MESSAGE_LABELS.has(event.label) ? 'message' : 'event'}
           subject={event.summary}
           title={systemBlockTitle(event)}

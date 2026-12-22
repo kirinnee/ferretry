@@ -24,14 +24,13 @@
     "zod": "4.4.3",
     "@ferretry/app": "workspace:*",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "@ferretry/core-vault": "workspace:*"
+    "@ferretry/core-vault": "workspace:*",
+    "@ferretry/plugin-access": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {
     "happy-dom": "20.14.6",
     "@happy-dom/global-registrator": "^20.11.1",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0"
+    "@types/react": "^19.0.0"
   }
 }

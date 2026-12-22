@@ -28,7 +28,6 @@ const RULE: PasteRule = {
   used: 0,
   createdAt: '2026-08-05T09:00:00.000Z',
   createdBy: { kind: 'host' },
-  plan: 'b'.repeat(32),
 };
 
 const select = (name: string, words: string): Promise<void> => pickOption(document.body, name, words);
@@ -67,9 +66,7 @@ describe('the pre-approval rules card', () => {
 
     expect(text()).toContain('what gh prints');
     expect(text()).toContain('vercel in a terminal');
-    expect(q('[data-copy-rule-limits]')?.textContent).toBe(
-      '1 more · any ferret · no end · used 0 · from a ferret’s plan',
-    );
+    expect(q('[data-copy-rule-limits]')?.textContent).toBe('1 more · any ferret · no end · used 0');
     await click(q(`[data-copy-rule="${RULE.id}"] button`));
     expect(removed).toEqual([RULE.id]);
   });

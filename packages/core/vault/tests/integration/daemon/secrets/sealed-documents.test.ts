@@ -157,6 +157,88 @@ describe('sealed documents: scope', () => {
   });
 });
 
+describe('sealed documents: a snapshot is one read', () => {
+  test('256 names and the identity come from ONE read of the state file, cold or after a write, and a current cache reads once and opens nothing', async () => {
+    const w = world();
+    const real = w.plugin('mcp', MCP_SECRETS);
+    let reads = 0;
+    const counting = new Proxy(real, {
+      get: (target, property, receiver) => {
+        const value = Reflect.get(target, property, receiver) as unknown;
+        if (property !== 'read' || typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          reads++;
+          return (value as (...input: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const handle = w.port.open(counting, MCP_SECRETS);
+    const names = Array.from({ length: 256 }, (_, i) => `MCP_${i}_REFRESH` as SealedName);
+    for (const [i, name] of names.entries()) await handle.put(name, `value-${i}`);
+    reads = 0;
+    // After a write (identity known in memory): still exactly one read for identity + values.
+    const warm = await handle.snapshot!([...names, 'MCP_ABSENT_REFRESH' as SealedName], () => true);
+    expect(reads).toBe(1);
+    expect(warm.values!.size).toBe(256);
+    expect(warm.values!.get(names[255]!)).toBe('value-255');
+    expect(warm.values!.has('MCP_ABSENT_REFRESH' as SealedName)).toBe(false);
+    // A cold handle (a fresh port over the same files): the identity is not known yet, and it is STILL one read.
+    const cold = new KernelSealedDocuments(w.key, CLOCK).open(counting, MCP_SECRETS);
+    reads = 0;
+    const first = await cold.snapshot!(names, () => true);
+    expect(reads).toBe(1);
+    expect(first.values!.size).toBe(256);
+    expect(first.identity).toBe(warm.identity);
+    reads = 0;
+    const current = await cold.snapshot!(names, identity => identity !== first.identity);
+    expect(reads).toBe(1);
+    expect(current.values).toBeUndefined();
+    expect(current.identity).toBe(first.identity);
+    reads = 0;
+    await handle.get(names[0]!);
+    expect(reads).toBe(1); // what one name costs; a loop of 256 would have cost 256
+  });
+
+  test('a batch with a lost key is key_missing and names no value', async () => {
+    const w = world();
+    const own = w.plugin('mcp', MCP_SECRETS);
+    const handle = w.port.open(own, MCP_SECRETS);
+    await handle.put('MCP_A_REFRESH' as SealedName, 'secret-a-value');
+    await handle.put('MCP_B_REFRESH' as SealedName, 'secret-b-value');
+    const both = ['MCP_A_REFRESH', 'MCP_B_REFRESH'] as SealedName[];
+    expect((await handle.snapshot!(both, () => true)).values!.get(both[0]!)).toBe('secret-a-value');
+    await w.fs.remove(`${HOME}/state/vault/vault.key`);
+    const refused = await handle.snapshot!(both, () => true).then(
+      () => undefined,
+      (error: unknown) => error as { failure?: string; message: string },
+    );
+    expect(refused?.failure).toBe('key_missing');
+    expect(refused?.message).not.toContain('secret-');
+  });
+});
+
+describe('sealed documents: a key that goes between the read and the open', () => {
+  test('is key_missing, never an empty answer', async () => {
+    const w = world();
+    const own = w.plugin('mcp', MCP_SECRETS);
+    const name = 'MCP_A_REFRESH' as SealedName;
+    await w.port.open(own, MCP_SECRETS).put(name, 'secret-a-value');
+    let reads = 0;
+    const fleeting = {
+      ensure: () => w.key.ensure(),
+      guardDocument: (probe: () => Promise<boolean>) => w.key.guardDocument(probe),
+      read: async () => (++reads === 1 ? await w.key.read() : undefined),
+    } as unknown as FileSecretKey;
+    const handle = new KernelSealedDocuments(fleeting, CLOCK).open(own, MCP_SECRETS);
+    const refused = await handle.snapshot!([name], () => true).then(
+      () => undefined,
+      (error: unknown) => error as { failure?: string; message: string },
+    );
+    expect(refused?.failure).toBe('key_missing');
+    expect(refused?.message).not.toContain('secret-');
+  });
+});
+
 describe('sealed documents: D16 a lost key never orphans existing entries', () => {
   for (const document of [MCP_SECRETS, LINK_KEYS]) {
     for (const name of ['EXISTING', 'NEW'] as const) {
@@ -332,6 +414,7 @@ describe('sealed documents: a document that is not what it was declared to be', 
     await own.put('MCP_X_REFRESH' as SealedName, 'refresh-value-123');
     let reads = 0;
     const vanishing = {
+      guardDocument: () => undefined,
       ensure: async () => await w.key.ensure(),
       // The first read is the document's own "is the key still there" check; the open finds it gone.
       read: async () => (++reads === 1 ? await w.key.read() : undefined),

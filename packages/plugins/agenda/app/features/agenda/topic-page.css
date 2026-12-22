@@ -126,3 +126,9 @@
     padding-inline: var(--gap-sm);
   }
 }
+/* A task's title in the Log opens that task: a tap target of the floor's height (the phone's 44 px; no change where the floor is 0). */
+.fy-topic__log-row a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-floor);
+}

@@ -10,7 +10,7 @@ import { RegistryRefusal } from './refusal.ts';
 
 /** Tool summaries are prose too: path examples are fine, local secret mappings and values are not. */
 export function checkToolSummary(kind: string, summary: string): void {
-  if (kind !== 'tool') return;
+  if (kind !== 'tool' && kind !== 'plugin') return;
   const refusal = portableSourceRefusal({ summary }, holdsCredential);
   if (refusal !== undefined) throw new RegistryRefusal('source_refused', refusal);
 }
@@ -44,7 +44,7 @@ export async function checkToolSource(
 /** Add advice only to the publisher's preview. Signed bytes and the installer's warnings remain unchanged. */
 export function readPublisherItem(item: SharedRegistryItem): ItemReading {
   const reading = readItem(item);
-  return item.kind !== 'tool'
+  return item.kind !== 'tool' && item.kind !== 'plugin'
     ? reading
     : {
         ...reading,

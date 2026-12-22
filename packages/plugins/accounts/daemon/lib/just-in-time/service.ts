@@ -7,9 +7,9 @@ import {
   type SignInId,
   type SignInTreeNode,
 } from '../../../contract/routes/index.ts';
-import { type SignInApprovalStrength } from '../../../contract/sign-in-strength.ts';
+import type { SignInApprovalStrength } from '../../../contract/sign-in-strength.ts';
 import { chainAsk } from '../identity-graph.ts';
-import { type JustInTimeGrant, type JustInTimeLedger } from './ledger.ts';
+import type { JustInTimeGrant, JustInTimeLedger } from './ledger.ts';
 
 /**
  * THE JUST-IN-TIME GRANT (W1-8, docs/input-requests.md "Just-in-time grant"): before a ferret signs in through a
@@ -67,7 +67,7 @@ export interface JustInTimeDeps {
   /** The strength in effect now, read each time so a change applies at once. */
   readonly strength: () => SignInApprovalStrength;
   /** What the owner set for an account (the account switch), read each time so a change applies at once. Total. */
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
   readonly nowMs: () => number;
 }
 
@@ -128,6 +128,7 @@ const sameCovers = (a: readonly SignInId[], b: readonly SignInId[]): boolean =>
 
 interface Card {
   readonly ferret: string;
+  readonly registry?: string;
   readonly profile: string;
   readonly root: SignInId;
   readonly ask: string;
@@ -171,6 +172,22 @@ export class JustInTimeGrants {
     return this.#serial(key, async () => await this.#need(key, ferret, chain, valid));
   }
 
+  /** A use's generation and live grant. A revoke/stop invalidates it synchronously, even if a new grant arrives. */
+  lease(ferret: string, chain: SignInChain): () => boolean {
+    const valid = this.#stamp(ferret, chain.profile, cardKey(ferret, chain.profile, chain.root));
+    return () =>
+      valid() &&
+      chain.nodes.every(node => {
+        const setting = this.deps.switchOf(node.account.id);
+        return (
+          setting !== 'never' &&
+          (setting === 'auto' ||
+            this.deps.strength() === 'off' ||
+            this.deps.ledger.covers(ferret, chain.profile, node.signIn, this.deps.nowMs(), chain.registry))
+        );
+      });
+  }
+
   /** The generations that cover a card; `valid()` is true until a stop or a revoke over it has run. */
   #stamp(ferret: string, profile: string, key: string): () => boolean {
     const keys = [JSON.stringify([ferret]), JSON.stringify([ferret, profile]), key];
@@ -205,10 +222,15 @@ export class JustInTimeGrants {
     if (!valid()) return { kind: 'unavailable', message: ENDED };
     const ask = chainAsk(chain);
     if (ask === undefined) return { kind: 'clear', because: 'signed-in' };
-    const switchOf = (id: SignInId): AccountSwitch => {
-      const node = chain.nodes.find(each => each.signIn === id);
-      return node === undefined ? 'ask-first' : this.deps.switchOf(node.account.id);
-    };
+    const switches = new Map<SignInId, AccountSwitch>(
+      await Promise.all(
+        ask.covers.map(async (id): Promise<readonly [SignInId, AccountSwitch]> => {
+          const node = chain.nodes.find(each => each.signIn === id);
+          return [id, node === undefined ? 'ask-first' : await this.deps.switchOf(node.account.id)];
+        }),
+      ),
+    );
+    const switchOf = (id: SignInId): AccountSwitch => switches.get(id) ?? 'ask-first';
     const never = ask.covers.find(id => switchOf(id) === 'never');
     if (never !== undefined)
       return {
@@ -219,10 +241,15 @@ export class JustInTimeGrants {
     const now = this.deps.nowMs();
     const asking = ask.covers.filter(id => switchOf(id) !== 'auto');
     if (asking.length === 0) return { kind: 'clear', because: 'automatic' };
-    const uncovered = asking.filter(id => !this.deps.ledger.covers(ferret, chain.profile, id, now));
+    const uncovered = asking.filter(id => !this.deps.ledger.covers(ferret, chain.profile, id, now, chain.registry));
     if (uncovered.length === 0) return { kind: 'clear', because: 'granted' };
     const known = await this.#standing(key);
     if (!valid()) return { kind: 'unavailable', message: ENDED };
+    if (known !== undefined && known.registry !== chain.registry)
+      return {
+        kind: 'unavailable',
+        message: 'A request for a different destination is open. Answer it before requesting another registry.',
+      };
     const episode = known?.episode ?? `${String(now)}-${String(this.#opened++)}`;
     const covers = [...(known?.covers ?? []), ...uncovered.filter(id => known?.covers.includes(id) !== true)];
     const nodes = [
@@ -234,8 +261,14 @@ export class JustInTimeGrants {
       root: chain.root,
       episode,
       generation: this.#generation(ferret, chain.profile, key),
-      subject: 'A ferret needs your OK to sign in',
-      context: `In browser profile ${chain.profile}, one yes for: ${placesOf(nodes, covers)}. The ferret can then use every site signed in there, until it stops or 8 hours pass.`,
+      subject:
+        chain.registry === undefined
+          ? 'A ferret needs your OK to sign in'
+          : `A ferret needs your OK to use ${chain.registry}`,
+      context:
+        chain.registry === undefined
+          ? `In browser profile ${chain.profile}, one yes for: ${placesOf(nodes, covers)}. The ferret can then use every site signed in there, until it stops or 8 hours pass.`
+          : `Allow this ferret to send the saved registry token only to ${chain.registry}, until it stops or 8 hours pass. No other registry is approved.`,
       howToResolve: 'Open the request and answer yes or no.',
     });
     if (!raised.ok) return { kind: 'unavailable', message: raised.message };
@@ -250,7 +283,15 @@ export class JustInTimeGrants {
       await this.deps.asks.close(raised.id, 'source-gone', 'The ferret stopped or the grant was taken back.');
       return { kind: 'unavailable', message: ENDED };
     }
-    this.#open.set(key, { ferret, profile: chain.profile, root: chain.root, ask: raised.id, episode, covers });
+    this.#open.set(key, {
+      ferret,
+      profile: chain.profile,
+      root: chain.root,
+      ask: raised.id,
+      episode,
+      covers,
+      ...(chain.registry === undefined ? {} : { registry: chain.registry }),
+    });
     this.#nodes.set(key, nodes);
     return { kind: 'asked', ask: raised.id, covers };
   }
@@ -312,7 +353,14 @@ export class JustInTimeGrants {
     // A stop or a revoke ran while the close was in flight: no grant. No await sits between this check and the grant.
     if (!valid()) return { kind: 'no-card' };
     if (!yes) return { kind: 'declined' };
-    return { kind: 'granted', grant: this.deps.ledger.grant(who, card.covers, this.deps.nowMs()) };
+    return {
+      kind: 'granted',
+      grant: this.deps.ledger.grant(
+        { ...who, ...(card.registry === undefined ? {} : { registry: card.registry }) },
+        card.covers,
+        this.deps.nowMs(),
+      ),
+    };
   }
 
   /**

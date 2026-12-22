@@ -117,7 +117,7 @@ const PLAIN_KINDS: readonly (AgendaKind | undefined)[] = [
 
 /**
  * What makes an item an act only the OWNER does in the app, whatever its ask says: a held configuration change
- * (`confirms`), a card's task asks (`cardAsks`), a task plan, a paste plan, a phone
+ * (`confirms`), a card's task asks (`cardAsks`), a phone
  * approval, a 2FA seed, a sign-in rule, a form (`fields`), a typed value (`input`), a machine notice's cards.
  * Each of those is approved with a passkey or its own form, and a voice answer must never stand in for it.
  *
@@ -128,8 +128,6 @@ const OWNER_ONLY_FIELDS = [
   'confirms',
   'cardAsks',
   'input',
-  'copyPlan',
-  'taskPlan',
   'phoneApproval',
   'twoFactorSeed',
   'signInRuleSuggestion',

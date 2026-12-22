@@ -3,6 +3,7 @@ import {
   AskIdSchema,
   type AskId,
   RaiseKeySchema,
+  RequestIdSchema,
   RequestLine,
   clipText,
   unstorablePath,
@@ -36,7 +37,7 @@ export function requestOfInputKey(key: string | undefined): string | undefined {
 }
 
 /**
- * A card's context: the daemon's own line first when it has one (why a task plan did not fill it), then the login it
+ * A card's context: the daemon's own line first when it has one (a one-line context for the card), then the login it
  * follows, then the agent's prompt, always last, after {@link INPUT_PROMPT_MARKER} (today's `agenda-adapter.ts`).
  */
 const contextOf = (card: Pick<InputCard, 'prompt' | 'chain'>, line?: string): string =>
@@ -48,6 +49,9 @@ const contextOf = (card: Pick<InputCard, 'prompt' | 'chain'>, line?: string): st
 
 /** The item view shows the title and the subject apart, so the subject is the ask, on one line. */
 const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+
+/** The title of the owner's hand-over when Ferretry stopped asking for codes. */
+const HAND_OVER_TITLE = 'Ferretry stopped asking for sign-in codes';
 
 /** The urgency from which an ask blocks its ferret now (v2 has no `blocking` flag; 2 is "soon", 3 "now"). */
 const BLOCKING_URGENCY = 2;
@@ -117,7 +121,8 @@ export class InputAsksAdapter implements InputAgendaPort {
   readonly #active = new Map<string, InputCardState>();
 
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'>,
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'> &
+      Partial<Pick<AsksApiV2, 'notify'>>,
     private readonly records: InputPromptSource,
   ) {}
 
@@ -157,6 +162,23 @@ export class InputAsksAdapter implements InputAgendaPort {
       );
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : 'Asks kept no item for this request' };
+    }
+  }
+
+  async handOver(sessionId: string, key: string, line: string): Promise<void> {
+    try {
+      await this.asks.notify?.(
+        {
+          title: HAND_OVER_TITLE,
+          why: clipText(line.trim(), 2_048),
+          about: { kind: 'ferret', ref: sessionId },
+          urgency: BLOCKING_URGENCY,
+          raisedBy: 'daemon',
+        },
+        { requestId: RequestIdSchema.parse(`vault.hand-over:${key}`) },
+      );
+    } catch {
+      // A hand-over that cannot be raised is not raised: the ferret was told, and nothing here may fail the rejection.
     }
   }
 
@@ -240,10 +262,12 @@ export class InputAsksAdapter implements InputAgendaPort {
 
 /**
  * The send id of the message that tells a ferret its request ended: the ferret and the card (the request's, as a
- * request opened again on a new card is a new card), so a request is told about once however often it is asked.
+ * request opened again on a new card is a new card), so a request is told about once however often it is asked. A follow-up about the same card (a rejected code's new
+ * card, the stop) is its own message under `:<followUp>`.
  * Today's outbox key was the card id on that ferret's outbox.
  */
-export const inputTellSendId = (ferret: string, card: AgendaId): string => `input-ended-${ferret}-${card}`;
+export const inputTellSendId = (ferret: string, card: AgendaId, followUp?: string): string =>
+  `input-ended-${ferret}-${card}${followUp === undefined ? '' : `:${followUp}`}`;
 
 /**
  * Tells the raising ferret how its request ended, through Asks (`AsksApiV2.tell`: the same delivery an owner's answer
@@ -253,8 +277,10 @@ export const inputTellSendId = (ferret: string, card: AgendaId): string => `inpu
 export class InputAgentNotifierAdapter implements InputAgentNotifier {
   constructor(private readonly asks: Pick<AsksApiV2, 'tell'>) {}
 
-  async tell(sessionId: string, agendaId: AgendaId, message: string): Promise<void> {
-    await this.asks.tell?.(sessionId as FerretId, message, inputTellSendId(sessionId, agendaId)).catch(() => undefined);
+  async tell(sessionId: string, agendaId: AgendaId, message: string, followUp?: string): Promise<void> {
+    await this.asks
+      .tell?.(sessionId as FerretId, message, inputTellSendId(sessionId, agendaId, followUp))
+      .catch(() => undefined);
   }
 }
 

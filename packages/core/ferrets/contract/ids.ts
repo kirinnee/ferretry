@@ -160,11 +160,22 @@ export const FerretRecordSchema = z.strictObject({
    * machine. A record written before the field existed reads unchanged, as a ferret on this machine.
    */
   machine: TailHostIdSchema.optional(),
-  /** The folder it was started in: the one `WorkFolders` lets it work in. */
-  folder: z.string().min(1).max(4_096),
+  /**
+   * The folder it was started in: the one `WorkFolders` lets it work in. Absent exactly when `machine` is set: a ferret
+   * on another machine has NO folder here, so nothing on this machine may read one.
+   */
+  folder: z.string().min(1).max(4_096).optional(),
+  /** On a linked machine: the NAME its owner allowed the folder under. Never a path. */
+  machineFolder: z.string().min(1).max(64).optional(),
+  /** On a linked machine: which launch ledger there was asked to start it. Another ledger cannot say that it ended. */
+  machineLedger: z.string().min(1).max(64).optional(),
   state: FerretStateSchema,
   /** The harness's own conversation id, for `resume`. */
   harnessConversation: z.string().min(1).max(256).optional(),
+  /** The daemon's fork receipt, bound to its conversation. Never accepted from a start request or a transcript record. */
+  spendFrom: z
+    .strictObject({ conversation: z.string().min(1).max(256), offset: z.number().int().nonnegative() })
+    .optional(),
   /** The runner's handle while it runs (Terminals: the tmux pane id), for `attach` (spine D15). */
   handle: z.string().min(1).max(256).optional(),
   createdAt: InstantSchema,
@@ -185,6 +196,25 @@ export const FerretRecordSchema = z.strictObject({
   projectId: FerretProjectIdSchema.optional(),
   /** Where its harness transcript lives: the agent home a resume needs, and the file (today's `transcript`). */
   transcript: TranscriptProvenanceSchema.optional(),
+  /**
+   * What each launch that says something left behind (when, the login it ran on, whether it opened a NEW conversation),
+   * written by the SAME write that publishes the launch. Values-free; the newest 200 are kept. The spend meter reads it.
+   */
+  launches: z
+    .array(z.strictObject({ at: InstantSchema, login: z.string().min(1).max(256).optional(), fresh: z.boolean() }))
+    .max(200)
+    .optional(),
+  /**
+   * STICKY: the launches have named more than one conversation (a new one after another launch, or a first launch that only
+   * continued one). Set once and never cleared, so trimming `launches` cannot erase it.
+   */
+  earlierConversation: z.literal(true).optional(),
+  /**
+   * How many launches have succeeded (start, resume, restart, move, revive: EVERY one, a same-login resume included), advanced
+   * by the same write that publishes each. `launches` keeps only the launches that say something; this counts them all, so a
+   * reader that cached something about the ferret can tell that it was launched again.
+   */
+  launchCount: z.number().int().nonnegative().optional(),
 });
 export type FerretRecord = z.infer<typeof FerretRecordSchema>;
 
@@ -273,6 +303,11 @@ export const FerretWorkingSchema = z.strictObject({
 });
 export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
 
+/** A ferret on THIS machine has a folder; one on a linked machine has none, and nothing here may read or guess one. */
+export const hasLocalFolder = <T extends { readonly folder?: string | undefined }>(
+  ferret: T,
+): ferret is T & { readonly folder: string } => ferret.folder !== undefined;
+
 /**
  * What other subsystems and the app read about a ferret: its record without the format stamp and runner handle, and
  * today's view fields Ferrets keeps beside it — the model and task it was started with and its task title (from its
@@ -281,6 +316,12 @@ export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
  * without its launch-time `baseline`.
  */
 export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handle: true }).extend({
+  /**
+   * Present (`true`) only when no callsign and no title could be made into a name, so `name` is the ferret's own id (cut to
+   * the 64 characters a name may hold). A reader that speaks of the ferret to a person says it has no name, never that id or
+   * a piece of it; comparing `name` with `id` cannot tell, because a long id is cut.
+   */
+  unnamed: z.literal(true).optional(),
   /** Permanent read-only source stub, derived from a separate fence; the original record is kept untouched. */
   movedTo: z
     .strictObject({ daemonId: z.string().min(1), ferretId: z.string().min(1), machine: z.string().min(1) })
@@ -304,6 +345,11 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
    * Never on the list, which does not open the document.
    */
   observedModel: z.string().min(1).optional(),
+  /**
+   * When the harness last NAMED a model (the same one again included), as the same read serves it: the marker that proves a
+   * model report is newer than a choice. Not `observedModelAt`, which also moves for an effort or fast-mode record.
+   */
+  observedModelEvidenceAt: InstantSchema.optional(),
   /** The startup reasoning choice it was launched with (opaque: the runtime validated it). */
   effort: z.string().min(1).optional(),
   /** Whether it was launched in the harness's fast mode. */

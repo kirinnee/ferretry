@@ -130,6 +130,20 @@ test('unrelated continuous output cannot release undrained input reservations', 
   expect(() => pipe.write('z')).toThrow('busy');
 });
 
+/** The first line a child prints, read to its newline: a read can end mid-number, and a closed stream is a failure. */
+async function firstPid(stream: ReadableStream<Uint8Array>): Promise<number> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  while (!text.includes('\n')) {
+    const read = await reader.read();
+    if (read.done) throw new Error(`the writer parent ended before naming its writer: ${text}`);
+    text += decoder.decode(read.value, { stream: true });
+  }
+  reader.releaseLock();
+  return Number(text.trim());
+}
+
 test('parent SIGKILL leaves neither a blocked writer nor its lock behind', async () => {
   const w = await world();
   const folder = join(w.root, 'parent-kill');
@@ -144,15 +158,17 @@ test('parent SIGKILL leaves neither a blocked writer nor its lock behind', async
     { cwd: process.cwd(), stdout: 'pipe', stderr: 'ignore' },
   );
   try {
-    const reader = parent.stdout.getReader();
-    const started = await reader.read();
-    const writerPid = Number(new TextDecoder().decode(started.value).trim());
+    const writerPid = await firstPid(parent.stdout);
     expect(writerPid).toBeGreaterThan(0);
+    const writerStart = await hostProof.startOf(writerPid);
+    if (writerStart === undefined) throw new Error('the writer was not running when its parent was killed');
     expect(Bun.spawnSync(['flock', '-n', lock, 'true']).exitCode).toBe(1);
     parent.kill('SIGKILL');
     await parent.exited;
-    await waitFor(async () => (await hostProof.startOf(writerPid)) === undefined, 'orphaned writer exited');
-    expect(Bun.spawnSync(['flock', '-n', lock, 'true']).exitCode).toBe(0);
+    // Two facts, each waited on until it HOLDS (never a single look): the process is positively gone (a missing or
+    // unreadable proc entry is not proof), and its lock is free. A stalled writer is a failure only at the safety net.
+    await waitFor(() => hostProof.gone(writerPid, writerStart), 'orphaned writer exited');
+    await waitFor(() => Bun.spawnSync(['flock', '-n', lock, 'true']).exitCode === 0, 'orphaned writer lock released');
   } finally {
     parent.kill();
     await parent.exited;

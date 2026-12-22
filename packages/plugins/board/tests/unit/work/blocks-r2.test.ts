@@ -12,17 +12,14 @@ import {
 } from '../../../daemon/lib/board/index.ts';
 import { type NonCardBlock, type Task, factsOf, openNonCardBlocks } from '../../../contract/index.ts';
 import { freeWorldBlock, putExternalWait, putWorldBlock } from '../../../daemon/lib/work/blocks-service.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../board/support.ts';
+import { boardTask, MACHINE, NOW } from '../board/support.ts';
 import { workTask } from '../../support/work.ts';
 
-const sets = new Map([[PROJECT, lanes(PROJECT)]]);
 const context = (all: BoardIndex): TaskContext => ({
   now: NOW,
   actor: { kind: 'owner' },
   standing: 'owner',
-  laneSet: lanes(PROJECT),
   index: all,
-  laneSets: sets,
 });
 const run = (task: Task, action: unknown, others: Task[] = []): Task => {
   const outcome = applyAction(task, action as never, context(new BoardIndex([task, ...others], MACHINE)));
@@ -43,12 +40,10 @@ const open = (task: Task): number => openNonCardBlocks(task).filter(block => blo
 describe('proven is a recorded proof, never the act of finishing', () => {
   test('a make task done with no proof does not free proven-after; one with a recorded proof does', () => {
     const built = { builtAt: NOW };
-    expect(targetEvents(workTask({ stage: 'done', milestones: built }), sets, false).proven).toBe(false);
-    expect(targetEvents(workTask({ stage: 'done', milestones: { ...built, provenAt: NOW } }), sets, false).proven).toBe(
-      true,
-    );
-    expect(targetEvents(workTask({ stage: 'proven', milestones: built }), sets, false).proven).toBe(true);
-    expect(targetEvents(workTask({ kind: 'act', stage: 'done' }), sets, false).proven).toBe(false);
+    expect(targetEvents(workTask({ stage: 'done', milestones: built }), false).proven).toBe(false);
+    expect(targetEvents(workTask({ stage: 'done', milestones: { ...built, provenAt: NOW } }), false).proven).toBe(true);
+    expect(targetEvents(workTask({ stage: 'proven', milestones: built }), false).proven).toBe(true);
+    expect(targetEvents(workTask({ kind: 'act', stage: 'done' }), false).proven).toBe(false);
   });
 });
 
@@ -137,13 +132,12 @@ describe('a typed unblock of a wait a file claim wrote', () => {
 });
 
 describe('a block whose target can no longer produce its event (3487 round 2, 6)', () => {
-  const sets2 = new Map([[PROJECT, lanes(PROJECT)]]);
   const waits = (until: string, freedBy?: string) =>
     f1({ dependsOn: [{ task: { id: 'F2' }, until, ...(freedBy === undefined ? {} : { freedBy }) }] });
   const view = (until: string, target: Task, freedBy?: string) => {
     const waiter = waits(until, freedBy);
     const all = new BoardIndex([waiter, target], MACHINE);
-    return { held: blockedBy(waiter, all, sets2).length, dangling: danglingBy(waiter, all, sets2).length };
+    return { held: blockedBy(waiter, all).length, dangling: danglingBy(waiter, all).length };
   };
 
   test.each([

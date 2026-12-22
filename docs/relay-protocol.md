@@ -1930,6 +1930,7 @@ later negotiation, and each mode's terminal state is unreachable from the others
 | `pair`            | a **pairing session** | one redemption attempt, one sealed outcome, then the session closes                      |
 | `join`            | a **join session**    | one share-code redemption, one sealed outcome, then the session closes (Member sessions) |
 | `member`          | a **member session**  | requests on the member route table only (Member sessions)                                |
+| `guest`           | a **guest session**   | keyless requests for one public registry, on guest routes only (Guest sessions)          |
 | `link`            | a **host link**       | one process bus as sealed `bytes` records (§18)                                          |
 
 A carrier race (§15) commits at the first inbound frame (`ready`) on one socket — before this side has sent `hs1`, let alone
@@ -3018,7 +3019,7 @@ and says so.
 ### Member sessions
 
 **Status: served (catalogs phase 2b-2).** A daemon's sequence-1 union is `auth`, `stream`, `pair`,
-`join` and `member`, on the direct carrier and the relay alike (plus `join-options`, below). The publisher half is built: the join
+`join`, `member` and `guest`, on the direct carrier and the relay alike (plus `join-options`, below). The publisher half is built: the join
 gate (`registry-members/join.ts`), the member route table (`registry-members/shared-routes.ts`, mounted
 as `MemberDispatcher`), member passkeys and unlocks (`registry-members/passkeys.ts`), and closing a revoked
 member's live sessions. The browser half is built in phase 2c (`join` and `member` modes of the client session); the end-to-end test is 2d. `join-options` and the optional `passkey` on `join` are built in the app too (`join-options` mode of the client session, `lib/relay-join.ts`).
@@ -3113,10 +3114,13 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
      constant time against a dummy when nothing is live); check it is live; check room — the publisher's
      128 members and 512 keys, the member's own 200 keys, and this SHARE's hourly count of successful
      joins and redeems (60). **A refusal for room or the hourly count leaves the code live**, as a full pairing does.
-     Then burn the code (single use) or count one use (multi use), and reserve the key's slot.
+     Then burn the code (single use), or (a sharing code) check that a place is left under its cap counting the joins in
+     flight and add one success to its hourly count, and reserve the key's slot.
   3. Then **persist** the member and the key. Only after the write succeeds does the publisher seal
-     `joined`. A write that fails refuses, and the code stays spent: the owner sees the share as used with
-     no key behind it, and mints another.
+     `joined`. A write that fails refuses, and a single-use code stays spent: the owner sees the share as used with
+     no key behind it, and mints another. A sharing code's exchange is counted here, when the join commits, and not
+     before: a join that is refused or fails before its use is saved (a key already registered, a registry gone)
+     spends nothing, and the count and the history stay inside the share file's bounds.
      So two concurrent joins cannot both spend one code, and nothing a stranger sends can spend one at all.
 - **`joined.response` is `MemberJoinedResponseSchema`, whole**, `carriers` included, for the reason
   `paired.response` is whole. It has no field for a key, a proof or a fingerprint.
@@ -3134,14 +3138,16 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
 - **The passkey window.** A new key can do exactly one thing for ten minutes: register ONE passkey
   (zero-trust B2). More passkeys for that key are registered only from inside a member session that is
   already **unlocked** with an earlier one, never on the key alone. A key that registered no passkey when
-  its window closes is **removed** — it could never do anything — so keys pressed through a leaked
-  multi-use code drain on their own instead of filling the publisher.
+  its window closes is **removed** — it could never do anything — and so is a person a sharing code made
+  that is left with no browser, so keys pressed through a leaked sharing code drain on their own instead of
+  filling the publisher.
 - **Budgets stop floods; a stranger can at most delay the real recipient, never refuse them.** A code
   cannot be guessed, so unlike pairing's five-per-code budget, **no failed attempt is counted against a
   code or a share**: nothing a stranger sends can spend, expire or lock somebody else's code. The hourly
-  count is of successful joins, which need a live code, and it is **per share**, so a leaked multi-use code
+  count is of successful joins, which need a live code, and it is **per share**, so a leaked sharing code
   spends only its own share's hour, never another invitee's. What a leaked code CAN fill is shared room:
-  its member's 200 keys, and with three such leaks the publisher's 512. Keys that never register a passkey
+  members (each exchange makes one, until the code's cap, time limit or the owner's End code), and so the
+  publisher's 128 members and 512 keys. Keys that never register a passkey
   drain when their ten-minute windows close; keys that register a throwaway passkey stay until the owner
   ends that share and revokes its member, which is one press each. Until then a further join is refused
   for room and its code stays live. Failed attempts are bounded by the
@@ -3285,17 +3291,49 @@ join. The rules, said once:
 - A **single-use** code is burned whatever happens next, then compared: minted for this member, it adds
   any catalogs it grants; minted for a different member or for a new one, it is refused and the owner is
   told (owner decision Q5).
-- A **multi-use** code counts a use only when the redeem succeeds and adds a catalog. Reopening a
-  workshop link this browser already joined adds nothing and spends nothing; a browser of a different
-  member is refused and spends nothing, because the code was never single use.
+- A **sharing** code (multi-use) spends nothing on a redeem. A browser whose member this very code made, or
+  that already holds every catalog it gives, is recognised and given nothing; a browser of any other member is
+  refused and spends nothing, because the code was never single use. A `join` makes a new member each time
+  (docs/registry.md "Sharing mode").
 - **Q5 holds only for a browser that uses `redeem`.** A `join` carries a fresh key that links to no
   member, so a browser that chooses to join instead of redeem — or a person in a second browser profile —
   becomes whichever member the code names. That is not a leak (the code was a credential for that member
   either way), and the owner's Members list shows each browser under its member.
 
-**Reserved, not part of this union yet:** `guest`, a session bound to one public catalog with no key at
-all (design §2.8, phase 4), and the sealed `member-revoked` (phase 5). A record with either `t` today is
-an unknown `t` and ends the session with `4400`.
+### Guest sessions
+
+A public registry opens with one sealed record at sequence 1:
+
+```json
+{ "t": "guest", "protocol": "ferretry-relay/2", "registryId": "<1–64 characters>", "appSession": "<16 bytes b64url>" }
+```
+
+There is no key, signature, share code or member passkey. The browser proves the publisher against the
+link's fingerprint before sending the record. The Registry mode admits it only while that registry is
+public, stamping a `guest` principal with holder `guest:<registryId>`. Acceptance is the ordinary sealed
+`authenticated` record. A private registry, an unknown registry, an unavailable mode or an admission
+failure gets the same sealed `4403` `unknown device credential`, with the same verification work and
+answer-size class as an unknown device holder. A second credential is `4400`.
+
+The guest reaches only routes declared `member: 'guest'` in the separate member table. It cannot use
+member unlock, passkey, redeem or other member routes, or any main-table route, even a public one.
+A member cannot use guest routes. Every guest request re-reads `credentials:member`; a registry outside
+its standing is the same `404 there is no such registry`. Turning public off ends its live sessions
+with `4403` and stops new reads. Copies already taken stay.
+
+The lease lasts two minutes at most, and the session ends after thirty seconds with no request (each request starts
+the time again). Each carrier keeps its own small pool of guests (relay 2, others 4): a newer guest ends the oldest
+with `4429`, and the carrier is never told a guest is proved, so a direct socket stays unproved and evictable; the upgrade carries no mode, so a direct or tunnel carrier admits it by its ordinary bounds and applies no guest bound there. When a guest's claim arrives, BEFORE the kernel does any guest admission work or seats it, the kernel asks the carrier (`CarrierPeer.guest`): the carrier then checks the address's guest window (an IPv6 /64 is one address) and closes the socket of a guest it refuses, so only a guest is ever refused for a guest budget; otherwise it holds the socket on per-address guest bounds rather than the unproven ones. The guest's upgrade still counts against the address's ordinary per-address allowance, as any arrival does. The carrier-wide eviction at upgrade time runs before that question, so the no-displacement claim covers admission, not the upgrade. The hosted relay worker does not tell a guest from a device (declared gap, [registry](registry.md)). A guest has nothing to sign a renewal with: the daemon sends no
+`renew`, accepts no renewal, and ends the session with sealed `4441` at the lease end. The client opens
+a new guest session. The twelve-hour cap and renewal rules for signed device/member sessions do not
+extend a guest's lease.
+
+**The relay sees for a guest what it sees for a pairing link:** the machine's fingerprint, the person's
+IP address, when they connect and how much is sent. It can tell someone opened the link; it cannot read
+the registry id, what they read or any content inside the sealed channel. Timing and sizes remain visible.
+
+**Reserved, not part of this union yet:** sealed `member-revoked` (phase 5). That record remains an
+unknown `t` and ends the session with `4400`.
 
 **What a relay operator sees of a member** is §10's list: a pre-auth session for fingerprint X at time T
 from IP Y, a handshake, sealed records, a close. It sees **that** a join or a member session happened,
@@ -4499,5 +4537,8 @@ more legible than a request session's; nothing about a frame's content, kind or 
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).
 - **Built — consent on the linked machine** (docs/pairing.md "What the linked machine allows"): the folders and logins a
-  daemon may ask for with `tails.offer`. Starting a ferret there is not built.
+  daemon may ask for with `tails.offer`.
+- **Built — start, stop and state** (docs/pairing.md "What the daemon does with it"): `tails.start` sends named choices,
+  `tails.stop` ends one, and `tails.resume` also answers the launch ledger's id and what it holds. Not built: the
+  conversation view, send, restart, resume, the machine picker.
 - **Built — the dispatch is mounted.** The kernel serves each accepted link with its own host-side bus (`host/link/lib/link-bus.ts`, docs/process-bus.md "A Tail host on another machine"), admitted by Gate through the kernel-bound `HostLinkPort`, and `fyd tails link <code>` runs the Tail host on the far machine. A link of a host Gate does not hold is refused like an unknown holder.

@@ -38,6 +38,7 @@ import {
   otherLiveFerrets,
   projectFolderName,
   reloadReport,
+  slashTwinLine,
 } from '../lib/add-model.ts';
 import {
   addFerretMcp,
@@ -48,6 +49,7 @@ import {
   previewMachineMcp,
   readFerretMcpListing,
   readFerrets,
+  readStoredMcpServers,
   restartFerrets,
   startMcpSignIn,
 } from '../lib/client.ts';
@@ -142,6 +144,23 @@ export function AddMcpForm({
       });
     return () => controller.abort();
   }, [client, ferretId]);
+
+  // The addresses added here already, for the one line about a '/' at the end. A read that fails says nothing.
+  const [addresses, setAddresses] = useState<readonly string[]>([]);
+  const typesAddress = draft.transport === 'url';
+  useEffect(() => {
+    if (!typesAddress) return;
+    let wanted = true;
+    readStoredMcpServers(client).then(
+      list => {
+        if (wanted) setAddresses(list.servers.flatMap(server => (server.url === undefined ? [] : [server.url])));
+      },
+      () => undefined,
+    );
+    return () => {
+      wanted = false;
+    };
+  }, [client, typesAddress]);
 
   const result = draftRequest(draft);
   const key = result.kind === 'ready' ? JSON.stringify([draft.scope, result.request]) : '';
@@ -241,6 +260,7 @@ export function AddMcpForm({
 
   const projectUnavailable = listing === null ? null : listing.project === null ? listing.projectUnavailable : null;
   const reason = result.kind === 'incomplete' ? result.reason : null;
+  const twin = typesAddress ? slashTwinLine(draft.url.trim(), addresses) : undefined;
   // The registered project's name when Projects has one for this folder, else the folder the .mcp.json sits in.
   const projectFolder =
     listing?.project == null ? null : (listing.project.name ?? projectFolderName(listing.project.path));
@@ -336,6 +356,11 @@ export function AddMcpForm({
               value={draft.url}
             />
           </FormField>
+          {twin === undefined ? null : (
+            <p className="fy-action-form__note" data-add-mcp-slash-twin="" role="status">
+              {twin}
+            </p>
+          )}
           {draft.scope === 'login' ? (
             <label className="fy-action-form__check">
               <input
@@ -418,7 +443,7 @@ export function AddMcpForm({
         disabled={fresh === null}
         icon={<Plus aria-hidden="true" size={14} />}
         onCancel={host.close}
-        submitLabel="Add server"
+        submitLabel={twin === undefined ? 'Add server' : 'Add anyway'}
         submitting={submitting}
       />
     </form>

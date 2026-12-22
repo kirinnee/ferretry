@@ -108,8 +108,8 @@ describe('RestartController', () => {
     // Assert
     should(gateway.requests).deepEqual([]);
     should(io.out).deepEqual([
-      'Out of date: 1',
-      '  Fern (ses-2): notify, pack',
+      'Needs a restart: 1',
+      '  Fern (ses-2): Claude Code was upgraded (2.1.4 → 2.1.9)',
       'Waiting to restart: 1',
       '  ses-3: it has work a restart would lose; it restarts once that is done',
       'Run `fy restart --outdated` to restart them.',
@@ -129,7 +129,7 @@ describe('RestartController', () => {
     await sut.execute([], { cancel: true, dryRun: true });
 
     // Assert
-    should(bare[0]).equal('Out of date: 1');
+    should(bare[0]).equal('Needs a restart: 1');
     should(io.out).deepEqual([...bare, ...bare, ...bare, ...bare, ...bare]);
     should(gateway.requests).deepEqual([]);
     should(gateway.cancels).equal(0);
@@ -144,7 +144,7 @@ describe('RestartController', () => {
     await sut.execute([], {});
 
     // Assert
-    should(io.out).deepEqual(['Every running ferret is up to date.']);
+    should(io.out).deepEqual(['No running ferret needs a restart.']);
   });
 
   it('should clear the queue', async () => {

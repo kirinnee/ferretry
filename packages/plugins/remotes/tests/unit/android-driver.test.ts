@@ -233,11 +233,11 @@ describe('what the hello says', () => {
   test('android with no phone behind it is left out, with the reason', async () => {
     const say: string[] = [];
     const ad = await advertise({
-      requested: ['proxy', 'android'],
+      requested: ['browser', 'android'],
       androidCount: async () => ({ count: 0, note: 'adb is not installed.' }),
       say: line => say.push(line),
     });
-    expect(ad).toEqual({ offers: ['proxy'], counts: {} });
+    expect(ad).toEqual({ offers: ['browser'], counts: {} });
     expect(say).toEqual(['Not offering android: adb is not installed.']);
   });
 

@@ -1,7 +1,14 @@
 import type { z } from 'zod';
 import {
   type AccountHintList,
+  type ImportPreview,
+  ImportPreviewSchema,
+  StageImportRequestSchema,
   AccountHintListSchema,
+  type GeneratedPassword,
+  GeneratedPasswordSchema,
+  GeneratePasswordRequestSchema,
+  type GeneratePasswordRequest,
   LoginRecipeDecisionSchema,
   type AccountList,
   AccountListSchema,
@@ -78,6 +85,13 @@ export class ProtocolAccountGateway implements IAccountGateway {
     });
   }
 
+  async generatePassword(id: string, body: GeneratePasswordRequest): Promise<GeneratedPassword> {
+    return await this.#call('POST /v1/accounts/:id/password/generate', GeneratedPasswordSchema, {
+      params: { id },
+      body: GeneratePasswordRequestSchema.parse(body),
+    });
+  }
+
   async removeAccount(id: string): Promise<RemovedAccount> {
     return await this.#call('DELETE /v1/accounts/:id', RemovedAccountSchema, { params: { id } });
   }
@@ -145,6 +159,12 @@ export class ProtocolAccountGateway implements IAccountGateway {
   async removeFactor(account: string, factor: string): Promise<RemovedTwoFactorKey> {
     return await this.#call('DELETE /v1/accounts/:id/factors/:factor', RemovedTwoFactorKeySchema, {
       params: { id: account, factor },
+    });
+  }
+
+  async stageImport(text: string): Promise<ImportPreview> {
+    return await this.#call('POST /v1/accounts/imports', ImportPreviewSchema, {
+      body: StageImportRequestSchema.parse({ text }),
     });
   }
 

@@ -12,8 +12,10 @@ import {
   type AgendaItem,
   type AgendaResponse,
   agendaShape,
+  agendaTitle,
   agendaTurn,
   hasOpenTaskAsk,
+  hasOwnTitle,
   ownAnswerIsWithFerret,
 } from '../../../contract/index.ts';
 
@@ -37,8 +39,6 @@ type AskControl =
 /** The cards an ask can carry that are answered by their own form, never by a generic answer. */
 const hasOwnForm = (item: AgendaItem): boolean =>
   item.input !== undefined ||
-  item.copyPlan !== undefined ||
-  item.taskPlan !== undefined ||
   item.twoFactorSeed !== undefined ||
   item.signInRuleSuggestion !== undefined ||
   item.phoneApproval !== undefined ||
@@ -75,6 +75,16 @@ export function controlOf(item: AgendaItem): AskControl {
       return { kind: 'elsewhere' };
   }
 }
+
+/**
+ * The words that head a card: the ask's own title WHOLE. An item with no title of its own has only its subject, which
+ * `agendaTitle` cuts at 40 characters for a lock screen; a card has the room, and a title cut in the middle hides the
+ * only useful words. A subject of several lines is not a title, so it keeps the cut.
+ */
+export const headingOf = (item: Pick<AgendaItem, 'title' | 'subject'>): string => {
+  const subject = item.subject.trim();
+  return hasOwnTitle(item) || subject.includes('\n') || subject === '' ? agendaTitle(item) : subject;
+};
 
 /** The asks of one board whose turn is the owner's, newest first. */
 export const waitingOn = (ferret: WaitingAsk['ferret'], items: readonly AgendaItem[]): readonly WaitingAsk[] =>
@@ -123,7 +133,7 @@ export const headlineOf = (control: AskControl): string => {
     case 'reply':
       return 'Waiting for your answer';
     case 'cancel':
-      return 'Needs you to close it';
+      return 'Needs your attention';
     case 'answered':
       return 'You answered this';
     case 'elsewhere':

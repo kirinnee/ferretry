@@ -25,12 +25,10 @@ import { formatBytes, plural, shortDigest } from './registry-review-model.ts';
 import { MarkedText } from './registry-review-view.tsx';
 import {
   type RegistryClientFactory,
-  type RegistryFeatures,
   deleteRegistry,
   exportRegistry,
   listRegistry,
   makeDefault,
-  readRegistryFeatures,
   updateRegistry,
   withdrawRegistryItem,
 } from './registries-api.ts';
@@ -40,7 +38,6 @@ import {
   EXPORT_NOTE,
   exportFileName,
   itemState,
-  latestVersion,
   type OwnerRefusal,
   ownerRefusal,
   PUBLISH_COPY_NOTE,
@@ -50,6 +47,8 @@ import { PublishSkillsSheet } from './publish-skills-sheet.tsx';
 import { ShareChoiceSheet } from './share-choice-sheet.tsx';
 import { DownloadLinksList } from './download-links-list.tsx';
 import { VersionsSheet } from './versions-sheet.tsx';
+import { MakeSiteButton } from '../sites/make-site-sheet.tsx';
+import { PublicRegistryControl } from '../public/public-sheet.tsx';
 
 export interface RegistrySurfaceProps {
   readonly connection: DaemonConnection;
@@ -66,7 +65,6 @@ export type Read =
       readonly registries: readonly OwnedRegistry[];
       /** The registry one tap adds to, when the machine has made one. */
       readonly defaultRegistryId?: string;
-      readonly features: RegistryFeatures;
     }
   | { readonly kind: 'failed'; readonly refusal: OwnerRefusal };
 
@@ -90,12 +88,10 @@ export function useRegistry(
       try {
         const client = await createClient(connection);
         const list = await listRegistry(client, { ...(sourceState ? { sourceState: true } : {}), press });
-        const features = await readRegistryFeatures(client);
         if (live)
           setRead({
             kind: 'ready',
             registries: list.registries,
-            features,
             ...(list.defaultRegistryId === undefined ? {} : { defaultRegistryId: list.defaultRegistryId }),
           });
       } catch (error) {
@@ -143,7 +139,14 @@ export function RegistrySurface({
           <FailureLine sentence={read.refusal.sentence} again onAgain={reload} againLabel="Try again" />
         )
       ) : openId === null ? (
-        <RegistryList registries={read.registries} defaultRegistryId={read.defaultRegistryId} onOpen={setOpenId} />
+        <RegistryList
+          registries={read.registries}
+          defaultRegistryId={read.defaultRegistryId}
+          onOpen={setOpenId}
+          connection={connection}
+          createClient={createClient}
+          onChanged={reload}
+        />
       ) : (
         <RegistryDetail
           connection={connection}
@@ -151,8 +154,6 @@ export function RegistrySurface({
           registry={read.registries.find(candidate => candidate.id === openId)}
           registries={read.registries}
           defaultRegistryId={read.defaultRegistryId}
-          canMakeDefault={read.features.items}
-          features={read.features}
           saveFile={saveFile}
           {...(loadMachineSkills === undefined ? {} : { loadMachineSkills })}
           onBack={() => setOpenId(null)}
@@ -185,10 +186,16 @@ function RegistryList({
   registries,
   defaultRegistryId,
   onOpen,
+  connection,
+  createClient,
+  onChanged,
 }: {
   readonly registries: readonly OwnedRegistry[];
   readonly defaultRegistryId: string | undefined;
   readonly onOpen: (id: string) => void;
+  readonly connection: DaemonConnection;
+  readonly createClient: RegistryClientFactory;
+  readonly onChanged: () => void;
 }) {
   if (registries.length === 0)
     return (
@@ -199,7 +206,7 @@ function RegistryList({
   return (
     <ul className="kt-groupcard m-0 list-none p-0" aria-label="Your registries" data-registries-list="">
       {registries.map(registry => (
-        <li key={registry.id}>
+        <li key={registry.id} className="flex min-w-0 flex-col gap-xs p-2">
           <button
             type="button"
             className="kt-grouprow"
@@ -210,10 +217,21 @@ function RegistryList({
               <span className="flex min-w-0 flex-wrap items-center gap-x-xs">
                 <span className="break-words text-ui font-semibold text-fg">{registry.name}</span>
                 {roleLabel(registry, defaultRegistryId) === null ? null : <DefaultBadge />}
+                {registry.visibility === 'public' ? (
+                  <span className="fy-info-chip" data-tone="accent" data-public-chip="">
+                    Public
+                  </span>
+                ) : null}
               </span>
               <span className="text-meta leading-tight text-muted">{registrySummary(registry)}</span>
             </span>
           </button>
+          <PublicRegistryControl
+            registry={registry}
+            connection={connection}
+            createClient={createClient}
+            onChanged={onChanged}
+          />
         </li>
       ))}
     </ul>
@@ -226,8 +244,6 @@ function RegistryDetail({
   registry,
   registries,
   defaultRegistryId,
-  canMakeDefault,
-  features,
   saveFile,
   loadMachineSkills,
   onBack,
@@ -239,8 +255,6 @@ function RegistryDetail({
   readonly registry: OwnedRegistry | undefined;
   readonly registries: readonly OwnedRegistry[];
   readonly defaultRegistryId: string | undefined;
-  readonly canMakeDefault: boolean;
-  readonly features: RegistryFeatures;
   readonly saveFile: SaveText;
   readonly loadMachineSkills?: MachineSkillEntriesLoader;
   readonly onBack: () => void;
@@ -280,23 +294,22 @@ function RegistryDetail({
   };
 
   const isDefault = registry !== undefined && roleLabel(registry, defaultRegistryId) !== null;
-  const menu: ContextMenuItem[] =
-    canMakeDefault && !isDefault
-      ? [
-          {
-            key: 'make-default',
-            label: 'Make default',
-            hint: 'One tap on Publish puts a skill here.',
-            icon: <Star size={16} aria-hidden="true" />,
-            onSelect: () =>
-              void act(async id => {
-                await makeDefault(await createClient(connection), id);
-                setNote(`${registry?.name ?? 'It'} is now the default registry.`);
-                onChanged();
-              }),
-          },
-        ]
-      : [];
+  const menu: ContextMenuItem[] = !isDefault
+    ? [
+        {
+          key: 'make-default',
+          label: 'Make default',
+          hint: 'One tap on Publish puts a skill here.',
+          icon: <Star size={16} aria-hidden="true" />,
+          onSelect: () =>
+            void act(async id => {
+              await makeDefault(await createClient(connection), id);
+              setNote(`${registry?.name ?? 'It'} is now the default registry.`);
+              onChanged();
+            }),
+        },
+      ]
+    : [];
 
   if (registry === undefined)
     return (
@@ -319,6 +332,11 @@ function RegistryDetail({
         <h4 className="m-0 flex min-w-0 flex-wrap items-center gap-x-xs break-words text-row font-semibold text-fg">
           {registry.name}
           {isDefault ? <DefaultBadge /> : null}
+          {registry.visibility === 'public' ? (
+            <span className="fy-info-chip" data-tone="accent" data-public-chip="">
+              Public
+            </span>
+          ) : null}
         </h4>
         <p className="m-0 text-meta text-muted">
           {registrySummary(registry)} · signed as {registry.publisherName}
@@ -390,6 +408,13 @@ function RegistryDetail({
             <Share2 size={16} aria-hidden="true" />
             Share…
           </Button>
+          <MakeSiteButton connection={connection} registry={registry} createClient={createClient} disabled={busy} />
+          <PublicRegistryControl
+            registry={registry}
+            connection={connection}
+            createClient={createClient}
+            onChanged={onChanged}
+          />
           {menu.length === 0 ? null : (
             <Button
               ref={moreRef}
@@ -420,7 +445,7 @@ function RegistryDetail({
             confirming={typeof confirm === 'object' && confirm !== null && confirm.withdraw === item.itemId}
             onPublish={() => setPublishing(item)}
             onShare={() => setSharingItem(item)}
-            onVersions={features.versions ? () => setVersionsOf(item) : undefined}
+            onVersions={() => setVersionsOf(item)}
             onAskWithdraw={() => setConfirm({ withdraw: item.itemId })}
             onCancel={() => setConfirm(null)}
             onWithdraw={() =>
@@ -517,7 +542,7 @@ function RegistryDetail({
           connection={connection}
           createClient={createClient}
           label={sharingItem.name}
-          selection={{ itemId: sharingItem.itemId, version: sharingItem.current ?? latestVersion(sharingItem) }}
+          selection={{ itemId: sharingItem.itemId, version: sharingItem.current }}
           registries={[registry]}
           allRegistries={registries}
           onClose={() => setSharingItem(null)}
@@ -529,13 +554,14 @@ function RegistryDetail({
           connection={connection}
           createClient={createClient}
           source={
-            publishing.source.kind === 'skill'
-              ? { kind: 'skill', skill: publishing.source.path }
-              : { kind: 'mcp', mcp: publishing.source.id }
+            publishing.source.kind === 'plugin'
+              ? { kind: 'plugin', plugin: publishing.source.name }
+              : publishing.source.kind === 'skill'
+                ? { kind: 'skill', skill: publishing.source.path }
+                : { kind: 'mcp', mcp: publishing.source.id }
           }
           label={publishing.name}
           publish={{ registryId: registry.id, itemId: publishing.itemId }}
-          versionTools={{ changes: features.versions, makeCurrent: features.versions2 }}
           onClose={() => setPublishing(null)}
           onDone={onChanged}
         />
@@ -546,7 +572,6 @@ function RegistryDetail({
           createClient={createClient}
           itemId={versionsOf.itemId}
           label={versionsOf.name}
-          canWrite={features.versions2}
           onClose={() => setVersionsOf(null)}
           onChanged={onChanged}
         />
@@ -638,8 +663,7 @@ function ItemRow({
   readonly confirming: boolean;
   readonly onPublish: () => void;
   readonly onShare: () => void;
-  /** Present only when the machine advertises versions. */
-  readonly onVersions: (() => void) | undefined;
+  readonly onVersions: () => void;
   readonly onAskWithdraw: () => void;
   readonly onCancel: () => void;
   readonly onWithdraw: () => void;
@@ -654,7 +678,7 @@ function ItemRow({
       <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
         <span className="min-w-0 flex-1 break-all font-mono text-cell text-fg">{item.name}</span>
         <span className="text-meta text-faint">{registryItemKindLabel(item.kind)}</span>
-        <span className="text-meta text-faint">Version {latestVersion(item)}</span>
+        <span className="text-meta text-faint">Version {item.current}</span>
       </div>
       <p className="m-0 break-words text-meta text-muted">{item.summary}</p>
       {state === null ? null : (
@@ -714,7 +738,7 @@ function ItemRow({
           </Button>
         )}
 
-        {onVersions === undefined || withdrawn ? null : (
+        {withdrawn ? null : (
           <Button type="button" size="sm" variant="ghost" onClick={onVersions} data-registry-versions={item.name}>
             Versions…
           </Button>

@@ -7,6 +7,7 @@ import {
   OutboundHttpRequestSchema,
   type SecretName,
 } from '../../../contract/index.ts';
+import { type Resolution, resolveSecret, type SecretCaller } from './resolve.ts';
 import {
   hostOf,
   IGNORE_REFUSALS,
@@ -52,7 +53,7 @@ export interface SecretValueSource {
  *   `https:` (or `http:` to this machine) and its host must be one of them, compared exactly, or nothing is sent. A caller that
  *   built a URL from configuration cannot point a Groq key at somebody else's server by accident.
  * - **The secret's own host limit holds too.** A secret that names hosts of its own (docs/secrets.md › Per-secret limits)
- *   is refused for any other host, whoever the caller says may be reached; a limits file that cannot be read refuses it.
+ *   is refused for any other host, whoever the caller says may be reached; a limits file that cannot be read refuses it. The limits asked are those of the secret the name RESOLVES to for the caller (a project's own, not the machine's it hides).
  * - **A reply that echoes the value is not a reply.** A provider that reflected the credential back
  *   (a debugging proxy, a misconfigured gateway) would otherwise hand it to a caller that may log or
  *   render the payload. Such a reply is reported `unreadable`, as if it had never parsed.
@@ -75,6 +76,7 @@ export class OutboundProviderAuthorizer {
     allowlist: readonly string[],
     asked: OutboundHttpRequest,
     credentialPlacement: CredentialPlacement = DEFAULT_PLACEMENT,
+    caller: SecretCaller = {},
   ): Promise<AuthorizedOutcome> {
     // What the caller passed is PARSED once into plain strings, numbers and records of our own, and only that copy is
     // checked and sent (S162): a getter, or an object standing in for the URL whose `toString` answers differently the
@@ -86,19 +88,24 @@ export class OutboundProviderAuthorizer {
     const placement = parsedPlacement.data;
     const hostAllowlist = [...allowlist].map(String);
     if (!allowedDestination(request.url, hostAllowlist)) return { kind: 'refused' };
-    // THE SECRET'S OWN LIMIT, checked before the vault is opened: a host it is not limited to is refused by name.
-    const why = refuseHost(this.limits, this.refusals, secretName, hostOf(request.url) ?? '');
-    if (why !== undefined) return { kind: 'refused', why };
     if (carriesHeader(request.headers, placement.header)) return { kind: 'refused' };
 
-    let value: string | undefined;
+    // The name resolves for THIS caller, by the one resolver, to one scoped secret (a ferret's, a project's or the
+    // machine's); the limits asked are that secret's own, before any value is placed on a request. A name that resolves
+    // to nothing has no limits to ask and is `secret_missing`.
+    let resolution: Resolution;
     try {
-      value = (await this.vault.values()).get(secretName)?.trim();
+      resolution = resolveSecret(secretName, caller, await this.vault.values());
     } catch (error) {
       if (error instanceof SecretStoreError) return { kind: 'vault_damaged' };
       throw error;
     }
-    if (value === undefined || value.length === 0) return { kind: 'secret_missing' };
+    if (resolution.kind === 'refused') return { kind: 'secret_missing' };
+    // THE SECRET'S OWN LIMIT: a host it is not limited to is refused by name.
+    const why = refuseHost(this.limits, this.refusals, resolution.key, hostOf(request.url) ?? '');
+    if (why !== undefined) return { kind: 'refused', why };
+    const value = resolution.value.trim();
+    if (value.length === 0) return { kind: 'secret_missing' };
 
     const credential = placement.scheme === undefined ? value : `${placement.scheme} ${value}`;
     const outcome = await this.transport.send({

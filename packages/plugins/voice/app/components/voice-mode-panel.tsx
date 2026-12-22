@@ -54,18 +54,17 @@ import { refusalSentence } from '../lib/stream/end-sentence.ts';
 import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
-import type { LinkClass, ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
+import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
+import { useClassSwitch } from '../hooks/use-class-switch.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
 import { echoSession } from '../lib/stream/echo-reference.ts';
-import { voiceModeMic } from '../lib/stream/mic-source.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
-import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import {
   type MicSource,
   type MicState,
@@ -73,26 +72,24 @@ import {
   type ReplyPlayer,
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
-import { beginVoiceMode } from './begin-talk.ts';
 import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
+import type { CallBoard } from '../features/call/call-board.ts';
+import { useCall } from '../features/call/use-call.ts';
+import { CallViewAnchor } from '../features/call/call-view.tsx';
+import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
+import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
+import { RetryTalkButton } from './retry-talk-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
 import { lateMs } from '../lib/voice-mode/playback-late.ts';
 import { outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
-import {
-  backlogWatch,
-  type ClassSwitchSource,
-  createLinkSwitch,
-  PAGE_CLASS_SWITCH,
-  SWITCH_WAIT_MS,
-} from '../lib/voice-mode/link-switch.ts';
+import { backlogWatch, type ClassSwitchSource, SLOW_LINK_NOTE } from '../lib/voice-mode/link-switch.ts';
 import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/device-live-lines.ts';
 import { type DraftState, draftOnSnapshot, draftOnWords, type LiveDraft, NO_DRAFTS } from '../lib/voice-mode/draft.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
-import { browserSpeaker } from '../lib/voice-chat/speech-synthesis.ts';
 import { readingMark } from '../lib/voice-chat/reading-mark.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
 import { statusSentence } from '../lib/voice-mode/status-sentence.ts';
@@ -101,7 +98,6 @@ import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { sendFilesAtOnce } from '../lib/voice-mode/send-files-at-once.ts';
 import {
   RECONNECT_ATTEMPTS,
-  reconnectDelayMs,
   reconnectFailedSentence,
   RESTART_SENTENCE,
   lostATurn,
@@ -131,6 +127,8 @@ export interface VoiceModeSlotProps {
   readonly turn: Turn | undefined;
   /** The composer, already drawn by the chat. */
   readonly fallback: ReactNode;
+  /** The page's call board and the machine this composer is on; absent (a suite), this composer runs the call itself. */
+  readonly call?: { readonly board: CallBoard; readonly daemon: string };
   /** A suite supplies a microphone; the page uses the browser's. */
   readonly createMic?: () => MicSource;
   /** A suite supplies a sound output for the machine's voice; the page uses the one its button made inside the tap. */
@@ -151,20 +149,22 @@ export function VoiceModeSlot({
   client,
   turn,
   fallback,
-  createMic = voiceModeMic,
-  createPlayer = createVoiceModePlayer,
-  deviceSpeaker = browserSpeaker,
-  switchWaitMs = SWITCH_WAIT_MS,
-  classSwitch = PAGE_CLASS_SWITCH,
-  reconnectMs = reconnectDelayMs,
+  call,
+  createMic = SESSION_DEFAULTS.createMic,
+  createPlayer = SESSION_DEFAULTS.createPlayer,
+  deviceSpeaker = SESSION_DEFAULTS.deviceSpeaker,
+  switchWaitMs = SESSION_DEFAULTS.switchWaitMs,
+  classSwitch = SESSION_DEFAULTS.classSwitch,
+  reconnectMs = SESSION_DEFAULTS.reconnectMs,
 }: VoiceModeSlotProps) {
   const state = useVoiceMode(store, ferretId);
-  // The lock screen and the audio session while voice mode is on, whichever engine runs it.
-  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
-  // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
-  useEffect(() => () => store.end(ferretId), [store, ferretId]);
+  // With a call host on this machine the call is the host's, and goes on when this chat leaves the screen.
+  const hosted = useCall(call?.board, board => board?.held(call?.daemon ?? '') ?? false);
+  useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
+  /** Ready speech starts voice mode only for the press still wanted, and never over another call. */
+  const startsItself = (): boolean => state.offer?.stale?.() !== true && call?.board.live() === undefined;
   return (
     <>
       {state.notice !== null && state.offer !== undefined && client.call !== undefined ? (
@@ -172,8 +172,11 @@ export function VoiceModeSlot({
           client={{ call: client.call, socket: client.socket }}
           offer={state.offer}
           onDismiss={() => store.dismiss(ferretId)}
-          // Speech is ready: voice mode starts by itself (the person pressed Talk to get here).
-          onReady={() => store.start(ferretId, state.offer?.machine ?? state.machine)}
+          // Speech is ready: voice mode starts by itself (the person pressed Talk to get here), unless they have moved on.
+          onReady={() => {
+            if (startsItself()) store.start(ferretId, state.offer?.machine ?? state.machine);
+          }}
+          startsItself={startsItself}
           sentence={state.notice}
         />
       ) : state.notice === null ? null : (
@@ -181,6 +184,7 @@ export function VoiceModeSlot({
           <span>{state.notice}</span>
           {state.stopped === true && client.call !== undefined ? (
             <ResumeFerretButton
+              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -188,30 +192,27 @@ export function VoiceModeSlot({
             />
           ) : null}
           {state.retry === true && client.call !== undefined ? (
-            <button
-              className="kt-btn kt-btn--sm"
-              data-variant="primary"
-              data-voice-mode-retry=""
-              onClick={() =>
-                void beginVoiceMode({
-                  store,
-                  ferretId,
-                  client: { call: client.call as never, socket: client.socket },
-                  createPlayer,
-                })
-              }
-              type="button"
-            >
-              Retry
-            </button>
+            <RetryTalkButton
+              board={call?.board}
+              client={{ call: client.call, socket: client.socket }}
+              createPlayer={createPlayer}
+              ferretId={ferretId}
+              store={store}
+            />
           ) : null}
           <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
             Dismiss
           </button>
         </p>
       )}
-      {state.active ? (
-        <VoiceModeSession
+      {hosted && call !== undefined ? (
+        // Also while a notice shows: the call host then knows this chat is saying it, and draws no bar beside it.
+        state.active || state.notice !== null ? (
+          <CallViewAnchor board={call.board} ferretId={ferretId} turn={turn} />
+        ) : null
+      ) : (
+        <OwnCall
+          call={call}
           classSwitch={classSwitch}
           client={client}
           createMic={createMic}
@@ -226,10 +227,26 @@ export function VoiceModeSlot({
           switchWaitMs={switchWaitMs}
           turn={turn}
         />
-      ) : null}
+      )}
+      {state.active ? <RejectedChips drafts={state.drafts ?? []} ferretId={ferretId} /> : null}
       {fallback}
     </>
   );
+}
+
+/** The call with no host on the page (a surface drawn on its own): this composer runs it, and leaving the chat ends it. */
+function OwnCall({ call, ...session }: SessionProps & { readonly call: VoiceModeSlotProps['call'] }) {
+  const { store, ferretId } = session;
+  const { active } = useVoiceMode(store, ferretId);
+  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
+  useEffect(
+    () => () => {
+      // A host that has since arrived has taken the call over: leaving this composer is not leaving the call.
+      if (call === undefined || !call.board.held(call.daemon)) store.end(ferretId);
+    },
+    [call, store, ferretId],
+  );
+  return active ? <VoiceModeSession {...session} /> : null;
 }
 
 interface SessionProps {
@@ -250,7 +267,7 @@ interface SessionProps {
   readonly reconnectMs: (attempt: number) => number;
 }
 
-function VoiceModeSession({
+export function VoiceModeSession({
   ferretId,
   machine,
   store,
@@ -295,19 +312,9 @@ function VoiceModeSession({
   const micRef = useRef<MicSource | null>(null);
   /** "Mic back", for a moment after a paused microphone was reopened. */
   const [micNote, setMicNote] = useState<string | null>(null);
-  /** The class this machine stream is in: from the link when it opens, and changed only on the 10 s boundary (`link-switch.ts`). */
-  const [streamClass, setStreamClass] = useState<LinkClass>(classSwitch.start);
-  /** A class change the boundary decided on, waiting for the units already sent to be looked at (the same drain as the hand-off). */
-  const [pendingClass, setPendingClass] = useState<{ readonly to: LinkClass; readonly owed: number } | null>(null);
-  /** Counts the switches that gave up waiting, so the switcher forgets them and asks again at the next boundary. */
-  const [switchEpoch, setSwitchEpoch] = useState(0);
-  const classNow = useRef({ inFlight: false, backlogged: false });
   /** The open stream, for the panel's slots (a ref cannot say it changed). */
   const [stream, setStream] = useState<VoiceStreamHandle | null>(null);
   const applied = useRef(false);
-  /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
-  const place = useRef({ session, streamClass });
-  place.current = { session, streamClass };
 
   const reader = useReadAloudController();
   // "Mute reply voice": nothing is spoken by anyone (the reply text still arrives in the chat), and a reading under way stops.
@@ -397,42 +404,20 @@ function VoiceModeSession({
     barge: bargeRef,
   });
 
-  // The class changes only on a fixed timer boundary, and a turn in flight at it is settled first (the next boundary asks again).
-  // The boundary only DECIDES: the stream is closed and reopened once the machine has looked at every unit sent by then and no
-  // line of its voice is playing, because ending a stream drops audio the machine has not reached and cuts a line mid-word. That
-  // wait is bounded by `switchWaitMs`; past it the switch is given up (never the audio) and the next boundary asks again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `switchEpoch` only restarts the switcher, so it forgets a switch that was given up.
-  useEffect(() => {
-    const switcher = createLinkSwitch(streamClass);
-    const timer = setInterval(() => {
-      const decision = switcher.boundary(Date.now(), {
-        reading: classSwitch.place(),
-        turnInFlight: classNow.current.inFlight,
-        backlogged: classNow.current.backlogged,
-      });
-      if (decision.kind === 'switch') setPendingClass({ to: decision.to, owed: handle.current?.unitsSent() ?? 0 });
-    }, classSwitch.everyMs);
-    return () => clearInterval(timer);
-  }, [streamClass, switchEpoch, classSwitch]);
-  const switchDrained =
-    pendingClass !== null &&
-    (pendingClass.owed === 0 || (scanned !== undefined && scanned >= pendingClass.owed)) &&
-    !machineVoice &&
-    !inFlight;
-  useEffect(() => {
-    if (pendingClass === null || !switchDrained) return;
-    setStreamClass(pendingClass.to);
-    setPendingClass(null);
-  }, [pendingClass, switchDrained]);
-  const waitingToSwitch = pendingClass !== null;
-  useEffect(() => {
-    if (!waitingToSwitch) return undefined;
-    const timer = setTimeout(() => {
-      setPendingClass(null);
-      setSwitchEpoch(epoch => epoch + 1);
-    }, switchWaitMs);
-    return () => clearTimeout(timer);
-  }, [waitingToSwitch, switchWaitMs]);
+  // The stream opens in its class and stays; only a sustained failure of a ready, idle stream steps it down, once (`use-class-switch.ts`).
+  const { streamClass, steppedDown, classNow } = useClassSwitch({
+    classSwitch,
+    switchWaitMs,
+    unitsSent: () => handle.current?.unitsSent() ?? 0,
+    scanned,
+    machineVoice,
+    inFlight,
+    ready: !reconnecting && scanned !== undefined && state !== 'loading',
+    ferretWorking: turn?.live === true && turn.state === 'working',
+  });
+  /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
+  const place = useRef({ session, streamClass });
+  place.current = { session, streamClass };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reopens` only re-runs the effect, to open the next stream after a lost one.
   useEffect(() => {
@@ -448,7 +433,10 @@ function VoiceModeSession({
     const showDrafts = (next: DraftState): void => {
       if (next === draftState) return;
       draftState = next;
-      if (!disposed) setDrafts(next.drafts);
+      if (!disposed) {
+        noteRejected(next.drafts);
+        setDrafts(next.drafts);
+      }
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
@@ -768,7 +756,7 @@ function VoiceModeSession({
       ? ` This device cannot play ${machine}'s voice, so its own voice reads the replies.`
       : '';
   const catchingNote = catchingUp && !reconnecting ? ' Catching up…' : '';
-  const sentence = `${status}${catchingNote}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${playerNote}${goneSentence}`;
+  const sentence = `${status}${catchingNote}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${steppedDown ? ` ${SLOW_LINK_NOTE}` : ''}${playerNote}${goneSentence}`;
   const voice = speaking ? (machineVoice ? 'machine' : 'device') : 'none';
   const shownState: StreamState = working ? 'working' : shown;
 

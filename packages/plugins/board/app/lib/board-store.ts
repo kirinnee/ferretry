@@ -47,15 +47,12 @@ import {
   type WorkSpecState,
   boardErr,
   boardOk,
-  lanesOfProject,
-  type LaneSet,
-  type LaneSetActionRequestInput,
-  type LaneSetChangeResponse,
   safeReadChanged,
+  WORK_LANES,
 } from '../../contract/index.ts';
-import type { BoardPort, BoardWriteError, LaneWriteError } from './board-client.ts';
+import type { BoardPort, BoardWriteError } from './board-client.ts';
 import { isPrivateTask } from './board-human.ts';
-import { laneNamed, showsCategory } from './board-work-lanes.ts';
+import { showsCategory } from './board-work-lanes.ts';
 import {
   laneKeyOf,
   type BoardServerQuery,
@@ -76,15 +73,12 @@ export interface BoardMachineSlice {
   readonly status: BoardLoadStatus;
   readonly error: string | null;
   readonly cards: ReadonlyMap<TaskId, TaskView>;
-  readonly laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>;
+  /** The projects this machine holds a board for. */
+  readonly projects: ReadonlySet<BoardProjectId>;
   readonly counts: BoardCounts | null;
   readonly quarantined: readonly BoardQuarantinedTask[];
   /** How many tasks each lane of each project holds (from the counts), whatever pages are read. */
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
-  /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). */
-  readonly snoozedCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
-  /** How many DROPPED tasks each stored lane holds (the lane counts leave them out); each reads as Done. */
-  readonly droppedCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
   /** The lanes (`project\u0000lane`) a unit read: a lane the view did not read is not in it, whatever its count. */
@@ -106,7 +100,6 @@ export interface BoardTaskState {
   readonly status: BoardLoadStatus;
   readonly error: string | null;
   readonly task: TaskView | null;
-  readonly laneSet: LaneSet | null;
   /** The machine answered and has no such task. */
   readonly missing: boolean;
 }
@@ -146,12 +139,10 @@ const IDLE_SLICE: BoardMachineSlice = Object.freeze({
   status: 'idle' as const,
   error: null,
   cards: new Map(),
-  laneSets: new Map(),
+  projects: new Set<BoardProjectId>(),
   counts: null,
   quarantined: [],
   laneCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
-  snoozedCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
-  droppedCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
   moreLanes: new Set<string>(),
   readLanes: new Set<string>(),
   truncated: false,
@@ -222,12 +213,6 @@ const laneCountsOf = (counts: BoardCountsResponse): BoardMachineSlice['laneCount
     Object.entries(counts.lanes).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
   );
 
-/** One per-lane share of the counts (snoozed, dropped) as a map per project; absent from the answer: none. */
-const sharesOf = (shares: BoardCountsResponse['snoozed']): BoardMachineSlice['snoozedCounts'] =>
-  new Map(
-    Object.entries(shares ?? {}).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
-  );
-
 const moreOf = (units: ReadonlyMap<string, UnitState>): ReadonlySet<string> =>
   new Set(
     [...units.values()].flatMap(state =>
@@ -247,7 +232,6 @@ export const IDLE_BOARD_TASK: BoardTaskState = Object.freeze({
   status: 'idle' as const,
   error: null,
   task: null,
-  laneSet: null,
   missing: false,
 });
 
@@ -489,10 +473,10 @@ export class DaemonBoardStore {
     watch.stamp += 1;
     this.#publish();
   }
-  /** Planned reads of a view on one machine: what it shows, from the lane sets and (when read) the lanes' counts. */
+  /** Planned reads of a view on one machine: what it shows, from the projects and (when read) the lanes' counts. */
   #plan(
     query: BoardServerQuery,
-    laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>,
+    projects: ReadonlySet<BoardProjectId>,
     counts: BoardCountsResponse | null,
   ): readonly BoardUnit[] {
     if (query.parent !== null) return [{ kind: 'parent', parent: query.parent }];
@@ -500,14 +484,12 @@ export class DaemonBoardStore {
     const units: BoardUnit[] = [];
     // A lane with nothing in it is not asked for (the counts say so): a board of 30 lanes reads the handful that hold tasks.
     const countable = query.state === 'open' || query.state === 'closed';
-    for (const [project, laneSet] of laneSets) {
+    for (const project of projects) {
       if (query.project !== null && project !== query.project) continue;
-      // The lane set's own lanes, then the nine Work lanes a Work task is stored under (the lane set names none of them).
-      for (const lane of lanesOfProject(laneSet)) {
+      for (const lane of WORK_LANES) {
         // The state filter always applies: a phone chip names a lane, and a closed board still reads no open lane.
         if (!showsCategory(query.state, lane.category)) continue;
-        if (query.laneIds !== null && !query.laneIds.some(named => laneNamed(named, lane.id, laneSet, query.state)))
-          continue;
+        if (query.laneIds !== null && !query.laneIds.includes(lane.id)) continue;
         // The counts name the lanes that hold tasks: in a project they cover, a lane they leave out holds none. They
         // are as of `counts.version`, which the view's `since` never passes, so a task that lands in a lane skipped here
         // comes by the next delta (held by its lane's unit, so a re-read can take it out again).
@@ -542,16 +524,15 @@ export class DaemonBoardStore {
         this.#port.version(machine),
       ]);
       // A machine that cannot say its projects, to a view that knows none of its lanes, has nothing to read: that is a failure.
-      if (listing.failure !== null && before.laneSets.size === 0 && lanesView) throw listing.failure;
+      if (listing.failure !== null && before.projects.size === 0 && lanesView) throw listing.failure;
       const { listed } = listing;
-      const laneSets = new Map<BoardProjectId, LaneSet | null>(before.laneSets);
-      for (const project of listed ?? []) laneSets.set(project.id, project.laneSet);
+      const projects = new Set<BoardProjectId>([...before.projects, ...(listed ?? []).map(project => project.id)]);
       // The planned units before the counts: what the device holds paints at once, then the daemon's answer replaces it.
-      const first = this.#plan(view.query, laneSets, null);
-      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, laneSets, first);
+      const first = this.#plan(view.query, projects, null);
+      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, projects, first);
       const counts = lanesView ? await this.#port.counts(machine, view.query, press).catch(() => null) : null;
       let pressed = true;
-      const units = counts === null ? first : this.#plan(view.query, laneSets, counts);
+      const units = counts === null ? first : this.#plan(view.query, projects, counts);
       const known = view.units.get(daemonId) ?? new Map<string, UnitState>();
       const reads = await Promise.allSettled(
         units.map(async unit => {
@@ -571,7 +552,7 @@ export class DaemonBoardStore {
         reads: reads.flatMap(read => (read.status === 'fulfilled' ? [read.value] : [])),
         failed: failed === undefined ? null : failureMessage((failed as PromiseRejectedResult).reason),
         counts,
-        laneSets,
+        projects,
         version,
         planned: units,
       });
@@ -617,7 +598,7 @@ export class DaemonBoardStore {
     daemonId: DaemonId,
     machine: DaemonConnection,
     stamp: number,
-    laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>,
+    projects: ReadonlySet<BoardProjectId>,
     units: readonly BoardUnit[],
   ): Promise<void> {
     const peeks = await Promise.all(
@@ -633,7 +614,7 @@ export class DaemonBoardStore {
     const tasks = new Map(current.cards);
     // What the device holds is the oldest word there is: it claims nothing, so this read's own answer (same stamp) replaces it.
     for (const task of held) if (stamp > (stamps.get(task.id) ?? 0)) tasks.set(task.id, task);
-    this.#setSlice(view, daemonId, { ...current, cards: tasks, laneSets: new Map([...current.laneSets, ...laneSets]) });
+    this.#setSlice(view, daemonId, { ...current, cards: tasks, projects: new Set([...current.projects, ...projects]) });
   }
 
   #stampsOf(view: View, daemonId: DaemonId): Map<TaskId, number> {
@@ -655,7 +636,7 @@ export class DaemonBoardStore {
       readonly reads: readonly { readonly unit: BoardUnit; readonly read: UnitRead }[];
       readonly failed: string | null;
       readonly counts: BoardCountsResponse | null;
-      readonly laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>;
+      readonly projects: ReadonlySet<BoardProjectId>;
       readonly version: string | null;
       readonly planned: readonly BoardUnit[];
     },
@@ -701,12 +682,10 @@ export class DaemonBoardStore {
       status: read.failed === null ? 'ready' : 'error',
       error: read.failed,
       cards: tasks,
-      laneSets: new Map([...current.laneSets, ...read.laneSets]),
+      projects: new Set([...current.projects, ...read.projects]),
       counts: read.counts?.counts ?? current.counts,
       quarantined: read.counts?.quarantined ?? current.quarantined,
       laneCounts: read.counts === null ? current.laneCounts : laneCountsOf(read.counts),
-      snoozedCounts: read.counts === null ? current.snoozedCounts : sharesOf(read.counts.snoozed),
-      droppedCounts: read.counts === null ? current.droppedCounts : sharesOf(read.counts.dropped),
       moreLanes: moreOf(after),
       readLanes: readOf(after),
       truncated: [...after.values()].some(state => state.next !== null),
@@ -720,14 +699,10 @@ export class DaemonBoardStore {
     const view = this.#views.get(key);
     const machine = view?.machines.get(daemonId);
     if (view === undefined || machine === undefined) return;
-    const laneSet = this.#slice(view, daemonId).laneSets.get(project) ?? null;
-    // A Work lane is read by every stored lane that feeds it, an old lane's page included.
+    // The lane's own units: a lane page, public and private.
     const states = [...(view.units.get(daemonId)?.values() ?? [])].filter(
       state =>
-        state.next !== null &&
-        state.unit.kind === 'lane' &&
-        state.unit.project === project &&
-        laneNamed(lane, state.unit.lane, laneSet, view.query.state),
+        state.next !== null && state.unit.kind === 'lane' && state.unit.project === project && state.unit.lane === lane,
     );
     await this.#loadPages(view, daemonId, machine, states);
   }
@@ -822,9 +797,8 @@ export class DaemonBoardStore {
       for (const task of delta.tasks) {
         if (stamp <= (stamps.get(task.id) ?? 0)) continue;
         stamps.set(task.id, stamp);
-        const laneSet = current.laneSets.get(task.projectId) ?? null;
         // The focus task stays on its view whoever holds it: it was asked for by id.
-        if (task.id === view.query.focus || taskMatchesQuery(task, laneSet, view.query)) {
+        if (task.id === view.query.focus || taskMatchesQuery(task, view.query)) {
           tasks.set(task.id, task);
           holdInUnit(units, view.query, task);
         } else {
@@ -911,15 +885,12 @@ export class DaemonBoardStore {
     view.stamps.set(daemonId, stamps);
     if (stamp <= (stamps.get(id) ?? 0)) return;
     const current = this.#slice(view, daemonId);
-    const laneSets =
-      answer?.laneSet == null ? current.laneSets : new Map(current.laneSets).set(answer.card.projectId, answer.laneSet);
-    const laneSet = answer === null ? null : (laneSets.get(answer.card.projectId) ?? null);
-    const belongs = answer !== null && taskMatchesQuery(answer.card, laneSet, view.query);
+    const belongs = answer !== null && taskMatchesQuery(answer.card, view.query);
     stamps.set(id, stamp);
     const tasks = new Map(current.cards);
     if (belongs) tasks.set(id, answer.card);
     else tasks.delete(id);
-    this.#setSlice(view, daemonId, { ...current, cards: tasks, laneSets });
+    this.#setSlice(view, daemonId, { ...current, cards: tasks });
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -1001,8 +972,8 @@ export class DaemonBoardStore {
     this.#setTaskState(
       watch,
       answer === null
-        ? { status: 'ready', error: null, task: null, laneSet: null, missing: true }
-        : { status: 'ready', error: null, task: answer.card, laneSet: answer.laneSet, missing: false },
+        ? { status: 'ready', error: null, task: null, missing: true }
+        : { status: 'ready', error: null, task: answer.card, missing: false },
     );
   }
 
@@ -1180,38 +1151,6 @@ export class DaemonBoardStore {
       }
     }
     return boardOk(answer.value.card);
-  }
-
-  /**
-   * Proposes, edits or confirms one project's lanes on the machine that owns them and, when the daemon
-   * accepts it, puts the set as the daemon now holds it into the project list and every board showing the
-   * project. A refusal changes nothing and comes back as a value.
-   */
-  async changeLanes(
-    machine: DaemonConnection,
-    projectId: BoardProjectId,
-    request: LaneSetActionRequestInput,
-  ): Promise<BoardResult<LaneSetChangeResponse, LaneWriteError>> {
-    const { daemonId } = machine;
-    const generation = this.#generation(daemonId);
-    const answer = await this.#port.lanes(machine, projectId, request);
-    if (!answer.ok || this.#generation(daemonId) !== generation) return answer;
-    const { laneSet } = answer.value;
-    const listed = this.projectsState(daemonId);
-    if (listed.projects !== null) {
-      this.#projects.set(daemonId, {
-        ...listed,
-        projects: listed.projects.map(project => (project.id === projectId ? { ...project, laneSet } : project)),
-      });
-    }
-    for (const view of this.#views.values()) {
-      const slice = view.state.slices.get(daemonId);
-      if (view.machines.has(daemonId) && slice !== undefined) {
-        this.#setSlice(view, daemonId, { ...slice, laneSets: new Map(slice.laneSets).set(projectId, laneSet) });
-      }
-    }
-    this.#publish();
-    return answer;
   }
 
   // -------------------------------------------------------------------------------------------------

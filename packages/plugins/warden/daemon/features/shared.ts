@@ -1,5 +1,6 @@
 import type { WardenRunView } from '../lib/protocol.ts';
 import { StateBootRecovery } from '../adapters/boot-recovery.ts';
+import { DONE_TICK_MS } from '../lib/done-check.ts';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
@@ -20,12 +21,14 @@ import type { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { readFleet, statusOf, TurnOrdinals } from '../fleet.ts';
 import { maskedSummary } from '../lib/masked-summary.ts';
 import { createWardenRemedies } from '../remedies.ts';
+import { LadderLaunches } from '../lib/fix-ladder-launch.ts';
 import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
 import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import { ownerHoldReason } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import type { WardenInboxFix } from '../lib/inbox-fix.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
@@ -57,7 +60,7 @@ export const WARDEN_DIALOG_TICK_SECONDS = 10;
 export const WARDEN_COACH_TICK_SECONDS = 30;
 
 /** How often the done check looks for a ferret that finished and idles (it acts only after minutes of idleness). */
-export const WARDEN_DONE_TICK_SECONDS = 60;
+export const WARDEN_DONE_TICK_SECONDS = DONE_TICK_MS / 1000;
 
 /** The binary's name, for sentences that name a command a ferret types; the other halves quote it the same way. */
 export const BINARY = 'fy';
@@ -86,6 +89,7 @@ export interface WardenBindings {
   facts: WardenFleetFacts;
   waitingForReset: () => Promise<readonly string[]>;
   autoMove: WardenAutoMoveService;
+  inboxFix: WardenInboxFix;
   investigationsHeld: () => boolean;
   stuckPorts: StuckAskerPorts;
   stuckAsker: WardenStuckAsker;
@@ -145,25 +149,34 @@ export function createWardenShared(host: WardenHost) {
   // ── the remedies: every one goes through Ferrets or Conversation, never around them (`remedies.ts`) ──────────────
   const terminals = (): TerminalsApi | undefined => host.terminals?.();
   const browsers = (): BrowsersApi | undefined => host.browsers?.();
+  const launches = new LadderLaunches();
+  const launchKey = async (id: string) => await launches.capture(id, async () => await ferrets.handle(id as FerretId));
   const {
     remedies,
     resume: automaticResume,
     stopIf,
+    startStopped,
   } = createWardenRemedies({
     ferrets,
     conversation,
     asks,
+    nowMs,
+    launchKey,
     acted,
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
   });
-  const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
+  const fleetNow = async () => {
+    const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
+    launches.retain(fleet.map(row => row.config.id));
+    return fleet;
+  };
   // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
   // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to act: the mover reads it, and so
   // does the stuck ladder before it types Escape or stops a ferret (a screen a person holds is theirs).
   // GAP(warden): a terminal or browser the ferret handed to the owner is not on any 5.0 port, so it is not checked.
-  const ownerHeld = async (sessionId: string): Promise<string | undefined> => {
+  const ownerHeld = async (sessionId: string, stopped = false): Promise<string | undefined> => {
     const held = host.accounts?.()?.ownerHold?.(sessionId);
     if (held === undefined)
       return "whether something of the owner's is open on it could not be checked (Accounts did not answer)";
@@ -178,7 +191,9 @@ export function createWardenShared(host: WardenHost) {
         surfaceAsked: async () => false,
         state: async id => {
           const [summary, prompt] = await Promise.all([ferrets.get(id as FerretId), ferrets.prompt?.(id as FerretId)]);
-          if (summary === undefined || prompt === undefined) return undefined;
+          if (summary === undefined) return undefined;
+          if (stopped && summary.state === 'stopped') return { status: 'stopped' };
+          if (prompt === undefined) return undefined;
           return {
             status: statusOf(summary),
             ...(prompt.permissionRequest === undefined ? {} : { permissionRequest: prompt.permissionRequest }),
@@ -190,14 +205,16 @@ export function createWardenShared(host: WardenHost) {
     );
   };
   /** Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. */
-  const ladderHeld = async (id: string): Promise<string | undefined> => {
-    const held = await ownerHeld(id);
+  const ladderHeld = async (id: string, stopped = false): Promise<string | undefined> => {
+    const held = await ownerHeld(id, stopped);
     if (held !== undefined) return held;
     if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
     const viewers = await sideTerminalViewers(terminals(), id as FerretId);
     if (viewers === undefined) return 'whether it has a terminal open could not be read';
     if (viewers > 0) return 'someone has a terminal of it open';
-    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
+    const watchers = stopped
+      ? 0
+      : await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
     if (watchers === undefined) return 'whether someone has its own screen open could not be read';
     if (watchers > 0) return 'someone has its own screen open';
     // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
@@ -249,6 +266,9 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     automaticResume,
     stopIf,
+    startStopped,
+    launches,
+    launchKey,
     fleetNow,
     ownerHeld,
     ladderHeld,

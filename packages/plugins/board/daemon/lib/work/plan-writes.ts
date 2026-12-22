@@ -11,6 +11,7 @@ import {
 } from '../../../contract/index.ts';
 import { withEvent } from '../board/task-actions.ts';
 import { pastDeadline } from './deadline.ts';
+import { isOpen, keyOf, nextIntentId } from './intent.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** What a stage write stores and why it says so. `null`: the task already stands there. */
@@ -54,6 +55,44 @@ const LAPSED = 'its deadline has passed: the deadline sweep fails it, a plan doe
 /** The refusal when the row, as it is read at write time, is overdue (Part D's reading of the clock, the one the plan used). */
 const overdue = (task: WorkTask, now: string): PlanWrite | undefined =>
   pastDeadline(task, InstantSchema.parse(now)) ? { kind: 'refused', why: LAPSED } : undefined;
+
+/** What a dispatcher intent is written for: the kind, who it concerns and the config digest the decision read. */
+export interface IntentSpec {
+  readonly kind: 'start' | 'continue' | 'lead';
+  readonly ferret?: string;
+  readonly config: string;
+}
+
+/**
+ * The write of a new intent, from the row as it is read at write time: it needs the task at `work`, not dropped, not past its deadline and
+ * holding no OPEN intent (at most one per task: the next id is never a reuse). It stores nothing else, so nothing a person reads changes.
+ */
+export const intentWrite = (task: WorkTask, spec: IntentSpec, now: string): PlanWrite => {
+  const { work } = task;
+  if (task.dropped !== null) return { kind: 'refused', why: 'it was dropped' };
+  if (work.stage !== 'work') return { kind: 'refused', why: `it is at ${work.stage} now, not at work` };
+  if (isOpen(work.intent)) return { kind: 'refused', why: 'it already holds an open intent' };
+  const late = overdue(task, now);
+  if (late !== undefined) return late;
+  const id = nextIntentId(work.intent);
+  return {
+    kind: 'write',
+    task: {
+      ...task,
+      work: {
+        ...work,
+        intent: {
+          id,
+          kind: spec.kind,
+          key: keyOf(spec.kind, task.id, id),
+          ...(spec.ferret === undefined ? {} : { ferret: spec.ferret }),
+          config: spec.config,
+          attempt: 0,
+        },
+      },
+    },
+  };
+};
 
 const without = ({ resumeTo: _resumeTo, ...rest }: WorkBlock): WorkBlock => rest;
 

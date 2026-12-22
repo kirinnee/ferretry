@@ -297,6 +297,7 @@ export interface BrowserSeenStep {
   readonly origin: string;
   readonly kind: BrowserStepKind;
   readonly asks?: readonly string[];
+  readonly limits?: import('./step.ts').BrowserPasswordLimits;
 }
 
 /**

@@ -21,7 +21,7 @@ claim(STEP_UP_ACTS.addTwoFactorKey, 'tps_0123456789abcdef01234567');
 claim(STEP_UP_ACTS.approveSignInRule, 'srs_0123456789abcdef01234567');
 claimStored(STEP_UP_ACTS.approveSignInRule, 'srs_0123456789abcdef01234567', new Uint8Array());
 // @ts-expect-error only a stored-proof act is claimed as one
-claimStored(STEP_UP_ACTS.approveTaskPlan, 'tps_0123456789abcdef01234567', new Uint8Array());
+claimStored(STEP_UP_ACTS.addTwoFactorKey, 'st_0123456789abcdef01234567', new Uint8Array());
 
 // the standing is on the call, merged into the kernel's CallStanding
 const actor: string | undefined = call.actor;

@@ -45,10 +45,16 @@ export const downUnit = (
   );
 
 /**
- * The class a panel opens its stream in when the test gives the link no round trip: Connections has no reading yet, and a cold link
- * is class A (`classOfLink`), so every panel suite that does not set the link up meets class A on the wire.
+ * The class Talk to test and the reply voice's sample open their stream in when the test gives the link no round trip: Connections has
+ * no reading yet, and a cold link is class A (`classOfLink`), so those suites meet class A on the wire.
  */
 export const COLD_LINK_CLASS: LinkClass = 'a';
+
+/**
+ * The class a voice-mode CALL opens its stream in (owner call 2026-12-20: a call opens clean and stays in one class, so the voice does
+ * not change): whatever the link reads, only the person's always-on slow-link mode opens it in A. Every panel suite meets it on the wire.
+ */
+export const PANEL_CLASS: LinkClass = 'clean';
 
 /**
  * A microphone unit made from raw samples, the way a panel suite feeds speech and quiet: the packet's one byte is 1 for sound and 0 for
@@ -63,10 +69,7 @@ export const unitOf = (samples: Int16Array, silent: boolean): MicUnit => ({
 export const isSilence = (packet: Uint8Array): boolean => packet[0] === 0;
 
 /** A downlink unit for a reply suite: the audio its snapshot names comes with one 160-byte packet per 40 ms frame. */
-export const replyUnit = (
-  snapshot: Parameters<typeof downUnit>[0],
-  linkClass: LinkClass = COLD_LINK_CLASS,
-): Uint8Array =>
+export const replyUnit = (snapshot: Parameters<typeof downUnit>[0], linkClass: LinkClass = PANEL_CLASS): Uint8Array =>
   downUnit(
     snapshot,
     Array.from({ length: framesFor(snapshot.audio?.samples ?? 0) }, () =>

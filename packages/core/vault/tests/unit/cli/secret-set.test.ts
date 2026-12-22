@@ -136,7 +136,9 @@ describe('fy secret set', () => {
   it('S33 declares one word, the name, and nothing that could carry a value', () => {
     const declared = manifest.actions.cli.filter(each => each.verb === 'secret set');
     expect(declared).toHaveLength(1);
-    expect(Object.keys(declared[0] ?? {}).sort()).toEqual(['args', 'summary', 'verb']);
+    expect(Object.keys(declared[0] ?? {}).sort()).toEqual(['args', 'options', 'summary', 'verb']);
+    // The only options name a SCOPE (a project or a ferret), never a value.
+    expect((declared[0]?.options ?? []).map(option => option.flag)).toEqual(['--project <id>', '--ferret <id>']);
     // The one word it declares is the name; the value has no argument to ride.
     expect((declared[0]?.args ?? []).map(arg => arg.name)).toEqual(['name']);
   });

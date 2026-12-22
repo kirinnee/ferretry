@@ -1,6 +1,7 @@
 import { defineHook, type FerretId, type TargetKind, type TargetRef } from '@ferretry/kernel/contract';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { ScopeIdSchema, SecretScopeSchema } from './secret-scopes.ts';
 import { SecretNameSchema } from './secrets.ts';
 
 /**
@@ -37,7 +38,16 @@ export const SurfaceKeySchema = z
 export const InputTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('terminal'), key: SurfaceKeySchema }),
   z.strictObject({ kind: z.literal('page'), key: SurfaceKeySchema }),
-  z.strictObject({ kind: z.literal('secret'), key: SecretNameSchema }),
+  z.strictObject({
+    kind: z.literal('secret'),
+    key: SecretNameSchema,
+    /**
+     * Where the secret applies, as the ferret ASKED (docs/secure-copy.md › Where a copy can go). Absent: the ferret's
+     * project if it has one, else the machine. Only a scope: WHICH project or ferret is never a field here, the Vault
+     * asks Ferrets and uses the caller's own id, so a ferret's words cannot name a neighbour's.
+     */
+    scope: SecretScopeSchema.optional(),
+  }),
 ]);
 export type InputTarget = z.infer<typeof InputTargetSchema>;
 
@@ -154,6 +164,9 @@ export const SecretStoreFactsSchema = z.strictObject({
   kind: z.literal('secret'),
   name: SecretNameSchema,
   exists: z.boolean(),
+  /** Where the Vault resolved it (docs/secure-copy.md): absent is the machine. `scopeId` names the project or ferret. */
+  scope: z.enum(['project', 'ferret']).optional(),
+  scopeId: ScopeIdSchema.optional(),
 });
 
 /** WHAT THE DAEMON SAW at the target, drawn large on the card; re-observed before it types. */

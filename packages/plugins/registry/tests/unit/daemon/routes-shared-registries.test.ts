@@ -5,13 +5,109 @@
 import { describe, expect, it } from 'bun:test';
 import { sharedRegistryRoutes, type SharedRegistrySubsystem } from '../../../daemon/lib/routes/shared-registries.ts';
 import { RegistryRefusal } from '../../../daemon/lib/shared-registries/refusal.ts';
+import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
+import { errorResponse } from '@ferretry/kernel/contract';
+import { CODE_PUBLICATION_REFUSAL } from '../../../contract/wire/shared-registry-owner.ts';
 import { type Answered, bodyOf, callRoute, recordingService } from '../../support/route-driver.ts';
 
 const REGISTRY = `cat_${'c'.repeat(22)}`;
 const ITEM = `itm_${'i'.repeat(22)}`;
 const UNDO = `cqu_${'u'.repeat(22)}`;
 const OTHER = `itm_${'o'.repeat(22)}`;
+const PREVIEW = `pcp_${'a'.repeat(24)}` as const;
 const DIGEST = `sha256:${'a'.repeat(64)}`;
+
+it('the real code-export route answers the shared contract refusal with the held review id', async () => {
+  const { routes } = table({
+    exportRegistry: async (...args: unknown[]) => {
+      (args.at(-1) as (subject: `pcp_${string}`, digest: string) => void)(PREVIEW, DIGEST);
+      throw new Error('Expected a refusal');
+    },
+  });
+  const result = await callRoute(routes, 'POST', '/v1/registries/:id/export', { params: { id: REGISTRY }, body: {} });
+  if (result.error === undefined) throw new Error('Expected the Registry refusal');
+  const response = errorResponse(result.error.status, result.error.message, result.error.code, result.error.extra);
+  expect(response.status).toBe(CODE_PUBLICATION_REFUSAL.status);
+  expect(JSON.parse(response.body)).toEqual({
+    ...CODE_PUBLICATION_REFUSAL.body,
+    demand: { ...CODE_PUBLICATION_REFUSAL.body.demand, subject: PREVIEW },
+  });
+});
+
+it('requires fresh proof for plugin mutations and export even for local callers, binds id and digest, and refuses ferrets', async () => {
+  const operations = [
+    ['POST', '/v1/registries/:id/items', 'addItem', { source: { kind: 'plugin', plugin: 'standup' }, digest: DIGEST }],
+    ['POST', '/v1/registries/:id/items/:itemId/versions', 'publishVersion', { digest: DIGEST }],
+    ['POST', '/v1/registry-items/:itemId/versions', 'publishItemVersion', { digest: DIGEST }],
+    ['PUT', '/v1/registry-items/:itemId/current', 'makeCurrent', { version: 2, from: 1 }],
+    ['POST', '/v1/registries/:id/export', 'exportRegistry', {}],
+  ] as const;
+  for (const [method, path, name, body] of operations) {
+    let writes = 0;
+    const { routes } = table({
+      [name]: async (...args: unknown[]) => {
+        (args.at(-1) as (id: string, digest: string) => void)(PREVIEW, DIGEST);
+        writes += 1;
+        return {};
+      },
+    });
+    for (const caller of [{}, { governed: { fresh: false } }]) {
+      const result = await callRoute(routes, method, path, { params: { id: REGISTRY, itemId: ITEM }, body, ...caller });
+      expect(result.error?.code).toBe(STEP_UP_REQUIRED_CODE);
+      expect(result.error?.extra).toEqual({
+        demand: { capability: 'sharing', axis: 'use', act: STEP_UP_ACTS.publishCode, subject: PREVIEW },
+      });
+    }
+    expect(writes).toBe(0);
+    expect(
+      status(
+        await callRoute(routes, method, path, {
+          params: { id: REGISTRY, itemId: ITEM },
+          body,
+          governed: { fresh: true },
+        }),
+      ),
+    ).toBeLessThan(300);
+    expect(writes).toBe(1);
+    expect(
+      status(
+        await callRoute(routes, method, path, {
+          params: { id: REGISTRY, itemId: ITEM },
+          body,
+          governed: { fresh: true },
+          ferret: true,
+        }),
+      ),
+    ).toBe(403);
+    expect(writes).toBe(1);
+  }
+});
+
+it('claims a subject-bound publishing proof once and refuses another held preview', async () => {
+  let claimed = false;
+  const proof = (act: string, subject?: string) => {
+    if (act !== STEP_UP_ACTS.publishCode || subject !== PREVIEW || claimed) return false;
+    claimed = true;
+    return true;
+  };
+  let preview = `pcp_${'b'.repeat(24)}`;
+  const { routes } = table({
+    addItem: async (...args: unknown[]) => {
+      (args.at(-1) as (id: string, digest: string) => void)(preview, DIGEST);
+      return {};
+    },
+  });
+  const request = {
+    params: { id: REGISTRY },
+    body: { source: { kind: 'plugin', plugin: 'standup' }, digest: DIGEST },
+    proof,
+  };
+  expect(status(await callRoute(routes, 'POST', '/v1/registries/:id/items', request))).toBe(403);
+  expect(claimed).toBe(false);
+  preview = PREVIEW;
+  expect(status(await callRoute(routes, 'POST', '/v1/registries/:id/items', request))).toBe(201);
+  expect(status(await callRoute(routes, 'POST', '/v1/registries/:id/items', request))).toBe(403);
+});
 
 function table(
   overrides: Partial<Record<keyof SharedRegistrySubsystem['registries'], unknown>> = {},

@@ -21,6 +21,8 @@ export interface MintProvenance {
   readonly requester?: string;
   /** Whether the `PATH` value as asked held a `${secret:…}` (or `${secret?:…}`) reference. */
   readonly pathFromSecret?: boolean;
+  /** The stored keys a launch's references resolved to when a program was admitted for them: asked AGAIN at the final start. */
+  readonly admittedKeys?: readonly string[];
 }
 
 /** One minted handle's values and provenance. */
@@ -28,6 +30,7 @@ interface Minted {
   readonly values: Readonly<Record<string, string>>;
   readonly requester: string | undefined;
   readonly pathFromSecret: boolean;
+  readonly admittedKeys: readonly string[] | undefined;
 }
 
 /** The one variable `searchPathOf` ever reads. */
@@ -52,6 +55,7 @@ export class ChildEnvironments implements ChildEnvironmentOpener {
       values: Object.freeze({ ...values }),
       requester: typeof provenance.requester === 'string' ? provenance.requester : undefined,
       pathFromSecret: provenance.pathFromSecret === true,
+      admittedKeys: provenance.admittedKeys === undefined ? undefined : Object.freeze([...provenance.admittedKeys]),
     });
     return handle as unknown as ChildEnvironment;
   }
@@ -63,6 +67,15 @@ export class ChildEnvironments implements ChildEnvironmentOpener {
     if (minted === undefined) return undefined;
     this.#minted.delete(env);
     return minted.values;
+  }
+
+  /**
+   * The stored keys a program was admitted for when this handle was minted, WITHOUT spending it: `undefined` for a handle this
+   * Vault did not mint, one already opened and one minted with no program admitted. Names only, never a value.
+   */
+  admittedKeysOf(env: ChildEnvironment): readonly string[] | undefined {
+    if (typeof env !== 'object' || env === null) return undefined;
+    return this.#minted.get(env)?.admittedKeys;
   }
 
   /**

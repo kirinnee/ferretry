@@ -88,6 +88,66 @@ const fillCommand = async (root: HTMLElement, name = 'sentry'): Promise<void> =>
 };
 const submit = async (root: HTMLElement): Promise<void> => click(root, '[data-action-submit]');
 
+describe('mcp#0 Add MCP server — an address already added, but for the last /', () => {
+  const stored = (url: string) => ({
+    servers: [
+      {
+        name: 'docs',
+        etag: ETAG,
+        url,
+        env: [],
+        headers: [],
+        everywhere: true,
+        profiles: [],
+        pinned: false,
+      },
+      {
+        name: 'lint',
+        etag: ETAG,
+        command: 'npx',
+        args: [],
+        env: [],
+        headers: [],
+        everywhere: false,
+        profiles: [],
+        pinned: false,
+      },
+    ],
+    profiles: [],
+    runtimes: true,
+  });
+  const openUrl = async (answers: Answers, url: string) => {
+    const calls: Call[] = [];
+    const client = scriptedClient(
+      { 'GET /v1/mcp/stored': stored('https://docs.example.test/mcp/'), ...answers },
+      calls,
+    );
+    mounted = await mountSettled(
+      <AddMcpForm client={client} host={{ close: () => undefined }} previewDebounceMs={0} />,
+    );
+    const root = mounted.container;
+    await click(root, 'input[type="radio"][value="url"]');
+    await type(root, 'input[placeholder="sentry"]', 'docs-too');
+    await type(root, 'input[placeholder="https://mcp.sentry.dev/mcp"]', url);
+    await wait(5);
+    return root;
+  };
+
+  it('says so in one line and asks to go on', async () => {
+    const root = await openUrl({}, 'https://docs.example.test/mcp');
+    expect(text(root, '[data-add-mcp-slash-twin]')).toBe('You already have this address with a / at the end.');
+    expect(text(root, '[data-action-submit]')).toBe('Add anyway');
+  });
+
+  it('says nothing for the same address, or another one', async () => {
+    const same = await openUrl({}, 'https://docs.example.test/mcp/');
+    expect(same.querySelector('[data-add-mcp-slash-twin]')).toBeNull();
+    expect(text(same, '[data-action-submit]')).toBe('Add server');
+    await type(same, 'input[placeholder="https://mcp.sentry.dev/mcp"]', 'https://other.example.test/mcp');
+    expect(same.querySelector('[data-add-mcp-slash-twin]')).toBeNull();
+  });
+});
+
 describe('mcp#0 Add MCP server — project scope', () => {
   it('names the registered project the daemon says owns the file (the folder is the fallback, asserted below)', async () => {
     const { root } = await open({

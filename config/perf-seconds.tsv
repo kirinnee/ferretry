@@ -47,8 +47,6 @@ packages/plugins/agenda/tests/perf/app/features/places-page.test.tsx	2.9
 packages/plugins/board/tests/perf/cli/patch-document-bounds.test.ts	5.2
 packages/plugins/board/tests/perf/github/watcher-slices.test.ts	60.0
 packages/plugins/board/tests/perf/github/watcher-stall.test.ts	120.0
-packages/plugins/board/tests/perf/lane-counts/lane-counts.perf.test.ts	6.5
-packages/plugins/board/tests/perf/lane-counts/snoozed-counts.perf.test.ts	6.8
 packages/plugins/board/tests/perf/scale/board-scale.perf.test.ts	11.1
 packages/plugins/board/tests/perf/work/board-work.perf.test.ts	85.5
 packages/plugins/browsers/tests/perf/address-rule-v4-1596-parity.test.ts	2.6

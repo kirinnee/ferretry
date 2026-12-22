@@ -21,6 +21,7 @@ const AT = { ...NEED, file: 'src/a.ts', line: 10 };
 /** The reviewer's own route, over the rig's store: who may speak is the real rule. */
 const verbs = (r: Rig) =>
   new RoundsService({
+    nowMs: () => Date.now(),
     store: r.rounds,
     authority: new RoundAuthority({
       roleOf: r.rounds.roleOf.bind(r.rounds),

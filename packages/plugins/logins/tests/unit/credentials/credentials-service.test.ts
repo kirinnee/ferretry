@@ -899,6 +899,38 @@ describe('FleetCredentialsService — launchStores carries the organisation type
   });
 });
 
+describe('FleetCredentialsService — the account ids a launch signs in as', () => {
+  it("should name the ids the store reads from the login's account file, and nothing for a login with no such file", async () => {
+    const asked: string[] = [];
+    const { service } = serviceOf({
+      accountIds: async source => {
+        asked.push(source.harness === 'claude' ? source.accountFile : 'codex');
+        return { accountUuid: 'acct-1', organizationUuid: 'org-1' };
+      },
+    });
+
+    should(await service.accountIds('claude-work')).eql({ accountUuid: 'acct-1', organizationUuid: 'org-1' });
+    should(asked.some(path => path.includes('claude-work'))).be.true();
+  });
+
+  it('should answer nothing when the store cannot read them (the reader throws, or the machine is wired without one)', async () => {
+    const failing = serviceOf({
+      accountIds: async () => {
+        throw new Error('unreadable');
+      },
+    });
+    const bare = serviceOf();
+
+    for (const { service } of [failing, bare]) should(await service.accountIds('claude-work')).be.undefined();
+  });
+
+  it('should answer nothing for a login that names no account file', async () => {
+    const { service } = serviceOf({ accountIds: async () => ({ accountUuid: 'a', organizationUuid: 'o' }) });
+
+    should(await service.accountIds('glm')).be.undefined();
+  });
+});
+
 describe('FleetCredentialsService — an environment login in the list, and the kept list', () => {
   const environment = {
     catalog: async () => ({ presets: [] }) as ProviderPresetCatalog,

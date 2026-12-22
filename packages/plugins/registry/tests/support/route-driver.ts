@@ -13,6 +13,7 @@ export interface RouteCall {
   /** The caller is a governed device; `fresh` says whether its fresh passkey proof claims. */
   readonly governed?: { readonly fresh: boolean };
   readonly headers?: Readonly<Record<string, string>>;
+  readonly proof?: (act: string, subject?: string) => boolean;
 }
 
 interface Route {
@@ -53,6 +54,7 @@ export async function callRoute(
           claimFreshStepUp: () => call.governed?.fresh === true,
         }),
   };
+  if (call.proof !== undefined) Object.assign(context, { claimFreshStepUp: call.proof });
   try {
     return { response: await route.handle(context as never) };
   } catch (error) {

@@ -14,7 +14,7 @@ import {
   type SweepMemory,
   type SweepMemoryStore,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeSessions, lanes, liveSession, NOW, PROJECT, rosterOf } from './support.ts';
+import { boardTask, withLane, FakeSessions, liveSession, NOW, rosterOf } from './support.ts';
 
 const NOW_MS = Date.parse(NOW);
 const MINUTE = 60_000;
@@ -22,21 +22,19 @@ const HOUR = 60 * MINUTE;
 const ago = (ms: number): string => new Date(NOW_MS - ms).toISOString();
 const EARLIER = ago(MINUTE);
 
-const laneSets = new Map([[PROJECT, lanes(PROJECT)]]);
 const ferret = (ferret: string): TaskActor => ({ kind: 'ferret', name: ferret, ferret });
 
 const view = (stored: Partial<Task> = {}, derived: Partial<TaskView> = {}): TaskView => ({
-  ...boardTask(stored),
+  ...withLane(boardTask(stored)),
   lastTouchedAt: null,
   touchedBy: null,
   activity: 'idle',
   rollup: {
     children: 0,
-    byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+    byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
     active: 0,
     lastTouchedAt: null,
   },
-  suggestedLane: null,
 
   openAsks: [],
   blockedBy: [],
@@ -45,14 +43,14 @@ const view = (stored: Partial<Task> = {}, derived: Partial<TaskView> = {}): Task
   ...derived,
 });
 
-const board = (...views: TaskView[]): SweepBoard => ({ views, laneSets });
+const board = (...views: TaskView[]): SweepBoard => ({ views });
 
 const created = (at = ago(HOUR)): TaskEvent => ({
   seq: 1,
   at,
   actor: ferret('lead'),
   type: 'created',
-  laneId: 'todo',
+  laneId: 'new',
 });
 
 /** An event before the card numbers it. Distributed, so each event type keeps its own fields. */
@@ -64,7 +62,7 @@ const childTask = (events: readonly EventInput[], stored: Partial<Task> = {}): T
   history: [created(), ...events.map((event, index) => ({ ...event, seq: index + 2 }) as TaskEvent)],
 });
 
-const leadTask = view({ id: 'F1', laneId: 'plan' });
+const leadTask = view({ id: 'F1', laneId: 'spec' });
 
 const everyone = rosterOf(['lead', 'child', 'other'].map(id => liveSession(id)));
 
@@ -88,8 +86,8 @@ describe('the nudge words', () => {
 
   it('should name the card, how long and the lane, as a plain sentence with no tag', () => {
     // Assert
-    should(nudgeMessage({ id: 'F412' }, 3 * HOUR, 'Implement')).equal(
-      '&F412 has had no activity for 3h in Implement. Move it, note why, block it, or drop it.',
+    should(nudgeMessage({ id: 'F412' }, 3 * HOUR, 'Doing')).equal(
+      '&F412 has had no activity for 3h in Doing. Note why, block it, or drop it.',
     );
   });
 });
@@ -170,7 +168,7 @@ describe('who a stale card nudges', () => {
 describe('the sweep plan: nudges', () => {
   const staleTask = (stored: Partial<Task> = {}, derived: Partial<TaskView> = {}) =>
     view(
-      { laneId: 'implement', createdAt: ago(5 * HOUR), ...stored },
+      { laneId: 'spec', createdAt: ago(5 * HOUR), ...stored },
       { activity: 'stale', lastTouchedAt: ago(3 * HOUR), ...derived },
     );
 
@@ -188,8 +186,8 @@ describe('the sweep plan: nudges', () => {
 
     // Assert
     should(plan.nudges).eql([
-      { kind: 'stale', cardId: 'F2', ferret: 'lead', message: nudgeMessage({ id: 'F2' }, 3 * HOUR, 'Implement') },
-      { kind: 'stale', cardId: 'F3', ferret: 'lead', message: nudgeMessage({ id: 'F3' }, 5 * HOUR, 'Implement') },
+      { kind: 'stale', cardId: 'F2', ferret: 'lead', message: nudgeMessage({ id: 'F2' }, 3 * HOUR, 'Spec') },
+      { kind: 'stale', cardId: 'F3', ferret: 'lead', message: nudgeMessage({ id: 'F3' }, 5 * HOUR, 'Spec') },
     ]);
     should(plan.memory.nudged).eql({ F1: ago(HOUR), F2: ago(3 * HOUR) });
     should(plan.memory.sweptAt).equal(NOW);
@@ -200,8 +198,7 @@ describe('the sweep plan: nudges', () => {
     const swept = board(
       staleTask({ id: 'F1' }, { activity: 'idle' }),
       staleTask({ id: 'F2' }, { activity: 'active' }),
-      staleTask({ id: 'F3', laneId: 'tested' }),
-      staleTask({ id: 'F4', laneId: 'nowhere' }),
+      staleTask({ id: 'F3', laneId: 'proving' }),
       staleTask({ id: 'F5', assignee: 'child' }),
     );
 
@@ -221,8 +218,8 @@ describe('the sweep plan: nudges', () => {
       seen: {},
     };
     const swept = board(
-      view({ id: 'F1', laneId: 'implement' }, { blockedBy: [{ id: 'F7' }] }),
-      view({ id: 'F2', laneId: 'closed' }),
+      view({ id: 'F1', laneId: 'doing' }, { blockedBy: [{ id: 'F7' }] }),
+      view({ id: 'F2', laneId: 'done' }),
       view({ id: 'F3', dropped: { reason: 'superseded', at: EARLIER } }),
     );
 
@@ -236,38 +233,15 @@ describe('the sweep plan: nudges', () => {
 });
 
 describe('the sweep plan: no news', () => {
-  it("should send nobody a child card's moves, blocks, unblocks, reopens, drops, dones or asks", () => {
+  it("should send nobody a child card's blocks, unblocks, drops, dones or asks", () => {
     // Arrange
-    const moved = (from: string, to: string, extra: Partial<Extract<EventInput, { type: 'moved' }>> = {}) =>
-      ({
-        at: EARLIER,
-        actor: ferret('child'),
-        type: 'moved',
-        from,
-        to,
-        backward: false,
-        reason: null,
-        ...extra,
-      }) as const;
     const child = view(
       childTask(
         [
-          moved('todo', 'implement'),
           { at: EARLIER, actor: ferret('child'), type: 'blocked', reason: 'vendor' },
           { at: EARLIER, actor: ferret('child'), type: 'unblocked', reason: null },
-          {
-            at: EARLIER,
-            actor: { kind: 'owner' },
-            type: 'reopened',
-            from: 'review',
-            to: 'implement',
-            reason: 'not good',
-            ask: { text: 'again', source: 'owner' },
-          },
-          moved('implement', 'review', { auto: true, trigger: 'signal.done', reason: 'done: shipped it' }),
-          moved('review', 'merged', { auto: true, trigger: 'pr.merged' }),
         ],
-        { laneId: 'review' },
+        { laneId: 'built' },
       ),
       { blockedBy: [{ id: 'F9' }] },
     );
@@ -277,7 +251,7 @@ describe('the sweep plan: no news', () => {
         dropped: { reason: 'superseded', at: EARLIER },
       }),
     );
-    const fresh = view(childTask([moved('todo', 'implement')], { id: 'F4', createdAt: NOW }));
+    const fresh = view(childTask([], { id: 'F4', createdAt: NOW }));
 
     // Act
     const plan = planSweep(
@@ -309,9 +283,9 @@ describe('the sweep plan: a go-ahead once the last blocker ships', () => {
       }),
     );
   const blockers = [
-    view({ id: 'F9', laneId: 'merged' }),
-    view({ id: 'F8', laneId: 'released' }, { shippedIn: { version: '4.110.0', tag: 'v4.110.0', at: EARLIER } }),
-    view({ id: 'F4', laneId: 'implement' }),
+    view({ id: 'F9', laneId: 'built' }),
+    view({ id: 'F8', laneId: 'built' }, { shippedIn: { version: '4.110.0', tag: 'v4.110.0', at: EARLIER } }),
+    view({ id: 'F4', laneId: 'doing' }),
     view({ id: 'F3', projectId: '33333333-3333-4333-8333-333333333333' }),
   ];
   const wasBlocked = sawChild({ blockedBy: ['/F9', '/F8', 'mac/F7', '/F6', '/F5', '/F4', '/F3'] });
@@ -322,7 +296,7 @@ describe('the sweep plan: a go-ahead once the last blocker ships', () => {
 
     // Assert
     should(plan.nudges).eql([
-      { kind: 'unblocked', cardId: 'F2', ferret: 'child', message: '&F2 can go ahead: &F9 merged, &F8 released.' },
+      { kind: 'unblocked', cardId: 'F2', ferret: 'child', message: '&F2 can go ahead: &F9 built, &F8 built.' },
     ]);
   });
 
@@ -364,7 +338,7 @@ const tickWorld = (swept: SweepBoard, memory: SweepMemory, failing: ReadonlySet<
   const warnings: string[] = [];
   const store = new MemoryStore(memory);
   const ports: BoardSweepPorts = {
-    board: { sweepBoard: async () => swept, closeEndedHelper: async () => false, returnToLead: async () => false },
+    board: { sweepBoard: async () => swept, returnToLead: async () => false },
     sessions: new FakeSessions(everyone),
     guard: new FakeSessions(everyone),
     memory: store,
@@ -382,7 +356,7 @@ const tickWorld = (swept: SweepBoard, memory: SweepMemory, failing: ReadonlySet<
 
 describe('the board sweep tick', () => {
   const stale = (id: string, assignee: string) =>
-    view({ id, assignee, laneId: 'implement' }, { activity: 'stale', lastTouchedAt: ago(3 * HOUR) });
+    view({ id, assignee, laneId: 'spec' }, { activity: 'stale', lastTouchedAt: ago(3 * HOUR) });
   const unblocked = () =>
     view(childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] }), { blockedBy: [] });
 
@@ -394,7 +368,7 @@ describe('the board sweep tick', () => {
       }),
     );
     const { sweep, sent, store } = tickWorld(
-      board(leadTask, child, view({ id: 'F9', laneId: 'merged' }), stale('F5', 'lead')),
+      board(leadTask, child, view({ id: 'F9', laneId: 'built' }), stale('F5', 'lead')),
       sawChild({ blockedBy: ['/F9'] }),
     );
 
@@ -402,10 +376,10 @@ describe('the board sweep tick', () => {
     const report = await sweep.tick();
 
     // Assert
-    should(report).eql({ nudged: ['F5'], unblocked: ['F2'], closed: [], returned: [] });
+    should(report).eql({ nudged: ['F5'], unblocked: ['F2'], returned: [] });
     should(sent).eql([
-      { ferret: 'child', message: '&F2 can go ahead: &F9 merged.' },
-      { ferret: 'lead', message: nudgeMessage({ id: 'F5' }, 3 * HOUR, 'Implement') },
+      { ferret: 'child', message: '&F2 can go ahead: &F9 built.' },
+      { ferret: 'lead', message: nudgeMessage({ id: 'F5' }, 3 * HOUR, 'Spec') },
     ]);
     should(store.current.nudged).eql({ F5: NOW });
     should(store.current.seen.F2).eql({ blockedBy: [] });
@@ -415,7 +389,7 @@ describe('the board sweep tick', () => {
   it('should report what it could not send and carry on, so an unsent nudge or go-ahead is tried again', async () => {
     // Arrange
     const world = tickWorld(
-      board(leadTask, unblocked(), view({ id: 'F9', laneId: 'merged' }), stale('F5', 'other'), stale('F6', 'lead')),
+      board(leadTask, unblocked(), view({ id: 'F9', laneId: 'built' }), stale('F5', 'other'), stale('F6', 'lead')),
       sawChild({ blockedBy: ['/F9'] }),
       new Set(['other', 'child']),
     );
@@ -424,7 +398,7 @@ describe('the board sweep tick', () => {
     const report = await world.sweep.tick();
 
     // Assert
-    should(report).eql({ nudged: ['F6'], unblocked: [], closed: [], returned: [] });
+    should(report).eql({ nudged: ['F6'], unblocked: [], returned: [] });
     should(world.warnings).eql([
       'could not nudge child about &F2: composer busy',
       'could not nudge other about &F5: composer busy',
@@ -454,8 +428,8 @@ describe('the board sweep tick', () => {
     const third = await world.sweep.tick();
 
     // Assert
-    should(second).eql({ nudged: [], unblocked: [], closed: [], returned: [] });
-    should(third).eql({ nudged: [], unblocked: [], closed: [], returned: [] });
+    should(second).eql({ nudged: [], unblocked: [], returned: [] });
+    should(third).eql({ nudged: [], unblocked: [], returned: [] });
     should(world.store.written).have.length(2);
   });
 });
@@ -465,7 +439,7 @@ describe('the board sweep tick: stacked work', () => {
     const warnings: string[] = [];
     const store = new MemoryStore(EMPTY_SWEEP_MEMORY);
     const sweep = new BoardSweep({
-      board: { sweepBoard: async () => board(), closeEndedHelper: async () => false, returnToLead: async () => false },
+      board: { sweepBoard: async () => board(), returnToLead: async () => false },
       sessions: new FakeSessions(everyone),
       guard: new FakeSessions(everyone),
       stack: { tick },

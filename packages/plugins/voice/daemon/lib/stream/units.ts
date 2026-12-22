@@ -2,7 +2,9 @@ import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   type LinkClass,
+  PRE_ROLL_UNITS,
   PROOF_WINDOW_MS,
+  SILENT_PHONE_MS,
   type LineCaption,
   type ReplyAudio,
   type ReplyState,
@@ -21,9 +23,14 @@ import type { KeptEntry, KeptOffer } from './kept.ts';
  * here knows about turns, ferrets or the engine.
  */
 
-/** Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). */
-const RATE_WINDOW_MS = 5_000;
-const RATE_LIMIT = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
+/** The units an uplink may be ahead of real time: the longest stall that is not a silent phone, and 1 s more (6 s). */
+const SLACK_UNITS = (SILENT_PHONE_MS + 1_000) / UNIT_MS;
+/** How much faster than the daemon's clock a phone's audio clock may run for ever (twice the 1,000 ppm of a poor one). */
+const DRIFT_SHARE = 0.002;
+/** What the pre-roll bucket holds: four releases, as a stall or a slowdown delivers them close together. */
+const PRE_ROLL_CAPACITY = 4 * PRE_ROLL_UNITS;
+/** One unit of the pre-roll bucket, which counts in thousandths so that whole milliseconds refill it exactly. */
+const PRE_ROLL_CREDIT = 1_000;
 const ISSUED_KEPT = 32;
 /** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
 export const MAX_BUFFERED = 64 * 1024;
@@ -37,34 +44,43 @@ export const toInt16 = (samples: Float32Array): Int16Array => {
 };
 
 /**
- * How many uplink units arrived in the last 5 s: a stream that sends faster than real time is closed. The limit is the base's
- * rolling bound, and it holds as it was during normal operation. Only a gap this process MEASURED between two receives (the
- * phone sends a unit every 40 ms, so a longer gap is this process not reading, or the phone not sending) earns catch-up credit,
- * for the honest backlog that then arrives at once: at most what the gap held, at most one window's worth, living one window
- * after it was earned, and never added to another gap's credit, so repeated gaps cannot grow the allowance past the base plus
- * the largest gap. A gap past `SILENT_PHONE_MS` closes the stream as a silent phone regardless.
+ * How fast the uplink may arrive: a stream that sends faster than real time is closed. TWO budgets, neither spending the other.
+ *
+ * THE CATCH-UP: the units COUNTED never pass what real time could have sent since the first one (one every 40 ms, and 0.2% more
+ * for an audio clock that runs fast) plus {@link SLACK_UNITS}, 6 s of units (the clock starts at the first arrival, so an opening stall has no real time behind it). A source that never gets ahead of real time is
+ * admitted for ever, however its delivery stalls and catches up (a tunnel that trickles and bursts: it can only deliver what the
+ * phone really sent); one that does gets ahead by its surplus a second and runs out of slack: twice real time in about 6 s,
+ * 1.2x in about 30 s. (A gap past `SILENT_PHONE_MS` closes the stream as a silent phone regardless.)
+ *
+ * THE PRE-ROLL: what a barge-in releases, which an honest phone sends on top of real time and marks, is not counted. It has its
+ * own bucket: {@link PRE_ROLL_CAPACITY} units, full at the start, refilled at {@link PRE_ROLL_UNITS} a second, so a barge-in
+ * every second is always admitted. The mark is the phone's word, so at most {@link PRE_ROLL_UNITS} marked units in a row come
+ * out of the bucket. Past either bound a marked unit counts like any other, so a device that lies can hold about 1.6x real time and no
+ * more.
  */
 export class UplinkRate {
-  private readonly arrivals: number[] = [];
-  private last: number | undefined;
-  private credit = 0;
-  private creditEnds = 0;
+  private first: number | undefined;
+  private last = 0;
+  private counted = 0;
+  private credit = PRE_ROLL_CAPACITY * PRE_ROLL_CREDIT;
+  /** Marked units in a row, up to this one. */
+  private run = 0;
 
   /** Records one arrival; `false` when the stream is past its allowance. */
-  admit(now: number): boolean {
-    if (this.last !== undefined) this.earn(now, Math.floor((now - this.last) / UNIT_MS) - 1);
+  admit(now: number, preRoll = false): boolean {
+    if (this.first === undefined) {
+      this.first = now;
+      this.last = now;
+    }
+    const realTime = Math.max(0, now - this.first) / UNIT_MS;
+    // PRE_ROLL_UNITS a second is that many thousandths a millisecond.
+    const refill = Math.max(0, now - this.last) * PRE_ROLL_UNITS;
+    this.credit = Math.min(PRE_ROLL_CAPACITY * PRE_ROLL_CREDIT, this.credit + refill);
     this.last = now;
-    this.arrivals.push(now);
-    while (this.arrivals.length > 0 && (this.arrivals[0] ?? now) <= now - RATE_WINDOW_MS) this.arrivals.shift();
-    return this.arrivals.length <= RATE_LIMIT + (now < this.creditEnds ? this.credit : 0);
-  }
-
-  /** `missed` units' worth of silence just ended: it replaces the live credit only when it is the larger. */
-  private earn(now: number, missed: number): void {
-    const units = Math.min(missed, RATE_LIMIT);
-    if (units <= (now < this.creditEnds ? this.credit : 0)) return;
-    this.credit = units;
-    this.creditEnds = now + RATE_WINDOW_MS;
+    this.run = preRoll ? this.run + 1 : 0;
+    if (preRoll && this.run <= PRE_ROLL_UNITS && this.credit >= PRE_ROLL_CREDIT) this.credit -= PRE_ROLL_CREDIT;
+    else this.counted += 1;
+    return this.counted <= realTime * (1 + DRIFT_SHARE) + SLACK_UNITS;
   }
 }
 

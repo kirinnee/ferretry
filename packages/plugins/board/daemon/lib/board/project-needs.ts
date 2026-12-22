@@ -2,8 +2,7 @@
  * WHAT WAITS ON THE OWNER IN ONE PROJECT, counted here and only shown by the app (`GET /v1/board/projects/:projectId/needs`).
  * Two parts, kept apart so the app can add them up or show one alone:
  *
- *  - TASKS: the sum, over this project's lanes of category `verify` (its own lane set's and the fixed Work lanes the board
- *    reads, `lanesOfProject`), of the tasks that wait there: public, not dropped, not snoozed. The count, the one task's id and
+ *  - TASKS: the sum, over the Work lanes of category `verify`, of this project's tasks that wait there: public, not dropped. The count, the one task's id and
  *    "is this task counted" are one rule in the store (`WaitingTasks`), each an indexed read of ids: no page of tasks is walked.
  *  - ASKS: the owner's open asks (Asks' `in: me`, notices left out) on the boards of this project's ferrets, each once
  *    (`OwnerAsksByProject`: read once per Asks change, shared by every project). An ask a counted task stands for is not counted
@@ -15,10 +14,9 @@
 import {
   type AskRef,
   type BoardProjectId,
-  type LaneSet,
   type ProjectNeeds,
   type TaskId,
-  lanesOfProject,
+  WORK_LANES,
 } from '../../../contract/index.ts';
 import { askKey } from './ask-links.ts';
 import type { OwnerAsk } from './owner-asks.ts';
@@ -32,7 +30,6 @@ export class ProjectNeedsIncomplete extends Error {
 }
 
 export interface ProjectNeedsPorts {
-  readonly laneSet: (project: BoardProjectId) => Promise<LaneSet | null>;
   /** How many tasks wait in each of these lanes. */
   readonly waitingIn: (project: BoardProjectId, lanes: readonly string[]) => Promise<Readonly<Record<string, number>>>;
   /** The id of one of them, asked for when there is exactly one. */
@@ -60,9 +57,7 @@ export class ProjectNeedsReader {
   }
 
   private async waitingTasks(project: BoardProjectId) {
-    const lanes = lanesOfProject(await this.ports.laneSet(project)).flatMap(lane =>
-      lane.category === 'verify' ? [lane.id as string] : [],
-    );
+    const lanes = WORK_LANES.filter(lane => lane.category === 'verify').map(lane => lane.id);
     const counts = await this.ports.waitingIn(project, lanes);
     const held = lanes.map(lane => ({ lane, count: counts[lane] ?? 0 }));
     const count = held.reduce((sum, each) => sum + each.count, 0);

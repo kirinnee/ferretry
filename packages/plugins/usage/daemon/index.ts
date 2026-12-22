@@ -62,6 +62,8 @@ import {
   WatchedUsageFeed,
   unattendedUsageFeed,
 } from './lib/usage/index.ts';
+import { buildContext } from './routes/context.ts';
+import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
@@ -460,12 +462,22 @@ export default implementDaemon(manifest, {
     });
     ingestSoon = () => kernel.jobs.kick('usage-ingest');
 
+    const context = buildContext({
+      kernel,
+      ferrets: needs.ferrets,
+      conversation: needs.conversation,
+      rates: effectiveRates,
+      packs: indexedPacks(opened.store),
+    });
+
     const publicFeed = (): boolean => kernel.config.file(USAGE_CONFIG)?.publicFeed === true;
     const unrouted = (method: string, path: string): ApiResponse =>
       errorResponse(404, `There is no ${method} ${path}.`, 'not_found');
 
     return {
       routes: {
+        'GET /v1/ferrets/:ferretId/context': context.handler,
+        'GET /v1/usage/cost': context.cost,
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
           publicFeed()
@@ -538,6 +550,7 @@ export default implementDaemon(manifest, {
             const read = ingestion.read();
             return spentToday(read.rows, request, read.now);
           },
+          sessionSpend: context.sessionSpend,
           pricing: async () => await pricing.view(),
           patchPricing: async patch => await pricing.patch(patch),
           previewPricing: async request => await pricing.preview(request),

@@ -12,7 +12,7 @@
  */
 
 import { PanelSlot } from '@ferretry/app';
-import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleHelp, Pin } from 'lucide-react';
 import { type ReactNode, useContext, useRef, useState, memo } from 'react';
 import {
   FERRET_LIST_ROW_MARK_SLOT,
@@ -25,7 +25,7 @@ import { StatusMark } from '../../lib/status-mark.tsx';
 import { RouteLink } from '../../ui.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
-import { ferretDirectory, isPinned, isStopped, linkLine } from './list-model.ts';
+import { ferretDirectory, folderSuffix, isPinned, isStopped, linkLine, QUOTA_CHIP_FROM_PERCENT } from './list-model.ts';
 import { useRowContextGesture } from './row-context-gesture.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
 
@@ -33,6 +33,8 @@ export interface FerretRowProps {
   readonly ferret: ListedFerret;
   readonly daemon: string;
   readonly active: boolean;
+  /** The folder of the group this row sits under: the row names its own folder only when it differs (`folderSuffix`). */
+  readonly groupPath?: string;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
   readonly needsYou?: FerretNeedsYou;
   readonly onNavigate?: (to: string) => void;
@@ -53,6 +55,7 @@ function FerretRowView({
   ferret,
   daemon,
   active,
+  groupPath,
   needsYou,
   onNavigate,
   overlayKey,
@@ -85,110 +88,141 @@ function FerretRowView({
     setPressing,
   );
   const pinned = isPinned(ferret);
+  const suffix = folderSuffix(ferret, groupPath);
   const unreachable = linkLine(ferret, Date.now());
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
-      <RouteLink
-        aria-current={active ? 'page' : undefined}
-        aria-haspopup={openMenu === undefined ? undefined : 'menu'}
-        className="fy-sbar__session"
-        data-sbar-branch={branch === undefined ? undefined : ''}
-        data-sbar-needs-you={needsYou === undefined ? undefined : ''}
-        data-sbar-pinned={isPinned(ferret) ? '' : undefined}
-        data-sbar-pressing={pressing ? '' : undefined}
-        data-sbar-session={ferret.id}
-        data-sbar-stopped={isStopped(ferret) ? '' : undefined}
-        {...gesture}
-        ref={link}
-        title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder}`}
-        to={ferretChatHref(daemon, ferret.id)}
-        {...(onNavigate === undefined ? {} : { onNavigate })}
-      >
-        <StatusMark ferret={ferret} />
-        <span className="fy-sbar__title">
-          <span className="fy-sbar__name">{title}</span>
-          {needsYou === undefined ? null : (
-            <span aria-label={waitingWords(needsYou.count)} className="fy-sbar__unread" data-sbar-unread="" role="img">
-              {needsYou.count}
+      <div className="fy-sbar__line">
+        <RouteLink
+          aria-current={active ? 'page' : undefined}
+          aria-haspopup={openMenu === undefined ? undefined : 'menu'}
+          className="fy-sbar__session"
+          data-sbar-branch={branch === undefined ? undefined : ''}
+          data-sbar-needs-you={needsYou === undefined ? undefined : ''}
+          data-sbar-pinned={isPinned(ferret) ? '' : undefined}
+          data-sbar-pressing={pressing ? '' : undefined}
+          data-sbar-session={ferret.id}
+          data-sbar-stopped={isStopped(ferret) ? '' : undefined}
+          {...gesture}
+          ref={link}
+          title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
+          to={ferretChatHref(daemon, ferret.id)}
+          {...(onNavigate === undefined ? {} : { onNavigate })}
+        >
+          <StatusMark ferret={ferret} />
+          <span className="fy-sbar__title">
+            {/* The head: the title, its count and the question. One non-wrapping unit, so the three stay on the line together and the
+                TITLE gives way first (it ellipsizes); everything after it wraps out of the one clipped line when it does not fit. */}
+            <span className="fy-sbar__head">
+              {/* The CORE (the title and the question) never splits; the COUNT after it wraps out of the one clipped line when the title
+                  would otherwise fall under its minimum. The question is the one number-free signal, so it stays. */}
+              <span className="fy-sbar__core">
+                <span className="fy-sbar__name">{title}</span>
+                {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
+                    tooltip), the open item itself is in the Inbox. */}
+                {needsYou === undefined || needsYou.ask === '' ? null : (
+                  <span
+                    aria-label={`Waiting on you: ${needsYou.ask}`}
+                    className="fy-sbar__ask-mark"
+                    data-sbar-ask=""
+                    role="img"
+                    title={needsYou.ask}
+                  >
+                    <CircleHelp aria-hidden="true" size={14} />
+                  </span>
+                )}
+              </span>
+              {needsYou === undefined ? null : (
+                <span
+                  aria-label={waitingWords(needsYou.count)}
+                  className="fy-sbar__unread"
+                  data-sbar-unread=""
+                  role="img"
+                >
+                  {needsYou.count}
+                </span>
+              )}
             </span>
-          )}
-          <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
-        </span>
-        <span className="fy-sbar__detail" data-sbar-detail="">
-          {needsYou === undefined || needsYou.ask === '' ? null : (
-            <span className="fy-sbar__sub fy-sbar__ask" data-sbar-ask="">
-              {needsYou.ask}
-            </span>
-          )}
-          {unreachable === undefined ? null : (
-            <span className="fy-sbar__sub" data-sbar-link-line="">
-              {unreachable}
-            </span>
-          )}
-          {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
-              slashes reading left to right inside it. */}
-          <span className="fy-sbar__dir" data-sbar-dir="">
-            <bdi>{ferretDirectory(ferret)}</bdi>
+            <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
+            {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
+                `minPercent` (a tiny chip when a window runs high); below it the number lives in the info pane. */}
+            {ferret.runtime === undefined ? null : (
+              <span className="fy-sbar__marks" data-sbar-marks="">
+                <PanelSlot
+                  daemon={daemon}
+                  props={
+                    {
+                      ferret: ferret.id,
+                      runtime: ferret.runtime,
+                      minPercent: QUOTA_CHIP_FROM_PERCENT,
+                      ...(ferret.login === undefined ? {} : { login: ferret.login }),
+                    } satisfies FerretListRowMarkSlotProps
+                  }
+                  slot={FERRET_LIST_ROW_MARK_SLOT}
+                  subject={ferret.id}
+                />
+              </span>
+            )}
+            {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
+                slashes reading left to right inside it. Drawn only when it is not the group's own folder. */}
+            {suffix === null ? null : (
+              <span className="fy-sbar__dir" data-sbar-dir="" title={ferret.folder}>
+                <bdi>{suffix}</bdi>
+              </span>
+            )}
           </span>
-          {/* Marks other plugins own (Usage: the account's quota) are drawn through the slot Ferrets offers. */}
-          {ferret.runtime === undefined ? null : (
-            <span className="fy-sbar__marks" data-sbar-marks="">
-              <PanelSlot
-                daemon={daemon}
-                props={
-                  {
-                    ferret: ferret.id,
-                    runtime: ferret.runtime,
-                    ...(ferret.login === undefined ? {} : { login: ferret.login }),
-                  } satisfies FerretListRowMarkSlotProps
-                }
-                slot={FERRET_LIST_ROW_MARK_SLOT}
-                subject={ferret.id}
-              />
+          {/* A machine that cannot be reached is the one thing a row says on a second line: it is rare, and it is why the row's
+              ferret does nothing. */}
+          {unreachable === undefined ? null : (
+            <span className="fy-sbar__detail" data-sbar-detail="">
+              <span className="fy-sbar__sub" data-sbar-link-line="">
+                {unreachable}
+              </span>
             </span>
           )}
-        </span>
-      </RouteLink>
-      {branch === undefined ? null : (
-        <button
-          aria-expanded={branch.open}
-          aria-label={`${branch.open ? 'Hide' : 'Show'} ${branch.count} sub-${branch.count === 1 ? 'ferret' : 'ferrets'} of ${title}`}
-          className="fy-sbar__branch"
-          data-sbar-branch-toggle=""
-          onClick={branch.toggle}
-          type="button"
-        >
-          {branch.open ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}
-          <span>{branch.count}</span>
-        </button>
-      )}
-      {onPin === undefined ? null : (
-        <button
-          aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
-          aria-pressed={pinned}
-          className="fy-sbar__pin"
-          data-sbar-pin=""
-          onClick={() => onPin(!pinned)}
-          type="button"
-        >
-          <Pin aria-hidden="true" size={14} />
-        </button>
-      )}
-      {openMenu === undefined ? null : (
-        <button
-          aria-haspopup="menu"
-          aria-label={`Actions for ${title}`}
-          className="fy-sbar__more"
-          data-sbar-more=""
-          onClick={event => {
-            const box = event.currentTarget.getBoundingClientRect();
-            ask(box.left, box.bottom, 'mouse');
-          }}
-          type="button"
-        >
-          ⋯
-        </button>
-      )}
+        </RouteLink>
+        {branch === undefined ? null : (
+          <button
+            aria-expanded={branch.open}
+            aria-label={`${branch.open ? 'Hide' : 'Show'} ${branch.count} sub-${branch.count === 1 ? 'ferret' : 'ferrets'} of ${title}`}
+            className="fy-sbar__branch"
+            data-sbar-branch-toggle=""
+            data-sbar-digits={branch.count > 99 ? 3 : String(branch.count).length}
+            onClick={branch.toggle}
+            type="button"
+          >
+            {branch.open ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}
+            <span>{branch.count > 99 ? '99+' : branch.count}</span>
+          </button>
+        )}
+        {onPin === undefined ? null : (
+          <button
+            aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`}
+            aria-pressed={pinned}
+            className="fy-sbar__pin"
+            data-sbar-pin=""
+            onClick={() => onPin(!pinned)}
+            type="button"
+          >
+            <Pin aria-hidden="true" size={14} />
+          </button>
+        )}
+        {openMenu === undefined ? null : (
+          <button
+            aria-haspopup="menu"
+            aria-label={`Actions for ${title}`}
+            className="fy-sbar__more"
+            data-sbar-more=""
+            onClick={event => {
+              const box = event.currentTarget.getBoundingClientRect();
+              ask(box.left, box.bottom, 'mouse');
+            }}
+            type="button"
+          >
+            ⋯
+          </button>
+        )}
+      </div>
       {branch?.open === true && children !== undefined ? <ul className="fy-sbar__children">{children}</ul> : null}
     </li>
   );
@@ -207,6 +241,7 @@ export function sameRow(before: FerretRowProps, after: FerretRowProps): boolean 
     before.ferret === after.ferret &&
     before.daemon === after.daemon &&
     before.active === after.active &&
+    before.groupPath === after.groupPath &&
     before.needsYou === after.needsYou &&
     before.overlayKey === after.overlayKey &&
     (before.onPin === undefined) === (after.onPin === undefined) &&

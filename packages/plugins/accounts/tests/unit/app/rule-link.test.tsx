@@ -26,7 +26,7 @@ import {
 import { SignInRulesSurface } from '../../../app/features/secure-copy/sign-in-rules-surface.tsx';
 import half from '../../../app/index.ts';
 import { RULE_LINKED_ELSEWHERE_WORDS, RULE_LINKED_STAGE_GONE_WORDS, RuleLinkHold } from '../../../app/lib/rule-link.ts';
-import { agendaDeepLinkFragment, ruleDeepLink, ruleDeepLinkFromFragment } from '../../../contract/routes/index.ts';
+import { ruleDeepLink, ruleDeepLinkFromFragment } from '../../../contract/routes/index.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { ruleClient } from '../../support/app/sign-in-rule-client.ts';
 import { machineStage, ruleList, STAGE_ID } from '../../support/app/sign-in-rule-fixtures.ts';
@@ -217,9 +217,13 @@ describe('the #rules link', () => {
   });
 });
 
+/** An `#agenda/<id>?session=…&machine=…` link, as the shell's keyed grammar spells it (no builder is left in Accounts' contract). */
+const agendaLink = (id: string, sessionId: string, machine: string): string =>
+  `#agenda/${encodeURIComponent(id)}?${new URLSearchParams({ session: sessionId, machine }).toString()}`;
+
 describe('the #agenda link Accounts prints', () => {
-  it('the real builder’s output is the keyed #agenda fragment the shell strips whole and holds, whole, for Agenda', async () => {
-    const fragment = agendaDeepLinkFragment('A8', 'sess-1', B as never);
+  it('an agenda link in the documented grammar is the keyed #agenda fragment the shell strips whole and holds, whole, for Agenda', async () => {
+    const fragment = agendaLink('A8', 'sess-1', B as never);
     const harness = deviceViewHarness({
       plugin: 'agenda',
       fragments: [{ form: 'keyed', key: 'agenda' }],

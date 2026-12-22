@@ -58,11 +58,6 @@ describe('the file of installs', () => {
     should(RegistryInstallRecordSchema.safeParse(record).success).be.true();
   });
 
-  it('reads a stored record without a source tag as the original registry case', () => {
-    const { source: _source, ...provenance } = record.provenance;
-    should(RegistryInstallRecordSchema.parse({ ...record, provenance }).provenance).deepEqual(record.provenance);
-  });
-
   it('reads a full state with a publisher, a pin and a revision', () => {
     const state = {
       schemaVersion: 1,

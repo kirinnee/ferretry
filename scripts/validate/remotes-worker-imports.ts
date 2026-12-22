@@ -1,7 +1,7 @@
 /**
  * The worker program (`fyw`, `packages/plugins/remotes/agent/`) is a standalone process on another machine, not a plugin half, and
  * it must run the SAME pairing client the browser runs and read the SAME relay advertisement: a copy of either would be a second
- * reading of one protocol. So it may import exactly two leaf entries, each its owner's published seam for it, and nothing else of
+ * reading of one protocol. So it may import exactly three leaf entries, each its owner's published seam for it, and nothing else of
  * another package. Its integration proof drives the real rendezvous and Access's real pairing service, through exactly the
  * private fixtures named below (the same pattern as `move-relay-imports.ts`); no product half gains an edge.
  */
@@ -10,6 +10,7 @@ import type { ImportEdge } from '../gen/lib/imports.ts';
 
 const PROGRAM_SEAMS: ReadonlySet<string> = new Set([
   '@ferretry/app/pair-client',
+  '@ferretry/kernel/worker',
   '@ferretry/plugin-connections/discovery',
 ]);
 

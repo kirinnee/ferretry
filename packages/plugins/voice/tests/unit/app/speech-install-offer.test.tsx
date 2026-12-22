@@ -3,6 +3,9 @@ import type { VoiceEngineView } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * Talk on a machine with no speech: the sentence above the composer OFFERS the install (the same route Settings uses), shows
@@ -26,7 +29,7 @@ const view = (patch: Partial<VoiceEngineView> = {}): VoiceEngineView => ({
   ...patch,
 });
 
-const settle = (ms = 1_300): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const settle = (ms = 1_300): Promise<void> => clockWait(ms);
 
 const rig = (answers: (route: string) => unknown) => {
   const calls: string[] = [];

@@ -285,3 +285,23 @@
     min-height: 44px;
   }
 }
+
+/* THE QUEUE TAB: two sections, Outbox and Inbox. Each is a heading with its count, a one-line hint, then its rows or ONE line
+   saying it holds nothing. */
+.fy-queue-section-title {
+  min-width: 0;
+  font-size: var(--text-md, 1rem);
+  font-weight: var(--weight-strong, 600);
+}
+.fy-queue-section-hint {
+  margin: 0;
+  padding: var(--gap-xs, 4px) 0 var(--gap-sm, 6px);
+  color: var(--muted);
+  font-size: var(--text-sm, 0.875rem);
+}
+.fy-queue-empty-line {
+  margin: 0;
+  padding: var(--gap-sm, 6px) 0;
+  color: var(--muted);
+  font-size: var(--text-sm, 0.875rem);
+}

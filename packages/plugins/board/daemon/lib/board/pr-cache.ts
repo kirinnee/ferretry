@@ -3,20 +3,9 @@
  *
  * GitHub owns a PR's state, its checks, its merge and the release it first shipped in. The task keeps a
  * labelled projection of them on each link (`polledAt`), and only the daemon's watcher writes it. One call
- * here is ONE write: the cache, the automatic links, the notes and the lane moves those facts trigger land
- * together, so a crash can never leave a merged PR cached on a task that did not move.
+ * here is ONE write: the cache, the automatic links and the notes land together. A task's stage is moved by the Work
+ * wiring from what this write cached (`work/github-moves.ts`), never by a lane trigger here.
  *
- * - **Triggers fire on a change, in the order a PR lives them.** Then every poll RECONCILES the task
- *   ({@link reconcileFacts}): whatever the cached facts say of its PRs, the task is caught up to it, so a
- *   task can never sit behind its own PR because an event was missed (the daemon was off, the task was
- *   refiled after the merge, the PR was linked late). A task SENT BACK after its PR merged stays back, and
- *   that merge is spent for its release too (`lane-facts.ts`); a forward move by hand masks nothing.
- *   `release.running` reads this machine's version.
- * - **Forward only, on an edge (&F6753).** Every move goes through {@link triggerMove}, which refuses a move back and
- *   records "… while blocked by &F18" when a dependency had not shipped: reality wins over the gate (§2.7). A trigger
- *   fires only when the link's cached state CHANGED, and not when a person or ferret SENT it back after the event
- *   (a merge is dated `mergedAt`, a release its `at`, the rest the poll). The reconcile after it is forward-only too, so
- *   a poll that learned nothing moves nothing.
  * - **A PR closed unmerged** moves nothing: it adds a note and asks the watcher to nudge the task's ferret.
  *   CI going red moves nothing either; the task shows it, and its ferret is nudged once. Who that is — the
  *   assignee, else the nearest live lead — is decided where the message is sent (`notice-route.ts`).
@@ -26,7 +15,6 @@ import {
   type Task,
   type TaskId,
   formatTaskRef,
-  type LaneTrigger,
   type PrChangeKind,
   type PrChecks,
   type PrLink,
@@ -35,10 +23,9 @@ import {
   linkedUnder,
   prCoversSpec,
 } from '../../../contract/index.ts';
-import { lastSentBackMs, mergedBefore } from './lane-facts.ts';
-import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
+import { type TaskContext, requireStanding, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
-import { prHistory, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
+import { prHistory, provisionalPr, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
 
 /**
  * How often an unchanged OPEN PR's `polledAt` is rewritten. A poll that learns nothing new does not write the
@@ -79,8 +66,6 @@ export interface PrUpdate {
   readonly observed: readonly PrObservation[];
   /** The first release found containing a merged PR's merge commit. Ignored where one is already cached. */
   readonly releases: readonly { readonly url: string; readonly releasedIn: ReleasedIn }[];
-  /** This daemon's own version, for `release.running`; `null` when it cannot be read as a version. */
-  readonly runningVersion: string | null;
 }
 
 /** A message the watcher queues about a task; WHO gets it is the sender's call (`notice-route.ts`). */
@@ -134,21 +119,8 @@ const unpolled = (url: string): PrLink | null => {
       };
 };
 
-/** The order a PR lives its triggers in, so one poll that saw several moves the task forward through them. */
-const TRIGGER_ORDER: readonly LaneTrigger[] = ['pr.opened', 'pr.ready', 'ci.green', 'pr.merged', 'release.published'];
-
-interface PendingTrigger {
-  readonly trigger: LaneTrigger;
-  readonly reason: string;
-  /** When the fact happened: GitHub's own date where it gave one, else this poll. */
-  readonly atMs: number;
-  /** For a release: when the PR it shipped was merged, so a merge from before a send-back is not news. */
-  readonly mergedAt?: string | null;
-}
-
 interface LinkChange {
   readonly link: PrLink;
-  readonly triggers: readonly PendingTrigger[];
   readonly closedUnmerged: boolean;
   readonly turnedRed: boolean;
 }
@@ -225,44 +197,15 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
   const changed = factsDiffer(pr, facts);
   const relabel = observed !== undefined && stale && facts.state === 'open';
   const link = changed || relabel ? { ...facts, polledAt: now } : pr;
-  const name = `PR #${pr.number}`;
-  const triggers: PendingTrigger[] = [];
-  const polled = Date.parse(now);
-  const dated = (date: string | null | undefined): number => {
-    const parsed = date === null || date === undefined ? Number.NaN : Date.parse(date);
-    return Number.isNaN(parsed) ? polled : parsed;
-  };
-  const wasOpen = pr.state === 'open';
-  if (link.state === 'open' && !wasOpen)
-    triggers.push({ trigger: 'pr.opened', reason: `${name} opened`, atMs: polled });
-  if (link.state === 'open' && !link.draft && (!wasOpen || pr.draft)) {
-    triggers.push({ trigger: 'pr.ready', reason: `${name} ready for review`, atMs: polled });
-  }
-  if (link.state === 'open' && link.checks === 'passing' && pr.checks !== 'passing') {
-    triggers.push({ trigger: 'ci.green', reason: `${name} checks passed`, atMs: polled });
-  }
-  if (link.state === 'merged' && pr.state !== 'merged')
-    triggers.push({ trigger: 'pr.merged', reason: `${name} merged`, atMs: dated(link.mergedAt) });
-  if (link.releasedIn !== null && pr.releasedIn === null) {
-    triggers.push({
-      trigger: 'release.published',
-      reason: `${name} released in ${link.releasedIn.version}`,
-      atMs: dated(link.releasedIn.at),
-      mergedAt: link.mergedAt,
-    });
-  }
   return {
     link,
-    triggers,
     closedUnmerged: link.state === 'closed' && pr.state !== 'closed',
     turnedRed: link.state === 'open' && link.checks === 'failing' && pr.checks !== 'failing',
   };
 };
 
 /**
- * One poll applied to one task, by the daemon: the automatic links, the refreshed cache, the notes, and
- * every lane move those facts trigger, in the order a PR lives them (opened, ready, checks, merged,
- * released), then the reconcile that puts the task where its facts say (running here included).
+ * One poll applied to one task, by the daemon: the automatic links, the refreshed cache and the notes.
  * `task: null` when nothing changed.
  */
 export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext): PrUpdateOutcome => {
@@ -285,7 +228,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
         next,
         {
           type: 'note',
-          text: `PR #${String(again.row.number)} linked again automatically for spec version ${String(next.work?.spec?.version ?? 1)}: ${candidate.because}`,
+          text: `PR #${String(again.row.number)} linked again automatically for spec version ${String(next.work.spec?.version ?? 1)}: ${candidate.because}`,
         },
         context,
       );
@@ -306,12 +249,31 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   // A row linked again for the spec that stands whose PR GitHub says merged BEFORE that link is the older version's merge: it is
   // dropped (the older row keeps the record), never counted as the revised spec's build.
   const allChanges = polled.filter(change => {
+    // A row linked again for the revised spec must come from the branch the task keeps: a poll that names another branch removes it
+    // (the older version's row stays as the record), so that PR's merge or checks never reach this spec's build.
+    const kept = next.links.branch;
+    if (
+      change.link.reassociatedAt !== undefined &&
+      change.link.headRefName !== undefined &&
+      kept !== null &&
+      change.link.headRefName !== kept
+    ) {
+      next = withEvent(
+        next,
+        {
+          type: 'note',
+          text: `PR #${String(change.link.number)} was opened from ${change.link.headRefName}, not the task's kept branch ${kept}: it is not linked again for spec version ${String(next.work?.spec?.version ?? 1)}`,
+        },
+        context,
+      );
+      return false;
+    }
     if (!staleRelink(change.link)) return true;
     next = withEvent(
       next,
       {
         type: 'note',
-        text: `PR #${String(change.link.number)} merged before it was linked again for spec version ${String(next.work?.spec?.version ?? 1)}, so it cannot build the revised spec: link the PR that carries it`,
+        text: `PR #${String(change.link.number)} merged before it was linked again for spec version ${String(next.work.spec?.version ?? 1)}, so it cannot build the revised spec: link the PR that carries it`,
       },
       context,
     );
@@ -319,7 +281,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   });
   const prs = allChanges.map(change => change.link);
   // Every row is kept fresh (it is the record), but only the PRs of the spec that stands nudge, trigger and move the task.
-  const changes = allChanges.filter(change => prCoversSpec(change.link, next.work));
+  const changes = allChanges.filter(change => prCoversSpec(change.link, next.work) && !provisionalPr(change.link));
   const linksChanged = prs.length !== prHistory(next).length || prs.some((pr, index) => pr !== prHistory(next)[index]);
   if (linksChanged) next = { ...next, links: { ...next.links, prs } };
   const nudges: PrNudge[] = [];
@@ -339,17 +301,5 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
       });
     }
   }
-  const triggers = changes
-    .flatMap(change => change.triggers)
-    .toSorted((left, right) => TRIGGER_ORDER.indexOf(left.trigger) - TRIGGER_ORDER.indexOf(right.trigger));
-  const sentBack = lastSentBackMs(task);
-  for (const pending of triggers) {
-    if (sentBack !== null && pending.atMs <= sentBack) continue;
-    if (pending.trigger === 'release.published' && mergedBefore(pending.mergedAt, sentBack)) continue;
-    next = triggerMove(next, pending.trigger, pending.reason, context) ?? next;
-  }
-  next =
-    reconcileFacts(next, { ...context, runningVersion: update.runningVersion ?? context.runningVersion ?? null }) ??
-    next;
   return { task: next === task ? null : next, nudges };
 };

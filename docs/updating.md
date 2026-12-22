@@ -304,9 +304,23 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 6. restarts and health-checks; on failure renames `*.previous` back; only after the new daemon serves does it mark the update **committed**.
 
 **A stopped daemon stays stopped.** To prove its new executable serves, the updater launches it directly once in its own empty temporary
-`FY_HOME`, with a temporary user home and an OS-assigned loopback port. It installs no service, disables discovery and update checks,
+`FY_HOME`, with a temporary user home and an OS-assigned loopback port (`FY_PORT=0`; the daemon rejects `--port 0`). It installs no service, disables discovery and update checks,
 and waits for the same `/healthz` answer as the normal restart path. It stops that probe and removes its home before committing.
 The owner's home, configuration, listener and stopped state are untouched. A failed probe restores the previous binaries and says why.
+The probe is the updater's own child. The updater closes its private stdin pipe to ask it to stop, then waits for its exit before committing or restarting
+anything. The probe sends SIGTERM only to itself, with the kernel's bounded stop. The updater never sends TERM or KILL by PID (Bun's waiter can reap a child
+before JavaScript observes its exit). Cleanup waits for the child's exit promise: a signal exit can leave Bun's `exitCode` null even after the process ended.
+If the probe has not stopped after five seconds, the update fails, keeps its home and says to let it exit before retrying.
+An updater killed during the probe cannot clean up after itself, so the probe daemon
+is started with `FY_EXIT_WITH_PARENT=<updater pid>` and ends itself (the same SIGTERM a stop uses) once its parent is no longer that process: the OS reparents a child whose
+parent died, so there is no pid lookup to go wrong. Probe homes live in a private `fy-p-<uid>` folder the updater makes and checks without following links
+(its own, a real folder, closed to others). The probe and state folder names are short so a normal macOS temporary path fits the local socket's path limit.
+A file, a link, an unwritable private folder (including mode `0500`) or any other unusable entry on that name is left alone
+and the probe uses a fresh private folder instead. Each home holds a
+`probe.json` marker (the updater's pid and, once started, the probe's). The next update sweeps only that folder, and removes a home only when the marker proves BOTH the updater and
+the probe gone: a live pid, a marker that cannot be read or understood, a marker with an unknown probe PID (`probe: null`), or a pid it may not judge keeps the home.
+Only an absent marker ages out after ten minutes: spawning happens only after the initial marker is published. An unknown-PID marker can therefore leave a small
+folder indefinitely. A probe whose event loop is paused or hung cannot read EOF or run its parent watch; its home stays until its recorded PID is proved gone.
 
 Every required binary, including each installed worker component, must be present in the archive before staging begins. Activation records a
 durable `.update-transaction.json` undo journal before touching live paths. A rename failure restores the complete old set within that attempt. Rollback itself records its intent before restoring anything. A prior committed generation's journal is removed before its backups
@@ -319,7 +333,9 @@ new download), and the backups of an uncommitted activation are never discarded.
 the journal becomes **restored**: the old files are back, but the running daemon may still be the new one. Under the same lock, recovery
 uses the original daemon's running state and state-home path, durably recorded before activation can stop anything. If it was running,
 recovery starts or restarts that home's daemon through the normal lifecycle and checks it reports the restored version before clearing
-the journal or looking up a release. If it was stopped, recovery leaves it stopped. A failure leaves `restored` for the next invocation.
+the journal or looking up a release. If it was stopped, recovery leaves it stopped, **unless** a daemon is running that reports another version than the restored one: the owner started it
+from the build that never proved itself, so recovery restarts it on the restored set and says so. A failure leaves `restored` for the next invocation and
+says how to get out for the journal's recorded home (`FY_HOME=<that home> fy daemon logs`, then `FY_HOME=<that home> fy daemon restart` until it reports the restored version), then run `fy update` again; that retry finishes once the recorded home already reports the restored version and restarts nothing.
 Recovery restores a previously running daemon even if the owner deliberately stopped it after the crash: the journal preserves the
 state before the interrupted update, and cannot distinguish a later owner stop from that interruption; the command says so before starting it.
 Journals from earlier builds of this change without that field retain the health-probe behavior: restart only if a daemon answers now.

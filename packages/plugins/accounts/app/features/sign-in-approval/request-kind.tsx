@@ -47,6 +47,7 @@ import {
 import type { AccountsClient } from '../../shell.tsx';
 import { listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/accounts-api.ts';
 import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
+import { CopySaveHost } from './copy-save-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
@@ -101,6 +102,8 @@ function draw(
         <PhoneApprovalHost approvalId={ref.id} client={client} ferret={ferret} onDone={hooks.onDone} />
       ) : ref.kind === 'recipe-proposal' ? (
         <RecipeProposalHost client={client} onDone={hooks.onDone} proposal={ref.proposal} signIn={ref.signIn} />
+      ) : ref.kind === 'copy-save' ? (
+        <CopySaveHost client={client} onDone={hooks.onDone} saveId={ref.id} />
       ) : (
         <TwoFactorSeedHost
           client={client}

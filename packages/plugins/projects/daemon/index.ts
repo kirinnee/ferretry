@@ -1,3 +1,4 @@
+import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -19,8 +20,7 @@ import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
-import { machineScan, reposRoutes } from './features/repos/index.ts';
-import { rescanJob } from './features/repos/boot-rescan.ts';
+import { reposRoutes } from './features/repos/index.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
@@ -88,13 +88,12 @@ export const implementProjects = (
       // The folders ferrets ran in come from the ferret list HERE, so the one suggestion predicate judges them like every other source.
       const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser, async () =>
         ((await ferretsPort()?.list()) ?? [])
+          .filter(hasLocalFolder)
           .map(ferret => ({ folder: ferret.folder, lastActivity: ferret.stateAt }))
           .toSorted((a, b) => Date.parse(b.lastActivity) - Date.parse(a.lastActivity)),
       );
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
-      // Projects set up before a repository row held every clone and git directory get them once at boot, not when a list is opened.
-      rescanJob(kernel, registry, repoScan ?? machineScan(kernel, machine), id => files.refresh.registered(id));
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
@@ -153,14 +152,25 @@ export const implementProjects = (
               () => registry.list(),
               input,
               folder => machine.gitCommonDirectory(folder),
+              () => machine.home(),
             ),
-          'launch.roots:projects': launchRoots(registry, id =>
-            kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+          'launch.roots:projects': launchRoots(
+            registry,
+            id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+            folder => machine.gitCommonDirectory(folder),
+            () => machine.home(),
           ),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },
-        provides: { projects: projectsPort(registry, kernel.config) },
+        provides: {
+          projects: projectsPort(
+            registry,
+            kernel.config,
+            folder => machine.gitCommonDirectory(folder),
+            () => machine.home(),
+          ),
+        },
       };
     },
   });

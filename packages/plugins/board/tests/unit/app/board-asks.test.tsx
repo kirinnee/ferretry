@@ -8,16 +8,7 @@ import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { boardRuntimeOf } from '../../../app/views/runtime.ts';
 import { AsksList } from '../../../app/views/detail/board-detail-sections.tsx';
-import {
-  boardTask,
-  CHILD,
-  fakeEnvironment,
-  fakePort,
-  flush,
-  laneSetFor,
-  laptop,
-  workstation,
-} from './board-support.ts';
+import { boardTask, CHILD, fakeEnvironment, fakePort, flush, laptop, workstation } from './board-support.ts';
 
 const LEAD = 'mvuc7tsf-0c3d50df';
 const names = (ferret: string): string => (ferret === LEAD ? 'Denisha' : ferret.slice(0, 6));
@@ -139,7 +130,7 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     const reads: string[] = [];
     let current = snapshot({ items: [open('A1', { blockingNow: true })], resolved: [resolved('A7', 'F3')] });
     const port = fakePort({
-      card: async (_daemon, id) => ({ card: id === 'F3' ? asked : quiet, laneSet: laneSetFor() }),
+      card: async (_daemon, id) => ({ card: id === 'F3' ? asked : quiet }),
       agenda: async (_daemon, ferret) => {
         reads.push(ferret);
         return current;

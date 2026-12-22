@@ -389,6 +389,7 @@ describe('the fleet catalogue mount', () => {
       files: [{ path: '../../../../config/x.yaml', content: 'owned' }],
       profile: 'work',
       installedFrom: {
+        source: 'registry',
         publisher: `fy_daemon_${'p'.repeat(43)}`,
         publisherName: 'trusted',
         registryId: `cat_${'c'.repeat(22)}`,

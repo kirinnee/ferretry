@@ -2,7 +2,7 @@ import type { GrantMissReason, LoginFieldRole, SignInId } from '../../../contrac
 import { SECOND_FACTOR_WINDOW_MS } from '../vault-inputs.ts';
 
 /**
- * USES, ATTEMPTS AND THE RATE LIMIT of grant fills (docs/input-requests.md, "Task plan fills", "Standing rule fills").
+ * USES, ATTEMPTS AND THE RATE LIMIT of grant fills (docs/input-requests.md, "Standing rule fills").
  * ONE instance, shared by every grant source (plan lines and standing rules), so the rate counts both. In memory: a
  * restart forgets the attempts, pins and rate; a standing rule's count of uses is the rule service's, on disk.
  *

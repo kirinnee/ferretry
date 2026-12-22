@@ -27,10 +27,13 @@
  * inside a tap, and the panel that plays the machine's reply voice starts later. It is handed to the panel through the store.
  */
 import { AudioLines, Mic, MicOff, Square, Volume2, VolumeX } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { TalkWaveform } from './talk-waveform.tsx';
-import { VOICE_MODE_HINT_STORAGE_KEY } from '../lib/storage-names.ts';
+import { hintSeen, rememberHint } from '../lib/voice-mode/talk-hint.ts';
+import type { CallBoard } from '../features/call/call-board.ts';
+import { useOneCall } from '../features/call/use-one-call.tsx';
+import { LockMark } from '../features/speaker-lock/lock-mark.tsx';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { beginVoiceMode } from './begin-talk.ts';
@@ -41,25 +44,10 @@ export interface VoiceModeButtonProps {
   readonly ferretId: string;
   readonly store: VoiceModeStore;
   readonly client: VoicePluginClient;
+  /** The page's call board and the machine this composer is on. */
+  readonly call?: { readonly board: CallBoard; readonly daemon: string };
   /** A suite supplies its own sound output; the page uses the browser's. */
   readonly createPlayer?: () => ReplyPlayer;
-}
-
-/** Has this device already dismissed the hint? A denied or absent storage reads as "not yet": the hint then shows once per load. */
-function hintSeen(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(VOICE_MODE_HINT_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function rememberHint(): void {
-  try {
-    globalThis.localStorage?.setItem(VOICE_MODE_HINT_STORAGE_KEY, '1');
-  } catch {
-    // Storage denied (private mode, quota): the hint is gone for this page load only.
-  }
 }
 
 /** What a screen reader is told when the state changes (nothing visible says it: the waveform and the toggles are the picture). */
@@ -83,6 +71,7 @@ export function VoiceModeButton({
   ferretId,
   store,
   client,
+  call,
   createPlayer = createVoiceModePlayer,
 }: VoiceModeButtonProps) {
   const state = useVoiceMode(store, ferretId);
@@ -92,7 +81,18 @@ export function VoiceModeButton({
   const [cue, setCue] = useState(false);
   const reader = useReadAloudController();
   const phase = talkPhaseOf(state.active, state.status, state.muted);
-  const press = async (): Promise<void> => {
+  useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
+  const begin = async (): Promise<void> => {
+    setChecking(true);
+    try {
+      await beginVoiceMode({ store, ferretId, client, createPlayer });
+    } finally {
+      setChecking(false);
+    }
+  };
+  // One call at a time: another ferret's call is asked about first.
+  const { start, ask } = useOneCall({ board: call?.board, ferretId, store, begin: () => void begin() });
+  const press = (): void => {
     // STOP: ends the listening AND the speaking, whichever voice is being heard.
     if (state.active) {
       reader.stop('person');
@@ -105,18 +105,14 @@ export function VoiceModeButton({
       setHint(false);
       rememberHint();
     }
-    setChecking(true);
-    try {
-      await beginVoiceMode({ store, ferretId, client, createPlayer });
-    } finally {
-      setChecking(false);
-    }
+    start();
   };
   if (state.active) {
     return (
       // biome-ignore lint/a11y/useSemanticElements: a fieldset brings a legend and form styling to a row of four buttons; the group role names the row
       <div aria-label="Voice mode" className="fy-voice-talk-group" data-voice-mode-controls="" role="group">
         <TalkWaveform ferretId={ferretId} store={store} />
+        <LockMark ferretId={ferretId} />
         <Button
           aria-label="Mute mic"
           aria-pressed={state.muted}
@@ -150,7 +146,7 @@ export function VoiceModeButton({
           className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"
           data-voice-mode-start=""
           data-voice-phase={phase}
-          onClick={() => void press()}
+          onClick={press}
           size="sm"
           title={`${state.status.sentence} Tap to stop.`}
           type="button"
@@ -165,29 +161,32 @@ export function VoiceModeButton({
     );
   }
   return (
-    <Button
-      aria-label="Start voice mode"
-      className="fy-voice-talk min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"
-      data-voice-mode-start=""
-      data-voice-phase="idle"
-      disabled={checking}
-      onBlur={() => setCue(false)}
-      onClick={() => void press()}
-      // A touch is a press, not a hover; a Tab keyup lands on the element the focus just moved to, a script's focus() has none.
-      onKeyUp={event => event.key === 'Tab' && setCue(true)}
-      onPointerEnter={event => setCue(event.pointerType !== 'touch')}
-      onPointerLeave={() => setCue(false)}
-      size="sm"
-      title="Voice mode: talk hands-free"
-      type="button"
-      variant="ghost"
-    >
-      <AudioLines aria-hidden="true" className="shrink-0" size={18} />
-      {hint && cue ? (
-        <span aria-hidden="true" className="fy-voice-hint" data-voice-hint="">
-          Talk to this ferret
-        </span>
-      ) : null}
-    </Button>
+    <>
+      {ask}
+      <Button
+        aria-label="Start voice mode"
+        className="fy-voice-talk min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"
+        data-voice-mode-start=""
+        data-voice-phase="idle"
+        disabled={checking}
+        onBlur={() => setCue(false)}
+        onClick={press}
+        // A touch is a press, not a hover; a Tab keyup lands on the element the focus just moved to, a script's focus() has none.
+        onKeyUp={event => event.key === 'Tab' && setCue(true)}
+        onPointerEnter={event => setCue(event.pointerType !== 'touch')}
+        onPointerLeave={() => setCue(false)}
+        size="sm"
+        title="Voice mode: talk hands-free"
+        type="button"
+        variant="ghost"
+      >
+        <AudioLines aria-hidden="true" className="shrink-0" size={18} />
+        {hint && cue ? (
+          <span aria-hidden="true" className="fy-voice-hint" data-voice-hint="">
+            Talk to this ferret
+          </span>
+        ) : null}
+      </Button>
+    </>
   );
 }

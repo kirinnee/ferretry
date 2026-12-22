@@ -5,6 +5,26 @@ import { CodexTranscriptParser } from '../../../daemon/reader/lib/transcript/cod
 import fixture from '../../fixtures/transcript/codex.jsonl' with { type: 'text' };
 
 describe('CodexTranscriptParser', () => {
+  it('should mark a thread_settings_applied record as a checkpoint that names no turn', () => {
+    // Arrange
+    const subject = new CodexTranscriptParser();
+
+    // Act
+    const actual = subject.parseRecord({
+      type: 'event_msg',
+      payload: {
+        type: 'thread_settings_applied',
+        thread_settings: { model: 'gpt-synthetic', reasoning_effort: 'high' },
+      },
+    });
+
+    // Assert
+    should(actual.events).containDeep([
+      { kind: 'settings', checkpoint: true, settings: { model: 'gpt-synthetic', reasoningEffort: 'high' } },
+    ]);
+    should(actual.events[0]).not.have.property('turnId', 'x');
+  });
+
   it('should normalize the synthetic fixture into the common event model', () => {
     // Arrange
     const subject = new CodexTranscriptParser();
@@ -186,7 +206,10 @@ describe('CodexTranscriptParser', () => {
         type: 'event_msg',
         payload: {
           type: 'token_count',
-          info: { last_token_usage: { input_tokens: 0, output_tokens: 0 }, model_context_window: 128_000 },
+          info: {
+            last_token_usage: { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, reasoning_output_tokens: 0 },
+            model_context_window: 128_000,
+          },
         },
       }),
     ];
@@ -631,5 +654,6 @@ describe('CodexTranscriptParser', () => {
     should(settings.events).containDeep([
       { kind: 'settings', turnId: 'turn-settings', settings: { model: 'gpt-synthetic', reasoningEffort: 'xhigh' } },
     ]);
+    should(settings.events[0]).not.have.property('checkpoint');
   });
 });

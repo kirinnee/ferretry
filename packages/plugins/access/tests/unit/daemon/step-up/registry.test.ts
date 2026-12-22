@@ -603,7 +603,7 @@ describe("StepUpRegistry stored proof (a standing rule's kept assertion, invaria
     // Act + Assert — every fresh claim, and every check a step-up answers, sees nothing
     // @ts-expect-error — a stored-proof act is claimed only as a stored proof
     should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.approveSignInRule, RULE)).be.false();
-    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.approveTaskPlan, RULE)).be.false();
+    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.approvePasteRule, RULE)).be.false();
     should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.addTwoFactorKey, RULE)).be.false();
     should(registry.claimFresh(phone, NOW)).be.false();
     should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.addDevice)).be.false();
@@ -616,7 +616,7 @@ describe("StepUpRegistry stored proof (a standing rule's kept assertion, invaria
   it("should never let claimStoredProof take another act's proof, nor a step-up", () => {
     // Arrange — a bound proof for a spent act on the same subject, and a fresh step-up on another tab
     const registry = openRegistry();
-    registry.grantBound(phone, NOW, STEP_UP_ACTS.approveTaskPlan, RULE);
+    registry.grantBound(phone, NOW, STEP_UP_ACTS.approvePasteRule, RULE);
     registry.grant(phoneOtherTab, NOW, true);
 
     // Act + Assert
@@ -625,9 +625,9 @@ describe("StepUpRegistry stored proof (a standing rule's kept assertion, invaria
       registry.claimStoredProof(phoneOtherTab, NOW, STEP_UP_ACTS.approveSignInRule, RULE, CHALLENGE),
     ).be.undefined();
     // @ts-expect-error — only a stored-proof act is ever answered
-    should(registry.claimStoredProof(phone, NOW, STEP_UP_ACTS.approveTaskPlan, RULE, CHALLENGE)).be.undefined();
+    should(registry.claimStoredProof(phone, NOW, STEP_UP_ACTS.approvePasteRule, RULE, CHALLENGE)).be.undefined();
     // Neither was spent by those refusals.
-    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.approveTaskPlan, RULE)).be.true();
+    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.approvePasteRule, RULE)).be.true();
     should(registry.claimFresh(phoneOtherTab, NOW)).be.true();
   });
 

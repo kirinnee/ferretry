@@ -85,7 +85,7 @@ const keys = {
   phone: signInApprovalKey({ kind: 'phone-approval', id: PA }),
   recipe: signInApprovalKey({ kind: 'recipe-proposal', signIn: SI, proposal: RP }),
   seed: signInApprovalKey({ kind: 'two-factor-seed', stage: STAGE }),
-  plan: signInApprovalKey({ kind: 'task-plan', planId: 'a'.repeat(32) }),
+  save: signInApprovalKey({ kind: 'copy-save', id: 'cs_000000000000000000000001' }),
 };
 const row = (id: string, patch: Record<string, unknown> = {}) => ({
   id,
@@ -187,19 +187,32 @@ describe('the header line', () => {
     expect(requestCardOf(keys.phone)?.kind).toBe('phone-approval');
     expect(requestCardOf(keys.recipe)?.kind).toBe('recipe-proposal');
     expect(requestCardOf(keys.seed)?.kind).toBe('two-factor-seed');
-    expect(requestCardOf(keys.plan)).toBeUndefined();
+    expect(requestCardOf(keys.save)).toEqual({ kind: 'copy-save', id: 'cs_000000000000000000000001' });
     expect(requestCardOf('vault.input:abc')).toBeUndefined();
     expect(requestCardOf(undefined)).toBeUndefined();
   });
 });
 
 describe('Accounts’ request kind', () => {
+  it('draws a copy save as a request that can wait, headed by the ferret, with its own card inside', async () => {
+    const world = rig([row('A1')], { A1: keys.save });
+    const [card] = await signInRequestKind(world.client).list();
+    expect([card?.rank, card?.title]).toEqual([1, 'Save a copy on an account']);
+    const view = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    try {
+      expect(view.container.querySelector('[data-request-card="copy-save"] [data-request-header]')?.textContent).toBe(
+        'Lizzette',
+      );
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('lists only Accounts’ phone, recipe and key asks, quietly, a phone approval first, each with its header line', async () => {
-    const world = rig([row('A1'), row('A2'), row('A3'), row('A4'), row('A5', { raiser: 'vault' }), row('A6')], {
+    const world = rig([row('A1'), row('A2'), row('A3'), row('A5', { raiser: 'vault' }), row('A6')], {
       A1: keys.recipe,
       A2: keys.phone,
       A3: keys.seed,
-      A4: keys.plan,
       A5: keys.phone,
     });
     const cards = await signInRequestKind(world.client).list();
@@ -312,7 +325,7 @@ describe('Accounts’ shell hooks', () => {
     }
   });
 
-  it('draws the inline card where the ask page cannot open the modal (no machine or no ask id), and a task plan always', async () => {
+  it('draws the inline card where the ask page cannot open the modal (no machine or no ask id)', async () => {
     const value = { raiseKey: keys.phone, subject: 's', ferret: 'lizzette-id' };
     const world = rig([], {});
     const inline = await mount(<>{signInApprovalCard(world.client, value, undefined, 'm')}</>);
@@ -320,14 +333,6 @@ describe('Accounts’ shell hooks', () => {
       expect(inline.container.querySelector('[data-open-request]')).toBeNull();
     } finally {
       await inline.unmount();
-    }
-    const plan = await mount(
-      <>{signInApprovalCard(world.client, { ...value, ask: 'A9', raiseKey: keys.plan }, undefined, 'm')}</>,
-    );
-    try {
-      expect(plan.container.querySelector('[data-open-request]')).toBeNull();
-    } finally {
-      await plan.unmount();
     }
   });
 });

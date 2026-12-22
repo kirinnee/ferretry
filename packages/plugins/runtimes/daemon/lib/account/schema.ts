@@ -31,7 +31,6 @@ import {
 } from '../../../contract/index.ts';
 import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
-import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
 import { ITEM_NAME_PATTERN } from '../../../contract/config.ts';
 import { AliasSchema, EnvSchema, SafeNameSchema, UsageSchema } from '../config.ts';
@@ -428,7 +427,7 @@ const McpComponentSchema = z
     oauth: McpOAuthClientSchema.optional(),
     harness: HarnessKindSchema.optional(),
     ...CLONE_ORIGIN_SHAPE,
-    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
+    installedFrom: InstalledFromSchema.optional(),
   })
   .check(ctx => {
     const server = ctx.value;
@@ -483,7 +482,7 @@ const SkillsComponentSchema = z
     items: z.array(SafeNameSchema).min(1),
     harness: HarnessKindSchema.optional(),
     ...CLONE_ORIGIN_SHAPE,
-    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
+    installedFrom: InstalledFromSchema.optional(),
   })
   .check(ctx => {
     const seen = new Set<string>();

@@ -23,7 +23,7 @@ const here = (path: string): string => readFileSync(join(import.meta.dir, '../..
 const arrival = here('public/arrival.js');
 const prePaint = here('public/pre-paint.js');
 const callbackScript = here('public/oauth/mcp-callback.js');
-const callbackPage = here('public/oauth/mcp-callback.html');
+const callbackPage = here('public/oauth/mcp-callback/index.html');
 const getStarted = here('../plugins/onboarding/app/get-started/index.html').replaceAll('%FY_RELEASE_VERSION%', '0.0.0');
 const appPage = here('app/index.html').replace('/src/main.tsx', '/main.js');
 const csp = /^\s*Content-Security-Policy: (.*)$/mu.exec(here('public/_headers'))?.[1] ?? '';

@@ -40,6 +40,11 @@ export interface ReservationStore {
   bind(principal: string, requestId: string, digest: string): Promise<Result<undefined, ReserveFailure>>;
   /** Marks that this request id's ferret has a record (idempotent): a replay with no record then means it was removed. */
   markSpawned(principal: string, requestId: string): Promise<Result<undefined, StartFailure>>;
+  /** Every request id of this principal that starts with `prefix`, as `peek` would answer it. Read-only; an unreadable store answers a failure. */
+  list(
+    principal: string,
+    prefix: string,
+  ): Promise<Result<readonly (Reservation & { readonly requestId: string })[], StartFailure>>;
 }
 
 const unavailable = (): StartFailure => ({
@@ -89,6 +94,29 @@ export function workerReservations(db: WorkerDb): ReservationStore {
       const answered = await stamp(principal + SPAWNED, requestId, 'spawned', '{}');
       return answered.ok ? ok(undefined) : err(unavailable());
     },
+    list: async (principal, prefix) => {
+      // LIKE wildcards in the prefix are escaped: the prefix is a literal start.
+      const pattern = `${prefix.replace(/[\\%_]/gu, match => `\\${match}`)}%`;
+      const rows = await db.read<{
+        readonly caller: string;
+        readonly request_id: string;
+        readonly digest: string;
+        readonly result: string;
+      }>(
+        "SELECT caller, request_id, digest, result FROM requests WHERE caller IN (?, ?) AND request_id LIKE ? ESCAPE '\\'",
+        [principal, principal + SPAWNED, pattern],
+      );
+      if (!rows.ok) return err(unavailable());
+      const spawned = new Set(rows.value.filter(row => row.caller === principal + SPAWNED).map(row => row.request_id));
+      return ok(
+        rows.value.flatMap(row => {
+          const ferret = row.caller === principal ? ferretOf(row.result) : undefined;
+          return ferret === undefined
+            ? []
+            : [{ requestId: row.request_id, ferret, digest: row.digest, spawned: spawned.has(row.request_id) }];
+        }),
+      );
+    },
   };
 }
 
@@ -130,6 +158,8 @@ export function lazyReservations(
     bind: async (principal, requestId, digest) => await through(store => store.bind(principal, requestId, digest)),
     markSpawned: async (principal, requestId) =>
       (await through(store => store.markSpawned(principal, requestId))) as Result<undefined, StartFailure>,
+    list: async (principal, prefix) =>
+      (await through(store => store.list(principal, prefix))) as Awaited<ReturnType<ReservationStore['list']>>,
     sweep: async () => {
       await (await open()).db.sweep();
     },

@@ -59,13 +59,13 @@ export type TotpParameters = z.infer<typeof TotpParametersSchema>;
 /**
  * THE SENTENCE the owner reads before a 2FA key is SAVED, in the app, the CLI and the docs. It is the
  * reason TOTP is off by default and opted into per entry. It is about keeping the key, never about a fill: a ticked
- * code on a plan line or a standing rule says {@link AUTOMATED_CODE_WARNING}.
+ * code on a standing rule says {@link AUTOMATED_CODE_WARNING}.
  */
 export const LOGIN_TOTP_WARNING =
   "Keeping the password and the 2FA key in the same place means one compromise of this machine's vault defeats both factors.";
 
 /**
- * THE ONE-FACTOR SENTENCE UNDER A TICKED CODE, on a task-plan line and on a standing rule alike, verbatim: Ferretry
+ * THE ONE-FACTOR SENTENCE UNDER A TICKED CODE, on a standing rule, verbatim: Ferretry
  * fills the code itself, so nobody is asked for it. One red line, short enough for a rule's single red block.
  */
 export const AUTOMATED_CODE_WARNING =

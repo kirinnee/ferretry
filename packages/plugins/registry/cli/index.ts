@@ -5,11 +5,16 @@ import { registryTerminal } from './adapters/terminal.ts';
 import { workingDirectory } from './adapters/working-directory.ts';
 import { ClientItemGateway } from './lib/item/gateway.ts';
 import { ItemController } from './lib/item/controller.ts';
+import { SiteController } from './lib/site/controller.ts';
+import { ClientSiteGateway } from './lib/site/gateway.ts';
+import { SiteFolder } from './adapters/site-folder.ts';
 import { readToolSource } from './lib/registry/tool-source.ts';
 import { RegistryController } from './lib/registry/controller.ts';
 import { ClientRegistryGateway } from './lib/registry/gateway.ts';
 import { RegistryInstallController } from './lib/registry-install/controller.ts';
 import { ClientRegistryInstallGateway } from './lib/registry-install/gateway.ts';
+import { PublicRegistryController } from './lib/registry-public/controller.ts';
+import { ClientPublicRegistryGateway } from './lib/registry-public/gateway.ts';
 import { ShareController } from './lib/registry-share/controller.ts';
 import { ClientSharingGateway } from './lib/registry-share/gateway.ts';
 
@@ -58,6 +63,7 @@ export default implementCli(manifest, {
       terminal.interactive,
       workingDirectory(),
     );
+    const publicRegistries = new PublicRegistryController(new ClientPublicRegistryGateway(ctx.client), terminal.out);
     const installs = new RegistryInstallController({
       gateway: new ClientRegistryInstallGateway(ctx.client),
       files: terminal.reader,
@@ -66,8 +72,19 @@ export default implementCli(manifest, {
       interactive: terminal.interactive,
       cwd: workingDirectory(),
       binaryName: BINARY,
+      nowMs: () => ctx.clock?.nowMs(),
     });
     const items = new ItemController(new ClientItemGateway(ctx.client), terminal.out, BINARY);
+    const sites = new SiteController({
+      registries: registriesGateway,
+      gateway: new ClientSiteGateway(ctx.client),
+      folder: new SiteFolder(),
+      writer: terminal.writer,
+      out: terminal.out,
+      prompt: terminal.prompt,
+      interactive: terminal.interactive,
+      cwd: workingDirectory(),
+    });
     const sharing = new ShareController({
       sharing: new ClientSharingGateway(ctx.client),
       registries: registriesGateway,
@@ -129,6 +146,16 @@ export default implementCli(manifest, {
         'item get': verb(1, 'item get <id>', async ([id]) => {
           await items.get(String(id));
         }),
+        'registry public': verb(
+          2,
+          'registry public <registry> on|off [--json]',
+          async ([registry, state], invocation) => {
+            await publicRegistries.public(String(registry), String(state), json(invocation));
+          },
+        ),
+        'registry link': verb(1, 'registry link <registry>', async ([registry], invocation) => {
+          await publicRegistries.link(String(registry), json(invocation));
+        }),
         'registry ls': verb(0, 'registry ls [--json]', async (_args, invocation) => {
           await registries.list(json(invocation));
         }),
@@ -156,7 +183,7 @@ export default implementCli(manifest, {
         }),
         'registry add': verb(
           1,
-          'registry add <registry> --skill <source> | --mcp <source> | --tool <source.json> | --item <item> [--summary <text>] [--yes]',
+          'registry add <registry> --skill <source> | --mcp <source> | --tool <source.json> | --plugin <id> | --item <item> [--summary <text>] [--yes]',
           async ([registry], invocation) => {
             await registries.add(
               String(registry),
@@ -164,6 +191,7 @@ export default implementCli(manifest, {
                 ...confirmed(invocation),
                 skill: text(invocation, 'skill'),
                 mcp: text(invocation, 'mcp'),
+                plugin: text(invocation, 'plugin'),
                 tool:
                   text(invocation, 'tool') === undefined
                     ? undefined
@@ -189,6 +217,20 @@ export default implementCli(manifest, {
           'registry withdraw <registry> <item> [--yes]',
           async ([registry, item], invocation) => {
             await registries.withdraw(String(registry), String(item), confirmed(invocation));
+          },
+        ),
+        'registry site': verb(
+          1,
+          'registry site <registry> --namespace <ns> --out <folder> [--yes] [--json]',
+          async ([registry], invocation) => {
+            await sites.make(
+              String(registry),
+              defined({
+                ...confirmed(invocation),
+                namespace: text(invocation, 'namespace'),
+                out: text(invocation, 'out'),
+              }),
+            );
           },
         ),
         'registry export': verb(
@@ -236,7 +278,7 @@ export default implementCli(manifest, {
         }),
         'registry share': verb(
           1,
-          'registry share <registry>... (--member <name> | --to <person>) --expires 15m|1h|3h|8h|1d [--multi [--cap <count>]] [--large] [--yes]',
+          'registry share <registry>... (--member <name> | --to <person>) [--expires 15m|1h|3h|8h|1d|7d|30d] [--multi [--cap <count>]] [--large] [--yes]',
           async (args, invocation) => {
             await sharing.share(
               args,

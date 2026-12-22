@@ -42,6 +42,7 @@ export function skillItem(overrides: Partial<OwnedRegistryItem> = {}): OwnedRegi
     summary: 'Split, merge and OCR PDFs',
     source: { kind: 'skill', path: '/home/u/.claude/skills/pdf-tools/SKILL.md' },
     sourceState: 'unchanged',
+    current: 1,
     versions: [{ version: 1, digest: DIGEST, size: 120, publishedAt: AT }],
     ...overrides,
   };
@@ -55,6 +56,7 @@ export function mcpItem(overrides: Partial<OwnedRegistryItem> = {}): OwnedRegist
     summary: 'GitHub issues',
     source: { kind: 'mcp', id: 'mcp_1', name: 'github' },
     sourceState: 'unchanged',
+    current: 1,
     versions: [{ version: 1, digest: DIGEST, size: 80, publishedAt: AT }],
     ...overrides,
   };
@@ -66,6 +68,7 @@ export function registry(overrides: Partial<OwnedRegistry> = {}): OwnedRegistry 
     name: 'Team tools',
     description: '',
     publisherName: 'laptop',
+    role: 'collection',
     visibility: 'members',
     revision: 3,
     issuedAt: AT,

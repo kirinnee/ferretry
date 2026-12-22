@@ -1,3 +1,7 @@
+import { AccountExport } from './lib/account-export.ts';
+import { accountExportRoute } from './routes/export.ts';
+import { AccountReveal } from './lib/account-reveal.ts';
+import { accountRevealRoute } from './routes/reveal.ts';
 /**
  * HALF A of Accounts' daemon (rebuild unit accounts-a): accounts, sign-ins, saved logins and 2FA keys. It builds the
  * account store over the kernel's state port and the Vault's sealed store, and answers the `/v1/accounts` routes, the
@@ -35,7 +39,9 @@ import {
 import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
 import { AccountDefaults, type SwitchRulePort } from './lib/account-defaults.ts';
-import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
+import { AccountVault, narrowAccountVault } from './lib/account-vault.ts';
+import { LoginStoreLock } from './lib/accounts.ts';
+import { narrowAccountHealth } from './lib/health.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
@@ -54,6 +60,8 @@ import { SessionSignInContext } from './lib/sign-in-context.ts';
 import { TwoFactorSeedAgendaAdapter } from './lib/two-factor-agenda.ts';
 import { lateSeedCards, TwoFactorSeedStages } from './lib/two-factor-seeds.ts';
 import { accountHint, accountRoutes, type RecipeMasking } from './routes/accounts.ts';
+import { importRoutes } from './routes/imports.ts';
+import { AccountImports } from './lib/import/stages.ts';
 
 import { accountSecurity } from './adapters/access-security.ts';
 
@@ -79,7 +87,9 @@ export interface AccountsCore {
   /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => Promise<AccountSwitch>;
+  /** Whether the account's rule reads Use automatically right now (synchronous; the fill's offer list reads it). */
+  readonly ruleInForce: (account: AccountId) => boolean;
   /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
   readonly bindSwitchRules: (rules: SwitchRulePort) => void;
   /** Before a rule is staged for Use automatically: refuses Never. Writes nothing. */
@@ -122,7 +132,7 @@ export function buildAccounts(
   const { sealed, cipher } = store;
   const lock = new LoginStoreLock();
   const vault = new AccountVault(index, sealed, cipher, { lock, clock: kernel.clock });
-  const narrowed = vault === undefined ? undefined : narrowAccountVault(vault);
+  const narrowed = narrowAccountVault(vault);
   const declared = ctx.manifest.data.config[0];
   if (declared?.shape !== 'file') throw new Error('accounts declares accounts.yaml as its one config file');
   const configDef = declared as ConfigFileDef<AccountsConfig>;
@@ -137,6 +147,8 @@ export function buildAccounts(
     inEffect,
     writer: new KernelAccountDefaultsWriter(kernel.config, configDef),
     listing: async () => await logins.accounts.list(),
+    archived: async () =>
+      new Set((await logins.accounts.listAll()).accounts.filter(each => each.archived === true).map(each => each.id)),
   });
   const logins: LoginDirectory = new LoginDirectory(index, sealed, cipher, kernel.clock, {
     hostName: machineName(),
@@ -236,8 +248,20 @@ export function buildAccounts(
     });
   });
 
-  const routes = accountRoutes({
+  const imports = new AccountImports({
+    directory: accounts,
+    clock: { now: () => kernel.clock.nowMs() },
+    schedule: (expire, delay) => kernel.clock.after(milliseconds(delay), expire),
+  });
+  const baseRoutes = accountRoutes({
     accounts,
+    health: narrowAccountHealth(
+      index,
+      store,
+      kernel.clock,
+      lock,
+      async () => await kernel.clock.sleep(milliseconds(0)),
+    ),
     get recipes() {
       return recipes();
     },
@@ -247,6 +271,27 @@ export function buildAccounts(
     links,
     ...(seeds === undefined ? {} : { seeds }),
   });
+
+  const routes = {
+    ...importRoutes(imports),
+    ...baseRoutes,
+    'POST /v1/accounts/export': accountExportRoute(ctx.needs.gate, new AccountExport(index, sealed, cipher, lock)),
+    'POST /v1/accounts/:id/reveal': accountRevealRoute(
+      ctx.needs.gate,
+      new AccountReveal(
+        index,
+        sealed,
+        cipher,
+        () => kernel.clock.nowMs(),
+        code => {
+          if (ctx.needs.vault.maskOwnerCode === undefined)
+            throw new ApiError(503, 'Code masking is unavailable.', 'reveal_mask_unavailable');
+          ctx.needs.vault.maskOwnerCode(code);
+        },
+      ),
+      accounts,
+    ),
+  };
 
   /** `account_hint`: the summary only, never a value (S13, I131). A page by name is read for its address (Browsers). */
   const accountHintTool: ToolHandler = async (call, input) => {
@@ -359,7 +404,8 @@ export function buildAccounts(
     relink,
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
-    switchOf: account => defaults.switchOf(account),
+    switchOf: async account => await defaults.switchOf(account),
+    ruleInForce: account => defaults.ruleInForce(account),
     bindSwitchRules: rules => defaults.bindRules(rules),
     prepareAuto: async account => await defaults.prepareAuto(account),
     settleAuto: async account => await defaults.settleAuto(account),

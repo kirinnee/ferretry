@@ -45,13 +45,13 @@ import {
   sha256Hex,
 } from '../../../contract/index.ts';
 import { type SecretName, type SecretSummary, secretReference } from '@ferretry/core-vault/contract';
+import { mcpServerAddress } from '@ferretry/std';
 import { checkCallback, pwaRedirectUri } from './callback.ts';
 import {
   type AuthorizationServer,
   authorizationServerFrom,
   authorizationServerMetadataUrls,
   bearerChallenge,
-  canonicalResource,
   DiscoveryRefusal,
   endpointAllowed,
   type ProtectedResource,
@@ -285,7 +285,8 @@ export class McpOAuthService {
     const renewError = record?.lastRenewError === undefined ? {} : { lastRenewError: record.lastRenewError };
     const names = url === undefined ? undefined : mcpOAuthSecretNames(component, url);
     const secrets = names === undefined || !held.has(names.access) ? [] : [names.access];
-    const moved = record !== undefined && url !== record.serverUrl;
+    const moved =
+      record !== undefined && url !== undefined && mcpServerAddress(url) !== mcpServerAddress(record.serverUrl);
     const renewsItself = record?.renewable === true && names !== undefined && held.has(names.refresh);
     if (record === undefined || names === undefined || moved || record.needsSignIn === true || !held.has(names.access))
       return {
@@ -475,7 +476,7 @@ export class McpOAuthService {
         if (endpoint !== undefined) this.deps.reach?.discovered(flowId, endpoint, expiresAt);
       const scope = requestedScope(challenge, resource);
       return {
-        resource: resource?.resource ?? canonicalResource(serverUrl),
+        resource: resource?.resource ?? mcpServerAddress(serverUrl),
         server,
         ...(scope === undefined ? {} : { scope }),
       };
@@ -794,7 +795,7 @@ export class McpOAuthService {
       const document = await this.deps.state.read();
       // A sign-in for the address the component USED to name leaves nothing behind.
       const previous = document.connections[flow.component];
-      if (previous !== undefined && previous.serverUrl !== flow.serverUrl) {
+      if (previous !== undefined && mcpServerAddress(previous.serverUrl) !== mcpServerAddress(flow.serverUrl)) {
         const old = mcpOAuthSecretNames(flow.component, previous.serverUrl);
         await this.deps.secrets.remove(old.access);
         await this.deps.internal.remove(old.refresh);
@@ -1008,7 +1009,8 @@ export class McpOAuthService {
       // still this sign-in.
       const document = await this.deps.state.read();
       const current = document.connections[component];
-      if (current === undefined || current.serverUrl !== record.serverUrl) return false;
+      if (current === undefined || mcpServerAddress(current.serverUrl) !== mcpServerAddress(record.serverUrl))
+        return false;
       await this.deps.secrets.put(names.access, answer.accessToken);
       // RFC 6749 §6: a provider may rotate the refresh token; one that does not keeps the old one valid.
       if (answer.refreshToken !== undefined) await this.deps.internal.put(names.refresh, answer.refreshToken);

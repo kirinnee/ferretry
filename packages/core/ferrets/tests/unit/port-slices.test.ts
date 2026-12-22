@@ -12,6 +12,7 @@ import type { HarnessHistorySource } from '../../contract/history.ts';
 import type { FerretState, FerretSummary, HarnessKey, PackId } from '../../contract/ids.ts';
 import type { ConversationImport, HarnessFacts, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
 import type { LaunchOrigin } from '../../contract/launch-origin.ts';
+import type { LaunchRecord } from '../../contract/state/launch-record.state.ts';
 import type { RelocatedFile, RelocationSource } from '../../contract/ports/reads.port.ts';
 import type {
   RepoWorktreeListResponse,
@@ -26,6 +27,7 @@ import type {
   FerretFolderListing,
   FerretHarness,
   FerretIngestEvidence,
+  FerretLoginTimeline,
   FerretPaneLimit,
   FerretPrompt,
   FerretRuntimeRecord,
@@ -44,6 +46,7 @@ import type {
   StartCall,
   StartFailure,
   StartRequest,
+  StartReservation,
   StopOnly,
 } from '../../contract/port.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
@@ -79,6 +82,8 @@ interface FerretsApiAtBase {
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
+  reservationOf(requestId: string): Promise<StartReservation | undefined>;
+  reservationsWith(prefix: string): Promise<readonly StartReservation[]>;
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
   resume(
     ferret: FerretId,
@@ -105,6 +110,7 @@ interface FerretsApiAtBase {
   lastAutoResume?(): Promise<AutoResumeReport | null>;
   displayModel?(ferret: FerretId): Promise<string | undefined>;
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
+  loginTimeline?(ferret: FerretId): Promise<FerretLoginTimeline | undefined>;
   turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined>;
   harness?(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined>;
   turns?(ferret: FerretId, caller?: FerretId): Promise<FerretTurns | undefined>;
@@ -134,9 +140,17 @@ interface FerretsApiAtBase {
     to: { readonly daemonId: string; readonly ferretId: string; readonly machine: string },
   ): Promise<void>;
   forks?: ForksApi['forks'];
+  launchRecord?(ferret: FerretId): Promise<LaunchRecord | undefined>;
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly tailSend?: TailApi['tailSend'];
+  readonly tailPage?: TailApi['tailPage'];
+  readonly tailAfter?: TailApi['tailAfter'];
+  readonly tailAround?: TailApi['tailAround'];
+  readonly tailRecord?: TailApi['tailRecord'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
+  readonly tailProcess?: TailApi['tailProcess'];
+  readonly tailHost?: TailApi['tailHost'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }
 

@@ -115,10 +115,153 @@ describe('the reply Claude Code is painting', () => {
     expect(of('  ferretry - agenda_add (MCP)(title: a very long title that', '  wraps)')).toBe('Words first.');
     expect(of('  Waiting · 4s')).toBe('Words first.');
     expect(of('  Reading 2 files…')).toBe('Words first.');
-    // Words are kept: a call-like name inside a sentence, a closed one-line mention, a status verb in a sentence.
-    expect(of('  Foo(bar) returns the value of the call', '  (see the docs).')).toBe(
-      'Words first.\n\nFoo(bar) returns the value of the call\n(see the docs).',
-    );
+    // Words are kept: a status verb in a sentence (a row that BEGINS like a call is a tool row, tested below).
     expect(of('  Reading the logs showed the cause.')).toBe('Words first.\n\nReading the logs showed the cause.');
+  });
+});
+
+/** Claude Code 2.1.353 (110 columns) painting tool calls whose display name has a space (`Web Search(`): see `docs/reply-streaming.md`. */
+describe('a tool heading is never the reply, whatever its display name', () => {
+  const rule = '─'.repeat(40);
+  const composer = `${rule}\n❯ \n${rule}`;
+  const of = (...block: string[]) => parseClaudeReply(`❯ go\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+
+  it('the two owner lines (a Web Search heading cut before its closing parenthesis) are not a draft', () => {
+    expect(
+      of('● Web Search("used EPYC 9554 OR 9534 OR 9654 price 2026 eBay Genoa 64 core motherboard DDR5 RDIMM cost home'),
+    ).toBeUndefined();
+    expect(of('● Web Search("Claude Opus 5.5 vs Sonnet 5.5 vs Haiku 5.5 output speed tokens p')).toBeUndefined();
+  });
+
+  it('reads the real captures of a Web Search call as no draft, wrapped, group running or collapsed', () => {
+    expect(parseClaudeReply(pane('web-search-wrapped'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('web-search-wrapped-marker-off'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('web-search-four-running'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('web-search-after-words'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('tools-mixed-running'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('tools-mixed-group-done'), COLUMNS)).toBeUndefined();
+  });
+
+  it('keeps only the words above a heading whose marker is blinked off (it then reads as a row of the words block)', () => {
+    expect(parseClaudeReply(pane('web-search-after-words-marker-off'), COLUMNS)).toBe(
+      "I'll search the web for current used EPYC pricing and then compare it with the Opus, Sonnet and Haiku speeds.",
+    );
+  });
+
+  it('skips every heading form: spaced names, other tools, MCP, wrapped, closed, cut, and a collapsed group row', () => {
+    const forms = [
+      ['  Web Search("abc")'],
+      ['  Web Search("abc', '              def")'],
+      ['  Web Fetch(https://example.com/a)'],
+      [
+        '  Fetch(http://10.255.255.1/some/very/long/path/that/goes/on/and/on/for/a/while/to/force/the/row/to/wrap/aroun',
+        '       d/the/edge)',
+      ],
+      ['  Read Notebook(a.ipynb)'],
+      ['  Agent(Explore the repo)'],
+      ['  Update(src/a.ts)'],
+      ['  Search(pattern: "x", path: "y")'],
+      ['  my server - do the thing (MCP)(query: a long', '       query that wraps)'],
+      ['  Searching for 2 patterns, reading 1 file, running 1 shell command · 2s…'],
+      ['  Searched for 2 patterns, read 1 file, ran 1 shell command · 3 failed'],
+      ['  Searched for 2 patterns, read 3 files'],
+    ];
+    for (const form of forms) {
+      expect(of('● Words first.', '', ...form)).toBe('Words first.');
+      expect(of('● Words first.', ...form)).toBe('Words first.');
+      expect(of(`● ${form.join('\n').trimStart()}`)).toBeUndefined();
+    }
+  });
+
+  it('keeps real prose that only contains parentheses as words', () => {
+    expect(of('● See (1) below.')).toBe('See (1) below.');
+    expect(of('● Words first.', '', '  See (1) below for the details.', '  Note (a) and (b) both hold.')).toBe(
+      'Words first.\n\nSee (1) below for the details.\nNote (a) and (b) both hold.',
+    );
+    expect(of('● The Web Search tool (the one with the query) found nothing.')).toBe(
+      'The Web Search tool (the one with the query) found nothing.',
+    );
+    expect(of('● Read the docs (see below) for more.')).toBe('Read the docs (see below) for more.');
+    expect(of('● Searched for the answer in the docs and found it.')).toBe(
+      'Searched for the answer in the docs and found it.',
+    );
+  });
+});
+
+/** Review round 1 of the tool-heading fix: a `)` inside a quoted argument, and prose that only looks like a status row. */
+describe('a heading is read by its quotes, and only the measured status forms are dropped', () => {
+  const rule = '─'.repeat(40);
+  const composer = `${rule}\n❯ \n${rule}`;
+  const of = (...block: string[]) => parseClaudeReply(`❯ go\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+
+  it('a closing parenthesis inside a quoted argument does not end the heading', () => {
+    expect(of('● Web Search("What does ) mean', '              in a regex)")')).toBeUndefined();
+    expect(of('● Words first.', '  Web Search("What does ) mean', '              in a regex")')).toBe('Words first.');
+    expect(of('● Words first.', '', '  Bash(echo ")" && echo "a', '        b")')).toBe('Words first.');
+  });
+
+  it('a plain sentence is words, whatever its shape: a count, a verb, a trailing ellipsis', () => {
+    expect(of('● Found 3 viable options', '', '  The first one is the cheapest.')).toBe(
+      'Found 3 viable options\n\nThe first one is the cheapest.',
+    );
+    expect(of('● Found 3 viable options for the build:', '  - one', '  - two')).toBe(
+      'Found 3 viable options for the build:\n- one\n- two',
+    );
+    expect(of('● Reading the config carefully…')).toBe('Reading the config carefully…');
+    expect(of('● Waiting for the build to finish…')).toBe('Waiting for the build to finish…');
+    expect(of('● Running 3 tests took 2s…')).toBe('Running 3 tests took 2s…');
+    expect(of('● Read 3 chapters yesterday, wrote 2 pages')).toBe('Read 3 chapters yesterday, wrote 2 pages');
+  });
+
+  it('text after a status or group row is kept', () => {
+    expect(of('● Words first.', '  Reading 2 files…', '  And then the answer.')).toBe(
+      'Words first.\nAnd then the answer.',
+    );
+    expect(of('● Words first.', '', '  Searched for 2 patterns, read 1 file', '', '  Then the answer.')).toBe(
+      'Words first.\n\nThen the answer.',
+    );
+    expect(of('● Words first.', '', '  Waiting · 7s', '', '  Then the answer.')).toBe(
+      'Words first.\n\nThen the answer.',
+    );
+  });
+});
+
+/** Review round 2: a tool block is read whole by how it OPENS, never by tracking its parentheses and quotes. */
+describe('a block that opens like a tool call is a tool block, however it wraps and whatever quotes it holds', () => {
+  const rule = '─'.repeat(40);
+  const composer = `${rule}\n❯ \n${rule}`;
+  const of = (...block: string[]) => parseClaudeReply(`❯ go\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+
+  it('an escaped quote before a parenthesis is no draft', () => {
+    expect(of('● Web Search("What does \\") mean', '              in a regex")')).toBeUndefined();
+    expect(of('● Words first.', '', '  Web Search("What does \\") mean', '              in a regex")')).toBe(
+      'Words first.',
+    );
+  });
+
+  it('a single-quoted parenthesis before a wrap is no draft', () => {
+    expect(of("● Bash(printf '%s' ')' && echo", '       done)')).toBeUndefined();
+    expect(of('● Words first.', '', "  Bash(printf '%s' ')' && echo", '       done)')).toBe('Words first.');
+  });
+
+  it('a block that begins like a call (prose or not) shows no draft; one that only contains a call stays words', () => {
+    expect(of('● String(value) handles a literal " correctly.')).toBeUndefined();
+    expect(of('● Words first.', '', '● String(value) handles a literal " correctly.')).toBeUndefined();
+    expect(of('● It uses String(value), which handles a literal " correctly.')).toBe(
+      'It uses String(value), which handles a literal " correctly.',
+    );
+  });
+
+  it('a call-shaped row after the words ends them, closed or not', () => {
+    expect(of('● Words first.', '', '  Foo(bar) returns the value of the call', '  (see the docs).')).toBe(
+      'Words first.',
+    );
+  });
+
+  it('a live group row with its timer after the ellipsis is a status row, not words', () => {
+    expect(of('● Searching for 2 patterns… · 2s…')).toBeUndefined();
+    expect(of('● Words first.', '', '  Searching for 2 patterns, reading 1 file… · 12s…', '  And the answer.')).toBe(
+      'Words first.\n\nAnd the answer.',
+    );
   });
 });

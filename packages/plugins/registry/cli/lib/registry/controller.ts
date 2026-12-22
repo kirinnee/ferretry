@@ -33,6 +33,7 @@ export interface RegistryCreateOptions extends RegistryCommandOptions {
 export interface RegistryAddOptions extends RegistryConfirmedOptions {
   readonly skill?: string;
   readonly mcp?: string;
+  readonly plugin?: string;
   readonly tool?: Extract<RegistryItemSource, { kind: 'tool' }>;
   /** An item this machine already keeps (id or name), listed here too. */
   readonly item?: string;
@@ -140,9 +141,10 @@ export class RegistryController {
       options.skill !== undefined ||
       options.mcp !== undefined ||
       options.tool !== undefined ||
+      options.plugin !== undefined ||
       options.summary !== undefined
     )
-      throw new Error('pass --item alone: --skill, --mcp, --tool and --summary are for something new');
+      throw new Error('pass --item alone: --skill, --mcp, --tool, --plugin and --summary are for something new');
     const found = await this.#registry(registry);
     const target = resolveSharedItem((await this.gateway.listItems()).items, item);
     if (found.items.some(listed => listed.itemId === target.itemId && listed.withdrawnAt === undefined))
@@ -161,7 +163,7 @@ export class RegistryController {
     if (target.withdrawnAt !== undefined) throw new Error(`${target.name} was withdrawn and cannot get a new version`);
     const preview = await this.gateway.preview(found.id, { itemId: target.itemId });
     if (preview.sameAsVersion !== undefined) {
-      const current = target.current ?? Math.max(...target.versions.map(version => version.version));
+      const current = target.current;
       if (preview.sameAsVersion !== current)
         throw new Error(
           `${target.name} is exactly version ${preview.sameAsVersion} again; making an older version current is not built yet — nothing was changed`,
@@ -214,7 +216,7 @@ export class RegistryController {
     const itemIds = (options.item ?? []).map(wanted => resolveItem(found, wanted).itemId);
     const shown = signedLines(found);
     for (const item of found.items.filter(item => item.withdrawnAt === undefined && item.kind === 'tool')) {
-      const current = item.current ?? item.versions.at(-1)?.version;
+      const current = item.current;
       const preview = await this.gateway.preview(found.id, { itemId: item.itemId });
       if (preview.sameAsVersion !== current)
         throw new Error('This tool source changed; review and publish its new version before signing.');
@@ -278,12 +280,13 @@ function signedLines(registry: OwnedRegistry): readonly string[] {
 
 /** One source, so a request never guesses what the person meant. */
 function requestedSource(options: RegistryAddOptions): RegistryItemSource {
-  if ([options.skill, options.mcp, options.tool].filter(value => value !== undefined).length > 1)
-    throw new Error('pass only one of --skill, --mcp, --tool');
+  if ([options.skill, options.mcp, options.tool, options.plugin].filter(value => value !== undefined).length > 1)
+    throw new Error('pass only one of --skill, --mcp, --tool, --plugin');
+  if (options.plugin !== undefined) return { kind: 'plugin', plugin: options.plugin };
   if (options.tool !== undefined) return options.tool;
   if (options.skill !== undefined) return { kind: 'skill', skill: options.skill };
   if (options.mcp !== undefined) return { kind: 'mcp', mcp: options.mcp };
   throw new Error(
-    'say what to add: --skill <SKILL.md path or name> or --mcp <inventory id or name> or --tool <source.json>',
+    'say what to add: --skill <SKILL.md path or name>, --mcp <inventory id or name>, --tool <source.json> or --plugin <id>',
   );
 }

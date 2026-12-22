@@ -134,6 +134,24 @@ describe('transcript files on disk', () => {
     expect(inner.ok && text(inner.value.bytes)).toBe('inner');
   });
 
+  test('a path that climbs out of the home, repeats a separator or names the current folder is refused, even though it starts with the home', async () => {
+    const dir = await folder();
+    await mkdir(join(dir, 'inner'));
+    await writeFile(join(dir, 'inner', 'a.jsonl'), 'inside');
+    const sibling = `${dir}-sibling`;
+    await mkdir(sibling);
+    parents.push(sibling);
+    await writeFile(join(sibling, 'a.jsonl'), 'outside');
+    const files = nodeTranscriptFiles({ roots: [dir] });
+    const refused = { ok: false, error: 'unreadable' } as const;
+    expect(await files.read(`${dir}/../${sibling.split('/').at(-1)}/a.jsonl`, 0, 10)).toEqual(refused);
+    expect(await files.read(`${dir}/inner/../inner/a.jsonl`, 0, 10)).toEqual(refused);
+    expect(await files.read(`${dir}/./inner/a.jsonl`, 0, 10)).toEqual(refused);
+    expect(await files.read(`${dir}//inner/a.jsonl`, 0, 10)).toEqual(refused);
+    const plain = await files.read(`${dir}/inner/a.jsonl`, 0, 10);
+    expect(plain.ok && text(plain.value.bytes)).toBe('inside');
+  });
+
   test('a read or a close that fails is a value, never a throw', async () => {
     const broken = (over: Record<string, unknown>) => ({
       pin: async () => ({
@@ -164,6 +182,19 @@ describe('transcript files on disk', () => {
     // Without any identity in the walk the read still names one (never undefined).
     const fine = await files({ read: async () => new Uint8Array([1]) }).read('/x/a.jsonl', 0, 10);
     expect(fine).toMatchObject({ ok: true, value: { identity: '0:0', size: 5 } });
+  });
+
+  test('a FIFO planted at the path is refused at once: the open never waits for a writer', async () => {
+    const dir = await folder();
+    const file = join(dir, 'opencode.db');
+    const made = Bun.spawnSync(['mkfifo', file]);
+    expect(made.exitCode).toBe(0);
+    const files = nodeTranscriptFiles({ roots: [dir] });
+    const verdict = await Promise.race([
+      files.read(file, Number.MAX_SAFE_INTEGER, 0),
+      new Promise<'hung'>(resolve => setTimeout(() => resolve('hung'), 2_000)),
+    ]);
+    expect(verdict).toEqual({ ok: false, error: 'unreadable' });
   });
 
   test('watch wakes when the file changes, and stops when cancelled', async () => {

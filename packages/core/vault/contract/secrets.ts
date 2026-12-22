@@ -5,6 +5,7 @@ import {
   secretReferencePattern,
 } from '@ferretry/std/secret-reference';
 import { z } from 'zod';
+import { parseScopedKey, ScopeIdSchema, SecretScopeSchema } from './secret-scopes.ts';
 
 /** The pointer grammar and the shortest value the store keeps: declared once in `@ferretry/std`, re-exported here. */
 export { MIN_SECRET_VALUE_LENGTH, SECRET_REFERENCE_SOURCE, secretReferencePattern };
@@ -12,8 +13,8 @@ export { OPTIONAL_SECRET_REFERENCE_SOURCE, optionalSecretReferenceOf } from '@fe
 
 /**
  * Secrets: values ferrets use by name and never see (§2.2, docs/secrets.md). Today's `protocol/src/lib/secrets.ts`,
- * field for field. A value travels IN on `PutSecretBodySchema` and never travels back: there is no schema for a
- * value on its way out, and no getter on the port. The shared grammar also declares optional child references below.
+ * field for field. Ordinary writes take a value on `PutSecretBodySchema` and return metadata only; the separately
+ * declared owner-reveal contract is the narrow passkey-bound exception. There is no getter on the Vault port. The shared grammar also declares optional child references below.
  */
 
 export const MAX_SECRET_NAME_LENGTH = 64;
@@ -35,6 +36,13 @@ export const SecretSummarySchema = z.strictObject({
   name: SecretNameSchema,
   createdAt: InstantSchema,
   updatedAt: InstantSchema,
+  /** Where it applies; absent means the machine. A project or ferret secret also names which one (`scopeId`). */
+  scope: SecretScopeSchema.optional(),
+  scopeId: ScopeIdSchema.optional(),
+  /** A ferret secret the owner tapped Keep on: it outlives the ferret. */
+  kept: z.literal(true).optional(),
+  /** The wider scopes whose same-named value this one hides ("Project value hides the machine value"). */
+  hides: z.array(SecretScopeSchema).readonly().optional(),
 });
 export type SecretSummary = z.infer<typeof SecretSummarySchema>;
 
@@ -69,7 +77,19 @@ export function malformedSecretReference(value: string): string | undefined {
 export const optionalSecretReference = (name: SecretName): string => `\${secret?:${name}}`;
 
 /** What a masked value reads as. */
-export const secretMask = (name: SecretName): string => `[redacted:${name}]`;
+/** A scoped value masks as its plain name: a mask never says which project or ferret a value belonged to. */
+export const secretMask = (name: SecretName): string => `[redacted:${parseScopedKey(name)?.name ?? name}]`;
+
+/**
+ * What every masker of this machine writes in place of a value, as the start of the marker: a saved secret `[redacted:NAME]`, a
+ * minted or mixed one `[redacted]`, a typed input `[redacted:input LABEL]`, a secure copy `[sealed:NAME]`, a cut output `…[cut]`
+ * and a typed value on a line `[hidden: …]`. A reader that must not act on text a mask touched looks for these, and for nothing of
+ * its own: a new marker is added HERE.
+ */
+export const MASK_MARKERS: readonly string[] = ['[redacted', '[sealed:', '…[cut]', '[hidden:'];
+
+/** Whether a text holds any marker of {@link MASK_MARKERS}: a value was hidden in it. */
+export const holdsMaskMarker = (text: string): boolean => MASK_MARKERS.some(marker => text.includes(marker));
 
 // ─── use ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -91,6 +111,20 @@ export const SecretUseRequestSchema = z.strictObject({
 });
 export type SecretUseRequest = z.input<typeof SecretUseRequestSchema>;
 export type SecretUseCommand = z.output<typeof SecretUseRequestSchema>;
+
+/**
+ * In-process admission for a constrained credential use. Never accepted from a route: the consuming service owns
+ * both checks. `verify` runs after masks open; `holds` runs synchronously at exec after the runner's last await.
+ * Such a child receives exactly its explicit environment, no recipes or inherited variables. `secretVariables`
+ * names injected variables whose snapshot must join the Vault's existing output redactor, including after rotation.
+ */
+export interface SecretUseBoundary {
+  /** An in-process bound executable: preserve this canonical identity through spawn, without another lookup. */
+  readonly program?: string;
+  verify(): Promise<boolean>;
+  holds(): boolean;
+  readonly secretVariables: readonly string[];
+}
 
 export const SecretUseOutcomeSchema = z.enum(['exited', 'timeout', 'spawn_failed']);
 export type SecretUseOutcome = z.infer<typeof SecretUseOutcomeSchema>;

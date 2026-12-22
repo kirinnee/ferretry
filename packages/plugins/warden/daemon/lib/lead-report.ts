@@ -70,6 +70,13 @@ type CannotMoveWhy =
 /** One cause and the facts that make its message. */
 export type LeadCause =
   | {
+      readonly kind: 'tool_loop';
+      readonly episode: string;
+      readonly step: string;
+      readonly count: number;
+      readonly since: string;
+    }
+  | {
       readonly kind: 'died';
       /** The ferret's predicate: "died because the agent crashed (exit 2)", "was stopped and is not running". */
       readonly dying: string;
@@ -101,10 +108,17 @@ export type LeadCause =
       /** The stuck ladder's end: the ferret answered neither a nudge nor an interrupt. `stopped`: the Warden stopped it. */
       readonly kind: 'unanswered';
       readonly stopped: boolean;
+      readonly stopUnknown?: true;
+      readonly stopWhy?: string;
       /** Escape could not be confirmed pressed (twice), so the ladder went no further: the Warden did NOT stop it. */
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+      readonly nudgeUnproven?: true;
+      /** The guarded restart stopped without a new launch, or its effect could not be established. */
+      readonly restart?: 'stopped' | 'unknown' | 'refused';
+      readonly restartWhy?: string;
+      readonly loop?: true;
     }
   | {
       /** The done check: the ferret finished (its task says so) and idled, did not answer "are you done?"; the Warden stopped it. */
@@ -123,6 +137,29 @@ export type LeadCause =
       /** The stop check's end (piece 32): a ferret was stopped and was still running after the grace, and the Warden's one more stop did not happen or did not take. */
       readonly kind: 'stop_unfinished';
       readonly why: StopUnfinishedWhy;
+    }
+  | {
+      /** CI waits (piece 33): a check that hung, or a base that is broken. Lead-only: never put on the owner's list. */
+      readonly kind: 'ci_wait';
+      readonly why: CiWaitWhy;
+    };
+
+/** What a lead is told about CI: one check past twice its usual time, or one check that fails on many pull requests and on the base. */
+type CiWaitWhy =
+  | {
+      readonly code: 'hung';
+      readonly check: string;
+      readonly pr: string;
+      readonly runMin: number;
+      readonly usualMin: number;
+    }
+  | {
+      readonly code: 'base_broken';
+      readonly check: string;
+      readonly repo: string;
+      readonly base: string;
+      /** When GitHub says the check failed on the base (an instant). */
+      readonly since: string;
     };
 
 /** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
@@ -135,6 +172,8 @@ export type LeadCauseKind = LeadCause['kind'];
 /** The part of a cause that tells one occurrence from another: what a cause key is made unique by. */
 export const causeDetail = (cause: LeadCause): unknown => {
   switch (cause.kind) {
+    case 'tool_loop':
+      return cause.episode;
     case 'died':
       return cause.outcome;
     case 'unanswered':
@@ -144,6 +183,7 @@ export const causeDetail = (cause: LeadCause): unknown => {
     case 'move_rejected':
     case 'cannot_move':
     case 'stop_unfinished':
+    case 'ci_wait':
       return cause.why;
   }
 };
@@ -159,6 +199,8 @@ export interface LeadReport {
   readonly ferret: LeadFerret;
   readonly happened: string;
   readonly why: string;
+  /** Words that came from GitHub (a check's or a branch's name): quoted on a line of their own, never part of the Warden's sentences. */
+  readonly fromGithub?: string;
   readonly options: readonly LeadOption[];
 }
 
@@ -399,6 +441,35 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
 }
 
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
+  if (cause.stopUnknown === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `The result of the Warden's stop of ${ferret.name} is unknown. The Warden will not claim it stopped.`,
+      why: cause.stopWhy ?? 'Its stopped state and the Warden cause could not both be confirmed.',
+      options: [{ label: 'Look at its state before choosing another recovery', commands: [] }],
+    };
+  if (cause.nudgeUnproven === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `${ferret.name}'s recovery note could not be proved delivered. The Warden did not interrupt or stop it.`,
+      why: 'Without the note in its transcript, no further loop recovery is allowed for this episode.',
+      options: [{ label: 'Look at its transcript before choosing a recovery', commands: [] }],
+    };
+  if (cause.restart !== undefined)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened:
+        cause.restart === 'refused'
+          ? `The Warden left ${ferret.name} running because its restart prerequisites were refused.`
+          : cause.restart === 'stopped'
+            ? `${ferret.name} stopped during a restart, but could not be started again.`
+            : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
+      why: cause.restartWhy ?? 'The recovery result could not be proved. The episode rests for a person to inspect it.',
+      options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
+    };
   const silence =
     'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
   if (cause.unconfirmed === true)
@@ -456,7 +527,7 @@ function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'f
       cause.unproven === true
         ? `${ferret.name} looked done (${cause.fact}) and has ended; its work is saved. Warden was about to stop it, and cannot tell whether it did.`
         : `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
-    why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
+    why: 'It sat idle at its prompt, and did not answer "Are you done?" in time (5 minutes for a reviewer, 10 for any other ferret). Its session and work folder are untouched.',
     options: [
       { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
       { label: 'Nothing else is needed if its work is done', commands: [] },
@@ -474,6 +545,37 @@ function promptStuckReport(ferret: LeadFerret): LeadReport {
       { label: 'Open its terminal and answer the prompt, or tell it to send a plain command instead', commands: [] },
       { label: 'Stop it if it is stuck for good', commands: [stop(ferret)] },
     ],
+  };
+}
+
+/**
+ * A name GitHub gave, made safe to quote: control and formatting characters stripped, at most 80 characters, in quotes.
+ * A check or branch name is written by whoever wrote the workflow, so it is never read as the Warden's own words.
+ */
+export const githubText = (text: string): string =>
+  JSON.stringify([...text.replaceAll(/[\p{Cc}\p{Cf}]/gu, '')].slice(0, 80).join('').trim());
+
+function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_wait' }>): LeadReport {
+  const { why } = cause;
+  if (why.code === 'hung')
+    return {
+      kind: 'ci_wait',
+      ferret,
+      happened: `A check on ${why.pr} (${ferret.name}) hung: it has run ${why.runMin} min, twice its usual ${why.usualMin} min.`,
+      why: 'The Warden compares a running check with the median of the last successful runs of the same check in this repository, and tells the lead at twice that. It stopped and re-ran nothing.',
+      fromGithub: `check ${githubText(why.check)}`,
+      options: [
+        { label: 'Look at the check, and re-run it if it is stuck; leave it if the job is only slow', commands: [] },
+      ],
+    };
+  const since = when(why.since);
+  return {
+    kind: 'ci_wait',
+    ferret,
+    happened: `The base of ${why.repo} looks broken by a failing check${since === undefined ? '' : ` since ${since}`}.`,
+    why: 'The same check fails on the base itself and on several open pull requests. The Warden holds nothing back and gives no advice about them.',
+    fromGithub: `check ${githubText(why.check)} on base ${githubText(why.base)}`,
+    options: [{ label: 'Look at the check on the base', commands: [] }],
   };
 }
 
@@ -505,6 +607,16 @@ function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { ki
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
+    case 'tool_loop': {
+      const time = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(cause.since));
+      const happened = `${ferret.name} seems to repeat the same failing step: ${cause.step}, ${cause.count} times since ${time}; Warden did nothing.`;
+      return { kind: cause.kind, ferret, happened, why: happened, options: [] };
+    }
     case 'died':
       return diedReport(ferret, cause);
     case 'move_rejected':
@@ -519,6 +631,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return promptStuckReport(ferret);
     case 'stop_unfinished':
       return stopUnfinishedReport(ferret, cause);
+    case 'ci_wait':
+      return ciWaitReport(ferret, cause);
   }
 }
 
@@ -529,9 +643,11 @@ const optionLine = (option: LeadOption, at: number): string =>
  * One Warden message. It preserves owner decisions and approvals already mentioned, and asks for no reply.
  */
 export function leadMessage(report: LeadReport): string {
+  if (report.kind === 'tool_loop') return report.happened;
   return [
     `Warden notice about your ferret ${report.ferret.name} (${report.ferret.id}): ${report.happened}`,
     `Why: ${report.why}`,
+    ...(report.fromGithub === undefined ? [] : [`From GitHub: ${report.fromGithub}`]),
     'What you can do:',
     ...report.options.map((option, index) => optionLine(option, index + 1)),
     'You lead this ferret. Respect any owner decision or approval above when choosing what to do. No reply is needed.',
@@ -546,6 +662,7 @@ export const UNREAD_TAIL =
 
 /** The same report as a quiet notice for the owner, when nobody leads the ferret: one line, and the rest as the reason. */
 export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
+  if (report.kind === 'tool_loop') return fitOwnerNotice({ subject: report.happened, why: report.happened });
   return fitOwnerNotice({
     subject: report.happened,
     why: [

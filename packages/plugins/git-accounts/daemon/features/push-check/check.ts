@@ -12,11 +12,13 @@ import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import { type DefaultBranchRead, defaultBranchRefs } from './default-branch.ts';
+import { type DefaultBranchDeps, defaultBranchRefs } from './default-branch.ts';
 import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
   readonly commonDirectory: CommonDirectory;
+  /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
+  readonly home?: () => Promise<string>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   readonly projects: () => Promise<readonly ProjectInfo[]>;
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
@@ -28,7 +30,7 @@ export interface GitSshCheckDeps {
   /** The audit record of a push the owner's yes let through: it is a merge. A record that fails refuses the push. */
   readonly audit: (draft: AuditDraft) => Promise<void>;
   /** The repository's default branch as GitHub says it (`owner/name`, as this account), or that it could not be read. */
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
+  readonly defaultBranch: DefaultBranchDeps['defaultBranch'];
   /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
@@ -64,6 +66,7 @@ export class GitSshCheck {
       projects,
       id => accounts.some(account => account.id === id),
       this.deps.commonDirectory,
+      await this.deps.home?.(),
     );
     const account = accounts.find(each => each.id === found?.account);
     const project = projects.find(each => each.id === found?.project);
@@ -88,6 +91,7 @@ export class GitSshCheck {
     const kit = await this.deps.kit(account.id, project.id).catch(() => undefined);
     if (kit === undefined || !kit.auth)
       return { refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.' };
+    // The answer below names the REAL agent socket to the managed helper, which runs as the ferret's own user. GAP: a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account.
     // A ferret's push never changes the default branch by itself: the helper reads the pushed refs and asks about that one
     // before anything is sent. A doubt about which branch is the default lets the push only create branches.
     const guarded = isPush(invocation)

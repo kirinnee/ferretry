@@ -32,10 +32,16 @@ afterAll(async () => await rig.dispose());
 
 const NOW_MS = Date.parse('2026-12-10T12:00:00.000Z');
 const DAY_MS = 86_400_000;
+/**
+ * The time one search may take, where a test is not about the time: the product default (400 ms) runs out on a busy box and the
+ * answer comes back `partial`, which is not what those tests ask. A test that IS about a spent budget passes its own, small one
+ * (the hung vault, the slow lineage read, the late board).
+ */
+const GENEROUS_BUDGET_MS = 30_000;
 const iso = (daysAgo: number): string => new Date(NOW_MS - daysAgo * DAY_MS).toISOString();
 const query = (q: string, rest: Record<string, unknown> = {}) => WorkSearchQuerySchema.parse({ q, ...rest });
 const idNumber = (ref: string): number => Number(ref.slice(1));
-const noBoard = { snapshot: async () => ({ cards: [], laneSets: new Map() }) };
+const noBoard = { snapshot: async () => ({ cards: [] }) };
 
 /** A board in memory, with its tasks written the way the store writes them (the triggers keep `tasks_fts` current). */
 const boardDb = (): Database => {
@@ -43,8 +49,8 @@ const boardDb = (): Database => {
   for (const statement of BOARD_DB_SCHEMA) db.run(statement);
   return db;
 };
-const put = (db: Database, task: Task, touched = 0, category: 'active' | 'closed' = 'active'): void => {
-  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, category, () => true)) as never);
+const put = (db: Database, task: Task, touched = 0): void => {
+  db.run(INSERT_TASK_SQL, cardParams(cardRow(task, () => true)) as never);
   db.run('UPDATE tasks SET updated_at = ? WHERE id = ?', [iso(touched), task.id]);
 };
 /** The worker's mutate over this file: every statement of one transaction, all of it or none. */
@@ -108,7 +114,6 @@ const boardSource = (db: Database, late?: Promise<unknown>, hungVersion = false)
       return await search.find(request);
     },
     excerpts: async (ids, q, deadline) => await search.excerpts(ids, q, deadline),
-    laneSets: async () => new Map(),
   });
 };
 
@@ -177,7 +182,7 @@ const serviceOf = (
     redaction: options.redaction ?? new FakeRedaction(),
     now: () => NOW_MS,
     warn: () => undefined,
-    ...(options.budgetMs === undefined ? {} : { budgetMs: options.budgetMs }),
+    budgetMs: options.budgetMs ?? GENEROUS_BUDGET_MS,
   });
 };
 const close = (ref: string, raisedDaysAgo: number, closedDaysAgo: number) =>
@@ -210,7 +215,7 @@ describe('the agenda as a work source, through the real store', () => {
 describe('an id names its item whatever its age, in each store', () => {
   test('a task closed 60 days ago is found by F291, &F291 and #F291; found by words only with `all`', async () => {
     const db = boardDb();
-    put(db, boardTask({ id: 'F291', title: 'Ancient decision' }), 60, 'closed');
+    put(db, boardTask({ id: 'F291', title: 'Ancient decision', laneId: 'done' }), 60);
     const service = serviceOf(db);
     for (const q of ['F291', '&F291', '#F291', 'f291'])
       expect((await service.search(query(q))).hits.map(hit => hit.id)).toEqual(['F291']);
@@ -230,7 +235,7 @@ describe('an id names its item whatever its age, in each store', () => {
 
   test('an id still honours the filters: it names the item, not a state', async () => {
     const db = boardDb();
-    put(db, boardTask({ id: 'F292', title: 'Another ancient one' }), 60, 'closed');
+    put(db, boardTask({ id: 'F292', title: 'Another ancient one', laneId: 'done' }), 60);
     expect((await serviceOf(db).search(query('F292', { state: 'open' }))).hits).toEqual([]);
   });
 });
@@ -298,7 +303,7 @@ describe('what masking took out is neither found, counted nor hinted at (G164, b
   const secret = 'sk-live-0123456789abcdef-secret-quokka';
   test('a term the vault removes answers exactly like a term nobody wrote', async () => {
     const db = boardDb();
-    put(db, boardTask({ id: 'F20', title: 'Deploy keys', summary: `the key is ${secret}` }), 100, 'closed');
+    put(db, boardTask({ id: 'F20', title: 'Deploy keys', summary: `the key is ${secret}`, laneId: 'done' }), 100);
     await seed(rig, 1, () => ({ title: 'Rotate keys', why: `use ${secret} for the gateway` }));
     const redaction = new FakeRedaction();
     redaction.values = [secret];
@@ -315,6 +320,7 @@ describe('what masking took out is neither found, counted nor hinted at (G164, b
       redaction,
       now: () => NOW_MS,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
     });
     for (const extra of [{ all: false }, { all: true }, { limit: 1 }, {}]) {
       const hidden = await service.search(query(secret, extra));
@@ -482,6 +488,7 @@ describe('a topic is the board’s own key, <ferret>/<ask id>, end to end', () =
       redaction: new FakeRedaction(),
       now: () => NOW_MS,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
       resolveTopic: async (bare, caller) => {
         const found = await asksPort().search({
           q: bare,
@@ -608,7 +615,7 @@ describe('round 4: one matcher, the caller’s audience in the index, and one de
       redaction: new FakeRedaction(),
       now: () => NOW_MS,
       warn: () => undefined,
-      ...(budgetMs === undefined ? {} : { budgetMs }),
+      budgetMs: budgetMs ?? GENEROUS_BUDGET_MS,
     });
   };
 
@@ -790,7 +797,7 @@ describe('round 5: honest paging, a resolver that cannot tell, and words as type
         sources: () => [boardSource(db)],
         now: () => NOW_MS,
         warn: () => undefined,
-        ...(budgetMs === undefined ? {} : { budgetMs }),
+        budgetMs: budgetMs ?? GENEROUS_BUDGET_MS,
       }).service;
     const real = (q: never, o?: never) => askSearch({ reach: REACH }).search(q, o);
 
@@ -866,6 +873,7 @@ describe('round 6: a partial page names no cursor, a cursor keeps its instant, a
       redaction: new FakeRedaction(),
       now: () => NOW_MS,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
     });
     const first = await service.search(query('cardamom', { limit: 1 }));
     expect(first).toMatchObject({ partial: true });
@@ -881,8 +889,8 @@ describe('round 6: a partial page names no cursor, a cursor keeps its instant, a
   test('a cursor is judged at the instant its search began: a window edge crossed between pages moves nothing', async () => {
     const db = boardDb();
     // F1 was closed half a second inside the 30-day window, F2 a day inside it, and each holds the word.
-    put(db, boardTask({ id: 'F1', title: 'Turmeric plan' }), 0, 'closed');
-    put(db, boardTask({ id: 'F2', title: 'Other', brief: 'turmeric' }), 0, 'closed');
+    put(db, boardTask({ id: 'F1', title: 'Turmeric plan', laneId: 'done' }), 0);
+    put(db, boardTask({ id: 'F2', title: 'Other', brief: 'turmeric', laneId: 'done' }), 0);
     db.run('UPDATE tasks SET updated_at = ? WHERE id = ?', [new Date(NOW_MS - 30 * DAY_MS + 500).toISOString(), 'F1']);
     db.run('UPDATE tasks SET updated_at = ? WHERE id = ?', [new Date(NOW_MS - 29 * DAY_MS).toISOString(), 'F2']);
     const clock = { ms: NOW_MS };
@@ -891,6 +899,7 @@ describe('round 6: a partial page names no cursor, a cursor keeps its instant, a
       redaction: new FakeRedaction(),
       now: () => clock.ms,
       warn: () => undefined,
+      budgetMs: GENEROUS_BUDGET_MS,
     });
     const fresh = (await service.search(query('turmeric', { limit: 50 }))).hits.map(hit => hit.id);
     expect(fresh).toEqual(['F1', 'F2']);
@@ -1059,9 +1068,9 @@ describe('round 8: the index holds masked text, so a long text is judged whole b
           id: `F${String(900 + n)}`,
           title: `Elder ${String(n)}`,
           brief: `${pad(2_000)}elderword the key is ${SECRET}`,
+          laneId: 'done',
         }),
         90,
-        'closed',
       );
     const service = serviceOf(db);
     expect((await service.search(query('elderword', { all: false }))).olderHidden).toBe(6);

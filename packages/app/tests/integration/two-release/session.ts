@@ -18,6 +18,7 @@ import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { directDial, type SocketLike } from '../../../src/session/direct-dial.ts';
 import { WebCryptoRelayCrypto } from '../../../src/session/webcrypto.ts';
 import { toBase64Url } from '../../../src/session/wire/index.ts';
+import { browserSyncPorts } from '../../../src/shell/device-sync.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import type { HeldStores } from '../../../src/storage/held-store.ts';
 import { type KeyValueStore, memoryStore } from '../../../src/storage/records.ts';
@@ -151,6 +152,11 @@ export async function openApp(
      * the shell never learns the machine is locked. No ceremony is ever run (the fixture has no authenticator).
      */
     readonly passkey?: true;
+    /**
+     * The page carries Device Sync as `main.tsx` builds it (`browserDeviceStores()`: no held store here, so the in-memory cache, exactly
+     * production's fallback). Without it no machine has sync and a chat says its conversation sync is unavailable.
+     */
+    readonly sync?: true;
     readonly production?: ProductionCarrier;
     /** The stamp this app says it was built with; omitted, this build's own (0 in a test). */
     readonly appBuild?: number;
@@ -324,12 +330,23 @@ export async function openApp(
           },
         })
       : undefined;
+  // A page with no event to wake on: the sync's wake signals have nothing to listen to here (a test has no tab to hide).
+  const syncPage = {
+    document: {
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      visibilityState: 'visible' as const,
+    },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  };
   const runtime = new ShellRuntime({
     appVersion: app.appVersion,
     ...(options.appBuild === undefined ? {} : { appBuild: options.appBuild }),
     surfaces: app.surfaces,
     daemons,
     ...(options.held === undefined ? {} : { held: options.held }),
+    ...(options.sync === true ? { sync: browserSyncPorts(syncPage, null, () => Date.now()) } : {}),
     ...(passkey === undefined ? {} : { passkey: () => passkey.passkey }),
     connect: async paired => {
       const transport: DaemonTransport | undefined = await connect(paired);

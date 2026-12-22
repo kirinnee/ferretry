@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { mergeGrantFacts } from '../../daemon/lib/merge-grant/facts.ts';
 
 const view = (extra: object = {}) => ({
+  work: { kind: 'make', stage: 'work' },
   id: 'F2',
   links: { prs: [{ url: 'https://github.com/acme/app/pull/1' }] },
   effectiveTopic: { ferret: 'lead-1', id: 'A4' },
@@ -15,14 +16,24 @@ const off = { board: () => undefined, asks: () => undefined, loops: () => undefi
 
 describe('the merge grant’s facts', () => {
   test('the unit is the gate’s local tasks; a task of another machine counts as unreadable', async () => {
-    const gate = (unit: object[], unreadable: string[] = []) =>
+    const gate = (unit: object[], unreadable: string[] = [], linking: object[] = unit) =>
       mergeGrantFacts({
         ...off,
-        board: () => ({ card: async () => undefined, mergeGate: async () => ({ unit, unreadable }) }) as never,
+        board: () => ({ card: async () => undefined, mergeGate: async () => ({ unit, linking, unreadable }) }) as never,
       }).gate('url');
-    expect(await gate([{ id: 'F1' }])).toEqual({ unit: ['F1'], unreadable: false });
-    expect(await gate([{ id: 'F1' }, { id: 'F2', machineId: 'm' }])).toEqual({ unit: ['F1'], unreadable: true });
-    expect(await gate([], ['F9'])).toEqual({ unit: [], unreadable: true });
+    expect(await gate([{ id: 'F1' }])).toEqual({ unit: ['F1'], linking: ['F1'], unreadable: false });
+    expect(await gate([{ id: 'F1' }, { id: 'F2', machineId: 'm' }])).toEqual({
+      unit: ['F1'],
+      linking: ['F1'],
+      unreadable: true,
+    });
+    expect(await gate([], ['F9'])).toEqual({ unit: [], linking: [], unreadable: true });
+    // A closed child rides the unit but is not among the open tasks that link the pull request.
+    expect(await gate([{ id: 'F1' }, { id: 'F2' }], [], [{ id: 'F1' }])).toEqual({
+      unit: ['F1', 'F2'],
+      linking: ['F1'],
+      unreadable: false,
+    });
   });
 
   test('a task is its links, its effective topic, who holds it and what is above it', async () => {

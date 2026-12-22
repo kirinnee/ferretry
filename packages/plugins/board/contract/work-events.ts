@@ -10,7 +10,7 @@
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { APPROVERS } from './work/approval.ts';
-import { LaneIdSchema } from './lanes.ts';
+import { WorkLaneIdSchema } from './work-lanes.ts';
 import { RiskLevelSchema, WorkKindSchema, WorkSizeSchema } from './work/kinds.ts';
 import { CardStageSchema } from './work/phases.ts';
 import { TRIAGE_ROUTES } from './work/triage.ts';
@@ -28,7 +28,7 @@ export const TRIAGED_EVENT_FIELDS = {
   /** The tasks triage made for the route: the mitigation of an emergency, the scoping find-out of a vague task. */
   made: z.array(z.string().min(1)).max(2),
   /** The Work lane the task stands in after it (derived from the stage), so the history can say where it landed. */
-  lane: LaneIdSchema,
+  lane: WorkLaneIdSchema,
 };
 
 export const STAGED_EVENT_FIELDS = {
@@ -37,7 +37,7 @@ export const STAGED_EVENT_FIELDS = {
   to: CardStageSchema,
   reason: WorkReasonSchema.nullable(),
   /** The Work lane the task stands in after the move. */
-  lane: LaneIdSchema,
+  lane: WorkLaneIdSchema,
 };
 
 /** A spec was written (a new version). The text is on the task (`work.spec`); the history keeps the version, its size and who the model said approves. */
@@ -67,5 +67,5 @@ export const SUPERSEDED_EVENT_FIELDS = {
   stopped: z.array(z.string().min(1)).max(500),
   retriage: z.array(z.string().min(1)).max(500),
   /** The Work lane the task stands in after it (the spec stage's). */
-  lane: LaneIdSchema,
+  lane: WorkLaneIdSchema,
 };

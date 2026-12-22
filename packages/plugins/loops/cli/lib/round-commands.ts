@@ -1,5 +1,7 @@
 import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
+  DesignAnswerSchema,
+  DesignRequestSchema,
   EVIDENCE_KINDS,
   FindingsAnswerSchema,
   FindingsRequestSchema,
@@ -9,12 +11,12 @@ import {
   RulingSchema,
   VerdictAnswerSchema,
 } from '../../contract/index.ts';
-import { renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
+import { renderDesign, renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
 
 const OK = 0;
 const USAGE = 2;
 
-type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule';
+type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule' | 'round design';
 
 /** A sentence for a person: how they asked is wrong. Thrown by the readers below, answered as usage before anything is sent. */
 class Usage extends Error {}
@@ -286,11 +288,30 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       io.out(renderVerdict(answer));
       return OK;
     },
+    'round design': async invocation => {
+      const task = taskOf(invocation);
+      if (task === undefined) return usage('name the task (for example F12)');
+      const parsed = DesignRequestSchema.safeParse({
+        decision: textOf(invocation, 'decision'),
+        invariant: textOf(invocation, 'invariant'),
+        why: textOf(invocation, 'why'),
+      });
+      if (!parsed.success)
+        return usage(
+          `the design answer is not usable: --decision patch|redesign, --invariant and --why are all required (${parsed.error.issues[0]?.path.join('.') ?? ''} ${parsed.error.issues[0]?.message ?? ''})`.trim(),
+        );
+      const answer = DesignAnswerSchema.parse(
+        await client.call('POST /v1/rounds/:task/design', { params: { task }, body: parsed.data, headers: headers() }),
+      );
+      io.out(renderDesign(answer));
+      return OK;
+    },
   };
   return {
     'round rule': guarded(verbs['round rule']),
     'round show': guarded(verbs['round show']),
     'round finding': guarded(verbs['round finding']),
     'round verdict': guarded(verbs['round verdict']),
+    'round design': guarded(verbs['round design']),
   };
 }

@@ -16,6 +16,7 @@
  * is NOT the digest in the signed manifest, which covers the identity as well.
  */
 import { z } from 'zod';
+import { CAPABILITIES, STEP_UP_ACTS, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { RegistryPackageSchema } from '../items/package.ts';
 import { InstantSchema } from './foreign.ts';
 import { DaemonIdSchema } from './foreign.ts';
@@ -41,14 +42,23 @@ export const SHARED_REGISTRIES_PATH = '/v1/registries';
 /** `GET /v1/registry-items`: the shared items this machine keeps, whichever registries list them. */
 export const REGISTRY_ITEMS_PATH = '/v1/registry-items';
 
+/** Registry's code-signing refusal; the held review id is added as its demand's subject. */
+export const CODE_PUBLICATION_REFUSAL = {
+  status: 403,
+  body: {
+    error: 'Publishing or exporting a plugin needs a fresh passkey confirmation for these reviewed bytes.',
+    code: STEP_UP_REQUIRED_CODE,
+    demand: { capability: CAPABILITIES.sharing, axis: 'use', act: STEP_UP_ACTS.publishCode },
+  },
+} as const;
+
 export const REGISTRIES_MAX_PER_PUBLISHER = 256;
 
 /** Most shared items one machine keeps. A new item past it is refused `items_full`. */
 export const SHARED_ITEMS_MAX = 4_096;
 
 /** The sentence a request for a public registry is refused with. */
-export const REGISTRY_PUBLIC_UNAVAILABLE =
-  'A public registry is not available yet. Registries are shared with the people you add as members, and until members exist, as a file.';
+export const REGISTRY_PUBLIC_UNAVAILABLE = 'Make the registry first, then publish it with the public sharing action.';
 
 /** Where the source of a skill is: the SKILL.md path the skills inventory lists, or the skill's name. */
 const RegistrySourceSkillSchema = z.strictObject({
@@ -68,12 +78,14 @@ const RegistrySourceToolSchema = z.strictObject({
   name: RegistryItemNameSchema,
   package: RegistryPackageSchema,
 });
+const RegistrySourcePluginSchema = z.strictObject({ kind: z.literal('plugin'), plugin: RegistryItemNameSchema });
 
 /** What a person points at to add to a registry. */
 export const RegistryItemSourceSchema = z.discriminatedUnion('kind', [
   RegistrySourceSkillSchema,
   RegistrySourceMcpSchema,
   RegistrySourceToolSchema,
+  RegistrySourcePluginSchema,
 ]);
 export type RegistryItemSource = z.infer<typeof RegistryItemSourceSchema>;
 
@@ -82,6 +94,7 @@ export const RegistrySourceReferenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('skill'), path: z.string().min(1).max(4_096) }),
   z.strictObject({ kind: z.literal('mcp'), id: z.string().min(1).max(128), name: z.string().min(1).max(256) }),
   z.strictObject({ kind: z.literal('tool'), name: RegistryItemNameSchema, digest: RegistryDigestSchema }),
+  z.strictObject({ kind: z.literal('plugin'), name: RegistryItemNameSchema }),
 ]);
 export type RegistrySourceReference = z.infer<typeof RegistrySourceReferenceSchema>;
 
@@ -120,8 +133,8 @@ const OwnedRegistryItemSchema = z.strictObject({
   summary: RegistrySummarySchema,
   harness: RegistryHarnessSchema.optional(),
   source: RegistrySourceReferenceSchema,
-  /** The version every registry that lists this item live puts in its manifest. Absent from an older daemon: the latest. */
-  current: z.number().int().min(1).optional(),
+  /** The version every registry that lists this item live puts in its manifest. */
+  current: z.number().int().min(1),
   /** Only when it was asked for (`?sourceState=1`): finding it re-reads the source, so a plain list does not. */
   sourceState: RegistrySourceStateSchema.optional(),
   /** Why a source is `unavailable`, in words. */
@@ -147,8 +160,7 @@ export const OwnedRegistrySchema = z.strictObject({
   /** When the current revision was made. An export signs this instant, so exporting twice is the same bytes. */
   issuedAt: InstantSchema,
   createdAt: InstantSchema,
-  /** Absent from an older daemon: every registry was then a collection. */
-  role: RegistryRoleSchema.optional(),
+  role: RegistryRoleSchema,
   items: z.array(OwnedRegistryItemSchema).readonly(),
 });
 export type OwnedRegistry = z.infer<typeof OwnedRegistrySchema>;
@@ -156,7 +168,7 @@ export type OwnedRegistry = z.infer<typeof OwnedRegistrySchema>;
 /** `GET /v1/registries`: every registry on this machine. */
 export const OwnedRegistryListSchema = z.strictObject({
   publisher: DaemonIdSchema,
-  /** The registry one tap adds to. Absent when there is none yet, and from an older daemon. */
+  /** The registry one tap adds to. Absent when there is none yet. */
   defaultRegistryId: SharedRegistryIdSchema.optional(),
   registries: z.array(OwnedRegistrySchema).readonly(),
 });

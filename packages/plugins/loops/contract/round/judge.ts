@@ -10,7 +10,7 @@
  * older sha never counts, however good it was, and never blocks by itself either: it is simply not about this commit
  * (an engine may keep the whole history). A BLOCKED verdict on the head always blocks. C64 saw 65 PRs merge while the
  * last verdict was BLOCKED and 7 merge over an open block because auto-merge raced review: the head sha is what stops that.
- * The outcome is `pass`, `another-round`, or `stop` (the breaker tripped and nothing passes). A pass wins over a trip:
+ * The outcome is `pass`, `another-round`, `step-back` (the 3rd CHANGES verdict in different code paths: a design review instead of the next fix round, `step-back.ts`) or `stop` (the breaker tripped and nothing passes; it is read first and wins over a step back). A pass wins over a trip:
  * finished work is not stopped for having been slow. ONE trip beats a pass: `deadline-passed`, because a card whose
  * deadline passed while it was running FAILS (work-model.md, "Board and scheduling"), and a last verdict that arrives
  * late does not un-fail it.
@@ -63,6 +63,8 @@ export const JudgeInputSchema = z
     pendingReviewers: z.array(Name),
     /** From `evaluateBreaker`. */
     trip: BreakerTripSchema.nullable(),
+    /** From `evaluateStepBack`: this CHANGES verdict starts the design review instead of another fix round. A trip still wins. */
+    stepBack: z.boolean().default(false),
   })
   .superRefine((input, ctx) => {
     // One authoritative verdict per reviewer on the head: a ready and a blocked on the same commit have no defined order.
@@ -88,6 +90,7 @@ export type JudgeInput = z.output<typeof JudgeInputSchema>;
 export type JudgeOutcome =
   | { readonly outcome: 'pass' }
   | { readonly outcome: 'another-round'; readonly reasons: readonly string[] }
+  | { readonly outcome: 'step-back'; readonly reasons: readonly string[] }
   | { readonly outcome: 'stop'; readonly reason: BreakerTrip };
 
 /** Why a pass is not yet earned; empty means it is. */
@@ -120,7 +123,8 @@ export const judge = (input: JudgeInput): JudgeOutcome => {
   if (input.trip?.reasons.includes('deadline-passed') === true) return { outcome: 'stop', reason: input.trip };
   const reasons = gaps(input);
   if (reasons.length === 0) return { outcome: 'pass' };
-  return input.trip === null ? { outcome: 'another-round', reasons } : { outcome: 'stop', reason: input.trip };
+  if (input.trip !== null) return { outcome: 'stop', reason: input.trip };
+  return input.stepBack ? { outcome: 'step-back', reasons } : { outcome: 'another-round', reasons };
 };
 
 /**

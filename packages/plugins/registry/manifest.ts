@@ -2,10 +2,19 @@ import { ACTIONS_ROW_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
 import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
+import { siteRoutesDeclaration } from './manifest/sites.ts';
 import { linkOpenRoutesDeclaration } from './manifest/link-open.ts';
+import { pullsRoutesDeclaration } from './manifest/pulls.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from './contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistryPulls,
+  RegistrySites,
+} from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -92,9 +101,28 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('PUT /v1/registries/:id/visibility', {
+        naturallyIdempotent: 'sets visibility to the requested state; repeating it leaves the same public access',
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.sharing,
+        noStore: true,
+        audit: { record: AUDIT.registryPublicChanged },
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registries/:id/public-link', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       ...githubRoutesDeclaration,
       ...publicInstallRoutesDeclaration,
+      ...siteRoutesDeclaration,
       ...linkOpenRoutesDeclaration,
+      ...pullsRoutesDeclaration,
       route('POST /v1/registry-installs/machine/preview', {
         naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
         minimum: 'operator',
@@ -443,6 +471,16 @@ export default definePlugin({
         audit: { record: AUDIT.registryShareEnded },
         guard: GUARD_NONE,
       }),
+      route('DELETE /v1/registry-shares/:shareId/members', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        naturallyIdempotent:
+          'removes the identities the code made; a repeat finds none left (or finishes the ones that failed) and changes nothing else',
+        audit: { record: AUDIT.registryMemberRevoked },
+        guard: GUARD_NONE,
+      }),
       route('DELETE /v1/registry-shares/:shareId/new-passkey', {
         minimum: 'operator',
         caller: 'person',
@@ -533,6 +571,30 @@ export default definePlugin({
       }),
     ],
     memberRoutes: [
+      memberRoute('GET /v1/shared/public/:registryId/manifest', {
+        response: SignedRegistryManifestSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      memberRoute('GET /v1/shared/public/:registryId/items/:itemId/versions', {
+        response: SignedRegistryItemVersionsSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      memberRoute('GET /v1/shared/public/:registryId/items/:itemId/:version', {
+        response: SharedRegistryItemSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       memberRoute('GET /v1/shared/registries/:registryId/items/:itemId/:version', {
         response: SharedRegistryItemSchema,
         member: 'unlocked',
@@ -674,6 +736,20 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
+      verb('registry public', {
+        summary:
+          'stop public sharing ("off"); making a registry public ("on") needs a passkey, so it is done from the app',
+        args: [
+          { name: 'registry', help: 'the registry id or name' },
+          { name: 'state', help: 'off stops public sharing; on only says to use the app, where the passkey is asked' },
+        ],
+        options: [{ flag: '--json', help: 'print the response as JSON' }],
+      }),
+      verb('registry link', {
+        summary: 'copy the public link for a public registry',
+        args: [{ name: 'registry', help: 'the registry id or name' }],
+        options: [{ flag: '--json', help: 'print the response as JSON' }],
+      }),
       verb('registry ls', {
         default: true,
         summary: 'every registry on this machine, with its items',
@@ -727,6 +803,10 @@ export default definePlugin({
             help: 'an item this machine already keeps (id or name), listed here too at its current version',
           },
           { flag: '--tool <source.json>', help: 'a portable tool bundle source file, read in full before publishing' },
+          {
+            flag: '--plugin <id>',
+            help: 'a locally added plugin, read from its approved copy; never from a downloaded plugin',
+          },
           { flag: '--skill <source>', help: 'a SKILL.md path from the skills inventory, or a skill name' },
           { flag: '--mcp <source>', help: 'an MCP inventory server id, or a server name' },
           { flag: '--summary <text>', help: "your own words for what it does, instead of the skill's description" },
@@ -761,6 +841,26 @@ export default definePlugin({
         ],
         options: [
           { flag: '-y, --yes', help: 'skip the y/N question; required when not on a terminal' },
+          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
+        ],
+      }),
+      verb('registry site', {
+        summary:
+          "write this registry's MCP servers as a static site in the standard MCP registry format, plus the signed file",
+        args: [{ name: 'registry', help: 'the registry id or name' }],
+        options: [
+          {
+            flag: '--namespace <ns>',
+            help: 'your reverse-DNS name, such as io.github.<your name>; every server is named <ns>/<name>',
+          },
+          {
+            flag: '--out <folder>',
+            help: 'the folder to write into: empty, or one this wrote before and nobody changed',
+          },
+          {
+            flag: '-y, --yes',
+            help: 'write without asking; every file is still printed. Required when not on a terminal',
+          },
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
@@ -865,6 +965,7 @@ export default definePlugin({
       panel(SKILLS_ROW_SLOT, { id: 'skills-row', order: 10 }),
       // The same on each MCP server's row and in the MCP tab's header ("Install from a file…"): MCP offers, Registries draws.
       panel(MCP_ROW_SLOT, { id: 'mcp-row', order: 10 }),
+      panel('plugin-host.row', { id: 'plugin-row', order: 10 }),
       panel(MCP_INSTALL_SLOT, { id: 'mcp-install', order: 10 }),
     ],
     screens: [
@@ -874,6 +975,7 @@ export default definePlugin({
       // Reached from Skills' `skills.add` slot (the panel above); the ferret's place rides in the query.
       screen('add-skills', { path: 'ferrets/:ferret/add-skills' }),
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
+      screen('registry', { path: '/registry', daemonless: true }),
       screen('join', { path: '/join', daemonless: true }),
       screen('shared', { path: '/shared', daemonless: true }),
       screen('get', { path: '/get', daemonless: true }),
@@ -901,6 +1003,7 @@ export default definePlugin({
       }),
       defineState({ name: 'links', path: 'links.json', store: 'json', format: 1 }),
       RegistryLinkKeys.state,
+      RegistrySites,
       defineState({ name: 'members', path: 'members.json', store: 'json', format: 1 }),
       /** Shares keep a hash of their code, never the code. */
       defineState({ name: 'shares', path: 'shares.json', store: 'json', format: 1 }),
@@ -908,6 +1011,8 @@ export default definePlugin({
       defineState({ name: 'member-unlocks', path: 'member-unlocks.json', store: 'json', format: 1 }),
       defineState({ name: 'installs', path: 'installs.json', store: 'json', format: 1 }),
       RegistryInstallPrefs,
+      RegistryFirstSeen,
+      RegistryPulls,
       RegistryFindIndexState,
     ],
     readModels: ['installs'],
@@ -919,6 +1024,7 @@ export default definePlugin({
     takes: [
       { hook: Credentials, key: 'member' },
       { hook: SessionModes, key: 'member' },
+      { hook: SessionModes, key: 'guest' },
     ],
   },
 });

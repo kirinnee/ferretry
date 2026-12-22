@@ -1,3 +1,4 @@
+import { OwnerValueDisclosed } from '@ferretry/core-gate/contract';
 import { SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
@@ -337,7 +338,7 @@ export default definePlugin({
     ],
     readModels: ['devices'],
     publishes: [DevicesChanged],
-    subscribes: [AsksChangedV2],
+    subscribes: [OwnerValueDisclosed, AsksChangedV2],
   },
 
   hooks: {

@@ -17,7 +17,7 @@ export interface SkippedItem {
 }
 
 /** What the skips share: Ferretry left it as it was, because it is not Ferretry's to change; it names no folder. */
-export const SKIPPED_REASON =
+const SKIPPED_REASON =
   'Ferretry left this as it was: it was added or edited outside Ferretry, or a link here could point outside this runtime.';
 
 export const skippedItems = (runtime: RuntimeView): readonly SkippedItem[] =>

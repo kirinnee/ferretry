@@ -2,14 +2,13 @@ import { expect, test } from 'bun:test';
 import {
   handBackWords,
   leadFailedNote,
-  leadHandBackNote,
   leadHandOver,
   scheduledBrief,
   scheduledTitle,
-  startKeyOf,
+  unitNextStep,
 } from '../../../daemon/lib/work/start-scheduled.ts';
 import { isWorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
-import { named } from '../../support/dispatch-rig.ts';
+import { named } from '../../support/intent-world.ts';
 
 const task = (...args: Parameters<typeof named>) => {
   const built = named(...args);
@@ -17,10 +16,12 @@ const task = (...args: Parameters<typeof named>) => {
   return built;
 };
 
-test('a start is named by its task and how many times it was handed over', () => {
-  expect(startKeyOf(task('F7'))).toBe('work:F7:0');
-  expect(startKeyOf(task('F7', { starts: 3 }))).toBe('work:F7:3');
-  expect(startKeyOf({ id: 'F7' })).toBe('work:F7:0');
+test('the hand-over of a unit’s next step is STABLE for its key: it names the task and never its title', () => {
+  const before = task('F7');
+  const after = { ...task('F7'), title: 'Another title' };
+  expect(unitNextStep(before)).toContain('&F7');
+  expect(unitNextStep(after)).toBe(unitNextStep(before));
+  expect(unitNextStep(before)).not.toContain(before.title);
 });
 
 test('the helper’s brief names the task and how to read it, and how it reports', () => {
@@ -53,10 +54,8 @@ test('what a lead is told names the task and says what to do', () => {
   expect(leadFailedNote(one)).toContain('deadline passed');
 });
 
-test('what a task handed back says, and what the lead is told to do about it', () => {
-  const one = task('F2');
+test('what a task handed back says', () => {
   expect(handBackWords('stopped', 'helper-1', 1)).toBe('helper-1 was stopped by the owner');
   expect(handBackWords('finished', null, 1)).toContain('its helper finished its work');
   expect(handBackWords('failed', 'helper-1', 4)).toContain('failed 4 times');
-  expect(leadHandBackNote(one, 'x')).toContain('Assign a helper to restart its rounds');
 });

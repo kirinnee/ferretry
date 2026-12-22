@@ -1,10 +1,12 @@
 /** The Tail host's program on a real state folder: it opens its own database, asks the daemon to mask, and says why when it cannot start. */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BusPayload, HostedProgramContext, ProcessIdentity } from '@ferretry/kernel/contract/bus';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { openLocalWorkerDb } from '@ferretry/kernel/worker-db';
+import { TAIL_LOG_SCHEMA } from '../../../daemon/lib/tail-log/schema.ts';
 import program from '../../../tail/hosted.ts';
 import { TAIL_STATE_FILE } from '../../../tail/lib/names.ts';
 
@@ -58,11 +60,16 @@ describe('the Tail host program', () => {
     if ('refused' in built) throw new Error(built.refused);
     expect(Object.keys(built.methods).sort()).toEqual(
       [
+        'tails.after',
+        'tails.around',
         'tails.attach',
         'tails.delivered',
         'tails.detach',
+        'tails.fence',
         'tails.look',
+        'tails.page',
         'tails.read',
+        'tails.record',
         'tails.resume',
         'tails.send',
       ].sort(),
@@ -74,6 +81,27 @@ describe('the Tail host program', () => {
     expect(asked).toEqual([{ method: 'redaction.mask', body: { ferret: 'probe', texts: [] } }]);
     await built.stop();
   });
+
+  // Every list an earlier build shipped is a prefix of today's: a log any of them made opens, or every chat of that machine is empty.
+  const shipped = TAIL_LOG_SCHEMA.map((_, at) => at).filter(at => at >= 3);
+  test.each(shipped)(
+    'starts on the log an earlier build made with the first %i statements of the schema',
+    async built => {
+      const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+      parents.push(parent);
+      const folder = join(parent, 'tails');
+      await mkdir(folder, { mode: 0o700 });
+      const file = join(folder, TAIL_STATE_FILE);
+      const old = openLocalWorkerDb({ file, schema: TAIL_LOG_SCHEMA.slice(0, built), clock: fixedClock() });
+      if (!old.ok) throw new Error('the older log was not made');
+      old.value.close();
+      const said: string[] = [];
+      const started = await program.build({ ...context({ STATE: folder }).made, say: line => void said.push(line) });
+      expect('refused' in started ? started.refused : 'started').toBe('started');
+      if (!('refused' in started)) await started.stop();
+      expect(said).toEqual([]);
+    },
+  );
 
   test("serves a plugin's service beside the tails, starts and stops it with the host, and never lets it stop the tails", async () => {
     const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
@@ -206,8 +234,10 @@ describe('the Tail host program', () => {
     });
     if ('refused' in built) throw new Error(built.refused);
     const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
+    const held = (await call('tails.resume', {})) as unknown as { value: { ledger: string } };
     const start = {
       ferretId: 'oak',
+      ledger: held.value.ledger,
       launch: 1,
       harness: 'fake',
       login: 'host',
@@ -223,7 +253,11 @@ describe('the Tail host program', () => {
       ok: true,
       value: { answer: 'refused', reason: 'that folder is not allowed on that machine' },
     });
-    expect(await call('tails.stop', { ferretId: 'oak', how: 'polite' })).toMatchObject({ ok: true });
+    expect(await call('tails.stop', { ferretId: 'oak', how: 'polite', ledger: start.ledger, launch: 1 })).toMatchObject(
+      {
+        ok: true,
+      },
+    );
     expect(await call('tails.resume', {})).toMatchObject({ ok: true, value: { launches: [] } });
     for (let turn = 0; turn < 40 && ticks === 0; turn += 1) await new Promise(resolve => setImmediate(resolve));
     expect(ticks).toBeGreaterThan(0);
@@ -253,8 +287,10 @@ describe('the Tail host program', () => {
     });
     if ('refused' in built) throw new Error(built.refused);
     const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
+    const held = (await call('tails.resume', {})) as unknown as { value: { ledger: string } };
     const start = {
       ferretId: 'oak',
+      ledger: held.value.ledger,
       launch: 1,
       harness: 'fake',
       login: 'host',
@@ -279,7 +315,15 @@ describe('the Tail host program', () => {
         folder: { name: 'work', identity: '1:2:3' },
       },
     ]);
-    expect(await call('tails.stop', { ferretId: 'oak', how: 'now' })).toEqual({ ok: true, value: { answer: 'done' } });
+    // A start aimed at another ledger is not made: the daemon read records this machine no longer has.
+    expect(await call('tails.start', { ...start, ferretId: 'elm', ledger: 'someone-elses' })).toMatchObject({
+      ok: true,
+      value: { answer: 'refused' },
+    });
+    expect(await call('tails.stop', { ferretId: 'oak', how: 'now', ledger: start.ledger, launch: 1 })).toEqual({
+      ok: true,
+      value: { answer: 'done' },
+    });
     await built.stop();
   });
 

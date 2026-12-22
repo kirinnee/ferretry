@@ -6,8 +6,8 @@
  *   Tasks      the topic's tasks in the nine Work lanes (Board's panel in `agenda.topic-tasks`)
  *   Decisions  the agendas that wait on the owner, answerable in place
  *   Watches    the watches on the topic's tasks (Loops' panel in `agenda.topic-watches`)
- *   Log        the agendas that ended, and the checks of the topic's watches (Loops' panel in `agenda.topic-checks`), newest first;
- *              what the tasks did (card history) arrives with E20b's one history read
+ *   Log        what happened, newest first: the agendas that ended and what the tasks did (card history, Board's one history read),
+ *              then the checks of the topic's watches (Loops' panel in `agenda.topic-checks`)
  *
  * Tasks and watches are another plugin's: this page offers the slots and draws nothing of theirs. With neither installed those
  * two tabs say so. The tab is in the address (`?tab=`) so a link and a reload keep it.
@@ -33,6 +33,7 @@ import {
 } from '../../lib/topic-model.ts';
 import type { TopicReadView } from '../../lib/topic-read.ts';
 import { Button, PanelSlot, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
+import { WhatChanged } from '../changes/what-changed.tsx';
 import { TopicDecisions } from './topic-decisions.tsx';
 import { TopicLog } from './topic-log.tsx';
 
@@ -259,6 +260,9 @@ function ReadyTopic({
           />
         ) : null}
       </section>
+      {/* The one shared control (also on the ask page), after everything above it so its arrival moves nothing. Keyed on the topic's
+          etag: it moves on EVERY rewrite (a status tab alone too), so the control looks again and a diff already open closes. */}
+      <WhatChanged id={id} kind="topic" runtime={runtime} version={topic.etag} />
     </main>
   );
 }

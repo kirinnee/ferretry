@@ -9,7 +9,6 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import daemon from '../../../daemon/index.ts';
 import { wardenAsks } from '../../support/asks.ts';
-import { lanes, PROJECT } from '../../support/board.ts';
 import { findAll } from '../../../daemon/ask-reads.ts';
 import { taskView } from '../board-fixtures.ts';
 
@@ -50,7 +49,7 @@ function boardWithOrphan(task: TaskView | readonly TaskView[] = orphaned): {
     ...fakeBoard(),
     orphanedCards: async () => {
       reads.push(reads.length + 1);
-      return { cards: [...all], laneSets: [lanes(PROJECT)] };
+      return { cards: [...all] };
     },
   };
   return {
@@ -195,7 +194,7 @@ describe('Board, an optional use of the Warden', () => {
     expect(typed[0]).not.toContain('Ferretry resume');
   });
 
-  test('the owner’s message names the lane by its name, from Board’s lane sets (“waiting in Implement”)', async () => {
+  test('the owner’s message names the lane by its name, from Board’s lane sets (“waiting in Doing”)', async () => {
     // Arrange
     const { board } = boardWithOrphan(ownedByLead);
     const { run, typed } = await wardenWith(board, { liveOwner: true });
@@ -205,7 +204,7 @@ describe('Board, an optional use of the Warden', () => {
 
     // Assert
     expect(typed).toHaveLength(1);
-    expect(typed[0]).toContain('It is waiting in Implement,');
+    expect(typed[0]).toContain('It is waiting in Doing,');
     expect(typed[0]).not.toContain('waiting in implement');
   });
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   createLiveActivityHub,
   deviceControls,
@@ -37,6 +37,7 @@ ensureDom();
  */
 // Taken before the mock replaces the module's binding, or the mock would call itself.
 const { useSharedDraft: realUseSharedDraft, ...otherSharedDraftExports } = realSharedDraft;
+const realSharedDraftExports = { ...realSharedDraft };
 const clearGate: { current: Promise<undefined> | undefined } = { current: undefined };
 mock.module('../../../../app/composer/use-shared-draft.ts', () => ({
   ...otherSharedDraftExports,
@@ -50,6 +51,11 @@ mock.module('../../../../app/composer/use-shared-draft.ts', () => ({
     };
   },
 }));
+
+// Every unit file shares one process: the real module is put back after this file, or every later file gets the gated hook.
+afterAll(() => {
+  mock.module('../../../../app/composer/use-shared-draft.ts', () => realSharedDraftExports);
+});
 
 /**
  * THE CHAT: one ferret's conversation and the slots the rest of its screen is drawn in. Today's suite drove the whole
@@ -750,16 +756,20 @@ describe('the issue line', () => {
     expect(refreshed).toBe(1);
   });
 
-  test('shows a separate session failure ALONGSIDE the unprovable-transcript notice, never instead of it', () => {
+  test('says a separate session failure INSIDE the unprovable-transcript notice, never instead of it and never as a second line', () => {
     const page = draw({
       refreshError: 'Conversation issue: Session: permission denied',
       session: unreadChatSession('shared'),
       transcriptUnbound: true,
     });
     expect(page.root.findAllByType(TranscriptUnboundNotice)).toHaveLength(1);
+    expect(page.root.findByType(TranscriptUnboundNotice).props.issue).toBe(
+      'Conversation issue: Session: permission denied',
+    );
     const issue = page.root.findAllByProps({ 'data-session-issue': '' });
     expect(issue).toHaveLength(1);
     expect(textOf(issue[0] as ReactTestInstance)).toBe('Conversation issue: Session: permission denied');
+    expect(issue[0]?.parent?.type).not.toBe('section');
   });
 
   test('disables the composer, and says why, for a ferret that was never read', () => {

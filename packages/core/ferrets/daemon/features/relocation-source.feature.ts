@@ -7,6 +7,7 @@ import type { FerretsService } from '../lib/ferrets/service.ts';
 import { RelocationStubsFile } from '../../contract/state/relocation-stubs.state.ts';
 import { resolveAgentAddress } from '../../contract/agent-address.ts';
 import {
+  hasLocalFolder,
   FERRET_READABLE_FOLDERS,
   JobKeeper,
   type FerretsApi,
@@ -264,9 +265,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const record = registry.get(ferret);
         const reasons: string[] = [];
         if (record === undefined) return ['this machine does not know the ferret'];
+        if (!hasLocalFolder(record))
+          return ['this ferret lives on a linked machine, so it cannot be moved to another machine'];
         if (
           registry
             .list()
+            .filter(hasLocalFolder)
             .some(other => other.id !== ferret && posix.resolve(other.folder) === posix.resolve(record.folder))
         )
           reasons.push('another ferret shares this folder; move it to a separate folder before moving machines');

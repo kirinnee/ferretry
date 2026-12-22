@@ -1,16 +1,23 @@
 /**
  * THE NINE WORK LANES and the one place a task's lane is decided (`work-model.md` "Board and scheduling").
  *
- * WHY derived: the stage is the one fact a Work task keeps. Its lane is `workLaneOf(stage, facts)`, written beside it as
- * an index (the `lane` column) so a lane page stays one indexed read, and never edited on its own. A task stored before
- * the `work` block existed reads through {@link workLaneOfOldLane} (its old lane's category), and writes nothing.
+ * WHY derived: the stage is the one fact a task keeps. Its lane is `workLaneOf(stage, facts)`, written beside it as
+ * an index (the `lane` column) so a lane page stays one indexed read, and never edited on its own. There is no other
+ * lane: every task has a `work` block, and a board has no lane set of its own to read.
  *
  * Blocked, stalled, failed and the rest are BADGES on a task, never lanes ({@link workBadges}).
  */
 import { z } from 'zod';
-import type { Lane, LaneCategory, LaneSet, StoredUntil } from './lanes.ts';
 import type { CardStage } from './work/phases.ts';
 import type { WorkBlock } from './work-wire.ts';
+
+/** The semantics the daemon reasons over (counts, the archive, staleness), in the order a task normally travels through them. */
+export const LANE_CATEGORIES = ['backlog', 'active', 'shipped', 'verify', 'closed'] as const;
+export const LaneCategorySchema = z.enum(LANE_CATEGORIES);
+export type LaneCategory = z.infer<typeof LaneCategorySchema>;
+
+/** The two things a dependency could wait for before block kinds, which the Work facts still answer. */
+export type StoredUntil = 'shipped' | 'released';
 
 export const WORK_LANE_IDS = [
   'new',
@@ -49,21 +56,15 @@ export const WORK_LANES: readonly WorkLane[] = [
   { id: 'parked', name: 'Parked', category: 'backlog' },
 ];
 
-/**
- * THE LANES A PROJECT'S BOARD READS: the lane set's own lanes, then every Work lane the set does not name (a Work task is
- * stored under its Work lane, which no lane set lists). The one rule the app's plan of reads and the daemon's counts share.
- */
-export const lanesOfProject = (laneSet: LaneSet | null): readonly (Lane | WorkLane)[] => {
-  const own = laneSet?.lanes ?? [];
-  return [...own, ...WORK_LANES.filter(work => own.every(lane => lane.id !== work.id))];
-};
-
 const CATEGORY_BY_LANE: Readonly<Record<WorkLaneId, LaneCategory>> = Object.fromEntries(
   WORK_LANES.map(lane => [lane.id, lane.category]),
 ) as Record<WorkLaneId, LaneCategory>;
 
 /** The category a Work lane is read as. */
 export const workLaneCategory = (lane: WorkLaneId): LaneCategory => CATEGORY_BY_LANE[lane];
+
+/** What a lane reads as to a person: the Work lane's name, or the id itself for one this build does not know. */
+export const workLaneName = (id: string): string => WORK_LANES.find(lane => lane.id === id)?.name ?? id;
 
 /** What beside its stage decides a lane: a ferret is on the task, and its proof is live. Two facts, never one for both. */
 export interface LaneFacts {
@@ -139,8 +140,7 @@ export const provenRecorded = (work: WorkBlock): boolean =>
   work.milestones?.provenAt !== undefined || effectiveStage(work) === 'proven';
 
 /** Whether a task ended without shipping: a Work task whose stage is failed, dropped or superseded. */
-export const endedUnbuilt = (task: { readonly work?: WorkBlock | undefined }): boolean =>
-  task.work !== undefined && UNBUILT_ENDS.has(task.work.stage);
+export const endedUnbuilt = (task: { readonly work: WorkBlock }): boolean => UNBUILT_ENDS.has(task.work.stage);
 
 /**
  * Whether a Work task no longer holds back what waits on it, decided from its WORK FACTS and never from its display lane
@@ -151,46 +151,14 @@ export const endedUnbuilt = (task: { readonly work?: WorkBlock | undefined }): b
  *   release is recorded (`released`, the caller's answer from the task's PRs): nothing about the lane says a release happened.
  * - **find-out, act, watch**: nothing is built or released; both are satisfied exactly when the stage is `done`.
  *
- * `undefined` for a task with no `work` block: the caller keeps the legacy lane rule for it. ONE decision, used by the
+ * ONE decision, used by the
  * dependency walk, the clash queue and the merge gate alike.
  */
-export const workBlockerDone = (
-  task: { readonly work?: WorkBlock | undefined },
-  until: StoredUntil,
-  released: boolean,
-): boolean | undefined => {
+export const workBlockerDone = (task: { readonly work: WorkBlock }, until: StoredUntil, released: boolean): boolean => {
   const work = task.work;
-  if (work === undefined) return undefined;
   if (work.kind !== 'make') return work.stage === 'done';
   const shipped = buildRecorded(work) && !endedUnbuilt(task);
   return until === 'shipped' ? shipped : shipped && released;
-};
-
-/**
- * The lane of a task with no `work` block, from the category of the lane it sits in. It is a pure read: nothing is
- * written, so a task that was never touched stays exactly as it was stored. `category` is `undefined` for a board whose
- * lanes this build does not know: that reads as New.
- */
-export const workLaneOfOldLane = (
-  category: LaneCategory | undefined,
-  state: { readonly parked: boolean; readonly dropped: boolean },
-): WorkLaneId => {
-  if (state.dropped) return 'done';
-  if (state.parked) return 'parked';
-  switch (category) {
-    case undefined:
-    case 'backlog':
-      return 'new';
-    case 'active':
-    case 'review':
-      return 'doing';
-    case 'shipped':
-      return 'built';
-    case 'verify':
-      return 'proving';
-    case 'closed':
-      return 'done';
-  }
 };
 
 export const WORK_BADGES = [
@@ -236,27 +204,19 @@ export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
 };
 
 /**
- * A Work task's lane, or `undefined` for a task with no `work` block. "Working" is "a ferret is assigned" (`assignee`), "proving"
+ * A task's lane. "Working" is "a ferret is assigned" (`assignee`), "proving"
  * is a live proof on the block (`work.proof`): the lane follows them with the same row write.
  */
-export const workLaneOfTask = (task: {
-  readonly work?: WorkBlock | undefined;
-  readonly assignee: string | null;
-}): WorkLaneId | undefined =>
-  task.work === undefined
-    ? undefined
-    : workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });
+export const workLaneOfTask = (task: { readonly work: WorkBlock; readonly assignee: string | null }): WorkLaneId =>
+  workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });
 
 /** The spec version a PR linked NOW is linked under: the stored spec's, none for a task with no spec. */
-export const linkedUnder = (work: WorkBlock | undefined): { readonly specVersion?: number } =>
-  work?.spec === undefined ? {} : { specVersion: work.spec.version };
+export const linkedUnder = (work: WorkBlock): { readonly specVersion?: number } =>
+  work.spec === undefined ? {} : { specVersion: work.spec.version };
 
 /**
  * Whether a PR covers the spec that stands: it was linked under that version (a link made before versions were kept reads as
  * version 1). A PR of an older version stays on the task as history and never builds, checks or proves the version that replaced it.
  */
-export const prCoversSpec = (pr: { readonly specVersion?: number | undefined }, work: WorkBlock | undefined): boolean =>
-  work?.spec === undefined || (pr.specVersion ?? 1) === work.spec.version;
-
-/** The one place a task's PR links are chosen (see the module): re-exported with the work-lane facts they decide. */
-export * from './pr-selection.ts';
+export const prCoversSpec = (pr: { readonly specVersion?: number | undefined }, work: WorkBlock): boolean =>
+  work.spec === undefined || (pr.specVersion ?? 1) === work.spec.version;

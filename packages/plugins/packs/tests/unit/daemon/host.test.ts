@@ -384,10 +384,10 @@ function builtHalf(ferrets: FakeFerrets, files = new Map<string, string>(), reda
     manifest,
     needs: { ferrets },
     uses: {
-      runtimes: { current: () => undefined },
-      usage: { current: () => undefined },
-      logins: { current: () => undefined },
-      conversation: { current: () => undefined },
+      runtimes: { enabled: () => false, current: () => undefined },
+      usage: { enabled: () => false, current: () => undefined },
+      logins: { enabled: () => false, current: () => undefined },
+      conversation: { enabled: () => false, current: () => undefined },
     },
     hooks: {} as never,
     kernel: {

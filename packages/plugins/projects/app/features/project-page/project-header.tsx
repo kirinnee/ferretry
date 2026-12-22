@@ -3,6 +3,7 @@ import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { projectLanesPath, projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
 import { startFerretHref } from '../../lib/start-href.ts';
+import type { FolderPresence } from '../move-folder/use-folder-present.ts';
 import { isArchived } from '../archive/archive-model.ts';
 import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { HeaderFacts } from './header-facts.tsx';
@@ -16,6 +17,9 @@ export function ProjectHeader({
   daemon,
   project,
   runtime,
+  boardOffered,
+  folder,
+  onCheckFolderAgain,
   onNavigate,
   onBack,
 }: {
@@ -24,6 +28,11 @@ export function ProjectHeader({
   readonly project: ProjectInfo;
   /** The runtime a start begins with (the project's settings file), when it names one. */
   readonly runtime: string | undefined;
+  /** Whether this daemon offers Board: the lane editor is Board's, so without it there is nothing for Edit lanes to open. */
+  readonly boardOffered: boolean;
+  /** What the page knows of the folder: a ferret starts only where it is CONFIRMED present; pending, failed and missing each say so. */
+  readonly folder: FolderPresence;
+  readonly onCheckFolderAgain: () => void;
   readonly onNavigate: (to: string) => void;
   readonly onBack: (to: string) => void;
 }) {
@@ -47,7 +56,7 @@ export function ProjectHeader({
         />
         <HeaderFacts project={project} />
       </div>
-      <div className="flex flex-wrap items-start gap-md">
+      <div className="flex min-w-0 max-w-full flex-wrap items-start gap-md">
         <button
           className="kt-btn kt-btn--sm"
           type="button"
@@ -56,29 +65,49 @@ export function ProjectHeader({
         >
           Settings
         </button>
-        <button
-          className="kt-btn kt-btn--sm"
-          type="button"
-          data-project-lanes-link={project.id}
-          onClick={() => onNavigate(projectLanesPath(daemon, project.id))}
-        >
-          Edit lanes
-        </button>
-        <div className="grid shrink-0 justify-items-start gap-1">
+        {boardOffered && (
+          <button
+            className="kt-btn kt-btn--sm"
+            type="button"
+            data-project-lanes-link={project.id}
+            onClick={() => onNavigate(projectLanesPath(daemon, project.id))}
+          >
+            Edit lanes
+          </button>
+        )}
+        <div className="grid min-w-0 max-w-full justify-items-start gap-1">
           <button
             className="kt-btn min-h-[44px] max-w-full justify-center"
             style={{ height: 'auto' }}
             data-project-start=""
             data-variant="primary"
-            disabled={isArchived(project)}
+            disabled={isArchived(project) || folder !== 'present'}
             type="button"
             onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
           >
             Start a ferret here
           </button>
-          <p className="m-0 text-meta text-muted">
-            {isArchived(project) ? 'Unarchive it to start a ferret' : 'Starts in this project’s folder'}
+          <p className="m-0 text-meta text-muted" data-project-start-note={folder}>
+            {isArchived(project)
+              ? 'Unarchive it to start a ferret'
+              : folder === 'missing'
+                ? 'The folder is missing: point the project at it first'
+                : folder === 'checking'
+                  ? 'Checking that the folder is there…'
+                  : folder === 'failed'
+                    ? 'Could not check the folder, so a ferret cannot start yet.'
+                    : 'Starts in this project’s folder'}
           </p>
+          {folder === 'failed' && !isArchived(project) && (
+            <button
+              className="kt-btn kt-btn--sm"
+              type="button"
+              data-project-folder-recheck=""
+              onClick={onCheckFolderAgain}
+            >
+              Check again
+            </button>
+          )}
         </div>
       </div>
     </div>

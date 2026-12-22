@@ -12,7 +12,7 @@ import type {
   TaskView,
   Progress,
 } from './wire.ts';
-import type { LaneSet } from './lanes.ts';
+import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
 export interface BoardRefusal {
@@ -26,16 +26,20 @@ export interface TaskPage {
   readonly nextCursor: string | null;
 }
 
-/** Every open orphaned task and the lanes of every board, read from ONE snapshot of the board. */
+/** Every open orphaned task, read from ONE snapshot of the board. */
 export interface OrphanedTasks {
   readonly cards: readonly TaskView[];
-  readonly laneSets: readonly LaneSet[];
 }
 
-/** A ferret's focus task with the lanes of its board (`null` when that board has no lane set), as `GET /v1/board/cards/:id` answers. */
+/** A ferret's focus task, as `GET /v1/board/cards/:id` answers. */
 export interface FocusTask {
   readonly card: TaskView;
-  readonly laneSet: LaneSet | null;
+}
+
+/** One open dependency and its target, derived together from the board's sweep snapshot. */
+export interface CardWait {
+  readonly card: TaskView;
+  readonly target: TaskView;
 }
 
 /**
@@ -51,19 +55,15 @@ export interface BoardApi {
    */
   cardsPage(query: BoardQuery): Promise<TaskPage>;
   /**
-   * The lane set of every board there is (each registered project's, and Unfiled's), so a consumer can name a lane
-   * (`laneName`) from a task's `projectId` and `laneId`. No task is read to answer. A project with no lane set is not
-   * listed.
-   */
-  laneSets(): Promise<readonly LaneSet[]>;
-  /**
-   * Every open task Board calls orphaned (no ferret on it is alive), in board order, with the lanes of every board:
+   * Every open task Board calls orphaned (no ferret on it is alive), in board order:
    * ONE read of the store and ONE derivation of activity, so a task that is picked up or becomes orphaned while the
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
+  cardWaits(): Promise<readonly CardWait[]>;
   /**
-   * The task a ferret works on (its focus) with the lanes of its board, or `undefined` when it has none, the task is
+   * The task a ferret works on (its focus), or `undefined` when it has none, the task is
    * not on this machine, or it is gone. A daemon-side read of the ferret's own task, answered whatever the task's
    * visibility (as the Warden's resume brief did); it is no route and no caller reads another person's board
    * through it.
@@ -96,6 +96,17 @@ export interface BoardApi {
    */
   readonly work?: {
     windowEnded(watch: TaskId, end: WindowEnd): Promise<Result<WindowEnded, BoardRefusal>>;
+    /**
+     * Work (the round outcome): the judge passed a make task. The board moves it work → built by its own stage rules (waits, deadline),
+     * and refuses a pass judged against a spec version that is not the one the task holds. Idempotent by the task's stage. A refusal is a
+     * permanent answer in a sentence (the lead moves the task by hand); a throw means the board is not available, and the caller asks again.
+     */
+    roundPassed(task: TaskId, pass: RoundPass): Promise<Result<RoundMoved, BoardRefusal>>;
+    /**
+     * Work (the round outcome): the breaker tripped. The board stalls the task with an OWNER HOLD that only the owner's disposition
+     * clears (a free slot or a new round start does not). Same answer and throw rules as {@link roundPassed}.
+     */
+    roundTripped(task: TaskId, trip: RoundTrip): Promise<Result<RoundMoved, BoardRefusal>>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');

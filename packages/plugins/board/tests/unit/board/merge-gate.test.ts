@@ -1,13 +1,12 @@
 import { describe, it } from 'bun:test';
-import { type BoardProjectId, type Task, type LaneSet, type PrLink, PrLinkSchema } from '../../../contract/index.ts';
+import { type Task, type PrLink, PrLinkSchema } from '../../../contract/index.ts';
 import should from 'should';
 import { workBlock, workTask } from '../../support/work.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { gateAfterReconcile, mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT, withHistory } from './support.ts';
+import { boardTask, MACHINE, NOW, PROJECT, withHistory } from './support.ts';
 
 const PR = 'https://github.com/kirinnee/ferretry/pull/42';
-const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
 
 const prLink = (number: number, repo = 'kirinnee/ferretry'): PrLink =>
   PrLinkSchema.parse({
@@ -27,7 +26,7 @@ const linking = (...prs: PrLink[]): Pick<Task, 'links'> => ({
 });
 const waitsOn = (id: string) => ({ dependsOn: [{ task: { id: id as Task['id'] }, until: 'shipped' as const }] });
 const gate = (tasks: readonly Task[], unreadable: readonly string[] = []) =>
-  mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), laneSets, unreadable });
+  mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), unreadable });
 
 describe('mergeGateOf across repos', () => {
   const ZINC = 'https://github.com/AtomiCloud/zinc/pull/42';
@@ -36,7 +35,7 @@ describe('mergeGateOf across repos', () => {
   const zinc = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(42, 'AtomiCloud/zinc'), ...extra });
   const argon = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(7, 'AtomiCloud/argon'), ...extra });
   const across = (url: string, tasks: readonly Task[], repoOrders: ReadonlyMap<string, readonly string[]> = orders) =>
-    mergeGateOf(url, { index: new BoardIndex(tasks, MACHINE), laneSets, unreadable: [], repoOrders });
+    mergeGateOf(url, { index: new BoardIndex(tasks, MACHINE), unreadable: [], repoOrders });
   const card = (...prs: PrLink[]) => [boardTask({ id: 'F20', ...linking(...prs) })];
 
   it('should make a later repo PR wait on the earlier repo PR while that one is open, naming it', () => {
@@ -73,8 +72,7 @@ describe('mergeGateOf across repos', () => {
     should(across(ARGON, card(zinc(), argon()), none)?.repoWaits).eql([]);
     // A gate asked with no orders at all reads the same way.
     should(
-      mergeGateOf(ZINC, { index: new BoardIndex(card(zinc(), argon()), MACHINE), laneSets, unreadable: [] })?.repoWaits
-        .length,
+      mergeGateOf(ZINC, { index: new BoardIndex(card(zinc(), argon()), MACHINE), unreadable: [] })?.repoWaits.length,
     ).equal(1);
   });
 
@@ -86,7 +84,7 @@ describe('mergeGateOf across repos', () => {
 
 describe('mergeGateOf', () => {
   it('should be free when no card links the PR', () => {
-    should(gate([boardTask()])).eql({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] });
+    should(gate([boardTask()])).eql({ pr: PR, unit: [], linking: [], waits: [], repoWaits: [], unreadable: [] });
   });
 
   it('should name the wait of a card linking the PR on a card not done yet', () => {
@@ -172,6 +170,19 @@ describe('mergeGateOf', () => {
     should(answer?.waits).eql([]);
   });
 
+  it('should list as linking only the OPEN tasks that link the PR: a closed child rides the unit and is not one', () => {
+    const tasks = [
+      boardTask({ id: 'F1', ...linking(prLink(42)) }),
+      boardTask({ id: 'F2', parent: { id: 'F1' }, laneId: 'closed', ...linking(prLink(42)) }),
+      boardTask({ id: 'F3', parent: { id: 'F1' } }),
+    ];
+
+    const answer = gate(tasks);
+
+    should(answer?.unit).eql([{ id: 'F1' }, { id: 'F2' }, { id: 'F3' }]);
+    should(answer?.linking).eql([{ id: 'F1' }]);
+  });
+
   it('should keep a finished card in the unit, and leave a dropped one out', () => {
     // Arrange — a sub-card closes itself when its ferret finishes, while its lead's PR is still open.
     const tasks = [
@@ -229,7 +240,6 @@ describe('mergeGateOf', () => {
       // Act
       const answer = mergeGateOf('https://github.com/kirinnee/ferretry/pull/43', {
         index: new BoardIndex(tasks, MACHINE),
-        laneSets,
         unreadable: [],
       });
 
@@ -251,7 +261,7 @@ describe('mergeGateOf', () => {
             at: at(0),
             actor: { kind: 'ferret', name: 'lead', ferret: 'lead' },
             type: 'created',
-            laneId: 'todo',
+            laneId: 'new',
           },
           ...claims.map(([path, minute], n) => ({
             seq: n + 2,
@@ -266,7 +276,6 @@ describe('mergeGateOf', () => {
     const gateFor = (number: number, tasks: readonly Task[]) =>
       mergeGateOf(`https://github.com/kirinnee/ferretry/pull/${String(number)}`, {
         index: new BoardIndex(tasks, MACHINE),
-        laneSets,
         unreadable: [],
       });
 
@@ -319,7 +328,7 @@ describe('mergeGateOf', () => {
     it("should never hold two PRs on each other through an umbrella lead's claims", () => {
       // Arrange — PR-free F1 claimed x.ts first; its child F2 (PR 42) claimed z.ts last; F3 (PR 43) claimed z.ts, then x.ts.
       const tasks = [
-        claiming('F1', [['x.ts', 1]], { laneId: 'implement' }),
+        claiming('F1', [['x.ts', 1]], { laneId: 'doing' }),
         claiming('F2', [['z.ts', 4]], { parent: { id: 'F1' }, ...linking(prLink(42)) }),
         claiming(
           'F3',
@@ -400,7 +409,7 @@ describe('mergeGateOf', () => {
     it('should never circle three PRs through an umbrella and a tied claim', () => {
       // Arrange — PR-free F9 claimed at minute 1; its children F1 (PR 42) at 3 and F3 (PR 43) at 2; F2 (PR 44) at 1.
       const tasks = [
-        claiming('F9', [['x.ts', 1]], { laneId: 'implement' }),
+        claiming('F9', [['x.ts', 1]], { laneId: 'doing' }),
         claiming('F1', [['x.ts', 3]], { parent: { id: 'F9' }, ...linking(prLink(42)) }),
         claiming('F3', [['x.ts', 2]], { parent: { id: 'F9' }, ...linking(prLink(43)) }),
         claiming('F2', [['x.ts', 1]], linking(prLink(44))),
@@ -427,7 +436,7 @@ describe('mergeGateOf', () => {
               })
             : boardTask({ id: 'F2', parent: { id: 'F1' }, laneId: 'merged', ...linking(prLink(42)) });
         const tasks = [
-          claiming('F1', [['x.ts', 1]], { laneId: 'implement' }),
+          claiming('F1', [['x.ts', 1]], { laneId: 'doing' }),
           f2,
           claiming('F3', [['x.ts', 2]], linking(prLink(43))),
         ];
@@ -441,7 +450,7 @@ describe('mergeGateOf', () => {
       // Arrange — F9 (PR 43) claimed x.ts first; PR-free F1 claimed it next; F2 under F1 was dropped; F3 under F2 ships PR 42.
       const tasks = [
         claiming('F9', [['x.ts', 1]], linking(prLink(43))),
-        claiming('F1', [['x.ts', 2]], { laneId: 'implement' }),
+        claiming('F1', [['x.ts', 2]], { laneId: 'doing' }),
         boardTask({ id: 'F2', parent: { id: 'F1' }, dropped: { reason: 'gone', at: NOW } }),
         claiming('F3', [['z.ts', 3]], { parent: { id: 'F2' }, ...linking(prLink(42)) }),
       ];
@@ -479,7 +488,7 @@ describe('mergeGateOf', () => {
 
     it('should not hold a PR on a unit that already shipped', () => {
       const tasks = [
-        claiming('F2', [['x.ts', 1]], { laneId: 'merged', ...linking(prLink(42)) }),
+        claiming('F2', [['x.ts', 1]], { laneId: 'built', ...linking(prLink(42)) }),
         claiming('F3', [['x.ts', 2]], linking(prLink(43))),
       ];
       should(gateFor(43, tasks)?.waits).eql([]);
@@ -491,7 +500,7 @@ describe('mergeGateOf', () => {
   });
 
   it('should answer null for something that is not a PR URL', () => {
-    should(mergeGateOf('F12', { index: new BoardIndex([], MACHINE), laneSets, unreadable: [] })).be.null();
+    should(mergeGateOf('F12', { index: new BoardIndex([], MACHINE), unreadable: [] })).be.null();
   });
 });
 

@@ -16,10 +16,6 @@ afterEach(() => {
 });
 
 describe('staleMarkText', () => {
-  test('says nothing at 9 s', () => {
-    expect(staleMarkText({ savedAt: SAVED, now: SAVED + 9_000, refreshed: false }, clock)).toBeNull();
-  });
-
   test('says nothing at exactly the threshold', () => {
     expect(staleMarkText({ savedAt: SAVED, now: SAVED + STALE_AFTER_MS, refreshed: false }, clock)).toBeNull();
   });

@@ -1,4 +1,5 @@
 import { systemClock } from '../adapters/clock.ts';
+import { bunWorkers } from '../adapters/process.ts';
 import { PLUGIN_CHILD_FLAG, runPluginChild } from '../plugin-child.ts';
 import { stdioLink } from '../../bus/index.ts';
 import type { GeneratedHosted } from '../generated-registry.ts';
@@ -24,6 +25,7 @@ async function runHostedWord(word: string | undefined): Promise<number> {
     ...(program === undefined ? {} : { program }),
     halves: registry.tailHalves,
     environment: programEnvironment(process.env),
+    workers: bunWorkers(),
     identity: process.env[HOSTED_ENVIRONMENT],
     link: stdioLink(process.stdin, process.stdout),
     clock: systemClock(),

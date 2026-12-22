@@ -110,7 +110,7 @@ export function spentSecretWrite(context: RouteContext): void {
 
 /**
  * The subject a fresh every-caller proof is claimed for, as today's services derive it (`pasteRuleApprovalSubject`,
- * `taskPlanApprovalSubject`, …): a string bound to exactly what is approved.
+ * …): a string bound to exactly what is approved.
  *
  * TODO(contract): Gate's `ClaimFreshStepUp` types the subject as the act's stage id (`StepUpSubjectOf<A>`); today's
  * `RouteContext.claimFreshStepUp` takes the derived subject string. Passed through unchanged until Gate agrees.

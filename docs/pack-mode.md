@@ -28,6 +28,38 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
 - `PATCH /v1/ferrets/:ferretId/pack {enabled}` (`operator`) switches one ferret. Like Hypermedia, a running
   ferret is not re-instructed — the change is in its system prompt from its next launch, and the answer's
   `note` says so — but switching it **off** makes `fy new` refuse it `pack_off` at once.
+- `GET /v1/ferrets/:ferretId/pack` rows carry `spend` and `context`. **Spend is Usage's, never Pack's own**: one
+  `UsageApi.sessionSpend` call for the whole pack answers from the folds the Context view uses (so both show one number; Pack
+  reads no transcript and sums no turn). `inputTokens` is the gross billed input, cache reads included, for Claude and Codex
+  alike. A session Usage has not read yet, cannot read or read only in part SAYS SO: `pending` and `unreadable` give no
+  `spend` and a `spendWhy` sentence; `partial` gives the counts so far with `partial` (a floor); a read session with calls no
+  rate covers gives `costUsd` as a floor with `unpricedCalls` and `costWhy`; with Usage off every row says so. The Pack view
+  marks a cost `~` while its ferret is still at work (the cost so far) and `≥` for a floor, and a total is a floor when any
+  member's cost is missing or incomplete, and there is NO total at all while no member has a reading ("No total yet" with the reason; a
+  `≥` is only ever beside a real reading, and a pack that really spent nothing is a plain $0.00). **A caller reads a member's spend only
+  where Usage's own per-ferret rule lets it** (`ferretReach`, the rule the Context view uses: a person reads every ferret's, a ferret its
+  own lineage's): a member it may not read is never sent to Usage, carries no number, says "Not shown to this device." with
+  `spendHidden: true`, and the total says it leaves those out; a table read in flight is shared only between callers of the same
+  identity. `context` is how full the window is: `now` for a live ferret, `last` for an ended
+  one, not a peak; only the first 64 members are read for it, the rest say so in `contextWhy`.
+- The table's `self` is the asked ferret itself (depth 0), read like a row but outside `rows` (and inside the 64-row bound),
+  so the Pack view can draw the tree's root and total the pack. It is bound like the rest: its report and its bytes
+  count against the same 64 rows and 8 MiB.
+- **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens
+  from "+" and the ferret menu's "Open Pack", never from a fixed tab. It makes the two reads above for the whole pack, never one per
+  ferret. In a column of 560 px or more it draws a pannable, zoomable tree, a ledger, "Last reported" and "State changes"; in a
+  narrower one an indented list whose rows open the ferret's chat on a tap and its last report (Open chat, Reply) on a long press.
+  A pack of more than 12 members opens with its ended ferrets hidden and says how many; every long list is paged and says how many
+  it holds back. The column is 400 px by default (the list) and at most 720 (the tree, the feed and log below); the shell's **Expand**
+  button in every side tab's row (wide screens, "Back to chat" / Esc to return, never remembered) gives the column the whole row, and
+  with it the 900 px desktop layout. Hiding and showing the panel never puts a second request out beside one still in flight.
+  Nothing in it is estimated: a figure the daemon did not measure is a dash whose reason is on screen.
+- `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
+  log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR
+  numbers, never a ferret's own words. Every event is dated by ITS OWN source: a ferret's birth, end and prompt by the
+  Ferrets record's times, a PR's opening and merge by the times GitHub gave the board's PR cache (`openedAt`, `mergedAt` on
+  the row's `pr`). What has no time of its own — a failing check, a question waiting on you, a PR whose opening time was never
+  cached — is `status` ("Right now"): a present-tense line with no time, never an event dated by another clock.
 - Switching the machine off makes every `fy new` refuse `pack_off` at once; ferrets already running keep
   their instruction until their next launch. The sub-ferret **limits** hold either way.
 
@@ -166,15 +198,15 @@ at most **1,200 characters**. Both deciders read the same text, in either mode:
 ```yaml
 # yaml-language-server: $schema=.schema/modelsGuide.json
 prompt: |
-  Planning, review and security-sensitive code: claude-opus-5-5 at max; gpt-6-astra for a second opinion.
+  Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
   Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
   When claude-work is low on quota, prefer glm-5.3.
 ```
 
-- **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-5`, `Claude Opus 5.5` —
+- **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-6`, `Claude Opus 5.6` —
   exactly as the editor highlights it (`packages/protocol/src/lib/pack-mentions.ts` is the one recogniser both
   use), so the highlighter and the router never disagree about which word named which model. An **effort**
-  written right after a name — `claude-opus-5-5 at max`, `@max`, `(max)` — is that model's effort for
+  written right after a name — `claude-opus-5-6 at max`, `@max`, `(max)` — is that model's effort for
   `--auto`, when it is one of the model's own.
 - **No `prompt`: the default.** A machine that never wrote one gets one rendered from the catalogs in effect:
   the strongest tier at its highest effort for planning, review and the hardest code (with another family's
@@ -270,7 +302,7 @@ from a person's shell — under `/tmp`, `/private/tmp`, `/var/tmp`, `/var/folder
 refused `scratch_cwd` unless `--allow-scratch` says it is meant. A parent's own folder is never refused.
 
 ```text
-fy new --runtime claude-auto-work --model claude-opus-5-5 --effort high --name "Fix Login Redirect" "<complete brief>"
+fy new --runtime claude-auto-work --model claude-opus-5-6 --effort high --name "Fix Login Redirect" "<complete brief>"
 fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mode picks
 ```
 
@@ -414,7 +446,8 @@ cy       gpt-6.1-sol  ended 25m  &F768 Done       #320 merged      [25m] merged;
   per table, so a secret that straddles the 100-character cut is masked whole. If the redactor cannot run, every
   excerpt reads `[excerpt withheld]` — the raw text is never shown.
 - **Bounded work.** A large tree cannot make the daemon scan without limit: at most 4 outbox files are open at once,
-  at most 64 rows get an excerpt (live rows first; at most 8 of them recently ended), and at most 8 MiB of outbox is
+  at most 64 rows get an excerpt (the asked ferret's own first, and counted like any other; live rows first; at most 8 of them
+  recently ended), and at most 8 MiB of outbox is
   read for the table (1 MiB per row), live rows spending it before ended ones. A read that fails keeps its whole
   share of that budget, since it may already have read it. A row past a budget is still listed — state, task and PR intact — with no
   last line, so `-` in that column on a very large table means "not read", not "silent". A failed outbox read does
@@ -569,7 +602,7 @@ are kept out of the session list and the palette, though a link to one still ope
   is pruned after five newer runs, but the session itself is kept like any stopped ferret, only hidden from the
   list.
 - **`--auto` reads names, not meaning.** It tries the models the prompt names in the order they first appear;
-  "never use claude-opus-5-5 for chores" still names Opus first. Write the prompt in the order to try, or let
+  "never use claude-opus-5-6 for chores" still names Opus first. Write the prompt in the order to try, or let
   Clean up reorder it; Jev and the asking ferret read the meaning.
 - **No burn rate.** Headroom is what is left now; how fast a login is spending is not measured, so two logins
   with the same share left rank alike however fast one is draining.

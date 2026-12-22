@@ -1,7 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
-import { PluginsSettings, sourceLine } from '../../../src/loading/plugins-settings.tsx';
-import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
+import { PluginsSettings } from '../../../src/loading/plugins-settings.tsx';
 import { interact, type Mounted } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, route, settle } from '../shell/frame-fixtures.tsx';
 import { entry as listEntry, hex, makeDaemon, withClient } from './support.ts';
@@ -16,7 +15,19 @@ const hostEntry = entryOf(
   manifest,
   implementApp(manifest, {
     build: ({ client }) => ({
-      settings: { plugins: () => <PluginsSettings client={client} daemon={currentDaemon} /> },
+      settings: {
+        plugins: () => (
+          <PluginsSettings
+            client={client}
+            daemon={currentDaemon}
+            rowSlot={id => (
+              <button type="button" data-plugin-action={id}>
+                Add to registry
+              </button>
+            )}
+          />
+        ),
+      },
     }),
   }),
 );
@@ -73,6 +84,8 @@ describe('Settings › Plugins', () => {
       return found;
     };
     expect(row('hello').textContent).toContain('1.2.0');
+    expect(row('hello').querySelector('[data-plugin-action="hello"]')).not.toBeNull();
+    expect(row('board').querySelector('[data-plugin-action]')).toBeNull();
     expect(row('hello').textContent).toContain('Added');
     expect(row('hello').querySelector('[data-plugin-state]')?.getAttribute('data-plugin-state')).toBe('running');
     expect(row('hello').querySelector('[data-plugin-source]')?.textContent).toBe('From the daemon');
@@ -104,21 +117,5 @@ describe('Settings › Plugins', () => {
     const refused = app.view.container.querySelector('[data-plugins-refused]');
     expect(refused?.textContent).toContain('nothing it serves runs here');
     expect(app.view.container.querySelector('[data-plugin-row]')).toBeNull();
-  });
-});
-
-describe('sourceLine', () => {
-  const base = { entry: listEntry('x') } as const;
-  test('says where each kind of half runs from, and what to do when it cannot', () => {
-    const line = (resolution: LoadedPlugin['resolution'], described?: LoadedPlugin['described']): string =>
-      sourceLine({ ...base, resolution, ...(described === undefined ? {} : { described }) });
-    expect(line({ kind: 'bundled', hash: 'a' })).toContain('this app');
-    expect(line({ kind: 'fetched', hash: 'a', code: '', from: 'cache' })).toContain('kept on this device');
-    expect(line({ kind: 'no-client' })).toContain('no screens');
-    expect(line({ kind: 'inactive' })).toContain('Nothing of it runs');
-    expect(line({ kind: 'failed', why: 'It broke.' })).toBe('It broke.');
-    expect(line({ kind: 'fetched', hash: 'a', code: '', from: 'daemon' }, { failed: 'boom' })).toBe(
-      'Its screen could not start: boom',
-    );
   });
 });

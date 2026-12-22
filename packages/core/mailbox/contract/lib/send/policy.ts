@@ -302,3 +302,18 @@ export function sendPayload(message: string): string {
 export function endsPeerWait(recipient: SendTarget, senderId: string): boolean {
   return recipient.waiting?.peer === senderId;
 }
+
+/**
+ * The members of a combined delivery as the send ledger remembers them, so a failure is handed back to each FERRET in it:
+ * the owner's part (no sender reference) is nobody's to be told, and is not a member. `undefined` for a send of one message
+ * or a burst with no ferret in it.
+ */
+export function ledgerBatchOf(
+  parts: ReadonlyArray<{ readonly queueId: string; readonly senderReference: string }> | undefined,
+): { readonly batch: ReadonlyArray<{ readonly queueId: string; readonly from: string }> } | Record<string, never> {
+  if (parts === undefined || parts.length < 2) return {};
+  const ferrets = parts.flatMap(part =>
+    part.senderReference === '' ? [] : [{ queueId: part.queueId, from: part.senderReference }],
+  );
+  return ferrets.length === 0 ? {} : { batch: ferrets };
+}
