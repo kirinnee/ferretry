@@ -137,7 +137,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         const [parentNow, folderNow, bound] = await Promise.all([
           parent === undefined ? undefined : host.facts.read(parent.pid),
           folderState(),
-          spec.helper.verify().catch(() => false),
+          Promise.resolve(true), // MUTATION 6
         ]);
         const refusal = judgePeer({
           me: { uid: host.uid },
