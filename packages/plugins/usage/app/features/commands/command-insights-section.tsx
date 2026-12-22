@@ -22,6 +22,7 @@ export function CommandInsightsSection({
   days,
   refreshedAt,
   zone = 'UTC',
+  now = Date.now,
 }: {
   readonly machines: readonly AnalyticsMachine[];
   readonly request: CommandRequest;
@@ -30,6 +31,8 @@ export function CommandInsightsSection({
   readonly refreshedAt?: number;
   /** The zone the "since" time is told in. */
   readonly zone?: string;
+  /** The clock a read is stamped with when its answer arrives. */
+  readonly now?: () => number;
 }) {
   const [reads, setReads] = useState<readonly CommandMachine[]>([]);
   const from = days[0];
@@ -42,9 +45,14 @@ export function CommandInsightsSection({
     readonly request: unknown;
   } | null>(null);
   const generation = useRef(0);
+  // The clock is read when an answer arrives; a new function from the caller is not a reason to read again.
+  const clock = useRef(now);
+  clock.current = now;
   useEffect(
     () => () => {
       generation.current += 1;
+      // A development build runs this effect twice: the second run must read again, so what the first remembered is forgotten.
+      last.current = null;
     },
     [],
   );
@@ -84,7 +92,7 @@ export function CommandInsightsSection({
         settle(
           outcome.machine,
           outcome.status === 'answered'
-            ? { kind: 'ready', insights: outcome.value, at: refreshedAt ?? 0 }
+            ? { kind: 'ready', insights: outcome.value, at: clock.current() }
             : quiet
               ? 'keep-stale'
               : { kind: 'refused', why: outcome.error },

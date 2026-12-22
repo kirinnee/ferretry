@@ -256,4 +256,43 @@ describe('usage#0 Time: kinds of time left out', () => {
     expect(line?.textContent).toMatch(/, 1 failed$/u);
     await view.unmount();
   });
+
+  it('says the ring in Cool is what is COUNTED when a kind is left out, and "in all" when none is', async () => {
+    const { view } = await open(sleepy);
+    await openAllSections(view.container);
+    await click(view, '[data-segment="cool"]');
+    expect(q(view, '[data-donut-centre]')?.textContent).toContain('counted');
+    expect(q(view, '[data-donut-centre]')?.textContent).not.toContain('in all');
+    expect(q(view, '[data-donut-total]')?.textContent).toContain('counted');
+    await click(view, '[data-time-ticks] [data-time-kind="idle"]');
+    await click(view, '[data-time-ticks] [data-time-kind="none"]');
+    expect(q(view, '[data-donut-centre]')?.textContent).toContain('in all');
+    expect(q(view, '[data-donut-centre]')?.textContent).not.toContain('counted');
+    await click(view, '[data-segment="practical"]');
+    await view.unmount();
+  });
+
+  it('keeps the amounts of a left-out row in the amount column, in the list and in the tick list of Cool', async () => {
+    const { view } = await open(sleepy);
+    await openAllSections(view.container);
+    // The wide grid has a track cell before the amount: a left-out row holds an empty one in the same place, so amounts line up.
+    const count = (element: Element | null): number | undefined => element?.children.length;
+    expect(count(q(view, '[data-left-out="idle"] .tm-row'))).toBe(count(q(view, '[data-time-row="model"]')));
+    await click(view, '[data-segment="cool"]');
+    const first = q(view, '[data-time-ticks] li .tm-row');
+    const out = q(view, '[data-time-ticks] [data-left-out] .tm-row');
+    expect(out?.children.length).toBe(first?.children.length);
+    await click(view, '[data-segment="practical"]');
+    await view.unmount();
+  });
+
+  it('does not tell a failed build as a failure of cost: the cost view has no "failed" in its closed line or a background sentence', async () => {
+    const { view } = await open();
+    await click(view, '[data-segment="cost"]');
+    expect(q(view, '[data-fold="where"] [data-fold-summary]')?.textContent).not.toContain('failed');
+    await openAllSections(view.container);
+    expect(q(view, '[data-time-background-failed]')).toBeNull();
+    await click(view, '[data-segment="time"]');
+    await view.unmount();
+  });
 });

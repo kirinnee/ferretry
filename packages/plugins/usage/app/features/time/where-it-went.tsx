@@ -99,6 +99,7 @@ export function WhereItWent({
       <div className="tm-row tm-row-out">
         <Swatch row={row} />
         <span className="tm-row-name">{row.word}</span>
+        <span aria-hidden="true" className="tm-track" style={{ visibility: 'hidden' }} />
         <span className="tm-n">{spell(row.value)}</span>
         <span aria-hidden="true" className="tm-p" />
       </div>
@@ -116,7 +117,8 @@ export function WhereItWent({
         ref={root}
       >
         <DonutChart
-          centre={{ value: total, label: 'in all' }}
+          // The ring's total is what is counted: with a kind left out it does not say "in all".
+          centre={{ value: total, label: left.length > 0 ? 'counted' : 'in all' }}
           format={spell}
           slices={rows.map(row => ({
             key: row.key,
@@ -137,6 +139,7 @@ export function WhereItWent({
                 <div className="tm-row">
                   <Swatch row={row} />
                   <span className="tm-row-name">{row.word}</span>
+                  <span aria-hidden="true" className="tm-track" style={{ visibility: 'hidden' }} />
                   <span className="tm-n">{spell(row.value)}</span>
                   <span className="tm-p">{String(row.share)}%</span>
                 </div>

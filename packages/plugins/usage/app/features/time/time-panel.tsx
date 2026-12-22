@@ -218,7 +218,8 @@ export function TimePanel({
   const busy = read.kind === 'loading';
   // A chosen row dims the other bars only while its row can be seen and undone: its section is drawn and its kind is counted.
   const dimGroup = whereDrawn && chosen !== null && !leftOutNow.has(chosen as TimeKind) ? chosen : null;
-  const elsewhere = analysis === undefined ? [] : backgroundFailures(analysis, rows, leftOutNow);
+  // A build that failed is time, not cost: the "in the background, not in the totals" words belong to the time view only.
+  const elsewhere = analysis === undefined || unit !== 'time' ? [] : backgroundFailures(analysis, rows, leftOutNow);
   // A command that failed is a problem the closed line says in words, not by colour alone.
   const failed = rows.reduce((sum, row) => sum + row.failed, 0) + elsewhere.reduce((sum, each) => sum + each.failed, 0);
 
@@ -389,7 +390,7 @@ export function TimePanel({
             <Fold
               className="mt-2 border-t border-border"
               id="waits"
-              summary={waitsSummary(analysis)}
+              summary={waitsSummary(analysis, leftOutNow)}
               title="Longest waits"
             >
               <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />

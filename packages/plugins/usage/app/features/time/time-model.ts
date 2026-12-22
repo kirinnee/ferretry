@@ -494,8 +494,10 @@ export function timelineSummary(analysis: TimeAnalysis, unit: TimeUnit, leftOut:
 }
 
 /** The closed line of "Longest waits": the longest one, or that there is none. */
-export function waitsSummary(analysis: TimeAnalysis): string {
-  const longest = analysis.longestWaits[0];
+export function waitsSummary(analysis: TimeAnalysis, leftOut: LeftOut = NOTHING_LEFT_OUT): string {
+  // The longest wait that is COUNTED: idle (left out at the start) would name itself every time and hide everything else. When only
+  // left-out waits exist, the longest of them is named.
+  const longest = analysis.longestWaits.find(span => !leftOut.has(span.kind)) ?? analysis.longestWaits[0];
   return longest === undefined
     ? 'Nothing waited long enough to list.'
     : `Longest: ${spanLabel(longest)}, ${formatDuration(longest.to - longest.from)}`;

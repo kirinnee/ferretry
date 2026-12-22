@@ -51,7 +51,11 @@ describe('usage#0 the closed line of a Context section', () => {
     );
     expect(repeatsSummary({ ...analysis, repeatsTotal: 3 })).toBe('3 files read more than once');
     expect(subFerretsSummary({ ...analysis, subFerretsTotal: 2 })).toBe('2 sub-ferrets');
-    expect(fixedSummary(analysis)).toMatch(/before any work, \d+ items?$/u);
+    // The measured first request (31.0k, with the system prompt and the built-in tools) is the number, not the sum of the parts.
+    expect(fixedSummary(analysis)).toBe('31.0k before any work, 5 items recorded');
+    expect(fixedSummary({ ...analysis, fixedLoad: { ...analysis.fixedLoad, firstRequest: null } })).toMatch(
+      /^At least ~[\d.]+k before any work, 5 items recorded$/u,
+    );
     expect(compareSummary({ ...analysis, compare: { status: 'ok', packs: 4, needed: 3 } as never })).toBe(
       'Compared with 4 packs of yours',
     );

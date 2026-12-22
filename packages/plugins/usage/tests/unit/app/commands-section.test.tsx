@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { StrictMode } from 'react';
 import { mount } from '@ferretry/app/testing';
 import type { CommandInsights } from '../../../contract/index.ts';
 import { CommandInsightsSection } from '../../../app/features/commands/command-insights-section.tsx';
@@ -50,11 +51,14 @@ const element = (
   request: ReturnType<typeof setup>['request'],
   days: readonly string[],
   refreshedAt: number | undefined,
+  now: () => number = () => Date.UTC(2026, 11, 22, 19, 42),
 ) => (
   <CommandInsightsSection
     days={days}
     machines={MACHINES}
+    now={now}
     request={request as never}
+    zone="UTC"
     {...(refreshedAt === undefined ? {} : { refreshedAt })}
   />
 );
@@ -101,8 +105,9 @@ describe('usage#0 the Commands section of the Insights overview', () => {
     await view.render(element(page.request, DAYS, 61_000));
     await clock.wait(50);
     expect(text(view)).toContain('Tests cost the most');
-    expect(view.container.querySelector('[data-command-stale]')?.textContent).toMatch(
-      /^Not updated since \d{1,2}:\d{2} [AP]M: studio-mac did not answer the last read, so its commands are the ones from then\.$/u,
+    // The time is the clock's when the LAST GOOD answer came (the first read, at 19:42), not the page's stamp and never 12:00 AM.
+    expect(view.container.querySelector('[data-command-stale]')?.textContent).toBe(
+      'Not updated since 7:42 PM: studio-mac did not answer the last read, so its commands are the ones from then.',
     );
     // The next good read clears it.
     page.fail(false);
@@ -152,6 +157,27 @@ describe('usage#0 the Commands section of the Insights overview', () => {
     const view = await mount(element(page.request, DAYS, undefined));
     await clock.wait(50);
     expect(text(view)).toContain('studio-mac did not answer');
+    await view.unmount();
+  });
+
+  it('says the time of the last good answer even when the page never stamped its own first read', async () => {
+    const page = setup();
+    // Two clocks: the first read answers at 19:42, the page's own stamp comes much later and never matches it.
+    const view = await mount(element(page.request, DAYS, undefined, () => Date.UTC(2026, 11, 22, 19, 42)));
+    await clock.wait(50);
+    page.fail(true);
+    await view.render(element(page.request, DAYS, 9_999_999, () => Date.UTC(2026, 11, 22, 21, 5)));
+    await clock.wait(50);
+    expect(view.container.querySelector('[data-command-stale]')?.textContent).toContain('Not updated since 7:42 PM');
+    await view.unmount();
+  });
+
+  it('reads and shows its rows in React strict mode, where the effects run twice in development', async () => {
+    const page = setup();
+    const view = await mount(<StrictMode>{element(page.request, DAYS, undefined)}</StrictMode>);
+    await clock.wait(50);
+    expect(text(view)).toContain('Tests cost the most');
+    expect(text(view)).not.toContain('Reading studio-mac');
     await view.unmount();
   });
 });

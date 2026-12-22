@@ -173,6 +173,13 @@ describe('the closed line of each section', () => {
     const analysis = timeAnalysis();
     expect(waitsSummary(analysis)).toBe('Longest: Waiting for you, 38 min');
     expect(waitsSummary({ ...analysis, longestWaits: [] })).toBe('Nothing waited long enough to list.');
+    // Idle is left out at the start: it must not name itself every time and hide the waits that are counted.
+    const idle = { ...analysis.longestWaits[0]!, kind: 'idle' as const, from: 0, to: 36 * 3_600_000 };
+    const withIdle = { ...analysis, longestWaits: [idle, ...analysis.longestWaits] };
+    expect(waitsSummary(withIdle, START_LEFT_OUT)).toBe('Longest: Waiting for you, 38 min');
+    // Counted again, it is the longest. When only left-out waits exist, the longest of them is named.
+    expect(waitsSummary(withIdle, NOTHING_LEFT_OUT)).toContain('36 h');
+    expect(waitsSummary({ ...analysis, longestWaits: [idle] }, START_LEFT_OUT)).toContain('36 h');
     expect(turnsSummary(analysis)).toBe('Dearest: Turn 4, $1.08');
     expect(turnsSummary({ ...analysis, turns: [] })).toBe('No turn has a price to list.');
   });
