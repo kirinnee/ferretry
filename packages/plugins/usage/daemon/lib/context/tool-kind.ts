@@ -23,3 +23,18 @@ export const isSkillTool = (tool: string): boolean => tool.toLowerCase() === 'sk
 
 /** Whether a tool's result is a file's content (a built-in read), as against any other tool result. */
 export const isFileRead = (tool: string): boolean => FILE_READ_TOOLS.has(tool.toLowerCase());
+
+/** Tools that run a shell command line, in the spellings Claude Code and Codex use (`exec` is Codex's code mode). */
+const SHELL_TOOLS = new Set([
+  'bash',
+  'shell',
+  'exec_command',
+  'local_shell',
+  'run_shell_command',
+  'execute_bash',
+  'container.exec',
+  'exec',
+]);
+
+/** Whether a tool runs a shell command line (its own list: Conversation's reader keeps the same one, and plugins share no code). */
+export const isShellTool = (tool: string): boolean => SHELL_TOOLS.has(tool.toLowerCase());

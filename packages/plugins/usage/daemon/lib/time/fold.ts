@@ -432,13 +432,15 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
       case 'tool-call': {
         if (!remember(fold.recentCalls, event.callId)) break;
         settle(fold, at, 'none', true);
+        // `read` is Context's word: Time has no such kind, so a file print is any other command here.
+        const command = event.command === 'read' ? undefined : event.command;
         fold.calls.push({
           id: event.callId,
           start: at,
-          kind: callKind(event.tool, event.command),
+          kind: callKind(event.tool, command),
           tool: event.tool,
           ...(event.target === undefined ? {} : { target: event.target }),
-          ...(event.command === undefined ? {} : { command: event.command }),
+          ...(command === undefined ? {} : { command }),
           turn: fold.turn,
           offset: event.offset,
           ...(event.polls === undefined ? {} : { polls: event.polls }),

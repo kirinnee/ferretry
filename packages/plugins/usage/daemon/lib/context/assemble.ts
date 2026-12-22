@@ -279,7 +279,15 @@ export function assembleContext(input: {
         totals.turns > 0 && cost.unpricedCalls === 0 ? Math.round(cost.usdMicros / totals.turns) : null,
     }),
     inputSources: sourcesOf(folded),
-    commands: mergeCommandCosts(folded.map(({ fold }) => commandCostOf(fold))),
+    commands: mergeCommandCosts(
+      folded.map(({ member, fold }) => {
+        const cost = commandCostOf(fold);
+        // A transcript not read to its end (still being read, cut by a limit) makes every figure of it a floor.
+        if (member.status === 'read') return cost;
+        const why = member.note ?? 'A transcript was not read to its end, so figures are a floor.';
+        return { ...cost, partial: { why: cost.partial === null ? why : `${why} ${cost.partial.why}` } };
+      }),
+    ),
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
   };
 }

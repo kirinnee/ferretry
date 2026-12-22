@@ -1,0 +1,366 @@
+import { describe, expect, test } from 'bun:test';
+import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
+import {
+  CommandCostSchema,
+  type CommandCost,
+  type CommandGroup,
+  type CommandGroupRow,
+} from '../../../contract/index.ts';
+import { commandCostOf } from '../../../daemon/lib/context/command-cost.ts';
+import { emptyFold, type FerretFold, snapshotFold } from '../../../daemon/lib/context/fold-state.ts';
+import { foldEvents } from '../../../daemon/lib/context/turn-fold.ts';
+import { call, CATALOG, compaction, message, result, usage } from '../../support/context-fixtures.ts';
+
+const fold = (events: readonly ContextEvent[], into: FerretFold = emptyFold()): FerretFold => {
+  foldEvents(into, events, CATALOG);
+  return into;
+};
+const costOf = (events: readonly ContextEvent[], into?: FerretFold): CommandCost =>
+  commandCostOf(snapshotFold(fold(events, into)));
+const row = (cost: CommandCost, group: CommandGroup): CommandGroupRow => {
+  const found = cost.rows.find(candidate => candidate.group === group);
+  if (found === undefined) throw new Error(`no ${group} row`);
+  return found;
+};
+/** A shell call as the reader states it: the command word is the only thing about the command that is known. */
+const shell = (seconds: number, id: string, command?: string, tool = 'Bash', inputBytes = 80): ContextEvent =>
+  ({
+    ...call(seconds, id, tool, undefined, inputBytes),
+    ...(command === undefined ? {} : { command }),
+  }) as ContextEvent;
+const ended = (seconds: number, task: string, failed: boolean, queued?: true): ContextEvent => ({
+  ...message(seconds, 'user', 40, true),
+  ended: { task, failed, ...(queued === undefined ? {} : { queued }) },
+});
+const finished = (seconds: number, id: string, extra: object): ContextEvent =>
+  ({ ...result(seconds, id, 40), ...extra }) as ContextEvent;
+const exactly = (cost: CommandCost): number =>
+  cost.otherInputUsdMicros + cost.rows.reduce((sum, r) => sum + (r.usdFirst ?? 0) + (r.usdCarried ?? 0), 0);
+
+describe('what output cost, worked by hand', () => {
+  /**
+   * Prices (USD micros per token): uncached 3, cache read 0.3, 5-minute cache write 3.75. Output bytes / 4 = tokens.
+   * Tokens in the context: a 100-token message, 20-token call inputs, a test run's result 1000, a file read's result 500.
+   *
+   *  A  input 200 + write 1800, no cache read: billed 2000, U = 2000, in = 200*3 + 1800*3.75 = 7350, so every uncached token pays
+   *     7350 / 2000 = 3.675. Added since the start N = 100 + 20 + 1000 + 20 + 500 = 1640 <= U: new tokens pay 3.675.
+   *       test  first = 1000 * 3.675 = 3675        read  first = 500 * 3.675 = 1837.5
+   *  B  the next test result is 10 (call) + 1990 = 2000 new tokens; cache read 2000, write 2000: billed 4000, U = 2000, N = 2000 = U.
+   *     in = 2000 * 0.3 + 2000 * 3.75 = 8100; new tokens pay 7500 / 2000 = 3.75, the 2000 old ones the cache price 600 / 2000 = 0.3.
+   *       test  first = 1990 * 3.75 = 7462.5, carried = 1000 * 0.3 = 300     read  carried = 500 * 0.3 = 150
+   *     (the rest of B, 8100 - 7912.5 = 187.5, is the 500 old and 10 new tokens that are no command's output)
+   *  a compaction empties every group.
+   *  C  a cache miss: input 100 + write 1400, no cache read: billed 1500, in = 300 + 5250 = 5550, price 5550 / 1500 = 3.7.
+   *     New since the compaction: 10 + 800 = 810 <= U = 1500. test first = 800 * 3.7 = 2960, nothing carried.
+   *  Sums: test first 3675 + 7462.5 + 2960 = 14097.5, carried 300; read first 1837.5, carried 150; input 7350 + 8100 + 5550 = 21000;
+   *  rows 16385, other 4615. Whole micros by largest remainder: the two .5 tie and the first (test) wins: 14098 and 1837.
+   */
+  const events: ContextEvent[] = [
+    message(0, 'user', 400),
+    shell(1, 'c1', 'test'),
+    result(4, 'c1', 4_000),
+    call(5, 'c2', 'Read', '/w/a.ts', 80),
+    result(6, 'c2', 2_000),
+    usage(7, { messageId: 'a', input: 200, cacheRead: 0, cacheWrite: 1_800, cacheWrite5m: 1_800 }),
+    shell(8, 'c3', 'test', 'Bash', 40),
+    result(20, 'c3', 7_960),
+    usage(21, { messageId: 'b', input: 0, cacheRead: 2_000, cacheWrite: 2_000, cacheWrite5m: 2_000 }),
+    compaction(22, { trigger: 'auto', tokensAfter: 300 }),
+    shell(23, 'c4', 'test', 'Bash', 40),
+    result(24, 'c4', 3_200),
+    usage(25, { messageId: 'c', input: 100, cacheRead: 0, cacheWrite: 1_400, cacheWrite5m: 1_400 }),
+  ];
+  const cost = costOf(events);
+
+  test('dollars and tokens are the hand-worked ones, and add up to the input exactly', () => {
+    expect(CommandCostSchema.parse(cost)).toEqual(cost);
+    expect(cost.inputUsdMicros).toBe(21_000);
+    expect(cost.otherInputUsdMicros).toBe(4_615);
+    expect(cost.rows.map(r => [r.group, r.usdFirst, r.usdCarried, r.outputTokens.tokens])).toEqual([
+      ['test', 14_098, 300, 3_790],
+      ['read', 1_837, 150, 500],
+    ]);
+    expect(exactly(cost)).toBe(21_000);
+    expect(cost.partial).toBeNull();
+  });
+
+  test('runs and time: call to result, the slowest, none failed', () => {
+    expect(row(cost, 'test')).toMatchObject({ runs: 3, failed: 0, totalMs: 16_000, slowestMs: 12_000, endUnknown: 0 });
+    expect(row(cost, 'read')).toMatchObject({ runs: 1, totalMs: 1_000, slowestMs: 1_000 });
+  });
+
+  test('when the new output is bigger than the uncached part, the cache read price pays the rest of it', () => {
+    // 1200 old tokens (a first request: a 1000-token message and 200 fixed) then 600 new ones (a result of 2400 bytes). The second
+    // request reads 1200 from the cache (0.3 each = 360) and writes 400 (3.75 each = 1500): billed 1600 = what the context holds,
+    // U = 400, N = 600 > U, in = 1860. pu = 1500 / 400 = 3.75, pc = 0.3. The new tokens pay (400 * 3.75 + 200 * 0.3) / 600 =
+    // 1560 / 600 = 2.6, the old ones 0.3. test first = 600 * 2.6 = 1560. The first request cost 1200 * 3 = 3600: in all 5460.
+    const big = costOf([
+      message(0, 'user', 4_000),
+      usage(1, { messageId: 'a', input: 1_200, cacheRead: 0, cacheWrite: 0 }),
+      shell(2, 'c1', 'test', 'Bash', 0),
+      result(3, 'c1', 2_400),
+      usage(4, { messageId: 'b', input: 0, cacheRead: 1_200, cacheWrite: 400, cacheWrite5m: 400 }),
+    ]);
+    expect(big.inputUsdMicros).toBe(3_600 + 1_860);
+    expect(row(big, 'test')).toMatchObject({ usdFirst: 1_560, usdCarried: 0, outputTokens: { tokens: 600 } });
+  });
+});
+
+describe('the group of a call', () => {
+  const table: [string, string | undefined, CommandGroup][] = [
+    ['Bash', 'test', 'test'],
+    ['Bash', 'git', 'git'],
+    ['Bash', undefined, 'other-command'],
+    ['exec_command', 'typecheck', 'typecheck'],
+    ['exec', undefined, 'other-command'],
+    ['shell', 'read', 'read'],
+    ['mcp__srv__fetch', undefined, 'mcp'],
+    ['Read', undefined, 'read'],
+    ['Edit', undefined, 'tool'],
+    ['Skill', undefined, 'tool'],
+  ];
+  test.each(table)('%s %s is %s', (tool, command, group) => {
+    const cost = costOf([{ ...shell(1, 'a', command, tool), tool } as ContextEvent, result(2, 'a', 40)]);
+    expect(cost.rows.map(r => [r.group, r.runs])).toEqual([[group, 1]]);
+  });
+});
+
+describe('time', () => {
+  test('a command left running ends at the FIRST report: the queued one, then the message says nothing more', () => {
+    const cost = costOf([
+      shell(1, 'b', 'build'),
+      finished(2, 'b', { background: 'h1' }),
+      ended(10, 'h1', false, true),
+      ended(12, 'h1', true),
+    ]);
+    expect(row(cost, 'build')).toMatchObject({ runs: 1, failed: 0, totalMs: 9_000, endUnknown: 0 });
+  });
+
+  test('Codex: one run from the first call to the poll that ended it, and the poll is no run', () => {
+    const cost = costOf([
+      shell(1, 'x', 'build', 'exec_command'),
+      finished(2, 'x', { running: 'cell:1' }),
+      { ...call(5, 'p', 'write_stdin'), polls: 'cell:1' } as ContextEvent,
+      finished(9, 'p', { ended: { failed: true } }),
+    ]);
+    expect(cost.rows.map(r => [r.group, r.runs])).toEqual([['build', 1]]);
+    expect(row(cost, 'build')).toMatchObject({ failed: 1, totalMs: 8_000, endUnknown: 0 });
+  });
+
+  test('what a poll returns is the output of the command it polls', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      shell(1, 'x', 'build', 'exec_command', 0),
+      finished(2, 'x', { running: 'cell:1' }),
+      { ...call(5, 'p', 'write_stdin', undefined, 0), polls: 'cell:1' } as ContextEvent,
+      { ...result(9, 'p', 4_000), ended: { failed: false } } as ContextEvent,
+      usage(10, { messageId: 'a' }),
+    ]);
+    expect(row(cost, 'build').outputTokens.tokens).toBe(10 + 1_000);
+  });
+
+  test('an end nobody saw is endUnknown and in no total; a failed result is failed', () => {
+    const cost = costOf([
+      shell(1, 'lost', 'sleep'),
+      shell(2, 'bg', 'sleep'),
+      finished(3, 'bg', { background: 'h2' }),
+      shell(4, 'bad', 'sleep'),
+      { ...result(6, 'bad', 40, true) },
+    ]);
+    expect(row(cost, 'sleep')).toMatchObject({ runs: 3, failed: 1, totalMs: 2_000, endUnknown: 2 });
+  });
+
+  test('a result stamped before its call is a zero, never negative', () => {
+    const cost = costOf([shell(9, 'a', 'git'), result(3, 'a', 40)]);
+    expect(row(cost, 'git')).toMatchObject({ totalMs: 0, slowestMs: 0, endUnknown: 0 });
+  });
+});
+
+describe('whose it is', () => {
+  test('a call inherited from the conversation a fork came from is no run and its output is nobody’s', () => {
+    const forked = emptyFold();
+    forked.spendFromOffset = 5_000;
+    const cost = costOf(
+      [
+        message(0, 'user', 40),
+        shell(1, 'old', 'test'),
+        result(2, 'old', 4_000),
+        shell(6, 'mine', 'git', 'Bash', 0),
+        result(7, 'mine', 400),
+        usage(8, { messageId: 'a' }),
+      ],
+      forked,
+    );
+    expect(cost.rows.map(r => [r.group, r.runs, r.outputTokens.tokens])).toEqual([['git', 1, 100]]);
+    expect(exactly(cost)).toBe(cost.inputUsdMicros);
+  });
+
+  test('a call record written twice is one run', () => {
+    const cost = costOf([shell(1, 'a', 'test'), shell(1, 'a', 'test'), result(2, 'a', 40)]);
+    expect(row(cost, 'test').runs).toBe(1);
+  });
+});
+
+describe('requests', () => {
+  const body = (extra: object): ContextEvent[] => [
+    message(0, 'user', 40),
+    shell(1, 'c', 'test', 'Bash', 0),
+    result(2, 'c', 2_000),
+    usage(3, { messageId: 'm', ...extra }),
+  ];
+
+  test('the same request reported again replaces its share: the answer is the one it would be reported once', () => {
+    const first = { input: 1_000, cacheRead: 0, cacheWrite: 0 };
+    const again = { input: 1_000, cacheRead: 500, cacheWrite: 0, output: 300 };
+    const twice = costOf([...body(first), usage(3, { messageId: 'm', ...again })]);
+    expect(twice).toEqual(costOf(body(again)));
+    expect(row(twice, 'test').runs).toBe(1);
+  });
+
+  test('out of order: an earlier request re-reported after a later one never counts twice', () => {
+    const events = [
+      ...body({ input: 800, cacheRead: 0, cacheWrite: 0 }),
+      usage(4, { messageId: 'n', input: 100, cacheRead: 800, cacheWrite: 0 }),
+      usage(3, { messageId: 'm', input: 900, cacheRead: 0, cacheWrite: 0 }),
+    ];
+    const cost = costOf(events);
+    expect(exactly(cost)).toBe(cost.inputUsdMicros);
+    expect(cost.inputUsdMicros).toBe(900 * 3 + 100 * 3 + 800 * 0.3);
+  });
+
+  test('a share no longer remembered stays, and the difference falls to other: the sum still holds', () => {
+    const events = [
+      ...body({ input: 1_000, cacheRead: 0, cacheWrite: 0 }),
+      ...Array.from({ length: 70 }, (_, at) =>
+        usage(10 + at, { messageId: `x${String(at)}`, input: 10, cacheRead: 990 }),
+      ),
+      usage(3, { messageId: 'm', input: 100, cacheRead: 0, cacheWrite: 0 }),
+    ];
+    const cost = costOf(events);
+    expect(exactly(cost)).toBe(cost.inputUsdMicros);
+    expect(cost.otherInputUsdMicros).toBeGreaterThanOrEqual(0);
+  });
+
+  test('a request with no price gives its groups no dollars and says so; the floor is partial', () => {
+    const cost = costOf(body({ model: 'mystery-x' }));
+    expect(row(cost, 'test')).toMatchObject({ usdFirst: null, usdCarried: null, unpricedRequests: 1 });
+    expect(row(cost, 'test').why).toContain('no price');
+    expect(cost).toMatchObject({ inputUsdMicros: 0, otherInputUsdMicros: 0 });
+    expect(cost.partial).not.toBeNull();
+  });
+
+  test('a price on some requests and not on others is a floor, never null', () => {
+    const cost = costOf([
+      ...body({}),
+      shell(4, 'd', 'test', 'Bash', 0),
+      result(5, 'd', 400),
+      usage(6, { messageId: 'z', model: 'mystery-x' }),
+    ]);
+    expect(row(cost, 'test').usdFirst).toBeGreaterThan(0);
+    expect(row(cost, 'test').unpricedRequests).toBe(1);
+  });
+});
+
+describe('bounds', () => {
+  test('commands left running, remembered requests and the state they make stay bounded; a forgotten end is unknown and a floor', () => {
+    const events: ContextEvent[] = [message(0, 'user', 40)];
+    for (let at = 0; at < 100; at += 1) {
+      events.push(
+        shell(1 + at, `b${String(at)}`, 'build'),
+        finished(1 + at, `b${String(at)}`, { background: `h${String(at)}` }),
+      );
+      events.push(usage(1 + at, { messageId: `m${String(at)}`, input: 10, cacheRead: 100 }));
+    }
+    const state = fold(events);
+    expect(state.commands.open.length).toBe(64);
+    expect(state.commands.recent.length).toBe(64);
+    const cost = commandCostOf(snapshotFold(state));
+    expect(row(cost, 'build')).toMatchObject({ runs: 100, endUnknown: 100 });
+    expect(cost.partial?.why).toContain('not followed to their end');
+    expect(JSON.stringify(state.commands).length).toBeLessThan(100_000);
+  });
+});
+
+describe('over made-up event orders', () => {
+  const seeded = (seed: number): (() => number) => {
+    let state = seed >>> 0;
+    return () => {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      return state / 2 ** 32;
+    };
+  };
+  const storyOf = (seed: number): ContextEvent[] => {
+    const next = seeded(seed);
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T;
+    const events: ContextEvent[] = [message(0, 'user', 400)];
+    let clock = 1;
+    let ids = 0;
+    const open: string[] = [];
+    const requests: string[] = [];
+    for (let step = 0; step < 40; step += 1) {
+      clock += Math.floor(next() * 5) - (next() < 0.1 ? 4 : 0);
+      const roll = next();
+      if (roll < 0.3) {
+        const id = `c${String(ids++)}`;
+        open.push(id);
+        events.push(
+          shell(
+            clock,
+            id,
+            pick(['test', 'git', 'build', undefined, 'read']),
+            pick(['Bash', 'exec_command', 'mcp__a__b']),
+          ),
+        );
+      } else if (roll < 0.55 && open.length > 0) {
+        const id = open.splice(Math.floor(next() * open.length), 1)[0] as string;
+        events.push(
+          next() < 0.2
+            ? finished(clock, id, { background: `h${id}` })
+            : result(clock, id, Math.floor(next() * 40_000), next() < 0.1),
+        );
+      } else if (roll < 0.62)
+        events.push(
+          ended(clock, `hc${String(Math.floor(next() * ids))}`, next() < 0.5, next() < 0.3 ? true : undefined),
+        );
+      else if (roll < 0.66) events.push(compaction(clock, { tokensAfter: Math.floor(next() * 3_000) }));
+      else if (roll < 0.72) events.push(message(clock, 'user', Math.floor(next() * 2_000)));
+      else {
+        const again = requests.length > 0 && next() < 0.2;
+        const id = again ? pick(requests) : `m${String(requests.length)}`;
+        if (!again) requests.push(id);
+        const cacheRead = next() < 0.3 ? 0 : Math.floor(next() * 20_000);
+        const write = Math.floor(next() * 5_000);
+        events.push(
+          usage(clock, {
+            messageId: id,
+            model: next() < 0.1 ? 'mystery-x' : 'sonnet-x',
+            input: Math.floor(next() * 4_000),
+            cacheRead,
+            cacheWrite: write,
+            cacheWrite5m: write,
+          }),
+        );
+      }
+    }
+    return events;
+  };
+
+  test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])(
+    'seed %i: rows + other = input exactly, tokens within billed, same whole or cut anywhere',
+    seed => {
+      const events = storyOf(seed);
+      const whole = fold(events);
+      const cost = commandCostOf(snapshotFold(whole));
+      expect(CommandCostSchema.parse(cost)).toEqual(cost);
+      expect(exactly(cost)).toBe(cost.inputUsdMicros);
+      expect(cost.otherInputUsdMicros).toBeGreaterThanOrEqual(0);
+      const billed = whole.totals.inCache + whole.totals.inNew;
+      expect(cost.rows.reduce((sum, r) => sum + r.outputTokens.tokens, 0)).toBeLessThanOrEqual(billed);
+      for (let at = 1; at < events.length; at += 1) {
+        const resumed = fold(events.slice(0, at));
+        const stored = JSON.parse(JSON.stringify(resumed)) as FerretFold;
+        expect(commandCostOf(snapshotFold(fold(events.slice(at), stored)))).toEqual(cost);
+      }
+    },
+  );
+});

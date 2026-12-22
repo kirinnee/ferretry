@@ -117,6 +117,21 @@ describe('the answer for one ferret', () => {
     expect(answer.turnsTotal).toBe(2);
   });
 
+  test('a ferret that only printed files (command word read) still gets an answer the contract accepts, as another command', async () => {
+    const events = new Scenario()
+      .person(0)
+      .reply(2)
+      .call(3, 'a', 'Bash', { command: 'read' })
+      .result(9, 'a')
+      .call(10, 'bg', 'Bash', { command: 'read' })
+      .result(11, 'bg', { background: 'h1' })
+      .reply(12).events;
+    const answer = await rig(events).analyzer.analyze(lead, {});
+    expect(TimeAnalysisSchema.parse(answer)).toEqual(answer);
+    expect(answer.totals.find(row => row.kind === 'command')?.ms).toBe(7_000);
+    expect(JSON.stringify(answer)).not.toContain('"command":"read"');
+  });
+
   test('takes its cost from Context’s fold: the same number to the micro, and the four parts add up exactly', async () => {
     const { analyzer, costs } = rig(costly());
     const answer = await analyzer.analyze(lead, {});
