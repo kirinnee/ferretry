@@ -41,7 +41,6 @@ export default {
       // and the work search), or serve bytes no mask may touch (a transcript image). Every other such route is masked.
       scrubsItsOwnBody: [
         'GET /v1/ferrets/:ferretId/logs',
-        'GET /v1/ferrets/:ferretId/log-search',
         'GET /v1/ferrets/:ferretId/messages',
         'GET /v1/ferrets/:ferretId/transcript-images/:handle',
         'GET /v1/search',

@@ -17,6 +17,7 @@ import {
   MAX_LEASE_BYTES,
 } from '../../../../contract/conversation-lease.ts';
 import manifest from '../../../../manifest.ts';
+import { runLeaseSweepScenario } from '../../../support/daemon/lease-sweep-scenario.ts';
 
 const CONVERSATION = ConversationIdSchema.parse('0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21');
 const folders: string[] = [];
@@ -159,7 +160,10 @@ describe('StateLeaseDisk files', () => {
   it('should hand the process start to whoever decides', async () => {
     // Arrange
     const { port } = await home();
-    const disk = new StateLeaseDisk(port, { startOf: async pid => pid * 2 });
+    const disk = new StateLeaseDisk(port, {
+      startOf: async pid => pid * 2,
+      probe: async () => ({ state: 'unknown' as const }),
+    });
 
     // Act
     const start = await disk.startOf(21);
@@ -428,6 +432,59 @@ describe('HostProcessStarts', () => {
     should(ended).be.undefined();
   });
 
+  it('should probe: running with its start for a live process, gone once it has ended', async () => {
+    // Arrange
+    const child = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' });
+    const running = await real.probe(child.pid);
+    child.kill();
+    await child.exited;
+
+    // Act
+    const ended = await real.probe(child.pid);
+
+    // Assert
+    should(running.state).equal('running');
+    should(ended).eql({ state: 'gone' });
+  });
+
+  it('should probe a macOS ps: gone only for a silent exit 1; a message, a missing ps or a kill by a signal keep the lease', async () => {
+    // Arrange
+    const folder = await temp('fy-ps-');
+    const script = async (name: string, body: string): Promise<HostProcessStarts> => {
+      const path = join(folder, name);
+      await writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      return new HostProcessStarts('darwin', '/proc', path);
+    };
+
+    // Act / Assert
+    should(await (await script('silent', 'exit 1')).probe(4242)).eql({ state: 'gone' });
+    should(await (await script('message', 'echo "ps: malloc failed" >&2; exit 1')).probe(4242)).eql({
+      state: 'unknown',
+    });
+    should(await (await script('printed', 'echo something; exit 1')).probe(4242)).eql({ state: 'unknown' });
+    should(await (await script('killed', 'kill -9 $$')).probe(4242)).eql({ state: 'unknown' });
+    should(await (await script('other', 'exit 2')).probe(4242)).eql({ state: 'unknown' });
+    should(await (await script('lstart', 'echo "Sat Sep  6 18:48:09 2026"')).probe(4242)).eql({
+      state: 'running',
+      start: Date.parse('2026-09-06T18:48:09Z') / 1000,
+    });
+    should(await new HostProcessStarts('darwin', '/proc', join(folder, 'missing-ps')).probe(4242)).eql({
+      state: 'unknown',
+    });
+  });
+
+  it('should probe unknown, not gone, when the process table cannot be read or the pid is not a pid', async () => {
+    // Arrange: a /proc root that is a file, so every stat read fails with something other than "no such process".
+    const folder = await temp('fy-proc-');
+    await writeFile(join(folder, 'proc'), 'x');
+    const broken = new HostProcessStarts('linux', join(folder, 'proc'));
+
+    // Assert
+    if (process.platform === 'linux') should(await broken.probe(process.pid)).eql({ state: 'unknown' });
+    should(await real.probe(0)).eql({ state: 'unknown' });
+    should(await real.probe(1.5)).eql({ state: 'unknown' });
+  });
+
   it('should answer nothing for a pid that is not a pid', async () => {
     // Assert
     should(await real.startOf(0)).be.undefined();
@@ -537,5 +594,16 @@ describe('ConversationLeaseStore over real files', () => {
     // Assert
     should(released).eql([CONVERSATION]);
     should(await disk.list('claude')).eql([other]);
+  });
+});
+
+describe('StateLeaseDisk sweep and release on real files', () => {
+  it('should sweep stale leases and release a session while a claim gets in, in short holds of the lock', async () => {
+    // Arrange
+    const { port, pool } = await home();
+    const disk = new StateLeaseDisk(port, real);
+
+    // Act + Assert
+    await runLeaseSweepScenario(disk, pool);
   });
 });

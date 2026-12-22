@@ -118,6 +118,7 @@ test('P4b: the old tap keeps its fixed EOF while the new selection is saved', as
   const selecting = Promise.withResolvers<void>();
   const rig: ReturnType<typeof tailRig> = tailRig({
     writer: {
+      head: id => rig.writer.head(id),
       ensureFormat: id => rig.writer.ensureFormat(id),
       append: (entry, group) => rig.writer.append(entry, group),
       checkpoint: async saved => {

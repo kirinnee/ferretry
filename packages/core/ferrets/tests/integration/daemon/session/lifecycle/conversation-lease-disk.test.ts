@@ -26,6 +26,7 @@ import {
 import { ConversationLeases } from '../../../../../daemon/lib/session/lifecycle/conversation-leases.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
 import manifest from '../../../../../manifest.ts';
+import { runLeaseSweepScenario } from '../../../../support/daemon/lease-sweep-scenario.ts';
 
 const CONVERSATION = ConversationIdSchema.parse('0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21');
 const folders: string[] = [];
@@ -159,7 +160,12 @@ describe('ConversationLeaseStateDisk files', () => {
   it('should hand the process start to whoever decides', async () => {
     // Arrange
     const { port } = await home();
-    const subject = new ConversationLeaseStateDisk(port, { startOf: async pid => pid * 2 }, clock, process.platform);
+    const subject = new ConversationLeaseStateDisk(
+      port,
+      { startOf: async pid => pid * 2, probe: async () => ({ state: 'unknown' as const }) },
+      clock,
+      process.platform,
+    );
 
     // Act
     const start = await subject.startOf(21);
@@ -494,5 +500,16 @@ describe('the daemon and `fy history claim` over ONE set of lease files', () => 
     await should(waiting).be.rejectedWith(/stayed busy/u);
     release();
     await holding;
+  });
+});
+
+describe('ConversationLeaseStateDisk sweep and release on real files', () => {
+  it('should sweep stale leases and release a session while a claim gets in, in short holds of the lock', async () => {
+    // Arrange
+    const { port, pool } = await home();
+    const subject = disk(port);
+
+    // Act + Assert
+    await runLeaseSweepScenario(subject, pool);
   });
 });
