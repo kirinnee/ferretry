@@ -4,6 +4,7 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi, JobKeeperSource } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -46,6 +47,8 @@ export interface WardenHost {
   readonly board: () => BoardApi | undefined;
   /** Optional exact repository registry for the folder-trust prompt; Projects does not use Warden. */
   readonly projects?: () => Pick<ProjectsApi, 'list'> | undefined;
+  /** Pulls, when it is on: the timing of every check on a pull request a ferret holds (CI waits), and GitHub asked afresh for a PR before the done check stops a reviewer or a waiting builder. Off: no CI wait is judged and no reviewer or waiting builder is stopped. */
+  readonly pulls?: () => PullsApi | undefined;
   /** The Warden's own decision API, asked only for a command prompt the fixed rules have no opinion on; it may only refuse. Absent: rules only. */
   readonly decisions?: Pick<WardenDecisions, 'decide'>;
   /** Terminals, when it is on: the liveness look at each ferret's own pane. Off, the liveness checks do not run. */

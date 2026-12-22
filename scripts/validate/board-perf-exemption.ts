@@ -1,5 +1,6 @@
 import type { ImportEdge } from '../gen/lib/imports.ts';
 import { boardDispatchLoopsExemption } from './board-dispatch-loops-exemption.ts';
+import { boardFerretDoneExemption } from './board-ferret-done-exemption.ts';
 
 /**
  * The board tests that drive Work search over BOTH real indexed stores (Work wiring E22), and its related check over the real agenda;
@@ -43,6 +44,7 @@ export function boardPerfExemption(edge: ImportEdge): boolean {
   return (
     boardSearchExemption(edge) ||
     boardDispatchLoopsExemption(edge) ||
+    boardFerretDoneExemption(edge) ||
     (edge.fromArea === 'tests' &&
       edge.fromPkg.name === '@ferretry/plugin-board' &&
       edge.from.includes('/tests/perf/') &&

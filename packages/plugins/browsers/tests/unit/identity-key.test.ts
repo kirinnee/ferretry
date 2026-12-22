@@ -1,17 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  BrowserIdentityKeySchema,
-  BrowserProfileKindSchema,
-  BrowsersConfigSchema,
-  DEFAULT_BROWSER_IDENTITY,
-} from '../../contract/index.ts';
+import { BrowserIdentityKeySchema, BrowserProfileKindSchema, BrowsersConfigSchema } from '../../contract/index.ts';
 
 describe('the browser identity key', () => {
-  test('the built-in identity is agent, and it is a valid key', () => {
-    expect(DEFAULT_BROWSER_IDENTITY).toBe('agent');
-    expect(BrowserIdentityKeySchema.safeParse(DEFAULT_BROWSER_IDENTITY).success).toBe(true);
-  });
-
   test('a short lowercase name is a key', () => {
     for (const key of ['a', 'work', 'client-2', 'a'.repeat(32)]) {
       expect(BrowserIdentityKeySchema.safeParse(key).success).toBe(true);

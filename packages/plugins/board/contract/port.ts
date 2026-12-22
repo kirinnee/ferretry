@@ -12,6 +12,7 @@ import type {
   TaskView,
   Progress,
 } from './wire.ts';
+import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
 export interface BoardRefusal {
@@ -35,6 +36,12 @@ export interface FocusTask {
   readonly card: TaskView;
 }
 
+/** One open dependency and its target, derived together from the board's sweep snapshot. */
+export interface CardWait {
+  readonly card: TaskView;
+  readonly target: TaskView;
+}
+
 /**
  * What the app and other plugins read and write through Board. There is NO `answer` here and no way for a task to ask
  * (#1552): a task is read-only status; the agenda asks, and answering an ask moves its linked tasks.
@@ -53,6 +60,8 @@ export interface BoardApi {
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
+  cardWaits(): Promise<readonly CardWait[]>;
   /**
    * The task a ferret works on (its focus), or `undefined` when it has none, the task is
    * not on this machine, or it is gone. A daemon-side read of the ferret's own task, answered whatever the task's
@@ -87,6 +96,17 @@ export interface BoardApi {
    */
   readonly work?: {
     windowEnded(watch: TaskId, end: WindowEnd): Promise<Result<WindowEnded, BoardRefusal>>;
+    /**
+     * Work (the round outcome): the judge passed a make task. The board moves it work → built by its own stage rules (waits, deadline),
+     * and refuses a pass judged against a spec version that is not the one the task holds. Idempotent by the task's stage. A refusal is a
+     * permanent answer in a sentence (the lead moves the task by hand); a throw means the board is not available, and the caller asks again.
+     */
+    roundPassed(task: TaskId, pass: RoundPass): Promise<Result<RoundMoved, BoardRefusal>>;
+    /**
+     * Work (the round outcome): the breaker tripped. The board stalls the task with an OWNER HOLD that only the owner's disposition
+     * clears (a free slot or a new round start does not). Same answer and throw rules as {@link roundPassed}.
+     */
+    roundTripped(task: TaskId, trip: RoundTrip): Promise<Result<RoundMoved, BoardRefusal>>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');

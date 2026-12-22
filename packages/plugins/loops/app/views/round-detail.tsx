@@ -63,6 +63,10 @@ function InboxLink({ askId }: { readonly askId: string }): ReactNode {
   );
 }
 
+/** A sentence with `commands` in backticks: the commands are set in code, and no backtick is shown. */
+const commandWords = (sentence: string): ReactNode =>
+  sentence.split('`').map((part, index) => (index % 2 === 1 ? <code key={part}>{part}</code> : part));
+
 /** The panel's read-only sections; a task with neither rounds nor a watch contributes no DOM. */
 export function RoundDetailSections({
   detail,
@@ -167,6 +171,7 @@ export function RoundDetailSections({
                   </>
                 )}
               </p>
+              {breaker.hold === null ? null : <p data-hold="">{commandWords(breaker.hold)}</p>}
               <ul className="fy-round-detail__list">
                 {breaker.choices.map(choice => (
                   <li key={choice.choice}>

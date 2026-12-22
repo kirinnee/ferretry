@@ -11,7 +11,7 @@ import { describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { animationEngineReady, loadAnimationEngine } from '../../../../app/hypermedia/animation-engine.ts';
+import { loadedAnimationEngine } from './fresh-animation-engine.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 import { checkMessage } from '../../../../cli/reading/check.ts';
@@ -139,8 +139,7 @@ describe('every example of the guide passes `fy render check` and draws', () => 
     });
 
     it(`${label}: is read as the part it teaches, with no problem and no error block`, async () => {
-      await loadAnimationEngine();
-      expect(animationEngineReady()).toBe(true);
+      expect((await loadedAnimationEngine()).animationEngineReady()).toBe(true);
       // The parser is asked as a page that HAS the scene compiler would ask it; the product's own reader (the Durian worker)
       // has none, so the next test is what the page draws for an animation (r12 H11).
       const read = readMessage(messageOf(example), 'teach-', false, true);
@@ -156,7 +155,7 @@ describe('every example of the guide passes `fy render check` and draws', () => 
     });
 
     it(`${label}: draws in the app, not as source and not as an error`, async () => {
-      await loadAnimationEngine();
+      await loadedAnimationEngine();
       const { container, unmount } = await draw(messageOf(example));
       expect(container.querySelector('.dh-doc')).not.toBeNull();
       expect(container.querySelector('.dh-error, [data-dh-missing]')).toBeNull();

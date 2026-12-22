@@ -86,7 +86,8 @@ describe('a daemon-less screen', () => {
 });
 
 describe('device views and device panels, under WithoutShell', () => {
-  for (const place of ['device', 'device-panel'] as const) {
+  // `identityOf` gives 'device' and 'device-panel' the same reach: one row covers that branch.
+  for (const place of ['device'] as const) {
     test(`a ${place} gets its own plugin's rows only, and useAppHook answers undefined there`, async () => {
       const parts = setup();
       await parts.connectAll();

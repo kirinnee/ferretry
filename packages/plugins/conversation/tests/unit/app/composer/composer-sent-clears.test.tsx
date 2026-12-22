@@ -8,7 +8,7 @@
  * them back as typing — republishing the sent message to every device. So every case here runs both with
  * the keyboard idle and with it composing the last word.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { useState } from 'react';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
@@ -57,13 +57,14 @@ class MemoryStorage implements DraftStorage {
 
 const settle = async (): Promise<void> =>
   await runAsync(async () => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await new Promise<void>(resolve => setImmediate(resolve));
   });
 
-/** Long enough for the composer's first reconnect (a second), after a refusal or a dropped stream. */
+/** Long enough for the composer's first reconnect (a second), after a refusal or a dropped stream: the clock is driven, so no real second passes. */
 const reconnect = async (): Promise<void> => {
   await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, 1_500));
+    jest.advanceTimersByTime(1_500);
+    await Promise.resolve();
   });
   await settle();
 };
@@ -258,6 +259,13 @@ const chat = async (
 const ORDERS: readonly Order[] = ['clear-first', 'answer-first', 'snapshot-after', 'last-key-unanswered'];
 
 describe('the chat composer after Send (B135)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   for (const order of ORDERS)
     for (const composing of [false, true])
       test(`${order}${composing ? ', the keyboard composing the last word' : ''}: the box is empty, everywhere, and stays so`, async () => {

@@ -10,7 +10,7 @@
  * Skills' own door is stood in for by a recording writer (the real one is proved in Skills' own tests, which keep the
  * copy-never-bind and refusal rules); what is proved here is what Runtimes decides and hands over.
  */
-import { afterEach, expect, it } from 'bun:test';
+import { afterAll, expect, it } from 'bun:test';
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Log } from '@ferretry/kernel/contract';
@@ -46,7 +46,8 @@ import { KIT_OWNERS, REAL_KITS } from '../../support/real-kits.ts';
 import { memoryPins } from '../../support/starters.ts';
 import { kernelOver } from '../support/kernel-over.ts';
 
-afterEach(cleanupWorlds);
+// After ALL: the three variants run side by side, each in its own world, so a per-test cleanup would remove a neighbour's.
+afterAll(cleanupWorlds);
 
 const SKILLS = [
   'brief',
@@ -183,7 +184,7 @@ async function realConfig(world: FleetWorld, skills: { current: Record<string, u
 }
 
 for (const variant of ['named', 'forgotten', 'legacy'] as const) {
-  it(`a repeat link hands the skills over and adds the skills layer to each profile in use, nothing else (record: ${variant})`, async () => {
+  it.concurrent(`a repeat link hands the skills over and adds the skills layer to each profile in use, nothing else (record: ${variant})`, async () => {
     const world = await fleetWorld();
     await lay(world.person);
     const record = recordOf(variant);

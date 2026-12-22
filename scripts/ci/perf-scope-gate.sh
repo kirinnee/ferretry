@@ -12,6 +12,15 @@ out="${GITHUB_OUTPUT:-/dev/null}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 scoped_base="rebuild/5.0-after"
 why=""
+# REPORT-ONLY (owner, 2026-12-21, card I39): while `FY_TRAIN_PERF_BLOCKING` (ci.yaml workflow env, inherited by every step)
+# is not 'true', a pull request's perf tier gates nothing in 5.0 and has never failed (229 runs), so it does not run on a
+# pull request at all: `run=false` stops the paid 4x8 before it is requested. `main` keeps it, and the flag flipping to
+# 'true' brings the scoped run back.
+if [[ ${FY_SCOPE_EVENT:-} == "pull_request" && ${FY_TRAIN_PERF_BLOCKING:-} != "true" ]]; then
+  echo "Perf skipped: the perf tier is report-only on a pull request (FY_TRAIN_PERF_BLOCKING is not 'true'); it runs on a push to main." | tee -a "${summary}"
+  printf 'scopable=false\nrun=false\n' >>"${out}"
+  exit 0
+fi
 if [[ ${FY_SCOPE_EVENT:-} != "pull_request" ]]; then
   why="the event is \"${FY_SCOPE_EVENT:-}\", not a pull request"
 elif [[ ${FY_SCOPE_BASE_REF:-} != "${scoped_base}" ]]; then

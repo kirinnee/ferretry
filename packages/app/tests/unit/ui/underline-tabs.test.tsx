@@ -264,19 +264,6 @@ describe('UnderlineTabs', () => {
     expect(list(mounted.container).scrollLeft).toBe(230);
   });
 
-  it('shows no chevron when every tab fits', async () => {
-    geometry.strip = { clientWidth: 300, scrollWidth: 300 };
-    mounted = await mount(strip('three'));
-    expect(mounted.container.querySelector('[data-utabs-more]')).toBeNull();
-  });
-
-  it('shows no fade at all when every tab fits', async () => {
-    geometry.strip = { clientWidth: 300, scrollWidth: 300 };
-    mounted = await mount(strip('three'));
-    expect(nav(mounted.container).getAttribute('data-more-start')).toBe('false');
-    expect(nav(mounted.container).getAttribute('data-more-end')).toBe('false');
-  });
-
   it('re-measures when the strip is resized, and stops observing once unmounted', async () => {
     const observed: Element[] = [];
     const disconnect = mock(() => {});

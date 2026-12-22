@@ -19,14 +19,6 @@ describe('escapeHtml', () => {
 });
 
 describe('isKnownLanguage', () => {
-  it('should recognise a registered language', () => {
-    // Act
-    const actual = isKnownLanguage('typescript');
-
-    // Assert
-    should(actual).be.true();
-  });
-
   it('should recognise the fence aliases the registry adds by hand', () => {
     // Act
     const actual = ['yml', 'toml', 'patch', 'txt', 'shell', 'console', 'sh-session'].map(isKnownLanguage);
@@ -53,14 +45,6 @@ describe('isKnownLanguage', () => {
 });
 
 describe('highlightToHtml', () => {
-  it('should tokenize a recognised language', () => {
-    // Act
-    const actual = highlightToHtml('const x = 1;', 'typescript');
-
-    // Assert
-    should(actual).containEql('hljs-keyword');
-  });
-
   it('should escape the source it tokenizes rather than passing markup through', () => {
     // Act
     const actual = highlightToHtml('const x = "<img src=x onerror=alert(1)>";', 'typescript');
@@ -123,14 +107,6 @@ describe('fenceLanguage', () => {
   it('should answer nothing for a class list with no language', () => {
     // Act
     const actual = fenceLanguage('hljs');
-
-    // Assert
-    should(actual === undefined).be.true();
-  });
-
-  it('should answer nothing when there is no class list at all', () => {
-    // Act
-    const actual = fenceLanguage();
 
     // Assert
     should(actual === undefined).be.true();

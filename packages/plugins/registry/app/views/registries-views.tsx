@@ -43,6 +43,9 @@ import { JoinScreen } from '../features/shared/join-screen.tsx';
 import { SharedWithMe } from '../features/shared/shared-with-me.tsx';
 import { SharingPage } from '../features/sharing/sharing-page.tsx';
 import { DEFAULT_SHARING_TAB } from '../features/sharing/sharing-page.tsx';
+import { PublicSubscriptions, PUBLIC_SUBSCRIPTIONS_HINT } from '../features/public/public-page.tsx';
+import { publicRegistries } from '../lib/public-registries.ts';
+import { ChooseInstallContext } from '../features/shared/shared-item-sheet.tsx';
 
 const THIS_DAEMON = 'this';
 
@@ -180,12 +183,20 @@ export function createSharedScreen(ports: Pick<DaemonlessPorts, 'daemons'>) {
     // With no paired machine there is nothing to pick: the screen says to pair one first, instead of offering Install.
     const paired = useSyncExternalStore(ports.daemons.subscribe, ports.daemons.snapshot, ports.daemons.snapshot);
     return (
-      <SharedWithMe
-        members={sharedMembers()}
-        machines={[]}
-        {...(paired.daemons.length === 0 ? {} : { chooseInstall })}
-        onHome={() => navigate(HOME_HREF)}
-      />
+      <ChooseInstallContext.Provider value={paired.daemons.length === 0 ? undefined : chooseInstall}>
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-sm">
+          <SharedWithMe
+            emptyNote={PUBLIC_SUBSCRIPTIONS_HINT}
+            members={sharedMembers()}
+            machines={[]}
+            {...(paired.daemons.length === 0 ? {} : { chooseInstall })}
+            onHome={() => navigate(HOME_HREF)}
+          />
+          <div className="px-3 pb-4">
+            <PublicSubscriptions registries={publicRegistries()} machines={[]} />
+          </div>
+        </div>
+      </ChooseInstallContext.Provider>
     );
   };
 }

@@ -153,7 +153,12 @@ export interface Fixture {
 }
 
 export async function fixture(
-  options: { lease?: AccessLeasePolicy; crypto?: SessionCrypto; nameMachine?: (name: string) => Promise<string> } = {},
+  options: {
+    lease?: AccessLeasePolicy;
+    crypto?: SessionCrypto;
+    nameMachine?: (name: string) => Promise<string>;
+    guest?: SessionMode;
+  } = {},
 ): Promise<Fixture> {
   const identity = await newDaemonIdentity();
   const clock = new FakeClock();
@@ -189,7 +194,7 @@ export async function fixture(
     identity,
     modes: key => {
       if (state.modesOff.has(key)) return undefined;
-      return key === 'device' ? device : key === 'pair' ? pair : undefined;
+      return key === 'device' ? device : key === 'pair' ? pair : key === 'guest' ? options.guest : undefined;
     },
     dispatch: request => state.dispatch(request),
     sockets: {
@@ -355,6 +360,20 @@ export class TestClient {
     );
     await this.send({ t: 'renewed', protocol: SESSION_PROTOCOL_ID, proof });
     await this.pump();
+  }
+
+  /**
+   * `pump` again and again until `done` holds, for as long as the daemon is still answering (up to `limitMs`). A pump ends
+   * after a short quiet spell, and the daemon's own work (sealing a record is a worker-thread call) can be slower than that
+   * spell on a loaded machine: a test that waits for a RESULT waits on the result, not on a count of quiet rounds. When the
+   * limit passes it returns and the test's own assertion says what was missing.
+   */
+  async pumpUntil(done: () => boolean, limitMs = 15_000): Promise<void> {
+    const until = Date.now() + limitMs;
+    for (;;) {
+      await this.pump();
+      if (done() || this.carrierEnd !== undefined || Date.now() >= until) return;
+    }
   }
 
   /** Pull everything the daemon has, opening records, until it has nothing more. */

@@ -82,15 +82,33 @@ export const factsOf = (view: TaskView): TaskFacts => {
   };
 };
 
+/** The approved spec VERSION a spec digest names (`factsOf` writes the digest as `<version>:<sha-256>`): the one thing the Board checks. */
+const specVersionOf = (digest: string): number => {
+  const version = Number(/^([1-9][0-9]*):/u.exec(digest)?.[1]);
+  if (!Number.isSafeInteger(version)) throw new Error(`the spec digest ${digest.slice(0, 20)} names no spec version`);
+  return version;
+};
+
+/** The Board's round operations, or a throw saying the Board (or its Work half) is not running. */
+const roundWork = (api: BoardApi | undefined): NonNullable<BoardApi['work']> =>
+  present("the Board's Work operations", api?.work);
+
 export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
   return {
     facts: async task => {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
-    // The stage move is the Board's E2. Until it is there the runner says so and the lead makes the move.
-    built: async () => ({ moved: false, reason: 'the Board has no stage move yet' }),
-    stage: async () => ({ moved: false, reason: 'the Board has no stage move yet' }),
+    // The outcome is the BOARD's to apply, through its own stage rules (waits, deadline, spec version). A Board that is off, or one
+    // without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
+    built: async (task, sha, spec) => {
+      const moved = await roundWork(board()).roundPassed(task as never, { sha, specVersion: specVersionOf(spec) });
+      return moved.ok ? { moved: true } : { moved: false, reason: moved.error.message };
+    },
+    stage: async (task, trip) => {
+      const moved = await roundWork(board()).roundTripped(task as never, trip);
+      return moved.ok ? { moved: true } : { moved: false, reason: moved.error.message };
+    },
     note: async (task, by, text) => {
       await board()?.act(by as FerretId, task as never, { action: 'note', text: text.slice(0, 2000) });
     },

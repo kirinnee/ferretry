@@ -6,7 +6,7 @@ import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-de
 import { type DetailState, type DetailTimer, followDetail } from '../../app/lib/detail-client.ts';
 import { ageLabel, runText, watchFacts } from '../../app/lib/detail-view.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
-import { ROUND, RUN, WATCH, detailFacts, finding, TRIP, ledger } from '../support/detail-facts.ts';
+import { ROUND, RUN, WATCH, detailFacts, finding, STALLED_TRIP, TRIP, ledger } from '../support/detail-facts.ts';
 import type { RoundDetail } from '../../contract/index.ts';
 
 ensureDom();
@@ -132,6 +132,14 @@ describe('the loops-owned rounds panel', () => {
     } finally {
       window.history.pushState(null, '', here);
     }
+  });
+
+  test('a stalled trip shows the sentence that frees the held task, with the real task id', async () => {
+    const detail = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
+    );
+    mounted = await mount(<RoundDetailSections detail={detail} now={10} />);
+    expect(mounted.container.querySelector('[data-hold]')?.textContent).toContain('fy task stage F12 work');
   });
 
   test('watch-only and current judge gaps, waiting reads and missing Inbox decisions stay visible', async () => {

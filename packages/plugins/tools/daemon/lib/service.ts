@@ -34,15 +34,27 @@ import {
 import { installApproval } from './need-install.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AddOptions, Moved, ToolMoves, ToolsChange } from './project-change.ts';
-import { knownProjects, projectOfFolder, resolveProject } from './projects.ts';
+import { knownProjects, type ProjectOfFolder, resolveProject } from './projects.ts';
 import { type ToolWrapper, wrappersFor } from './shims.ts';
 
 const held = (sentence: string): ToolHeldAnswer => ({ held: true, sentence });
+
+/** A launch's tools, all read from one project and one install file ({@link ToolsService.launchFor}). */
+export interface LaunchTools {
+  readonly project: string;
+  /** The tools the project has at least one install of. */
+  readonly tools: readonly string[];
+  readonly wrappers: readonly ToolWrapper[];
+  /** One tool's shared skill folder, at the revision that snapshot selected. */
+  readonly tree: (tool: string) => ReturnType<PackageFiles['tree']>;
+}
 
 export interface ToolsServiceDeps {
   readonly packages: PackageFiles;
   readonly installs: InstallFiles;
   readonly projects: ProjectDirectory;
+  /** The project a work folder is in (Projects' one resolver). */
+  readonly projectOf: ProjectOfFolder;
   readonly now: () => Instant;
   /** Update and undo inside a {@link ToolsService.change}. */
   readonly moves?: ToolMoves;
@@ -133,41 +145,37 @@ export class ToolsService {
     }));
   }
 
-  /** The tools a ferret working in `folder` starts with: those its project has at least one install of. */
-  async toolsForFolder(folder: string): Promise<readonly string[]> {
-    const project = await projectOfFolder(this.deps.projects, folder);
-    if (project === undefined) return [];
-    const file = this.deps.installs.all().get(project.id);
-    return file === undefined
-      ? []
-      : Object.entries(file.tools)
-          .filter(([, entry]) => Object.keys(entry.installs).length > 0)
-          .map(([tool]) => tool)
-          .toSorted();
-  }
-
-  /** The wrappers a ferret working in `folder` gets on its path: its project, and one per tool that project has installed. */
-  async wrappersForFolder(
-    folder: string,
-  ): Promise<{ readonly project: string; readonly wrappers: readonly ToolWrapper[] } | undefined> {
-    const project = await projectOfFolder(this.deps.projects, folder);
+  /**
+   * What a ferret starting in `folder` is given, from ONE snapshot: the project is resolved ONCE and its install file is read
+   * ONCE, and the tools, their revisions (skills and wrappers) and the project the wrappers are published for all come from that
+   * pair. A scan that moves the folder to another project while the launch runs cannot pair one project's tool list with another's
+   * folder. `undefined` when the folder is in no project (or Projects is off).
+   */
+  async launchFor(folder: string): Promise<LaunchTools | undefined> {
+    const project = await this.deps.projectOf(folder);
     if (project === undefined) return undefined;
+    const file = this.deps.installs.all().get(project.id);
+    const tools =
+      file === undefined
+        ? []
+        : Object.entries(file.tools)
+            .filter(([, entry]) => Object.keys(entry.installs).length > 0)
+            .map(([tool]) => tool)
+            .toSorted();
     const found: ToolPackage[] = [];
-    for (const tool of await this.toolsForFolder(folder)) {
-      const read = await this.deps.packages.read(
-        tool,
-        this.deps.installs.all().get(project.id)?.tools[tool]?.packageRevision,
-      );
+    for (const tool of tools) {
+      const read = await this.deps.packages.read(tool, file?.tools[tool]?.packageRevision);
       if (read !== undefined) found.push(read.package);
     }
-    return { project: project.id, wrappers: wrappersFor(found) };
-  }
-
-  async skillTree(tool: string, folder: string) {
-    const project = await projectOfFolder(this.deps.projects, folder);
-    if (project === undefined) return undefined;
-    const entry = this.deps.installs.all().get(project.id)?.tools[tool];
-    return entry === undefined ? undefined : await this.deps.packages.tree(tool, entry.packageRevision);
+    return {
+      project: project.id,
+      tools,
+      wrappers: wrappersFor(found),
+      tree: async tool => {
+        const entry = file?.tools[tool];
+        return entry === undefined ? undefined : await this.deps.packages.tree(tool, entry.packageRevision);
+      },
+    };
   }
 
   /** Portable source bytes only: no project installs, secret references or machine storage paths. */

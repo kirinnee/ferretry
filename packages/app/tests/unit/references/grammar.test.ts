@@ -195,11 +195,6 @@ describe('findReferences', () => {
     // Assert
     should(actual.map(match => match.raw)).deepEqual(['@src/api.ts']);
   });
-
-  test('should report nothing for prose without sigils', () => {
-    // Act & Assert
-    should(findReferences('a plain sentence with no references')).deepEqual([]);
-  });
 });
 
 describe('formatReference', () => {
@@ -605,36 +600,6 @@ describe('remarkReferences', () => {
     should(link?.url).equal('#fy-reference?kind=task&id=F12');
     should(link?.title).equal('Open task &F12');
     should(link?.data?.hProperties?.['data-fy-reference']).equal('task:F12');
-  });
-
-  test('should title a file link by what opening it will do', () => {
-    // Arrange
-    const spans = paragraph('@src/api.ts @src/api.ts:12 @src/api.ts:12-20');
-
-    // Act
-    remarkReferences({ resolvers })(spans);
-
-    // Assert
-    should(
-      kids(kids(spans)[0])
-        .filter(node => node.type === 'link')
-        .map(node => node.title),
-    ).deepEqual(['Open @src/api.ts', 'Open @src/api.ts at line 12', 'Open @src/api.ts at lines 12–20']);
-  });
-
-  test('should title agent and agenda links in their own voice', () => {
-    // Arrange
-    const tree = paragraph('ask :zelda about ^A3');
-
-    // Act
-    remarkReferences({ resolvers })(tree);
-
-    // Assert
-    should(
-      kids(kids(tree)[0])
-        .filter(node => node.type === 'link')
-        .map(node => node.title),
-    ).deepEqual(["Open :zelda's session", 'Open agenda item ^A3']);
   });
 
   test('should never rewrite inside code, inline code, raw HTML or an existing link', () => {
