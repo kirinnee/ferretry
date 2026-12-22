@@ -67,13 +67,15 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
   });
   const links: LinkGraphLink[] = [...lineage].flatMap(([to, from]) => (from === undefined ? [] : [{ from, to }]));
   const chosen = (picked ?? costliest(subFerrets)).filter(id => listed.has(id));
-  // A pick keeps the colour it has in the graph and the table when it has a curve and no earlier pick took it; otherwise the first free one.
-  const toneOf = new Map<FerretId, string>();
+  // A pick with a curve keeps the colour it has in the graph and the table; the others take the first colours left.
+  const toneOf = new Map<string, string>();
   for (const id of chosen) {
     const own = analysis.growth.series.some(series => series.ferret === id) ? colourOfFerret(analysis, id) : undefined;
+    if (own !== undefined) toneOf.set(id, own);
+  }
+  for (const id of chosen) {
     const taken = new Set(toneOf.values());
-    const free = [0, 1, 2, 3, 4, 5].map(vizTone).find(tone => !taken.has(tone));
-    toneOf.set(id, own !== undefined && !taken.has(own) ? own : (free ?? vizTone(0)));
+    if (!toneOf.has(id)) toneOf.set(id, [0, 1, 2, 3, 4, 5].map(vizTone).find(tone => !taken.has(tone)) ?? vizTone(0));
   }
   const axes: RadarAxis[] = MEASURES.map(measure => {
     const known = subFerrets.flatMap(row => measure.read(row) ?? []);
