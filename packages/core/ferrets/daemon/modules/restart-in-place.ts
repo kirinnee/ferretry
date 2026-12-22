@@ -10,7 +10,8 @@ import { SessionConfigSchema, SessionStateSchema, type SessionView } from '../li
 import { currentLaunchFast } from '../lib/session/launch/index.ts';
 import { SessionMoveError, type SessionMoveSubsystem } from '../lib/runtime/mounts/session-move.ts';
 import { ResumeRefused } from '../lib/session/resume/index.ts';
-import type { ResumeOutcome, ResumeRequest } from '../lib/session/resume/service.ts';
+import type { ResumeOutcome, ResumeActor } from '../lib/session/resume/types.ts';
+import type { LaunchOrigin } from '../../contract/index.ts';
 import {
   MOVE_INTENT_KEY,
   moveIntentOf,
@@ -55,8 +56,8 @@ type RestartConversation = { readonly kind: 'resume' } | { readonly kind: 'fresh
 
 export interface RestartRelaunch {
   readonly id: SessionId;
-  readonly origin: ResumeRequest['origin'];
-  readonly actor?: ResumeRequest['actor'];
+  readonly origin: LaunchOrigin;
+  readonly actor?: ResumeActor;
   readonly message: string | undefined;
   /** The pane the gate looked at: judged under the ferret's own queue, so a pane replaced meanwhile refuses with nothing written. */
   readonly expectHandle: string | undefined;

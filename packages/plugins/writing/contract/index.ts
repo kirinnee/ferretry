@@ -6,3 +6,4 @@
 export * from './config.ts';
 export * from './prompt.ts';
 export * from './wire.ts';
+export * from './endpoints.ts';

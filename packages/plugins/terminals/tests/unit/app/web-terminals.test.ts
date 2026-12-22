@@ -1,7 +1,7 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import { DaemonCallError, FY_REQUEST_ID_HEADER } from '@ferretry/app';
-import type { TerminalListView, TerminalView } from '../../../contract/index.ts';
+import { type TerminalListView, TerminalsEndpoints, type TerminalView } from '../../../contract/index.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
 import {
   closeSessionTerminal,
@@ -9,7 +9,7 @@ import {
   createSessionTerminal,
   listSessionTerminals,
   renameSessionTerminal,
-  TERMINAL_ROUTES,
+  TERMINAL_STREAM_ROUTE,
   terminalLimitLabel,
   typeIntoSessionConsole,
 } from '../../../app/lib/web-terminals.ts';
@@ -73,7 +73,7 @@ describe('web terminal transport', () => {
     const { calls, client } = recorder(list);
     expect(await listSessionTerminals(client, daemonA, scopeA)).toEqual(list);
     expect(calls).toEqual([
-      { route: TERMINAL_ROUTES.list, init: { params: { ferretId: 'shared/session' }, quiet: true } },
+      { route: TerminalsEndpoints.list.key, init: { params: { ferretId: 'shared/session' }, quiet: true } },
     ]);
     expect(calls[0]?.init.headers).toBeUndefined();
   });
@@ -85,16 +85,18 @@ describe('web terminal transport', () => {
 
     const pressed = recorder(list);
     await listSessionTerminals(pressed.client, daemonA, scopeA, { explicit: true });
-    expect(pressed.calls).toEqual([{ route: TERMINAL_ROUTES.list, init: { params: { ferretId: 'shared/session' } } }]);
+    expect(pressed.calls).toEqual([
+      { route: TerminalsEndpoints.list.key, init: { params: { ferretId: 'shared/session' } } },
+    ]);
     expect(pressed.calls[0]?.init.quiet).toBeUndefined();
   });
 
   it('calls only routes the manifests declare: its own, bar the stream (a socket)', () => {
     const declared: ReadonlySet<string> = new Set((manifest.actions?.routes ?? []).map(each => each.key));
-    const elsewhere: readonly string[] = [TERMINAL_ROUTES.stream];
-    for (const route of Object.values<string>(TERMINAL_ROUTES))
+    const elsewhere: readonly string[] = [TERMINAL_STREAM_ROUTE];
+    for (const route of Object.values(TerminalsEndpoints).map(row => row.key))
       expect(declared.has(route) || elsewhere.includes(route)).toBe(true);
-    expect((manifest.actions?.sockets ?? []).map(each => each.key)).toContain(TERMINAL_ROUTES.stream);
+    expect((manifest.actions?.sockets ?? []).map(each => each.key)).toContain(TERMINAL_STREAM_ROUTE);
   });
 
   it('refuses a scope belonging to a different daemon on every operation, before anything is sent', async () => {
@@ -110,7 +112,7 @@ describe('web terminal transport', () => {
   it('stamps a request id on mutations only', async () => {
     const { calls, client } = recorder(terminal);
     expect(await createSessionTerminal(client, daemonA, scopeA, { cols: 100, rows: 30 })).toEqual(terminal);
-    expect(calls[0]?.route).toBe(TERMINAL_ROUTES.create);
+    expect(calls[0]?.route).toBe(TerminalsEndpoints.create.key);
     expect(calls[0]?.init.headers?.[FY_REQUEST_ID_HEADER]).toMatch(/^[0-9a-f-]{36}$/u);
     expect(calls[0]?.init.body).toEqual({ cols: 100, rows: 30 });
   });
@@ -125,14 +127,14 @@ describe('web terminal transport', () => {
     const renamed = { ...terminal, title: 'tests' };
     const { calls, client } = recorder(renamed, { closed: true, id: TERMINAL_ID });
     expect(await renameSessionTerminal(client, daemonA, scopeA, TERMINAL_ID, 'tests')).toEqual(renamed);
-    expect(calls[0]?.route).toBe(TERMINAL_ROUTES.rename);
+    expect(calls[0]?.route).toBe(TerminalsEndpoints.rename.key);
     expect(calls[0]?.init.params).toEqual({ ferretId: 'shared/session', terminalId: TERMINAL_ID });
     expect(calls[0]?.init.body).toEqual({ title: 'tests' });
     expect(await closeSessionTerminal(client, daemonA, scopeA, TERMINAL_ID)).toEqual({
       closed: true,
       id: TERMINAL_ID,
     });
-    expect(calls[1]?.route).toBe(TERMINAL_ROUTES.close);
+    expect(calls[1]?.route).toBe(TerminalsEndpoints.close.key);
     expect(calls[1]?.init.body).toBeUndefined();
   });
 
@@ -186,7 +188,7 @@ describe('typing into the Console', () => {
   it('posts the keys to the session’s own pane on its own daemon, as a mutation', async () => {
     const { calls, client } = recorder({ written: 3 });
     expect(await typeIntoSessionConsole(client, daemonA, scopeA, 'ls\r')).toBe(3);
-    expect(calls[0]?.route).toBe(TERMINAL_ROUTES.consoleInput);
+    expect(calls[0]?.route).toBe(TerminalsEndpoints.consoleInput.key);
     expect(calls[0]?.init.params).toEqual({ ferretId: 'shared/session' });
     expect(calls[0]?.init.body).toEqual({ data: 'ls\r' });
     expect(calls[0]?.init.headers?.[FY_REQUEST_ID_HEADER]).toBeDefined();

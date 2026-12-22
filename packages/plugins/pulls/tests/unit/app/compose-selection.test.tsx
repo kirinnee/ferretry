@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { ReactNode } from 'react';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import type { PullAddress, PullsClient } from '../../../app/features/compose/api.ts';
+import type { PullAddress, PullsClient } from '../../../app/lib/client.ts';
 import { ComposeDock, QuoteScope } from '../../../app/features/compose/index.ts';
 import { DiffSelectionScope } from '../../../app/features/compose/scopes.tsx';
 

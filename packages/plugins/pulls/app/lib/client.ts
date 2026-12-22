@@ -1,12 +1,24 @@
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import { PullPageAnswerSchema, type PullPageAnswer } from '../../contract/index.ts';
+import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
+import { PullsEndpoints } from '../../contract/index.ts';
 import { repoSegment } from '../../contract/repo-segment.ts';
 
 /**
- * The generated per-daemon client, narrowed to what the PR page uses: calls (the guard is the client's own) and, where the
- * shell gives it, the daemon's events (the page reads again when its PR changed).
+ * The generated per-daemon client, narrowed to what a PRs & CI screen uses: calls (the guard is the client's own) and, where
+ * the shell gives it, the daemon's events (a page reads again when its PR changed).
  */
 export type PullsClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
+
+const calls = new WeakMap<object, EndpointsClient<typeof PullsEndpoints>>();
+
+/** Every route of this plugin as a function (`api.page({ params })`), each answer checked against its row. One per client. */
+export function pullsApi(client: PullsClient): EndpointsClient<typeof PullsEndpoints> {
+  let api = calls.get(client);
+  if (api === undefined) {
+    api = endpointsClient(PullsEndpoints, client);
+    calls.set(client, api);
+  }
+  return api;
+}
 
 /** The sentence a thrown thing says; a refusal is shown as the daemon worded it, never paraphrased. */
 export const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
@@ -18,12 +30,18 @@ export interface PullAddress {
   readonly number: number;
 }
 
-const DETAIL_ROUTE = 'GET /v1/pulls/:project/:repo/:number';
+/** The path of a route that names one pull request (or issue): `:project/:repo/:number`. */
+export const pullParams = (address: PullAddress) => ({
+  project: address.project,
+  repo: repoSegment(address),
+  number: String(address.number),
+});
 
-/** One PR page, as the daemon answers it (parsed: a shape that does not match is an error, never a half-drawn page). */
-export async function readPullPage(client: PullsClient, address: PullAddress): Promise<PullPageAnswer> {
-  const answer = await client.call(DETAIL_ROUTE, {
-    params: { project: address.project, repo: repoSegment(address), number: String(address.number) },
-  });
-  return PullPageAnswerSchema.parse(answer);
+/** A project's repository, as every route names it. */
+export interface RepoScope {
+  readonly project: string;
+  readonly repo: { readonly owner: string; readonly name: string };
 }
+
+/** The path of a route that names a repository: `:project/:repo`. */
+export const repoParams = (scope: RepoScope) => ({ project: scope.project, repo: repoSegment(scope.repo) });

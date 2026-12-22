@@ -15,9 +15,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, SettingGroup } from '@ferretry/app';
 import { ConfirmToSee, isStepUpRefusal, Loading } from '@ferretry/app/ui';
 import type { DaemonConnection } from '../../shell.ts';
-import { closeFinishedTerminals, readTerminalHolders, type TerminalSlotsClient } from './terminal-slots-api.ts';
+import type { TerminalsApi } from '../../lib/plugin-client.ts';
 
-export type TerminalSlotsClientFactory = (connection: DaemonConnection) => Promise<TerminalSlotsClient>;
+export type TerminalSlotsClientFactory = (
+  connection: DaemonConnection,
+) => Promise<Pick<TerminalsApi, 'holders' | 'closeFinished'>>;
 
 type Load =
   | { readonly status: 'loading' }
@@ -59,7 +61,7 @@ export function TerminalSlotsSettings({
     let current = true;
     setState({ daemonId: connection.daemonId, load: { status: 'loading' } });
     void createClient(connection)
-      .then(async client => await readTerminalHolders(client, reads > 0))
+      .then(async client => await (reads > 0 ? client.holders({ quiet: false }) : client.holders()))
       .then(view => {
         if (current) setState({ daemonId: connection.daemonId, load: { status: 'loaded', view, closed: null } });
       })
@@ -80,8 +82,8 @@ export function TerminalSlotsSettings({
     setClosing(true);
     void createClient(connection)
       .then(async client => {
-        const result: CloseFinishedTerminalsResponse = await closeFinishedTerminals(client);
-        const view = await readTerminalHolders(client);
+        const result: CloseFinishedTerminalsResponse = await client.closeFinished();
+        const view = await client.holders();
         return { result, view };
       })
       .then(({ result, view }) => setState({ daemonId, load: { status: 'loaded', view, closed: result.closed } }))

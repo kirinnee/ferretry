@@ -6,23 +6,20 @@ import {
   jsonResponse,
   type Log,
   NoEffectError,
-  parseBody,
-  type RouteHandler,
 } from '@ferretry/kernel/contract';
+import { type EndpointHandler, type RawAnswer, rawAnswer } from '@ferretry/kernel/manifest';
 import type { GitAccountId, GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
+import type { z } from 'zod';
 import {
-  EnqueueRequestSchema,
+  type EnqueueAnswerSchema,
   MERGE_CODES,
-  MergeRequestSchema,
-  MergedAnswerSchema,
-  MergeStateSchema,
-  MergeUnknownAnswerSchema,
+  type MergeAnswerSchema,
+  type MergeEndpoints,
   POST_CODES,
   PULLS_CODES,
   type PokeRequest,
   PULLS_AUDIT,
-  QueuedAnswerSchema,
   type RepoRef,
 } from '../../../contract/index.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
@@ -33,10 +30,12 @@ import { type Merged, sendMerge } from './send.ts';
 import { type MergeGateReader, readMergeOrder } from './order.ts';
 import { readMergeState } from './state.ts';
 
-const BODY_LIMIT = { maxBytes: 4 * 1024 } as const;
 const OUTCOME_TRIES = 3;
 
 type Detail = Record<string, string | number | boolean>;
+type MergedWire = Extract<z.input<typeof MergeAnswerSchema>, { kind: 'merged' }>;
+type QueuedWire = Extract<z.input<typeof EnqueueAnswerSchema>, { kind: 'queued' }>;
+type Params = { readonly project: string; readonly repo: string; readonly number: string };
 
 export interface MergeServices {
   readonly projects: Pick<ProjectsApi, 'find'>;
@@ -54,7 +53,7 @@ export interface MergeServices {
 }
 
 /** What differs between the two writes this file makes; everything else (the guards and the audit) is shared. */
-interface Job<Done> {
+interface Job<Done, Answer> {
   readonly request: {
     readonly sha: string;
     readonly account: { readonly id: string; readonly login: string };
@@ -69,7 +68,7 @@ interface Job<Done> {
     number: number,
   ) => Promise<Settled<Done, PostRefusal>>;
   /** The answer GitHub's yes becomes, and what the outcome line adds. */
-  readonly done: (value: Done) => { readonly answer: unknown; readonly audit: Detail };
+  readonly done: (value: Done) => { readonly answer: Answer; readonly audit: Detail };
 }
 
 /**
@@ -78,8 +77,12 @@ interface Job<Done> {
  * - audited with ids only, BEFORE it is sent and again with the outcome; nothing is sent that could not be recorded;
  * - never retried: a call that may have reached GitHub answers `202 unknown`.
  */
-async function guarded<Done>(services: MergeServices, call: CallContext, job: Job<Done>) {
-  const { target, repo, number } = await addressOf(services, call);
+async function guarded<Done, Answer>(
+  services: MergeServices,
+  { call, params }: { readonly call: CallContext; readonly params: Params },
+  job: Job<Done, Answer>,
+): Promise<Answer | RawAnswer> {
+  const { target, repo, number } = await addressOf(services, params);
   const record = services.record();
   const requestId = headerValue(call.request, 'x-fy-request-id')?.trim() ?? '';
   // Set when the person went on although an earlier repo's PR was still open: every line after it says so.
@@ -165,11 +168,11 @@ async function guarded<Done>(services: MergeServices, call: CallContext, job: Jo
   if (settled.kind === 'done') {
     const { answer, audit: extra } = job.done(settled.value);
     await audit('succeeded', extra);
-    return jsonResponse(answer, 200);
+    return answer;
   }
   if (settled.kind === 'unknown') {
     await audit('failed', { unknown: true });
-    return jsonResponse(MergeUnknownAnswerSchema.parse({ kind: 'unknown' }), 202);
+    return rawAnswer(jsonResponse({ kind: 'unknown' }, 202));
   }
   await audit('refused', { reason: settled.refusal.code });
   throw new NoEffectError(settled.refusal.status, settled.refusal.message, settled.refusal.code);
@@ -191,96 +194,93 @@ async function guarded<Done>(services: MergeServices, call: CallContext, job: Jo
  * - audited with ids only, BEFORE it is sent and again with the outcome; nothing is sent that could not be recorded.
  * Nothing counts as merged until GitHub says so: the page shows sending, then GitHub's answer.
  */
-export function mergeRoutes(services: MergeServices) {
-  return {
-    'POST /v1/pulls/:project/:repo/:number/merge': (async call => {
-      const request = await parseBody(call.request, MergeRequestSchema, BODY_LIMIT);
-      return await guarded<Merged>(services, call, {
-        request,
-        detail: { method: request.method, sha: request.sha.slice(0, 12) },
-        send: async (target, repo, number) =>
-          await sendMerge(
-            services.accounts,
-            { account: target.account, owner: repo.owner, name: repo.name, number },
-            request,
-          ),
-        done: value => ({
-          answer: MergedAnswerSchema.parse({
-            kind: 'merged',
-            ...(value.sha === undefined ? {} : { sha: value.sha }),
-            replayed: false,
-          }),
-          audit: (value.sha === undefined ? {} : { mergeCommit: value.sha.slice(0, 12) }) as Detail,
-        }),
-      });
-    }) satisfies RouteHandler,
-
-    'POST /v1/pulls/:project/:repo/:number/enqueue': (async call => {
-      const request = await parseBody(call.request, EnqueueRequestSchema, BODY_LIMIT);
-      return await guarded<Queued>(services, call, {
-        request,
-        detail: { queue: true, sha: request.sha.slice(0, 12) },
-        send: async (target, repo, number): Promise<Settled<Queued, PostRefusal>> => {
-          // Read the pull request first: its node id (the mutation names it), that the branch has a queue, and that the head
-          // is still the one the person saw. A read that fails or finds a queue-less branch sends nothing.
-          const read = await readMergeState(services.github, target.account, repo, number).catch(() => undefined);
-          if (read === undefined)
-            return {
-              kind: 'refused',
-              refusal: {
-                status: 502,
-                code: PULLS_CODES.github,
-                message: 'Ferretry could not read the pull request, so nothing was sent. Try again.',
-              },
-            };
-          if (!read.ok) return { kind: 'refused', refusal: read.error };
-          if (read.value.state.queue.entry !== undefined)
-            return { kind: 'done', value: { position: read.value.state.queue.entry.position } };
-          if (!read.value.state.queue.enabled)
-            return {
-              kind: 'refused',
-              refusal: { status: 409, code: MERGE_CODES.noQueue, message: 'This branch has no merge queue to join.' },
-            };
-          if (!read.value.headSha.startsWith(request.sha) && !request.sha.startsWith(read.value.headSha))
-            return {
-              kind: 'refused',
-              refusal: {
-                status: 409,
-                code: MERGE_CODES.staleHead,
-                message:
-                  'The pull request changed after you opened it. Reload it, check the new commits, and try again.',
-              },
-            };
-          return await sendEnqueue(
-            services.accounts,
-            { account: target.account, pullRequestId: read.value.id },
-            { sha: read.value.headSha },
-          );
+export function mergeHandlers(services: MergeServices) {
+  const merge: EndpointHandler<typeof MergeEndpoints.merge> = async given => {
+    const request = given.body;
+    return await guarded<Merged, MergedWire>(services, given, {
+      request,
+      detail: { method: request.method, sha: request.sha.slice(0, 12) },
+      send: async (target, repo, number) =>
+        await sendMerge(
+          services.accounts,
+          { account: target.account, owner: repo.owner, name: repo.name, number },
+          request,
+        ),
+      done: value => ({
+        answer: {
+          kind: 'merged',
+          ...(value.sha === undefined ? {} : { sha: value.sha }),
+          replayed: false,
         },
-        done: value => ({
-          answer: QueuedAnswerSchema.parse({
-            kind: 'queued',
-            ...(value.position === undefined ? {} : { position: value.position }),
-            replayed: false,
-          }),
-          audit: (value.position === undefined ? {} : { queuePosition: value.position }) as Detail,
-        }),
-      });
-    }) satisfies RouteHandler,
+        audit: (value.sha === undefined ? {} : { mergeCommit: value.sha.slice(0, 12) }) as Detail,
+      }),
+    });
+  };
 
-    'GET /v1/pulls/:project/:repo/:number/merge-state': (async call => {
-      const { target, repo, number } = await addressOf(services, call);
-      const read = await readMergeState(services.github, target.account, repo, number);
-      if (!read.ok) throw new ApiError(read.error.status, read.error.message, read.error.code);
-      // What holds it back is shown beside the button (and asked about before merging anyway); an unreadable board shows nothing.
-      const order = await readMergeOrder(services.board(), repo, number).catch(() => undefined);
-      return jsonResponse(
-        MergeStateSchema.parse({
-          ...read.value.state,
-          ...(order === undefined ? {} : { order: { waitsOn: order.waitsOn, words: order.words } }),
-          fetchedAt: services.nowIso(),
-        }),
-      );
-    }) satisfies RouteHandler,
-  } satisfies Record<string, RouteHandler>;
+  const enqueue: EndpointHandler<typeof MergeEndpoints.enqueue> = async given => {
+    const request = given.body;
+    return await guarded<Queued, QueuedWire>(services, given, {
+      request,
+      detail: { queue: true, sha: request.sha.slice(0, 12) },
+      send: async (target, repo, number): Promise<Settled<Queued, PostRefusal>> => {
+        // Read the pull request first: its node id (the mutation names it), that the branch has a queue, and that the head
+        // is still the one the person saw. A read that fails or finds a queue-less branch sends nothing.
+        const read = await readMergeState(services.github, target.account, repo, number).catch(() => undefined);
+        if (read === undefined)
+          return {
+            kind: 'refused',
+            refusal: {
+              status: 502,
+              code: PULLS_CODES.github,
+              message: 'Ferretry could not read the pull request, so nothing was sent. Try again.',
+            },
+          };
+        if (!read.ok) return { kind: 'refused', refusal: read.error };
+        if (read.value.state.queue.entry !== undefined)
+          return { kind: 'done', value: { position: read.value.state.queue.entry.position } };
+        if (!read.value.state.queue.enabled)
+          return {
+            kind: 'refused',
+            refusal: { status: 409, code: MERGE_CODES.noQueue, message: 'This branch has no merge queue to join.' },
+          };
+        if (!read.value.headSha.startsWith(request.sha) && !request.sha.startsWith(read.value.headSha))
+          return {
+            kind: 'refused',
+            refusal: {
+              status: 409,
+              code: MERGE_CODES.staleHead,
+              message: 'The pull request changed after you opened it. Reload it, check the new commits, and try again.',
+            },
+          };
+        return await sendEnqueue(
+          services.accounts,
+          { account: target.account, pullRequestId: read.value.id },
+          { sha: read.value.headSha },
+        );
+      },
+      done: value => ({
+        answer: {
+          kind: 'queued',
+          ...(value.position === undefined ? {} : { position: value.position }),
+          replayed: false,
+        },
+        audit: (value.position === undefined ? {} : { queuePosition: value.position }) as Detail,
+      }),
+    });
+  };
+
+  const state: EndpointHandler<typeof MergeEndpoints.state> = async ({ params }) => {
+    const { target, repo, number } = await addressOf(services, params);
+    const read = await readMergeState(services.github, target.account, repo, number);
+    if (!read.ok) throw new ApiError(read.error.status, read.error.message, read.error.code);
+    // What holds it back is shown beside the button (and asked about before merging anyway); an unreadable board shows nothing.
+    const order = await readMergeOrder(services.board(), repo, number).catch(() => undefined);
+    return {
+      ...read.value.state,
+      ...(order === undefined ? {} : { order: { waitsOn: [...order.waitsOn], words: order.words } }),
+      fetchedAt: services.nowIso(),
+    };
+  };
+
+  return { state, merge, enqueue };
 }

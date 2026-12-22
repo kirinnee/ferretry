@@ -19,7 +19,6 @@ import {
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import type { z } from 'zod';
 import type * as Internal from './protocol.ts';
-import { wardenFlags } from './protocol.ts';
 
 /** Today's session statuses on the four states a ferret has (§1): what the owner sees is the state. */
 export function ferretStateOf(status: Internal.SessionStatus): FerretState {
@@ -75,12 +74,6 @@ export function toWireFlag(anomaly: Internal.WardenAnomaly): WardenFlag {
   );
 }
 
-const flagsOf = (view: {
-  readonly anomalies: readonly Internal.WardenAnomaly[];
-  readonly stuckInput?: readonly Internal.WardenStuckInputFlag[] | undefined;
-  readonly stuckInbox?: readonly Internal.WardenStuckInboxFlag[] | undefined;
-}): WardenFlag[] => wardenFlags(view).map(toWireFlag);
-
 export function toWireBlessing(blessing: Internal.WardenBlessingView): WardenBlessingView {
   const { sessionId, ...rest } = blessing;
   return WardenBlessingViewSchema.parse({ ferret: sessionId, ...rest });
@@ -102,19 +95,10 @@ function toWireAction(action: Internal.WardenAction): Record<string, unknown> {
 }
 
 export function toWireStatus(view: Internal.WardenStatusView): WardenStatusView {
-  const {
-    anomalies: _a,
-    stuckInput: _i,
-    stuckInbox: _b,
-    investigations,
-    actions,
-    blessings,
-    jevChecks,
-    ...rest
-  } = view;
+  const { anomalies, investigations, actions, blessings, jevChecks, ...rest } = view;
   return WardenStatusViewSchema.parse({
     ...rest,
-    flags: flagsOf(view),
+    flags: anomalies.map(toWireFlag),
     investigations: investigations.map(toWireInvestigation),
     actions: actions.map(toWireAction),
     blessings: blessings.map(toWireBlessing),
@@ -129,7 +113,7 @@ export function toWireRun(view: Internal.WardenRunView): WardenRunView {
   return WardenRunViewSchema.parse(
     defined({
       sweptAt: view.sweptAt,
-      flags: flagsOf(view),
+      flags: view.anomalies.map(toWireFlag),
       spawned: view.spawned,
       assignedWardens: view.assignedWardens,
       message: view.message,

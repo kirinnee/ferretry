@@ -454,22 +454,6 @@ describe('durable move proposal intent and Activity', () => {
     expect(result.actions[0]?.detail).toContain('could not be checked');
   });
 
-  test('a definitely uncommitted legacy placeholder clears after a complete healthy Asks scan', async () => {
-    const it = world();
-    await it.ledger.write({
-      sessions: {
-        s1: {
-          moves: [],
-          held: 'rate_limited|' + A + '|failed',
-          proposed: { at: new Date(it.now()).toISOString(), from: A, trigger: 'rate_limited' },
-        },
-      },
-    });
-    await it.sweep();
-    expect(it.moves).toEqual([B]);
-    expect(it.raises).toEqual([]);
-  });
-
   test('a legacy cached owner No without an ID holds instead of being cleared as an uncommitted intent', async () => {
     const it = world();
     await it.ledger.write({

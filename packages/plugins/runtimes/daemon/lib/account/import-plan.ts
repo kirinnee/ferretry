@@ -261,7 +261,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   // A harness an earlier import already brought in: its login has had its `env` already, so a repeat adds none (r9 A8).
   const importedBefore = new Set<HarnessKind>();
   for (const harness of imported) {
-    const known = record.profiles?.[harness] ?? record.profile;
+    const known = record.profiles?.[harness];
     if (known !== undefined && existing?.profiles[known] !== undefined) {
       profileOf[harness] = known;
       importedBefore.add(harness);
@@ -522,8 +522,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     });
   }
 
-  // `--only skills` makes and chooses no profile: the record keeps the shape it has (a legacy top-level `profile` stays
-  // as it is, with no `profiles` map beside it) and only gains the skills entry.
+  // `--only skills` makes and chooses no profile: it keeps the recorded profiles and only gains the skills entry.
   const recordedProfiles: Partial<Record<HarnessKind, string>> = skillsOnly
     ? { ...record.profiles }
     : { ...record.profiles, ...profileOf };
@@ -551,7 +550,6 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     record: {
       version: 1,
       components: recordEntries,
-      ...(record.profile === undefined ? {} : { profile: record.profile }),
       ...(Object.keys(recordedProfiles).length === 0 ? {} : { profiles: recordedProfiles }),
     },
   };

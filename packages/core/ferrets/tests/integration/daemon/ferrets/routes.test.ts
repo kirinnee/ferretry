@@ -441,13 +441,13 @@ describe('today’s start fields, the title, and the stop and resume words', () 
       .filter(line => line !== '')
       .map(line => JSON.parse(line) as { sequence: number; type: string; data: Record<string, unknown> });
 
-  test('a start that still names the task by its former key takes it over just the same', async () => {
-    const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner() });
-    const id = await started(h, { prompt: 'fix it', mode: 'auto', card: 'F21' });
-    const view = (await h.request('GET', `/v1/ferrets/${id}`)).json<Record<string, unknown>>();
-    expect(view).toMatchObject({ task: 'F21' });
-    const details = JSON.parse(h.state('ferrets').raw(FerretDetailsFile, id) as string);
-    expect(details.options.card).toBe('F21');
+  test('a start refuses the former card key without starting a ferret', async () => {
+    const runner = new FakeRunner();
+    const h = await host([], { harness: new FakeHarness(), runner });
+    const answer = await postStart(h, { body: { folder: '/work/a', prompt: 'fix it', mode: 'auto', card: 'F21' } });
+    expect(answer.status).toBe(400);
+    expect(answer.json<{ code: string }>().code).toBe('invalid_request');
+    expect(runner.starts).toBe(0);
   });
 
   test('a start carries today’s flat fields: the summary shows model and task, details.json keeps every option', async () => {
@@ -547,7 +547,7 @@ describe('today’s start fields, the title, and the stop and resume words', () 
       { harnessFlags: ['x'.repeat(16_385)] },
       { harnessFlags: ['--a\nb'] },
       { task: 'F0' },
-      { card: 'F0' },
+      { card: 'F21' },
       { task: 'F1', card: 'F2' },
       { mode: 'auto' },
       { auto: true, runtime: 'claude-alpha' },

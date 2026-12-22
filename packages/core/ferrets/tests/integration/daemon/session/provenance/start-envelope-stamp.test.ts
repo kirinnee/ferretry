@@ -1,151 +1,54 @@
-import { describe, it } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { PERSON_ORIGIN } from '../../../../../contract/index.ts';
 import { SessionConfigSchema } from '../../../../../daemon/lib/protocol/session.ts';
-import should from 'should';
-import { memoryStorage } from '../../../../support/daemon/storage.ts';
-import {
-  type SessionProtocolEnvelope,
-  StorageSessionLifecycleRepository,
-} from '../../../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
-import { StorageSessionProvenanceStore } from '../../../../../daemon/adapters/session/provenance/storage-session-provenance-store.ts';
-import { createSessionRecord } from '../../../../../daemon/lib/session/lifecycle/policy.ts';
-import { defaultSessionLifecycleSettings } from '../../../../../daemon/lib/session/lifecycle/settings.ts';
+import { WARDEN_LABEL } from '../../../../../daemon/lib/session/peers/warden-lifecycle.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
-import { SessionProvenanceStamper } from '../../../../../daemon/lib/session/provenance/stamper.ts';
+import { liveSession } from '../../../../support/daemon/live-session.ts';
+import { record } from '../../../../unit/daemon/ferrets/route-fixture.ts';
 
-/**
- * The guard for the START path, which nothing else in CI covers.
- *
- * `createSessionControlSubsystem` has no unit test — its composition is proved by `tests/e2e`, and
- * THE E2E TIER DOES NOT RUN IN CI. So without this, "an ordinary start now carries a stamp" would be
- * an unproved claim about the one path every session goes through.
- *
- * It proves the two halves that must agree, over a real state home:
- *
- * 1. A stamp placed on the create envelope survives into the durable document and parses back out of
- *    `SessionConfigSchema` — the same read every mounted surface performs.
- * 2. THE LABEL AND THE STAMP ARE ONE DECISION. `resolveSpawnLabel` force-labels a warden descendant,
- *    so writing the request's label beside a `wardenLineage: true` stamp would produce a session
- *    whose two shield mechanisms disagree — and `inWardenLineage` returns true on the LABEL, which
- *    masks the disagreement until somebody edits it. Both come from one `stamp()` call here for
- *    exactly that reason.
- *
- * It also pins the merge order the whole re-stamp design turns on: `configDocument` merges
- * `{ ...envelope, ...stored, ...record.config }`, so a STORED stamp beats the envelope. Right for
- * monotonicity, and the reason a revive needs its own writer rather than riding a transition.
- */
-
-const NOW = '2026-08-06T10:00:00.000Z';
-
-/** A storage over the kernel test host's memory state (`tests/support/daemon/storage.ts`), on this file's clock. */
-async function openTemporaryStorage() {
-  return (await memoryStorage({ clock: { now: () => NOW } })).storage;
+/** The shipped start, stop and resume paths persist the stamp and forced label as one decision. */
+const worlds: Awaited<ReturnType<typeof liveSession>>[] = [];
+afterEach(async () => {
+  for (const world of worlds.splice(0)) await world.close();
+});
+async function built(options: Parameters<typeof liveSession>[0] = {}) {
+  const world = await liveSession(options);
+  worlds.push(world);
+  return world;
+}
+async function config(world: Awaited<ReturnType<typeof liveSession>>) {
+  return SessionConfigSchema.parse(await world.storage.readConfig(parseSessionId(world.id)));
 }
 
-const stamper = new SessionProvenanceStamper({ now: () => NOW });
-
-/**
- * The protocol fields a START decides, as `createSessionControlSubsystem` builds them.
- *
- * The envelope exists because the lifecycle record alone is NOT a protocol-complete configuration:
- * the id, title, cwd, mode, parent and instants are the lifecycle's, and everything else — including
- * the stamp — comes from here. Spelled out rather than faked so the read below exercises the same
- * document shape every mounted surface parses.
- */
-function envelope(overrides: Record<string, unknown>): SessionProtocolEnvelope {
-  return {
-    incarnation: 'x-1',
-    runtimeGeneration: 1,
-    agent: 'claude-auto-loge',
-    harness: 'claude',
-    modelHint: '',
-    remoteControl: false,
-    harnessFlags: [],
-    turn: 1,
-    intervalSeconds: 30,
-    timeoutSeconds: 600,
-    nudgeAfterSeconds: 120,
-    killAfterSeconds: 900,
-    directSendMaxChars: 4000,
-    resumeMenuChoice: 'full',
-    maxSnapshots: 5,
-    retry: { transientAttempts: 2, stalledAttempts: 1, waitForQuotaReset: true, allowAccountFailover: false },
-    ...overrides,
-  } as SessionProtocolEnvelope;
-}
-
-describe('a started session carries its spawn stamp', () => {
-  it('should persist an unshielded stamp from the create envelope and read it back', async () => {
-    // Arrange
-    const storage = await openTemporaryStorage();
-    const id = parseSessionId('started-root');
-    const stamped = stamper.stamp({ id, requestedByHuman: true }, new Map());
-    const created = createSessionRecord(
-      { agent: '/opt/fleet/bin/claude-auto-loge', cwd: '/workspace/project', mode: 'auto', prompt: 'Persist me' },
-      { id, cwd: '/workspace/project', at: NOW, settings: defaultSessionLifecycleSettings },
-    );
-
-    // Act
-    await new StorageSessionLifecycleRepository(storage, envelope({ provenance: stamped.provenance })).write(
-      created.record,
-      created.event,
-    );
-    const config = SessionConfigSchema.safeParse(await storage.readConfig(id));
-
-    // Assert
-    should(config.success).be.true();
-    should(config.success && config.data.provenance).eql(stamped.provenance);
-    should(config.success && config.data.provenance?.origin).eql('human');
-    should(config.success && config.data.provenance?.wardenLineage).be.false();
-    await storage.close();
+describe('a FerretsService start carries its spawn stamp', () => {
+  test('a human start persists an unshielded stamp in the readable session document', async () => {
+    const world = await built();
+    await world.start({ prompt: 'Persist me' });
+    const stored = await config(world);
+    expect(stored.provenance).toMatchObject({ origin: 'human', wardenLineage: false });
   });
-
-  it('should store the label the stamper forced, so the two shield mechanisms agree', async () => {
-    // Arrange: a session spawned under a warden. The caller asked for `team`; the stamper overrides.
-    const storage = await openTemporaryStorage();
-    const id = parseSessionId('started-descendant');
-    const fleet = new Map([['warden-7', { id: 'warden-7', label: 'fleet-warden' }]]);
-    const stamped = stamper.stamp({ id, label: 'team', parent: 'warden-7', requestedByHuman: false }, fleet);
-    const created = createSessionRecord(
-      { agent: '/opt/fleet/bin/claude-auto-loge', cwd: '/workspace/project', mode: 'auto', prompt: 'Persist me' },
-      { id, cwd: '/workspace/project', at: NOW, settings: defaultSessionLifecycleSettings },
-    );
-
-    // Act
-    await new StorageSessionLifecycleRepository(
-      storage,
-      envelope({ provenance: stamped.provenance, ...(stamped.label === undefined ? {} : { label: stamped.label }) }),
-    ).write(created.record, created.event);
-    const config = SessionConfigSchema.safeParse(await storage.readConfig(id));
-
-    // Assert: the stamp says descendant AND the label says warden. Writing `team` here would leave a
-    // document whose label check and stamp check disagree about one session.
-    should(config.success).be.true();
-    should(config.success && config.data.provenance?.wardenLineage).be.true();
-    should(config.success && config.data.provenance?.warden).eql('warden-7');
-    should(config.success && config.data.label).eql('fleet-warden');
-    await storage.close();
+  test('a descendant stores the label the stamper forced beside its Warden lineage', async () => {
+    const parent = record('warden-7');
+    const world = await built({ records: [parent] });
+    await world.storage.updateConfig(parseSessionId(parent.id), current => ({
+      ...(current as Record<string, unknown>),
+      label: WARDEN_LABEL,
+    }));
+    await world.start({ parent: parent.id, options: { label: 'team' }, prompt: 'Persist me' });
+    const stored = await config(world);
+    expect(stored.provenance?.wardenLineage).toBe(true);
+    expect(stored.provenance?.warden).toBe(parent.id);
+    expect(stored.label).toBe(WARDEN_LABEL);
+    expect(world.registry.detailsOf(world.id)?.options?.label).toBe(WARDEN_LABEL);
   });
-
-  it('should never let a later write replace a stamp already on disk', async () => {
-    // Arrange: the merge order `{ ...envelope, ...stored, ...record.config }` is what makes the
-    // shield monotonic — and what makes a revive-time writer necessary.
-    const storage = await openTemporaryStorage();
-    const id = parseSessionId('started-then-transitioned');
-    const original = stamper.stamp({ id, requestedByHuman: true }, new Map()).provenance;
-    const created = createSessionRecord(
-      { agent: '/opt/fleet/bin/claude-auto-loge', cwd: '/workspace/project', mode: 'auto', prompt: 'Persist me' },
-      { id, cwd: '/workspace/project', at: NOW, settings: defaultSessionLifecycleSettings },
-    );
-    await new StorageSessionLifecycleRepository(storage, envelope({ provenance: original })).write(
-      created.record,
-      created.event,
-    );
-
-    // Act: a later transition, constructed with no envelope at all, as every non-create is.
-    await new StorageSessionLifecycleRepository(storage).write(created.record, created.event);
-
-    // Assert
-    should((await new StorageSessionProvenanceStore(storage).read(id)).provenance).eql(original);
-    await storage.close();
+  test('later stop and resume writes preserve the original stamp', async () => {
+    const world = await built();
+    await world.start();
+    const original = (await config(world)).provenance;
+    expect(original).toBeDefined();
+    await world.service.stop(world.id, 'now');
+    const resumed = await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN });
+    expect(resumed.ok).toBe(true);
+    expect((await config(world)).provenance).toEqual(original);
   });
 });
