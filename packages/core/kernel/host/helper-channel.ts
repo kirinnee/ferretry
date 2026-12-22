@@ -169,7 +169,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const readLine = async (connection: Connection): Promise<string | undefined> => {
         const buffer = Buffer.alloc(MAX_REQUEST_BYTES);
         let length = 0;
-        while (!connection.ended) {
+        while (!connection.ended && !connection.expired) {
           const count = readNow(connection.peer.fd, buffer, length);
           if (count === 'again') {
             await sleep(5);
@@ -189,7 +189,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       const writeAll = async (connection: Connection, bytes: Uint8Array): Promise<boolean> => {
         let sent = 0;
         while (sent < bytes.length) {
-          if (connection.ended) return false;
+          if (connection.ended || connection.expired) return false;
           const count = writeNow(connection.peer.fd, bytes, sent);
           if (count === 'again') await sleep(5);
           else sent += count;
