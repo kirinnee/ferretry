@@ -796,23 +796,26 @@ describe('hypermedia across every theme (r12 H5)', () => {
       'opacity 0': 'opacity: 0',
       'no border': 'border-width: 0',
     } as const;
-    for (const [name, declaration] of Object.entries(SUPPRESS)) {
-      const { tab, close } = await open(VIEWPORTS[1], shipped);
-      try {
-        await tab.addStyleTag({
-          content: `.dh-doc .tl-label, .dh-doc .al-cell.al-tint { ${declaration} !important; }`,
-        });
-        const measured = (await tab.evaluate(measureInPage, {
-          highContrast: false,
-          optional: RENDER_OPTIONAL_STYLE_TOKENS.map(token => `--${token}`),
-        })) as Measured;
-        const unpainted = measured.rows.filter(row => row.category === 'marks' && row.what.endsWith('mark painted'));
-        // All 13 marks of the scene (tiers and alignment cells) are named: none passes unseen.
-        expect([name, unpainted.length >= 13]).toEqual([name, true]);
-      } finally {
-        await close();
-      }
-    }
+    // Four fresh pages, one per suppressing rule, at once: each page is measured on its own.
+    await Promise.all(
+      Object.entries(SUPPRESS).map(async ([name, declaration]) => {
+        const { tab, close } = await open(VIEWPORTS[1], shipped);
+        try {
+          await tab.addStyleTag({
+            content: `.dh-doc .tl-label, .dh-doc .al-cell.al-tint { ${declaration} !important; }`,
+          });
+          const measured = (await tab.evaluate(measureInPage, {
+            highContrast: false,
+            optional: RENDER_OPTIONAL_STYLE_TOKENS.map(token => `--${token}`),
+          })) as Measured;
+          const unpainted = measured.rows.filter(row => row.category === 'marks' && row.what.endsWith('mark painted'));
+          // All 13 marks of the scene (tiers and alignment cells) are named: none passes unseen.
+          expect([name, unpainted.length >= 13]).toEqual([name, true]);
+        } finally {
+          await close();
+        }
+      }),
+    );
   });
 
   /** In the page: what a terminal and a callout are drawn with, and what the root says the style's shape and header are. */

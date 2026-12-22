@@ -19,6 +19,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { caseLanes } from './support/case-lanes.ts';
+
+/** Four pages at a time: the cases of this file run concurrently, each in its own context. */
+const lane = caseLanes(4);
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_HYPERMEDIA_SHOTS_DIR ?? '';
@@ -93,6 +97,7 @@ const open = async (
   appMode: 'light' | 'dark',
 ): Promise<{ tab: Page; close: () => Promise<void> }> => {
   const viewport = VIEWPORTS.find(entry => entry.name === name) ?? VIEWPORTS[0];
+  const release = await lane();
   const context = await browser.newContext({
     viewport: viewport.viewport,
     colorScheme: scheme,
@@ -111,7 +116,13 @@ const open = async (
   await tab.waitForFunction(
     () => document.querySelector('.dh-doc .term-body')?.textContent?.includes('ok 12 tests') === true,
   );
-  return { tab, close: async () => await context.close() };
+  return {
+    tab,
+    close: async () => {
+      await context.close();
+      release();
+    },
+  };
 };
 
 interface Measured {
@@ -156,7 +167,7 @@ describe('an assistant message as Durian Hypermedia', () => {
   for (const { name, scheme } of cells(
     VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
   ))
-    it(`draws the terminal, the table, the code and the references (${name}, ${scheme})`, async () => {
+    it.concurrent(`draws the terminal, the table, the code and the references (${name}, ${scheme})`, async () => {
       const { tab, close } = await open(name, scheme, scheme);
       try {
         const m = await measure(tab);
@@ -181,7 +192,7 @@ describe('an assistant message as Durian Hypermedia', () => {
     });
 
   for (const { name } of VIEWPORTS)
-    it(`keeps author text visible and inline code literal (${name})`, async () => {
+    it.concurrent(`keeps author text visible and inline code literal (${name})`, async () => {
       const { tab, close } = await open(name, 'light', 'light');
       try {
         const m = await tab.evaluate(() => {
@@ -228,7 +239,7 @@ describe('an assistant message as Durian Hypermedia', () => {
       }
     });
 
-  it('opens what a click on a proved reference asks for, and nothing for text', async () => {
+  it.concurrent('opens what a click on a proved reference asks for, and nothing for text', async () => {
     const { tab, close } = await open('desktop', 'light', 'light');
     try {
       await tab.click('.dh-doc a[data-fy-reference]:text("&F12")');
@@ -240,7 +251,7 @@ describe('an assistant message as Durian Hypermedia', () => {
     }
   });
 
-  it('follows the app, not the system: a dark system in a light app paints light, and the reverse', async () => {
+  it.concurrent('follows the app, not the system: a dark system in a light app paints light, and the reverse', async () => {
     // The reference looks (a light app and a dark app on their own system) are measured here, not read from the grid loop above:
     // the default run draws only one scheme per width there.
     const measuredAs = async (system: 'light' | 'dark', app: 'light' | 'dark'): Promise<Measured> => {

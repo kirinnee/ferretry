@@ -12,6 +12,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { caseLanes } from './support/case-lanes.ts';
+
+/** Four pages at a time: the cases of this file run concurrently, each in its own context. */
+const lane = caseLanes(4);
 
 setDefaultTimeout(60_000);
 
@@ -62,6 +66,7 @@ const VIEWPORTS = [
 ] as const;
 
 const open = async (viewport: (typeof VIEWPORTS)[number], scheme: 'light' | 'dark', query = '') => {
+  const release = await lane();
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -79,7 +84,14 @@ const open = async (viewport: (typeof VIEWPORTS)[number], scheme: 'light' | 'dar
   tab.on('pageerror', error => problems.push(error.message));
   await tab.goto(`${origin}/?theme=studio-${scheme}${query}`);
   await tab.waitForSelector('[data-choice-sample]');
-  return { tab, problems, close: async () => await context.close() };
+  return {
+    tab,
+    problems,
+    close: async () => {
+      await context.close();
+      release();
+    },
+  };
 };
 
 const ROWS = ['Style', 'Button layout'] as const;
@@ -102,7 +114,7 @@ describe('Settings choice samples', () => {
   for (const { scheme, ...viewport } of cells(
     VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
   )) {
-    it(`${viewport.name} ${scheme}: every card has a sample of the same fixed shape, and the cards are level`, async () => {
+    it.concurrent(`${viewport.name} ${scheme}: every card has a sample of the same fixed shape, and the cards are level`, async () => {
       const { tab, problems, close } = await open(viewport, scheme);
       try {
         for (const name of ROWS) {
@@ -123,7 +135,7 @@ describe('Settings choice samples', () => {
       }
     });
 
-    it(`${viewport.name} ${scheme}: choosing a card, and Auto's one movement, move nothing around the samples`, async () => {
+    it.concurrent(`${viewport.name} ${scheme}: choosing a card, and Auto's one movement, move nothing around the samples`, async () => {
       const { tab, close } = await open(viewport, scheme);
       try {
         for (const name of ROWS) {
@@ -146,7 +158,7 @@ describe('Settings choice samples', () => {
       }
     });
 
-    it(`${viewport.name} ${scheme}: the Button layout pictures are laid out by the real composer stylesheet`, async () => {
+    it.concurrent(`${viewport.name} ${scheme}: the Button layout pictures are laid out by the real composer stylesheet`, async () => {
       const { tab, close } = await open(viewport, scheme);
       try {
         const layout = async (value: string) =>
@@ -176,7 +188,7 @@ describe('Settings choice samples', () => {
       }
     });
 
-    it(`${viewport.name} ${scheme}: with motion reduced nothing runs and a chosen card still shows its picture`, async () => {
+    it.concurrent(`${viewport.name} ${scheme}: with motion reduced nothing runs and a chosen card still shows its picture`, async () => {
       const { tab, close } = await open(viewport, scheme, '&motion=reduced');
       try {
         await rowOf(tab, 'Button layout').locator('input[value="auto"]').locator('xpath=ancestor::label').click();
@@ -195,7 +207,7 @@ describe('Settings choice samples', () => {
     });
   }
 
-  it('Auto plays one movement when chosen, the typed picture arriving, and ends where it began', async () => {
+  it.concurrent('Auto plays one movement when chosen, the typed picture arriving, and ends where it began', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'light');
     try {
       const typed = tab.locator('[data-dock-sample="auto"] .fy-dls__half--typed');
