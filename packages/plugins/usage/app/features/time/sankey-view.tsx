@@ -159,7 +159,8 @@ export function SankeyView({
         heights,
         across,
       );
-      placed.forEach((each, at) => out.set(each.node.id, { top: spread[at] as number, label: labels[at] }));
+      for (const [at, each] of placed.entries())
+        out.set(each.node.id, { top: spread[at] as number, label: labels[at] });
     });
     return out;
   }, [graph, layout, down, flow, across]);
@@ -184,7 +185,8 @@ export function SankeyView({
   const shades = useMemo(() => {
     const out = new Map<string, number>();
     for (const column of graph.columns)
-      column.filter(node => node.through !== true).forEach((node, index) => out.set(node.id, shadeOf(index)));
+      for (const [index, node] of column.filter(each => each.through !== true).entries())
+        out.set(node.id, shadeOf(index));
     return out;
   }, [graph]);
   // what is followed: a pointer or focus on it for a moment, or a tap that holds it
@@ -245,6 +247,7 @@ export function SankeyView({
         : layout.byId.get(livePicked.node)?.node
       : undefined;
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the handler only hears Escape bubbling up from the nodes (real focusable buttons) inside; the box itself takes no focus and no tap.
     <div
       className="fy-sk"
       data-sankey=""
@@ -292,6 +295,7 @@ export function SankeyView({
             <SankeyTree graph={graph} onToggleParent={onToggleParent} onToggleRow={onToggleRow} rows={rows} />
           ) : (
             <>
+              {/* biome-ignore lint/a11y/useSemanticElements: an SVG cannot be a <fieldset>; the group names the picture whose nodes are the focusable buttons. */}
               <svg
                 aria-label="Where the time went, as flows"
                 data-following={trace === undefined ? undefined : ''}
@@ -314,6 +318,7 @@ export function SankeyView({
                       const tone = from === undefined || to === undefined ? 'var(--fg-soft)' : nodeTone(to);
                       return (
                         <g data-faded={trace !== undefined && lit === undefined ? '' : undefined} key={key}>
+                          {/* biome-ignore lint/a11y/noStaticElementInteractions: a flow is a pointer shortcut; the same facts are on the focusable nodes and in the list (a screen reader and the keys never need the flow). */}
                           <path
                             className="fy-sk-link"
                             d={d}
@@ -480,6 +485,7 @@ function Node({
   const labelMid = top + (lines * LINE_PX) / 2;
   const moved = !down && label !== undefined && Math.abs(labelMid - mid) > Math.max(4, h / 2);
   return (
+    // biome-ignore lint/a11y/useSemanticElements: an SVG <g> cannot be a <button>; the role, the key handler and the tab stop make it one.
     <g
       aria-label={nodeSentence(graph, node)}
       className="fy-sk-node"
