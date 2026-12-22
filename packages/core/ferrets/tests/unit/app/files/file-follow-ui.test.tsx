@@ -3,7 +3,7 @@ import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
 import { WithViewPlace } from '@ferretry/app/testing';
-import { type ReactNode, useRef } from 'react';
+import { type ReactElement, useRef } from 'react';
 import { draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { useFileInstanceSurface } from '../../../../app/features/files/file-instance-surface.tsx';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
@@ -112,7 +112,7 @@ const Surface = ({ scope }: { scope: ReturnType<typeof scopeOf> }) => {
     </div>
   );
 };
-const open = async (element: ReactNode) => {
+const open = async (element: ReactElement) => {
   const mounted = await mount(element);
   await settle();
   return mounted;
