@@ -466,6 +466,36 @@ describe('a docker run', () => {
     expect(w.closed()).toEqual({ channel: 1, folder: 1 });
   });
 
+  test('the largest accepted timeoutMs gives docker that long and a channel deadline the kernel accepts; no timeoutMs gives docker the cap and npm its 120 s', async () => {
+    const w = world();
+    await w.service.run(
+      'f1',
+      RegistryRunRequestSchema.parse({ tool: 'docker', args: ['pull', 'alpine'], timeoutMs: 240_000 }),
+    );
+    expect(w.commands).toHaveLength(1);
+    expect(w.specs[0]?.deadlineMs).toBe(245_000);
+    // The kernel's channel refuses a deadline over 600 000 ms: the cap plus its 5 s is far inside that.
+    expect(w.specs[0]?.deadlineMs ?? 0).toBeLessThanOrEqual(600_000);
+    const dflt = world();
+    await dflt.service.run('f1', run(['pull', 'alpine']));
+    expect(dflt.specs[0]?.deadlineMs).toBe(245_000);
+  });
+
+  test('a run that times out answers timeout; the channel and the folder are closed, no later ask is answered, and no login is in the answer', async () => {
+    const w = world({
+      overrides: {
+        use: async () => ({ outcome: 'timeout', stdout: '', stderr: '', truncated: true, used: [] }),
+      },
+    });
+    const answer = await w.service.run('f1', run(['push', 'alice/app']));
+    expect(answer).toMatchObject({ status: 'ran', outcome: 'timeout' });
+    expect(w.closed()).toEqual({ channel: 1, folder: 1 });
+    // The kernel's channel could still be asked by a late peer: nothing is delivered once the run is over.
+    expect(await w.ask()).toBeUndefined();
+    expect(JSON.stringify([answer, w.audits])).not.toContain(TOKEN);
+    expect(w.audits[0]).toMatchObject({ outcome: 'failed', deliveries: 0 });
+  });
+
   test('a seal that fails means docker is never started, and the channel and the folder are closed', async () => {
     const w = world({ sealFails: true });
     const answer = await w.service.run('f1', run(['pull', 'alpine']));

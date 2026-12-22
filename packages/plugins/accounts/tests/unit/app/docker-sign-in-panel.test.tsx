@@ -67,6 +67,7 @@ describe('the docker sign-in switch', () => {
     expect(shown.text('[data-accounts-docker-sign-in-settings]')).toBe(
       'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
     );
+    expect(shown.text('[data-accounts-docker-sign-in-time]')).toBe('A push or pull is stopped after 4 minutes.');
     expect(shown.puts()).toEqual([]);
   });
   it('shows which docker would be used, by path, found without starting anything', async () => {
@@ -87,7 +88,7 @@ describe('the docker sign-in switch', () => {
     const shown = await draw({ enabled: false, supported: true });
     expect(shown.box().getAttribute('role')).toBe('switch');
     expect(shown.box().getAttribute('aria-describedby')).toBe(
-      'docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings docker-sign-in-program',
+      'docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings docker-sign-in-program docker-sign-in-time',
     );
     expect(shown.box().className).toContain('min-h-[44px]');
   });

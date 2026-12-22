@@ -9,7 +9,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await daemon?.dispose();
 });
-test('Docker is held to push and pull of an image on its registry through the real entry point, and no credential-retrieval verb is installed', async () => {
+test('through the real entry point docker is refused while docker sign-in is off, and no credential-retrieval verb is installed', async () => {
   const docker = await daemon.fy('registry-cli', ['account', 'run', 'docker', '--', 'push', 'ghcr.io/example/image']);
   expect(docker.code).toBe(1);
   // Docker sign-in is off until the owner turns it on, so the run refuses before it looks at the arguments (the allowlist is unit-tested).

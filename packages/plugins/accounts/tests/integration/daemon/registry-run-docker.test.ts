@@ -408,6 +408,23 @@ againstFakeEngine(
   },
 );
 
+describe.skipIf(DOCKER === null)('the largest accepted time', () => {
+  test('timeoutMs at the cap opens a REAL channel (its deadline is accepted by the kernel) and the run goes through', async () => {
+    const f = fixture('fixture.invalid:5000', NO_ENGINE);
+    const answer = await f.service.run(
+      'f1',
+      RegistryRunRequestSchema.parse({
+        tool: 'docker',
+        registry: 'fixture.invalid:5000',
+        args: ['pull', 'fixture.invalid:5000/test/img'],
+        timeoutMs: 240_000,
+      }),
+    );
+    if (answer.status !== 'ran') throw new Error(`did not run: ${JSON.stringify(answer)}`);
+    expect(f.audits[0]).toMatchObject({ deliveries: 1 });
+  }, 60_000);
+});
+
 describe.skipIf(DOCKER === null)('a docker that adds settings of its own (as the Nix package does)', () => {
   test('is given no login, and the answer says so in plain words', async () => {
     const wrapper = join(work, 'docker-wrapper');

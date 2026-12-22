@@ -33,7 +33,13 @@ describe('the state in effect', () => {
 
 describe('turning it on is the loosening', () => {
   test('off to on is held; on to off, on to on and off to off never are', () => {
-    expect(dockerSignInDifferences({}, { dockerSignIn: true })).toEqual(['turns docker sign-in on']);
+    expect(dockerSignInDifferences({}, { dockerSignIn: true })).toEqual([
+      'turns docker sign-in on (another program running as your user could catch the login while docker signs in)',
+    ]);
+    // The held sentence carries the limit itself, in the words of the screen's line, so an owner who never saw the switch reads it first.
+    expect(DOCKER_SIGN_IN_WORDS.allowing.toLowerCase()).toContain(
+      DOCKER_SIGN_IN_WORDS.limit.toLowerCase().replace(/\.$/u, ''),
+    );
     expect(dockerSignInDifferences({ dockerSignIn: false }, { dockerSignIn: true })).toHaveLength(1);
     expect(dockerSignInDifferences({ dockerSignIn: true }, { dockerSignIn: false })).toEqual([]);
     expect(dockerSignInDifferences({ dockerSignIn: true }, {})).toEqual([]);
@@ -57,6 +63,7 @@ describe('the file line and the words', () => {
     );
     expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('Linux only for now');
     expect(DOCKER_SIGN_IN_WORDS.usedLabel).toBe('Docker used');
+    expect(DOCKER_SIGN_IN_WORDS.stopsAfter).toBe('A push or pull is stopped after 4 minutes.');
     expect(DOCKER_SIGN_IN_WORDS.noDocker).toBe('No docker was found in a trusted place on this machine.');
     expect(DOCKER_SIGN_IN_WORDS.addsSettings).toBe(
       'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
@@ -78,6 +85,12 @@ describe('the docs say what the screen says', () => {
     expect(secrets).toContain('Linux only for now');
     expect(secrets).toContain('/proc/<pid>/fd');
     expect(secrets).toContain('Not proved with a real Docker Engine');
+    expect(secrets).toContain(DOCKER_SIGN_IN_WORDS.stopsAfter);
+    expect(secrets).toContain('240 seconds');
+    expect(secrets).toContain('nothing of this is run on macOS');
+    expect(secrets).not.toContain('kernel-darwin` step.');
+    expect(secrets).toContain('the last count the kernel told');
+    expect(secrets).not.toMatch(/`executable`, `loader`/u);
     expect(secrets).toContain(DOCKER_SIGN_IN_WORDS.addsSettings);
     expect(secrets).toContain(DOCKER_SIGN_IN_WORDS.refusedAddsSettings);
   });
@@ -91,6 +104,8 @@ describe('the docs say what the screen says', () => {
     expect(gaps).toContain('/proc/<pid>/fd');
     expect(gaps).toContain('adds settings of its own');
     expect(gaps).toContain('The Nix package of docker');
+    expect(gaps).toContain('the request the owner allows');
+    expect(gaps).toContain('4 minutes');
     expect(gaps).toContain('libexec/docker/docker');
     expect(gaps).toContain('no fallback');
     expect(gaps).toContain('docker.io');
