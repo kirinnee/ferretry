@@ -577,7 +577,7 @@ main()
   .catch(async error => {
     for (const ph of phones) {
       await shot(ph, "failure").catch(() => undefined);
-      log(`[${ph.tag}] at failure the page says: ${(await pageText(ph)).slice(0, 800)}`);
+      log(`[${ph.tag}] at failure the dialog says: ${(await dialogText(ph)).slice(0, 900)}`);
     }
     log(`FAILED: ${scrub(String(error?.stack ?? error)).slice(0, 2500)}`);
     process.exitCode = 1;
