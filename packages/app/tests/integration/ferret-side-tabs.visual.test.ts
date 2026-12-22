@@ -122,12 +122,14 @@ const open = async (viewport: Viewport, mode: Mode, query = '') => {
 /** Waits for every loading state to be gone and the page to stop moving, so a screenshot shows the settled page. */
 const calm = async (tab: Page): Promise<void> => {
   await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
-  await settled(tab);
+  // The fake Browser panel waits for a first frame it is never sent, so its busy mark is part of the page here, not a load in progress.
+  await settled(tab, { loading: true });
 };
 
 const shot = async (tab: Page, viewport: Viewport, mode: Mode, name: string): Promise<void> => {
+  if (shotsDir === '') return;
   await calm(tab);
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-${name}.png`) });
+  await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-${name}.png`) });
 };
 
 const widthOf = async (tab: Page, selector: string): Promise<number> =>

@@ -182,7 +182,7 @@ for (const { viewport, mode } of gridOf([VIEWPORTS[0], VIEWPORTS[2]])) {
         expect(await tab.locator('[data-info-row="Name"]').count(), 'the rows are drawn').toBe(1);
         expect(await tab.locator('[data-info-frame], [data-info-close], .fy-info-frame').count(), 'no overlay').toBe(0);
         await tab.waitForFunction(() => document.querySelector('[data-loading]') === null);
-        await settled(tab);
+        await settled(tab, { loading: true });
         if (shotsDir !== '')
           await tab.screenshot({ path: join(shotsDir, `${label}-info-${viewport.name}-${mode}.png`) });
         if (!viewport.phone) {
@@ -220,7 +220,7 @@ for (const { viewport, mode } of gridOf([VIEWPORTS[0], VIEWPORTS[2]])) {
         await tab.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${mode}&agenda=off&asks=0&sidepanels=${listed}`);
         await tab.getByRole('button', { name: 'Options', exact: true }).waitFor({ timeout: 20_000 });
         await tab.getByRole('button', { name: 'Options', exact: true }).click();
-        await settled(tab);
+        await settled(tab, { loading: true });
         if (shotsDir !== '')
           await tab.screenshot({ path: join(shotsDir, `${label}-compact-menu-${viewport.name}-${mode}.png`) });
         await tab.waitForSelector('[data-info-toggle]', { timeout: 8_000 });
@@ -235,7 +235,7 @@ for (const { viewport, mode } of gridOf([VIEWPORTS[0], VIEWPORTS[2]])) {
         await tab.getByRole('tab', { name: 'Info', exact: true }).click();
         await tab.waitForSelector('[data-info-panel][data-info-tab="info"]', { state: 'visible' });
         await tab.waitForFunction(() => document.querySelector('[data-loading]') === null);
-        await settled(tab);
+        await settled(tab, { loading: true });
         if (shotsDir !== '')
           await tab.screenshot({ path: join(shotsDir, `${label}-compact-${viewport.name}-${mode}.png`) });
       } finally {

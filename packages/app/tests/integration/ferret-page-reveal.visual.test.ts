@@ -115,17 +115,18 @@ const open = async (viewport: Viewport, mode: Mode, path = 'ferrets/zoe/chat') =
     await tab.waitForSelector(`${ASIDE} [role="tab"]`);
   }
   // The shell connects, then the listener attaches: wait for the feed before the first event.
-  await settled(tab);
+  await settled(tab, { loading: true });
   return { tab, problems, close: async () => await context.close() };
 };
 
 const calm = async (tab: Page): Promise<void> => {
   await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
-  await settled(tab);
+  await settled(tab, { loading: true });
 };
 const shot = async (tab: Page, viewport: Viewport, mode: Mode, name: string): Promise<void> => {
+  if (shotsDir === '') return;
   await calm(tab);
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-${name}.png`) });
+  await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-${name}.png`) });
 };
 const opened = async (tab: Page, ferret: string, page: string): Promise<void> => {
   await tab.evaluate(
@@ -137,7 +138,7 @@ const opened = async (tab: Page, ferret: string, page: string): Promise<void> =>
       }),
     [ferret, page],
   );
-  await settled(tab);
+  await settled(tab, { loading: true });
 };
 const shown = async (tab: Page): Promise<string[]> =>
   await tab.evaluate(

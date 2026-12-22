@@ -6,11 +6,11 @@
  * 390 and 1280, light and dark, horizontal and vertical, with 0 / 3 / 8 tabs open. Set `FY_UNIFIED_TABS_SHOTS_DIR` to keep
  * `<width>-<mode>-<orientation>-<tabs>.png` (fake data only).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
+import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -18,23 +18,14 @@ const shotsDir = process.env.FY_UNIFIED_TABS_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/ferret-scene-styled.tsx', import.meta.url).pathname;
 let browser: Browser;
 let origin = '';
-let child: { kill: () => void } | undefined;
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  const spawned = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  child = spawned;
-  const reader = (spawned.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 120_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = sceneHost.origin();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 300_000);
-
-afterAll(() => child?.kill());
 
 const SIZES = [
   { name: '1280', width: 1_280, height: 800, phone: false },

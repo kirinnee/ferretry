@@ -809,8 +809,11 @@ const EXPECTED_COMBOS = VIEWPORTS.length * MODES.length * STYLES.length * PALETT
 const ROWS = VIEWPORTS.flatMap(viewport =>
   MODES.map(mode => ({ viewport, mode, width: viewport.width, scheme: mode })),
 );
-const palettesOf = (style: (typeof STYLES)[number]) =>
-  fullGrid() ? PALETTES : PALETTES.filter(palette => palette.id === style.defaultPalette || palette.id === 'contrast');
+/** A default run reads a style on its own default palette, and on High contrast at the desktop width only (the phone row adds nothing the desktop row does not already say for that palette). */
+const palettesOf = (style: (typeof STYLES)[number], phone: boolean) =>
+  fullGrid()
+    ? PALETTES
+    : PALETTES.filter(palette => palette.id === style.defaultPalette || (palette.id === 'contrast' && !phone));
 
 for (const { viewport, mode } of cells(ROWS))
   describe(`the theme matrix at ${viewport.name} in ${mode}`, () => {
@@ -823,7 +826,7 @@ for (const { viewport, mode } of cells(ROWS))
     });
 
     for (const style of STYLES)
-      for (const palette of palettesOf(style))
+      for (const palette of palettesOf(style, viewport.phone))
         it(`${style.id} x ${palette.id}`, async () => {
           const measured = await settle(session.tab, style.id, palette.id, mode);
           measuredCombos += 1;

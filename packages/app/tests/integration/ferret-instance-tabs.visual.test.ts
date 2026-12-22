@@ -173,7 +173,7 @@ describe('T6 instance tabs', () => {
           expect(card.right).toBeLessThanOrEqual(variant.width);
         }
         expect(Math.abs((cards[0]?.w ?? 0) - (cards[1]?.w ?? 1))).toBeLessThanOrEqual(1);
-        await settled(tab);
+        await settled(tab, { loading: true });
         const closeBox = await tab.locator('[data-grid-close="terminals.processes:a"]').boundingBox();
         expect(
           Math.min(closeBox?.width ?? 0, closeBox?.height ?? 0),

@@ -14,11 +14,11 @@
  *
  * Set `FY_MOBILE_SHOTS_DIR` to keep `<width>-<mode>-<case>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { cells, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -26,34 +26,16 @@ const shotsDir = process.env.FY_MOBILE_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
+
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
-  // Vite transforms the module graph on the first load; pay for it here, not in the first case.
-  const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
-  try {
-    const page = await warm.newPage();
-    await page.goto(`${origin}/d/ws/projects?theme=studio-light`, { timeout: 180_000 });
-    await page.waitForSelector('.fy-main', { timeout: 180_000 });
-  } finally {
-    await warm.close();
-  }
+  origin = sceneHost.origin();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 400_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 /** The fold width first: the sample takes the first desktop-dark row, and 880 is the width that breaks. */
 const WIDTHS = [390, 880, 750, 980, 1_280] as const;

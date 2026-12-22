@@ -10,11 +10,11 @@
  *
  * Set `FY_B3_SHOTS_DIR` to keep `<viewport>-<mode>-<name>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
+import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -24,31 +24,16 @@ const appScene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathnam
 const DRAWER_PAGE = '/d/ws/projects?theme=studio-light';
 
 let browser: Browser;
-let server: { kill: () => void } | undefined;
 let origin = '';
+
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: appScene, server: true });
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  const child = Bun.spawn(sceneServerCommand(appScene), { stderr: 'inherit', stdout: 'pipe' });
-  server = child;
-  const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await reader.read();
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
-  // The scene server is Vite's dev server: it transforms the app's module graph on the FIRST page load (~15 s idle, far more
-  // under a loaded runner), so that cost is paid here, inside this hook's own budget, and never by whichever case runs first.
-  const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
-  try {
-    const page = await warm.newPage();
-    await page.goto(`${origin}${DRAWER_PAGE}`, { timeout: 180_000 });
-    await page.waitForSelector('.fy-drawer [data-ferret-new]', { timeout: 180_000 });
-  } finally {
-    await warm.close();
-  }
+  origin = sceneHost.origin();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 400_000);
-
-afterAll(() => server?.kill());
 
 const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },

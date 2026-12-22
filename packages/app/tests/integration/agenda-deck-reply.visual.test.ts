@@ -13,11 +13,11 @@
  * Needs fonts in the browser (a font-less Chromium draws zero-width text; the test says so). Set
  * `FY_DECK_REPLY_SHOTS_DIR` to keep `<width>-<theme>-<state>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
+import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -27,25 +27,16 @@ const COMPOSER = '[data-session-input] .fy-live-editor';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
+
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = sceneHost.origin();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 120_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 /** The chat opens on kai: his turn is idle, or running (`?busy=kai`). */
 const STATES = [

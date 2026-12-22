@@ -5,9 +5,9 @@
  * style, in BOTH modes — measured on the real button the real app draws (the "Add a login" button on New ferret), not on a
  * copy of the token values, so a style that repaints the button is caught too.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { sharedChromium, visualScene } from '../support/browser/index.ts';
 import { COLOUR_TOOLS, type ColourTools } from '../support/browser/colour.ts';
 import { PALETTES, STYLES } from '../../src/theme/catalog.ts';
 
@@ -15,20 +15,15 @@ setDefaultTimeout(240_000);
 
 const appScene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 let browser: Browser;
-let server: { kill: () => void } | undefined;
 let origin = '';
+
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: appScene, server: true });
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  const child = Bun.spawn(sceneServerCommand(appScene), { stderr: 'inherit', stdout: 'pipe' });
-  server = child;
-  const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await reader.read();
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
+  origin = sceneHost.origin();
 }, 200_000);
-
-afterAll(() => server?.kill());
 
 describe('the primary button', () => {
   for (const mode of ['light', 'dark'] as const)
