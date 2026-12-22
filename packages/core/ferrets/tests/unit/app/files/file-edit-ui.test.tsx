@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
-import { ensureDom, installManualClock, type ManualClock, WithViewPlace } from '@ferretry/app/testing';
+import { WithViewPlace } from '@ferretry/app/testing';
 import { PlainEditor, useDiscardAsk } from '../../../../app/features/files/file-edit-panel.tsx';
 import { DraftRegistry, draftsFor } from '../../../../app/features/files/file-drafts.ts';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
@@ -14,9 +14,6 @@ import { type FsFixture, fsClient, scopeOf } from './support/fs-client.ts';
 
 const V1 = 'a'.repeat(64);
 const V2 = 'b'.repeat(64);
-// The page's timers (the editor's frames, a merge view's measure) run on a hand-moved clock that `settle` moves: nothing waits in real time.
-ensureDom();
-let clock: ManualClock | undefined;
 let fixture: FsFixture = {};
 let sent: { path: string; content: string; version: string }[] = [];
 const scopes: ReturnType<typeof scopeOf>[] = [];
@@ -30,7 +27,6 @@ const scope = () => {
 };
 
 beforeEach(() => {
-  clock = installManualClock();
   sent = [];
   fixture = {
     listings: { '': { entries: [{ name: 'a.ts', type: 'file', size: 4 }] } },
@@ -47,8 +43,6 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1_280 });
 });
 afterEach(() => {
-  clock?.restore();
-  clock = undefined;
   resetFsProbes();
   // A draft holds a page-wide 'leave?' warning while it has unsaved text: none may outlive its test.
   for (const made of scopes.splice(0)) {
@@ -57,12 +51,11 @@ afterEach(() => {
   }
 });
 
-/** Turns of the loop (the editor is its own chunk), each moving the page clock by 10 ms, until `ready` says what the test is waiting for (at most 3 s of page time). */
+/** Real turns of the loop (the editor is its own chunk), until `ready` says what the test is waiting for (at most 3 s). */
 const settle = async (ready?: () => boolean): Promise<void> => {
   await interact(async () => {
     for (let turn = 0; turn < 300; turn += 1) {
-      clock?.advance(10);
-      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setTimeout(resolve, 10));
       if (turn >= 2 && (ready === undefined || ready())) return;
     }
   });
