@@ -994,3 +994,16 @@ describe('a held sentence keeps a plain flag readable', () => {
     expect(heldChanges([sentence])).toEqual([`- ${sentence}`]);
   });
 });
+
+// masking-walk: what a held sentence really says stays readable (an id, a commit url, a store path, a notes path, a tool name).
+describe('a held sentence keeps the words an owner needs readable', () => {
+  test.each([
+    'sets the request 3f2b8c1e-9a47-4d65-b0e1-7c2a5d9e4f10 to allow',
+    'follows https://github.com/kirinnee/ferretry/commit/a94a8fe5ccb19ba61c4c0873d391e987982fbbd3',
+    'runs /nix/store/0123456789abcdfghijklmnpqrsvwxyz-nodejs-22/bin/node',
+    'edits components/instructions/My-Notes-2026.md',
+    'calls mcp__claude_ai_Claude_Docs__read_shared_artifact',
+  ])('%s', sentence => {
+    expect(heldChanges([sentence])).toEqual([`- ${sentence}`]);
+  });
+});

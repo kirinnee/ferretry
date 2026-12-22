@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
-import { bootAgendaDaemon, boardReader, raise } from './support/agenda-daemon.ts';
+import { type Board, bootAgendaDaemon, boardReader, type Item, raise } from './support/agenda-daemon.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
 
 /** The second half of agenda-real-daemon.test.ts (its header says why): clear, a target before the verb, show and patch. */

@@ -48,7 +48,7 @@ const shown = (value: unknown): string => (typeof value === 'string' ? value : J
  * last path segment, unquoted), never the displayed key, which quotes a segment with a dot or a space.
  */
 function said(name: string, value: unknown): Pick<ResolvedSetter, 'value' | 'hidden'> {
-  return hiddenValue(name, value, 'settings') ? { value: RESOLVED_HIDDEN_TEXT, hidden: true } : { value: shown(value) };
+  return hiddenValue(name, value) ? { value: RESOLVED_HIDDEN_TEXT, hidden: true } : { value: shown(value) };
 }
 
 /** A run of %-escapes: the bytes of one or more characters. */
@@ -115,19 +115,15 @@ function serverLine(server: {
 }
 
 /**
- * The launch flags as they may be shown, each judged with the flag before it on the command line. THE NET: a flag the
- * write rule still refuses once the cutter has had its say is withheld, as a hidden value.
+ * The launch flags as they may be shown, each judged with the flag before it on the command line. THE NET: when the
+ * write rule or the context of a word refuses any flag once the cutter has had its say, the whole list is withheld.
  */
 function flagValues(flags: readonly string[]): readonly Pick<ResolvedSetter, 'value' | 'hidden'>[] {
   const shown = shownWords(flags);
   const refused = refusedIndexes(shown);
-  return shown.map((word, index) =>
-    refused.has(index)
-      ? { value: WITHHELD_WORDS_TEXT, hidden: true }
-      : word.hidden
-        ? { value: word.text, hidden: true }
-        : { value: word.text },
-  );
+  // One word the net refuses withholds the whole list, as it does in the detail: the views agree.
+  if (refused.size > 0) return shown.map(() => ({ value: WITHHELD_WORDS_TEXT, hidden: true }));
+  return shown.map(word => (word.hidden ? { value: word.text, hidden: true } : { value: word.text }));
 }
 
 /**

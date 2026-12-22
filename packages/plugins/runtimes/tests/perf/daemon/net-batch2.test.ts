@@ -16,6 +16,8 @@ const model = (components: Record<string, unknown>, profiles: Record<string, unk
 describe('the batch 2 nets stay linear to 256 KiB', () => {
   const shapes: Readonly<Record<string, (size: number) => () => void>> = {
     'one long settings value': size => () => hiddenValue('x', 'ab1X'.repeat(size / 4)),
+    'one long name that ends in separators': size => () => hiddenValue(`A${'_'.repeat(size - 2)}A`, 'short'),
+    'one long reference named like a letter run': size => () => hiddenValue('x', `$${'a'.repeat(size - 1)}`),
     'a long list of settings words': size => () =>
       hiddenValue(
         'x',
