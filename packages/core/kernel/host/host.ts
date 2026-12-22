@@ -616,6 +616,7 @@ async function bootLocked(
   });
   let serving = false;
   const stopIoPressure = ioPressure?.start();
+  const stopStalls = [adapters.loopHealth?.stalls?.cpu?.start(), adapters.loopHealth?.stalls?.memory?.start()];
   // Fast (10 ms) while booting or while a job or a route STARTED within BUSY_AGE_MS is in flight (a parked wait, a long poll or an open stream is not work); 1,000 ms otherwise.
   if (adapters.loopHealth !== undefined)
     loopTicks = startLoopTicks({
@@ -632,6 +633,7 @@ async function bootLocked(
   const stopLoopHealth = (): void => {
     stopTick();
     stopIoPressure?.();
+    for (const stop of stopStalls) stop?.();
     watchdog?.stop();
   };
   own(stopLoopHealth);

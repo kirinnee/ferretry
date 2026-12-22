@@ -30,6 +30,8 @@ export interface StartGateDeps {
   readonly record: (ferret: FerretId) => FerretRecord | undefined;
   /** The runner a ferret is on, from its record. */
   readonly runnerOf: (ferret: FerretId) => Runner | undefined;
+  /** Whether the ferret waits in the start line: its request id has its ferret, and a replay must never launch it past the line. */
+  readonly queued?: (ferret: FerretId) => boolean;
 }
 
 /** What a start with a request id answered: the ferret, and whether this id had already been given it. */
@@ -190,6 +192,8 @@ export function createStartGate(deps: StartGateDeps): StartGate {
             return err({ code: 'failed', reason: NEVER_RAN });
           // Past its launch (working, stopped), or its handle is kept: this id has its ferret.
           if (!unlaunched) return ok({ ferret, replayed: true });
+          // Waiting for the machine: it has its ferret and its place in line, and only the line starts it.
+          if (deps.queued?.(ferret) === true) return ok({ ferret, replayed: true });
           // This process is launching it right now (a detached start answers once recorded): never probe, never spawn again.
           if (launchedHere.has(ferret)) return ok({ ferret, replayed: true });
           // A previous process left it `starting` with no handle: it died between the pane and the handle. Ask the runner by name.

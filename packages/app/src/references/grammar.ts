@@ -2,7 +2,7 @@
  * One canonical reference grammar and proof gate for every Markdown surface.
  *
  * References are authored as plain sigil tokens:
- *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `~loop`  `%surface:key`
+ *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `~loop`  `+project`  `%surface:key`
  *   `/skill` or `$skill`
  *
  * `^A3` is the attention sigil; the old `!A3` is still READ (an alias) and never written.
@@ -63,6 +63,8 @@ export type AgendaId = string;
 export type DaemonId = string;
 /** A loop id: `L` and a positive number (`~L12`). The Loops plugin owns the shape; this is the same bound. */
 export type LoopId = string;
+/** A project's handle, lower case (`+ferretry`). The daemon makes it; this is the same bound as Projects' `PROJECT_HANDLE_PATTERN`. */
+export type ProjectHandle = string;
 
 interface AgentReference {
   readonly kind: 'agent';
@@ -126,6 +128,21 @@ export interface SurfaceReference {
   readonly key: string;
 }
 
+/**
+ * A project, by its handle (`+ferretry`). The handle is machine-wide like a task id, so no daemon travels with it. A reference
+ * names the handle (or an old alias) AS WRITTEN; a PROVED one carries the project's CURRENT handle, so a message that
+ * says `+old-name` still opens the renamed project.
+ */
+export interface ProjectReference {
+  readonly kind: 'project';
+  readonly handle: ProjectHandle;
+}
+
+/** A project the list has proved: the current handle, and whether it is archived (a link that says so). */
+export interface ResolvedProjectReference extends ProjectReference {
+  readonly archived: boolean;
+}
+
 interface SkillReference {
   readonly kind: 'skill';
   /** Canonical lowercase skill name, without either sigil. */
@@ -138,6 +155,7 @@ export type Reference =
   | TaskReference
   | AgendaReference
   | LoopReference
+  | ProjectReference
   | SurfaceReference
   | SkillReference;
 
@@ -167,6 +185,7 @@ export type ResolvedReference =
   | TaskReference
   | AgendaReference
   | LoopReference
+  | ResolvedProjectReference
   | ResolvedSurfaceReference
   | SkillReference;
 
@@ -196,6 +215,10 @@ const AGENDA_ID_BODY = 'A[1-9][0-9]*';
 const LOOP_SIGIL = '~';
 const LOOP_ID_BODY = 'L[1-9][0-9]{0,8}';
 const SKILL_NAME_BODY = '[a-z][a-z0-9-]{0,63}';
+// `+` is free in the Claude Code and Codex composers (docs/reference-standard.md §2). A handle starts on a letter and never ends on a dash,
+// so a trailing dash is the sentence's, never the handle's.
+const PROJECT_SIGIL = '+';
+const PROJECT_HANDLE_BODY = '[a-z](?:[a-z0-9-]{0,62}[a-z0-9])?';
 const AGENT_NAME = new RegExp(`^${AGENT_NAME_BODY}$`, 'iu');
 const AGENT_TOKEN = new RegExp(`^:(${AGENT_NAME_BODY})$`, 'iu');
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -207,6 +230,8 @@ const ATTENTION_SIGIL_CLASS = ASK_REFERENCE_SIGIL_CLASS;
 const AGENDA_TOKEN = new RegExp(`^${ATTENTION_SIGIL_CLASS}(${AGENDA_ID_BODY})$`, 'u');
 const LOOP_ID = new RegExp(`^${LOOP_ID_BODY}$`, 'u');
 const LOOP_TOKEN = new RegExp(`^${LOOP_SIGIL}(${LOOP_ID_BODY})$`, 'u');
+const PROJECT_HANDLE = new RegExp(`^${PROJECT_HANDLE_BODY}$`, 'u');
+const PROJECT_TOKEN = new RegExp(`^\\${PROJECT_SIGIL}(${PROJECT_HANDLE_BODY})$`, 'iu');
 /**
  * A surface key is deliberately dot-free. Daemon terminal ids are twelve hex
  * characters and page keys are `page-<n>`, so a dot buys nothing — and it would
@@ -259,6 +284,7 @@ const CANDIDATE_ALTERNATIVES = [
   `&${TASK_ID_BODY}${BOUNDARY_AFTER}`,
   `${ATTENTION_SIGIL_CLASS}${AGENDA_ID_BODY}${BOUNDARY_AFTER}`,
   `${LOOP_SIGIL}${LOOP_ID_BODY}${BOUNDARY_AFTER}`,
+  `\\${PROJECT_SIGIL}${PROJECT_HANDLE_BODY}${BOUNDARY_AFTER}`,
   `%(?:terminal|browser):[A-Za-z0-9][A-Za-z0-9_-]{0,63}${BOUNDARY_AFTER}`,
   `%attachment:${ATTACHMENT_KEY_BODY}${BOUNDARY_AFTER}`,
   `[/$]${SKILL_NAME_BODY}${BOUNDARY_AFTER}`,
@@ -293,7 +319,7 @@ export function isReferenceLeftBoundary(previous: string | undefined): boolean {
  * whose first character is the whole prefix. `/` is absent because it opens the
  * harness command line, which is not a reference family.
  */
-export const DIRECT_REFERENCE_SIGILS = [':', '&', ASK_REFERENCE_SIGIL, '$'] as const;
+export const DIRECT_REFERENCE_SIGILS = [':', '&', ASK_REFERENCE_SIGIL, '$', PROJECT_SIGIL] as const;
 export type DirectReferenceSigil = (typeof DIRECT_REFERENCE_SIGILS)[number];
 
 /**
@@ -316,6 +342,8 @@ const DIRECT_SIGIL_PREFIX = {
   [ASK_REFERENCE_SIGIL]: /^A(?:[1-9][0-9]*)?$/u,
   // Lowercase only, which is what keeps `$HOME` and `$PATH` out of the picker.
   $: new RegExp(`^${SKILL_NAME_BODY}$`, 'u'),
+  // Every prefix of a handle is itself a handle prefix; a digit first never is (`+1` is a number, `+1 555` a phone).
+  [PROJECT_SIGIL]: /^[a-z][a-z0-9-]{0,63}$/iu,
 } as const satisfies { readonly [Sigil in DirectReferenceSigil]: RegExp };
 
 /**
@@ -378,6 +406,9 @@ export function parseReferenceToken(raw: string): Reference | null {
 
   const loop = raw.match(LOOP_TOKEN);
   if (loop?.[1]) return { kind: 'loop', id: loop[1] };
+
+  const project = raw.match(PROJECT_TOKEN);
+  if (project?.[1]) return { kind: 'project', handle: project[1].toLowerCase() };
 
   const surface = raw.match(SURFACE_TOKEN);
   // The KIND is case-folded, exactly as an agent callsign is. The KEY is not: it
@@ -442,6 +473,15 @@ export type TaskReferenceResolver = (id: string) => boolean;
 export type AgendaReferenceResolver = (id: AgendaId) => boolean;
 /** Answers whether the Loops plugin knows this loop. Absent, nothing proves a `~L` token and it stays prose. */
 export type LoopReferenceResolver = (id: LoopId) => boolean;
+/**
+ * What a project list answers for a handle or an old alias: the project's CURRENT handle, and whether it is archived (still a
+ * link, and says so). Nothing answered means the token stays prose: an unknown or deleted project, or nothing read yet.
+ */
+export interface ProjectProof {
+  readonly handle: ProjectHandle;
+  readonly archived: boolean;
+}
+export type ProjectReferenceResolver = (handle: ProjectHandle) => ProjectProof | null | undefined;
 /** Answers whether this session's own skills catalog carries that name. */
 export type SkillReferenceResolver = (name: string) => boolean;
 
@@ -479,6 +519,7 @@ export interface ReferenceResolvers {
   readonly task?: TaskReferenceResolver;
   readonly attention?: AgendaReferenceResolver;
   readonly loop?: LoopReferenceResolver;
+  readonly project?: ProjectReferenceResolver;
   readonly surface?: SurfaceReferenceResolver;
   readonly skill?: SkillReferenceResolver;
 }
@@ -522,6 +563,9 @@ export function formatReference(reference: Reference | ResolvedReference): strin
     case 'loop':
       if (!LOOP_ID.test(reference.id)) throw new TypeError('invalid loop reference');
       return `${LOOP_SIGIL}${reference.id}`;
+    case 'project':
+      if (!PROJECT_HANDLE.test(reference.handle)) throw new TypeError('invalid project reference');
+      return `${PROJECT_SIGIL}${reference.handle}`;
     case 'surface':
       if (!validSurfaceReference(reference)) throw new TypeError('invalid surface reference');
       return `%${reference.surface}:${reference.key}`;
@@ -544,6 +588,12 @@ function resolvedAgent(value: ResolvedAgent | null | undefined): ResolvedAgentRe
   if (!value || !safeSessionId(value.sessionId) || !AGENT_NAME.test(value.name)) return null;
   if (typeof value.daemonId !== 'string' || value.daemonId.trim() === '') return null;
   return { kind: 'agent', daemonId: value.daemonId, sessionId: value.sessionId, name: value.name.toLowerCase() };
+}
+
+/** A project answer re-checked against the grammar: the handle must be a handle, whatever a resolver said. */
+function resolvedProject(value: ProjectProof | null | undefined): ResolvedProjectReference | null {
+  if (!value || typeof value.handle !== 'string' || !PROJECT_HANDLE.test(value.handle)) return null;
+  return { kind: 'project', handle: value.handle, archived: value.archived === true };
 }
 
 /**
@@ -610,6 +660,8 @@ export function resolveReference(reference: Reference, resolvers: ReferenceResol
         return resolvers.attention?.(reference.id) ? reference : null;
       case 'loop':
         return LOOP_ID.test(reference.id) && resolvers.loop?.(reference.id) ? reference : null;
+      case 'project':
+        return PROJECT_HANDLE.test(reference.handle) ? resolvedProject(resolvers.project?.(reference.handle)) : null;
       case 'surface':
         return validSurfaceReference(reference) && resolvers.surface
           ? resolvedSurface(reference, resolvers.surface(reference))
@@ -663,6 +715,11 @@ export function referenceHref(reference: ResolvedReference): string {
     case 'loop':
       if (!LOOP_ID.test(reference.id)) throw new TypeError('invalid resolved loop reference');
       query.set('id', reference.id);
+      break;
+    case 'project':
+      // Only the handle travels: a name is free text and never goes into an address.
+      if (!PROJECT_HANDLE.test(reference.handle)) throw new TypeError('invalid resolved project reference');
+      query.set('handle', reference.handle);
       break;
     case 'surface':
       if (resolvedSurface(reference, { state: 'open', ...reference }) === null)
@@ -728,6 +785,12 @@ export function parseReferenceHref(href: string | undefined): ResolvedReference 
     const id = one(query, 'id');
     return id && LOOP_ID.test(id) ? { kind: 'loop', id } : null;
   }
+  if (kind === 'project') {
+    if (!exactKeys(query, ['kind', 'handle'])) return null;
+    const handle = one(query, 'handle');
+    // Whether it is archived is not in the address: the reader asks the proof again before a click acts.
+    return handle && PROJECT_HANDLE.test(handle) ? { kind: 'project', handle, archived: false } : null;
+  }
   if (kind === 'surface') {
     if (!exactKeys(query, ['kind', 'daemon', 'session', 'surface', 'key'])) return null;
     const daemon = one(query, 'daemon');
@@ -759,6 +822,8 @@ export function referenceIdentity(reference: ResolvedReference): string {
       return `attention:${reference.id}`;
     case 'loop':
       return `loop:${reference.id}`;
+    case 'project':
+      return `project:${reference.handle}`;
     case 'surface':
       // Identity is (daemon, session, kind, key) — the same four facts the
       // envelope carries, and nothing that a rename can move.
@@ -795,6 +860,13 @@ export function revalidateReference(
         return resolvers.attention?.(reference.id) ? reference : null;
       case 'loop':
         return LOOP_ID.test(reference.id) && resolvers.loop?.(reference.id) ? reference : null;
+      case 'project': {
+        const current = PROJECT_HANDLE.test(reference.handle)
+          ? resolvedProject(resolvers.project?.(reference.handle))
+          : null;
+        // The same project, by the same current handle: a handle given to another project since the paint is not a match.
+        return current?.handle === reference.handle ? current : null;
+      }
       case 'surface': {
         const current = resolvers.surface ? resolvedSurface(reference, resolvers.surface(reference)) : null;
         // Identity is (daemon, session, kind, key). A reader whose foreground
@@ -827,6 +899,10 @@ export function referenceTitle(reference: ResolvedReference): string {
       return `Open agenda item ${askReference(reference.id)}`;
     case 'loop':
       return `Open loop ${LOOP_SIGIL}${reference.id}`;
+    case 'project':
+      return reference.archived
+        ? `Open project ${PROJECT_SIGIL}${reference.handle} (archived)`
+        : `Open project ${PROJECT_SIGIL}${reference.handle}`;
     case 'surface':
       return `Open this session's ${reference.surface} ${reference.key}`;
     case 'skill':
@@ -839,6 +915,9 @@ export function referenceTitle(reference: ResolvedReference): string {
 function closedSurfaceTitle(reference: SurfaceReference): string {
   return `This ${reference.surface} (${reference.key}) is no longer open in this session`;
 }
+
+/** The attribute a link to an ARCHIVED project carries, so it can be drawn quieter and a test can tell it from a live one. */
+export const REFERENCE_ARCHIVED_ATTRIBUTE = 'data-fy-reference-archived';
 
 /** The attribute a tombstone carries, so a test — and a reader's inspector — can
  *  tell a proved-closed surface from prose that merely looks struck through. */
@@ -979,7 +1058,12 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
       type: 'link',
       url: referenceHref(resolved),
       title: referenceTitle(resolved),
-      data: { hProperties: { [REFERENCE_ORIGIN_ATTRIBUTE]: referenceIdentity(resolved) } },
+      data: {
+        hProperties: {
+          [REFERENCE_ORIGIN_ATTRIBUTE]: referenceIdentity(resolved),
+          ...(resolved.kind === 'project' && resolved.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {}),
+        },
+      },
       children: [{ type: 'text', value: match.raw }],
     });
     cursor = match.end;

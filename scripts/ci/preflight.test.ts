@@ -1,7 +1,14 @@
 import { expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   type Finder,
   gateGaps,
+  keepRed,
+  logIs,
+  logWords,
+  makeKeeper,
   groupsOf,
   isManifest,
   kindOf,
@@ -274,4 +281,128 @@ test('gateGaps: a hook that left no result is a gap (fail closed), and so is an 
 
 test('gateGaps: parallel.sh records a part that did not finish as exit "missing": that is a gap, not a pass', () => {
   expect(gateGaps(['a-one'], () => ({ exit: 'missing', seconds: '?' }), script, noLog)).toHaveLength(1);
+});
+
+test('keepRed: copies the WHOLE log under the name given and returns where it went', () => {
+  const work = mkdtempSync(join(tmpdir(), 'pf-keep-'));
+  try {
+    const log = join(work, 'int-g.log');
+    const whole = Array.from({ length: 500 }, (_, i) => `line ${String(i)}`).join('\n');
+    writeFileSync(log, whole);
+    const said: string[] = [];
+    const to = keepRed(join(work, 'kept', 'deeper'), log, 'int-g.log', line => said.push(line));
+    expect(to).toBe(join(work, 'kept', 'deeper', 'int-g.log'));
+    expect(readFileSync(to as string, 'utf8')).toBe(whole);
+    expect(said).toEqual([]);
+  } finally {
+    rmSync(work, { force: true, recursive: true });
+  }
+});
+
+test('makeKeeper: two red logs are two files and are counted; with no folder nothing is written', () => {
+  const work = mkdtempSync(join(tmpdir(), 'pf-keep-'));
+  try {
+    const one = join(work, 'a.log');
+    const two = join(work, 'b.log');
+    writeFileSync(one, 'a');
+    writeFileSync(two, 'b');
+    const keeper = makeKeeper(join(work, 'kept'));
+    keeper.keep(one, 'unit-a.log');
+    keeper.keep(two, 'gate-b.log');
+    expect(readdirSync(join(work, 'kept')).sort()).toEqual(['gate-b.log', 'unit-a.log']);
+    expect(keeper.count()).toBe(2);
+    const off = makeKeeper(undefined);
+    expect(off.keep(one, 'x.log')).toBeUndefined();
+    expect(off.count()).toBe(0);
+    expect(existsSync(join(work, 'x.log'))).toBe(false);
+  } finally {
+    rmSync(work, { force: true, recursive: true });
+  }
+});
+
+test('keepRed: a folder that cannot be made, or a log that is not there, is ONE sentence and never a throw', () => {
+  const work = mkdtempSync(join(tmpdir(), 'pf-keep-'));
+  try {
+    const file = join(work, 'in-the-way');
+    writeFileSync(file, 'x');
+    const log = join(work, 'g.log');
+    writeFileSync(log, 'x');
+    const said: string[] = [];
+    expect(keepRed(join(file, 'sub'), log, 'g.log', line => said.push(line))).toBeUndefined();
+    expect(keepRed(join(work, 'ok'), join(work, 'missing.log'), 'm.log', line => said.push(line))).toBeUndefined();
+    expect(said.length).toBe(2);
+    expect(said.every(line => line.startsWith('⚠️  could not keep '))).toBe(true);
+    const keeper = makeKeeper(join(file, 'sub'), () => undefined);
+    expect(keeper.keep(log, 'g.log')).toBeUndefined();
+    expect(keeper.count()).toBe(0);
+  } finally {
+    rmSync(work, { force: true, recursive: true });
+  }
+});
+
+test('the gap names the kept file instead of the local path when there is one', () => {
+  expect(logWords('coverage/preflight/int-g.log', undefined)).toBe('see coverage/preflight/int-g.log');
+  expect(logWords('coverage/preflight/int-g.log', '/keep/int-g.log')).toBe('full log: /keep/int-g.log');
+  const gaps = gateGaps(
+    ['a-one'],
+    () => ({ exit: '1', seconds: '2' }),
+    () => 'scripts/x.sh',
+    () => 'the end',
+    () => '/keep/gate-a-one.log',
+  );
+  expect(gaps[0]).toContain('script: scripts/x.sh; full log: /keep/gate-a-one.log:');
+  expect(gaps[0]).not.toContain('coverage/preflight/gates/');
+});
+
+test('nothing kept: the gap words are exactly what they were (the whole sentence, not a part)', () => {
+  expect(
+    gateGaps(
+      ['a-one'],
+      () => ({ exit: '1', seconds: '2' }),
+      () => 'scripts/x.sh',
+      () => 'the end',
+    ),
+  ).toEqual([
+    'static gate a-one FAILED (exit 1, 2 s); script: scripts/x.sh; log coverage/preflight/gates/a-one.log:\nthe end',
+  ]);
+  expect(logIs('coverage/preflight/gates/part-format.log', undefined)).toBe(
+    'log coverage/preflight/gates/part-format.log',
+  );
+  expect(logIs('coverage/preflight/gates/part-format.log', '/keep/gate-part-format.log')).toBe(
+    'full log: /keep/gate-part-format.log',
+  );
+  expect(logWords('coverage/preflight/int-g.log', undefined)).toBe('see coverage/preflight/int-g.log');
+});
+
+test('makeKeeper counts logs only, not the junit files beside them', () => {
+  const work = mkdtempSync(join(tmpdir(), 'pf-keep-'));
+  try {
+    const log = join(work, 'g.log');
+    const junit = join(work, 'junit.xml');
+    writeFileSync(log, 'x');
+    writeFileSync(junit, '<x/>');
+    const keeper = makeKeeper(join(work, 'kept'));
+    keeper.keep(log, 'unit-g.log');
+    keeper.keep(junit, 'unit-g.junit.xml');
+    expect(readdirSync(join(work, 'kept')).sort()).toEqual(['unit-g.junit.xml', 'unit-g.log']);
+    expect(keeper.count()).toBe(1);
+  } finally {
+    rmSync(work, { force: true, recursive: true });
+  }
+});
+
+test('a grandchild started with childEnv() never sees a variable that the child deleted from its environment', () => {
+  // The variable must be in the environment the child STARTED with (that is where Bun's fault is): so the child is started with it set.
+  const preflight = new URL('./preflight.ts', import.meta.url).pathname;
+  const script = [
+    `import { childEnv } from ${JSON.stringify(preflight)};`,
+    'delete process.env.FY_PREFLIGHT_KEEP_TEST;',
+    "const run = Bun.spawnSync(['sh', '-c', 'echo \"${FY_PREFLIGHT_KEEP_TEST:-unset}\"'], { env: childEnv() });",
+    'console.log(run.stdout.toString().trim());',
+  ].join('\n');
+  const child = Bun.spawnSync([process.execPath, '-e', script], {
+    env: { ...process.env, FY_PREFLIGHT_KEEP_TEST: '/tmp/nowhere' },
+  });
+  expect(child.stderr.toString()).toBe('');
+  expect(child.stdout.toString().trim()).toBe('unset');
 });
