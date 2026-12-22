@@ -37,7 +37,10 @@ const canvas = (extra: Partial<Parameters<typeof TreeCanvas>[0]> = {}, calls?: C
     onToggle={id => calls?.toggled.push(id)}
     open={ALL}
     renderCard={(id, info) => (
-      <span data-info={`${info.below}${info.needsYou ? '!' : ''}${info.isOpen ? 'o' : ''}`}>
+      <span
+        data-chip={info.chip ? '' : undefined}
+        data-info={`${info.below}${info.needsYou ? '!' : ''}${info.isOpen ? 'o' : ''}`}
+      >
         {tree.nodes.get(id)?.member.name}
       </span>
     )}
@@ -107,7 +110,8 @@ describe('the canvas', () => {
     expect(card('f-mara').querySelector('[data-info]')?.getAttribute('data-info')).toBe('4!o');
     expect(card('f-tobi').querySelector('.fy-pk-fold')?.textContent).toBe('+2');
     expect(card('f-tobi').querySelector('.fy-pk-fold')?.hasAttribute('data-needs')).toBe(true);
-    expect(card('f-mara').querySelector('.fy-pk-fold')?.textContent).toBe('−');
+    // "You are here" has nothing to fold: it is always open and has no button.
+    expect(card('f-mara').querySelector('.fy-pk-fold')).toBeNull();
     expect(card('f-odo').querySelector('.fy-pk-fold')).toBeNull();
   });
   it('asks the page to fold or open a card with its button, and a press on the button is not a select', async () => {
@@ -175,11 +179,34 @@ describe('the canvas', () => {
     expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(7);
     expect(parts(view).card('f-mara').hasAttribute('data-here')).toBe(true);
     expect(parts(view).card('f-mara').textContent).toContain('started by bea');
+    // The ferrets above are chips: narrower, told so, and with no fold button, though ada has three below.
+    const ada = parts(view).card('f-ada');
+    expect(ada.style.width).toBe('130px');
+    expect(ada.querySelector('[data-chip]')).not.toBeNull();
+    expect(ada.querySelector('.fy-pk-fold')).toBeNull();
+    expect(parts(view).card('f-mara').querySelector('[data-chip]')).toBeNull();
   });
-  it('wraps the page’s own card in the 240 × 84 box', async () => {
+  it('puts the buttons and the legend in a strip UNDER the canvas, never on it', async () => {
+    view = await mount(canvas());
+    const bar = view.container.querySelector('.fy-pk-bar') as HTMLElement;
+    expect(view.container.querySelector('.fy-pk-canvas')?.contains(bar)).toBe(false);
+    expect(bar.querySelector('[data-pack-legend]')?.textContent).toBe('Drag to move. Ctrl + scroll or pinch to zoom.');
+    expect(bar.querySelectorAll('.fy-pk-controls button')).toHaveLength(4);
+  });
+  it('says how many the limit cut and nothing for folded branches', async () => {
+    view = await mount(canvas({ open: new Set(['f-mara']) }));
+    expect(view.container.querySelector('[data-pack-held]')).toBeNull();
+  });
+  it('is as tall as its tree, at most', async () => {
+    view = await mount(canvas());
+    const height = Number.parseInt((view.container.querySelector('.fy-pk-canvas') as HTMLElement).style.height, 10);
+    expect(height).toBeGreaterThan(100);
+    expect(height).toBeLessThanOrEqual(700);
+  });
+  it('wraps the page’s own card in the 256 × 100 box', async () => {
     view = await mount(canvas());
     const style = parts(view).card('f-tobi').style;
-    expect([style.width, style.height]).toEqual(['240px', '84px']);
+    expect([style.width, style.height]).toEqual(['256px', '100px']);
   });
   it('renders the placeholder card with its figures and an underline for context', async () => {
     const mara = tree.nodes.get('f-tobi')?.member;
@@ -301,8 +328,8 @@ describe('moving', () => {
     await act(async () => {
       surface.dispatchEvent(pinch);
     });
-    expect(pinch.defaultPrevented).toBe(true);
     expect(scale()).toBeGreaterThan(start);
+    expect(pinch.defaultPrevented).toBe(true);
     const out = new window.WheelEvent('wheel', { bubbles: true, cancelable: true, metaKey: true, deltaY: 100 });
     await act(async () => {
       surface.dispatchEvent(out);
@@ -357,18 +384,18 @@ describe('the keyboard', () => {
   });
   it('selects with Enter, opens with →, folds with ←, and goes up to the starter with ← on a folded card', async () => {
     const calls: Calls = { selected: [], toggled: [] };
-    view = await mount(canvas({ open: new Set(['f-mara']) }, calls));
+    view = await mount(canvas({ open: new Set(['f-mara', 'f-tobi']) }, calls));
     const { card } = parts(view);
     await key(card('f-tobi'), 'Enter');
     expect(calls.selected).toEqual(['f-tobi']);
-    await key(card('f-tobi'), 'ArrowRight');
+    // tobi is open: → goes into its first child and ← folds it.
+    await key(card('f-tobi'), 'ArrowLeft');
     expect(calls.toggled).toEqual(['f-tobi']);
+    // "You are here" and a card with nothing below have nothing to open or fold.
     await key(card('f-mara'), 'ArrowLeft');
-    expect(calls.toggled).toEqual(['f-tobi', 'f-mara']);
-    // A card with nothing below has nothing to open or fold.
     await key(card('f-odo'), 'ArrowRight');
     await key(card('f-odo'), 'q');
-    expect(calls.toggled).toEqual(['f-tobi', 'f-mara']);
+    expect(calls.toggled).toEqual(['f-tobi']);
     await act(async () => {
       card('f-tobi').focus();
     });

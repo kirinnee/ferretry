@@ -2,6 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { type ancestorsOf, membersOf, type PackNode, treeOf, treeWithAbove } from '../../../../app/lib/pack-model.ts';
 import {
   belowOf,
+  CHIP_H,
+  CHIP_W,
+  pathTo,
+  viewRevealing,
   cardInView,
   COL_GAP,
   holdCard,
@@ -36,22 +40,28 @@ describe('layoutTree', () => {
     expect(x.get('f-ines')).toBe(PAD + 2 * (CARD_W + COL_GAP));
     expect(laid.width).toBe(PAD * 2 + 3 * CARD_W + 2 * COL_GAP);
   });
-  it('centres a parent on its children and never overlaps two boxes in a column', () => {
+  it('stands a parent level with its FIRST child, the others below, and never overlaps two boxes in a column', () => {
     const laid = layoutOf();
     const at = new Map(laid.nodes.map(node => [node.id, node]));
     const tobi = at.get('f-tobi');
     const ines = at.get('f-ines');
     const wren = at.get('f-wren');
-    expect(tobi?.y).toBe(((ines?.y ?? 0) + (wren?.y ?? 0)) / 2);
+    expect(tobi?.y).toBe(ines?.y);
+    expect(wren?.y).toBe((ines?.y ?? 0) + CARD_H + 12);
+    // Opening a branch only pushes things down: mara and tobi, above and level with the first row, stay on it.
+    expect(at.get('f-mara')?.y).toBe(tobi?.y);
     for (const a of laid.nodes)
       for (const b of laid.nodes)
         if (a.id < b.id && a.depth === b.depth) expect(Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(CARD_H);
     expect(laid.height).toBeGreaterThan(CARD_H);
   });
-  it('joins every child to its parent with one curve', () => {
+  it('joins every child to its parent: one rail out of the parent, a short tick into each child', () => {
     const laid = layoutOf();
     expect(laid.links).toHaveLength(laid.nodes.length - 1);
-    expect(laid.links[0]?.d).toMatch(/^M\d+ [\d.]+C/u);
+    expect(laid.links[0]?.d).toMatch(/^M\d+ [\d.]+H\d+$/u);
+    // One rail per parent that drew children (mara, tobi), running past its last child.
+    expect(laid.rails.map(rail => rail.from).sort()).toEqual(['f-mara', 'f-tobi']);
+    expect(laid.rails.find(rail => rail.from === 'f-mara')?.d).toMatch(/^M\d+ [\d.]+H\d+V[\d.]+$/u);
   });
   it('draws at most the limit, breadth first, so no child is drawn without its parent', () => {
     const big = layoutOf(bigPack(60, 300), 150);
@@ -129,7 +139,7 @@ describe('opening on "You are here" with ferrets above', () => {
     })) as ReturnType<typeof ancestorsOf>;
     const tree = treeWithAbove(above, membersOf(table));
     return {
-      layout: layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys())),
+      layout: layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), undefined, 'f-mara'),
       here: 'f-mara',
       starter: `f-up${count - 1}`,
     };
@@ -231,5 +241,59 @@ describe('a tree that cannot be lost', () => {
     expect(down.y + at('f-mara').y).toBeGreaterThanOrEqual(0);
     const tiny = viewFollowing(layout, here, { width: 100, height: 40 }, 'f-wren');
     expect(tiny.x + at('f-wren').x).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('the ferrets above, and what the limit cut', () => {
+  const table = abovePack();
+  const tree = treeWithAbove(ancestorsOf(table), membersOf(table));
+  const laid = layoutTree(tree.root, tree.nodes, new Set([...tree.nodes.keys()]), undefined, tree.here);
+  const at = (id: string) =>
+    laid.nodes.find(node => node.id === id) as { x: number; y: number; w: number; h: number; chip: boolean };
+  it('finds the way from the root to "you are here"', () => {
+    expect(pathTo(tree.root, tree.here, tree.nodes)).toEqual(['f-ada', 'f-bea', 'f-mara']);
+    expect(pathTo('f-mara', 'f-mara', tree.nodes)).toEqual(['f-mara']);
+    expect(pathTo(tree.root, 'ghost', tree.nodes)).toEqual([]);
+    expect(pathTo(undefined, 'f-mara', tree.nodes)).toEqual([]);
+    expect(pathTo('ghost', 'f-mara', tree.nodes)).toEqual([]);
+  });
+  it('draws the ferrets above as small chips, level with "you are here" in one row, and the asked ferret as a card', () => {
+    expect([at('f-ada').chip, at('f-bea').chip, at('f-mara').chip]).toEqual([true, true, false]);
+    expect([at('f-ada').w, at('f-ada').h]).toEqual([CHIP_W, CHIP_H]);
+    expect([at('f-mara').w, at('f-mara').h]).toEqual([CARD_W, CARD_H]);
+    // Their centres are on one line, and the first child stands on it too.
+    const centre = (id: string) => at(id).y + at(id).h / 2;
+    expect(centre('f-ada')).toBe(centre('f-mara'));
+    expect(centre('f-bea')).toBe(centre('f-mara'));
+    expect(centre('f-tobi')).toBe(centre('f-mara'));
+    expect(at('f-ada').x + CHIP_W).toBeLessThan(at('f-bea').x);
+    expect(at('f-bea').x + CHIP_W).toBeLessThan(at('f-mara').x);
+  });
+  it('keeps "you are here" and the chain open whatever the open set says', () => {
+    const closed = layoutTree(tree.root, tree.nodes, new Set(), undefined, tree.here);
+    expect(closed.nodes.map(node => node.id)).toEqual(['f-ada', 'f-bea', 'f-mara', 'f-tobi', 'f-odo']);
+  });
+  it('says how many cards the limit left out, and none when it cut nothing or only folded branches hide some', () => {
+    expect(layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), 4, tree.here).cut).toBe(3);
+    expect(layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), undefined, tree.here).cut).toBe(0);
+    expect(layoutTree(tree.root, tree.nodes, new Set(), 150, tree.here).cut).toBe(0);
+  });
+  it('opens with "you are here" at the top of the window, not in its middle', () => {
+    const big = layoutTree(tree.root, tree.nodes, new Set(tree.nodes.keys()), undefined, tree.here);
+    const opened = openView(big, { width: 300, height: 60 }, 'f-mara');
+    expect(opened.y + at('f-mara').y * opened.scale).toBe(Math.round(16 * opened.scale));
+  });
+  it('after a branch opens shows its first child, and the pressed card too when both fit', () => {
+    const wide = { width: 900, height: 400 };
+    const far = { x: -300, y: 0, scale: 1 };
+    const shown = viewRevealing(laid, far, wide, 'f-tobi', 'f-mara');
+    expect(shown.x + at('f-tobi').x + at('f-tobi').w).toBeLessThanOrEqual(wide.width);
+    expect(shown.x + at('f-mara').x).toBeGreaterThanOrEqual(0);
+    // On a phone only the child fits: it wins.
+    const phone = { width: 380, height: 600 };
+    const only = viewRevealing(laid, { x: 0, y: 0, scale: 1 }, phone, 'f-tobi', 'f-mara');
+    expect(only.x + at('f-tobi').x).toBeGreaterThanOrEqual(0);
+    expect(only.x + at('f-tobi').x + at('f-tobi').w).toBeLessThanOrEqual(phone.width);
+    expect(viewRevealing(laid, far, wide, 'ghost', 'f-mara')).toEqual(viewFollowing(laid, far, wide, 'ghost'));
   });
 });

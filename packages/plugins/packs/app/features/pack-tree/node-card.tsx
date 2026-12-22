@@ -6,11 +6,21 @@ import { Cost, ModelName, StateDot, StateWord } from './pack-parts.tsx';
 export function NodeCard({
   member,
   here,
+  chip = false,
 }: {
   readonly member: PackRow | PackSelfRow;
   /** This is the ferret the pack was opened for: the card says "You are here". */
   readonly here: boolean;
+  /** A ferret above "you are here": a dot and a name. */
+  readonly chip?: boolean;
 }) {
+  if (chip)
+    return (
+      <div className="fy-pk-chip" data-tone={toneOf(member)}>
+        <StateDot member={member} />
+        <b title={member.name}>{member.name}</b>
+      </div>
+    );
   const context = member.context;
   const figures = figuresOf(member);
   return (

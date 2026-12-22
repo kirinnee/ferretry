@@ -20,7 +20,6 @@ import {
   formatTotalCost,
   hiddenNote,
   totalWhy,
-  MANY_MEMBERS,
   membersOf,
   totalIsFloor,
   totalsOf,
@@ -261,16 +260,17 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                 <div className="fy-pk-overview">
                   {table.rows.length === 0 && above.length === 0 ? null : asTree ? (
                     <TreeCanvas
-                      height={shown.length > MANY_MEMBERS ? 520 : 420}
                       here={tree.here}
                       limit={CANVAS_NODE_LIMIT}
                       nodes={tree.nodes}
                       onSelect={openChat}
                       onToggle={flip}
                       open={openSet}
-                      renderCard={id => {
+                      renderCard={(id, info) => {
                         const member = tree.nodes.get(id)?.member;
-                        return member === undefined ? null : <NodeCard here={id === tree.here} member={member} />;
+                        return member === undefined ? null : (
+                          <NodeCard chip={info.chip} here={id === tree.here} member={member} />
+                        );
                       }}
                       root={tree.root}
                     />

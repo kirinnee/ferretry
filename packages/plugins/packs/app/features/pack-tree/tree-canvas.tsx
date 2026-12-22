@@ -31,8 +31,6 @@ import { isDrag, type Pair, type Point, twoFingerStep } from '../../lib/touch-ge
 import { Button } from '../../ui.ts';
 import {
   belowOf,
-  CARD_H,
-  CARD_W,
   fitView,
   holdCard,
   keepInView,
@@ -41,6 +39,7 @@ import {
   type Size,
   type View,
   viewFollowing,
+  viewRevealing,
   zoomAt,
 } from './tree-layout.ts';
 
@@ -53,6 +52,8 @@ export interface CardInfo {
   /** Someone under it, at any depth, needs the reader. */
   readonly needsYou: boolean;
   readonly isOpen: boolean;
+  /** A ferret ABOVE "you are here": drawn as a small chip (name, dot, a link), no figures, no fold button. */
+  readonly chip: boolean;
 }
 
 export function TreeCanvas({
@@ -65,7 +66,6 @@ export function TreeCanvas({
   selected,
   onSelect,
   limit,
-  height = 420,
 }: {
   /** Where the drawing starts: the oldest ferret above the asked one, else the asked ferret. */
   readonly root: string | undefined;
@@ -80,11 +80,11 @@ export function TreeCanvas({
   /** A press on a card (not on a link or button inside it), or Enter on it. */
   readonly onSelect: (id: string) => void;
   readonly limit: number;
-  readonly height?: number;
 }) {
-  const layout = useMemo(() => layoutTree(root, nodes, open, limit), [root, nodes, open, limit]);
+  const layout = useMemo(() => layoutTree(root, nodes, open, limit, here), [root, nodes, open, limit, here]);
   const counts = useMemo(() => belowOf(nodes), [nodes]);
   const frame = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(420);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -92,6 +92,24 @@ export function TreeCanvas({
     const box = frame.current?.getBoundingClientRect();
     return { width: box?.width ?? 0, height: box?.height ?? height };
   }, [height]);
+  // HEIGHT: a wide canvas is the window minus what stands above it (at least 420 px) and no taller than the tree itself; a phone's is at most
+  // 60 % of the window, so a strip of page is always left to hold.
+  const treeHeight = layout.height + 24;
+  useLayoutEffect(() => {
+    const measure = (): void => {
+      const top = (frame.current?.getBoundingClientRect().top ?? 0) + window.scrollY;
+      const window_ = window.innerHeight;
+      const phone = window.innerWidth < 600;
+      setHeight(
+        Math.round(
+          phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, Math.max(420, window_ - top - 56)),
+        ),
+      );
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [treeHeight]);
   /** Every move goes through here, so none can leave the window without a card. */
   const move = useCallback(
     (next: (current: View) => View): void =>
@@ -127,8 +145,13 @@ export function TreeCanvas({
     if (held === undefined) return;
     hold.current = undefined;
     const node = layout.nodes.find(candidate => candidate.id === held.id);
-    if (node !== undefined) setView(current => holdCard(current, held, node));
-  }, [layout]);
+    if (node === undefined) return;
+    const child = layout.links.find(link => link.from === held.id)?.to;
+    setView(current => {
+      const holding = holdCard(current, held, node);
+      return child === undefined ? holding : viewRevealing(layout, holding, size(), child, held.id);
+    });
+  }, [layout, size]);
 
   // Cards that were not there on the last drawing slide out of the one they hang from.
   const seen = useRef<ReadonlySet<string>>(new Set());
@@ -231,6 +254,8 @@ export function TreeCanvas({
     const id = card?.getAttribute('data-pack-node') ?? undefined;
     const at = layoutRef.current.nodes.findIndex(node => node.id === id);
     const info = id === undefined ? undefined : counts.get(id);
+    const foldable =
+      id !== undefined && id !== here && layoutRef.current.nodes.find(node => node.id === id)?.chip !== true;
     if (event.key === '+' || event.key === '=') move(current => zoomAt(current, middle(), 1.2));
     else if (event.key === '-') move(current => zoomAt(current, middle(), 1 / 1.2));
     else if (event.key === '0') fit();
@@ -238,10 +263,10 @@ export function TreeCanvas({
     else if (event.key === 'Enter' || event.key === ' ') onSelect(id);
     else if (event.key === 'ArrowRight') {
       if ((info?.below ?? 0) === 0) return;
-      if (!open.has(id)) toggle(id);
+      if (foldable && !open.has(id)) toggle(id);
       else focusCard(layoutRef.current.nodes[at + 1]?.id);
     } else if (event.key === 'ArrowLeft') {
-      if (open.has(id) && (info?.below ?? 0) > 0) toggle(id);
+      if (foldable && open.has(id) && (info?.below ?? 0) > 0) toggle(id);
       else focusCard(parentOf.get(id));
     } else if (event.key === 'ArrowDown') focusCard(layoutRef.current.nodes[at + 1]?.id);
     else if (event.key === 'ArrowUp') focusCard(layoutRef.current.nodes[at - 1]?.id);
@@ -249,7 +274,8 @@ export function TreeCanvas({
     event.preventDefault();
   };
 
-  const note = heldBack(layout.nodes.length, nodes.size, 'ferrets');
+  const note =
+    layout.cut === 0 ? undefined : heldBack(layout.nodes.length, layout.nodes.length + layout.cut, 'ferrets');
   const fits = layout.height * view.scale <= size().height;
   const startedBy = (id: string): string | undefined => {
     const parent = (nodes.get(id)?.member as Member | undefined)?.parent;
@@ -260,7 +286,7 @@ export function TreeCanvas({
   const at = new Map(layout.nodes.map(node => [node.id, node] as const));
   return (
     <div className="fy-pk-canvas-wrap">
-      <div className="fy-pk-canvas" data-pack-canvas="" style={{ '--fy-pk-h': `${height}px` } as React.CSSProperties}>
+      <div className="fy-pk-canvas" data-pack-canvas="" style={{ height }}>
         <div
           aria-label="Pack tree. Drag to move it, Ctrl or ⌘ and scroll or pinch to zoom, arrow keys to move between ferrets."
           aria-orientation="horizontal"
@@ -300,13 +326,17 @@ export function TreeCanvas({
                   <path className="fy-pk-arrow" d="M0 0L10 4L0 8z" />
                 </marker>
               </defs>
+              {layout.rails.map(rail => (
+                <path d={rail.d} key={`rail-${rail.from}`} />
+              ))}
               {layout.links.map(link => (
                 <path d={link.d} key={`${link.from}-${link.to}`} markerEnd={`url(#${arrowId})`} />
               ))}
             </svg>
             {layout.nodes.map(node => {
               const info = counts.get(node.id) ?? { below: 0, needsYou: false };
-              const isOpen = open.has(node.id) && info.below > 0;
+              const isOpen = (open.has(node.id) || node.id === here || node.chip) && info.below > 0;
+              const foldable = info.below > 0 && !node.chip && node.id !== here;
               const from = at.get(parentOf.get(node.id) ?? '');
               const by = startedBy(node.id);
               const slides = fresh.some(candidate => candidate.id === node.id) && from !== undefined;
@@ -326,17 +356,17 @@ export function TreeCanvas({
                     {
                       left: node.x,
                       top: node.y,
-                      width: CARD_W,
-                      height: CARD_H,
+                      width: node.w,
+                      height: node.h,
                       '--fy-in-x': `${(from?.x ?? node.x) - node.x}px`,
                       '--fy-in-y': `${(from?.y ?? node.y) - node.y}px`,
                     } as React.CSSProperties
                   }
                   tabIndex={0}
                 >
-                  {renderCard(node.id, { below: info.below, needsYou: info.needsYou, isOpen })}
+                  {renderCard(node.id, { below: info.below, needsYou: info.needsYou, isOpen, chip: node.chip })}
                   {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
-                  {info.below === 0 ? null : (
+                  {!foldable ? null : (
                     <button
                       aria-expanded={isOpen}
                       aria-label={`${isOpen ? 'Fold' : 'Open'} the ${info.below} below ${(nodes.get(node.id)?.member as Member | undefined)?.name ?? ''}${info.needsYou ? ', one needs you' : ''}`}
@@ -355,6 +385,11 @@ export function TreeCanvas({
             })}
           </div>
         </div>
+      </div>
+      <div className="fy-pk-bar">
+        <p className="fy-pk-legend" data-pack-legend="">
+          Drag to move. Ctrl + scroll or pinch to zoom.
+        </p>
         <div className="fy-pk-controls" data-pack-control="">
           <Button
             aria-label="Zoom out"
@@ -380,14 +415,9 @@ export function TreeCanvas({
           </Button>
         </div>
       </div>
-      <p className="fy-pk-hint" data-pack-legend="">
-        Arrow → = "started" · +4 = four ferrets below, press to open · drag to move · Ctrl or ⌘ + scroll, or pinch, to
-        zoom · the page scrolls as usual
-      </p>
       {note === undefined ? null : (
         <p className="fy-pk-note" data-pack-held="canvas">
-          {note} on the canvas: it draws the {layout.nodes.length} nearest the lead. The list and the ledger have the
-          rest.
+          {note} on the canvas.
         </p>
       )}
     </div>
