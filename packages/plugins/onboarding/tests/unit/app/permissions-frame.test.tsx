@@ -117,7 +117,7 @@ describe('Permissions under the real frame', () => {
     await interact(async () => next().dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 })));
     await wait(200);
     expect(went).toBe(0);
-    expect(q('[data-permissions-held]')?.textContent).toBe(HELD_SAVE_WORDS);
+    expect(q('[data-flow-commit-error]')?.textContent).toBe(HELD_SAVE_WORDS);
     expect(q<HTMLInputElement>('input[value="auto"]')?.checked).toBe(true);
     expect(next().disabled).toBe(false);
     await interact(async () => next().dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 })));

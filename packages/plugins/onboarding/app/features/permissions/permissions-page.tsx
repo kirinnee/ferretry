@@ -73,6 +73,8 @@ export function PermissionsPage({
   const [attempt, setAttempt] = useState(0);
   const host = useRef(step);
   host.current = step;
+  /** The save was held for the owner: nothing is written again, and the frame's note (the shared words) must not be cleared by a new registration. */
+  const waited = useRef(false);
 
   const load = useCallback(async (): Promise<Readonly<Record<string, Saved>>> => {
     const entries = await Promise.all(
@@ -120,7 +122,7 @@ export function PermissionsPage({
 
   // What Next saves follows the pick: nothing when every file already says what was picked.
   useEffect(() => {
-    if (saved === null || host.current === undefined) return;
+    if (saved === null || host.current === undefined || waited.current) return;
     const changed =
       picked === null
         ? []
@@ -133,6 +135,8 @@ export function PermissionsPage({
       return;
     }
     host.current.commit(async () => {
+      // A held save is not written again: the next Next goes on.
+      if (waited.current) return;
       let held = false;
       const waiting: string[] = [];
       for (const harness of changed) {
@@ -152,12 +156,11 @@ export function PermissionsPage({
           waiting.push(harness.key);
         }
       }
+      waited.current = held;
       setSaved(await load());
       if (held) {
         // The pick stays shown and Next stays on: the change waits for the owner, and the next Next goes on without writing again.
-        setKept(picked);
         setHeldFiles(current => [...current, ...waiting]);
-        setPicked(null);
         throw new Error(HELD_SAVE_WORDS);
       }
       setPicked(null);
@@ -199,12 +202,6 @@ export function PermissionsPage({
             </p>
           ))}
         </div>
-      )}
-      {heldFiles.length === 0 ? null : (
-        // The frame's own note clears when the page registers its (now empty) save again, so the words stay here: the shared ones, never our own.
-        <p className="m-0 text-cell text-warn" role="status" data-permissions-held="">
-          {HELD_SAVE_WORDS}
-        </p>
       )}
       {unreadable.map(harness => {
         const entry = saved[harness.key];

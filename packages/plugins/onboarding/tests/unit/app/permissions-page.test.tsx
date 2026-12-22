@@ -218,11 +218,11 @@ describe('Permissions: one question, two choices for every picked harness, and a
     expect(writes.length).toBe(2);
     expect(radio('auto').checked).toBe(true);
     expect(nextIsOff()).toBe(false);
-    expect(root().querySelector('[data-permissions-held]')?.textContent).toBe(HELD_SAVE_WORDS);
     // The files now wait for the owner: that is the held save, not a file the page cannot read.
     expect(root().querySelector('[data-permissions-unknown]')).toBeNull();
-    // Nothing is left to save: Next just goes on.
-    expect(held.save).toBeNull();
+    // Nothing is written again: the next Next goes on.
+    await interact(async () => held.save?.());
+    expect(writes.length).toBe(2);
   });
 
   it('a save that fails keeps the pick and its error, and Next saves again', async () => {
