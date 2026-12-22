@@ -383,6 +383,38 @@ A daemon older than this contract omits `activeDurationMs` and `machine`. The sc
 (`{ value: null, known: 0, total: 0 }` and `null`), so its answer still parses, and it merges as
 sessions whose active time is unknown.
 
+## What each kind of command cost
+
+`GET /v1/usage/insights/commands?from=2026-12-01&to=2026-12-07&tz=America/Los_Angeles` answers
+`CommandInsights` (`contract/command-cost.ts`): the runs, time and the dollars the OUTPUT of each kind of command cost
+(tests, builds, git, file reads, MCP tools…) over every ended session that **started** on those days. It is the Context
+page's `commands` figure added up over a period; the contract's comments own what each number means.
+
+- **Same sessions, same days.** The rows are the ones the overview counts and a day is read on the zone's clock by the
+  overview's own range code (`wholeDaysWindow`, `startedWithin`), so a day never means two things on one page. `tz` is
+  optional (UTC). A missing or malformed day, a reversed range, an unknown zone or parameter, or more than 366 days is 400.
+- **Same reach.** The row has the overview's reach and `noStore`: a ferret sees its own lineage only, in the figure and in
+  `sessions`.
+- **Read once, kept beside the index.** Two tables of the analytics file (`analytics_command_sessions`, one row per session;
+  `analytics_command_groups`, one per session and group) hold counts, milliseconds, micro-dollars and the contract's fixed
+  words, never a command, path or tool name. They were added **without moving the index version**, so no session was read
+  again for them. A session's answer goes with its row (forgotten, rebuilt) and is dropped when the session ends again.
+- **Filled by the Context reader.** The `usage-command-costs` job (every minute, then every 20 s while sessions are due) reads
+  a session through `FoldReads`, the reader and cache Context uses, so a transcript is folded once for both. A session that
+  ended in the last day is read first, eight a pass; sessions that started in the last 30 days are filled in newest first, eight
+  a pass, only when nothing fresh is due and ingestion is idle. A pass stops starting reads once it has held a second, and gives
+  way while a Context or Time page is being read. It reads through a fold store of its own (three folds), never Context's shared
+  cache, so a walk of old sessions cannot push out a page somebody is looking at.
+  A read the reader stopped at a limit is not stored: the reader's cache continues it next pass. A read that cannot go on is
+  stored as a floor that says so; a transcript that cannot be read is remembered as not counted and left alone for six hours.
+- **The counting rules have a version** (`COMMAND_COST_RULES_VERSION`), stored with each session. An answer made under an older
+  version is not served (it is `notCounted`) and is read again, newest first, so a figure made by a rule that was since fixed
+  never stays. Bump it whenever `commandCostOf` or the fold it rides on counts differently.
+- **`notCounted` is never silent.** It is the sessions of the period without a stored answer: older than 30 days when this
+  was added, not read yet, or unreadable.
+- **Dollars keep the price they were read at.** An edit to the rate catalog re-prices the overview's rows at the next ingestion
+  pass but does not re-read a session's commands, so a share of the input is of what the Context page showed when it was read.
+
 ## Declared gaps
 
 - **A wait inside a turn counts as active.** A permission prompt or an `AskUserQuestion` answered

@@ -5479,6 +5479,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/usage/insights/commands",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/usage/pricing",
       "minimum": "operator",
       "caller": "any",

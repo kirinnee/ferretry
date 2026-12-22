@@ -297,6 +297,14 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     return this.parts.rebuildRequired;
   }
 
+  /**
+   * Whether nothing is due: a pass has run, none is asked for, and the last one left no session unread for its cap. What
+   * work that may wait for (the commands' backfill) asks, so it never competes with the ingestion it follows.
+   */
+  get idle(): boolean {
+    return this.pass !== undefined && this.pending === 0 && this.pass.postponed === 0;
+  }
+
   /** Discard the whole materialization and rebuild it from the durable records. */
   async rebuild(): Promise<AnalyticsIngestSummary> {
     return await this.enqueue(async () => {

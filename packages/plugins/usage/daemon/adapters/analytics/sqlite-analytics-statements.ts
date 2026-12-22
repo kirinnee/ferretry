@@ -4,6 +4,7 @@
  * Its own module.
  */
 import type { SqliteHandle } from '@ferretry/kernel/contract';
+import type { CommandCostEntry } from '../../lib/analytics/command-costs.ts';
 import type { AnalyticsStoredSession } from '../../lib/analytics/store.ts';
 import type { AnalyticsStoreWrites } from '../../lib/analytics/store-writes.ts';
 
@@ -155,8 +156,84 @@ const UPSERT_SQL = `INSERT INTO analytics_sessions (${COLUMNS.join(', ')}) VALUE
  */
 export function applyAnalyticsWrites(database: SqliteHandle, writes: AnalyticsStoreWrites): void {
   database.transaction(() => {
-    if (writes.drop) database.run('DELETE FROM analytics_sessions');
-    for (const id of writes.forgets) database.run('DELETE FROM analytics_sessions WHERE id = ?', [id]);
-    for (const row of writes.upserts) database.run(UPSERT_SQL, values(row));
+    if (writes.drop) {
+      database.run('DELETE FROM analytics_sessions');
+      database.run('DELETE FROM analytics_command_groups');
+      database.run('DELETE FROM analytics_command_sessions');
+    }
+    for (const id of writes.forgets) {
+      database.run('DELETE FROM analytics_sessions WHERE id = ?', [id]);
+      forgetCommandCosts(database, id);
+    }
+    for (const row of writes.upserts) {
+      // A session that ended AGAIN (a revive, then a stop) has a transcript its stored commands were not read from.
+      for (const table of COMMAND_TABLES)
+        database.run(
+          `DELETE FROM ${table} WHERE session_id = ? AND session_id IN (
+             SELECT session_id FROM analytics_command_sessions WHERE session_id = ? AND finished_at <> ?)`,
+          [row.raw.id, row.raw.id, row.finishedAt],
+        );
+      database.run(UPSERT_SQL, values(row));
+    }
+  });
+}
+
+/**
+ * The tables that hold what each session's commands cost: ADDITIVE, so the index version did not move and no session was read
+ * again for them. Everything in them belongs to a session of `analytics_sessions` and goes with it. The groups come first, because
+ * deleting by the session row would leave the groups with nothing to find them by.
+ */
+export const COMMAND_TABLES = ['analytics_command_groups', 'analytics_command_sessions'] as const;
+
+function forgetCommandCosts(database: SqliteHandle, session: string): void {
+  for (const table of COMMAND_TABLES) database.run(`DELETE FROM ${table} WHERE session_id = ?`, [session]);
+}
+
+const SESSION_SQL = `INSERT INTO analytics_command_sessions
+  (session_id, finished_at, state, read_at, input_usd_micros, other_input_usd_micros, partial_why, rules_version)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+const GROUP_SQL = `INSERT INTO analytics_command_groups
+  (session_id, grp, runs, failed, total_ms, slowest_ms, end_unknown, output_tokens, usd_first, usd_carried, unpriced_requests, why)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+/** One batch of read sessions as ONE transaction; each named session's earlier answer is replaced whole. */
+export function applyCommandCostWrites(database: SqliteHandle, entries: readonly CommandCostEntry[]): void {
+  database.transaction(() => {
+    for (const entry of entries) {
+      // Kept only for the session AS IT IS: a read that began before the session ended again, or before it was forgotten,
+      // lands here after the row moved on, and its answer belongs to a transcript that is no longer the session's.
+      const current = database.query<{ id: string }>(
+        'SELECT id FROM analytics_sessions WHERE id = ? AND finished_at = ? LIMIT 1',
+        [entry.session, entry.finishedAt],
+      );
+      if (current.length === 0) continue;
+      forgetCommandCosts(database, entry.session);
+      const { cost } = entry;
+      database.run(SESSION_SQL, [
+        entry.session,
+        entry.finishedAt,
+        cost === undefined ? 'unread' : 'counted',
+        entry.readAt,
+        cost?.inputUsdMicros ?? 0,
+        cost?.otherInputUsdMicros ?? 0,
+        cost?.partial?.why ?? null,
+        entry.rulesVersion,
+      ]);
+      for (const row of cost?.rows ?? [])
+        database.run(GROUP_SQL, [
+          entry.session,
+          row.group,
+          row.runs,
+          row.failed,
+          row.totalMs,
+          row.slowestMs,
+          row.endUnknown,
+          row.outputTokens.tokens,
+          row.usdFirst,
+          row.usdCarried,
+          row.unpricedRequests,
+          row.why ?? null,
+        ]);
+    }
   });
 }
