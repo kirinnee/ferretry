@@ -124,7 +124,13 @@ const draw = async (store: AccountPickerStore, usage: readonly UsageAccountView[
   await settle();
   const again = async (
     next: readonly UsageAccountView[],
-    over: { now?: number; usageAt?: number | null; usageSettled?: boolean; harness?: 'claude-code' | 'codex' } = {},
+    over: {
+      now?: number;
+      usageAt?: number | null;
+      usageSettled?: boolean;
+      harness?: 'claude-code' | 'codex';
+      preferred?: string;
+    } = {},
   ) => {
     await view.render(<Host seen={seen} store={store} usage={next} {...extra} {...over} />);
     await settle();
