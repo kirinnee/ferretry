@@ -73,6 +73,8 @@ const SHOTS: readonly Shot[] = [
   { name: 'empty-390-dark', width: 390, query: 'empty=1&mode=dark', scheme: 'dark' },
 ];
 
+// NOT COVERED here: touch (the quote's 44 px touch height at 360 px). That is held by one CSS rule under `pointer: coarse`
+// (two whole lines of 22 px); the page below is a desktop page.
 // ONE test on ONE page: Chrome starts once and each case only changes the width, the colour scheme and the address.
 describe('the Pack page, built', () => {
   it(

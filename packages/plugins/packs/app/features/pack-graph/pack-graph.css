@@ -390,3 +390,10 @@
     padding-left: 10px;
   }
 }
+
+/* On touch the quote is 44 px high (the touch height): two whole lines, so a third never shows its top. */
+@media (pointer: coarse) {
+  .fy-pg .fy-pg-card > .fy-pg-said {
+    line-height: 22px;
+  }
+}
