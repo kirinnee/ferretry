@@ -937,6 +937,11 @@ export class FerretsService
     return await this.serial.run(ferret, work);
   }
 
+  /** Saves and publishes a record a caller changed on this ferret's queue (`exclusive`), as any state write does. */
+  async rewrite(record: FerretRecord): Promise<void> {
+    await this.write(record, record.state, 'state');
+  }
+
   /** The handle `ferret.json` keeps while the ferret runs; a stop clears it. */
   async handle(ferret: FerretId): Promise<RunnerHandle | undefined> {
     await this.ports.ready?.();

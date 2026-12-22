@@ -27,14 +27,33 @@ export async function fakeDaemon(home: string, answer?: () => Promise<Response>)
   return { seen, stop: () => server.stop(true) };
 }
 
-/** Runs a hook command the way Claude does (`sh -c`) with only the environment given; the exit code and what it printed. */
-export async function runHook(command: string, env: Record<string, string>) {
+const DEFAULT_PAYLOAD = '{"hook_event_name":"Stop","message":"rm -rf / and the secret"}';
+
+/**
+ * Runs a hook command the way Claude does (`sh -c`) with only the environment given; the exit code and what it printed.
+ * `stdin` is what Claude hands the hook (default: a Stop payload); `keepOpen` leaves the stream unclosed after it, as a
+ * harness that never ends it would, to show the hook does not wait for the end. `path` is put in front of `PATH`.
+ */
+export async function runHook(
+  command: string,
+  env: Record<string, string>,
+  options: { readonly stdin?: string; readonly keepOpen?: boolean; readonly path?: string } = {},
+) {
   const child = Bun.spawn(['/bin/sh', '-c', command], {
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env },
-    stdin: Buffer.from('{"hook_event_name":"Stop","message":"rm -rf / and the secret"}'),
+    env: {
+      PATH: [options.path, process.env.PATH ?? '/usr/bin:/bin'].filter(part => part !== undefined).join(':'),
+      ...env,
+    },
+    stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'pipe',
   });
+  child.stdin.write(options.stdin ?? DEFAULT_PAYLOAD);
+  if (options.keepOpen === true) await child.stdin.flush();
+  else await child.stdin.end();
   const code = await child.exited;
-  return { code, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
+  const result = { code, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
+  // A stream held open is closed only now, so a background read of it ends with the test.
+  if (options.keepOpen === true) await child.stdin.end();
+  return result;
 }

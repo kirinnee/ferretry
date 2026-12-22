@@ -81,14 +81,15 @@ export function forgetTranscriptBinding(core: ClaudeCore, ferret: FerretId): voi
   BINDINGS.get(core)?.delete(ferret);
 }
 
-export async function resolveTranscriptFile(
-  core: ClaudeCore,
-  ferret: FerretId,
-): Promise<
-  | { readonly home: RootHandle; readonly file: FencedPath; readonly stat: RootStat; readonly conversation: string }
-  | undefined
-> {
-  const home = claudeHome(core, ferret);
+/** What a ferret's home records of its conversation: the id, the folder it was started in, and the project folder Claude keyed it by. */
+export interface HomeConversation {
+  readonly id: string;
+  readonly cwd: string;
+  readonly project?: string;
+}
+
+/** The conversation the ferret's home names (`HOME_FILES.conversation`), or `undefined` when it names none Ferretry can read. */
+export async function homeConversation(home: RootHandle): Promise<HomeConversation | undefined> {
   const binding = home.resolve(HOME_FILES.conversation);
   if (!binding.ok) return undefined;
   let identity: unknown;
@@ -100,16 +101,35 @@ export async function resolveTranscriptFile(
   if (typeof identity !== 'object' || identity === null) return undefined;
   const { format, id, cwd, project } = identity as { format?: unknown; id?: unknown; cwd?: unknown; project?: unknown };
   if (format !== 1 || !isConversationId(id) || typeof cwd !== 'string' || !cwd.startsWith('/')) return undefined;
-  // `projects` is a link to the shared pool in a pooled home: the root never follows a link out, so the transcript is
-  // read through the pool's own handle at the same relative path.
+  return { id, cwd, ...(typeof project === 'string' ? { project } : {}) };
+}
+
+/**
+ * The root a ferret's transcripts are read through. `projects` is a link to the shared pool in a pooled home: the root
+ * never follows a link out, so the transcript is read through the pool's own handle at the same relative path.
+ */
+export async function projectsRoot(core: ClaudeCore, home: RootHandle): Promise<RootHandle> {
   const projects = home.resolve('projects');
   const pooled = projects.ok && (await home.lstat(projects.value))?.kind === 'symlink';
-  const root = pooled ? core.deps.roots.historyPool() : home;
-  const file = root.resolve(claudeTranscriptPath(cwd, id, project));
+  return pooled ? core.deps.roots.historyPool() : home;
+}
+
+export async function resolveTranscriptFile(
+  core: ClaudeCore,
+  ferret: FerretId,
+): Promise<
+  | { readonly home: RootHandle; readonly file: FencedPath; readonly stat: RootStat; readonly conversation: string }
+  | undefined
+> {
+  const home = claudeHome(core, ferret);
+  const named = await homeConversation(home);
+  if (named === undefined) return undefined;
+  const root = await projectsRoot(core, home);
+  const file = root.resolve(claudeTranscriptPath(named.cwd, named.id, named.project));
   if (!file.ok) return undefined;
   const stat = await root.stat(file.value);
   if (stat?.kind !== 'file') return undefined;
-  return { home: root, file: file.value, stat, conversation: id };
+  return { home: root, file: file.value, stat, conversation: named.id };
 }
 
 /** Read only the assigned id in its encoded cwd, including after a daemon restart. */

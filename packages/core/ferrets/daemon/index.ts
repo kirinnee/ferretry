@@ -1230,6 +1230,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     archiveRead,
     heldClaims,
     appendHistory,
+    leases: conversationLeases,
     eventSource,
     agentPins,
     pinClock,
