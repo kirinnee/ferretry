@@ -1426,6 +1426,8 @@ export class FerretsService
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
+      // This observation proves shutdown under the same queue as stop; a generic registry edge cannot clear its fence.
+      await this.ports.session?.recordStop?.(ferret, 'confirmed', exited.reason);
       this.ports.stopping?.(ferret);
       this.stopListeners.tell(ferret, 'ended', handle);
       await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone', explained: exited.explained });
@@ -1466,6 +1468,7 @@ export class FerretsService
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (!(await stillExited().catch(() => false))) return false;
+      await this.ports.session?.recordStop?.(ferret, 'confirmed', end.reason);
       this.ports.stopping?.(ferret);
       this.stopListeners.tell(ferret, 'ended', handle);
       // What the pane still shows is kept as the stored last screen (0600, its own folder, masked again on every read),
