@@ -1,6 +1,4 @@
-import { loginEvidenceSource } from '../../challenges/recognise.ts';
-import type { BrowserInputFacts } from './contracts.ts';
-import type { InputCdpSession, InputSubject } from './fields.ts';
+import type { InputCdpSession } from './fields.ts';
 
 const ISOLATED_WORLD = 'ferretry-input';
 
@@ -76,21 +74,4 @@ export class IsolatedWorlds {
     }
     throw new Refusal();
   }
-}
-
-/** A queued password write must still belong to the approved account, including before submitting the form. */
-export async function proveAccount(
-  subject: InputSubject,
-  expected: BrowserInputFacts,
-  worlds: IsolatedWorlds,
-): Promise<void> {
-  if (expected.sessionAccount === undefined) return;
-  const session = await subject.cdp.page();
-  const reply = await ask(session, 'Runtime.evaluate', {
-    expression: `(${loginEvidenceSource([expected.sessionAccount])})().accounts`,
-    contextId: await worlds.rootContext(session),
-    returnByValue: true,
-  });
-  const accounts = objectOf(objectOf(reply).result).value;
-  if (!Array.isArray(accounts) || accounts.length !== 1 || accounts[0] !== 0) throw new Refusal();
 }

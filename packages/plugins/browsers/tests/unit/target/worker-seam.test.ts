@@ -55,9 +55,9 @@ describe('the worker side of the page input seam', () => {
       const send = session.send.bind(session);
       let checks = 0;
       session.send = async (method, params = {}) => {
-        if (method === 'Runtime.evaluate' && String(params.expression).includes('accountNames')) {
+        if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('session-bound')) {
           checks += 1;
-          return { result: { value: matches } };
+          return { result: { value: matches.length === 1 ? 'acted' : 'refused' } };
         }
         return await send(method, params);
       };

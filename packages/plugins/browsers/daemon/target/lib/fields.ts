@@ -2,7 +2,8 @@ import { originOfUrl } from './document-origin.ts';
 export { documentOrigin, originOfUrl } from './document-origin.ts';
 import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
-import { ask, objectOf, Refusal, IsolatedWorlds, proveAccount, type TrustedField } from './input-worlds.ts';
+import { ask, objectOf, Refusal, IsolatedWorlds, type TrustedField } from './input-worlds.ts';
+import { SessionInput } from './session-input.ts';
 import { codeBoxes } from './code-boxes.ts';
 import { boundedAction } from './form-action.ts';
 import {
@@ -43,9 +44,8 @@ import {
  * frame, its attributes, its box and the document all come from DevTools for that one node. The page's own
  * script is never asked anything about which element it is.
  *
- * NOTHING THE PAGE CONTROLS RUNS BETWEEN THE LAST PROOF AND THE INSERT. The write selects and checks focus
- * through an isolated world of the field's frame, whose prototypes the page cannot reach, and `Input.insertText`
- * is the very next call after the final proof.
+ * Machine password changes check account, document and focus and insert or submit in one synchronous isolated-world
+ * call. The page's own input/submit handlers still run inside that action. Owner writes keep the native input path.
  *
  * A VALUE NEVER LEAVES. It reaches {@link typeInputFields} and goes to `Input.insertText`; it is not logged, not
  * in any error this file throws or returns, and not in the answer, which is one of four words.
@@ -1135,7 +1135,9 @@ export async function typeInputFields(
   try {
     const worlds = new IsolatedWorlds();
     const known = await checkUnchanged(subject, expected, values, worlds);
+    const bound = await SessionInput.bind(subject, expected, worlds);
     let last: InputCdpSession | undefined;
+    let lastField: TrustedField | undefined;
     for (const value of values) {
       const target = known.get(value.field);
       if (target === undefined) throw new Refusal();
@@ -1149,16 +1151,22 @@ export async function typeInputFields(
       });
       // The last read of everything the card was drawn from, with the focus proof and the insert right after it.
       await proveField(target.session, target.field, worlds);
-      await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
-      // Account proof is last: no awaited document/focus calls may make it stale before the native insert.
-      await proveAccount(subject, expected, worlds);
-      began = true;
-      await target.session.send('Input.insertText', { text: value.text });
+      if (bound !== undefined) {
+        const result = await bound.perform(target.session, trusted, value.text);
+        if (result !== 'refused') began = true;
+        if (result !== 'acted') throw new Refusal();
+      } else {
+        await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
+        began = true;
+        await target.session.send('Input.insertText', { text: value.text });
+      }
       last = target.session;
+      lastField = trusted;
     }
     if (submit && last !== undefined) {
-      await proveAccount(subject, expected, worlds);
-      await pressEnter(last);
+      if (bound !== undefined && lastField !== undefined) {
+        if ((await bound.perform(last, lastField)) !== 'acted') throw new Refusal();
+      } else await pressEnter(last);
     }
     return 'typed';
   } catch {
