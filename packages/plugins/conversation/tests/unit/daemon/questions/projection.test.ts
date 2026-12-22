@@ -190,6 +190,77 @@ describe('structured question projection', () => {
     });
   });
 
+  it('returns a form answered at the terminal to running, so no stale question or needs-input is left', () => {
+    // Arrange — the hook bound the question, then the pane answered it: a tool result and no receipt of ours.
+    const asked = projectStructuredQuestion([question]);
+    should(asked.kind).equal('pending');
+    const bound = { id: 's1', status: 'awaiting_question' as const, turn: 1 };
+    const pending = { ...bound, ...structuredQuestionStatePatch(bound, asked) };
+    should(pending.pendingQuestion?.toolUseId).equal('tool-1');
+
+    // Act
+    const resolved = { kind: 'resolved', toolUseId: 'tool-1' } as const;
+    const patch = structuredQuestionStatePatch(pending, resolved);
+    // A later look, after another writer had already dropped the question but not the status.
+    const later = structuredQuestionStatePatch({ ...bound, pendingQuestion: undefined }, resolved);
+
+    // Assert
+    should(patch).match({ status: 'running', pendingQuestion: undefined });
+    should(later).match({ status: 'running', pendingQuestion: undefined });
+  });
+
+  it('also drops the unrecognized-question attention when a terminal answer returns the turn to running', () => {
+    const patch = structuredQuestionStatePatch(
+      {
+        id: 's1',
+        status: 'awaiting_question',
+        turn: 1,
+        needsHumanKind: 'structured-question-unrecognized',
+        pendingQuestion: { toolUseId: 'tool-1', questions: [{ question: 'Ship?' }] },
+      },
+      { kind: 'resolved', toolUseId: 'tool-1' },
+    );
+
+    should(patch).match({ status: 'running', pendingQuestion: undefined, needsHumanKind: undefined });
+    should(patch).have.property('needsHumanKind', undefined);
+  });
+
+  it('leaves a status that is not awaiting_question alone when a resolved form is still in the transcript tail', () => {
+    for (const status of ['waiting', 'interrupted', 'rate_limited', 'running', 'completed', 'kill_failed'] as const) {
+      const patch = structuredQuestionStatePatch(
+        { id: 's1', status, turn: 1 },
+        { kind: 'resolved', toolUseId: 'tool-1' },
+      );
+
+      should(patch).not.have.property('status');
+    }
+  });
+
+  it('leaves a protected status alone even when it still carries the form the terminal answered', () => {
+    for (const status of ['completed', 'stopped', 'failed', 'kill_failed'] as const) {
+      const patch = structuredQuestionStatePatch(
+        { id: 's1', status, turn: 1, pendingQuestion: { toolUseId: 'tool-1', questions: [{ question: 'Ship?' }] } },
+        { kind: 'resolved', toolUseId: 'tool-1' },
+      );
+
+      should(patch).not.have.property('status');
+    }
+  });
+
+  it('leaves a newer bound question awaiting when an older form is the one that resolved', () => {
+    const patch = structuredQuestionStatePatch(
+      {
+        id: 's1',
+        status: 'awaiting_question',
+        turn: 1,
+        pendingQuestion: { toolUseId: 'tool-2', questions: [{ question: 'Deploy?' }] },
+      },
+      { kind: 'resolved', toolUseId: 'tool-1' },
+    );
+
+    should(patch).not.have.property('status');
+  });
+
   it('does not raise attention for a proved non-answer after its form already advanced', () => {
     const patch = structuredQuestionStatePatch(
       { id: 's1', status: 'running', turn: 1 },
