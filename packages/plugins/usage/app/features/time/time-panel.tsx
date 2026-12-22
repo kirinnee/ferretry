@@ -21,6 +21,7 @@ import {
   costRows,
   dearestTurns,
   durationHeadline,
+  endUnread,
   spanKey,
   timeRows,
   type TimeUnit,
@@ -163,7 +164,9 @@ export function TimePanel({
         <>
           {analysis.status === 'partial' ? (
             <p className="tm-warn" data-time-state="">
-              Only the first {formatDuration(analysis.wallMs)} were read. The rest is not counted yet.
+              {endUnread(analysis)
+                ? `Only the first ${formatDuration(analysis.wallMs)} were read. The rest is not counted yet.`
+                : null}
               {analysis.note === undefined ? null : <span className="tm-block">{analysis.note}</span>}
             </p>
           ) : null}
@@ -186,7 +189,7 @@ export function TimePanel({
                 analysis={analysis}
                 dimGroup={chosen}
                 onWindow={onWindow}
-                partial={analysis.status === 'partial'}
+                partial={endUnread(analysis)}
                 picture={picture ?? analysis}
                 reveal={reveal}
                 unit={unit}

@@ -131,6 +131,20 @@ describe('usage#0 Time page (ferret.side)', () => {
     await view.unmount();
   });
 
+  it('does not say the end is missing when only the turn list was cut (the daemon calls that partial too)', async () => {
+    const base = timeAnalysis();
+    const { view } = await open(() => ({
+      ...base,
+      status: 'partial',
+      turnsTotal: 300,
+      note: 'Only the newest 4 of 300 turns are listed; the totals count all of them.',
+    }));
+    expect(text(view.container)).toContain('Only the newest 4 of 300 turns are listed');
+    expect(text(view.container)).not.toContain('were read. The rest is not counted yet');
+    expect(view.container.querySelector('[data-timeline-range]')?.textContent).toContain('All of it');
+    await view.unmount();
+  });
+
   it('says the dearest turns come from the newest ones when the daemon cut the list', async () => {
     const base = timeAnalysis();
     const { view } = await open(() => ({ ...base, turnsTotal: 300 }));

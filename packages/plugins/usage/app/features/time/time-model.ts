@@ -283,6 +283,13 @@ function spanBar(span: TimeSpan | TimeBeside, lane: string, wall: number, clock:
   };
 }
 
+/**
+ * Only the first part of the ferret was read. A partial answer also comes from a cut turn list, and then the time is whole:
+ * that case says only what the daemon's note says, never that the end is missing.
+ */
+export const endUnread = (analysis: TimeAnalysis): boolean =>
+  analysis.status === 'partial' && analysis.turnsTotal <= analysis.turns.length;
+
 /** The strip over the whole length: only where each span is and how it looks, built from the whole read so it stays full while a finer one is drawn. */
 export const overviewOf = (analysis: TimeAnalysis): readonly OverviewBar[] =>
   analysis.main.map(span => ({ from: span.from, to: span.to, tone: KIND_TONE[span.kind], striped: span.waiting }));
