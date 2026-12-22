@@ -2,6 +2,10 @@
  * The folding pages (Time, Calls, Pack, Context, Insights) in a real browser, over invented data: closed at first, then every
  * section open, at a phone and at a desk width, in light and dark and in the Paint style with Watercolour colours. Each cell checks
  * that nothing runs sideways and that a heading is a tap target of at least 44 px; set `FY_FOLDS_SHOTS_DIR` to keep the pictures.
+ *
+ * A test file may take 30 s, so the gate runs a part of the cells (every page at a phone in every look, and the desk width in light
+ * for three pages); `FY_FOLDS_ALL=1` runs every cell, for the pictures. The Context cell at a phone also opens a citation and
+ * switches to Cool, the checks the old context view test made.
  */
 import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
@@ -18,10 +22,15 @@ const WIDTHS = [390, 1_280] as const;
 // A window as tall as the page, so a picture is the whole page and nothing below the first screen goes unpainted.
 const TALL = { 390: 3_200, 1_280: 2_600 } as const;
 
+const ALL = process.env.FY_FOLDS_ALL === '1';
+/** The cells the gate runs; every cell with `FY_FOLDS_ALL=1`. */
+const runs = (width: number, look: string, name: string): boolean =>
+  ALL || width === 390 || (look === 'light' && (name === 'time' || name === 'context' || name === 'insights'));
+
 for (const width of WIDTHS)
   for (const look of LOOKS)
     describe(`folding pages, ${String(width)} px, ${look.name}`, () => {
-      for (const name of PAGES)
+      for (const name of PAGES.filter(each => runs(width, look.name, each)))
         it(`${name}: closed, then open, and it fits`, () =>
           scene.open({ width, height: TALL[width], scheme: look.scheme }, async (page, run) => {
             await run.goto(`/?page=${name === 'calls' || name === 'pack' ? 'time' : name}&${look.query}`);
@@ -62,6 +71,40 @@ for (const width of WIDTHS)
             expect(await sideways()).toBe(0);
             await crop();
             await run.shot(page, `${name}-${String(width)}-${look.name}-open`);
+            // The Show or hide menu, open: a tick for every section, and it fits too.
+            await page.locator('[data-fold-show]').click();
+            await page.waitForSelector('[data-fold-menu]');
+            await crop();
+            expect(await sideways()).toBe(0);
+            await run.shot(page, `${name}-${String(width)}-${look.name}-menu`);
+            if (name === 'context' && width === 390 && look.name === 'light') {
+              // A citation shows its evidence in place, and Cool draws more on the same page: both must fit the phone.
+              await page.locator('[data-fold-show]').click();
+              const outside = () =>
+                page.evaluate(() => {
+                  const panel = (document.querySelector('[data-context-panel]') as HTMLElement).getBoundingClientRect();
+                  const out = [...document.querySelectorAll<HTMLElement>('[data-context-panel] *')].filter(el => {
+                    const box = el.getBoundingClientRect();
+                    return (
+                      el.closest('.ctx-scope') === null &&
+                      box.width > 1 &&
+                      box.height > 1 &&
+                      (box.right > panel.right + 1 || box.left < panel.left - 1)
+                    );
+                  });
+                  return out.map(el => (el.textContent ?? '').trim().slice(0, 30));
+                });
+              expect(await outside()).toEqual([]);
+              await page.locator('[data-context-citation]').first().click();
+              await page.waitForSelector('[data-context-evidence]');
+              expect(await page.locator('[data-context-evidence]').textContent()).toContain('read again');
+              expect(await outside()).toEqual([]);
+              await page.locator('[data-segment="cool"]').click();
+              await page.waitForSelector('[data-donut]');
+              await settled(page);
+              expect(await outside()).toEqual([]);
+              expect(await sideways()).toBe(0);
+            }
             expect(run.errors).toEqual([]);
           }));
     });

@@ -662,6 +662,10 @@
 .tm-fill[data-hollow] {
   background-image: none;
 }
+.tm-sw[data-dashed],
+.tm-fill[data-dashed] {
+  border-style: dashed;
+}
 .tm-vt {
   margin-top: var(--gap-sm);
 }

@@ -363,7 +363,11 @@ export function TimePanel({
                 ? {
                     ticks: {
                       left: leftOutRows(analysis, left.kinds),
-                      onKind: (key: string, counted: boolean) => setLeft(withKind(left, key as TimeKind, counted)),
+                      onKind: (key: string, counted: boolean) => {
+                        // A kind left out has no row to undo a choice on it: the choice goes with it.
+                        if (!counted && chosen === key) setChosen(null);
+                        setLeft(withKind(left, key as TimeKind, counted));
+                      },
                     },
                   }
                 : {})}

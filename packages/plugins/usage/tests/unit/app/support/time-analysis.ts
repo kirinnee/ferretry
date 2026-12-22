@@ -78,8 +78,6 @@ const turnOf = (n: number, price: number, rebuilt: number, shift: number) => ({
  * `lead` is time before the plan starts (a ferret that sat idle overnight): it is in `main`, in the totals and in the wall, and
  * everything after it moves by its length, so the picture adds up as the daemon's always does.
  */
-export type { Part as TimeLeadPart };
-
 export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}, lead: readonly Part[] = []): TimeAnalysis => {
   const main = mainSpans(lead);
   const shift = lead.reduce((total, part) => total + min(part.minutes), 0);

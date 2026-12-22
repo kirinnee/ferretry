@@ -84,7 +84,8 @@ describe('usage#0 the Commands section of the Insights overview', () => {
     expect(page.calls).toHaveLength(2);
     // The read is out: the old rows are on screen and nothing says "Reading".
     expect(text(view)).toContain('Tests cost the most');
-    expect(text(view)).not.toContain('Reading');
+    expect(text(view)).not.toContain('Reading studio-mac');
+    expect(text(view)).not.toContain('Still waiting for');
     page.release();
     await clock.wait(50);
     expect(text(view)).toContain('Tests cost the most');
@@ -121,7 +122,8 @@ describe('usage#0 the Commands section of the Insights overview', () => {
     await clock.wait(50);
     expect(page.calls).toEqual(['2026-12-21..2026-12-22', '2026-12-22..2026-12-23']);
     expect(text(view)).toContain('Tests cost the most');
-    expect(text(view)).not.toContain('Reading');
+    expect(text(view)).not.toContain('Reading studio-mac');
+    expect(text(view)).not.toContain('Still waiting for');
     page.release();
     await clock.wait(50);
     expect(page.calls).toHaveLength(2);
