@@ -332,7 +332,7 @@ export function ferretIdOf(id: string): string {
 }
 
 /** The ferret a socket's path names. */
-export const sessionIdOf = (call: CallContext): string => ferretIdOf(call.params.get('ferretId') ?? '');
+const sessionIdOf = (call: CallContext): string => ferretIdOf(call.params.get('ferretId') ?? '');
 
 /** `GET /v1/ferrets/:ferretId/browser`: the status, every page's address and title masked (S16). */
 async function browserStatus(

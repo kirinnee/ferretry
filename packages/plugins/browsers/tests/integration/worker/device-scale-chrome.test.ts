@@ -694,13 +694,13 @@ describe('a screen that watches the page sharply', () => {
       await seen.base.next(each => scaleOf(each) === 1, 'real B before returning to A', mark);
       await Bun.sleep(60);
       await place(60);
-      await Bun.sleep(2_000);
-      mark = seen.base.mark();
+      const boxAt = (x: number) => async (last: BrowserScreencastFrame) =>
+        scaleOf(last) === 2 &&
+        (await inspect(last.dataBase64, 'image/jpeg', { x: (x + 20) * 2, from: 610, to: 670 })).ink / 60 > 0.8;
+      // The viewer must be ON A before the later B: a machine too slow to draw A in between would have nothing new to show.
+      await ends(seen, 'A again, sharp', boxAt(60));
       await place(220);
-      await seen.base.next(each => scaleOf(each) === 1, 'later real B must not be an echo alias', mark);
-      const last = await seen.base.next(each => scaleOf(each) === 2, 'sharp later B', mark);
-      const picture = await inspect(last.dataBase64, 'image/jpeg', { x: 480, from: 610, to: 670 });
-      expect(picture.ink / 60).toBeGreaterThan(0.8);
+      await ends(seen, 'the later real B, sharp (it must not be taken for an echo)', boxAt(220));
     } finally {
       await client.stopScreencast(pageId, seen.listener);
       await client.closePage(pageId);

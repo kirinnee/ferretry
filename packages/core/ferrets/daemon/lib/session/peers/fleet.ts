@@ -8,7 +8,6 @@
  * host.
  */
 import type { RecordedFamily } from '../../../../contract/records.ts';
-import type { SessionLaunchInstructions } from '../../protocol/session.ts';
 
 // --- packages/fleet/src/lib/manifest.ts -------------------------------------------------------------------------
 
@@ -79,21 +78,6 @@ export function instructionDigest(text: string): string {
 declare const stateHomesBrand: unique symbol;
 
 // --- packages/daemon/src/lib/fleet/launch-environment.ts --------------------------------------------------------
-
-/**
- * The extra environment one account's launch is entitled to, keyed by the executable it runs.
- *
- * A PORT, so the two launch paths depend on the decision rather than on the store. `wrapper` is the
- * absolute published path a session record carries; the name is derived from it the one sanctioned
- * way, so an account is never located by a string somebody assembled.
- */
-interface AccountLaunchEnvironment {
-  /**
-   * Empty when this executable is not a published account, binds no secret, and — given the folder the
-   * pane starts in — that folder's project has signed in to none of its own MCP servers.
-   */
-  forWrapper(wrapper: string, cwd?: string): Promise<Readonly<Record<string, string>>>;
-}
 
 /**
  * THE SESSION WINS. Its own document carries the credential a task board issued it and any variable a

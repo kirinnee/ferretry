@@ -120,6 +120,8 @@ describe('the Review button and sheet', () => {
     expect(find('[data-review-open]').textContent).toBe('Review · 1 comment');
     await press(mounted, '[data-review-open]');
     await readyAs();
+    // Opening the sheet sends nothing.
+    expect(calls).toEqual([]);
     // Each verdict row is a 44 px target (the native radio alone is about 33 px at 390).
     for (const event of ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'])
       expect(find<HTMLInputElement>(`[data-review-event="${event}"]`).closest('label')?.className).toContain(
@@ -128,7 +130,10 @@ describe('the Review button and sheet', () => {
     expect(find('[data-review-held]').textContent).toContain('src/a.ts:10-12');
     expect(find('[data-review-held]').textContent).toContain('rename this');
     await choose('REQUEST_CHANGES');
+    // Choosing a verdict sends nothing either: only Submit does.
+    expect(calls).toEqual([]);
     await typeInto('[data-review-body]', 'Please look at the notes.');
+    expect(calls).toEqual([]);
     expect(submit().textContent).toBe('Submit review as @octo-fake');
     await interact(() => submit().click());
     await settleUntil(() => calls.length === 1, 'the review', interact);
