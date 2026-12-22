@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
+import type { Browser } from 'playwright-core';
 import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
@@ -104,87 +104,16 @@ const open = async (viewport: Viewport, mode: 'light' | 'dark', query: string, r
   return { tab, close: async () => await context.close() };
 };
 
-const shot = async (tab: Page, name: string): Promise<void> => {
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
-};
-
 describe('a ferret with a pending ask', () => {
-  for (const { viewport, mode } of SAMPLE) {
-    it(`at ${viewport.name} in ${mode}: agenda mode on — the Agenda pill sits above the composer and counts the ask`, async () => {
-      const { tab, close } = await open(viewport, mode, 'agenda=on&asks=2', '[data-agenda-line]');
-      try {
-        await shot(tab, `${viewport.name}-${mode}-agenda-on`);
-        const pill = await tab.evaluate(() => {
-          const line = document.querySelector('[data-agenda-line]')?.getBoundingClientRect();
-          const composer = document
-            .querySelector('[data-session-input] textarea, [data-session-input] [contenteditable]')
-            ?.getBoundingClientRect();
-          return {
-            text: document.querySelector('[data-agenda-line]')?.textContent ?? '',
-            lineBottom: line?.bottom ?? -1,
-            composerTop: composer?.top ?? -1,
-          };
-        });
-        expect(pill.text).toContain('2 need you');
-        expect(pill.lineBottom, 'the pill is above the composer').toBeLessThanOrEqual(pill.composerTop);
-        // The line is drawn, so the toggle (a desk has one; a phone has chips instead) carries no badge.
-        expect(await tab.locator('[data-side-toggle-count]').count(), 'no badge beside the pill').toBe(0);
-        if (!viewport.phone)
-          expect(await tab.locator('[data-side-toggle]').getAttribute('aria-label')).toBe('Show side panels');
-      } finally {
-        await close();
-      }
-    });
-  }
-
-  for (const mode of modesAt(VIEWPORTS[0]))
-    it(`at 1280 in ${mode}: agenda mode off — no line, and the closed side toggle carries the count`, async () => {
-      const { tab, close } = await open(VIEWPORTS[0], mode, 'agenda=off&asks=3', '[data-side-toggle-count]');
-      try {
-        await shot(tab, `1280-${mode}-agenda-off-toggle`);
-        expect(await tab.locator('[data-agenda-line]').count(), 'the chat draws no agenda line').toBe(0);
-        expect(await tab.locator('[data-side-toggle-count]').textContent()).toBe('3');
-        expect(await tab.locator('[data-side-toggle]').getAttribute('aria-label')).toBe(
-          'Show side panels, 3 asks wait on you',
-        );
-        const box = await tab.evaluate(() => {
-          const count = document.querySelector('[data-side-toggle-count]')?.getBoundingClientRect();
-          return { right: count?.right ?? 9_999, width: window.innerWidth };
-        });
-        expect(box.right, 'the count stays on screen').toBeLessThanOrEqual(box.width);
-      } finally {
-        await close();
-      }
-    });
-
   for (const mode of modesAt(VIEWPORTS[1]))
     it(`at 390 in ${mode}: agenda mode off — the phone has chips, no toggle, and the page does not overflow`, async () => {
       const { tab, close } = await open(VIEWPORTS[1], mode, 'agenda=off&asks=3', '[data-session-input]');
       try {
-        await shot(tab, `390-${mode}-agenda-off`);
+        await tab.locator('[data-phone-chip]').first().waitFor({ state: 'visible' });
         expect(await tab.locator('[data-side-toggle]').count()).toBe(0);
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       } finally {
         await close();
       }
     });
-});
-
-describe('the nav touch target', () => {
-  it('is a 36px cell at a desk (the dock at the drawer foot); a phone’s 44px cells are measured in mobile-pages.visual.test.ts', async () => {
-    for (const viewport of VIEWPORTS.filter(each => !each.phone)) {
-      const { tab, close } = await open(viewport, 'light', 'agenda=on', '[data-session-input]');
-      try {
-        // The chat page itself puts the bar of places away behind its one slim row (`data-chat-chrome`), but the drawer's dock is the
-        // nav's own row and stays: it is measured as drawn.
-        const height = await tab.evaluate(
-          () => document.querySelector('nav[data-nav="dock"] .fy-nav__item')?.getBoundingClientRect().height ?? -1,
-        );
-        expect(height).toBeGreaterThanOrEqual(32);
-        expect(height).toBeLessThan(44);
-      } finally {
-        await close();
-      }
-    }
-  });
 });

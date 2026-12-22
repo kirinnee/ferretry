@@ -45,6 +45,11 @@ describe('statusMark', () => {
     }
   });
 
+  it('names a status in words, never as its wire spelling', () => {
+    expect(statusMark(sessionView('s', { state: { status: 'rate_limited' } })).label).toBe('waiting — rate limited');
+    expect(statusMark(sessionView('s', { state: { status: 'kill_failed' } })).label).toBe('finished — kill failed');
+  });
+
   it('accents the two statuses that are asking a human for something', () => {
     expect(statusMark(sessionView('s', { state: { status: 'awaiting_user' } })).tone).toBe('accent');
     expect(statusMark(sessionView('s', { state: { status: 'awaiting_question' } })).tone).toBe('accent');
@@ -116,6 +121,23 @@ describe('StatusMark', () => {
     expect(wrapper.props.title).toBe(wrapper.props['aria-label']);
   });
 
+  it('keeps the outer box unrotated and 4px larger so a diamond does not move the row', () => {
+    const spans = render(<StatusMark view={sessionView('s')} size={10} />).root.findAllByType('span');
+
+    expect(spans[0]?.props.style).toEqual({ width: 14, height: 14 });
+    expect(spans[1]?.props.style).toEqual({ width: 10, height: 10 });
+    expect(spans[0]?.props.className).not.toContain('rotate-45');
+  });
+
+  it('draws the shape and the tone as classes, and hides the inner glyph from readers', () => {
+    const glyph = render(<StatusMark view={sessionView('s', { state: { status: 'waiting' } })} />).root.findAllByType(
+      'span',
+    )[1];
+
+    expect(glyph?.props['aria-hidden']).toBe(true);
+    expect(glyph?.props.className).toBe('block border rotate-45 rounded-[1px] bg-warn border-warn-border');
+  });
+
   it('breathes only for live work', () => {
     const live = render(<StatusMark view={sessionView('s', { state: { status: 'running' } })} />).root.findAllByType(
       'span',
@@ -127,6 +149,11 @@ describe('StatusMark', () => {
     )[1];
     expect(done?.props.className).not.toContain('kt-pulse');
     expect(done?.props.className).toBe('block border rounded-[1px] bg-ok border-ok-border');
+  });
+
+  it('appends caller classes to the wrapper', () => {
+    const wrapper = render(<StatusMark view={sessionView('s')} className="mr-2" />).root.findByType('span');
+    expect(wrapper.props.className).toBe('inline-flex shrink-0 items-center justify-center mr-2');
   });
 });
 

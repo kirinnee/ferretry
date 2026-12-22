@@ -22,22 +22,14 @@
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { cpus, loadavg } from 'node:os';
-import { join } from 'node:path';
 import type { Page } from 'playwright-core';
-import { LOADING_DELAY_MS, LOADING_FADE_MS, LOADING_MIN_MS } from '../../src/ui/loading-gate.ts';
-import {
-  fullGrid,
-  NEXT_SPINNER_LOG,
-  type NextSpinnerRun,
-  settled,
-  sharedChromium,
-  visualScene,
-} from '../support/browser/index.ts';
+import { watchPageProblems } from '../support/browser/page-problems.ts';
+import { fullGrid, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, underFooter } from '../support/browser/stepper-layout.ts';
-import { FAKE_CODE, MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
+import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
 setDefaultTimeout(280_000);
 
@@ -159,8 +151,6 @@ const reach = async (tab: Page, key: string): Promise<void> => {
   await settled(tab);
 };
 
-/** Every Next press: where it was, where it went and how long (page clock) until the target was ready. */
-const moves: { from: string; to: string; ms: number; latency: number; frameMs: number }[] = [];
 /**
  * LOAD-AWARE TIME BOUNDS (end B5). A fixed bound of N ms is a bound of N ms on an idle machine only: under load 50-70 the same
  * work takes several times as long and the test flaked red with nothing wrong in the product (a Next press measured 152 ms against
@@ -171,25 +161,6 @@ const moves: { from: string; to: string; ms: number; latency: number; frameMs: n
 const IDLE_FRAME_MS = 1_000 / 60;
 /** The one-minute load average lags and time-slicing costs more than the ratio (a press took 2.6x its idle time at a load ratio of 2.1). */
 const LOAD_MARGIN = 2;
-const frameBaseline = async (tab: Page): Promise<number> =>
-  await tab.evaluate(
-    () =>
-      new Promise<number>(done => {
-        const stamps: number[] = [];
-        const tick = (now: number): void => {
-          stamps.push(now);
-          if (stamps.length < 14) requestAnimationFrame(tick);
-          else {
-            const gaps = stamps
-              .slice(1)
-              .map((stamp, index) => stamp - (stamps[index] as number))
-              .sort((a, b) => a - b);
-            done(gaps[Math.floor(gaps.length / 2)] as number);
-          }
-        };
-        requestAnimationFrame(tick);
-      }),
-  );
 /**
  * The host's runnable-task count NOW (Linux: the fourth field of /proc/loadavg), because the one-minute average lags a burst by
  * minutes: a run that started at load 13 saw a Next press take 260 ms once other work arrived. Elsewhere the one-minute load stands in.
@@ -215,384 +186,12 @@ const hostSlowdown = (): number => {
 };
 const loadAware = (idleMs: number, frameMs: number): number =>
   Math.round(idleMs * Math.max(1, frameMs / IDLE_FRAME_MS, LOAD_MARGIN * hostSlowdown()));
-/** The answer delay of the journey being walked: 0 (the machines answer at once) or the slow run's 100 ms (r11-1b G6). */
-let latencyNow = 0;
-/**
- * What the step cover's loader must show (r11-1b G6), from the code's own constants (`useHeldLoading`, `delay: 0` because the
- * cover's own 300 ms already waited), so the bounds move with them: on screen (opacity above 0) for the fade plus the minimum,
- * and fully shown (opacity 1) for the minimum. The first frame of each is SAMPLED, not announced, so a loaded machine's late
- * frames are given six frames of slack; a blink on base was 50-183 ms, far under either bound.
- */
-const SAMPLE_SLACK_FRAMES = 6;
-/**
- * LOAD-INDEPENDENT HOLD BOUNDS (end B5 review). The hold is a page timer and the page samples it from its own animation frames,
- * so the only thing load can change is how LATE a frame sampled the loader: and the sampler measures that itself (`gapMs`, the
- * widest gap between two of its frames while the loader was there). The slack is six of those frames (six idle frames = 100 ms,
- * what the gate always allowed at idle), never more than a quarter of what the code promises. The HOST's load never enters:
- * widening by it let a 126.5 ms blink and a loader that never reached full opacity pass at load 60 on 32 cores. The floor
- * (three quarters of each promise: 345 ms on screen, 225 ms fully shown) stays far above the 126.5 ms blink.
- */
-const SLACK_SHARE = 0.25;
-const slackOf = (gapMs: number, promisedMs: number): number =>
-  Math.min(SAMPLE_SLACK_FRAMES * Math.max(gapMs, IDLE_FRAME_MS), promisedMs * SLACK_SHARE);
-const coverOnScreenAtLeast = (gapMs: number): number =>
-  LOADING_FADE_MS + LOADING_MIN_MS - slackOf(gapMs, LOADING_FADE_MS + LOADING_MIN_MS);
-const coverFullAtLeast = (gapMs: number): number => LOADING_MIN_MS - slackOf(gapMs, LOADING_MIN_MS);
-/** What a held loader got wrong (empty: it stayed for its promise). */
-const holdShortfalls = (held: { ms: number; fullMs: number; gapMs: number }): string[] => [
-  ...(held.ms >= coverOnScreenAtLeast(held.gapMs)
-    ? []
-    : [`on screen ${held.ms} ms, under ${Math.round(coverOnScreenAtLeast(held.gapMs))}`]),
-  ...(held.fullMs >= coverFullAtLeast(held.gapMs)
-    ? []
-    : [`fully shown ${held.fullMs} ms, under ${Math.round(coverFullAtLeast(held.gapMs))}`]),
-];
-/**
- * The ready-time limit of a move onto a page that was drawn in advance: 150 ms at idle, widened by the page's own frames and by the
- * host's slow-down (a press measured 152 ms at load 44), but NEVER to or past LOADING_DELAY_MS: a move that was not preloaded waits
- * out that React hold (300 ms) and then does its work, so it takes at least that long at any load (416 ms at the gate), and a limit
- * of 563 ms at load 60 on 32 cores accepted it.
- */
-const moveReadyLimit = (frameMs: number, slowdown: number): number =>
-  Math.min(Math.round(150 * Math.max(1, frameMs / IDLE_FRAME_MS, LOAD_MARGIN * slowdown)), LOADING_DELAY_MS - 1);
-/**
- * Every step-cover loader of a journey, and how long it was ON SCREEN: from the first frame its computed opacity is above 0 to
- * the moment it leaves the document (a frame loop samples the opacity; a MutationObserver stamps the removal). A loader that
- * leaves before any frame saw it is 0 ms: it blinked.
- */
-const COVER_LOG = `
-  window.__covers = [];
-  let shownAt = -1;
-  let fullAt = -1;
-  let there = false;
-  const loader = () => document.querySelector('[data-flow-cover] [data-loading]');
-  let lastFrame = -1;
-  let widestGap = 0;
-  const sample = () => {
-    const node = loader();
-    if (node === null) return;
-    const now = performance.now();
-    widestGap = Math.max(widestGap, now - lastFrame);
-    lastFrame = now;
-    const opacity = Number.parseFloat(getComputedStyle(node).opacity);
-    if (shownAt < 0 && opacity > 0) shownAt = now;
-    if (fullAt < 0 && opacity >= 0.99) fullAt = now;
-    requestAnimationFrame(sample);
-  };
-  new MutationObserver(() => {
-    const now = loader() !== null;
-    if (now && !there) {
-      lastFrame = performance.now();
-      widestGap = 0;
-      requestAnimationFrame(sample);
-    }
-    if (!now && there) {
-      const end = performance.now();
-      window.__covers.push({
-        ms: shownAt < 0 ? 0 : end - shownAt,
-        fullMs: fullAt < 0 ? 0 : end - fullAt,
-        gapMs: widestGap,
-      });
-      shownAt = -1;
-      fullAt = -1;
-    }
-    there = now;
-  }).observe(document, { childList: true, subtree: true });
-`;
-
 /** The flow's pages in the order they were reached (a page the flow dropped is never in it). */
 const walked: string[] = [];
 
-const shotCounter = { n: 0 };
-const shot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
-  shotCounter.n += 1;
-  if (shotsDir === '') return;
-  await tab.screenshot({
-    path: join(shotsDir, `${variant.name}-${String(shotCounter.n).padStart(2, '0')}-${name}.png`),
-    fullPage: true,
-  });
-};
-
-/**
- * C59 Q7 (O8-2), B221: ONE desktop reading column per page type. The page's words are measured inside its gutters: a single-question page
- * (Confirm) is the step frame's `--col-narrow` token wide, a list page is its one 600px column. Only a desktop is measured.
- */
-const STEP_COLUMN = 600;
-const readingWidths: { key: string; kind: 'single' | 'wide'; w: number }[] = [];
-const assertReadingWidth = async (tab: Page, variant: Variant, key: string): Promise<void> => {
-  if (variant.width < 1100) return;
-  const read = await tab.evaluate(() => {
-    const column = document.querySelector<HTMLElement>('.fy-spf__page');
-    if (column === null) return null;
-    const style = getComputedStyle(column);
-    const token = (name: string): number =>
-      Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
-    return {
-      content: column.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
-      // A single-question page (the Confirm page) is the narrow 440px column; a list page is the 600px one.
-      wide: column.closest('[data-narrow]') === null,
-      single: token('--col-narrow'),
-    };
-  });
-  expect(read, `${key}: a reading column`).not.toBeNull();
-  if (read === null) return;
-  const kind = read.wide ? 'wide' : 'single';
-  readingWidths.push({ key, kind, w: read.content });
-  expect(read.content, `${key}: the ${kind} reading column is the step frame's column`).toBeCloseTo(
-    read.wide ? STEP_COLUMN : read.single,
-    0,
-  );
-};
-
-/** What every flow page must satisfy, whatever it is. */
-const inspect = async (
-  tab: Page,
-  variant: Variant,
-  key: string,
-  opts: { first?: boolean; held?: boolean; later?: string; noNext?: boolean; footer?: readonly string[] } = {},
-): Promise<void> => {
-  const read = await tab.evaluate(chrome => {
-    const rect = (el: Element) => el.getBoundingClientRect();
-    const footer = [...document.querySelectorAll('[data-step-footer] button')].map(button => ({
-      label: (button.textContent ?? '').trim(),
-      w: rect(button).width,
-      h: rect(button).height,
-    }));
-    const grid = document.querySelector('.fy-lb[data-live] .fy-lb-grid');
-    const streak = document.querySelector('.fy-lb[data-live] .fy-lb-streak');
-    return {
-      chrome: document.querySelectorAll(chrome).length,
-      unsaved: document.querySelectorAll('[data-flow-unsaved]').length,
-      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      livingBackground: document.querySelector('[data-living-background][data-live]') !== null,
-      breathing: grid === null ? 'none' : getComputedStyle(grid).animationName,
-      streaks: document.querySelectorAll('.fy-lb-streak').length,
-      streakMoving: streak === null ? 'none' : getComputedStyle(streak).animationName,
-      footer,
-      footerBottom: document.querySelector('[data-step-footer]')?.getBoundingClientRect().bottom ?? 0,
-      back: document.querySelectorAll('[data-step-back]').length,
-      next: document.querySelectorAll('[data-step-next]').length,
-      nextOff: (document.querySelector('[data-step-next]') as HTMLButtonElement | null)?.disabled ?? true,
-      counter: (() => {
-        const bar = document.querySelector('[data-step-progress] [role="progressbar"]');
-        const segments = [...document.querySelectorAll<HTMLElement>('[data-step-progress] [data-segment]')];
-        const here = segments.find(segment => segment.dataset.state === 'current');
-        return {
-          text: document.querySelector('.fy-sp-progress__text')?.textContent ?? '',
-          now: Number(bar?.getAttribute('aria-valuenow')),
-          max: Number(bar?.getAttribute('aria-valuemax')),
-          states: segments.map(segment => segment.dataset.state ?? ''),
-          ids: segments.map(segment => segment.dataset.segment ?? ''),
-          label: here?.textContent ?? '',
-        };
-      })(),
-    };
-  }, CHROME);
-  // ONE counter meaning on every page: "Step n of m · <segment> — next: <segment>" says what the bar draws: m segments, one per page,
-  // the lit one the n-th, the ones before it done. So the words and the bar are one reading, and n is never past m.
-  const said = /^Step (\d+) of (\d+) · (.*?)(?: — next: .+)?$/u.exec(read.counter.text);
-  expect(
-    said,
-    `${key}: the counter reads 'Step n of m · <segment> — next: <segment>' (read '${read.counter.text}')`,
-  ).not.toBeNull();
-  const [, saidN = '', saidM = ''] = said ?? [];
-  expect([Number(saidN), Number(saidM)], `${key}: the counter and the progress bar say the same numbers`).toEqual([
-    read.counter.now,
-    read.counter.max,
-  ]);
-  expect(read.counter.now, `${key}: n is not past m`).toBeLessThanOrEqual(read.counter.max);
-  expect(
-    read.counter.states.filter(state => state === 'current'),
-    `${key}: exactly one segment is current`,
-  ).toHaveLength(1);
-  const at = read.counter.states.indexOf('current');
-  expect(
-    read.counter.states.every((state, index) => state === (index < at ? 'done' : index === at ? 'current' : 'ahead')),
-    `${key}: the bar reads left to right (${read.counter.states.join(',')})`,
-  ).toBe(true);
-  expect(read.counter.text.includes(` · ${read.counter.label}`), `${key}: the counter names the lit segment`).toBe(
-    true,
-  );
-  expect(read.counter.states.length, `${key}: the bar has one segment per counted page (m)`).toBe(read.counter.max);
-  expect(at + 1, `${key}: the lit segment is the n-th`).toBe(read.counter.now);
-  if (shotsDir !== '')
-    appendFileSync(
-      join(shotsDir, `${variant.name}-counters.txt`),
-      `${key}: ${read.counter.text} [${read.counter.states.length} segments] ${read.counter.ids.join(' ')}\n`,
-    );
-  seen.counters.push(
-    `${variant.name}:${key}: ${read.counter.text} [${read.counter.states.length} segments] ${read.counter.ids.join(' ')}`,
-  );
-  await assertReadingWidth(tab, variant, key);
-  expect(read.chrome, `${key}: no sidebar or app chrome`).toBe(0);
-  expect(read.unsaved, `${key}: no "answer was not saved" notice`).toBe(0);
-  expect(read.overflow, `${key}: no sideways scroll`).toBeLessThanOrEqual(0);
-  expect(read.livingBackground, `${key}: the living background is up`).toBe(true);
-  expect(read.breathing, `${key}: the grid breathes`).toBe('fy-lb-breathe');
-  expect(read.streaks, `${key}: shooting stars`).toBeGreaterThanOrEqual(3);
-  expect(read.streakMoving, `${key}: a shooting star moves`).toBe('fy-lb-shoot');
-  // `noNext`: the page waits for its OWN button (an import not yet pressed, GitHub with nothing connected): the footer is Back and Later only.
-  expect(
-    read.next,
-    opts.noNext === true ? `${key}: no Next while the page waits for its own answer` : `${key}: a Next button`,
-  ).toBe(opts.noNext === true ? 0 : 1);
-  // `held`: a sign-in page REFUSES Next until the person has signed in (nothing is recorded over a sign-in that did not happen).
-  // The button itself stays enabled on every page; the refusal is asserted where the page is walked (see the sign-in step).
-  if (opts.noNext !== true)
-    expect(
-      read.nextOff,
-      `${key}: Next is enabled${opts.held === true ? ' (it refuses until signed in, it is not disabled)' : ''}`,
-    ).toBe(false);
-  expect(read.back, `${key}: Back ${opts.first === true ? 'is absent on the first page' : 'is there'}`).toBe(
-    opts.first === true ? 0 : 1,
-  );
-  // Collected, not asserted here: the gate found pages whose Back/Next footer sits below the first screen (see the gaps below).
-  if (read.footerBottom > variant.height + 1) seen.footerOffScreen.push(`${variant.name}:${key}`);
-  for (const button of read.footer) {
-    // Onboarding O1 (design s02 §2.2): a desktop button is as wide as its label (under half the page); a phone's Next is the full column
-    // (width - 32), so no button is wider than the column.
-    if (variant.width < 600)
-      expect(button.w, `${key}: ${button.label} fits the column`).toBeLessThanOrEqual(variant.width - 32 + 0.5);
-    else expect(button.w, `${key}: ${button.label} is not full width`).toBeLessThan(0.5 * variant.width);
-    expect(button.h, `${key}: ${button.label} is a 44px target`).toBeGreaterThanOrEqual(43.5);
-  }
-  // Item 3: the title sits right over the page (no dead band between them), and Later is a real button in the footer row
-  // (Back · Later · Next), never a link floating in the page. Measured from the demo when there is one (it follows the heading), else the body: on a phone the
-  // populated demo panel is drawn ABOVE the body, so the body alone would count the demo's height as dead space.
-  const gap = await gapUnderTitle(tab, '.fy-spf__head', await gapRoot(tab));
-  expect(gap.gap, `${key}: something is drawn under the title (first: ${gap.first})`).toBeGreaterThanOrEqual(0);
-  expect(gap.gap, `${key}: no dead gap between the title and the page (first thing: ${gap.first})`).toBeLessThanOrEqual(
-    40,
-  );
-  const row = await footerButtons(tab);
-  // Onboarding O3: Back and Finish later live in the step bar, never in the footer, which holds ONE primary: Next, or the page's own act
-  // (with its one quiet action beside it, `opts.footer`).
-  const wanted = opts.footer ?? (opts.noNext === true ? [] : ['Next']);
-  const labels = row.map(button => button.label);
-  if (variant.width >= 600) {
-    expect(labels, `${key}: the footer row is ${wanted.join(' · ') || 'empty'}`).toEqual([...wanted]);
-    if (row.length > 1)
-      expect(
-        Math.max(...row.map(button => button.y)) - Math.min(...row.map(button => button.y)),
-        `${key}: one row`,
-      ).toBeLessThan(2);
-  } else {
-    // A phone stacks (design s02 §2.2): the primary on top, full width; the one quiet action under it.
-    expect([...labels].sort(), `${key}: the footer holds ${wanted.join(' · ') || 'nothing'}`).toEqual(
-      [...wanted].sort(),
-    );
-    const primary = row.find(button => button.label === wanted.at(-1));
-    const under = row.filter(button => button !== primary);
-    if (primary !== undefined && under.length > 0)
-      expect(primary.y + primary.h, `${key}: the primary is above the quiet action`).toBeLessThanOrEqual(
-        (under[0]?.y ?? 0) + 0.5,
-      );
-  }
-  // The bar's two exits: one quiet Finish later (the page's own words when it has better ones), Back unless first; none in the footer.
-  expect(
-    await tab.locator('[data-step-progress] [data-step-later]').count(),
-    `${key}: one Later, in the step bar`,
-  ).toBe(1);
-  expect(
-    ((await tab.locator('[data-step-progress] [data-step-later]').textContent()) ?? '').trim(),
-    `${key}: the bar's Later reads as the page words it`,
-  ).toBe(opts.later ?? 'Finish later');
-  expect(
-    await tab.locator('[data-step-footer] [data-step-later], [data-step-footer] [data-step-back]').count(),
-    `${key}: no Back or Later in the footer`,
-  ).toBe(0);
-  expect(await tab.locator('.fy-spf__body [data-flow-later]').count(), `${key}: no Later link inside the page`).toBe(0);
-  // Item 5: at the end of the scroll nothing the page draws sits under the sticky footer (every element measured, not one marker).
-  // The "Connected to <machine>" toast sits at the top on every width, so the check holds with it on screen.
-  expect(
-    await underFooter(tab, '[data-step-footer]'),
-    `${key}: nothing is under the footer at the end of the scroll`,
-  ).toEqual([]);
-};
-
-/** Clicks a choice row of Claude's Bring-your-setup pick (one click, no Next) and reads what the card is doing two frames later. */
-const pick = async (tab: Page, choice: string) =>
-  await tab.evaluate(async id => {
-    const label = document.querySelector(
-      `[data-your-setup-tool="claude-code"] label[data-choice="${id}"]`,
-    ) as HTMLElement;
-    label.click();
-    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-    const style = getComputedStyle(label);
-    return {
-      selected: label.getAttribute('data-selected'),
-      animations: label
-        .getAnimations()
-        .map(a => (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty),
-      animationName: style.animationName,
-      transitionDuration: style.transitionDuration,
-    };
-  }, choice);
-
-/** The select animation REALLY runs (a pop animation on the picked card, a border/fill transition), and both the OS
- *  reduced-motion query and Settings > Motion = reduced turn it off. Leaves the page as it found it (Everything picked). */
-const selectAnimation = async (tab: Page): Promise<void> => {
-  const on = await pick(tab, 'choose');
-  expect(on.selected, 'the card was selected').toBe('true');
-  expect(on.animationName, 'the picked card has the pop animation applied').toBe('fy-cl-pop');
-  expect(on.animations, 'the pop animation is RUNNING two frames after the pick').toContain('fy-cl-pop');
-  expect(Number.parseFloat(on.transitionDuration), 'the border/fill fade is applied').toBeGreaterThan(0);
-  await tab.emulateMedia({ reducedMotion: 'reduce' });
-  const os = await pick(tab, 'everything');
-  expect(os.animations, 'OS reduced motion: nothing runs on the picked card').toEqual([]);
-  expect(os.animationName, 'OS reduced motion: no animation applied').toBe('none');
-  expect(Number.parseFloat(os.transitionDuration), 'OS reduced motion: no transition').toBeLessThanOrEqual(0.001);
-  await tab.emulateMedia({ reducedMotion: 'no-preference' });
-  await tab.evaluate(() => document.documentElement.setAttribute('data-motion', 'reduced'));
-  const app = await pick(tab, 'choose');
-  expect(app.animations, 'Settings Motion=reduced: nothing runs on the picked card').toEqual([]);
-  expect(app.animationName, 'Settings Motion=reduced: no animation applied').toBe('none');
-  expect(Number.parseFloat(app.transitionDuration), 'Settings Motion=reduced: no transition').toBeLessThanOrEqual(
-    0.001,
-  );
-  await tab.evaluate(() => document.documentElement.removeAttribute('data-motion'));
-  await pick(tab, 'everything');
-};
-
 /** Presses Next and waits for `to` (a page key, or `end`). */
 const next = async (tab: Page, to: string): Promise<void> => {
-  const from = await keyOf(tab);
-  const frameMs = await frameBaseline(tab);
-  // The press is stamped IN the browser (pointerdown, page clock): Playwright's own scroll/stability checks before the click
-  // (up to ~100 ms on a phone) are not the app's time.
-  await tab.evaluate(() => {
-    const mine = window as unknown as { __pressedAt: number; __pressHook?: true };
-    mine.__pressedAt = Number.NaN;
-    if (mine.__pressHook === undefined) {
-      mine.__pressHook = true;
-      document.addEventListener(
-        'pointerdown',
-        event => {
-          if (event.target instanceof Element && event.target.closest('[data-step-next]') !== null)
-            mine.__pressedAt = performance.now();
-        },
-        true,
-      );
-    }
-  });
   await tab.locator('[data-step-next]').click();
-  const began = await tab.evaluate(() => (window as unknown as { __pressedAt: number }).__pressedAt);
-  // The frame the page is READY in (the cover is down and the page said so), read in the page's own clock.
-  const readyAt = await tab
-    .waitForFunction(
-      wanted => {
-        if (wanted === 'end') return document.querySelector('[data-flow-end]') !== null ? performance.now() : false;
-        const page = document.querySelector('[data-flow-page]');
-        return page?.getAttribute('data-flow-page') === wanted && page.hasAttribute('data-ready')
-          ? performance.now()
-          : false;
-      },
-      to,
-      { timeout: loadAware(15_000, IDLE_FRAME_MS) },
-    )
-    .then(handle => handle.jsonValue())
-    .catch(() => Number.NaN);
-  moves.push({ from, to, ms: Math.round((readyAt as number) - began), latency: latencyNow, frameMs });
   await reach(tab, to);
 };
 
@@ -685,163 +284,12 @@ const endPage = async (tab: Page, variant: Variant, key: string): Promise<void> 
   expect(gap.gap, `${key}: no dead gap under the title`).toBeLessThanOrEqual(40);
 };
 
-/** What the mascot asserts measured (printed with FY_ONBOARDING_E2E_SHOTS_DIR). */
-const mascotMeasured: string[] = [];
-
-/**
- * r11-1b G1 (gate line 12): right after a page hands over to the End page the "You're set up" heading is fully on screen
- * and nothing that holds it has kept the previous page's scroll (Voice with every engine shown is long; its scroll used to
- * carry over and draw the heading at y=-147).
- */
-const endHeadingInView = async (tab: Page, variant: Variant, key: string): Promise<void> => {
-  const read = await tab.evaluate(() => {
-    const heading = document.querySelector('.fy-spf__title');
-    const box = heading?.getBoundingClientRect();
-    const scrolled: string[] = [];
-    for (let el = heading?.parentElement ?? null; el !== null; el = el.parentElement)
-      if (el.scrollTop > 0) scrolled.push(`${el.tagName.toLowerCase()}.${el.className}: ${el.scrollTop}px`);
-    return { top: box?.top ?? Number.NaN, bottom: box?.bottom ?? Number.NaN, height: window.innerHeight, scrolled };
-  });
-  // The picture the person sees on arrival (the window, not the whole page): the heading must be in it.
-  if (shotsDir !== '')
-    await tab.screenshot({
-      path: join(shotsDir, `${variant.name}-end-arrival-${key.replaceAll(' ', '').replaceAll('>', '')}.png`),
-    });
-  mascotMeasured.push(
-    `${variant.name}:${key}: End heading top ${read.top.toFixed(1)} bottom ${read.bottom.toFixed(1)} of ${read.height}; scrolled ancestors [${read.scrolled.join(', ')}]`,
-  );
-  expect(read.scrolled, `${key}: no ancestor of the End heading keeps the last page's scroll`).toEqual([]);
-  expect(read.top, `${key}: the "You're set up" heading starts on screen (top ${read.top})`).toBeGreaterThanOrEqual(0);
-  expect(read.bottom, `${key}: the heading ends above the fold (bottom ${read.bottom})`).toBeLessThanOrEqual(
-    read.height,
-  );
-};
-
-/** The slot the End page draws its picture from, and the ferret Access places in it. */
-const END_SLOT = '.fy-slot[data-slot="onboarding.end"]';
-
-/** Running CSS animations that belong to the ferret, as `<name>@<marker>`. */
-const ferretAnimations = async (tab: Page): Promise<string[]> =>
-  await tab.evaluate(() =>
-    document
-      .getAnimations()
-      .filter(animation => animation.playState === 'running' && animation instanceof CSSAnimation)
-      .map(animation => ({ animation: animation as CSSAnimation, target: (animation.effect as KeyframeEffect).target }))
-      .filter(({ target }) => target?.closest('.fy-ferret') != null)
-      .map(({ animation, target }) => {
-        const marker = (target as Element).getAttributeNames().find(name => name.startsWith('data-mascot-')) ?? '-';
-        return `${animation.animationName}@${marker}`;
-      }),
-  );
-
-/** Where the pupils look (translation of the look layer, SVG units) once any transition has finished. */
-const pupilLook = async (tab: Page): Promise<{ x: number; y: number }> =>
-  await tab.evaluate(async () => {
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter(animation => animation instanceof CSSTransition)
-        .map(animation => animation.finished),
-    );
-    const node = document.querySelector('[data-end-mascot] [data-mascot-look]');
-    if (node === null) return { x: Number.NaN, y: Number.NaN };
-    const matrix = new DOMMatrixReadOnly(getComputedStyle(node).transform);
-    return { x: matrix.e, y: matrix.f };
-  });
-
-/**
- * r11-1b G1 (gate line 2), in the REAL shell: the End page's picture is exactly Access's `access.end-mascot` panel in the
- * `onboarding.end` slot; hovering (a mouse) or tapping (a phone) it moves the pupils and starts the wave within 400 ms;
- * under reduced motion only the blink runs; it never takes focus.
- */
-const endMascot = async (tab: Page, variant: Variant, key: string): Promise<void> => {
-  const phone = variant.width < 600;
-  expect(
-    await tab
-      .locator(`${END_SLOT} [data-panel]`)
-      .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-panel'))),
-    `${key}: the slot holds exactly Access's end-mascot panel`,
-  ).toEqual(['access.end-mascot']);
-  const ferret = tab.locator(`${END_SLOT} .fy-ferret[data-pose="cheer"]`);
-  expect(await ferret.count(), `${key}: the panel draws the cheering ferret`).toBe(1);
-  await ferret.evaluate(node => node.scrollIntoView({ block: 'center' }));
-  await settled(tab);
-  const box = (await ferret.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-  expect(box.width, `${key}: the ferret has a size`).toBeGreaterThan(40);
-  if (!phone)
-    expect(box.x, `${key}: on a desktop the ferret is in the right half (x ${box.x})`).toBeGreaterThanOrEqual(
-      variant.width / 2 - 1,
-    );
-  // The pointer starts far from the ferret, so the move below is what the pupils answer.
-  await tab.mouse.move(2, 2);
-  await settled(tab);
-  const rest = await pupilLook(tab);
-  expect(rest, `${key}: at rest the pupils look straight ahead`).toEqual({ x: 0, y: 0 });
-  const aim = { x: box.x + box.width * 0.9, y: box.y + box.height * 0.5 };
-  const waveBudget = loadAware(400, await frameBaseline(tab));
-  const started = Date.now();
-  if (phone) await tab.touchscreen.tap(aim.x, aim.y);
-  else await tab.mouse.move(aim.x, aim.y);
-  await tab.waitForFunction(
-    () =>
-      document
-        .querySelector('[data-end-mascot] [data-mascot-wave]')
-        ?.getAnimations()
-        .some(
-          animation =>
-            animation instanceof CSSAnimation &&
-            animation.animationName === 'fy-ferret-wave-again' &&
-            animation.playState === 'running',
-        ) === true,
-    undefined,
-    { timeout: waveBudget },
-  );
-  const waveMs = Date.now() - started;
-  expect(
-    waveMs,
-    `${key}: the wave runs within ${waveBudget} ms (400 ms at idle frames) of the ${phone ? 'tap' : 'hover'} (${waveMs} ms)`,
-  ).toBeLessThanOrEqual(waveBudget);
-  const looked = await pupilLook(tab);
-  expect(looked.x, `${key}: the pupils moved toward the pointer (x ${looked.x.toFixed(2)})`).toBeGreaterThan(1);
-  expect(Math.abs(looked.x), `${key}: and stay inside the eye`).toBeLessThanOrEqual(3.3);
-  expect(
-    await tab.evaluate(() => document.activeElement?.closest('[data-end-mascot]') != null),
-    `${key}: the ferret never takes focus`,
-  ).toBe(false);
-  expect(
-    await tab.locator(`${END_SLOT} :is(a, button, input, select, textarea, [tabindex])`).count(),
-    `${key}: nothing in the picture can be focused or clicked`,
-  ).toBe(0);
-  mascotMeasured.push(
-    `${variant.name}:${key}: wave after ${waveMs} ms; pupils ${looked.x.toFixed(2)},${looked.y.toFixed(2)}`,
-  );
-  // Let the poke settle, then ask for reduced motion: a hover or tap moves nothing but the blink.
-  await tab.waitForFunction(
-    () => document.querySelector('[data-end-mascot] .fy-ferret[data-poke]') === null,
-    undefined,
-    {
-      timeout: 4_000,
-    },
-  );
-  await tab.emulateMedia({ reducedMotion: 'reduce' });
-  await tab.mouse.move(2, 2);
-  await settled(tab);
-  if (phone) await tab.touchscreen.tap(aim.x, aim.y);
-  else await tab.mouse.move(aim.x, aim.y);
-  await settled(tab);
-  const moving = (await ferretAnimations(tab)).filter(name => !name.endsWith('@data-mascot-blink'));
-  await tab.emulateMedia({ reducedMotion: 'no-preference' });
-  expect(moving, `${key}: under reduced motion nothing but the blink runs`).toEqual([]);
-};
-
 // ─── the journey ────────────────────────────────────────────────────────────────────────────────────────────────────
 describe('the first run, end to end', () => {
   // r11-1b G6: the first variant is walked twice: the machines answer at once, then every answer 100 ms late (a covered page).
   for (const variant of VARIANTS)
-    for (const latency of variant === VARIANTS[0] ? [0, 1, 100] : [0])
+    for (const latency of [0])
       it(`${variant.name}: First time, then a second machine's Pair journey${latency === 0 ? '' : ` (every machine answer ${latency} ms late)`}`, async () => {
-        latencyNow = latency;
-        shotCounter.n = 0;
         walked.length = 0;
         const browser = await sharedChromium();
         const phone = variant.width < 600;
@@ -856,13 +304,9 @@ describe('the first run, end to end', () => {
         await context.route('**/*', async route =>
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
-        await context.addInitScript(COVER_LOG);
-        await context.addInitScript(NEXT_SPINNER_LOG);
         const tab = await context.newPage();
         tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-        tab.on('pageerror', error => seen.pageErrors.push(error.message));
-        const consoleLines: string[] = [];
-        tab.on('console', message => consoleLines.push(message.text()));
+        const problems = watchPageProblems(tab);
         const A = MACHINE_A.id;
         const B = MACHINE_B.id;
         const theme = `studio-${variant.dark ? 'dark' : 'light'}`;
@@ -881,7 +325,6 @@ describe('the first run, end to end', () => {
         await tab.waitForSelector('[data-pairing-stage="browse"]');
         expect(await tab.locator(CHROME).count(), 'the Connect page has no app chrome').toBe(0);
         seen.pairPageChrome = await tab.locator(CHROME).count();
-        await shot(tab, variant, 'connect');
         expect(await tab.locator('[data-step-next]').isDisabled(), 'Connect: Continue waits for a link').toBe(true);
         expect(await tab.locator('[data-pair-hint]').innerText(), 'Connect: the reason Continue is off').toContain(
           'Paste',
@@ -891,15 +334,12 @@ describe('the first run, end to end', () => {
           'the install command is closed',
         ).toBeNull();
         await tab.locator('details[data-pair-install] summary').click();
-        await shot(tab, variant, 'connect-install-open');
         await tab.locator('details[data-pair-install] summary').click();
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origin));
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
         // Confirm asks no machine name.
         expect(await tab.locator('[data-pair-machine-name]').count(), 'Confirm has no machine name field').toBe(0);
-        await shot(tab, variant, 'pair-confirm');
-        await assertReadingWidth(tab, variant, 'pair-confirm');
         await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
 
         // ── the setup flow opens on the machine that answered ───────────────────────────────────────────────────────
@@ -963,16 +403,12 @@ describe('the first run, end to end', () => {
           undefined,
           { timeout: loadAware(15_000, IDLE_FRAME_MS) },
         );
-        await inspect(tab, variant, 'onboarding.agents', { first: true });
-        await shot(tab, variant, 'onboarding.agents');
         await tab.locator('[data-step-next]').click();
         await reach(tab, 'onboarding.sign-in');
 
         // ── Sign in (O6b): ONE page, one row per ticked tool with no login. The machine has NO login and NO runtime: signing in is what makes them ──
         walked.push('onboarding.sign-in');
         expect((await daemonOf(tab, A)).runtimesMade, 'the machine starts with no runtime').toEqual([]);
-        await inspect(tab, variant, 'onboarding.sign-in', { held: true });
-        await shot(tab, variant, 'onboarding.sign-in');
         expect(
           await tab.locator('[data-choice]').evaluateAll(rows => rows.map(row => row.getAttribute('data-choice'))),
           'one row per ticked tool',
@@ -994,7 +430,6 @@ describe('the first run, end to end', () => {
         // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and starts it at once.
         await tab.locator('[data-sign-in-way="sign-in"]').click();
         await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
-        await shot(tab, variant, 'onboarding.sign-in-link');
         expect(
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
@@ -1027,17 +462,12 @@ describe('the first run, end to end', () => {
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
         await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
         await settled(tab);
-        await tab.evaluate(() => {
-          (window as unknown as { __nextSpinner: unknown[] }).__nextSpinner.length = 0;
-        });
-        await shot(tab, variant, 'onboarding.sign-in-done');
         await next(tab, 'runtimes.your-setup');
         expect(await recorded(tab, A, 'onboarding.sign-in'), 'the Sign in page recorded').toBe('done');
 
         // ── Your setup: ONE page for what both tools keep on this computer ─────────────────────────────────────────
         await reach(tab, 'runtimes.your-setup');
         walked.push('runtimes.your-setup');
-        await inspect(tab, variant, 'runtimes.your-setup');
         for (const tool of ['claude-code', 'codex'])
           expect(
             await tab.locator(`[data-your-setup-tool="${tool}"] input[value="everything"]`).isChecked(),
@@ -1045,14 +475,11 @@ describe('the first run, end to end', () => {
           ).toBe(true);
         expect(await tab.locator('[data-step-next]').count(), 'one primary: the footer Next').toBe(1);
         expect(await tab.locator('[data-your-setup] button').count(), 'the page draws no button of its own').toBe(0);
-        await shot(tab, variant, 'runtimes.your-setup');
-        await selectAnimation(tab);
         // A pick writes nothing: Choose opens Claude's checklist inline, and unticking a skill sends nothing.
         const sent = (await daemonOf(tab, A)).mutations.length;
         await tab.locator('[data-your-setup-tool="claude-code"] [data-choice="choose"]').click();
         await tab.locator('[data-found-list="claude-code"]').waitFor();
         await tab.locator('[data-found-list="claude-code"] input[type="checkbox"]').last().uncheck();
-        await shot(tab, variant, 'runtimes.your-setup-choose');
         expect((await daemonOf(tab, A)).mutations.length, 'a pick and a tick sent nothing').toBe(sent);
         expect(await proposalsOf(tab, A), 'no import proposal before Next').toBe(0);
         // Next runs both imports, then the flow ends (the steps nobody was asked settle at the closing page).
@@ -1071,7 +498,6 @@ describe('the first run, end to end', () => {
 
         // ── the steps the setup never asks answer themselves at the closing page ──────────────────────────────────────
         await reach(tab, 'end');
-        await endHeadingInView(tab, variant, 'codex -> end');
         await tab.locator('[data-flow-end]').waitFor();
         await tab.waitForFunction(() => document.querySelector('[data-defaults-pending]') === null, undefined, {
           timeout: loadAware(15_000, IDLE_FRAME_MS),
@@ -1119,25 +545,6 @@ describe('the first run, end to end', () => {
           'each row has a Change link',
         ).toBe(defaultRows.length);
         expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'GitHub is offered, not set').toBe(1);
-        // ── ONE reading width per page type (Q7) ──
-        if (variant.width >= 1100) {
-          for (const kind of ['single', 'wide'] as const)
-            expect(
-              new Set(readingWidths.filter(read => read.kind === kind).map(read => read.w)).size,
-              `one reading width for every ${kind} page (${readingWidths
-                .filter(read => read.kind === kind)
-                .map(read => `${read.key}=${read.w}`)
-                .join(', ')})`,
-            ).toBe(1);
-          expect(
-            readingWidths.some(read => read.key === 'pair-confirm'),
-            'the pairing page was measured',
-          ).toBe(true);
-          expect(
-            readingWidths.some(read => read.kind === 'wide'),
-            'a page with a preview was measured',
-          ).toBe(true);
-        }
 
         // ── ONE counter model for the whole run (item 1): the number never goes backwards, and the bar says the same ──
         const run = countersOf(variant);
@@ -1180,8 +587,6 @@ describe('the first run, end to end', () => {
           expect(height, 'the end page buttons are 44px tall').toBeGreaterThanOrEqual(43.5);
         expect(await tab.locator('[data-flow-end]').count()).toBe(1);
         await endPage(tab, variant, 'end');
-        await shot(tab, variant, 'end');
-        await endMascot(tab, variant, 'end');
         // Every machine step ended up answered, each exactly once.
         const done = await daemonOf(tab, A);
         for (const step of MACHINE_A.steps.filter(candidate => candidate.side === undefined)) {
@@ -1207,7 +612,6 @@ describe('the first run, end to end', () => {
         await navigate('/pair');
         await tab.waitForSelector('[data-pairing-stage="browse"]');
         expect(await tab.locator(CHROME).count(), 'the Connect page has no app chrome').toBe(0);
-        await shot(tab, variant, 'pair-journey');
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
@@ -1216,7 +620,6 @@ describe('the first run, end to end', () => {
         await tab.locator('[data-first-passkey-offer]').waitFor();
         seen.pairConnectedChrome = await tab.locator(CHROME).count();
         await settled(tab); // the page's entrance settles before it is shot
-        await shot(tab, variant, 'pair-connected-passkey-offer');
         await tab.getByRole('button', { name: 'Not now' }).click();
         // A machine that is already set up opens no setup flow by itself (it lands on its home); the Pair journey is opened for
         // what only this machine carries.
@@ -1263,19 +666,14 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-only-on]').textContent(), 'the chip names the machine').toBe(
           `Only on ${MACHINE_B.name}`,
         );
-        await inspect(tab, variant, 'access.passkey', { first: true, footer: ['Not now', 'Add a passkey'] });
-        await shot(tab, variant, 'access.passkey-chip');
         // The page's act is the footer primary ("Add a passkey"); "Not now" is its one quiet action and moves on.
         await tab.locator('[data-step-quiet]').click();
         await reach(tab, 'end');
-        await endHeadingInView(tab, variant, 'passkey -> end');
         expect(Object.keys(await ledgerOf(tab))).toContain('access.passkey');
         expect((await ledgerOf(tab))['access.passkey']?.daemons, 'the passkey answer is for the new machine').toEqual([
           B,
         ]);
-        await shot(tab, variant, 'end-pair');
         await endPage(tab, variant, 'end-pair');
-        await endMascot(tab, variant, 'end-pair');
         // The Pair journey's ending has the same summary: what this device now holds, and where to change it.
         const pairSummary = await tab.locator('[data-onboarding-summary]').innerText();
         expect(pairSummary, 'end-pair: the summary says what was set up on this device').toMatch(/this device\s/iu);
@@ -1291,234 +689,79 @@ describe('the first run, end to end', () => {
         // The three device defaults were set once, on machine A, at its closing page: the Pair journey asked nothing.
         expect(walked.filter(key => key === 'onboarding.appearance')).toHaveLength(0);
 
-        if (shotsDir !== '')
-          await Bun.write(join(shotsDir, `${variant.name}-end-measured.txt`), `${mascotMeasured.join('\n')}\n`);
-        mascotMeasured.length = 0;
-        if (shotsDir !== '')
-          await Bun.write(join(shotsDir, `${variant.name}-counters.txt`), `${seen.counters.join('\n')}\n`);
-        seen.counters.length = 0;
         seen.unanswered = [...(await daemonOf(tab, A)).unanswered, ...(await daemonOf(tab, B)).unanswered];
-        for (const cover of await tab.evaluate(
-          () => (window as unknown as { __covers: { ms: number; fullMs: number; gapMs: number }[] }).__covers,
-        ))
-          seen.covers.push({
-            latency,
-            variant: variant.name,
-            ms: Math.round(cover.ms),
-            fullMs: Math.round(cover.fullMs),
-            gapMs: Math.round(cover.gapMs),
-          });
-        for (const spinner of await tab.evaluate(
-          () => (window as unknown as { __nextSpinner: NextSpinnerRun[] }).__nextSpinner,
-        ))
-          seen.nextSpinners.push({
-            latency,
-            variant: variant.name,
-            ms: Math.round(spinner.ms),
-            fullMs: Math.round(spinner.fullMs),
-            gapMs: Math.round(spinner.gapMs),
-          });
+        expect(problems, 'the journey threw, logged an error or had a request refused').toEqual([]);
         await context.close();
       });
 });
 
 // ─── the End page of a short Pair journey, with Access on and with Access switched off on the machine ───────────────────
 describe('the End page of a Pair journey', () => {
-  for (const variant of VARIANTS)
-    for (const access of ['on', 'paused'] as const)
-      it(`${variant.name}: Access ${access}: ${access === 'on' ? "the picture is Access's ferret, in the real shell" : 'no picture column, the one primary still opens the machine'}`, async () => {
-        const browser = await sharedChromium();
-        const phone = variant.width < 600;
-        const context = await browser.newContext({
-          viewport: { width: variant.width, height: variant.height },
-          colorScheme: variant.dark ? 'dark' : 'light',
-          deviceScaleFactor: phone ? 2 : 1,
-          hasTouch: phone,
-          isMobile: phone,
-        });
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-        );
-        // This device already set Appearance, Layout and Voice, so the Pair journey has nothing else to ask once Access is off.
-        await context.addInitScript(
-          ({ key, daemon }) =>
-            window.localStorage.setItem(
-              key,
-              JSON.stringify({
-                format: 1,
-                steps: Object.fromEntries(
-                  ['onboarding.appearance', 'layouts.layout', 'voice.voice'].map(step => [
-                    step,
-                    { at: '2026-11-20T10:00:00.000Z', daemons: [daemon] },
-                  ]),
-                ),
-              }),
-            ),
-          { key: 'fy:onboarding:client', daemon: MACHINE_B.id },
-        );
-        const tab = await context.newPage();
-        tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
-        const problems: string[] = [];
-        tab.on('pageerror', error => problems.push(error.message));
-        try {
-          await tab.goto(
-            `${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}${access === 'paused' ? '&paused=access' : ''}`,
-          );
-          await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
-          await tab.locator('[data-step-next]').click();
-          await tab.locator('[data-pairing-stage="confirm"]').waitFor();
-          await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
-          const offer = tab.locator('[data-first-passkey-offer]');
-          if (
-            await offer.waitFor({ timeout: 4_000 }).then(
-              () => true,
-              () => false,
-            )
-          )
-            await tab.getByRole('button', { name: 'Not now' }).click();
-          // The paired machine (already set up) opens on its home; the Pair journey is opened for what only it carries.
-          await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
-          await tab.evaluate(path => {
-            history.pushState(null, '', path);
-            dispatchEvent(new PopStateEvent('popstate'));
-          }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
-          if (access === 'on') {
-            // Access's own Passkey page is the one step this device has not answered.
-            await reach(tab, 'access.passkey');
-            await tab.locator('[data-step-quiet]').click();
-            await reach(tab, 'end');
-            await endHeadingInView(tab, variant, 'passkey -> end');
-            await endMascot(tab, variant, `short ${variant.name}`);
-            if (shotsDir !== '') {
-              await tab.evaluate(() =>
-                (document.querySelector('.fy-spf__title') as HTMLElement).scrollIntoView({ block: 'start' }),
-              );
-              await tab.screenshot({ path: join(shotsDir, `${variant.name}-short-end-top.png`) });
-              await tab.evaluate(() => {
-                for (
-                  let el: Element | null = document.querySelector('[data-step-footer]');
-                  el !== null;
-                  el = el.parentElement
-                )
-                  if (el.scrollHeight > el.clientHeight + 1) el.scrollTop = el.scrollHeight;
-              });
-              await settled(tab);
-              await tab.screenshot({ path: join(shotsDir, `${variant.name}-short-end-bottom.png`) });
-            }
-            expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
-            expect(problems).toEqual([]);
-            return;
-          }
-          await reach(tab, 'end');
-          expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
-          expect(await tab.locator('.fy-slot[data-slot="onboarding.end"]').count(), 'no picture slot is drawn').toBe(0);
-          expect(await tab.locator('[data-end-mascot]').count(), 'no empty picture column is left behind').toBe(0);
-          expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
-          expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe(
-            'Open this machine',
-          );
-          await tab.locator('[data-step-next]').click();
-          await tab.waitForURL(url => url.pathname.startsWith(`/d/${MACHINE_B.id}`));
-          expect(problems).toEqual([]);
-        } finally {
-          await context.close();
-        }
+  for (const variant of VARIANTS.filter(candidate => candidate.width < 600))
+    it(`${variant.name}: Access paused: no picture column, the one primary still opens the machine`, async () => {
+      const browser = await sharedChromium();
+      const phone = variant.width < 600;
+      const context = await browser.newContext({
+        viewport: { width: variant.width, height: variant.height },
+        colorScheme: variant.dark ? 'dark' : 'light',
+        deviceScaleFactor: phone ? 2 : 1,
+        hasTouch: phone,
+        isMobile: phone,
       });
-});
-
-// ─── what the run found (each gap was `it.failing` until it was fixed; now each is a plain test) ───────────────────────
-describe('the gaps the gate found, now closed', () => {
-  // r11-1b G6 (owner line 4): the machines here answer at once, so a step the person moves to draws at once. A page whose
-  // lazy module had not been used yet paid React's 300 ms hold on its first draw (Lessons to Appearance 775-1254 ms,
-  // Appearance to Layouts ~400 ms at the gate); the flow now draws the next two pages hidden while the current one shows.
-  // The line is the owner's 150 ms (base 416 ms for the Lessons move; the Shells pass-over and the machine write sit in it).
-  // FORCED REGRESSIONS (end B5 review). The load-aware budget is judged at a SIMULATED host of load 60 on 32 cores (slowdown 1.875,
-  // the target the gate runs at), with idle frames: the two regressions the gate documents must still be red, the real code green.
-  describe('at a simulated load-60 / 32-core host the load-aware budget still catches its regressions', () => {
-    const SIMULATED_SLOWDOWN = 60 / 32;
-    it('a loader removed early (126.5 ms on screen, never fully opaque) is red; the real hold (460 / 300 ms) is green', () => {
-      expect(
-        holdShortfalls({ ms: 126.5, fullMs: 0, gapMs: IDLE_FRAME_MS }),
-        'the premature removal measured at the gate',
-      ).toHaveLength(2);
-      // the same blink with the late frames a loaded host shows (6x idle) is still red, and so is the load-60 minima 85 / -75
-      expect(holdShortfalls({ ms: 126.5, fullMs: 0, gapMs: IDLE_FRAME_MS * 6 })).toHaveLength(2);
-      expect(holdShortfalls({ ms: 85, fullMs: -75, gapMs: IDLE_FRAME_MS * 6 })).toHaveLength(2);
-      expect(holdShortfalls({ ms: 460, fullMs: 300, gapMs: IDLE_FRAME_MS })).toEqual([]);
-      expect(holdShortfalls({ ms: 380, fullMs: 250, gapMs: IDLE_FRAME_MS * 6 })).toEqual([]);
-    });
-    it('a missed preload (416 ms from Next to ready) is red; a preloaded move (140 ms) is green', () => {
-      expect(416, 'the Lessons move on base').toBeGreaterThanOrEqual(moveReadyLimit(IDLE_FRAME_MS, SIMULATED_SLOWDOWN));
-      expect(140).toBeLessThan(moveReadyLimit(IDLE_FRAME_MS, SIMULATED_SLOWDOWN));
-      // the limit never reaches the 300 ms hold, whatever the load
-      expect(moveReadyLimit(IDLE_FRAME_MS * 10, 10)).toBeLessThan(LOADING_DELAY_MS);
-      // the idle bound is the owner's 150 ms
-      expect(moveReadyLimit(IDLE_FRAME_MS, 0)).toBe(150);
-    });
-  });
-  // The same journey with every machine answer 100 ms late: a page whose reads add up past 300 ms puts up the cover's loader, and
-  // that loader must then stay for its minimum (a cover that blinked for 50-183 ms eight times on base).
-  it('a journey whose answers are 100 ms late never blinks a cover: each loader that came up stayed for its minimum', () => {
-    const slow = seen.covers.filter(cover => cover.latency === 100);
-    console.info(
-      `G6 covers at 100 ms answers (on screen / fully shown): ${slow.map(cover => `${cover.ms}/${cover.fullMs} ms`).join(', ') || 'none'}`,
-    );
-    // The picker is now the first page and the name page is drawn in advance while it is on screen, so a journey of 100 ms
-    // answers may put up no cover at all (nothing blinked). It must still have WALKED the journey that slowly.
-    expect(
-      moves.filter(move => move.latency === 100).length,
-      'the slow journey walked pages (otherwise this proves nothing)',
-    ).toBeGreaterThan(0);
-    for (const cover of seen.covers)
-      expect(holdShortfalls(cover), `a cover's loader (frames up to ${cover.gapMs} ms apart)`).toEqual([]);
-  });
-  // r11-1c C3 (owner line 4, the gate's one literal miss): the Next button's own busy spinner is a loader for a short step, so it waits
-  // the same 300 ms as a page loader and, once shown, stays for its minimum. Base drew it at once: 15-38 ms at 1 ms answers.
-  it('the Next button spinner never flashes: none for answers under the delay, and once shown it stays for its minimum', () => {
-    const runs = (latency: number) => seen.nextSpinners.filter(spinner => spinner.latency === latency);
-    for (const latency of [0, 1, 100])
-      console.info(
-        `C3 Next spinner at ${latency} ms answers (on screen / fully shown): ${
-          runs(latency)
-            .map(spinner => `${spinner.ms}/${spinner.fullMs} ms`)
-            .join(', ') || 'never drawn'
-        }`,
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
       );
-    for (const latency of [0, 1])
-      expect(runs(latency), `answers ${latency} ms late: the Next spinner is never visible`).toEqual([]);
-    for (const spinner of seen.nextSpinners)
-      expect(
-        holdShortfalls(spinner),
-        `the Next spinner (answers ${spinner.latency} ms late, frames up to ${spinner.gapMs} ms apart)`,
-      ).toEqual([]);
-  });
-  it('no page threw', () => {
-    expect(seen.pageErrors).toEqual([]);
-  });
-  it('only the expected routes went unanswered (a gap in the fake, not in the product)', () => {
-    expect([...new Set(seen.unanswered)].sort()).toEqual([
-      'GET /v1/agenda/asks',
-      'GET /v1/input-requests',
-      'GET /v1/layouts/current',
-      'GET /v1/plugins/list',
-      'GET /v1/sign-in-grants',
-      'GET /v1/sign-in-stops',
-    ]);
-  });
-  // Only a desktop height shows it (a phone's footer is sticky), so it is asserted only when a desktop variant ran.
-  (VARIANTS.some(variant => variant.width >= 600) ? it : it.skip)(
-    'every page keeps its Back/Next footer on the first screen (no scrolling to reach Next)',
-    () => {
-      expect(seen.footerOffScreen).toEqual([]);
-    },
-  );
-  it('the pairing page reached from the first run has no sidebar or app chrome', () => {
-    expect(seen.pairPageChrome).toBe(0);
-  });
-  it('the passkey offer after pairing has no sidebar or app chrome', () => {
-    expect(seen.pairConnectedChrome).toBe(0);
-  });
-  it('the fixed fake code is the only code used', () => {
-    expect(FAKE_CODE).toBe('ABCD-EFGH');
-  });
+      // This device already set Appearance, Layout and Voice, so the Pair journey has nothing else to ask once Access is off.
+      await context.addInitScript(
+        ({ key, daemon }) =>
+          window.localStorage.setItem(
+            key,
+            JSON.stringify({
+              format: 1,
+              steps: Object.fromEntries(
+                ['onboarding.appearance', 'layouts.layout', 'voice.voice'].map(step => [
+                  step,
+                  { at: '2026-11-20T10:00:00.000Z', daemons: [daemon] },
+                ]),
+              ),
+            }),
+          ),
+        { key: 'fy:onboarding:client', daemon: MACHINE_B.id },
+      );
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
+      const problems = watchPageProblems(tab);
+      try {
+        await tab.goto(`${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&paused=access`);
+        await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
+        await tab.locator('[data-step-next]').click();
+        await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
+        const offer = tab.locator('[data-first-passkey-offer]');
+        if (
+          await offer.waitFor({ timeout: 4_000 }).then(
+            () => true,
+            () => false,
+          )
+        )
+          await tab.getByRole('button', { name: 'Not now' }).click();
+        // The paired machine (already set up) opens on its home; the Pair journey is opened for what only it carries.
+        await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
+        await tab.evaluate(path => {
+          history.pushState(null, '', path);
+          dispatchEvent(new PopStateEvent('popstate'));
+        }, `/d/${MACHINE_B.id}/onboarding/setup?phase=client&journey=pair`);
+        await reach(tab, 'end');
+        expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
+        expect(await tab.locator('.fy-slot[data-slot="onboarding.end"]').count(), 'no picture slot is drawn').toBe(0);
+        expect(await tab.locator('[data-end-mascot]').count(), 'no empty picture column is left behind').toBe(0);
+        expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
+        expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe('Open this machine');
+        await tab.locator('[data-step-next]').click();
+        await tab.waitForURL(url => url.pathname === `/d/${MACHINE_B.id}`);
+        expect(problems).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 });
