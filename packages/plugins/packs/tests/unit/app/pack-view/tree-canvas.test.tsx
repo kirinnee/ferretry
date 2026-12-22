@@ -357,6 +357,48 @@ describe('moving', () => {
   });
 });
 
+describe('a drag that begins on a control inside the tree opens nothing', () => {
+  it('on the +N button, on a link, and on the card: a drag is no press, a press without movement is', async () => {
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(
+      canvas(
+        {
+          open: new Set(['f-mara']),
+          renderCard: id => <a href="#chat">open {id}</a>,
+        },
+        calls,
+      ),
+    );
+    const { card } = parts(view);
+    const fold = card('f-tobi').querySelector('.fy-pk-fold') as Element;
+    const link = card('f-odo').querySelector('a') as Element;
+    for (const [index, target] of [fold, link, card('f-odo')].entries()) {
+      await act(async () => {
+        pointer(target, 'pointerdown', 10 + index, 100, 100);
+        pointer(target, 'pointermove', 10 + index, 160, 100);
+        pointer(target, 'pointerup', 10 + index, 160, 100);
+      });
+      await click(target);
+    }
+    expect(calls.toggled).toEqual([]);
+    expect(calls.selected).toEqual([]);
+    await click(fold);
+    expect(calls.toggled).toEqual(['f-tobi']);
+  });
+});
+
+describe('the skip link', () => {
+  it('stands before the tree and lands on the first control after it', async () => {
+    view = await mount(canvas());
+    const skip = view.container.querySelector('.fy-pk-skip') as HTMLElement;
+    expect(skip.textContent).toBe('Skip the tree');
+    const wrap = view.container.querySelector('.fy-pk-canvas-wrap') as HTMLElement;
+    expect(wrap.firstElementChild).toBe(skip);
+    await click(skip);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Zoom out');
+  });
+});
+
 describe('the keyboard', () => {
   const key = async (target: Element, name: string) =>
     await act(async () => {

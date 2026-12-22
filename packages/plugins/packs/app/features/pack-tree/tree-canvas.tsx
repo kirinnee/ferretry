@@ -84,6 +84,7 @@ export function TreeCanvas({
   const layout = useMemo(() => layoutTree(root, nodes, open, limit, here), [root, nodes, open, limit, here]);
   const counts = useMemo(() => belowOf(nodes), [nodes]);
   const frame = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(420);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const layoutRef = useRef(layout);
@@ -371,6 +372,14 @@ export function TreeCanvas({
   }, [layout, counts, open, here, selected, nodes, fresh, parentOf, toggle, renderCard, arrowId]);
   return (
     <div className="fy-pk-canvas-wrap">
+      {/* With 150 cards open Tab would need hundreds of presses: this lands on the first control after the canvas. */}
+      <button
+        className="fy-pk-skip"
+        onClick={() => bar.current?.querySelector<HTMLElement>('button')?.focus()}
+        type="button"
+      >
+        Skip the tree
+      </button>
       <div className="fy-pk-canvas" data-pack-canvas="" style={{ height }}>
         <div
           aria-label="Pack tree. Drag to move it, Ctrl or ⌘ and scroll or pinch to zoom, arrow keys to move between ferrets."
@@ -401,7 +410,7 @@ export function TreeCanvas({
           </div>
         </div>
       </div>
-      <div className="fy-pk-bar">
+      <div className="fy-pk-bar" ref={bar}>
         <p className="fy-pk-legend" data-pack-legend="">
           Drag to move. Ctrl + scroll or pinch to zoom.
         </p>

@@ -834,3 +834,28 @@
 .fy-pk-above-note {
   color: var(--muted);
 }
+/* "Skip the tree": out of sight until it has the focus. */
+.fy-pk-skip {
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  clip-path: inset(50%);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-xs);
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+.fy-pk-skip:focus {
+  clip-path: none;
+  height: auto;
+  margin: 4px 0;
+  padding: 4px 10px;
+  position: static;
+  width: auto;
+}
