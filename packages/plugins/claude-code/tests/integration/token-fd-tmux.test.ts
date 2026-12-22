@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_TOKEN_HANDOFF_ENV, launchCommand } from '../../../daemon/lib/harness/launch.ts';
+import { CLAUDE_TOKEN_HANDOFF_ENV, launchCommand } from '../../daemon/lib/harness/launch.ts';
 
 /**
  * Inside a REAL tmux pane, launched the way the terminals runner launches a ferret (the value only in the CLIENT's

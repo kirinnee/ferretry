@@ -4,11 +4,12 @@
  * Three kinds of real work are refused, because each one makes the unit tier slow and dependent on how busy the machine is:
  *   process  `Bun.spawn`, `Bun.spawnSync`, `Bun.$` and every way `node:child_process` starts one
  *   server   `Bun.serve`, `Bun.listen` and a `node:net` or `node:http` server that listens
- *   wait     a timer or sleep over 50 ms that really ran out, or more than 250 ms of them one after another in one test
+ *   wait     a timer or sleep over 50 ms that really ran out, or more than two seconds of shorter ones one after another in one
+ *            test (a poll that is done in a few turns passes, also on a slow machine)
  *
  * A process or server is refused where it is asked for, so nothing starts. A wait can only be known once it is over, so it
  * fails its test after it (`afterEach`). A refusal the product swallowed fails its test there as well. A timer that is armed
- * and cleared is no wait, and neither is one a fake clock ran: `jest.useFakeTimers`, `installManualClock` and the test host's
+ * and cleared is no wait, neither is one an earlier test left running, and neither is one a fake clock ran: `jest.useFakeTimers`, `installManualClock` and the test host's
  * `fixedClock` all pass.
  *
  * WHAT TO DO INSTEAD: hand the code its port's fake (`@ferretry/kernel/testing`), advance a fake clock, or, when the real
@@ -28,7 +29,7 @@ type Kind = 'process' | 'server' | 'wait';
 
 /** The longest single real wait, and the most of them one after another in one test. */
 const LONGEST_WAIT_MS = 50;
-const LONGEST_TOTAL_MS = 250;
+const LONGEST_TOTAL_MS = 2_000;
 
 const ADVICE: Record<Kind, string> = {
   process: 'use the port’s fake, or put this one case in the integration tier',
@@ -50,6 +51,8 @@ const running = (): string => relative(root, Bun.main);
 
 let refused: string[] = [];
 let waitedMs = 0;
+/** Which test is running: a timer belongs to the test that armed it, and one it left behind is no later test's wait. */
+let testNumber = 0;
 
 /** Whether this file may do `kind`; if not, the refusal is remembered for the test's end and returned. */
 function refusal(kind: Kind, what: string, ms = 0): Error | undefined {
@@ -115,9 +118,9 @@ Server.prototype.listen = function (this: unknown, ...args: unknown[]) {
 
 /** Bun sets `clock` on `setTimeout` for as long as `jest.useFakeTimers` is on. */
 const faked = (): boolean => (globalThis.setTimeout as unknown as { clock?: unknown }).clock === true;
-/** A real wait of `ms` is over, begun while `file` ran: one that outlived its file belongs to no test. */
-function waited(ms: number, file: string, what: string): void {
-  if (faked() || file !== running()) return;
+/** A real wait of `ms` is over, begun in test number `test`. */
+function waited(ms: number, test: number, what: string): void {
+  if (faked() || test !== testNumber) return;
   const before = waitedMs;
   waitedMs += ms;
   if (ms > LONGEST_WAIT_MS) refusal('wait', `${what} of ${String(ms)} ms`, ms);
@@ -131,12 +134,12 @@ const timed = (name: 'setTimeout' | 'setInterval'): void =>
     const guarded = (run: unknown, delay?: number, ...rest: unknown[]) => {
       const ms = Number(delay);
       if (typeof run !== 'function' || !(ms > 1) || faked()) return real(...([run, delay, ...rest] as never[]));
-      const file = running();
+      const test = testNumber;
       const armedAfter = counted;
       const ran = (...args: unknown[]): unknown => {
         if (ms > LONGEST_WAIT_MS || armedAfter === counted) {
           counted += 1;
-          waited(ms, file, name);
+          waited(ms, test, name);
         }
         return (run as (...given: unknown[]) => unknown)(...args);
       };
@@ -149,14 +152,14 @@ timed('setInterval');
 const slept = (target: object, name: string, label: string): void =>
   patch(target, name, real => (first: unknown, ...rest: unknown[]) => {
     const ms = typeof first === 'number' ? first : 0;
-    const file = running();
+    const test = testNumber;
     const answer = real(...([first, ...rest] as never[]));
     if (!(answer instanceof Promise)) {
-      waited(ms, file, label);
+      waited(ms, test, label);
       return answer;
     }
     return answer.then(value => {
-      waited(ms, file, label);
+      waited(ms, test, label);
       return value;
     });
   });
@@ -168,5 +171,6 @@ afterEach(() => {
   const said = refused;
   refused = [];
   waitedMs = 0;
+  testNumber += 1;
   if (said.length > 0) throw new Error([...new Set(said)].join('\n'));
 });

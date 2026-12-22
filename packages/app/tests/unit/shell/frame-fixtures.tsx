@@ -14,7 +14,8 @@ import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { arriveAtList } from '../../support/arrive-at-list.ts';
-import { interact, type Mounted, mount } from '../../support/dom.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
+import { interact, type Mounted, mount, registerDom } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 /**
@@ -87,8 +88,12 @@ interface Prompt {
   readonly daemon: string;
 }
 
+/** Twelve turns of the event loop, the page clock moving 10 ms on each: a short timer (a debounce, a zero-delay hop) comes due. */
 export const settle = async (): Promise<void> => {
-  for (let i = 0; i < 12; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  for (let i = 0; i < 12; i += 1) {
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
+    advancePageClock(10);
+  }
 };
 
 const wide: ShellWindow = {
@@ -126,6 +131,15 @@ export interface BootOptions {
   /** Machines are paired before the first render unless a test pairs them later. */
   readonly pairLater?: boolean;
 }
+
+/**
+ * The page clock of the app being driven: every timer the shell arms (a debounce, a grace, a retry) is the clock's, never a
+ * real wait, and a test moves it with `advance`. One clock serves every app a test boots; it is put back when the last one
+ * unmounts.
+ */
+let pageClock: ManualClock | undefined;
+let bootedApps = 0;
+const advancePageClock = (milliseconds: number): void => pageClock?.advance(milliseconds);
 
 export async function bootApp(options: BootOptions) {
   // A surface a test passes replaces the stock core entry of the same id (the Ferrets list screen, for one).
@@ -211,7 +225,10 @@ export async function bootApp(options: BootOptions) {
     },
   });
   const storage = options.storage ?? memoryStore();
-  const view: Mounted = await mount(
+  registerDom(); // registering the DOM swaps the page's timers: it comes first, then the clock
+  pageClock ??= installManualClock();
+  bootedApps += 1;
+  const mounted: Mounted = await mount(
     <App
       runtime={runtime}
       themes={new ThemePreferenceStore(storage)}
@@ -221,6 +238,17 @@ export async function bootApp(options: BootOptions) {
       {...(options.install === undefined ? {} : { install: options.install })}
     />,
   );
+  const view: Mounted = {
+    ...mounted,
+    unmount: async () => {
+      await mounted.unmount();
+      bootedApps -= 1;
+      if (bootedApps === 0) {
+        pageClock?.restore();
+        pageClock = undefined;
+      }
+    },
+  };
   await settle();
   const machine = (id: string): Machine => {
     const found = machines.get(id);

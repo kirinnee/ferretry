@@ -27,6 +27,7 @@ packages/plugins/conversation/app/render/fy-render-map-model.ts  # app side: a m
 packages/plugins/conversation/app/render/fy-render-map-model.ts::readMap  <- packages/plugins/conversation/app/render/fy-render-map.tsx  # the map renderer, in the viewer's own browser
 
 packages/app/src/prose/highlight.ts  # highlight.js's YAML grammar: it colours code for display and never builds a value from the text
+packages/core/kernel/testing/in-thread-db.ts  # the test host only: loads a worker program a plugin named by URL, always as a `.ts` module (the ending is written here), never text and never in the daemon
 packages/core/kernel/host/plugin-child.ts  # loads a declared worker program by the embedded name the REGISTRY gave it (a bare stem matched against it, never a path or text read from disk), so it cannot be pointed at a .yaml
 
 packages/app/scripts/plugin-frame-shell/bootstrap.ts  # runs inside a sealed browser frame: its one dynamic import() takes a blob: URL it made itself from the plugin code the parent sent as data, never a path on any disk, so it cannot be pointed at a .yaml

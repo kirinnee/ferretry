@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useState } from 'react';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { Loading, LoadingBarHost, useBackgroundLoad, useHeldLoading } from '../../../src/ui/loading.tsx';
 import { Spinner } from '../../../src/ui/spinner.tsx';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
@@ -10,7 +11,13 @@ import { interact, type Mounted, mount } from '../../support/dom.ts';
  * suite is quick; the shipped constants (300 / 300 ms) only change the numbers.
  */
 const GATE = { delay: 20, min: 60, fade: 0 };
-const pause = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => clock.restore());
+/** Moves the page clock: the loader's delay and minimum run out with no real wait. */
+const pause = (ms: number): Promise<void> => interact(async () => clock.advance(ms));
 
 let view: Mounted | null = null;
 afterEach(async () => {

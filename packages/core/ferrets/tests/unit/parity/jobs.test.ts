@@ -82,6 +82,13 @@ import {
 
 const SECRET = 'sk-live-u4prompt';
 
+/** One turn of the event loop: a `setImmediate`, never a sleep. */
+const turnOfTheLoop = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+/** Turns of the loop as a bound on "it did not come": the turns go by in microseconds, not in a real second. */
+const turnsOfTheLoop = async (turns: number): Promise<void> => {
+  for (let turn = 0; turn < turns; turn += 1) await turnOfTheLoop();
+};
+
 const harnessPlugin = (harness: FakeHarness) =>
   implementDaemon(
     definePlugin({
@@ -210,7 +217,7 @@ async function tick(h: TestHost): Promise<void> {
   await h.clock.advance(2_000);
   for (let turn = 0; turn < 40; turn += 1) {
     await h.clock.advance(0);
-    await Bun.sleep(0);
+    await turnOfTheLoop();
   }
   await h.settle();
 }
@@ -220,7 +227,7 @@ async function advance(h: TestHost, by: number): Promise<void> {
   await h.clock.advance(by);
   for (let turn = 0; turn < 40; turn += 1) {
     await h.clock.advance(0);
-    await Bun.sleep(0);
+    await turnOfTheLoop();
   }
   await h.settle();
 }
@@ -331,7 +338,7 @@ describe('the turn watch (U4, ruling #27 Q3: mounted in Ferrets)', () => {
       turn < 50 && JSON.parse(folder.raw(FerretStateFile, id) ?? '{}').status === 'starting';
       turn += 1
     )
-      await Bun.sleep(0);
+      await turnOfTheLoop();
     expect(JSON.parse(folder.raw(FerretStateFile, id) ?? '{}').status).toBe('running');
 
     // And its turn is now recorded: the pane draws, so the ferret is seen working.
@@ -769,7 +776,7 @@ describe('the handover reconcile loop (J-0069 J-0107 J-0245 J-0247)', () => {
   const FOLLOW_MS = 15_000;
   const BACKSTOP_MS = 15 * 60_000;
   const settleLoop = async () => {
-    for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(0);
+    for (let turn = 0; turn < 20; turn += 1) await turnOfTheLoop();
   };
   const counting = (port: StatePort, calls: { list: number; read: number }): StatePort =>
     new Proxy(port, {
@@ -991,7 +998,7 @@ describe('the session index is rebuilt at boot (BG-049, J-0159)', () => {
     });
     for (let turns = 0; !finished && turns < 1_000; turns += 1) {
       await h.clock.advance(0);
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await turnOfTheLoop();
     }
     await running;
     await h.settle();
@@ -1013,7 +1020,7 @@ describe('the session index is rebuilt at boot (BG-049, J-0159)', () => {
         // A caller writes a session the rebuild has not reached yet; the write must land before the next slice.
         if (yields === 1) {
           written = lost.storage.append(sessionIdAt(59), 'note', { n: 3 });
-          await Promise.race([written, new Promise(resolve => setTimeout(resolve, 1_000))]);
+          await Promise.race([written, turnsOfTheLoop(5_000)]);
           expect(lost.storage.listSessions().find(session => session.id === sessionIdAt(59))?.lastSequence).toBe(3);
         }
       },

@@ -137,7 +137,7 @@ describe('the Files panel', () => {
       const button = [...view.container.querySelectorAll('button')].find(node => node.textContent === label);
       await interact(() => button?.click());
       await interact(async () => {
-        for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 5));
+        for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setImmediate(resolve));
       });
     };
     try {
@@ -193,7 +193,7 @@ describe('the Files panel', () => {
     );
     const settle = () =>
       interact(async () => {
-        for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 5));
+        for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setImmediate(resolve));
       });
     const press = async (label: string): Promise<void> => {
       const button = [...view.container.querySelectorAll('button')].find(node => node.textContent === label);

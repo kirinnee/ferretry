@@ -16,6 +16,7 @@ import { scopedLog } from '../../../host/log.ts';
 import { configService, realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
+import { noWorkers } from './no-workers.ts';
 
 const parents: string[] = [];
 afterEach(async () => {

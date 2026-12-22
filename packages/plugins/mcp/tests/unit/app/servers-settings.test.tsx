@@ -17,11 +17,12 @@ import {
   TWIN_MCP,
   TWIN_RUNTIMES,
 } from './mcp-fixtures.ts';
-import { click, mountSettled, settle, text, type } from './mcp-view-support.tsx';
+import { click, mountSettled, settle, text, type, elapse, withManualClock } from './mcp-view-support.tsx';
 
 const GRANTS_OPEN = { capabilities: [{ capability: 'fleet', configure: true, configureRefusal: 'granted' }] };
 
 let mounted: Mounted | undefined;
+withManualClock();
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
@@ -202,7 +203,7 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
     await click(form, '.fy-segmented__option input[value="url"]');
     await type(form, 'input[placeholder="sentry"]', 'docs');
     await type(form, 'input[placeholder="https://mcp.sentry.dev/mcp"]', 'https://docs.example.test/mcp');
-    await new Promise(resolve => setTimeout(resolve, 400));
+    await elapse(400);
     await settle();
     await click(form, '[data-action-submit]');
     expect(calls.find(call => call.route === 'POST /v1/mcp/servers')?.body).toEqual({

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,9 +19,9 @@ import { WORKER_STATE_KEY, type WorkerSqliteGrant } from '../worker.ts';
  */
 const nextTurn = setImmediate;
 const isDatabase = new Map<string, boolean>();
-const served = new Map<string, Promise<ServeOptions>>();
-/** One module loads at a time, or the call one makes would be taken for another's. */
-let loading: Promise<unknown> = Promise.resolve();
+const served = new Map<string, ServeOptions>();
+/** Loads a program at once, so the one `serveWorkerDb` call made meanwhile is its own. */
+const requireProgram = createRequire(import.meta.url);
 
 /** What each program builds in an empty file, by program: building it anew each time is mostly waiting for the disk. */
 const built = new WeakMap<ServeOptions, Uint8Array>();
@@ -65,8 +66,7 @@ export function inThreadDatabases(threads: WorkersPort): WorkersPort {
       if (!servesDatabase(url)) return threads.start(moduleUrl, options);
       let program = served.get(url);
       if (program === undefined) {
-        program = loading.then(() => takeServed(async () => void (await import(url))));
-        loading = program.catch(() => undefined);
+        program = takeServed(() => requireProgram(`${fileURLToPath(url).replace(/\.ts$/u, '')}.ts`));
         served.set(url, program);
       }
       return start(program, (options as { readonly workerData?: unknown } | undefined)?.workerData);
@@ -74,10 +74,9 @@ export function inThreadDatabases(threads: WorkersPort): WorkersPort {
   };
 }
 
-function start(program: Promise<ServeOptions>, data: unknown): WorkerHandle {
+function start(program: ServeOptions, data: unknown): WorkerHandle {
   const listeners = new Set<(message: unknown) => void>();
   const exits = new Set<(exit: { readonly code: number; readonly reason?: string }) => void>();
-  const early: unknown[] = [];
   let ended = false;
   let release: (() => void) | undefined;
   const end = (exit: { readonly code: number; readonly reason?: string }): void => {
@@ -107,18 +106,19 @@ function start(program: Promise<ServeOptions>, data: unknown): WorkerHandle {
       failed(error);
     }
   };
-  let ready = false;
-  program.then(options => {
+  nextTurn(() => {
     if (ended) return;
-    copyBuilt(options, data);
-    release = serveOn(scope, data, options);
-    ready = true;
-    for (const message of early.splice(0)) deliver(message);
-  }, failed);
+    try {
+      copyBuilt(program, data);
+      release = serveOn(scope, data, program);
+    } catch (error) {
+      failed(error);
+    }
+  });
   return {
     post: message => {
       const copy: unknown = structuredClone(message);
-      nextTurn(() => (ready ? deliver(copy) : void early.push(copy)));
+      nextTurn(() => deliver(copy));
     },
     onMessage: listener => {
       const own = (message: unknown): void => listener(message);
