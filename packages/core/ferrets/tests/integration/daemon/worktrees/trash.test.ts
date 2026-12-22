@@ -6,7 +6,7 @@ import { buildWorktrees } from '../../../../daemon/modules/worktrees.ts';
 import { withFolderMoved } from '../../../../daemon/lib/worktrees/registry.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
-import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
+import { cleanupTempDirectories, setupGit, tempRepositoryWithOrigin } from '../support/repository.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
 import { worktreeProcessInUse } from '../../../../daemon/adapters/worktrees/process-use.ts';
@@ -15,7 +15,7 @@ import { FerretFolderGuard } from '../../../../daemon/lib/worktrees/ferret-folde
 
 afterAll(cleanupTempDirectories);
 
-test('real process cwd facts hold only a containing folder and unreadable facts give the declared opinion', async () => {
+test.concurrent('real process cwd facts hold only a containing folder and unreadable facts give the declared opinion', async () => {
   const real = nodeHostFacts({ platform: 'linux' });
   const cwd = await real.procWorkingDirectory(process.pid);
   expect(cwd).toBeString();
@@ -36,16 +36,12 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
+const IGNORED = 'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n';
+
 async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
-  const w = await worktreeRouteWorld('retained-trash');
-  await Bun.write(
-    path.join(w.repository.root, '.gitignore'),
-    'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n',
-  );
-  await setupGit(w.repository.root, 'add', '.gitignore');
-  await setupGit(w.repository.root, 'commit', '-qm', 'ignore generated directories');
-  await tempRemote(w.repository.root, 'origin', 'main');
-  await setupGit(w.repository.root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const w = await worktreeRouteWorld('retained-trash', undefined, undefined, {
+    repository: label => tempRepositoryWithOrigin(label, IGNORED),
+  });
   const made = await w.call('POST /v1/worktrees', {
     body: { sourcePath: w.repository.root, branch: 'finished', sessionId: 'ended' },
   });
@@ -117,7 +113,7 @@ async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   };
 }
 
-test('trash locks registration, retains ignored bytes, survives prune, and one command restores everything', async () => {
+test.concurrent('trash locks registration, retains ignored bytes, survives prune, and one command restores everything', async () => {
   const f = await fixture();
   const move = f.io.fileSystem.quarantineRename;
   f.io.fileSystem.quarantineRename = async (...args) => {
@@ -153,7 +149,7 @@ test('trash locks registration, retains ignored bytes, survives prune, and one c
   await expect(restart.trash!.restore(f.target)).rejects.toThrow();
 });
 
-test.each(['.env', 'notes/private'])('valuable ignored %s and its name are preserved', async name => {
+test.concurrent.each(['.env', 'notes/private'])('valuable ignored %s and its name are preserved', async name => {
   const f = await fixture();
   await mkdir(path.dirname(path.join(f.target, name)), { recursive: true });
   await Bun.write(path.join(f.target, name), 'valuable');
@@ -163,44 +159,47 @@ test.each(['.env', 'notes/private'])('valuable ignored %s and its name are prese
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test.each([true, undefined])('unknown or positive process use %s refuses before intent', async use => {
+test.concurrent.each([true, undefined])('unknown or positive process use %s refuses before intent', async use => {
   const f = await fixture();
   f.setProcess(use);
   await expect(f.trash()).rejects.toThrow('process use');
   expect(f.row().trash).toBeUndefined();
 });
 
-test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a %s ferret checkout', async kind => {
-  const f = await fixture();
-  const owner: WorktreeSessionFact = {
-    id: 'ended',
-    cwd: f.target,
-    status: 'stopped',
-    finishedAt: '2026-11-01T00:00:00.000Z',
-    mode: 'auto',
-    birth: 'agent',
-  };
-  const reviewed = await f.request();
-  f.setSessions(
-    kind === 'unknown'
-      ? undefined
-      : kind === 'missing'
-        ? []
-        : kind === 'shared'
-          ? [owner, { ...owner, id: 'second', status: 'running' }]
-          : [
-              {
-                ...owner,
-                ...(kind === 'live' ? { status: 'running' as const } : {}),
-                ...(kind === 'recent' ? { finishedAt: '2026-11-16T00:00:00.000Z' } : {}),
-              },
-            ],
-  );
-  await expect(f.built.trash!.trash(reviewed)).rejects.toThrow();
-  expect(f.row().trash).toBeUndefined();
-});
+test.concurrent.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)(
+  'keeps a %s ferret checkout',
+  async kind => {
+    const f = await fixture();
+    const owner: WorktreeSessionFact = {
+      id: 'ended',
+      cwd: f.target,
+      status: 'stopped',
+      finishedAt: '2026-11-01T00:00:00.000Z',
+      mode: 'auto',
+      birth: 'agent',
+    };
+    const reviewed = await f.request();
+    f.setSessions(
+      kind === 'unknown'
+        ? undefined
+        : kind === 'missing'
+          ? []
+          : kind === 'shared'
+            ? [owner, { ...owner, id: 'second', status: 'running' }]
+            : [
+                {
+                  ...owner,
+                  ...(kind === 'live' ? { status: 'running' as const } : {}),
+                  ...(kind === 'recent' ? { finishedAt: '2026-11-16T00:00:00.000Z' } : {}),
+                },
+              ],
+    );
+    await expect(f.built.trash!.trash(reviewed)).rejects.toThrow();
+    expect(f.row().trash).toBeUndefined();
+  },
+);
 
-test('a repository stash survives both retaining and purging a clean checkout', async () => {
+test.concurrent('a repository stash survives both retaining and purging a clean checkout', async () => {
   const f = await fixture();
   await Bun.write(path.join(f.target, 'README.md'), 'private change');
   await setupGit(f.target, 'stash', 'push', '-qm', 'keep me');
@@ -212,7 +211,7 @@ test('a repository stash survives both retaining and purging a clean checkout', 
   expect(await setupGit(f.repository.root, 'rev-parse', 'refs/stash')).toBe(stash);
 });
 
-test('a taken original path refuses restore and purge never traverses a replaced trash link', async () => {
+test.concurrent('a taken original path refuses restore and purge never traverses a replaced trash link', async () => {
   const f = await fixture();
   await f.trash();
   await mkdir(f.target);
@@ -229,7 +228,7 @@ test('a taken original path refuses restore and purge never traverses a replaced
   await f.built.trash!.restore(f.target);
 });
 
-test('seven-day purge is identity bound, removes only its quarantine and metadata, and retains branch', async () => {
+test.concurrent('seven-day purge is identity bound, removes only its quarantine and metadata, and retains branch', async () => {
   const f = await fixture();
   await f.trash();
   await f.built.trash!.purge();
@@ -244,7 +243,7 @@ test('seven-day purge is identity bound, removes only its quarantine and metadat
   await f.built.trash!.purge();
 });
 
-test('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
+test.concurrent('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
   for (const after of [false, true]) {
     const f = await fixture();
     const move = f.io.fileSystem.quarantineRename;
@@ -268,7 +267,7 @@ test('a crash after rename settles as held; a crash before rename restores the o
   }
 });
 
-test('readable process inside retained quarantine defers purge and keeps its journal', async () => {
+test.concurrent('readable process inside retained quarantine defers purge and keeps its journal', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -281,7 +280,7 @@ test('readable process inside retained quarantine defers purge and keeps its jou
   expect(f.row().removedAt).toBeString();
 });
 
-test('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
+test.concurrent('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
   const f = await fixture();
   const request = await f.request();
   await f.built.trash!.trash(request);
@@ -291,7 +290,7 @@ test('neither normal reconciliation nor a second trash call deletes a retained q
   expect((await f.built.routes['GET /v1/worktrees/trash']({} as never)).status).toBe(200);
 });
 
-test.each(['index.lock', 'MERGE_HEAD', 'rebase-merge'])(
+test.concurrent.each(['index.lock', 'MERGE_HEAD', 'rebase-merge'])(
   'automatic trash keeps Git operation or lock %s',
   async name => {
     const f = await fixture();
@@ -303,7 +302,7 @@ test.each(['index.lock', 'MERGE_HEAD', 'rebase-merge'])(
   },
 );
 
-test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
+test.concurrent.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
   'automatic trash refuses %s work',
   async kind => {
     const f = await fixture();
@@ -322,7 +321,7 @@ test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 
   },
 );
 
-test('a new occupant of the original path holds purge as well as restore', async () => {
+test.concurrent('a new occupant of the original path holds purge as well as restore', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -331,7 +330,7 @@ test('a new occupant of the original path holds purge as well as restore', async
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test('trash cannot adopt a missing journal identity or a changed ownership marker', async () => {
+test.concurrent('trash cannot adopt a missing journal identity or a changed ownership marker', async () => {
   const { RetainedQuarantine } = await import('../../../../daemon/adapters/worktrees/retained-quarantine.ts');
   const f = await fixture();
   await f.trash();
@@ -347,7 +346,7 @@ test('trash cannot adopt a missing journal identity or a changed ownership marke
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test('a crash before Git creates its prune lock is abandoned without moving anything', async () => {
+test.concurrent('a crash before Git creates its prune lock is abandoned without moving anything', async () => {
   const f = await fixture();
   const run = f.io.git.runBytes;
   f.io.git.runBytes = async (program, args, options) => {
@@ -364,7 +363,7 @@ test('a crash before Git creates its prune lock is abandoned without moving anyt
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('purge resumes its authorized deletion after a crash removes the checkout Git backlink', async () => {
+test.concurrent('purge resumes its authorized deletion after a crash removes the checkout Git backlink', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -389,7 +388,7 @@ test('purge resumes its authorized deletion after a crash removes the checkout G
   expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
 
-test('purge resumes after checkout deletion and after metadata deletion without touching a branch', async () => {
+test.concurrent('purge resumes after checkout deletion and after metadata deletion without touching a branch', async () => {
   for (const after of [false, true]) {
     const f = await fixture();
     await f.trash();
@@ -410,7 +409,7 @@ test('purge resumes after checkout deletion and after metadata deletion without 
   }
 });
 
-test('a reappeared quarantine after metadata deletion is preserved instead of treated as completed purge', async () => {
+test.concurrent('a reappeared quarantine after metadata deletion is preserved instead of treated as completed purge', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
@@ -431,7 +430,7 @@ test('a reappeared quarantine after metadata deletion is preserved instead of tr
   expect(await readFile(path.join(quarantinePath(f.row()), 'new-owner'), 'utf8')).toBe('keep');
 });
 
-test('restore detects replacement after rename and does not unlock a different checkout', async () => {
+test.concurrent('restore detects replacement after rename and does not unlock a different checkout', async () => {
   const f = await fixture();
   await f.trash();
   const restore = f.io.fileSystem.restoreQuarantine!;
@@ -444,51 +443,57 @@ test('restore detects replacement after rename and does not unlock a different c
   expect(await f.io.fileSystem.type(path.join(f.row().gitDir, 'locked'))).toBe('file');
 });
 
-test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained trash is never purged', async kind => {
-  const f = await fixture();
-  await f.trash();
-  const trash = quarantinePath(f.row());
-  if (kind === 'file') await Bun.write(path.join(trash, 'new-note'), 'keep');
-  else if (kind === 'commit') {
-    await Bun.write(path.join(trash, 'README.md'), 'new unpushed work');
-    await setupGit(trash, 'add', 'README.md');
-    await setupGit(trash, 'commit', '-qm', 'work after quarantine');
-  } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
-  f.clock.advance(7 * 24 * 60 * 60_000);
-  await f.built.trash!.purge();
-  expect(await f.io.fileSystem.type(trash)).toBe('directory');
-  expect(f.row().removedAt).toBeUndefined();
-});
+test.concurrent.each(['file', 'commit', 'branch'] as const)(
+  'new %s work inside retained trash is never purged',
+  async kind => {
+    const f = await fixture();
+    await f.trash();
+    const trash = quarantinePath(f.row());
+    if (kind === 'file') await Bun.write(path.join(trash, 'new-note'), 'keep');
+    else if (kind === 'commit') {
+      await Bun.write(path.join(trash, 'README.md'), 'new unpushed work');
+      await setupGit(trash, 'add', 'README.md');
+      await setupGit(trash, 'commit', '-qm', 'work after quarantine');
+    } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
+    f.clock.advance(7 * 24 * 60 * 60_000);
+    await f.built.trash!.purge();
+    expect(await f.io.fileSystem.type(trash)).toBe('directory');
+    expect(f.row().removedAt).toBeUndefined();
+  },
+);
 
-test.each(['checkout', 'git', 'common', 'string'] as const)('purge refuses a changed %s metadata pin', async kind => {
-  const f = await fixture();
-  await f.trash();
-  f.clock.advance(7 * 24 * 60 * 60_000);
-  const pin = f.io.pinner.pin;
-  let closed = 0;
-  f.io.pinner.pin = async folder => {
-    const held = await pin(folder);
-    return {
-      ...held,
-      identity:
-        kind === 'checkout' ||
-        (kind === 'git' && folder === f.row().gitDir) ||
-        (kind === 'common' && folder === f.row().commonDir)
-          ? '0:0'
-          : held.identity,
-      ...(kind === 'string' && folder === f.row().gitDir ? { policyCwd: folder } : {}),
-      close: async () => {
-        closed++;
-        await held.close();
-      },
+test.concurrent.each(['checkout', 'git', 'common', 'string'] as const)(
+  'purge refuses a changed %s metadata pin',
+  async kind => {
+    const f = await fixture();
+    await f.trash();
+    f.clock.advance(7 * 24 * 60 * 60_000);
+    const pin = f.io.pinner.pin;
+    let closed = 0;
+    f.io.pinner.pin = async folder => {
+      const held = await pin(folder);
+      return {
+        ...held,
+        identity:
+          kind === 'checkout' ||
+          (kind === 'git' && folder === f.row().gitDir) ||
+          (kind === 'common' && folder === f.row().commonDir)
+            ? '0:0'
+            : held.identity,
+        ...(kind === 'string' && folder === f.row().gitDir ? { policyCwd: folder } : {}),
+        close: async () => {
+          closed++;
+          await held.close();
+        },
+      };
     };
-  };
-  await f.built.trash!.purge();
-  expect(closed).toBe(kind === 'checkout' ? 1 : 3);
-  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
-});
+    await f.built.trash!.purge();
+    expect(closed).toBe(kind === 'checkout' ? 1 : 3);
+    expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+  },
+);
 
-test.each(['error', 'truncated'] as const)('automatic trash refuses a Git status %s', async kind => {
+test.concurrent.each(['error', 'truncated'] as const)('automatic trash refuses a Git status %s', async kind => {
   const f = await fixture();
   const request = await f.request();
   const run = f.io.git.runBytes;
@@ -502,7 +507,7 @@ test.each(['error', 'truncated'] as const)('automatic trash refuses a Git status
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('a failed checkout identity read releases both the child and held directory descriptors', async () => {
+test.concurrent('a failed checkout identity read releases both the child and held directory descriptors', async () => {
   const { createKernelWorktreeHostIo } = await import('../../../../daemon/adapters/worktrees/kernel-host-io.ts');
   for (const broken of ['open', 'identity'] as const) {
     let heldClosed = 0;
@@ -561,7 +566,7 @@ test('a failed checkout identity read releases both the child and held directory
   expect(vetoes).toBe(0);
 });
 
-test('automatic trash refuses malformed Git metadata before recording any move', async () => {
+test.concurrent('automatic trash refuses malformed Git metadata before recording any move', async () => {
   const f = await fixture();
   const request = await f.request();
   const run = f.io.git.runBytes;
@@ -577,7 +582,7 @@ test('automatic trash refuses malformed Git metadata before recording any move',
   expect(f.row().trash).toBeUndefined();
 });
 
-test('the next hourly purge settles a real rename interrupted before its held record', async () => {
+test.concurrent('the next hourly purge settles a real rename interrupted before its held record', async () => {
   const f = await fixture();
   const move = f.io.fileSystem.quarantineRename;
   f.io.fileSystem.quarantineRename = async (...args) => {
@@ -593,7 +598,7 @@ test('the next hourly purge settles a real rename interrupted before its held re
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
 });
 
-test.each(
+test.concurrent.each(
   (['--assume-unchanged', '--skip-worktree'] as const).flatMap(flag =>
     (['move', 'purge'] as const).map(stage => [flag, stage] as const),
   ),
@@ -614,7 +619,7 @@ test.each(
   expect(f.row().removedAt).toBeUndefined();
 });
 
-test.each([
+test.concurrent.each([
   'ferret',
   'terminal',
   'unknown-roster',
@@ -640,7 +645,7 @@ test.each([
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test.each(
+test.concurrent.each(
   (['held', 'purging'] as const).flatMap(phase =>
     (['ferret', 'terminal', 'unknown-roster', 'unknown-terminals'] as const).map(kind => [phase, kind] as const),
   ),
@@ -672,7 +677,7 @@ test.each(
   }
 });
 
-test('worktree-local refs keep automatic trash restorable instead of deleting its metadata', async () => {
+test.concurrent('worktree-local refs keep automatic trash restorable instead of deleting its metadata', async () => {
   const f = await fixture();
   await f.trash();
   const row = f.row(),
@@ -689,7 +694,7 @@ test('worktree-local refs keep automatic trash restorable instead of deleting it
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('a private packed-ref file also preserves the checkout and metadata', async () => {
+test.concurrent('a private packed-ref file also preserves the checkout and metadata', async () => {
   const f = await fixture();
   await f.trash();
   const row = f.row();
@@ -703,7 +708,7 @@ test('a private packed-ref file also preserves the checkout and metadata', async
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
+test.concurrent.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'outward-link'] as const)(
   'unknown private-ref evidence %s keeps trash restorable',
   async kind => {
     const f = await fixture();
@@ -737,7 +742,7 @@ test.each(['unreadable', 'long-list', 'unsafe-name', 'endless-directories', 'out
   },
 );
 
-test('each purge chunk excludes a new ferret launch in the held checkout', async () => {
+test.concurrent('each purge chunk excludes a new ferret launch in the held checkout', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -764,7 +769,7 @@ test('each purge chunk excludes a new ferret launch in the held checkout', async
   expect(f.row().removedAt).toBeString();
 });
 
-test('missing launch exclusion keeps a held checkout restorable', async () => {
+test.concurrent('missing launch exclusion keeps a held checkout restorable', async () => {
   const f = await fixture(undefined, false);
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -775,7 +780,7 @@ test('missing launch exclusion keeps a held checkout restorable', async () => {
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
 });
 
-test('a crash preserves .gitignore until its ignored siblings are gone', async () => {
+test.concurrent('a crash preserves .gitignore until its ignored siblings are gone', async () => {
   const f = await fixture();
   await mkdir(path.join(f.target, 'node_modules'));
   await Bun.write(path.join(f.target, 'node_modules', 'a'), 'first');
@@ -809,7 +814,7 @@ test('a crash preserves .gitignore until its ignored siblings are gone', async (
   expect(f.row().removedAt).toBeString();
 });
 
-test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktree'] as const)(
+test.concurrent.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktree'] as const)(
   'a resumed purge keeps %s work even after .git was unlinked',
   async kind => {
     const f = await fixture();
@@ -840,7 +845,7 @@ test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktr
   },
 );
 
-test('a crash after checkout deletion but before its flag still finishes only the recorded metadata', async () => {
+test.concurrent('a crash after checkout deletion but before its flag still finishes only the recorded metadata', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -861,7 +866,7 @@ test('a crash after checkout deletion but before its flag still finishes only th
   expect(await f.io.fileSystem.type(f.row().gitDir)).toBe('missing');
 });
 
-test('a crash after the owner marker unlink finishes metadata by its recorded directory identity', async () => {
+test.concurrent('a crash after the owner marker unlink finishes metadata by its recorded directory identity', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
@@ -882,7 +887,7 @@ test('a crash after the owner marker unlink finishes metadata by its recorded di
   expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
 
-test('an occupied original name leaves restore held, and listing never retries its refusal', async () => {
+test.concurrent('an occupied original name leaves restore held, and listing never retries its refusal', async () => {
   const f = await fixture();
   await f.trash();
   await mkdir(f.target);
@@ -892,7 +897,7 @@ test('an occupied original name leaves restore held, and listing never retries i
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test('moving only a project repository preserves trash and tells restore where the bytes remain', async () => {
+test.concurrent('moving only a project repository preserves trash and tells restore where the bytes remain', async () => {
   const f = await fixture();
   await f.trash();
   const before = f.row(),
@@ -913,7 +918,7 @@ test('moving only a project repository preserves trash and tells restore where t
   }
 });
 
-test('an original name occupied at the inverse rename leaves a held refusal instead of a deferred restore', async () => {
+test.concurrent('an original name occupied at the inverse rename leaves a held refusal instead of a deferred restore', async () => {
   const f = await fixture();
   await f.trash();
   const restore = f.io.fileSystem.restoreQuarantine;
@@ -929,7 +934,7 @@ test('an original name occupied at the inverse rename leaves a held refusal inst
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test.each(['ferret', 'terminal'] as const)(
+test.concurrent.each(['ferret', 'terminal'] as const)(
   'a %s arriving between one-second deletion samples stops a purge',
   async kind => {
     let elapsed = 0;
@@ -958,7 +963,7 @@ test.each(['ferret', 'terminal'] as const)(
   },
 );
 
-test('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
+test.concurrent('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
@@ -984,7 +989,7 @@ test('purge samples occupancy once per monotonic second while every delete veto 
   expect(f.row().removedAt).toBeString();
 });
 
-test('full metadata proof is sampled between ordinary unlinks and repeated at .git and the root', async () => {
+test.concurrent('full metadata proof is sampled between ordinary unlinks and repeated at .git and the root', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
@@ -1031,7 +1036,7 @@ test('full metadata proof is sampled between ordinary unlinks and repeated at .g
   expect(f.row().removedAt).toBeString();
 });
 
-test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner token', async relative => {
+test.concurrent.each(['.git', ''])('the final %j boundary rechecks a lock and the owner token', async relative => {
   for (const changed of ['locked', 'worktree-owner']) {
     const f = await fixture({ elapsedMs: () => 0 });
     await f.trash();
@@ -1053,7 +1058,7 @@ test.each(['.git', ''])('the final %j boundary rechecks a lock and the owner tok
   }
 });
 
-test.each(['entries', 'elapsed'] as const)(
+test.concurrent.each(['entries', 'elapsed'] as const)(
   'a purge hands off its queue by %s only after closing the native walk',
   async kind => {
     let elapsed = 0;
@@ -1094,7 +1099,7 @@ test.each(['entries', 'elapsed'] as const)(
   },
 );
 
-test('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
+test.concurrent('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
@@ -1126,7 +1131,7 @@ test('after a purge queue handoff the registry is rechecked before the next unli
   expect(await f.io.fileSystem.type(held)).toBe('directory');
 });
 
-test('a subtree moved outside during a handoff is never reached by the reopened walk', async () => {
+test.concurrent('a subtree moved outside during a handoff is never reached by the reopened walk', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });
   await mkdir(path.join(f.target, 'node_modules', 'cache'), { recursive: true });
