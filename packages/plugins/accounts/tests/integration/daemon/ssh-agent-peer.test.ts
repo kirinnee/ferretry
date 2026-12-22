@@ -110,3 +110,42 @@ test('the authenticated descriptor is also the channel that receives one constra
   expect(completed).toBe(true);
   body.fill(0);
 });
+
+const restriction = { user: 'deploy', host: 'box.example', hostKeys: [], lifetimeSeconds: 1 };
+
+test.each([
+  ['no pid', '/tmp/agent.sock', 0],
+  ['a fractional pid', '/tmp/agent.sock', 1.5],
+  ['a path longer than a socket address holds', `/tmp/${'x'.repeat(100)}`, process.pid],
+])('%s is refused before any socket is opened, and the vault stays sealed', async (_name, path, pid) => {
+  let opened = false;
+  const load = loadGrantKey(
+    path,
+    pid,
+    async () => {
+      opened = true;
+      return 'private';
+    },
+    restriction,
+  );
+  await expect(load).rejects.toThrow('agent peer');
+  expect(opened).toBe(false);
+});
+
+test('an agent that answers failure to the constrained key is an error that names the OpenSSH version, not a loaded key', async () => {
+  const { generateEd25519 } = await import('../../../daemon/lib/ssh-agents/openssh.ts');
+  const { aHostKey } = await import('../../unit/ssh-keys/world.ts');
+  const dir = await mkdtemp(`${tmpdir()}/agent-refuses-`);
+  clean.push(async () => await rm(dir, { recursive: true, force: true }));
+  const SSH_AGENT_FAILURE = 5;
+  const server = createServer(socket =>
+    socket.once('data', () => socket.write(Buffer.from([0, 0, 0, 1, SSH_AGENT_FAILURE]))),
+  );
+  await new Promise<void>(resolve => server.listen(`${dir}/agent.sock`, resolve));
+  clean.push(async () => await new Promise<void>(resolve => server.close(() => resolve())));
+  const load = loadGrantKey(`${dir}/agent.sock`, process.pid, async () => generateEd25519('fixture').privateKey, {
+    ...restriction,
+    hostKeys: [aHostKey()],
+  });
+  await expect(load).rejects.toThrow('OpenSSH 8.9 or newer is required');
+});

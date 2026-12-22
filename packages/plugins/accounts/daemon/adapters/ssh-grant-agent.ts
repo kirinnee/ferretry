@@ -37,10 +37,8 @@ function authenticated(path: string, expectedPid: number): number {
     const flags = libc.fcntl(fd, 3, 0); // F_GETFL: connect must never block behind a replaced socket's backlog.
     if (flags < 0 || libc.fcntl(fd, 4, flags | (darwin ? 4 : 0x800)) < 0) throw new AgentPeerMismatch();
     const address = Buffer.alloc(darwin ? 106 : 110);
-    if (darwin) {
-      address[0] = address.length;
-      address[1] = 1;
-    } else address.writeUInt16LE(1);
+    // sockaddr_un starts with its length and family on macOS, and with a two-byte family on Linux. AF_UNIX is 1.
+    address.set(darwin ? [address.length, 1] : [1, 0]);
     address.write(path, 2);
     if (libc.connect(fd, ptr(address), address.length) !== 0)
       throw new AgentNotReady('SSH agent socket is not listening');
@@ -54,11 +52,11 @@ function authenticated(path: string, expectedPid: number): number {
       throw new AgentPeerMismatch();
     if (libc.fcntl(fd, 4, flags) < 0) throw new AgentPeerMismatch();
     const timeout = new BigInt64Array([5n, 0n]);
-    if (
-      libc.setsockopt(fd, darwin ? 0xffff : 1, darwin ? 0x1006 : 20, ptr(timeout), timeout.byteLength) !== 0 ||
-      libc.setsockopt(fd, darwin ? 0xffff : 1, darwin ? 0x1005 : 21, ptr(timeout), timeout.byteLength) !== 0
-    )
-      throw new AgentPeerMismatch();
+    // SO_RCVTIMEO, then SO_SNDTIMEO: both must hold, or a silent peer could keep the loader waiting.
+    const bounded = (darwin ? [0x1006, 0x1005] : [20, 21]).every(
+      option => libc.setsockopt(fd, darwin ? 0xffff : 1, option, ptr(timeout), timeout.byteLength) === 0,
+    );
+    if (!bounded) throw new AgentPeerMismatch();
     return fd;
   } catch (error) {
     libc.close(fd);
