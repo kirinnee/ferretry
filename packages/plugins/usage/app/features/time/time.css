@@ -429,7 +429,10 @@
 .tm-filter {
   display: grid;
   gap: var(--gap-sm);
-  margin-top: var(--gap-sm);
+  margin: var(--gap-sm) 0 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
 }
 .tm-ticks {
   display: flex;

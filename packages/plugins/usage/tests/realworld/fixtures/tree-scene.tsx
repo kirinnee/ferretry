@@ -5,10 +5,10 @@
  *   &look=<style>-<palette>-<mode>        studio-default-light, paint-watercolour-dark ... (default studio-default-light)
  */
 import { createRoot } from 'react-dom/client';
-import { TimePanel } from '../../../../app/features/time/time-panel.tsx';
-import { fakeClient } from '../../../unit/app/support/client.ts';
-import { FERRET, timeAnalysis } from '../../../unit/app/support/time-analysis.ts';
-import { TREE, timeCalls } from '../../../unit/app/support/time-calls.ts';
+import { TimePanel } from '../../../app/features/time/time-panel.tsx';
+import { fakeClient } from '../../unit/app/support/client.ts';
+import { FERRET, timeAnalysis } from '../../unit/app/support/time-analysis.ts';
+import { TREE, timeCalls } from '../../unit/app/support/time-calls.ts';
 
 const params = new URLSearchParams(window.location.search);
 const [style = 'studio', palette = 'default', mode = 'light'] = (params.get('look') ?? 'studio-default-light').split(

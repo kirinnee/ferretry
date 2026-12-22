@@ -8,7 +8,6 @@
  * totals, so the processor times of the programs under a kind plus "Not told apart" add up to the kind's row, and a reader can check it.
  * A number that was not measured is "–", never 0. Runs add up over kinds (kinds never share a run); inside one kind the largest is kept.
  */
-import type { CallWord } from '@ferretry/plugin-terminals/contract';
 import type { CommandGroup, CommandTree, TreeGroup, TreeNode } from '../../../contract/index.ts';
 import { bytesText, callTime } from './calls-model.ts';
 
@@ -61,19 +60,19 @@ export const kindName = (group: CommandGroup): string => KIND_NAME[group];
 const lower = (text: string): string => `${text.slice(0, 1).toLowerCase()}${text.slice(1)}`;
 
 /** The words a person reads for the meter's words that are not a program's own name. */
-const WORD_LABEL: Partial<Record<CallWord, string>> = {
+const WORD_LABEL: Partial<Record<string, string>> = {
   other: 'Other programs',
   short: 'Programs too quick to see, and the last seconds of ended ones',
 };
-export const wordLabel = (word: CallWord): string => WORD_LABEL[word] ?? word;
-const REST: ReadonlySet<CallWord> = new Set<CallWord>(['other', 'short']);
+export const wordLabel = (word: string): string => WORD_LABEL[word] ?? word;
+const REST: ReadonlySet<string> = new Set(['other', 'short']);
 
 const joinNames = (names: readonly string[]): string =>
   names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 const sum = (values: readonly number[]): number => values.reduce((total, value) => total + value, 0);
 const larger = (a: number | null, b: number | null): number | null =>
   a === null ? b : b === null ? a : Math.max(a, b);
-const lastWord = (node: TreeNode): CallWord => node.words.at(-1) as CallWord;
+const lastWord = (node: TreeNode): string => lastOf(node.words);
 const stackId = (node: TreeNode): string => node.words.join('>');
 
 /** The processor time of a kind that no stack holds: the meter saw the command use it but could not say which program did. */
@@ -90,7 +89,7 @@ export const filterTree = (tree: CommandTree, filter: TreeFilter): CommandTree =
 });
 
 /** Whether a word matches the program typed (the word, or what a person reads for it); undefined when nothing is typed. */
-export function programMatch(filter: TreeFilter): ((word: CallWord) => boolean) | undefined {
+export function programMatch(filter: TreeFilter): ((word: string) => boolean) | undefined {
   const text = needle(filter);
   return text === '' ? undefined : word => word.includes(text) || wordLabel(word).toLowerCase().includes(text);
 }
@@ -102,7 +101,7 @@ export const hasMatch = (tree: CommandTree, filter: TreeFilter): boolean => {
 };
 
 /** The stacks a program typed leaves in a kind: the hits, what they started and the stacks above them, whole; none when there is no hit. */
-function related(nodes: readonly TreeNode[], match: (word: CallWord) => boolean): TreeNode[] {
+function related(nodes: readonly TreeNode[], match: (word: string) => boolean): TreeNode[] {
   const hits = nodes.filter(node => match(lastWord(node)));
   if (hits.length === 0) return [];
   const under = (below: TreeNode, above: TreeNode): boolean =>
@@ -139,7 +138,7 @@ export function treeSentence(tree: CommandTree, filter: TreeFilter = NO_FILTER):
   const what = count > 1 ? `${String(count)} ${partial ? 'measured ' : ''}${kinds}` : kinds;
   const head = `${count > 1 ? what : `${what.slice(0, 1).toUpperCase()}${what.slice(1)}`} took ${time}`;
   // Never more than the run's own time per run and program (calls-tree.ts did it): stacks side by side are limited by it.
-  const own = new Map<CallWord, number>();
+  const own = new Map<string, number>();
   for (const group of groups) for (const { word, ms } of group.alone) own.set(word, (own.get(word) ?? 0) + ms);
   const named = [...own]
     .filter(([word, ms]) => ms > 0 && !REST.has(word) && (match === undefined || match(word)))
@@ -231,7 +230,7 @@ const part = (value: number, base: number): number => (base <= 0 ? 0 : Math.max(
 const memoryText = (peak: number | null): string => (peak === null ? '–' : bytesText(peak));
 
 interface Built {
-  readonly words: readonly CallWord[];
+  readonly words: readonly string[];
   /** What the program itself used (its own stack), and what everything under it used. */
   readonly cpuMs: number;
   readonly underCpuMs: number;
@@ -251,9 +250,9 @@ interface Built {
  * while it waited; processor and memory stay of the program itself, with the processor time of what is under it kept apart.
  */
 export function buildTree(nodes: readonly TreeNode[]): Built[] {
-  const made = new Map<string, { node: TreeNode | undefined; words: readonly CallWord[]; kids: string[] }>();
+  const made = new Map<string, { node: TreeNode | undefined; words: readonly string[]; kids: string[] }>();
   const top: string[] = [];
-  const ensure = (words: readonly CallWord[]): string => {
+  const ensure = (words: readonly string[]): string => {
     const key = words.join('>');
     if (!made.has(key)) {
       made.set(key, { node: undefined, words, kids: [] });
@@ -267,7 +266,7 @@ export function buildTree(nodes: readonly TreeNode[]): Built[] {
     (made.get(key) as { node: TreeNode | undefined }).node = node;
   }
   const build = (key: string): Built => {
-    const found = made.get(key) as { node: TreeNode | undefined; words: readonly CallWord[]; kids: string[] };
+    const found = made.get(key) as { node: TreeNode | undefined; words: readonly string[]; kids: string[] };
     const kids = found.kids.map(build);
     const own = found.node;
     return {
@@ -302,7 +301,7 @@ export function treeTable(
   order: TreeOrder,
   open: ReadonlySet<string>,
   openAll = false,
-  match?: (word: CallWord) => boolean,
+  match?: (word: string) => boolean,
 ): TreeRow[] {
   const by = (time: number, cpu: number): number => (order === 'time' ? time : cpu);
   const base = sum(tree.groups.map(group => by(group.wallMs, group.cpuMs)));
@@ -340,8 +339,7 @@ export function treeTable(
         if (match(lastWord(node)))
           for (let n = 1; n < node.words.length; n++) above.add(`${group.group}|${node.words.slice(0, n).join('>')}`);
     const told = match === undefined ? notTold(group) : 0; // a program typed: the part nobody was told about is not its
-    const dash = (item: Built, text: string): string =>
-      item.measured && !REST.has(item.words.at(-1) as CallWord) ? text : '–';
+    const dash = (item: Built, text: string): string => (item.measured && !REST.has(lastOf(item.words)) ? text : '–');
     const isOpen = openAll || open.has(id) || match !== undefined;
     const kindValue = by(group.wallMs, group.cpuMs);
     rows.push({
@@ -366,7 +364,7 @@ export function treeTable(
     const walk = (items: readonly Built[], depth: number, parent: string): void => {
       const sorted = [...items].sort((a, b) => key(b) - key(a) || a.words.join('>').localeCompare(b.words.join('>')));
       const small = (item: Built): boolean =>
-        !REST.has(item.words.at(-1) as CallWord) && !isHit(item) && key(item) < kindValue / 100;
+        !REST.has(lastOf(item.words)) && !isHit(item) && key(item) < kindValue / 100;
       const folded = sorted.filter(small);
       const shown = folded.length >= 2 ? sorted.filter(item => !small(item)) : sorted;
       const barOf = (selfMs: number, seenMs: number, cpu: number, under: number) =>
@@ -378,11 +376,11 @@ export function treeTable(
           id: rowId,
           kind: 'node',
           depth,
-          label: wordLabel(item.words.at(-1) as CallWord),
+          label: wordLabel(lastOf(item.words)),
           openable: item.kids.length > 0,
           open: isItemOpen,
           forced: above.has(rowId),
-          time: REST.has(item.words.at(-1) as CallWord) || item.selfMs > item.seenMs ? '–' : callTime(item.seenMs),
+          time: REST.has(lastOf(item.words)) || item.selfMs > item.seenMs ? '–' : callTime(item.seenMs),
           own: dash(item, callTime(item.selfMs)),
           cpu: item.measured ? callTime(item.cpuMs) : '–',
           memory: memoryText(item.peak),
@@ -449,7 +447,7 @@ export function programTable(
   order: TreeOrder,
   open: ReadonlySet<string>,
   openAll = false,
-  match?: (word: CallWord) => boolean,
+  match?: (word: string) => boolean,
 ): TreeRow[] {
   interface One {
     own: number;
@@ -460,7 +458,7 @@ export function programTable(
   interface Acc extends One {
     kinds: Map<CommandGroup, One>;
   }
-  const words = new Map<CallWord, Acc>();
+  const words = new Map<string, Acc>();
   for (const group of tree.groups)
     for (const node of group.nodes) {
       const word = lastWord(node);

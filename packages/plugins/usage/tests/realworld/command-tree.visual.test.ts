@@ -1,4 +1,9 @@
-/** The Command tree on a phone and on a desktop, in Studio and in Paint with Watercolour, light and dark: nothing runs off the side, the tree opens, and the views and the filter work. */
+/**
+ * A picture run by hand, NOT part of CI (so the browser-test cap stays): `FY_CMDTREE_SHOTS_DIR=<dir> bun test --config=bunfig.int.toml --timeout 120000
+ * packages/plugins/usage/tests/realworld/command-tree.visual.test.ts` on a test server. What a unit test can prove (closed draws nothing, the filter keeps
+ * what is under a hit, the empty sentence) is in tests/unit/app; the sideways check stays here.
+ *
+ * The Command tree on a phone and on a desktop, in Studio and in Paint with Watercolour, light and dark: nothing runs off the side, the tree opens, and the views and the filter work. */
 import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 import type { Page } from 'playwright-core';
@@ -30,7 +35,7 @@ const dir = process.env.FY_CMDTREE_SHOTS_DIR;
 const MAX_PX = 1_900;
 /** The page is as tall as a long section, so no row is clipped by the window (the app scrolls inside it). */
 const TALL = 2_400;
-const SCALE = { 390: 1, 1_280: 1.5 } as const;
+const SCALE = { 390: 1, 1280: 1.5 } as const;
 const picture = async (page: Page, name: string, scale: number) => {
   if (dir === undefined) return;
   const rect = await page.locator(SECTION).evaluate(el => {
@@ -41,7 +46,7 @@ const picture = async (page: Page, name: string, scale: number) => {
   await page.screenshot({ path: `${dir}/${name}.png`, clip, fullPage: true });
 };
 
-for (const width of [390, 1_280] as const)
+for (const width of [390, 1280] as const)
   describe(`Command tree (${width})`, () => {
     const scale = SCALE[width];
     const context = { context: { deviceScaleFactor: scale } };

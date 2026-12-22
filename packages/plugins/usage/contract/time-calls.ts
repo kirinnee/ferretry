@@ -11,7 +11,6 @@
  * NUMBERS AND FIXED WORDS ONLY, and the tool's name as Time's spans already carry it. NEVER a command line, a path or an argument.
  */
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { CALL_WORDS } from '@ferretry/plugin-terminals/contract';
 import { z } from 'zod';
 import { InstantSchema } from './common.ts';
 import { COMMAND_GROUPS } from './command-cost.ts';
@@ -78,8 +77,14 @@ export type ToolRow = z.infer<typeof ToolRowSchema>;
  * words, never a name) and what the processes at exactly that stack used, added up over the runs of one kind. Every number means
  * AT LEAST (docs/call-meter.md, "The command tree").
  */
+/**
+ * One of the call meter's closed words (docs/call-meter.md). The SHAPE alone already lets no path, argument or command line through:
+ * lower-case letters and dashes, at most 20 of them. (Usage's contract does not import Terminals' contract.)
+ */
+const ProgramWord = z.string().regex(/^[a-z][a-z-]{0,19}$/);
+
 export const TreeNodeSchema = z.strictObject({
-  words: z.array(z.enum(CALL_WORDS)).min(1).max(9).readonly(),
+  words: z.array(ProgramWord).min(1).max(9).readonly(),
   cpuMs: Count,
   /** How long a process there was seen alive; it includes the time it waited for what it started. Added up over the runs. */
   seenMs: Ms,
@@ -109,8 +114,8 @@ export const TreeGroupSchema = z.strictObject({
    * 2 of 5 minutes still say 5). Added over the runs. A word with no such time is absent.
    */
   alone: z
-    .array(z.strictObject({ word: z.enum(CALL_WORDS), ms: Ms }))
-    .max(CALL_WORDS.length)
+    .array(z.strictObject({ word: ProgramWord, ms: Ms }))
+    .max(64)
     .readonly(),
   nodes: z.array(TreeNodeSchema).max(TIME_CALLS_LIMITS.treeNodes).readonly(),
 });

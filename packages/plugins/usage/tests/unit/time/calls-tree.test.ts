@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { CallMeterRow, CallTreeStack, CallWord } from '@ferretry/plugin-terminals/contract';
-import { CommandTreeSchema, TIME_CALLS_LIMITS } from '../../../contract/index.ts';
+import { CALL_WORDS, type CallMeterRow, type CallTreeStack, type CallWord } from '@ferretry/plugin-terminals/contract';
+import { CommandTreeSchema, TIME_CALLS_LIMITS, TreeNodeSchema } from '../../../contract/index.ts';
 import { emptyRuns, recordRun, type RunRecord } from '../../../daemon/lib/time/calls.ts';
 import { commandTree } from '../../../daemon/lib/time/calls-tree.ts';
 
@@ -32,6 +32,34 @@ const reading = (offset: number, tree: CallTreeStack[] | null, over: Partial<Cal
 });
 const shell = (offset: number, group: RunRecord['group'], ms: number) =>
   ({ tool: 'Bash', group, from: offset, ms, failed: false, offset, waiting: false }) as const;
+
+describe('the words of the command tree', () => {
+  test('every word the meter can say passes the schema, and no path, argument or command line does', () => {
+    for (const word of CALL_WORDS)
+      expect(
+        TreeNodeSchema.safeParse({ words: [word], cpuMs: 0, seenMs: 0, selfMs: 0, peakBytes: null, runs: 1 }).success,
+      ).toBe(true);
+    for (const bad of ['secret) (tool', '/nix/store/x', 'bun test', 'A', '', 'a'.repeat(21)])
+      expect(
+        TreeNodeSchema.safeParse({ words: [bad], cpuMs: 0, seenMs: 0, selfMs: 0, peakBytes: null, runs: 1 }).success,
+      ).toBe(false);
+  });
+
+  test("every word in an answer is one of the meter's closed words", () => {
+    const runs = emptyRuns();
+    recordRun(runs, shell(1, 'test', 9_000));
+    const tree = commandTree(
+      runs,
+      new Map([[1, reading(1, [stack(['direnv', 'bash', 'nix'], 5, 9_000, 4_000), stack(['other'], 1, 1_000, 500)])]]),
+    );
+    const words = tree.groups.flatMap(group => [
+      ...group.nodes.flatMap(node => node.words),
+      ...group.alone.map(each => each.word),
+    ]);
+    expect(words.length).toBeGreaterThan(0);
+    for (const word of words) expect(CALL_WORDS as readonly string[]).toContain(word);
+  });
+});
 
 describe('the command tree of one ferret', () => {
   test('adds the stacks of the measured runs by kind, biggest time first, with runs, largest memory and away', () => {

@@ -153,7 +153,7 @@ function Filter({
   readonly change: (next: TreeFilter) => void;
 }) {
   return (
-    <div className="tm-filter" data-tree-filter="" role="group" aria-label="Filter">
+    <fieldset className="tm-filter" data-tree-filter="" aria-label="Filter">
       <div className="tm-ticks">
         {kinds.map(kind => (
           <button
@@ -177,7 +177,7 @@ function Filter({
           value={filter.program}
         />
       </label>
-    </div>
+    </fieldset>
   );
 }
 
