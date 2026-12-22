@@ -59,6 +59,33 @@ describe('the worker database of a process with no kernel around it', () => {
     second.value.close();
   });
 
+  test('a file an older build made gets the appended columns and indexes and keeps its rows; an unsafe ALTER is refused and nothing runs', async () => {
+    const file = join(folder(), 'tails.sqlite');
+    const base = ['CREATE TABLE t (a INTEGER)'];
+    const first = openLocalWorkerDb({ file, schema: base, clock });
+    if (!first.ok) throw new Error('did not open');
+    await first.value.mutate({ request: stamp('r1'), statements: [{ sql: 'INSERT INTO t (a) VALUES (7)' }] });
+    first.value.close();
+    for (const unsafe of [
+      'ALTER TABLE t ADD COLUMN b INTEGER NOT NULL',
+      'ALTER TABLE t ADD COLUMN b INTEGER CHECK (b > 0)',
+      'ALTER TABLE t DROP COLUMN a',
+      'DELETE FROM t',
+    ]) {
+      const opened = openLocalWorkerDb({ file, schema: [...base, unsafe], clock });
+      expect(opened.ok ? 'opened' : opened.error.kind === 'failed' ? opened.error.message : '').toContain(
+        'refused, nothing was run',
+      );
+    }
+    const grown = [...base, 'ALTER TABLE t ADD COLUMN b INTEGER NOT NULL DEFAULT 1', 'CREATE INDEX t_b ON t (b)'];
+    for (let time = 0; time < 2; time += 1) {
+      const opened = openLocalWorkerDb({ file, schema: grown, clock });
+      if (!opened.ok) throw new Error(JSON.stringify(opened.error));
+      expect(await opened.value.read('SELECT a, b FROM t')).toEqual({ ok: true, value: [{ a: 7, b: 1 }] });
+      opened.value.close();
+    }
+  });
+
   test('says why a file it cannot open is not opened, as a value', () => {
     const opened = openLocalWorkerDb({ file: join(folder(), 'no', 'such', 'folder', 'x.sqlite'), schema: [], clock });
     expect(opened.ok).toBe(false);

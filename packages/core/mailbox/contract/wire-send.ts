@@ -213,6 +213,7 @@ export type QueuePromotion = z.infer<typeof QueuePromotionSchema>;
 export const QueuedMessageSchema = z.strictObject({
   v: z.literal(1),
   id: QueuedMessageIdSchema,
+  retryOf: z.string().min(1).optional(),
   sender: SenderKindSchema,
   from: z.string().optional(),
   fromName: z.string().optional(),

@@ -194,6 +194,35 @@ describe('a secret limited to hosts, through the composed Vault', () => {
 });
 
 describe('a secret limited to programs, through the composed Vault', () => {
+  test('an npm bundled-script proof cannot become a bare Node command under a matching Node secret rule', async () => {
+    const node = '/nix/store/fixed-node/bin/node';
+    const npm = '/nix/store/fixed-npm/bin/npm';
+    const script = '/nix/store/fixed-npm/lib/node_modules/npm/bin/npm-cli.js';
+    const asked: string[] = [];
+    const { api, started } = await world(
+      { 'vault-limits': { [NAME]: { hosts: [], programs: ['node'] } } },
+      {
+        executables: [npm, node],
+        bind: {
+          asked,
+          bindProgram: async path => {
+            // Keychain discovery shares this port after merge-up; this fixture proves only the npm binding.
+            if (path !== npm) return undefined;
+            asked.push(path);
+            return { program: node, args: [script], check: { argv: [], expected: '' }, verify: async () => true };
+          },
+        },
+      },
+    );
+
+    expect(await api.run(use([npm, '--eval', 'process.stdout.write(process.env.GROQ_API_KEY)']))).toEqual({
+      ok: false,
+      error: 'secret_limited',
+    });
+    expect(asked).toEqual([npm]);
+    expect(started).toEqual([]);
+  });
+
   test('a listed program is proven by the kernel (a bare name on the daemon PATH) and the PROVEN store path is what runs', async () => {
     const { api, started, bind } = await world({ 'vault-limits': { [NAME]: { hosts: [], programs: [CURL] } } });
 

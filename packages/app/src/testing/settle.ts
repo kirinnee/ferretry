@@ -2,6 +2,11 @@ import { setImmediate } from 'node:timers';
 
 /** Bound asynchronous test-renderer work in event-loop turns, and fail if the condition never holds. */
 const SETTLE_TURNS = 1_500;
+/**
+ * An idle event loop spends those turns in a few milliseconds, sooner than the disk answers the first load of a lazy view. So the
+ * budget is spent only once this much real time has passed too. The process's own clock: a suite may have replaced the page's.
+ */
+const SETTLE_NANOSECONDS = 3_000_000_000;
 
 /**
  * Waits for `ready`, inside the caller's own `act` wrapper, and fails naming `what` if it never
@@ -25,8 +30,9 @@ export const settleUntil = async (
   maxTurns: number = SETTLE_TURNS,
 ): Promise<void> => {
   let turns = 0;
+  const started = Bun.nanoseconds();
   while (!ready()) {
-    if (turns >= maxTurns)
+    if (turns >= maxTurns && Bun.nanoseconds() - started >= SETTLE_NANOSECONDS)
       throw new Error(`waited ${turns} turns for ${typeof what === 'string' ? what : what()}, which never became true`);
     await flush(() => new Promise<void>(resolve => setImmediate(resolve)));
     turns += 1;

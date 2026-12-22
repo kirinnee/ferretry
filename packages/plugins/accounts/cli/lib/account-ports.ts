@@ -1,5 +1,6 @@
 import type { DaemonCaller } from '../shell.ts';
 import type {
+  ImportPreview,
   AccountList,
   AccountLookAlike,
   AccountHintList,
@@ -48,6 +49,8 @@ export interface IAccountGateway {
   /** A 2FA key with no value (sms, email, push, security key, an authenticator only the owner holds). */
   addFactor(account: string, body: AddTwoFactorKeyRequest): Promise<TwoFactorKeySummary>;
   removeFactor(account: string, factor: string): Promise<RemovedTwoFactorKey>;
+  /** Stages an export file's text on the daemon and answers its preview (names, hosts, flags; never a value). */
+  stageImport(text: string): Promise<ImportPreview>;
 }
 
 /**
@@ -73,5 +76,5 @@ export interface AccountPorts {
   readonly prompt: IAccountPrompt;
   /** Whether stdin and stdout are a terminal a person is typing at. */
   readonly interactive: boolean;
-  readonly readRecipe: (file: string) => Promise<string>;
+  readonly readRecipe: (file: string, limitBytes?: number) => Promise<string>;
 }

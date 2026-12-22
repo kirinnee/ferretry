@@ -26,6 +26,9 @@ judge() {
   ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
   bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
   bun scripts/validate/parity-ticks.ts --tier int --results coverage/int || status=1
+  # THE 30-SECOND FILE GATE over this run's own reports: an integration file the committed table never measured is caught on its first slow run.
+  mapfile -t slow_reports < <(find coverage/int -name junit.xml 2>/dev/null | sort)
+  if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
 }
 if [[ ${mode} == "ledger" ]]; then
   judge
@@ -85,6 +88,9 @@ sample_memory() {
         line = ""; for (g in tree) line = line (line == "" ? "" : ",") g ":" int(tree[g] / 1024) "/" int(runner[g] / 1024)
         printf "\tgroups=%s", line
       }'
+    # What the job's memory cgroup holds right now (anonymous memory and page cache): the number an 8x16's kill is decided by, where the
+    # per-group RSS sums above double-count the pages their Chromes share (scripts/ci/int-memory.ts reads both).
+    printf '\tcgroup_mb=%s' "$(awk '{ print int($1 / 1048576) }' "/sys/fs/cgroup${cgroup}/memory.current" 2>/dev/null || echo '?')"
     echo
     sleep 15
   done

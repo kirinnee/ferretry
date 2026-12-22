@@ -19,7 +19,7 @@ import { extname, join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
 import type { Rollup } from 'vite';
 import { build } from 'vite';
-import { sharedChromium } from '../support/browser/index.ts';
+import { settled, sharedChromium } from '../support/browser/index.ts';
 
 const packageRoot = resolve(import.meta.dir, '../..');
 
@@ -129,7 +129,7 @@ describe('the built app', () => {
     await page.waitForFunction(() => (document.getElementById('root')?.childElementCount ?? 0) > 0, undefined, {
       timeout: 30_000,
     });
-    await page.waitForTimeout(1500);
+    await settled(page);
     const found = await page.evaluate(
       () => (window as unknown as { fyFound: { csp: string[]; probesBeforeJitless: number } }).fyFound,
     );

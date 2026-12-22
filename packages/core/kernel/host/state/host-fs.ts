@@ -1,6 +1,7 @@
 import { type BigIntStats, constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { AtomicFileWriter } from './atomic-file.ts';
 import type { FileOperations, TempNameSource } from './file-operations.ts';
 import { NodeFileOperations, RandomTempNameSource } from './file-operations.ts';
@@ -82,6 +83,8 @@ export interface HostFs {
    * crash) is cut off first. Answers where the line began and how many bytes it holds (its newline excluded).
    */
   appendLine(path: string, line: string, mode: number): Promise<{ readonly offset: number; readonly length: number }>;
+  /** Flushes one existing regular file and its directories through `stateRoot`, with the file held open. Absent creates nothing. */
+  makeDurable(path: string, stateRoot: string): Promise<void>;
   /**
    * Appends `text` as it is, with no newline added or repaired, and flushes it: the upgrade of a journal builds its new
    * file this way, a slice at a time (CORE-76). Creates the file with `mode`; a link is refused.
@@ -120,6 +123,27 @@ export function isCompleteRecord(bytes: Uint8Array): boolean {
 
 const isMissing = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: string }).code === 'ENOENT';
+
+/** Only directories inside the state root, leaf first, including the root's own child entries. */
+export function stateDirectoryChain(path: string, stateRoot: string): readonly string[] {
+  const root = resolve(stateRoot);
+  const target = resolve(path);
+  const fromRoot = relative(root, target);
+  if (
+    !isAbsolute(path) ||
+    !isAbsolute(stateRoot) ||
+    fromRoot === '' ||
+    fromRoot === '..' ||
+    fromRoot.startsWith('../') ||
+    isAbsolute(fromRoot)
+  )
+    throw new Error('the durable file is outside its state root');
+  const directories: string[] = [];
+  for (let directory = dirname(target); ; directory = dirname(directory)) {
+    directories.push(directory);
+    if (directory === root) return directories;
+  }
+}
 
 function infoOf(stats: BigIntStats): HostFileInfo {
   return {
@@ -265,12 +289,33 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
       await writer.write(path, data, mode);
     },
     async appendLine(path, line, mode) {
-      await files.ensureDirectory(path.slice(0, path.lastIndexOf('/')), 0o700);
-      const handle = await open(
-        path,
-        constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-        mode,
-      );
+      const parent = dirname(path);
+      const newParents: string[] = [];
+      // Recursive mkdir does not report its created levels through FileOperations. Remember their parents before it
+      // runs; a racing creator is conservatively synced too. No existing ancestor is walked past the first one found.
+      for (let directory = parent; ; directory = dirname(directory)) {
+        try {
+          await lstat(directory);
+          break;
+        } catch (error) {
+          if (!isMissing(error)) throw error;
+          const above = dirname(directory);
+          if (above === directory) throw error;
+          newParents.push(above);
+        }
+      }
+      await files.ensureDirectory(parent, 0o700);
+      const flags = constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW;
+      let handle: FileHandle;
+      let created = false;
+      try {
+        handle = await open(path, flags | constants.O_CREAT | constants.O_EXCL, mode);
+        created = true;
+      } catch (error) {
+        if (typeof error !== 'object' || error === null || (error as { code?: string }).code !== 'EEXIST') throw error;
+        // Only the exclusive creator owns the new name's flush. A zero-length existing file is still an old name.
+        handle = await open(path, flags);
+      }
       try {
         const { size, mode: found } = await handle.stat();
         // A file somebody loosened by hand is tightened back to what this log asks for (bits only ever removed).
@@ -295,6 +340,8 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
         }
         await handle.appendFile(`${prefix}${line}\n`, 'utf8');
         await handle.sync();
+        if (created || newParents.length > 0)
+          for (const directory of new Set([parent, ...newParents])) await files.syncDirectory(directory);
         return { offset: start + prefix.length, length: Buffer.byteLength(line, 'utf8') };
       } finally {
         await handle.close();
@@ -312,6 +359,41 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
         await handle.sync();
       } finally {
         await handle.close();
+      }
+    },
+    async makeDurable(path, stateRoot) {
+      const directories = stateDirectoryChain(path, stateRoot);
+      let handle: FileHandle | undefined;
+      try {
+        handle = await open(path, constants.O_RDWR | constants.O_NOFOLLOW);
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+      try {
+        const held = await handle?.stat({ bigint: true });
+        if (held !== undefined && !held.isFile()) throw new Error('not a regular file');
+        await handle?.sync();
+        // mkdir may have succeeded before a create failed. Certify those existing levels even without a leaf file;
+        // no absent level is made, and a root that has never existed costs no directory sync.
+        for (const directory of directories) {
+          let found: Awaited<ReturnType<typeof lstat>>;
+          try {
+            found = await lstat(directory);
+          } catch (error) {
+            if (isMissing(error)) continue;
+            throw error;
+          }
+          if (!found.isDirectory()) throw new Error('not a directory');
+          await files.syncDirectory(directory);
+        }
+        // Keep the inode alive through this comparison: a replacement must not inherit the old file's durability.
+        if (held !== undefined) {
+          const named = await lstat(path, { bigint: true });
+          if (!named.isFile() || named.dev !== held.dev || named.ino !== held.ino)
+            throw new Error('the durable file name changed while it was being synced');
+        }
+      } finally {
+        await handle?.close();
       }
     },
     async ensureDirectory(path, mode) {

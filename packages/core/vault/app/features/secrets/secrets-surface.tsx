@@ -1,3 +1,4 @@
+import { RevealedSecretValueSchema } from '../../../contract/index.ts';
 /**
  * The live, machine-bound secret surface (Settings › ‹machine› › Secrets).
  *
@@ -94,6 +95,17 @@ export function SecretsSurface({ client }: { readonly client: VaultClient }) {
   return (
     <SecretsCard
       list={list}
+      onReveal={async secret =>
+        RevealedSecretValueSchema.parse(
+          await client.call('POST /v1/secrets/reveal', {
+            body: {
+              name: secret.name,
+              scope: secret.scope === undefined ? { scope: 'machine' } : { scope: secret.scope, id: secret.scopeId },
+            },
+            quiet: false,
+          }),
+        ).value
+      }
       busy={busy}
       error={error}
       onPut={(name, value) => write(name, () => putSecret(client, name, value))}
