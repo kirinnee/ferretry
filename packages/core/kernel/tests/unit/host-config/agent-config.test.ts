@@ -877,6 +877,27 @@ describe('GET /v1/config/status', () => {
     });
   });
 
+  test('a held sentence of 286 characters (the longest a plugin writes) arrives WHOLE through the real status view; a longer one is cut at 320 with …', () => {
+    const whole = `turning on a paid voice. ${'x'.repeat(286 - 'turning on a paid voice. '.length)}`;
+    expect(whole).toHaveLength(286);
+    const longer = 'y'.repeat(400);
+    const view = configStatusView({
+      writer: () => undefined,
+      control: () => undefined,
+      status: () =>
+        ({
+          files: [],
+          issues: [],
+          held: [{ path: 'voice.yaml', etag: 'e1', removal: false, sentences: [whole, longer] }],
+        }) as never,
+      home: HOME,
+      binary: 'fy',
+      now: () => 'now',
+    });
+    expect(view.pending[0]?.changes[0]).toBe(whole);
+    expect(view.pending[0]?.changes[1]).toBe(`${'y'.repeat(319)}…`);
+  });
+
   test('R-0073 with no status source the answer is a 503, never an empty list', () => {
     expect(() =>
       configStatusView({

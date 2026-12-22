@@ -245,7 +245,7 @@ describe('the Request for one held edit', () => {
       ...Array.from({ length: 20 }, (_, index) => `s${String(index)}`),
     ]);
     expect(lines[0]).toBe('- a b c d');
-    expect(lines[1]?.length).toBeLessThanOrEqual(2 + 240);
+    expect(lines[1]?.length).toBeLessThanOrEqual(2 + 320);
     expect(lines[1]?.endsWith('…')).toBe(true);
     expect(lines).toHaveLength(13);
     expect(lines.at(-1)).toBe('- and 10 more');
