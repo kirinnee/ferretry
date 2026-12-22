@@ -85,9 +85,11 @@ export function parseSettings(text: string, format: SettingsFormat): SettingsObj
     // Only smol-toml's own error says where in the DOCUMENT it stopped; a `SyntaxError` from `JSON.parse` has a `line` of the
     // engine's own source.
     const located = typeof at?.codeblock === 'string' && typeof at.line === 'number' && typeof at.column === 'number';
+    // The parser's own message quotes text of the document, so it is never kept: a message names the format and, when the
+    // parser said, the line and column. `import.ts` reads the same numbers.
     throw new SettingsParseError(
       format,
-      error instanceof Error ? error.message : String(error),
+      located ? `not valid ${format} (line ${String(at.line)}, column ${String(at.column)})` : `not valid ${format}`,
       ...(located ? [at.line as number, at.column as number] : []),
     );
   }
