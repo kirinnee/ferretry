@@ -59,7 +59,8 @@ import {
   END,
   isAnsweredBefore,
   isOffer,
-  lastAnswerWins,
+  doneNoLongerHeld,
+  mayRecord,
   markNotNeeded,
   passedOver,
   passesOffer,
@@ -393,14 +394,11 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     [sendDaemon, target],
   );
 
-  /**
-   * Writes one answer unless it would repeat what was already written. A later answer may be replaced by a final one
-   * (Later → Back → Next records done); a final answer (done, found, skipped) stands, and a repeat of any answer writes nothing.
-   */
+  /** Writes one answer unless mayRecord says no (a repeat; a final answer stands, a later one may be replaced). */
   const answer = useCallback(
     (step: FlowStep, how: HowAnswered): void => {
       const before = answeredNow.current.get(step.key);
-      if (before === how || (before !== undefined && before !== 'later' && !lastAnswerWins(step.key))) return;
+      if (!mayRecord(step.key, before, how)) return;
       answeredNow.current.set(step.key, how);
       record(step, how);
     },
@@ -458,16 +456,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   );
   const back = useCallback(
     (key: string, visit: number): void => {
-      // A step whose record is what is in effect: an earlier done whose answer the page no longer holds (a new pick did not take)
-      // is recorded later, so the record follows the machine and not the first answer.
       const here = pages.find(candidate => candidate.key === key);
-      if (
-        here !== undefined &&
-        current(key, visit) &&
-        lastAnswerWins(key) &&
-        answeredNow.current.get(key) === 'done' &&
-        memory.current.get(here.plugin)?.permissionAnswer === undefined
-      )
+      const held = memory.current.get(here?.plugin ?? '')?.permissionAnswer;
+      if (here !== undefined && current(key, visit) && doneNoLongerHeld(key, answeredNow.current.get(key), held))
         answer(here, 'later');
       setRun(state => (state.at === key && state.visit === visit ? retreat(state) : state));
     },
