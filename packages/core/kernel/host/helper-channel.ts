@@ -339,25 +339,32 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       }, POLL_MS);
 
       /** Stops listening and delivering: every open connection ends and the socket goes. Nothing the caller handed to docker moves. */
-      const halt = async (): Promise<void> => {
-        if (closed) return;
+      const stop = async (): Promise<void> => {
         closed = true;
         clearInterval(poll);
         clearTimeout(deadline);
         for (const connection of [...connections]) end(connection);
         await listener.close();
       };
+      /** Once: whoever asks later gets the same outcome, a failure to remove the socket file included. */
+      let halting: Promise<void> | undefined;
+      const halt = (): Promise<void> => (halting ??= stop());
       /**
        * The CALLER's end, after docker has ended: the descriptors of the program and of every sealed file go only now. At the
        * deadline they stay open, because docker may still be running and a number that was closed could be handed to
        * another file, which docker would then start or read through the old path.
        */
       const close = async (): Promise<void> => {
-        await halt();
-        held.close();
-        for (const memory of memories) memory.close();
+        try {
+          await halt();
+        } finally {
+          // Whatever stopping did (it may have failed to remove the socket file), the descriptors go, and the caller is still told.
+          held.close();
+          for (const memory of memories) memory.close();
+        }
       };
-      const deadline = setTimeout(() => void halt(), spec.deadlineMs);
+      // At the deadline nobody is waiting: a failure is not lost (the caller's close() reports it) and is no unhandled rejection.
+      const deadline = setTimeout(() => void halt().catch(() => undefined), spec.deadlineMs);
 
       const seal = async (what: HelperSeal): Promise<void> => {
         if (closed) throw new Error('the helper channel is closed');
