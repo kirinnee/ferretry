@@ -109,13 +109,13 @@ const policyPage = (pathname: string): Response => {
       : pathname === '/svg-csp-removed-meta'
         ? `${tag("img-src 'self'")}<script>document.querySelector('meta').remove()</script>`
         : pathname === '/svg-csp-nine-metas'
-          ? `${new Array<string>(8).fill(tag('script-src *')).join('')}${tag("img-src 'self'")}`
+          ? `${new Array<string>(8).fill(tag("script-src * 'unsafe-inline'")).join('')}${tag("img-src 'self'")}`
           : '';
   const headers: Record<string, string> = { 'content-type': 'text/html' };
   if (pathname === '/svg-csp') headers['content-security-policy'] = strict;
   // Two policies in ONE header, joined by a comma: the strict one comes second.
   if (pathname === '/svg-csp-comma')
-    headers['content-security-policy'] = "script-src *, img-src 'self'; report-uri /csp-report";
+    headers['content-security-policy'] = "script-src * 'unsafe-inline', img-src 'self'; report-uri /csp-report";
   if (pathname === '/svg-csp-report-only') headers['content-security-policy-report-only'] = strict;
   if (pathname === '/svg-csp-allowed')
     headers['content-security-policy'] = "img-src 'self' data:; report-uri /csp-report";
