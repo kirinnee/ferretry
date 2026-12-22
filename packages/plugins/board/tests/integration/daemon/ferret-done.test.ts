@@ -114,10 +114,18 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
     const { host, task } = await claimed();
     const signalled = spyOn(FerretTasks.prototype, 'signalled');
     try {
-      const before = await task();
       expect((await host.request('POST', '/v1/ferrets/helper/stop', { body: {}, headers: as('owner') })).status).toBe(
         200,
       );
+      // What Board derives from the roster (who touched the task last) moves when a ferret stops. The stop settles first, then
+      // `before` is read: the late done is the only thing the comparison below judges.
+      const stopped = async () =>
+        (await host.request('GET', '/v1/ferrets/helper', { headers: as('owner') })).json<{ state: string }>().state;
+      for (let waited = 0; (await stopped()) !== 'stopped'; waited += 25) {
+        if (waited > 5_000) throw new Error('the helper never read as stopped');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const before = await task();
       const doneCount = () => host.published.filter(event => event.event === FerretDone.name).length;
       const beforeDone = doneCount();
       expect(
