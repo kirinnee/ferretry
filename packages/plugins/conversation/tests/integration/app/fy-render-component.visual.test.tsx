@@ -1553,6 +1553,32 @@ describe('fy-render component evidence — a diagram never traps the scroll', ()
     await page.waitForFunction(() => (document.getElementById('scene-scroller')?.scrollTop ?? 0) > 100);
   };
 
+  /**
+   * Waits until a gesture has finished moving things: the scroller and the picture have not moved for 5 frames in a row
+   * (a fling's momentum ends, a wheel's smooth scroll lands). A CONDITION, in place of the 400 ms the gestures used to sleep.
+   */
+  const gestureLanded = async (page: Page): Promise<void> => {
+    await page.evaluate(
+      async () =>
+        await new Promise<void>(done => {
+          const frame = (): string => {
+            const picture = document.querySelector('img[data-fy-render-diagram="true"]')?.getBoundingClientRect();
+            return `${document.getElementById('scene-scroller')?.scrollTop ?? 0}|${picture?.left ?? 0}|${picture?.top ?? 0}`;
+          };
+          let last = frame();
+          let same = 0;
+          const tick = (): void => {
+            const now = frame();
+            same = now === last ? same + 1 : 0;
+            last = now;
+            if (same >= 5) done();
+            else requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+  };
+
   const scrollY = async (page: Page): Promise<number> =>
     await page.evaluate(() => document.getElementById('scene-scroller')?.scrollTop ?? 0);
   const view = async (page: Page) =>
@@ -1578,10 +1604,11 @@ describe('fy-render component evidence — a diagram never traps the scroll', ()
         touchPoints: [{ x: from.x + (by.x * step) / steps, y: from.y + (by.y * step) / steps }],
         type: 'touchMove',
       });
-      await page.waitForTimeout(16);
+      // one frame between moves, so the browser sees a drag and not a jump
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())));
     }
     await cdp.send('Input.dispatchTouchEvent', { touchPoints: [], type: 'touchEnd' });
-    await page.waitForTimeout(400);
+    await gestureLanded(page);
     await cdp.detach();
   };
 
@@ -1606,9 +1633,9 @@ describe('fy-render component evidence — a diagram never traps the scroll', ()
         // Act — a mouse wheel and a trackpad-sized wheel, both with the pointer over the picture.
         await page.mouse.move(at.x, at.y);
         await page.mouse.wheel(0, 300);
-        await page.waitForTimeout(400);
+        await gestureLanded(page);
         await page.mouse.wheel(0, 40);
-        await page.waitForTimeout(400);
+        await gestureLanded(page);
 
         // Assert — the page moved by the whole wheel, and the picture did not.
         should(await scrollY(page)).be.above(before + 300);

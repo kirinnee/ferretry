@@ -67,92 +67,95 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
   { name: '1440', width: 1_440, height: 900, phone: false },
 ] as const;
-/** The default look, and the one whose controls and panels are the roundest (`neumorphism`). */
-const STYLES = ['studio', 'neumorphism'] as const;
+/** The look whose controls and panels are the roundest (`neumorphism`) comes FIRST, so the default sample takes it; then the default look. */
+const STYLES = ['neumorphism', 'studio'] as const;
 
-for (const style of STYLES)
-  for (const { scheme, ...viewport } of cells(
-    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme }))),
-  ))
-    it(`puts the reference in the message box: ${style} ${viewport.name} ${scheme}`, async () => {
-      const context = await browser.newContext({
-        viewport: { width: viewport.width, height: viewport.height },
-        deviceScaleFactor: viewport.phone ? 2 : 1,
-        hasTouch: viewport.phone,
-        isMobile: viewport.phone,
-        colorScheme: scheme,
-        reducedMotion: 'reduce',
-      });
-      try {
-        const origin = server?.url.origin ?? '';
-        await context.route('**/*', async route =>
-          new URL(route.request().url()).origin === origin || route.request().url().startsWith('blob:')
-            ? await route.continue()
-            : await route.abort(),
-        );
-        const page = await context.newPage();
-        await page.goto(`${origin}/?theme=studio-${scheme}&draft=Please%20read`);
-        await page.evaluate(value => document.documentElement.setAttribute('data-style', value), style);
-        await page.waitForSelector('[aria-label="Add screenshot.png to the message"]');
-        await page.evaluate(async () => await document.fonts.ready);
-
-        // Every tile has a plus, and each is a 44px target inside the screen.
-        const pluses = page.locator('[aria-label^="Add "][aria-label$=" to the message"]');
-        expect(await pluses.count()).toBe(4);
-        for (let at = 0; at < 4; at += 1) {
-          const box = await pluses.nth(at).boundingBox();
-          expect(box?.width ?? 0).toBeGreaterThanOrEqual(43.5);
-          expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
-          expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width).toBe(true);
-        }
-
-        // On a 16px picture the Expand and the Add buttons are two separate targets: neither covers the other, each is
-        // at least 44px, and the centre of each is hit by that very button (not its neighbour).
-        const expand = page.locator('[aria-label="Expand tiny.png"]');
-        const addTiny = page.locator('[aria-label="Add tiny.png to the message"]');
-        const [expandBox, addBox] = [await expand.boundingBox(), await addTiny.boundingBox()];
-        if (expandBox === null || addBox === null) throw new Error('the tiny picture has no buttons');
-        expect(expandBox.width).toBeGreaterThanOrEqual(43.5);
-        expect(expandBox.height).toBeGreaterThanOrEqual(43.5);
-        const overlaps =
-          expandBox.x < addBox.x + addBox.width &&
-          addBox.x < expandBox.x + expandBox.width &&
-          expandBox.y < addBox.y + addBox.height &&
-          addBox.y < expandBox.y + expandBox.height;
-        expect(overlaps, 'Expand and Add on a tiny picture do not overlap').toBe(false);
-        for (const [label, box] of [
-          ['Expand tiny.png', expandBox],
-          ['Add tiny.png to the message', addBox],
-        ] as const) {
-          const hit = await page.evaluate(
-            ([x, y]) =>
-              document
-                .elementFromPoint(x as number, y as number)
-                ?.closest('button')
-                ?.getAttribute('aria-label'),
-            [box.x + box.width / 2, box.y + box.height / 2],
-          );
-          expect(hit, `the centre of the ${label} button hits that button`).toBe(label);
-        }
-
-        await page.click('[aria-label="Add quarterly report.pdf to the message"]');
-        await page.click('[aria-label="Add screenshot.png to the message"]');
-        await settled(page);
-        const draft = ((await page.locator('[data-scene-draft]').textContent()) ?? '').trim();
-        expect(draft).toBe('Please read %attachment:att-pdf/quarterly-report.pdf %attachment:att-png/screenshot.png');
-        expect(await page.locator('[role="status"]').allTextContents()).toEqual(
-          expect.arrayContaining([expect.stringContaining('Added %attachment:att-pdf/quarterly-report.pdf')]),
-        );
-
-        if (shotsDir !== '')
-          await page.screenshot({ path: join(shotsDir, `${style}-${viewport.name}-${scheme}.png`), fullPage: true });
-        const misses = await roundSafeMisses(page);
-        expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-        expect(
-          await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-          'the page never scrolls sideways',
-        ).toBeLessThanOrEqual(0);
-      } finally {
-        await context.close();
-      }
+// The look is the sampled axis (named below); the default run keeps the roundest look at the phone-light and desktop-dark cells.
+for (const { style, scheme, ...viewport } of cells(
+  STYLES.flatMap(style =>
+    VIEWPORTS.flatMap(entry => (['light', 'dark'] as const).map(scheme => ({ ...entry, scheme, style }))),
+  ),
+  { sample: ['style'] },
+))
+  it(`puts the reference in the message box: ${style} ${viewport.name} ${scheme}`, async () => {
+    const context = await browser.newContext({
+      viewport: { width: viewport.width, height: viewport.height },
+      deviceScaleFactor: viewport.phone ? 2 : 1,
+      hasTouch: viewport.phone,
+      isMobile: viewport.phone,
+      colorScheme: scheme,
+      reducedMotion: 'reduce',
     });
+    try {
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin || route.request().url().startsWith('blob:')
+          ? await route.continue()
+          : await route.abort(),
+      );
+      const page = await context.newPage();
+      await page.goto(`${origin}/?theme=studio-${scheme}&draft=Please%20read`);
+      await page.evaluate(value => document.documentElement.setAttribute('data-style', value), style);
+      await page.waitForSelector('[aria-label="Add screenshot.png to the message"]');
+      await page.evaluate(async () => await document.fonts.ready);
+
+      // Every tile has a plus, and each is a 44px target inside the screen.
+      const pluses = page.locator('[aria-label^="Add "][aria-label$=" to the message"]');
+      expect(await pluses.count()).toBe(4);
+      for (let at = 0; at < 4; at += 1) {
+        const box = await pluses.nth(at).boundingBox();
+        expect(box?.width ?? 0).toBeGreaterThanOrEqual(43.5);
+        expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+        expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width).toBe(true);
+      }
+
+      // On a 16px picture the Expand and the Add buttons are two separate targets: neither covers the other, each is
+      // at least 44px, and the centre of each is hit by that very button (not its neighbour).
+      const expand = page.locator('[aria-label="Expand tiny.png"]');
+      const addTiny = page.locator('[aria-label="Add tiny.png to the message"]');
+      const [expandBox, addBox] = [await expand.boundingBox(), await addTiny.boundingBox()];
+      if (expandBox === null || addBox === null) throw new Error('the tiny picture has no buttons');
+      expect(expandBox.width).toBeGreaterThanOrEqual(43.5);
+      expect(expandBox.height).toBeGreaterThanOrEqual(43.5);
+      const overlaps =
+        expandBox.x < addBox.x + addBox.width &&
+        addBox.x < expandBox.x + expandBox.width &&
+        expandBox.y < addBox.y + addBox.height &&
+        addBox.y < expandBox.y + expandBox.height;
+      expect(overlaps, 'Expand and Add on a tiny picture do not overlap').toBe(false);
+      for (const [label, box] of [
+        ['Expand tiny.png', expandBox],
+        ['Add tiny.png to the message', addBox],
+      ] as const) {
+        const hit = await page.evaluate(
+          ([x, y]) =>
+            document
+              .elementFromPoint(x as number, y as number)
+              ?.closest('button')
+              ?.getAttribute('aria-label'),
+          [box.x + box.width / 2, box.y + box.height / 2],
+        );
+        expect(hit, `the centre of the ${label} button hits that button`).toBe(label);
+      }
+
+      await page.click('[aria-label="Add quarterly report.pdf to the message"]');
+      await page.click('[aria-label="Add screenshot.png to the message"]');
+      await settled(page);
+      const draft = ((await page.locator('[data-scene-draft]').textContent()) ?? '').trim();
+      expect(draft).toBe('Please read %attachment:att-pdf/quarterly-report.pdf %attachment:att-png/screenshot.png');
+      expect(await page.locator('[role="status"]').allTextContents()).toEqual(
+        expect.arrayContaining([expect.stringContaining('Added %attachment:att-pdf/quarterly-report.pdf')]),
+      );
+
+      if (shotsDir !== '')
+        await page.screenshot({ path: join(shotsDir, `${style}-${viewport.name}-${scheme}.png`), fullPage: true });
+      const misses = await roundSafeMisses(page);
+      expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        'the page never scrolls sideways',
+      ).toBeLessThanOrEqual(0);
+    } finally {
+      await context.close();
+    }
+  });

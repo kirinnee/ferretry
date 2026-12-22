@@ -72,6 +72,13 @@ const WINDOWS = [
 ] as const;
 
 const FIELD = '.fy-composer-input-layer textarea, .fy-composer-input-layer [contenteditable="true"]';
+/** Waits until the draft box has SAVED these words (the 400 ms save window has run), by asking the page's own store. */
+const waitForSavedDraft = async (tab: Page, words: string): Promise<void> => {
+  await tab.waitForFunction(
+    text => Object.keys(localStorage).some(name => (localStorage.getItem(name) ?? '').includes(text)),
+    words,
+  );
+};
 const CARD = '[data-lazy-piece-failed]';
 
 const CONTROLS = {
@@ -205,7 +212,7 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
       try {
         await tab.locator(FIELD).first().click();
         await tab.keyboard.type('first part saved. ');
-        await tab.waitForTimeout(700);
+        await waitForSavedDraft(tab, 'first part saved.');
         await openForkFromMessage(tab);
         await tab.locator(FIELD).first().click();
         await tab.keyboard.type('and the newer suffix');
@@ -326,7 +333,7 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
     try {
       await tab.locator(FIELD).first().click();
       await tab.keyboard.type('older words');
-      await tab.waitForTimeout(700);
+      await waitForSavedDraft(tab, 'older words');
       // A second tab of the same ferret saves newer words under the same key, after this box loaded and saved.
       const newer = 'newer words from the other tab';
       await tab.evaluate(words => {
@@ -345,6 +352,7 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
         const node = document.querySelector<HTMLElement>(query);
         return ((node instanceof HTMLTextAreaElement ? node.value : node?.textContent) ?? '').length > 0;
       }, FIELD);
+      // A window, not a wait: this proves a save does NOT overwrite the newer draft, so it must outlast the 400 ms save delay.
       await tab.waitForTimeout(700);
       expect(await fieldText(tab)).toBe(newer);
       const saved = await tab.evaluate(() =>

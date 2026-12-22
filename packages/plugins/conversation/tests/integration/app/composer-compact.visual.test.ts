@@ -24,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, fullGrid, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 
 setDefaultTimeout(30_000);
@@ -81,6 +81,19 @@ const WINDOWS = [
 
 /** A desktop-width window with a touch screen (a tablet, a touch laptop): the same 44px floor applies. */
 const TOUCH_1280 = { name: '1280-touch', width: 1_280, height: 720, phone: false, touch: true } as const;
+
+const MODES = ['light', 'dark'] as const;
+/** The default run draws ONE phone-light and ONE desktop-dark cell; the nightly grid (FY_VISUAL_GRID=full) draws every width and scheme. */
+const GRID = cells(WINDOWS.flatMap(entry => MODES.map(scheme => ({ ...entry, scheme }))));
+/** The touch laptop is one width, so the sample has no phone-light and desktop-dark pair: it is its desktop-dark cell. */
+const touchCells = () => {
+  const rows = cells(MODES.map(scheme => ({ ...TOUCH_1280, scheme })));
+  return fullGrid() ? rows : rows.slice(-1);
+};
+/** Where a 44px hit area is judged: the phone and the touch laptop, both coarse pointers. */
+const HIT_GRID = cells([WINDOWS[1], TOUCH_1280].flatMap(entry => MODES.map(scheme => ({ ...entry, scheme }))));
+/** The height of the composer area is judged on the mouse desktop, the phone and the touch laptop. */
+const AREA_GRID = [...GRID, ...touchCells()];
 
 const open = async (size: (typeof WINDOWS)[number] | typeof TOUCH_1280, mode: 'light' | 'dark', busy = false) => {
   const context = await browser.newContext({
@@ -221,144 +234,138 @@ const shoot = async (tab: Page, path: string): Promise<void> => {
 
 const FIELD = '.fy-composer-input-layer textarea, .fy-composer-input-layer [contenteditable="true"]';
 
-for (const mode of ['light', 'dark'] as const)
-  describe(`the compact composer (${mode})`, () => {
-    for (const size of WINDOWS)
-      it(`at ${size.name}, empty: one packed row, the status line under it`, async () => {
-        const { tab, close } = await open(size, mode);
-        try {
-          const m = await measure(tab);
-          if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-empty.png`));
-          const row = m.row as Box;
-          const field = m.field as Box;
-          const attach = control(m, /Add a photo/u);
-          const mic = control(m, /Dictate/u);
-          const send = control(m, /Send/u);
-
-          // ONE ROW.
-          const centres = [attach, mic, field, send].map(box => box.top + box.height / 2);
-          expect(Math.max(...centres) - Math.min(...centres), 'one line').toBeLessThan(8);
-          expect(attach.right).toBeLessThanOrEqual(mic.right);
-          expect(mic.right).toBeLessThanOrEqual(field.left + 1);
-
-          // PACKED: a short row, controls close to each other and to the frame, the field beside the mic.
-          expect(row.height, 'the row is short').toBeLessThanOrEqual(size.phone ? 52 : 46);
-          // Nothing overlaps: the boxes sit side by side, a few px apart at most.
-          expect(mic.left - attach.right, 'the mic starts after attach ends').toBeGreaterThanOrEqual(-0.5);
-          expect(mic.left - attach.right, 'attach and mic close').toBeLessThanOrEqual(8);
-          expect(attach.left - row.left, 'the first control is near the frame').toBeLessThanOrEqual(
-            size.phone ? 8 : 12,
-          );
-          expect(field.left - mic.right, 'the field starts beside the mic').toBeLessThanOrEqual(12);
-          expect(row.right - send.right, 'send is near the frame').toBeLessThanOrEqual(size.phone ? 8 : 12);
-          expect(field.width, 'the text keeps most of the row').toBeGreaterThanOrEqual(row.width * 0.5);
-
-          // The status line is right under the row and the whole composer is one row and one line.
-          expect((m.model as Box).top - row.bottom, 'the status line hugs the row').toBeLessThanOrEqual(10);
-          expect((m.form as Box).height, 'row plus one status line').toBeLessThan(row.height + 32);
-
-          if (size.phone) expectTouchFloor(m);
-          expectUnclipped(m, size);
-        } finally {
-          await close();
-        }
-      });
-
-    for (const size of WINDOWS)
-      it(`at ${size.name}, a long draft: the field grows, the controls stay in the row and on screen`, async () => {
-        const { tab, close } = await open(size, mode);
-        try {
-          await tab.locator(FIELD).first().click();
-          const words = 'Fix the login redirect, then run the tests and tell me what broke. ';
-          await tab.keyboard.insertText(words.repeat(12));
-          const m = await measure(tab);
-          if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-long.png`));
-          const row = m.row as Box;
-          expect((m.field as Box).height, 'the field grew').toBeGreaterThan(60);
-          expect(row.bottom, 'the row is on screen').toBeLessThanOrEqual(m.innerHeight);
-          expect(row.top, 'the row is on screen').toBeGreaterThanOrEqual(0);
-          if (size.phone) expectTouchFloor(m);
-          expectUnclipped(m, size);
-          // Send stays reachable at the row's end whatever the draft's length.
-          expect(control(m, /Send/u).right).toBeLessThanOrEqual(row.right + 0.5);
-        } finally {
-          await close();
-        }
-      });
-
-    for (const size of WINDOWS)
-      it(`at ${size.name}, a turn running: Interrupt & send joins the row and everything fits`, async () => {
-        const { tab, close } = await open(size, mode, true);
-        try {
-          const m = await measure(tab);
-          if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-busy.png`));
-          expect(m.controls.some(each => /Interrupt/u.test(each.label))).toBe(true);
-          expect((m.field as Box).width, 'the field keeps room').toBeGreaterThanOrEqual(size.phone ? 120 : 300);
-          // A running turn keeps the ONE row (no stacking) and the idle row's height; every control keeps 44px of real hit area.
-          expect((m.row as Box).height, 'the busy row is no taller than the idle row').toBeLessThanOrEqual(
-            size.phone ? 52 : 46,
-          );
-          const centres = m.controls.map(each => (each.box as Box).top + (each.box as Box).height / 2);
-          expect(Math.max(...centres) - Math.min(...centres), 'every control on one line').toBeLessThan(8);
-          if (size.phone) expectTouchFloor(m);
-          expectUnclipped(m, size);
-        } finally {
-          await close();
-        }
-      });
-
-    for (const size of WINDOWS)
-      it(`at ${size.name}, an attached file: the strip sits above the row, inside the window`, async () => {
-        const { tab, close } = await open(size, mode);
-        try {
-          await tab
-            .locator('input[type="file"]:not([capture]):not([accept])')
-            .first()
-            .setInputFiles({
-              name: 'notes.txt',
-              mimeType: 'text/plain',
-              buffer: Buffer.from('some notes'),
-            });
-          await tab
-            .waitForSelector('[data-composer-attachments], [data-attachment]', { timeout: 4_000 })
-            .catch(() => undefined);
-          const m = await measure(tab);
-          if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-attached.png`));
-          const row = m.row as Box;
-          expect(row.bottom, 'the row is on screen').toBeLessThanOrEqual(m.innerHeight);
-          if (size.phone) expectTouchFloor(m);
-          expectUnclipped(m, size);
-        } finally {
-          await close();
-        }
-      });
-  });
-
-for (const mode of ['light', 'dark'] as const)
-  describe(`every composer control has 44px of usable hit area (${mode})`, () => {
-    for (const size of [WINDOWS[1], TOUCH_1280])
-      it(`at ${size.name}: the row's controls and the status line's buttons, inside the window`, async () => {
-        const { tab, close } = await open(size, mode);
-        try {
-          const m = await measure(tab);
-          expect(m.controls.length).toBeGreaterThanOrEqual(3);
-          expectTouchFloor(m);
-          expectChipHits(m);
-          // The line's buttons sit fully on screen too.
-          expect((m.model as Box).bottom, 'the chips are on screen').toBeLessThanOrEqual(m.innerHeight);
-        } finally {
-          await close();
-        }
-      });
-
-    it('at 390, a running turn: the status buttons keep 44px on screen', async () => {
-      const { tab, close } = await open(WINDOWS[1], mode, true);
+for (const { scheme: mode, ...size } of GRID)
+  describe(`the compact composer (${mode}) at ${size.name}`, () => {
+    it(`at ${size.name}, empty: one packed row, the status line under it`, async () => {
+      const { tab, close } = await open(size, mode);
       try {
-        expectChipHits(await measure(tab));
+        const m = await measure(tab);
+        if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-empty.png`));
+        const row = m.row as Box;
+        const field = m.field as Box;
+        const attach = control(m, /Add a photo/u);
+        const mic = control(m, /Dictate/u);
+        const send = control(m, /Send/u);
+
+        // ONE ROW.
+        const centres = [attach, mic, field, send].map(box => box.top + box.height / 2);
+        expect(Math.max(...centres) - Math.min(...centres), 'one line').toBeLessThan(8);
+        expect(attach.right).toBeLessThanOrEqual(mic.right);
+        expect(mic.right).toBeLessThanOrEqual(field.left + 1);
+
+        // PACKED: a short row, controls close to each other and to the frame, the field beside the mic.
+        expect(row.height, 'the row is short').toBeLessThanOrEqual(size.phone ? 52 : 46);
+        // Nothing overlaps: the boxes sit side by side, a few px apart at most.
+        expect(mic.left - attach.right, 'the mic starts after attach ends').toBeGreaterThanOrEqual(-0.5);
+        expect(mic.left - attach.right, 'attach and mic close').toBeLessThanOrEqual(8);
+        expect(attach.left - row.left, 'the first control is near the frame').toBeLessThanOrEqual(size.phone ? 8 : 12);
+        expect(field.left - mic.right, 'the field starts beside the mic').toBeLessThanOrEqual(12);
+        expect(row.right - send.right, 'send is near the frame').toBeLessThanOrEqual(size.phone ? 8 : 12);
+        expect(field.width, 'the text keeps most of the row').toBeGreaterThanOrEqual(row.width * 0.5);
+
+        // The status line is right under the row and the whole composer is one row and one line.
+        expect((m.model as Box).top - row.bottom, 'the status line hugs the row').toBeLessThanOrEqual(10);
+        expect((m.form as Box).height, 'row plus one status line').toBeLessThan(row.height + 32);
+
+        if (size.phone) expectTouchFloor(m);
+        expectUnclipped(m, size);
       } finally {
         await close();
       }
     });
+
+    it(`at ${size.name}, a long draft: the field grows, the controls stay in the row and on screen`, async () => {
+      const { tab, close } = await open(size, mode);
+      try {
+        await tab.locator(FIELD).first().click();
+        const words = 'Fix the login redirect, then run the tests and tell me what broke. ';
+        await tab.keyboard.insertText(words.repeat(12));
+        const m = await measure(tab);
+        if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-long.png`));
+        const row = m.row as Box;
+        expect((m.field as Box).height, 'the field grew').toBeGreaterThan(60);
+        expect(row.bottom, 'the row is on screen').toBeLessThanOrEqual(m.innerHeight);
+        expect(row.top, 'the row is on screen').toBeGreaterThanOrEqual(0);
+        if (size.phone) expectTouchFloor(m);
+        expectUnclipped(m, size);
+        // Send stays reachable at the row's end whatever the draft's length.
+        expect(control(m, /Send/u).right).toBeLessThanOrEqual(row.right + 0.5);
+      } finally {
+        await close();
+      }
+    });
+
+    it(`at ${size.name}, a turn running: Interrupt & send joins the row and everything fits`, async () => {
+      const { tab, close } = await open(size, mode, true);
+      try {
+        const m = await measure(tab);
+        if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-busy.png`));
+        expect(m.controls.some(each => /Interrupt/u.test(each.label))).toBe(true);
+        expect((m.field as Box).width, 'the field keeps room').toBeGreaterThanOrEqual(size.phone ? 120 : 300);
+        // A running turn keeps the ONE row (no stacking) and the idle row's height; every control keeps 44px of real hit area.
+        expect((m.row as Box).height, 'the busy row is no taller than the idle row').toBeLessThanOrEqual(
+          size.phone ? 52 : 46,
+        );
+        const centres = m.controls.map(each => (each.box as Box).top + (each.box as Box).height / 2);
+        expect(Math.max(...centres) - Math.min(...centres), 'every control on one line').toBeLessThan(8);
+        if (size.phone) expectTouchFloor(m);
+        expectUnclipped(m, size);
+      } finally {
+        await close();
+      }
+    });
+
+    it(`at ${size.name}, an attached file: the strip sits above the row, inside the window`, async () => {
+      const { tab, close } = await open(size, mode);
+      try {
+        await tab
+          .locator('input[type="file"]:not([capture]):not([accept])')
+          .first()
+          .setInputFiles({
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('some notes'),
+          });
+        await tab
+          .waitForSelector('[data-composer-attachments], [data-attachment]', { timeout: 4_000 })
+          .catch(() => undefined);
+        const m = await measure(tab);
+        if (shotsDir !== '') await shoot(tab, join(shotsDir, `${size.name}-${mode}-attached.png`));
+        const row = m.row as Box;
+        expect(row.bottom, 'the row is on screen').toBeLessThanOrEqual(m.innerHeight);
+        if (size.phone) expectTouchFloor(m);
+        expectUnclipped(m, size);
+      } finally {
+        await close();
+      }
+    });
+  });
+
+for (const { scheme: mode, ...size } of HIT_GRID)
+  describe(`every composer control has 44px of usable hit area (${mode}) at ${size.name}`, () => {
+    it(`at ${size.name}: the row's controls and the status line's buttons, inside the window`, async () => {
+      const { tab, close } = await open(size, mode);
+      try {
+        const m = await measure(tab);
+        expect(m.controls.length).toBeGreaterThanOrEqual(3);
+        expectTouchFloor(m);
+        expectChipHits(m);
+        // The line's buttons sit fully on screen too.
+        expect((m.model as Box).bottom, 'the chips are on screen').toBeLessThanOrEqual(m.innerHeight);
+      } finally {
+        await close();
+      }
+    });
+
+    if (size.phone)
+      it('at 390, a running turn: the status buttons keep 44px on screen', async () => {
+        const { tab, close } = await open(size, mode, true);
+        try {
+          expectChipHits(await measure(tab));
+        } finally {
+          await close();
+        }
+      });
   });
 
 /**
@@ -388,17 +395,16 @@ const area = async (size: (typeof WINDOWS)[number] | typeof TOUCH_1280, mode: 'l
   }
 };
 
-for (const mode of ['light', 'dark'] as const)
-  describe(`the composer area is smaller than before #3359 (${mode})`, () => {
-    for (const size of [WINDOWS[0], WINDOWS[1], TOUCH_1280])
-      it(`at ${size.name}, empty: shorter than before`, async () => {
-        const { height } = await area(size, mode, false);
-        expect(height, `the empty composer area (was ${BEFORE_3359[size.name].idle}px)`).toBeLessThan(
-          BEFORE_3359[size.name].idle,
-        );
-      });
+for (const { scheme: mode, ...size } of AREA_GRID)
+  describe(`the composer area is smaller than before #3359 (${mode}) at ${size.name}`, () => {
+    it(`at ${size.name}, empty: shorter than before`, async () => {
+      const { height } = await area(size, mode, false);
+      expect(height, `the empty composer area (was ${BEFORE_3359[size.name].idle}px)`).toBeLessThan(
+        BEFORE_3359[size.name].idle,
+      );
+    });
 
-    for (const size of [WINDOWS[0], TOUCH_1280])
+    if (!size.phone)
       it(`at ${size.name}, a turn running: shorter than before, and the same as empty`, async () => {
         const idle = await area(size, mode, false);
         const busy = await area(size, mode, true);
@@ -408,23 +414,24 @@ for (const mode of ['light', 'dark'] as const)
         expect(busy.height, 'a turn starting does not move the composer').toBe(idle.height);
       });
 
-    it('at 390, a turn running: one row as tall as the empty one, no taller area, every control 44 x 44 on screen', async () => {
-      const idle = await area(WINDOWS[1], mode, false);
-      const busy = await area(WINDOWS[1], mode, true);
-      expect(busy.height, 'a turn starting does not move the composer').toBe(idle.height);
-      expect(busy.height, 'the running composer is not the 151px of #3359').toBeLessThan(110);
-      expect((busy.m.row as Box).height, 'one row').toBe((idle.m.row as Box).height);
-      const m = busy.m;
-      const centres = m.controls.map(each => (each.box as Box).top + (each.box as Box).height / 2);
-      expect(Math.max(...centres) - Math.min(...centres), 'every control on one line').toBeLessThan(8);
-      expectTouchFloor(m);
-      expectChipHits(m);
-      for (const each of m.controls) {
-        const box = each.box as Box;
-        expect(box.top, `${each.label} starts on screen`).toBeGreaterThanOrEqual(0);
-        expect(box.bottom, `${each.label} ends on screen`).toBeLessThanOrEqual(m.innerHeight);
-        expect(box.left, `${each.label} starts on screen`).toBeGreaterThanOrEqual(0);
-        expect(box.right, `${each.label} ends on screen`).toBeLessThanOrEqual(m.innerWidth);
-      }
-    });
+    if (size.phone)
+      it('at 390, a turn running: one row as tall as the empty one, no taller area, every control 44 x 44 on screen', async () => {
+        const idle = await area(size, mode, false);
+        const busy = await area(size, mode, true);
+        expect(busy.height, 'a turn starting does not move the composer').toBe(idle.height);
+        expect(busy.height, 'the running composer is not the 151px of #3359').toBeLessThan(110);
+        expect((busy.m.row as Box).height, 'one row').toBe((idle.m.row as Box).height);
+        const m = busy.m;
+        const centres = m.controls.map(each => (each.box as Box).top + (each.box as Box).height / 2);
+        expect(Math.max(...centres) - Math.min(...centres), 'every control on one line').toBeLessThan(8);
+        expectTouchFloor(m);
+        expectChipHits(m);
+        for (const each of m.controls) {
+          const box = each.box as Box;
+          expect(box.top, `${each.label} starts on screen`).toBeGreaterThanOrEqual(0);
+          expect(box.bottom, `${each.label} ends on screen`).toBeLessThanOrEqual(m.innerHeight);
+          expect(box.left, `${each.label} starts on screen`).toBeGreaterThanOrEqual(0);
+          expect(box.right, `${each.label} ends on screen`).toBeLessThanOrEqual(m.innerWidth);
+        }
+      });
   });

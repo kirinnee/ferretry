@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, fullGrid, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { LinkableConversation } from '../../../contract/index.ts';
 import { ConversationIndex, type IndexSource } from '../../../daemon/links/lib/conversation-index.ts';
 import { claudeRecord, codexRollout, MemoryHistory, memorySqlite, PARSERS } from '../../support/history-tree.ts';
@@ -326,7 +326,8 @@ describe('New ferret: continue a past conversation', () => {
   }
 
   // L200b: a title that ends in an ellipsis hides the one part that tells two alike conversations apart.
-  for (const scheme of ['light', 'dark'] as const)
+  // One phone width: the default run reads it in light, the nightly grid in both schemes.
+  for (const scheme of fullGrid() ? (['light', 'dark'] as const) : (['light'] as const))
     it(`390 ${scheme}: two alike titles both show their ending on a phone (they wrap; the age stays compact)`, () =>
       withPage(VARIANTS[1], scheme, '&similar=1', async tab => {
         await tab.click(CONTINUE_CHOICE);

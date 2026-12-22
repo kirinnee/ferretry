@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import type { TranscriptHistoryControl } from '../../../app/chat/transcript-history-row.tsx';
-import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, fullGrid, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 type TranscriptHistoryStatus = TranscriptHistoryControl['status'];
 
@@ -175,65 +175,71 @@ describe('a pending older page has a visible loading indicator', () => {
     }, 30_000);
 });
 
+/** The phone search bar is judged on ONE page per scheme, loaded once by whichever test below asks first. */
+const PHONE_SEARCH_SCHEMES = fullGrid() ? (['light', 'dark'] as const) : (['light'] as const);
+const phoneSearchPages = new Map<string, Promise<{ tab: Page; close: () => Promise<void> }>>();
+const phoneSearch = (scheme: 'light' | 'dark'): Promise<{ tab: Page; close: () => Promise<void> }> => {
+  const open = async (): Promise<{ tab: Page; close: () => Promise<void> }> => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
+    const tab = await context.newPage();
+    await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}&search=1`);
+    return { tab, close: async () => await context.close() };
+  };
+  const found = phoneSearchPages.get(scheme) ?? open();
+  phoneSearchPages.set(scheme, found);
+  return found;
+};
+afterAll(async () => {
+  for (const found of phoneSearchPages.values()) await (await found.catch(() => undefined))?.close();
+});
+
 describe('phone search filter chips', () => {
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of PHONE_SEARCH_SCHEMES)
     it(`keeps the last filter fully inside the phone in ${scheme}`, async () => {
-      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
-      try {
-        const tab = await context.newPage();
-        await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}&search=1`);
-        const chip = tab.getByRole('button', { name: 'Tools & thinking', exact: true });
-        await chip.waitFor({ state: 'visible' });
-        await tab.evaluate(() => document.fonts.ready);
-        await framesSettled(tab);
-        const box = await chip.boundingBox();
-        const filters = tab.locator('.fy-chat-search__filters');
-        const clip = await filters.boundingBox();
-        expect(box).not.toBeNull();
-        expect(clip).not.toBeNull();
-        expect(box!.x).toBeGreaterThanOrEqual(0);
-        expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-        expect(box!.x + box!.width).toBeLessThanOrEqual(clip!.x + clip!.width);
-        expect(await filters.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-        await shoot(tab, `phone-${scheme}-search-filters`);
-      } finally {
-        await context.close();
-      }
+      const { tab } = await phoneSearch(scheme);
+      const chip = tab.getByRole('button', { name: 'Tools & thinking', exact: true });
+      await chip.waitFor({ state: 'visible' });
+      await tab.evaluate(() => document.fonts.ready);
+      await framesSettled(tab);
+      const box = await chip.boundingBox();
+      const filters = tab.locator('.fy-chat-search__filters');
+      const clip = await filters.boundingBox();
+      expect(box).not.toBeNull();
+      expect(clip).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(clip!.x + clip!.width);
+      expect(await filters.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await shoot(tab, `phone-${scheme}-search-filters`);
     }, 30_000);
 });
 
 describe('phone search input', () => {
-  for (const scheme of ['light', 'dark'] as const)
+  for (const scheme of PHONE_SEARCH_SCHEMES)
     it(`gives the search input its row width and an unclipped placeholder in ${scheme}`, async () => {
-      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
-      try {
-        const tab = await context.newPage();
-        await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}&search=1`);
-        const input = tab.getByRole('searchbox', { name: 'Search this conversation', exact: true });
-        await input.waitFor({ state: 'visible' });
-        await tab.evaluate(() => document.fonts.ready);
-        await framesSettled(tab);
-        const layout = await input.evaluate(element => {
-          const field = element as HTMLInputElement;
-          const style = getComputedStyle(field);
-          const canvas = document.createElement('canvas').getContext('2d')!;
-          canvas.font = style.font;
-          return {
-            input: field.getBoundingClientRect().width,
-            row: field.closest('.fy-chat-search__row')!.getBoundingClientRect().width,
-            scroll: field.scrollWidth,
-            client: field.clientWidth,
-            placeholder: canvas.measureText(field.placeholder).width,
-            available: field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-          };
-        });
-        expect(layout.input).toBeGreaterThanOrEqual(layout.row * 0.6);
-        expect(layout.scroll).toBeLessThanOrEqual(layout.client);
-        expect(layout.placeholder).toBeLessThanOrEqual(layout.available);
-        await shoot(tab, `phone-${scheme}-search-input`);
-      } finally {
-        await context.close();
-      }
+      const { tab } = await phoneSearch(scheme);
+      const input = tab.getByRole('searchbox', { name: 'Search this conversation', exact: true });
+      await input.waitFor({ state: 'visible' });
+      await tab.evaluate(() => document.fonts.ready);
+      await framesSettled(tab);
+      const layout = await input.evaluate(element => {
+        const field = element as HTMLInputElement;
+        const style = getComputedStyle(field);
+        const canvas = document.createElement('canvas').getContext('2d')!;
+        canvas.font = style.font;
+        return {
+          input: field.getBoundingClientRect().width,
+          row: field.closest('.fy-chat-search__row')!.getBoundingClientRect().width,
+          scroll: field.scrollWidth,
+          client: field.clientWidth,
+          placeholder: canvas.measureText(field.placeholder).width,
+          available: field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        };
+      });
+      expect(layout.input).toBeGreaterThanOrEqual(layout.row * 0.6);
+      expect(layout.scroll).toBeLessThanOrEqual(layout.client);
+      expect(layout.placeholder).toBeLessThanOrEqual(layout.available);
+      await shoot(tab, `phone-${scheme}-search-input`);
     }, 30_000);
 });
 
@@ -308,6 +314,7 @@ describe('scrolling a long chat back to its first message', () => {
     }, 120_000);
 });
 
+/** The retry is judged at the phone (a 44px target) and one wider screen by default; the nightly grid draws all four. */
 const RETRY_CASES = [
   { name: '390', width: 390, height: 844, scheme: 'dark', scale: 2 },
   { name: '768', width: 768, height: 900, scheme: 'dark', scale: 1 },
@@ -317,7 +324,7 @@ const RETRY_CASES = [
 
 /** e-retry: a failed older page offers a real button, and pressing it is the person's press, so a passkey prompt can open. */
 describe('a failed older page', () => {
-  for (const { name, width, height, scheme, scale } of RETRY_CASES)
+  for (const { name, width, height, scheme, scale } of cells(RETRY_CASES))
     it(`offers a labelled retry that loads it as the person's press (${name}, ${scheme})`, async () => {
       const context = await browser.newContext({
         viewport: { width, height },

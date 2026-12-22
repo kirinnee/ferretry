@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import {
+  cells,
   describeRoundMisses,
   roundSafeMisses,
   sceneBuilder,
@@ -66,116 +67,121 @@ afterAll(async () => {
 
 const WIDTHS = [390, 1_440] as const;
 const MODES = ['light', 'dark'] as const;
-// Studio is the default rounding; Neumorphism has the highest radii of the shipped styles.
-const ROUNDING = { default: 'studio', highest: 'neumorphism' } as const;
+// Studio is the default rounding; Neumorphism has the highest radii of the shipped styles, so it comes FIRST: the sample takes it.
+const ROUNDING = { highest: 'neumorphism', default: 'studio' } as const;
 const VIEWS = ['setting', 'setting-key', 'needs-key', 'osm', 'google', 'fallback', 'blocked'] as const;
+/** One phone-light and one desktop-dark cell by default, at the highest rounding; the nightly grid draws every rounding. */
+const CELLS = cells(
+  WIDTHS.flatMap(width =>
+    MODES.flatMap(mode =>
+      Object.entries(ROUNDING).map(([rounding, style]) => ({ width, scheme: mode, rounding, style })),
+    ),
+  ),
+  { sample: ['rounding', 'style'] },
+);
 
 /** What a browser that blocks site data does: every touch of `localStorage` throws. */
 const BLOCK_STORAGE = `Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('denied', 'SecurityError'); } });`;
 
 describe('map style — Settings row and both styles of map', () => {
-  for (const width of WIDTHS)
-    for (const mode of MODES)
-      for (const [rounding, style] of Object.entries(ROUNDING))
-        it(`draws the setting and each map style, ${width}px, ${mode}, ${rounding} rounding`, async () => {
-          const context = await browser.newContext({
-            colorScheme: mode,
-            deviceScaleFactor: 1,
-            viewport: { height: 900, width },
-          });
-          const origin = server?.url.origin ?? '';
-          const requested: string[] = [];
-          await context.route('**/*', async route => {
-            const url = new URL(route.request().url());
-            if (url.origin === origin) return await route.continue();
-            requested.push(`${url.origin}${url.pathname}`);
-            if (url.origin === 'https://tile.openstreetmap.org')
-              return await route.fulfill({ body: Buffer.from(fakeTilePng()), contentType: 'image/png' });
-            if (url.origin === 'https://www.google.com' && url.pathname.startsWith('/maps/embed/v1/'))
-              return await route.fulfill({
-                body: '<!doctype html><body style="margin:0;display:grid;place-items:center;height:100vh;font:14px sans-serif;background:#e8eaed;color:#202124">Google Maps (stubbed embed)</body>',
-                contentType: 'text/html',
-              });
-            return await route.abort();
-          });
-          try {
-            for (const view of VIEWS) {
-              const tab = await context.newPage();
-              const problems: string[] = [];
-              tab.on('pageerror', error => problems.push(error.message));
-              const asked = requested.length;
-              if (view === 'blocked') await tab.addInitScript(BLOCK_STORAGE);
-              await tab.goto(`${origin}/?style=${style}&mode=${mode}&view=${view}`);
-              if (view === 'osm' || view === 'fallback' || view === 'needs-key')
-                await tab.waitForSelector('[data-fy-render-map="drawn"]');
-              else if (view === 'google') await tab.waitForSelector('iframe');
-              else await tab.waitForSelector('[data-map-style-row]');
-              if (view === 'blocked') {
-                // Choose Google and save a (fake) key in a browser that keeps nothing.
-                await tab.waitForSelector('[data-fy-render-map="drawn"]');
-                await tab.locator('input[type="radio"][value="google"]').check({ force: true });
-                await tab.locator('[data-map-style-key="input"]').fill(FAKE_KEY);
-                await tab.locator('[data-map-style-key="save"]').click();
-                await tab.waitForSelector('[data-map-style-key="problem"]');
-              }
-              await settled(tab);
-
-              // No horizontal overflow at either width, in any view.
-              const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-              expect(overflow).toBeLessThanOrEqual(0);
-
-              if (view === 'google') {
-                const frame = tab.locator('iframe');
-                expect(await frame.getAttribute('sandbox')).not.toContain('allow-top-navigation');
-                expect(await frame.getAttribute('referrerpolicy')).toBe('origin');
-                expect(await tab.locator('.fy-render-map-canvas.fy-render-map-frame').count()).toBe(1);
-                expect(await tab.locator('.leaflet-container').count()).toBe(0);
-                expect(requested.some(item => item.startsWith('https://www.google.com/maps/embed/v1/place'))).toBe(
-                  true,
-                );
-                expect(await tab.locator('.fy-render-map-note').textContent()).toContain('Big Ben');
-              }
-              if (view === 'osm') expect(await tab.locator('.fy-render-map-note').count()).toBe(0);
-              if (view === 'fallback')
-                expect(await tab.locator('.fy-render-map-note').textContent()).toContain("can't draw");
-              if (view === 'needs-key')
-                expect(await tab.locator('.fy-render-map-note').textContent()).toContain(
-                  'needs its key on this device',
-                );
-              if (view === 'setting-key') {
-                expect(await tab.locator('[data-map-style-key="stored"]').count()).toBe(1);
-                // The page never shows the key it holds.
-                expect(await tab.content()).not.toContain(FAKE_KEY);
-              }
-              if (view === 'setting') expect(await tab.locator('[data-map-style-key="input"]').count()).toBe(1);
-              if (view === 'blocked') {
-                // Blocked storage: OpenStreetMap stays, the map says the key is needed, and Google is never asked.
-                expect(await tab.locator('iframe').count()).toBe(0);
-                expect(await tab.locator('.leaflet-container').count()).toBe(1);
-                expect(await tab.locator('.fy-render-map-note').textContent()).toContain(
-                  'needs its key on this device',
-                );
-                expect(await tab.locator('[data-map-style-key="problem"]').textContent()).toContain(
-                  'would not keep the key',
-                );
-                expect(await tab.locator('[data-map-style-key="stored"]').count()).toBe(0);
-                expect(await tab.content()).not.toContain(FAKE_KEY);
-                expect(requested.slice(asked).filter(item => item.startsWith('https://www.google.com'))).toEqual([]);
-              }
-              expect(problems).toEqual([]);
-              // Round-safe: nothing crosses a rounded corner, at either rounding.
-              const misses = await roundSafeMisses(tab);
-              expect(describeRoundMisses(misses)).toBe(describeRoundMisses([]));
-
-              if (shotsDir !== '')
-                await tab.screenshot({
-                  fullPage: true,
-                  path: join(shotsDir, `map-style-${width}-${mode}-${rounding}-${view}.png`),
-                });
-              await tab.close();
-            }
-          } finally {
-            await context.close();
-          }
+  for (const { width, scheme: mode, rounding, style } of CELLS)
+    it(`draws the setting and each map style, ${width}px, ${mode}, ${rounding} rounding`, async () => {
+      const context = await browser.newContext({
+        colorScheme: mode,
+        deviceScaleFactor: 1,
+        viewport: { height: 900, width },
+      });
+      const origin = server?.url.origin ?? '';
+      // Each view is its own page in the one context and draws at the same time as the others; each keeps its own request log.
+      const drawView = async (view: (typeof VIEWS)[number]): Promise<void> => {
+        const requested: string[] = [];
+        const tab = await context.newPage();
+        await tab.route('**/*', async route => {
+          const url = new URL(route.request().url());
+          if (url.origin === origin) return await route.continue();
+          requested.push(`${url.origin}${url.pathname}`);
+          if (url.origin === 'https://tile.openstreetmap.org')
+            return await route.fulfill({ body: Buffer.from(fakeTilePng()), contentType: 'image/png' });
+          if (url.origin === 'https://www.google.com' && url.pathname.startsWith('/maps/embed/v1/'))
+            return await route.fulfill({
+              body: '<!doctype html><body style="margin:0;display:grid;place-items:center;height:100vh;font:14px sans-serif;background:#e8eaed;color:#202124">Google Maps (stubbed embed)</body>',
+              contentType: 'text/html',
+            });
+          return await route.abort();
         });
+        const problems: string[] = [];
+        tab.on('pageerror', error => problems.push(error.message));
+        if (view === 'blocked') await tab.addInitScript(BLOCK_STORAGE);
+        await tab.goto(`${origin}/?style=${style}&mode=${mode}&view=${view}`);
+        if (view === 'osm' || view === 'fallback' || view === 'needs-key')
+          await tab.waitForSelector('[data-fy-render-map="drawn"]');
+        else if (view === 'google') await tab.waitForSelector('iframe');
+        else await tab.waitForSelector('[data-map-style-row]');
+        if (view === 'blocked') {
+          // Choose Google and save a (fake) key in a browser that keeps nothing.
+          await tab.waitForSelector('[data-fy-render-map="drawn"]');
+          await tab.locator('input[type="radio"][value="google"]').check({ force: true });
+          await tab.locator('[data-map-style-key="input"]').fill(FAKE_KEY);
+          await tab.locator('[data-map-style-key="save"]').click();
+          await tab.waitForSelector('[data-map-style-key="problem"]');
+        }
+        await settled(tab);
+
+        // No horizontal overflow at either width, in any view.
+        const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow).toBeLessThanOrEqual(0);
+
+        if (view === 'google') {
+          const frame = tab.locator('iframe');
+          expect(await frame.getAttribute('sandbox')).not.toContain('allow-top-navigation');
+          expect(await frame.getAttribute('referrerpolicy')).toBe('origin');
+          expect(await tab.locator('.fy-render-map-canvas.fy-render-map-frame').count()).toBe(1);
+          expect(await tab.locator('.leaflet-container').count()).toBe(0);
+          expect(requested.some(item => item.startsWith('https://www.google.com/maps/embed/v1/place'))).toBe(true);
+          expect(await tab.locator('.fy-render-map-note').textContent()).toContain('Big Ben');
+        }
+        if (view === 'osm') expect(await tab.locator('.fy-render-map-note').count()).toBe(0);
+        if (view === 'fallback') expect(await tab.locator('.fy-render-map-note').textContent()).toContain("can't draw");
+        if (view === 'needs-key')
+          expect(await tab.locator('.fy-render-map-note').textContent()).toContain('needs its key on this device');
+        if (view === 'setting-key') {
+          expect(await tab.locator('[data-map-style-key="stored"]').count()).toBe(1);
+          // The page never shows the key it holds.
+          expect(await tab.content()).not.toContain(FAKE_KEY);
+        }
+        if (view === 'setting') expect(await tab.locator('[data-map-style-key="input"]').count()).toBe(1);
+        if (view === 'blocked') {
+          // Blocked storage: OpenStreetMap stays, the map says the key is needed, and Google is never asked.
+          expect(await tab.locator('iframe').count()).toBe(0);
+          expect(await tab.locator('.leaflet-container').count()).toBe(1);
+          expect(await tab.locator('.fy-render-map-note').textContent()).toContain('needs its key on this device');
+          expect(await tab.locator('[data-map-style-key="problem"]').textContent()).toContain('would not keep the key');
+          expect(await tab.locator('[data-map-style-key="stored"]').count()).toBe(0);
+          expect(await tab.content()).not.toContain(FAKE_KEY);
+          expect(requested.filter(item => item.startsWith('https://www.google.com'))).toEqual([]);
+        }
+        expect(problems).toEqual([]);
+        // Round-safe: nothing crosses a rounded corner, at either rounding.
+        const misses = await roundSafeMisses(tab);
+        expect(describeRoundMisses(misses)).toBe(describeRoundMisses([]));
+
+        if (shotsDir !== '')
+          await tab.screenshot({
+            fullPage: true,
+            path: join(shotsDir, `map-style-${width}-${mode}-${rounding}-${view}.png`),
+          });
+        await tab.close();
+      };
+      try {
+        const outcomes = await Promise.allSettled(VIEWS.map(drawView));
+        const failed = outcomes.flatMap((outcome, index) =>
+          outcome.status === 'rejected'
+            ? [`${VIEWS[index]}: ${outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)}`]
+            : [],
+        );
+        expect(failed).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 });
