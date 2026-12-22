@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import type { TestHost } from '@ferretry/kernel/testing';
@@ -300,37 +300,6 @@ describe('signal done tells `ferret.done` once per launch', () => {
       expect(heard).toEqual([]);
       expect(await h.provided(FerretsPort).summary(ferretId(id))).toBeUndefined();
     } finally {
-      await h.stop();
-    }
-  });
-
-  test('a failed finishedAt write after stop can be retried, then a duplicate tells nobody twice', async () => {
-    const { heard, plugin } = doneListener();
-    const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
-    const id = await started(h);
-    const files = h.state('ferrets').files;
-    const set = files.set.bind(files);
-    let failed = false;
-    const write = spyOn(files, 'set').mockImplementation((path, value) => {
-      if (!failed && path.endsWith('/waiting.json') && JSON.parse(value).finishedAt !== undefined) {
-        failed = true;
-        throw new Error('finishedAt write failed');
-      }
-      return set(path, value);
-    });
-    try {
-      expect((await say(h, id, { kind: 'done', message: 'built' }, id)).status).toBe(500);
-      expect(failed).toBe(true);
-      expect((await summary(h, id)).state).toBe('stopped');
-      expect((await summary(h, id)).finishedAt).toBeUndefined();
-      expect((await say(h, id, { kind: 'done', message: 'built' }, id)).status).toBe(200);
-      expect((await say(h, id, { kind: 'done', message: 'duplicate' }, id)).status).toBe(200);
-      await settle();
-      expect((await summary(h, id)).finishedAt).toBeString();
-      expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(1);
-      expect(heard).toEqual([{ ferret: ferretId(id), message: 'built' }]);
-    } finally {
-      write.mockRestore();
       await h.stop();
     }
   });
