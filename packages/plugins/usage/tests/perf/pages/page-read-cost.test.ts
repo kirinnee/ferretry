@@ -12,6 +12,7 @@
 import { appendFile, mkdtemp, open, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { samplingProfilerStackTraces, startSamplingProfiler } from 'bun:jsc';
 import { expect, test } from 'bun:test';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
@@ -108,6 +109,33 @@ async function writeTranscript(path: string, mib: number): Promise<number> {
     await handle.close();
   }
   return cycles;
+}
+
+/** The most frequent frames of a sampling profile: the function a sample stopped in (self) and every function on its stack (total). */
+function topFrames(traces: unknown): { self: [string, number][]; total: [string, number][]; samples: number } {
+  const list = (Array.isArray(traces) ? traces : [traces]).map(trace =>
+    String(typeof trace === 'string' ? trace : JSON.stringify(trace)),
+  );
+  const self = new Map<string, number>();
+  const total = new Map<string, number>();
+  for (const trace of list) {
+    const frames = trace
+      .split(/\n|\|/u)
+      .map(line =>
+        line
+          .trim()
+          .replace(/^at\s+/u, '')
+          .replace(/^.*\/(packages|node_modules)\//u, '$1/')
+          .slice(0, 120),
+      )
+      .filter(line => line !== '');
+    const [first] = frames;
+    if (first !== undefined) self.set(first, (self.get(first) ?? 0) + 1);
+    for (const frame of new Set(frames)) total.set(frame, (total.get(frame) ?? 0) + 1);
+  }
+  const top = (map: Map<string, number>): [string, number][] =>
+    [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25);
+  return { self: top(self), total: top(total), samples: list.length };
 }
 
 const cpuMs = (before: NodeJS.CpuUsage): number => {
@@ -246,11 +274,14 @@ async function measure(mib: number): Promise<unknown> {
       const coldWallMs = performance.now() - wall;
       // unchanged: five reads with nothing written.
       const idle: number[] = [];
+      if (profiling) startSamplingProfiler();
       for (let n = 0; n < (profiling ? 150 : 5); n += 1) {
         const before = process.cpuUsage();
         await read(page);
         idle.push(cpuMs(before));
       }
+      if (profiling)
+        console.log(`page-profile ${page.name} ${JSON.stringify(topFrames(samplingProfilerStackTraces()))}`);
       // update: append a few records, then read until the answer shows them.
       const before = process.cpuUsage();
       await appendFile(bigPath, cycle(bigCycles) + cycle(bigCycles + 1));
