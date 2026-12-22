@@ -1,4 +1,4 @@
 {
-  "entry": ["app/views/*.tsx"],
+  "entry": ["app/views/*.tsx", "app/features/pack-messages/messages-section.tsx"],
   "project": ["**/*.{ts,tsx}", "!tests/**"]
 }
