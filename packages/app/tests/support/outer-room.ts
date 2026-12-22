@@ -21,7 +21,7 @@ export interface Room {
 
 export type Measured = { readonly ok: true; readonly room: Room } | { readonly ok: false; readonly reason: string };
 
-export const NO_ROOM: Room = { top: 0, right: 0, bottom: 0, left: 0 };
+const NO_ROOM: Room = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** The largest of several rooms, side by side. */
 export const widest = (rooms: readonly Room[]): Room => ({
@@ -137,7 +137,6 @@ export function ringRoom(width: string, offset: string): Measured {
 
 /** A room as the four numbers a style declares, in px. */
 export const SIDES = ['top', 'right', 'bottom', 'left'] as const;
-export type Side = (typeof SIDES)[number];
 
 /** `css` without its comments. */
 const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//gu, '');

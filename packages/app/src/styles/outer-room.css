@@ -4,7 +4,7 @@
    Each style declares that room per side (`--room-control-*`, `--room-panel-*`, beside its shadows in its style.css); a box
    never carries a pixel number of its own. Owner, 22 Dec 2026: "each theme needs to describe its own space".
 
-   Put `fy-outer-room` on the cutting box (`data-room="panel"` when what it holds is cards and panels, not controls). It adds the
+   Put `fy-outer-room` on the cutting box (`data-room="panel"` when what it holds is tiles and panels, not controls). It adds the
    room as padding and takes it back with a negative margin, so the content stays at the same x and y as before, and a style
    whose room is 0 changes nothing at all.
      - A box that already has padding says so with `--room-pad` (all sides), `--room-pad-x` / `--room-pad-y`, or one side

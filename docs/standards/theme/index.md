@@ -69,8 +69,8 @@ and any ancestor that cuts (`overflow` other than visible, `contain: paint`, `cl
 "each theme needs to describe its own space" (the "+ New ferret" button, its shadow and corner cut off by the list around it).
 
 1. **A style declares its room**, per side, beside its shadows in `style.css`: `--room-control-{top,right,bottom,left}` for a button,
-   chip or row, `--room-panel-*` for a card or bubble. `tokens/base-style.css` defaults every one to `0px`. A soft shadow counts by
-   offset + spread + **half** its blur; a hard shadow and an outline count in full. A style that lifts a hovered box up and left (Gen Z buttons -2px, its cards -3px) adds that to its top and left, and a press (`--press-translate`) counts to the right and bottom.
+   chip or row, `--room-panel-*` for a tile or bubble. `tokens/base-style.css` defaults every one to `0px`. A soft shadow counts by
+   offset + spread + **half** its blur; a hard shadow and an outline count in full. A style that lifts a hovered box up and left (Gen Z buttons -2px, its tiles -3px) adds that to its top and left, and a press (`--press-translate`) counts to the right and bottom.
 2. **A test holds the declaration** (`tests/unit/theme-outer-room.test.ts`): for every style, light and dark, it reads the style's own
    `--shadow-*`, `--bubble-shadow`, `--card-shadow`, `--ghost-shadow`, `--nav-sel-shadow`, `--md-code-shadow` and focus tokens and fails
    by name and side when a declared room is smaller. A new style that forgets fails. A shadow is never shrunk to pass.

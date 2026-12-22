@@ -1,19 +1,13 @@
 /**
  * WHICH TOKENS DRAW OUTSIDE A STYLE'S BOXES, AND WHAT EACH ROOM MUST HOLD. A control (a button, a chip, a field, a nav row)
- * paints its shadow tokens and its focus ring; a panel (a card, a bubble, a code block) paints the panel set. A popover or a
+ * paints its shadow tokens and its focus ring; a panel (a tile, a bubble, a code block) paints the panel set. A popover or a
  * menu floats in a portal above everything, so no scroll box around a control cuts it, and it is not counted here.
  */
 import { resolveToken } from './theme-tokens.ts';
 import { hoverLift, lengthPx, type Measured, type Room, ringRoom, shadowRoom, widest } from './outer-room.ts';
 
-export const CONTROL_SHADOW_TOKENS = ['shadow-control', 'shadow-sm', 'ghost-shadow', 'nav-sel-shadow'] as const;
-export const PANEL_SHADOW_TOKENS = [
-  'shadow-panel',
-  'shadow-md',
-  'bubble-shadow',
-  'card-shadow',
-  'md-code-shadow',
-] as const;
+const CONTROL_SHADOW_TOKENS = ['shadow-control', 'shadow-sm', 'ghost-shadow', 'nav-sel-shadow'] as const;
+const PANEL_SHADOW_TOKENS = ['shadow-panel', 'shadow-md', 'bubble-shadow', 'card-shadow', 'md-code-shadow'] as const;
 
 export type RoomKind = 'control' | 'panel';
 
