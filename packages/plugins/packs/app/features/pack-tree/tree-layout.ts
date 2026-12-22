@@ -10,7 +10,7 @@ import { type PackNode, toneOf } from '../../lib/pack-model.ts';
 export const CARD_W = 256;
 export const CARD_H = 100;
 /** The gap between two columns holds the line and the fold button that sits on the card's right edge. */
-export const COL_GAP = 64;
+export const COL_GAP = 44;
 const ROW_GAP = 12;
 export const PAD = 16;
 
@@ -441,7 +441,7 @@ export function viewFollowing(layout: TreeLayout, view: View, viewport: Size, id
 
 /**
  * After a branch opens: the view moves just far enough that its FIRST child is wholly on screen, and no farther. The card that
- * was pressed (`keepId`) stays on screen too when both fit side by side; when they do not (a phone), the child wins.
+ * was pressed (`keepId`) stays on screen too, whole, with a margin at its left; when both do not fit side by side it stays whole anyway.
  */
 export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id: string, keepId: string): View {
   const child = layout.nodes.find(candidate => candidate.id === id);
@@ -449,7 +449,8 @@ export function viewRevealing(layout: TreeLayout, view: View, viewport: Size, id
   const followed = viewFollowing(layout, view, viewport, id);
   if (child === undefined || keep === undefined) return followed;
   const span = (child.x + child.w - keep.x) * view.scale + 2 * MARGIN;
-  if (span > viewport.width) return followed;
+  // Both do not fit (a narrow window, a deep level): the pressed card stays WHOLE at the left edge, and the child as far as it shows.
+  if (span > viewport.width) return { ...followed, x: MARGIN - keep.x * view.scale };
   // The pressed card's left edge must stay in (x at least this), and the child's right edge must come in (x at most that).
   const least = MARGIN - keep.x * view.scale;
   const most = viewport.width - MARGIN - (child.x + child.w) * view.scale;

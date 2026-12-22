@@ -309,11 +309,11 @@ describe('the ferrets above, and what the limit cut', () => {
     const already = { x: 10, y: 0, scale: 1 };
     expect(viewRevealing(laid, already, { width: 2_000, height: 400 }, 'f-tobi', 'f-mara').x).toBe(10);
     const far = { x: -300, y: 0, scale: 1 };
-    // On a phone only the child fits: it wins.
+    // Where both do not fit, the pressed card stays whole at the left edge.
     const phone = { width: 380, height: 600 };
     const only = viewRevealing(laid, { x: 0, y: 0, scale: 1 }, phone, 'f-tobi', 'f-mara');
-    expect(only.x + at('f-tobi').x).toBeGreaterThanOrEqual(0);
-    expect(only.x + at('f-tobi').x + at('f-tobi').w).toBeLessThanOrEqual(phone.width);
+    expect(only.x + at('f-mara').x).toBe(16);
+    expect(only.x + at('f-mara').x + at('f-mara').w).toBeLessThanOrEqual(phone.width);
     expect(viewRevealing(laid, far, wide, 'ghost', 'f-mara')).toEqual(viewFollowing(laid, far, wide, 'ghost'));
   });
 });
