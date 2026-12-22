@@ -215,24 +215,22 @@ describe('an ignored Markdown file, asked for by a person', () => {
     }
   });
 
-  it("should keep a key file in Markdown's coat closed, and leave credentials.md and secrets.md readable", async () => {
+  it("should keep a key file in Markdown's coat closed, (credentials.md too: 'credentials' is a denied name), and leave secrets.md readable", async () => {
     const names = ['server.key.md', 'id_ed25519.markdown', '.env.md', 'credentials.md', 'secrets.md'] as const;
     const { filesystem } = viewer(
       names.map(name => [name, textFile(TEXT)] as const),
       { ignoredPaths: ignoring(...names) },
     );
 
-    for (const name of ['server.key.md', 'id_ed25519.markdown', '.env.md']) {
+    for (const name of ['server.key.md', 'id_ed25519.markdown', '.env.md', 'credentials.md']) {
       const view = await filesystem.readFile(CWD, name, ASK);
       // Refused as ignored, or already as a denied name (`.env.md`): closed either way, never the text.
       should(view.content).be.undefined();
       should(view.ignored === true || view.denied === true).be.true();
     }
-    for (const name of ['credentials.md', 'secrets.md']) {
-      const view = await filesystem.readFile(CWD, name, ASK);
-      should(view.content).eql(TEXT);
-      should(view.ignored).be.true();
-    }
+    const secrets = await filesystem.readFile(CWD, 'secrets.md', ASK);
+    should(secrets.content).eql(TEXT);
+    should(secrets.ignored).be.true();
   });
 
   it('should not open a revision: HEAD keeps the gate it has', async () => {

@@ -254,7 +254,7 @@ describe('every way to ignore a whole folder keeps its Markdown files closed (a 
     await closedAt(path.join(root, 'secret'), 'a.md');
   });
 
-  it("should keep a key file in Markdown's coat closed, and leave credentials.md and secrets.md readable (real git)", async () => {
+  it("should keep a key file in Markdown's coat closed, (credentials.md too: 'credentials' is a denied name), and leave secrets.md readable (real git)", async () => {
     const root = await repository('*.md\n*.markdown\n', [
       'server.key.md',
       'id_ed25519.markdown',
@@ -263,16 +263,14 @@ describe('every way to ignore a whole folder keeps its Markdown files closed (a 
       'secrets.md',
     ]);
 
-    for (const rel of ['server.key.md', 'id_ed25519.markdown', '.env.md']) {
+    for (const rel of ['server.key.md', 'id_ed25519.markdown', '.env.md', 'credentials.md']) {
       const view = await filesystem.readFile(root, rel, { ...ASK, edit: true });
       should(view.content).be.undefined();
       should(view.ignored === true || view.denied === true).be.true();
     }
-    for (const rel of ['credentials.md', 'secrets.md']) {
-      const view = await filesystem.readFile(root, rel, { ...ASK, edit: true });
-      should(view.content).eql(TEXT);
-      should(view.ignored).be.true();
-    }
+    const secrets = await filesystem.readFile(root, 'secrets.md', { ...ASK, edit: true });
+    should(secrets.content).eql(TEXT);
+    should(secrets.ignored).be.true();
   });
 
   it('should still show a tracked-free ignored name in a folder the rules leave alone (only its own name ignored)', async () => {

@@ -697,8 +697,8 @@ the rule is, in order:
 1. **Only by the file's own real name**: the last segment ends in `.md`, `.mdx` or `.markdown` (a name that is only an extension is not one),
    the name has no second spelling (a link on the way, a name the walk resolves elsewhere, is closed), and the file is regular, within the
    mebibyte, text. **A key file in Markdown's coat stays closed**: the denylist is asked, with its own function and no list of ours, about the name WITHOUT its
-   Markdown ending, so an ignored `server.key.md` or `id_ed25519.markdown` is refused as `ignored`; `credentials.md` and `secrets.md` are not denied names and
-   are shown, masked, as a Markdown file Git does not ignore is.
+   Markdown ending, so an ignored `server.key.md`, `id_ed25519.markdown` or `credentials.md` (`credentials` is a denied name) is refused as `ignored`; `secrets.md` is not
+   a denied name and is shown, masked, as a Markdown file Git does not ignore is.
 2. **"Its own name is ignored" and "a folder above it is ignored, or everything in it is" are told apart by Git's own answer**, never by reading
    rules ourselves: one `git check-ignore` about the file; the session folder itself (`.`) and every folder above the file (`a`, `a/b` for `a/b/c.md`);
    and two made-up names (`fy-ignore-probe`, `fy-ignore-probe.fyprobe`) in the session folder and in each of those folders. The file opens only
