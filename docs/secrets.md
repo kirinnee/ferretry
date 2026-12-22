@@ -803,9 +803,9 @@ reads, and a change that is put back cannot happen either. The seals are read ba
 made, `seal()` refuses. (c) **The names:** after the caller's last write, `seal()` records device, inode and change time
 (nanoseconds) of the folder, each directory, the helper entry and each file; waits out the clock tick of the newest recorded
 time (20 ms; it waits at most 250 ms and refuses when the time is further ahead, which means the clock was set back);
-**lists the run folder and every sealed folder and refuses any name that was not declared** (`h.sock` and the caller's
-`HOME` are; that folder must be empty and real, and docker starts and reads nothing from it, because `DOCKER_CONFIG` is set and
-its plugins come from the config folder and the root-owned system folders); checks what is there; and records again. docker may start only after it
+**lists the run folder and every sealed folder and refuses any name that was not declared** (`h.sock` is allowed; `HOME`, `bin` and `docker-config` are sealed folders like any other: the real docker client was
+observed to write nothing into `HOME`, because `DOCKER_CONFIG` is set and its plugins come from the config folder and the
+root-owned system folders; a caller may still name a folder it does not seal as `unsealed`, which must then be empty and real); checks what is there; and records again. docker may start only after it
 returns. At every look the same facts are read again and **any difference refuses with `folder`**; a folder changed and changed
 back moves a change time and is refused.
 
@@ -817,7 +817,9 @@ back moves a change time and is refused.
 3. **Docker's working directory is the anchored folder**, since a helper name with a slash is resolved from it.
 4. **Docker's standard output is not a terminal** (its hooks and plugins need one).
 5. **The caller gives an EXACT value for every environment name** (`PATH`, `DOCKER_CONFIG`, `HOME`, `DOCKER_HOST`, the socket
-   variable). A name listed without a value accepts any value, and so the caller must not list one for these.
+   variable). A name listed without a value accepts any value, so Accounts builds ONE record and uses it twice: it is what docker
+   is started with and what the channel is told, so no name can lack a value or exist in only one. A docker that adds a name (the
+   nixpkgs `docker` wrapper adds `DOCKER_CLI_PLUGIN_DIRS` and prepends to `PATH`) is refused with `environment` and gets nothing.
 6. **The folder, the program and the sealed files stay held until docker has ended.** The caller's `close()` ends them. If the
    folder is closed early, every look throws and the peer is refused.
 7. **An install the user can write is trusted as it was when bound.** `bindProgram` also accepts the client beside the daemon
@@ -830,16 +832,19 @@ back moves a change time and is refused.
    token without this channel (the same-user limit below).
 10. **The daemon stays dumpable**, so docker can open `/proc/<daemon pid>/fd/<n>`; the daemon looking at itself cannot prove that
     for docker, so a docker that cannot fails closed.
-11. **Docker writes no name into a sealed folder** during a push or a pull; if it did, the seal would see it and refuse (nothing is
-    delivered).
-12. **The arguments and environment read from `/proc` are not the proof.** They are the process's own memory, and a process can
+11. **Docker writes no name into a sealed folder** (`HOME` included) during a push or a pull; if it did, the seal would see it and refuse
+    (nothing is delivered). Observed with docker 29.6.2: nothing is written before the helper answers (the run's fake-Engine
+    proof covers the rest; see below).
+12. **The helper reads nothing from `HOME`.** `HOME` is the run's own sealed folder, and the compiled client, started under the
+    helper's name, makes no file-system call that names it (a test runs the release-built binary under `strace` with trap files in
+    `HOME`).
+13. **The arguments and environment read from `/proc` are not the proof.** They are the process's own memory, and a process can
     rewrite them after it started. The argument above does not need them to be read-only: it rests on the program being the genuine
     file from its first instruction (the held descriptor and the seal), and the arguments and environment are a further check.
 
 **What is proved, and what is not.** A docker **client** 29.6.2 (the repo's pinned nixpkgs, no Engine) on Linux read a
 `config.json` through a link to a sealed memory file by `/proc/<pid>/fd/<dir>/docker-config/config.json`, and started the
-compiled `fy` through a link whose text was `/proc/<pid>/fd/<m>` with the folder above `fy` swapped for a look-alike. A docker
-that talks to an Engine and pulls after the helper answers is **not** proved here; Accounts proves it against a fake Engine.
+compiled `fy` through a link whose text was `/proc/<pid>/fd/<m>` with the folder above `fy` swapped for a look-alike. **Not proved with a real Docker Engine:** no test server has one and none is installed. Accounts proves the rest with the same docker client against a small finite fake Engine (it records the registry login of a pull and of a push, and the run must show no refusal: no extra environment name and no name written into a sealed folder); the real-Engine case is kept as a test that skips when no Engine answers, and the PR body says where and on which commit it last ran.
 
 A check that fails, **or cannot be made**, refuses: nothing falls back, the peer gets nothing, and the refusal is told by
 **reason code only** (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `arguments`, `environment`, `folder`,
@@ -4128,7 +4133,7 @@ No token, child environment or internal exception is included.
 
 ## docker: push and pull through the attested credential helper (W3-3a2: `accounts`)
 
-**Off by default.** Docker sign-in does nothing until the owner turns it on: `dockerSignIn: true` in `accounts.yaml`, or the 'Docker sign-in' switch on Settings › Accounts. Off means off everywhere: no helper, no channel, no run folder; the setting is read before anything is made and again right before docker starts, and a missing, broken or unreadable setting is off. Turning it on is a loosening, held for the owner by the same rule as any other (the screen says it waits); turning it off is a tightening, written at once. The screen says the same-user limit in one line ('Another program running as your user could catch the login while docker signs in.') and that it is Linux only for now. On macOS the switch is disabled and the daemon refuses to turn it on: use docker's own login on that machine. A device that may not change secrets settings sees the switch and cannot move it; a change is recorded as a `secrets.changed` audit entry, like the account switch.
+**Off by default.** Docker sign-in does nothing until the owner turns it on: `dockerSignIn: true` in `accounts.yaml`, or the 'Docker sign-in' switch on Settings › Accounts. Off means off everywhere: no helper, no channel, no run folder; the setting is read before anything is made and again right before docker starts, and a missing, broken or unreadable setting is off. Turning it on is a loosening, held for the owner by the same rule as any other (the screen says it waits); turning it off is a tightening, written at once. The screen says the same-user limit in one line ('Another program running as your user could catch the login while docker signs in.'; the declared gap below says how: through `/proc/<pid>/fd`, `ptrace` or memory) and that it is Linux only for now. On macOS the switch is disabled and the daemon refuses to turn it on: use docker's own login on that machine. A device that may not change secrets settings sees the switch and cannot move it; a change is recorded as a `secrets.changed` audit entry, like the account switch.
 
 **What works.** `fy account run docker -- push <image>` and `fy account run docker -- pull <image>` (with `--quiet`, and
 `--platform os/arch` for a pull). The account is chosen and approved exactly as for npm (an **API key** account whose
@@ -4166,9 +4171,10 @@ nothing and is recorded by reason code only.
   read the token from the helper's or docker's memory. Not fixable from user space; same class as npm's readable child env.
 - **docker CLI memory and the Engine.** docker holds the token in memory and sends it to `dockerd`. The channel protects
   the **delivery**, not what docker or the Engine do with it.
-- **Run-folder tampering short of exe swap** (e.g. a different `config.json` that turns on a second helper, or
-  `credsStore`). Closed by the sealed memory file the kernel makes for `config.json`: no writer can change its bytes
-  after the seal. What stays declared is what the seal cannot see (see "What is proved, and what is not").
+- **The run folder after the seal.** `config.json` is a sealed memory file and the helper entry the channel's own descriptor of
+  the bound program, so neither can be swapped; a name replaced inside the folder is seen as `folder` at the next look. What stays
+  declared: the looks are points in time, a docker that adds an environment name or writes a name into a sealed folder fails
+  closed, and the daemon must stay dumpable so docker can open `/proc/<pid>/fd/<n>`.
 - **Revocation after delivery.** Same as npm: a token already given cannot be taken back; rotate it.
 - **`docker` itself pinned, not trusted.** We pin its file identity; we do not audit what a given docker version does.
 - **Engine address.** This build runs Docker against `unix:///var/run/docker.sock` only. A rootless Engine, or another

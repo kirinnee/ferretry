@@ -49,21 +49,23 @@ const repo = resolve(import.meta.dir, '../../../../../..');
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'fy-dockerfx-'));
   if (DOCKER === null) return;
-  // The product client as a binary: the helper entry is chosen by the name it is started under, so a compiled entry that
-  // calls it is what `docker-credential-fy` runs.
-  const entry = join(work, 'entry.ts');
-  writeFileSync(
-    entry,
-    `import { execute } from ${JSON.stringify(join(repo, 'packages/cli/bin/docker-credential.ts'))};\nprocess.exitCode = await execute(process.argv);\n`,
-  );
+  // The product client as the RELEASE builds it (`scripts/release/compile-executable.ts`, the one place every channel turns a
+  // bin entry into a binary): `bin/fy.ts` picks the helper by the name it is started under, `docker-credential-fy`.
   fy = join(work, 'fy');
-  const built = Bun.spawn([process.execPath, 'build', '--compile', entry, '--outfile', fy], {
-    stdout: 'ignore',
-    stderr: 'pipe',
-  });
+  const built = Bun.spawn(
+    [
+      process.execPath,
+      join(repo, 'scripts/release/compile-executable.ts'),
+      '--entry',
+      join(repo, 'packages/cli/bin/fy.ts'),
+      '--outfile',
+      fy,
+    ],
+    { cwd: repo, stdout: 'ignore', stderr: 'pipe' },
+  );
   if ((await built.exited) !== 0)
-    throw new Error(`the helper did not compile: ${await new Response(built.stderr).text()}`);
-}, 120_000);
+    throw new Error(`the product client did not compile: ${await new Response(built.stderr).text()}`);
+}, 300_000);
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 const listing = (registry: string) =>

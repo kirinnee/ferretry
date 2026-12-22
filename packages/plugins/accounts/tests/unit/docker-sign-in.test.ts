@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import {
   DOCKER_SIGN_IN_WORDS,
   PutDockerSignInRequestSchema,
@@ -55,5 +57,31 @@ describe('the file line and the words', () => {
     );
     expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('Linux only for now');
     expect(DOCKER_SIGN_IN_WORDS.linuxOnly).toContain('on a Mac'.replace('on', 'On'));
+  });
+});
+
+describe('the docs say what the screen says', () => {
+  const repo = resolve(import.meta.dir, '../../../../..');
+  const docs = (name: string) => readFileSync(join(repo, name), 'utf8').replace(/\s+/g, ' ');
+  test('docs/secrets.md: off by default, the screen’s limit line word for word, Linux only, and the /proc limit it stands for', () => {
+    const secrets = docs('docs/secrets.md');
+    expect(secrets).toContain('**Off by default.**');
+    expect(secrets).toContain(`'${DOCKER_SIGN_IN_WORDS.limit}'`);
+    expect(secrets).toContain('Linux only for now');
+    expect(secrets).toContain('/proc/<pid>/fd');
+    expect(secrets).toContain('Not proved with a real Docker Engine');
+  });
+  test('docs/config-files.md names the dockerSignIn line and its default', () => {
+    const config = docs('docs/config-files.md');
+    expect(config).toContain('dockerSignIn');
+    expect(config).toMatch(/dockerSignIn[^|]*off/i);
+  });
+  test('docs/security/known-gaps.md: the ptrace and run-folder rows describe the held program, the sealed memfd and the declared names', () => {
+    const gaps = docs('docs/security/known-gaps.md');
+    expect(gaps).toContain('/proc/<pid>/fd');
+    expect(gaps).toContain('sealed memory file');
+    expect(gaps).toContain('exact value for every environment name');
+    expect(gaps).toContain("channel's read-only descriptor of the bound program");
+    expect(gaps).not.toContain('re-reading/hashing it right before spawn');
   });
 });

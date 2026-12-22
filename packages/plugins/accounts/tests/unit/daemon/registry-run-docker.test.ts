@@ -322,7 +322,7 @@ describe('a docker run', () => {
     // Docker is given the daemon's descriptor path for everything, never the folder's own name.
     expect(JSON.stringify([w.commands, w.specs[0]?.environment])).not.toContain('/scratch/run7');
     expect(w.seals).toMatchObject([
-      { directories: ['bin', 'docker-config'], helper: 'bin/docker-credential-fy', unsealed: ['home'] },
+      { directories: ['bin', 'docker-config', 'home'], helper: 'bin/docker-credential-fy' },
     ]);
     expect(w.seals[0]?.files.map(each => each.rel)).toEqual(['docker-config/config.json']);
     // open, then the entry link, then the seal, then docker; the daemon's own descriptor is what the entry names.
@@ -653,6 +653,7 @@ describe('what docker is given: exact values, the anchored folder, never a termi
           enabled: () => 'on' as const,
           channel: async () => ({
             path: '/elsewhere/h.sock' as never,
+            program: PROGRAM as never,
             seal: async () => {},
             parent: () => {},
             serve: () => {},

@@ -239,6 +239,15 @@ export class RegistryRunService {
       // Every name has an EXACT value (a name without one would accept anything): the socket is the folder's own `h.sock`, named
       // through the daemon's descriptor like every other path docker is given.
       const socketPath = folder.anchored('h.sock');
+      // ONE record is both what docker is started with and what the channel is told: a name without a value cannot exist here,
+      // and a name in one and not the other cannot either.
+      const dockerEnvironment: Readonly<Record<string, string>> = {
+        PATH: folder.anchored('bin'),
+        HOME: folder.anchored('home'),
+        DOCKER_CONFIG: folder.anchored('docker-config'),
+        DOCKER_HOST: docker.engine,
+        FY_HELPER_SOCKET: socketPath,
+      };
       const timeoutMs = request.timeoutMs ?? 120_000;
       const opened = await docker.channel(folder, {
         helper,
@@ -247,13 +256,7 @@ export class RegistryRunService {
         deadlineMs: timeoutMs + 5_000,
         // The exact argument list and the only names docker's environment may hold: anything else is refused by the kernel.
         arguments: [`docker-credential-${docker.client}`, 'get'],
-        environment: [
-          { name: 'PATH', value: folder.anchored('bin') },
-          { name: 'HOME', value: folder.anchored('home') },
-          { name: 'DOCKER_CONFIG', value: folder.anchored('docker-config') },
-          { name: 'DOCKER_HOST', value: docker.engine },
-          { name: 'FY_HELPER_SOCKET', value: socketPath },
-        ],
+        environment: Object.entries(dockerEnvironment).map(([name, value]) => ({ name, value })),
         refused: (reason, count) => void refusals.set(reason, count),
       });
       channel = opened;
@@ -270,12 +273,11 @@ export class RegistryRunService {
       const entry = `bin/docker-credential-${docker.client}`;
       await folder.symlink(entry, opened.program);
       // The last write is done: the kernel makes the sealed in-memory config.json and its link itself, records the folder, checks
-      // what is there and waits out the clock tick. Docker starts only after; HOME is the one name that is not sealed.
+      // what is there and waits out the clock tick. Docker starts only after. HOME is sealed too: docker writes nothing there.
       await opened.seal({
-        directories: ['bin', 'docker-config'],
+        directories: ['bin', 'docker-config', 'home'],
         helper: entry,
         files: [{ rel: 'docker-config/config.json', bytes: new TextEncoder().encode(config) }],
-        unsealed: ['home'],
       });
       const boundary: SecretUseBoundary = {
         program: program.path,
@@ -298,13 +300,7 @@ export class RegistryRunService {
           command: [program.path, ...program.args, ...request.args],
           cwd: folder.anchored(),
           secrets: [],
-          env: {
-            PATH: folder.anchored('bin'),
-            HOME: folder.anchored('home'),
-            DOCKER_CONFIG: folder.anchored('docker-config'),
-            DOCKER_HOST: docker.engine,
-            FY_HELPER_SOCKET: socketPath,
-          },
+          env: dockerEnvironment,
           timeoutMs,
         },
         boundary,
