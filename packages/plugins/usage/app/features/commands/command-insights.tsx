@@ -2,7 +2,7 @@ import { type CommandInsights, mergeCommandCosts } from '../../../contract/index
 import { CommandsView } from './commands-view.tsx';
 
 /** What one machine said about the chosen period. */
-export type CommandRead =
+type CommandRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly insights: CommandInsights }
   | { readonly kind: 'refused'; readonly why: string }

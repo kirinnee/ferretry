@@ -6,7 +6,7 @@ import { startedWithin, wholeDaysWindow } from '../lib/analytics/results.ts';
 import { timeZoneOf, type InsightsLineage } from './insights.ts';
 
 /** Days one answer may span, both ends counted. */
-export const COMMAND_INSIGHTS_MAX_DAYS = 366;
+const COMMAND_INSIGHTS_MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
 const PARAMETERS = ['from', 'to', 'tz'] as const;
 

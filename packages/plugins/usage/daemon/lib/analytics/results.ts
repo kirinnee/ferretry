@@ -235,7 +235,7 @@ function absoluteWindow(
  * The half-open window a range selects, in epoch milliseconds, or `undefined` when it selects everything.
  * A relative range ends when the daemon answers; an absolute one is exactly what it names.
  */
-export function rangeWindow(
+function rangeWindow(
   parsed: ParsedAnalyticsQuery,
   now: string | undefined,
   timeZone: string | undefined,

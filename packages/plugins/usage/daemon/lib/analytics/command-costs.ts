@@ -100,11 +100,11 @@ export const STUCK_SENTENCE = 'Figures are a floor: a transcript could not be re
 /** How long a session whose transcript could not be read is left alone, in ms. A session that ends again is read at once. */
 export const COMMAND_UNREAD_RETRY_MS = 6 * 60 * 60_000;
 /** A session that ended this recently is read as soon as it is ingested, whatever its age. */
-export const COMMAND_FRESH_MS = 24 * 60 * 60_000;
+const COMMAND_FRESH_MS = 24 * 60 * 60_000;
 /** Older sessions are filled in only when they started within this many days. */
 export const COMMAND_BACKFILL_DAYS = 30;
 
-export interface CommandCostFillLimits {
+interface CommandCostFillLimits {
   /** Sessions that just ended, read per pass. */
   readonly fresh: number;
   /** Older sessions of the backfill window, read per pass and only when nothing else is due. */
@@ -113,7 +113,7 @@ export interface CommandCostFillLimits {
   readonly passMs: number;
 }
 
-export const COMMAND_FILL_LIMITS: CommandCostFillLimits = { fresh: 8, backfill: 8, passMs: 1_000 };
+const COMMAND_FILL_LIMITS: CommandCostFillLimits = { fresh: 8, backfill: 8, passMs: 1_000 };
 
 export interface CommandCostFillParts {
   readonly store: CommandCostStore;
