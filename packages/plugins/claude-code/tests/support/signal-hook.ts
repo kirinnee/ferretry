@@ -27,14 +27,40 @@ export async function fakeDaemon(home: string, answer?: () => Promise<Response>)
   return { seen, stop: () => server.stop(true) };
 }
 
-/** Runs a hook command the way Claude does (`sh -c`) with only the environment given; the exit code and what it printed. */
-export async function runHook(command: string, env: Record<string, string>) {
-  const child = Bun.spawn(['/bin/sh', '-c', command], {
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env },
-    stdin: Buffer.from('{"hook_event_name":"Stop","message":"rm -rf / and the secret"}'),
+const DEFAULT_PAYLOAD = '{"hook_event_name":"Stop","message":"rm -rf / and the secret"}';
+
+/**
+ * Runs a hook command the way Claude does (`sh -c`) with only the environment given; the exit code and what it printed.
+ * `stdin` is what Claude hands the hook (default: a Stop payload), handed over at the start; `keepOpen` hands it through a
+ * pipe that is then left unclosed, as a harness that never ends it would, to show the hook does not wait for the end.
+ * `path` is put in front of `PATH`.
+ */
+export async function runHook(
+  command: string,
+  env: Record<string, string>,
+  options: { readonly stdin?: string; readonly keepOpen?: boolean; readonly path?: string } = {},
+) {
+  const payload = options.stdin ?? DEFAULT_PAYLOAD;
+  const spawned = {
+    env: {
+      PATH: [options.path, process.env.PATH ?? '/usr/bin:/bin'].filter(part => part !== undefined).join(':'),
+      ...env,
+    },
     stdout: 'pipe',
     stderr: 'pipe',
+  } as const;
+  const finish = async (child: { exited: Promise<number>; stdout: ReadableStream; stderr: ReadableStream }) => ({
+    code: await child.exited,
+    out: await new Response(child.stdout).text(),
+    err: await new Response(child.stderr).text(),
   });
-  const code = await child.exited;
-  return { code, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
+  if (options.keepOpen !== true)
+    return await finish(Bun.spawn(['/bin/sh', '-c', command], { ...spawned, stdin: Buffer.from(payload) }));
+  const child = Bun.spawn(['/bin/sh', '-c', command], { ...spawned, stdin: 'pipe' });
+  child.stdin.write(payload);
+  await child.stdin.flush();
+  const result = await finish(child);
+  // A stream held open is closed only now, so a background read of it ends with the test.
+  await child.stdin.end();
+  return result;
 }

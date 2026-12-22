@@ -536,6 +536,28 @@ export interface Harness {
     ferret: FerretId,
   ): Promise<{ readonly id: string; readonly file: string; readonly home: string } | undefined>;
   /**
+   * Additive (conversation-followed): whether the conversation a RUNNING ferret's own harness says it is in now
+   * (`reported`, from its own hook) is PROVED to be the one this ferret goes on in, after the harness itself moved to
+   * another conversation (Claude's "Copy and continue" copies the conversation under a new id; `/clear` starts a new one).
+   * `bound` is the conversation Ferrets holds for the ferret. `proved: true` ONLY on evidence the harness reads itself, in the
+   * ferret's own project folder (Claude: the lineage the new file says it came from); it also says whether a `/clear` stands
+   * between them (what was said before is not in the new conversation) and how long the new file is now. Any doubt, error
+   * or odd shape is `proved: false` with one plain `why`, and `missing: true` when the only thing wrong is that the
+   * conversation's file is not there YET (the harness writes it a moment after it reports). Absent: nothing is followed.
+   */
+  followedConversation?(input: {
+    readonly ferret: FerretId;
+    readonly reported: string;
+    readonly bound: string;
+  }): Promise<ConversationFollowProof>;
+  /**
+   * Additive (conversation-followed): makes this ferret's harness READ and RESUME `conversation` from now on (Claude: its
+   * home's identity record, and forgets what the reader had bound), once Ferrets has proved it and kept it. One atomic
+   * write; idempotent (a home that already names it writes nothing). Answers whether it CHANGED the home. Absent: nothing is
+   * followed.
+   */
+  followConversation?(ferret: FerretId, conversation: string): Promise<boolean>;
+  /**
    * Additive (c58-37, Fork): cuts `from`'s conversation at `at` (absent: whole) into a NEW conversation in this harness's own
    * history, keyed for `into.folder`, and answers its id. It reads the source's home and writes only the new conversation:
    * the source is never changed. Absent: the harness cannot be forked, and a fork on it refuses with that sentence.
@@ -689,3 +711,14 @@ export interface PackedConversation {
   /** Where it sits relative to the harness's conversation store: a plain relative path, no `..`, no leading `/`. */
   readonly relPath: string;
 }
+
+/** What {@link Harness.followedConversation} answers: yes, or no with the sentence and whether the file is just not there yet. */
+export type ConversationFollowProof =
+  | {
+      readonly proved: true;
+      /** A `/clear` stands between the held conversation and the new one. */
+      readonly cleared: boolean;
+      /** The new conversation's size in bytes when it was proved: where what was carried into it ends. */
+      readonly size: number;
+    }
+  | { readonly proved: false; readonly why: string; readonly missing?: boolean };

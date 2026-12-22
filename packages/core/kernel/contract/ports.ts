@@ -8,6 +8,7 @@ export * from './ports/delegate.ts';
 export * from './ports/events.ts';
 export * from './ports/fetch.ts';
 export * from './ports/file-events.ts';
+export * from './ports/helper-channel.ts';
 export * from './ports/host-facts.ts';
 export * from './ports/hosted.ts';
 export * from './ports/identity.ts';

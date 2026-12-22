@@ -124,6 +124,16 @@ export interface SecretUseBoundary {
   verify(): Promise<boolean>;
   holds(): boolean;
   readonly secretVariables: readonly string[];
+  /**
+   * Values the output must be masked for although they are NOT in the child's environment: docker's registry token
+   * reaches the child through a peer-attested helper, never through a variable. Joined to the injected snapshot.
+   */
+  readonly masks?: readonly string[];
+  /**
+   * Called synchronously with the child's pid right after it started, before anything is awaited (so a helper channel can
+   * name its parent). A throw kills the child and the use is a `spawn_failed`.
+   */
+  started?(child: { readonly pid: number }): void;
 }
 
 export const SecretUseOutcomeSchema = z.enum(['exited', 'timeout', 'spawn_failed']);
