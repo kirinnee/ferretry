@@ -49,11 +49,18 @@ export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
 const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set(['lead_prompt_stuck', 'lead_ci_wait']);
 const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
-const leadOnly = (payload: { readonly anomalyKind: string }): boolean => LEAD_ONLY_KINDS.has(payload.anomalyKind);
+/**
+ * The running-pane report of the stop check is lead-only too, but only that one of its reports (a failed or held stop still falls back
+ * to the owner), so the report itself carries the mark: `leadOnly` on its payload.
+ */
+const leadOnly = (payload: { readonly anomalyKind: string; readonly leadOnly?: true }): boolean =>
+  payload.leadOnly === true || LEAD_ONLY_KINDS.has(payload.anomalyKind);
 
 /**
  * A report that only the Warden being ON justifies: it comes from a look the Warden made (the stop check), so while it is off nothing
  * of it is delivered, to the lead or as the owner's fallback. The row stays in the outbox and goes when the Warden is on again.
+ * It is read at planning AND again as the last step before the recipient I/O (the mailbox call, the owner's agenda), because the
+ * persist and the masking before it await: a Warden switched off meanwhile leaves the row pending, untouched.
  */
 const WARDEN_ON_KINDS: ReadonlySet<string> = new Set(['lead_stop_unfinished']);
 const needsWardenOn = (payload: { readonly anomalyKind: string }): boolean => WARDEN_ON_KINDS.has(payload.anomalyKind);
@@ -67,6 +74,8 @@ interface LeadPayload {
   readonly sourceRef: string;
   readonly ownerItem?: string;
   readonly anomalyKind: string;
+  /** Set for a report that goes to the lead and nobody else (see {@link leadOnly}). */
+  readonly leadOnly?: true;
   readonly unresolved: boolean;
   readonly from?: string;
   readonly status?: string;
@@ -365,6 +374,9 @@ export class WardenLeadTeller {
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
         ...(request.still === undefined ? {} : { still: request.still }),
         anomalyKind: `lead_${request.cause.kind}`,
+        ...(request.cause.kind === 'stop_unfinished' && request.cause.why.code === 'running'
+          ? { leadOnly: true as const }
+          : {}),
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
         ...(request.cause.kind === 'died'
@@ -498,6 +510,22 @@ export class WardenLeadTeller {
     }
   }
 
+  /**
+   * Whether delivery must wait because the Warden is off RIGHT NOW (a report of a Warden look only): the row is put back as it was
+   * before this attempt (so the attempt costs no try and the row is neither delivered nor dropped) and the caller delivers nothing.
+   * A report that needs no Warden, or a port that asks nothing, is never held.
+   */
+  private async warden(
+    payload: LeadPayload,
+    previous: LeadToldRecord | undefined,
+    remember: (record: LeadToldRecord) => Promise<boolean>,
+  ): Promise<boolean> {
+    if (!needsWardenOn(payload) || this.ports.wardenOn === undefined) return false;
+    if (await this.ports.wardenOn().catch(() => false)) return false;
+    if (previous !== undefined) await remember(previous);
+    return true;
+  }
+
   /** The lead read this notice: remembered, so it is never probed again. */
   private async markRead(key: string): Promise<void> {
     const write = this.chain.then(async () => {
@@ -573,6 +601,8 @@ export class WardenLeadTeller {
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
+      // The persist and the mask above awaited: read "the Warden is on" again as the LAST step before the mailbox call.
+      if (await this.warden(payload, previous, remember)) return 'pending';
       if (
         await sendToLead(this.ports, {
           sessionId: payload.sessionId,
@@ -599,23 +629,22 @@ export class WardenLeadTeller {
       payload.ownerItem === undefined
         ? false
         : await this.ports.ownerItemExists?.(payload.ownerItem).catch(() => false);
-    const written =
-      covered === true
-        ? 'unchanged'
-        : await this.ports
-            .noteOwner({
-              sessionId: payload.sessionId,
-              sourceRef: payload.sourceRef,
-              subject: await this.ports.mask(payload.subject),
-              why: await this.ports.mask(
-                unreadBy === undefined
-                  ? payload.why
-                  : payload.why.includes(NO_LEAD_TAIL)
-                    ? payload.why.replace(NO_LEAD_TAIL, UNREAD_TAIL)
-                    : `${payload.why}\n${UNREAD_TAIL}`,
-              ),
-            })
-            .catch((): 'rejected' => 'rejected');
+    let written: 'created' | 'unchanged' | 'refreshed' | 'rejected' = 'unchanged';
+    if (covered !== true) {
+      const subject = await this.ports.mask(payload.subject);
+      const why = await this.ports.mask(
+        unreadBy === undefined
+          ? payload.why
+          : payload.why.includes(NO_LEAD_TAIL)
+            ? payload.why.replace(NO_LEAD_TAIL, UNREAD_TAIL)
+            : `${payload.why}\n${UNREAD_TAIL}`,
+      );
+      // Again the LAST step before the recipient I/O (the owner's agenda this time).
+      if (await this.warden(payload, previous, remember)) return 'pending';
+      written = await this.ports
+        .noteOwner({ sessionId: payload.sessionId, sourceRef: payload.sourceRef, subject, why })
+        .catch((): 'rejected' => 'rejected');
+    }
     const to = written === 'rejected' ? 'unsent' : 'owner';
     const noted = unreadBy === undefined ? 'fleet.warden_lead_owner_noted' : 'fleet.warden_lead_unread';
     this.ports.journal.record(written === 'rejected' ? 'fleet.warden_lead_unsent' : noted, {

@@ -57,6 +57,8 @@ interface World {
   /** Called while the Warden-on flag, or a ferret's registry state, is read: the world moves on during the check's awaits. */
   onEnabled?: () => void;
   onLook?: (ferret: string) => void;
+  /** Called each time the check asks whether a launch was announced (a synchronous read, so a microtask queued here lands right after it). */
+  onLaunchedSince?: () => void;
 }
 
 /** One stop check over a fake machine: a clock the test moves and ferrets that obey, ignore or refuse a stop. */
@@ -108,7 +110,10 @@ function subject(ferrets: readonly string[] = ['a']) {
       world.onLook?.(ferret);
       return read;
     },
-    launchedSince: (ferret, ms) => (world.launches.get(ferret) ?? Number.NEGATIVE_INFINITY) > ms,
+    launchedSince: (ferret, ms) => {
+      world.onLaunchedSince?.();
+      return (world.launches.get(ferret) ?? Number.NEGATIVE_INFINITY) > ms;
+    },
     held: async ferret => {
       world.onHold?.(ferret);
       await world.holdWaits;
@@ -1071,5 +1076,69 @@ describe('the stop check: ONE final gate after the last await, for the finished-
     made.pass(afterGrace);
     await made.check.check();
     should(made.world.told).have.length(1);
+  });
+});
+
+describe('the stop check: no gap between the final gate and the journal and the tell', () => {
+  type Made = ReturnType<typeof subject>;
+  /**
+   * A launch is announced in the very next microtask after the gate's own (synchronous) launch read: the earliest point
+   * between "the gate accepted" and "the caller resumed". Nothing may be journalled or told after it was announced.
+   */
+  const launchInTheGap = (made: Made, nth: number) => {
+    const seen = { journal: -1, told: -1 };
+    let reads = 0;
+    made.world.onLaunchedSince = () => {
+      reads += 1;
+      if (reads !== nth) return;
+      queueMicrotask(() => {
+        seen.journal = made.world.journal.length;
+        seen.told = made.world.told.length;
+        made.check.launched('a');
+      });
+    };
+    return seen;
+  };
+  const settle = async (made: Made) => {
+    made.stop('a');
+    made.pass(afterGrace);
+    await made.check.check();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+  };
+
+  it('should journal and tell nothing after a launch that lands right behind the gate (a finished stop)', async () => {
+    const made = subject();
+    made.world.states.set('a', 'ended');
+    made.world.panes.set('a', 'alive');
+    // The reads: 1 the opening one, 2 the gate's.
+    const seen = launchInTheGap(made, 2);
+    await settle(made);
+    should(seen.journal).not.equal(-1);
+    should(made.world.journal).have.length(seen.journal);
+    should(made.world.told).have.length(seen.told);
+  });
+
+  it('should journal and tell nothing after a launch that lands right behind the gate (the look after a retry)', async () => {
+    const made = subject();
+    made.world.panes.set('a', 'alive');
+    // The reads: 1 the opening one, 2 inside the retry's queue, 3 the gate's.
+    const seen = launchInTheGap(made, 3);
+    await settle(made);
+    should(made.world.stops).have.length(1);
+    should(seen.journal).not.equal(-1);
+    should(made.world.journal).have.length(seen.journal);
+    should(made.world.told).have.length(seen.told);
+  });
+
+  it('should journal nothing after such a launch when the pane is gone or could not be proved either', async () => {
+    for (const found of ['gone', 'unknown'] as const) {
+      const made = subject();
+      made.world.states.set('a', 'ended');
+      made.world.panes.set('a', found);
+      const seen = launchInTheGap(made, 2);
+      await settle(made);
+      should(seen.journal).not.equal(-1);
+      should(made.world.journal).have.length(seen.journal);
+    }
   });
 });

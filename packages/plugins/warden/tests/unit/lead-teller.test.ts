@@ -1390,3 +1390,119 @@ describe('a report of a Warden look is delivered only while the Warden is on', (
     should(await other.tell(request())).equal('lead');
   });
 });
+
+describe('a report of a Warden look is re-checked against the Warden being on right before it is delivered', () => {
+  const stopReport = (code: 'running' | 'failed') =>
+    request({
+      cause:
+        code === 'running'
+          ? { kind: 'stop_unfinished', why: { code: 'running' } }
+          : { kind: 'stop_unfinished', why: { code: 'failed', reason: 'the harness is unavailable' } },
+      causeKey: `stop_unfinished:1:${code}`,
+    });
+  /** A teller whose mask can be paused once it is armed: it says when it is waiting and resumes when released. */
+  const pausable = (fleet: readonly WardenSessionView[]) => {
+    const state = { armed: false, release: () => undefined as void, entered: () => undefined as void };
+    const waiting = new Promise<void>(resolve => (state.entered = resolve));
+    const open = new Promise<void>(resolve => (state.release = resolve));
+    const h = harness(fleet, {
+      mask: async text => {
+        if (state.armed) {
+          state.armed = false;
+          state.entered();
+          await open;
+        }
+        return text;
+      },
+    });
+    return { h, state, waiting };
+  };
+
+  it.each(['running', 'failed'] as const)(
+    'should not reach the lead when the Warden is switched off while the %s report is being masked, and keep the row pending',
+    async code => {
+      const { h, state, waiting } = pausable([
+        view({ id: 'child', parent: 'boss', status: 'completed' }),
+        view({ id: 'boss' }),
+      ]);
+      let on = true;
+      h.ports.wardenOn = async () => on;
+      should(await h.teller.tell(stopReport(code))).equal('pending');
+      state.armed = true;
+      const draining = h.teller.reconcile();
+      await waiting;
+      on = false;
+      state.release();
+      await draining;
+      should(h.nudges).have.length(0);
+      should(h.notes).have.length(0);
+      const row = Object.values(h.stored())[0];
+      should(row?.pending).equal(true);
+      should(row?.payload?.unresolved).equal(false);
+      // Back on: it is delivered, once.
+      on = true;
+      await h.teller.reconcile();
+      should(h.nudges).have.length(1);
+      should(Object.values(h.stored())[0]?.pending).not.equal(true);
+    },
+  );
+
+  it('should not reach the owner when the Warden is switched off while a failed report that has no lead is masked', async () => {
+    const { h, state, waiting } = pausable([view({ id: 'child', status: 'completed' })]);
+    let on = true;
+    h.ports.wardenOn = async () => on;
+    should(await h.teller.tell(stopReport('failed'))).equal('pending');
+    state.armed = true;
+    const draining = h.teller.reconcile();
+    await waiting;
+    on = false;
+    state.release();
+    await draining;
+    should(h.notes).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+    on = true;
+    await h.teller.reconcile();
+    should(h.notes).have.length(1);
+  });
+});
+
+describe('the running-pane report is for the lead only', () => {
+  const running = () =>
+    request({
+      cause: { kind: 'stop_unfinished', why: { code: 'running' } },
+      causeKey: 'stop_unfinished:1:running',
+    });
+
+  it('should never reach the owner when nobody leads the ferret: it stays queued', async () => {
+    const h = harness([view({ id: 'child', status: 'completed' })]);
+    should(await h.teller.tell(running())).equal('pending');
+    await h.teller.reconcile();
+    should(h.notes).have.length(0);
+    should(h.nudges).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+    should(Object.values(h.stored())[0]?.to).equal('unsent');
+  });
+
+  it('should never reach the owner when the live lead refuses the send: it stays queued', async () => {
+    const h = harness([view({ id: 'child', parent: 'boss', status: 'completed' }), view({ id: 'boss' })], {
+      nudgeFails: true,
+    });
+    should(await h.teller.tell(running())).equal('pending');
+    await h.teller.reconcile();
+    should(h.notes).have.length(0);
+    should(Object.values(h.stored())[0]?.pending).equal(true);
+    h.advance(5 * 60_000);
+    await h.teller.reconcile();
+    should(h.notes).have.length(0);
+  });
+
+  it('should keep the owner fallback for the other stop reports', async () => {
+    const h = harness([view({ id: 'child', status: 'completed' })]);
+    const failed = request({
+      cause: { kind: 'stop_unfinished', why: { code: 'failed', reason: 'the harness is unavailable' } },
+      causeKey: 'stop_unfinished:1:failed',
+    });
+    should(await h.tell(failed)).equal('owner');
+    should(h.notes).have.length(1);
+  });
+});

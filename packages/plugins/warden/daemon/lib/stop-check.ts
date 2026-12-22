@@ -28,7 +28,8 @@
  * ONE FINAL GATE closes every look, the finished stop's and the one after a retry: after its LAST await it reads the registry
  * and then the Warden-on flag fresh, and only if the watch is still current (no newer stop, no launch), the ferret still ended
  * and the launch not looked at already does it SPEND the launch (whatever the look found, unknown too, so a repeat stop notice
- * of it is ignored) and let the journal line and the tell happen. Closing the retry callback is a different thing: it only
+ * of it is ignored) and let the journal line and the tell happen. The judging, the spend, the journal and the call to the lead
+ * port are ONE synchronous run after that last await: a launch announced "between the gate and the journal" cannot exist. Closing the retry callback is a different thing: it only
  * stops a late `confirm` from acting.
  *
  * WHAT IT NEVER DOES, each a refusal with its own test:
@@ -249,7 +250,8 @@ export class WardenStopCheck {
   /**
    * A stop that finished: ONE read-only look at its pane, and what it says: `gone` (checked), `alive` (journal, tell the lead
    * once), `unknown` (journal a failure only). Nothing is stopped. Both ways here (a finished stop, and the look after a retry)
-   * end in the SAME {@link gate}: nothing is journalled or told until it lets the answer through.
+   * end in the SAME gate ({@link admit}): nothing is journalled or told until it lets the answer through, and the journal and the tell
+   * follow it with no await between.
    */
   private async lookAndTell(ferret: string, watch: Watch, flight: Flight): Promise<void> {
     if (flight.superseded || this.looked.get(ferret) === watch.launch) return;
@@ -260,7 +262,11 @@ export class WardenStopCheck {
     } catch (error) {
       failure = reasonOf(error);
     }
-    if (!(await this.gate(ferret, watch, flight))) return;
+    // THE FINAL GATE, inline: the two reads below are the LAST awaits. Everything after them (the judging, the spend, the
+    // journal line and the call to the lead port) runs in this one continuation, so nothing can land between "accepted" and "told".
+    const seen = await this.ports.look(ferret).catch((): StopCheckLook => 'unknown');
+    const on = await this.ports.enabled().catch(() => false);
+    if (!this.admit(ferret, watch, flight, on, seen)) return;
     if (found === 'gone') {
       this.ports.journal.record('fleet.warden_stop_checked', { sessionId: ferret });
       return;
@@ -281,15 +287,13 @@ export class WardenStopCheck {
   }
 
   /**
-   * THE ONE FINAL GATE: every answer of a pane look (a finished stop's, and the one after a retry) passes here before anything
-   * is journalled or told. It reads fresh, and judges and SPENDS in the same turn: the registry first, the Warden-on flag LAST,
-   * and then (no await below) the watch must still be current (no newer stop, no launch), the ferret must still be ended and
-   * the launch not looked at already. Only then is the launch spent (whatever the look found: alive, gone or unknown, so a later
-   * stop notice of the same launch is ignored) and the caller may journal and tell.
+   * THE ONE FINAL GATE, the synchronous half: every answer of a pane look (a finished stop's, and the one after a retry) is judged
+   * here from the registry and Warden-on reads the caller took as its LAST awaits, and the caller journals and tells in the same
+   * continuation. This function never awaits, so the watch must still be current (no newer stop, no launch), the Warden on, the
+   * ferret still ended and the launch not looked at already; only then is the launch SPENT (whatever the look found: alive, gone
+   * or unknown, so a later stop notice of the same launch is ignored) and the caller may journal and tell.
    */
-  private async gate(ferret: string, watch: Watch, flight: Flight): Promise<boolean> {
-    const seen = await this.ports.look(ferret).catch((): StopCheckLook => 'unknown');
-    const on = await this.ports.enabled().catch(() => false);
+  private admit(ferret: string, watch: Watch, flight: Flight, on: boolean, seen: StopCheckLook): boolean {
     if (!on || seen !== 'ended') return false;
     if (flight.superseded || this.ports.launchedSince(ferret, watch.at)) return false;
     if (this.looked.get(ferret) === watch.launch) return false;
