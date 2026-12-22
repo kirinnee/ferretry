@@ -19,6 +19,13 @@ import {
   type OpenedAnalyticsIndexStore,
 } from '../../lib/analytics/store.ts';
 import { NO_ANALYTICS_WRITES } from '../../lib/analytics/store-writes.ts';
+import {
+  type CommandCostEntry,
+  type CommandCostMarker,
+  type CommandCostSession,
+  type CommandCostStore,
+} from '../../lib/analytics/command-costs.ts';
+import { COMMAND_GROUPS, type CommandCost, CommandCostSchema, mergeCommandCosts } from '../../../contract/index.ts';
 import type {
   AnalyticsPricingCurrency,
   AnalyticsPricingProvider,
@@ -32,7 +39,12 @@ import {
   readAnalyticsIndexVersion,
   writeAnalyticsIndexVersion,
 } from './sqlite-analytics-version.ts';
-import { applyAnalyticsWrites, COLUMNS } from './sqlite-analytics-statements.ts';
+import {
+  applyAnalyticsWrites,
+  applyCommandCostWrites,
+  COLUMNS,
+  COMMAND_TABLES,
+} from './sqlite-analytics-statements.ts';
 
 /** The only denomination a stored snapshot's amounts can be in; see `pricingProvenanceFromRow`. */
 const ANALYTICS_STORED_RATE_UNIT_SCHEMA = z.literal('million_tokens');
@@ -116,6 +128,47 @@ interface SessionRow {
 }
 
 const EXPECTED_TABLES = ['analytics_sessions'] as const;
+
+/** Sessions asked of the command tables in one statement. */
+const COMMAND_READ_CHUNK = 400;
+/** Rows of the command tables one page of a listing holds. */
+const COMMAND_READ_PAGE = 500;
+
+interface CommandSessionRow {
+  readonly session_id: string;
+  readonly input_usd_micros: number;
+  readonly other_input_usd_micros: number;
+  readonly partial_why: string | null;
+}
+
+interface CommandGroupRow {
+  readonly session_id: string;
+  readonly grp: string;
+  readonly runs: number;
+  readonly failed: number;
+  readonly total_ms: number;
+  readonly slowest_ms: number;
+  readonly end_unknown: number;
+  readonly output_tokens: number;
+  readonly usd_first: number | null;
+  readonly usd_carried: number | null;
+  readonly unpriced_requests: number;
+  readonly why: string | null;
+}
+
+const commandGroupFromRow = (row: CommandGroupRow) => ({
+  group: row.grp,
+  runs: row.runs,
+  failed: row.failed,
+  totalMs: row.total_ms,
+  slowestMs: row.slowest_ms,
+  endUnknown: row.end_unknown,
+  outputTokens: { tokens: row.output_tokens, estimated: true as const },
+  usdFirst: row.usd_first,
+  usdCarried: row.usd_carried,
+  unpricedRequests: row.unpriced_requests,
+  ...(row.why === null ? {} : { why: row.why }),
+});
 
 function boolean(value: number): boolean {
   return value !== 0;
@@ -311,8 +364,74 @@ function storedFromRow(row: SessionRow): AnalyticsStoredSession {
  * recognise is dropped and recreated before this sees it). What is checked here is the SHAPE — the version and the
  * column list — because a build that adds a column must rebuild the rows it cannot read.
  */
-class SqliteAnalyticsStore implements AnalyticsIndexStore {
+class SqliteAnalyticsStore implements AnalyticsIndexStore, CommandCostStore {
   constructor(private readonly database: SqliteHandle) {}
+
+  /** What was read of every session, a page of ids at a time: one light row per session, however long the history. */
+  commandMarkers(): ReadonlyMap<string, CommandCostMarker> {
+    const markers = new Map<string, CommandCostMarker>();
+    for (let after = ''; ; ) {
+      const page = this.database.query<{ session_id: string; state: 'counted' | 'unread'; read_at: string }>(
+        `SELECT session_id, state, read_at FROM analytics_command_sessions
+           WHERE session_id > ? ORDER BY session_id LIMIT ${COMMAND_READ_PAGE}`,
+        [after],
+      );
+      for (const row of page) markers.set(row.session_id, { state: row.state, readAt: row.read_at });
+      if (page.length < COMMAND_READ_PAGE) return markers;
+      after = page[page.length - 1]!.session_id;
+    }
+  }
+
+  commandSessions(): readonly CommandCostSession[] {
+    const sessions: CommandCostSession[] = [];
+    for (let after = ''; ; ) {
+      const page = this.database.query<{ id: string; created_at: string | null; finished_at: string }>(
+        `SELECT id, created_at, finished_at FROM analytics_sessions WHERE id > ? ORDER BY id LIMIT ${COMMAND_READ_PAGE}`,
+        [after],
+      );
+      for (const row of page) sessions.push({ id: row.id, createdAt: row.created_at, finishedAt: row.finished_at });
+      if (page.length < COMMAND_READ_PAGE) return sessions;
+      after = page[page.length - 1]!.id;
+    }
+  }
+
+  /** In chunks, because SQLite takes a bounded number of parameters. A stored answer that does not parse is NOT served. */
+  commandCosts(sessions: readonly string[]): ReadonlyMap<string, CommandCost> {
+    const found = new Map<string, CommandCost>();
+    for (let start = 0; start < sessions.length; start += COMMAND_READ_CHUNK) {
+      const ids = sessions.slice(start, start + COMMAND_READ_CHUNK);
+      const marks = ids.map(() => '?').join(', ');
+      const heads = this.database.query<CommandSessionRow>(
+        `SELECT session_id, input_usd_micros, other_input_usd_micros, partial_why
+           FROM analytics_command_sessions WHERE state = 'counted' AND session_id IN (${marks}) LIMIT ${COMMAND_READ_CHUNK}`,
+        ids,
+      );
+      const groups = Map.groupBy(
+        this.database.query<CommandGroupRow>(
+          `SELECT session_id, grp, runs, failed, total_ms, slowest_ms, end_unknown, output_tokens, usd_first, usd_carried,
+                  unpriced_requests, why
+             FROM analytics_command_groups WHERE session_id IN (${marks}) LIMIT ${COMMAND_READ_CHUNK * COMMAND_GROUPS.length}`,
+          ids,
+        ),
+        row => row.session_id,
+      );
+      for (const head of heads) {
+        const parsed = CommandCostSchema.safeParse({
+          rows: (groups.get(head.session_id) ?? []).map(commandGroupFromRow),
+          inputUsdMicros: head.input_usd_micros,
+          otherInputUsdMicros: head.other_input_usd_micros,
+          partial: head.partial_why === null ? null : { why: head.partial_why },
+        });
+        // Ordered the contract's way (dearest first), which the table's own key order is not.
+        if (parsed.success) found.set(head.session_id, mergeCommandCosts([parsed.data]));
+      }
+    }
+    return found;
+  }
+
+  writeCommandCosts(entries: readonly CommandCostEntry[]): void {
+    applyCommandCostWrites(this.database, entries);
+  }
 
   ingested(): ReadonlyMap<string, AnalyticsIngestedMarker> {
     return new Map(
@@ -376,13 +495,18 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore {
   }
 }
 
+/**
+ * The index's own tables. The command tables are NOT among them: they were added without moving the version, so an index
+ * from before them has the same shape as one with them, and neither is thrown away for the other.
+ */
 function tableNames(database: SqliteHandle): readonly string[] {
   return database
     .query<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> ? ORDER BY name",
       [ANALYTICS_VERSION_TABLE],
     )
-    .map(row => row.name);
+    .map(row => row.name)
+    .filter(name => !(COMMAND_TABLES as readonly string[]).includes(name));
 }
 
 function columnNames(database: SqliteHandle, table: string): readonly string[] {
@@ -471,6 +595,35 @@ function configure(database: SqliteHandle): void {
   database.run(`
       CREATE INDEX IF NOT EXISTS analytics_sessions_recency_idx
         ON analytics_sessions(COALESCE(created_at, finished_at) DESC, id ASC)
+  `);
+  // What each session's commands cost: numbers and the contract's fixed words, one row per session and per group.
+  database.run(`
+      CREATE TABLE IF NOT EXISTS analytics_command_sessions (
+        session_id TEXT PRIMARY KEY,
+        finished_at TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('counted', 'unread')),
+        read_at TEXT NOT NULL,
+        input_usd_micros INTEGER NOT NULL,
+        other_input_usd_micros INTEGER NOT NULL,
+        partial_why TEXT
+      )
+  `);
+  database.run(`
+      CREATE TABLE IF NOT EXISTS analytics_command_groups (
+        session_id TEXT NOT NULL,
+        grp TEXT NOT NULL CHECK (grp IN (${COMMAND_GROUPS.map(group => `'${group}'`).join(', ')})),
+        runs INTEGER NOT NULL,
+        failed INTEGER NOT NULL,
+        total_ms INTEGER NOT NULL,
+        slowest_ms INTEGER NOT NULL,
+        end_unknown INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        usd_first INTEGER,
+        usd_carried INTEGER,
+        unpriced_requests INTEGER NOT NULL,
+        why TEXT,
+        PRIMARY KEY (session_id, grp)
+      ) WITHOUT ROWID
   `);
 }
 
@@ -578,9 +731,11 @@ export function openAnalyticsIndexStore(database: SqliteHandle): OpenedAnalytics
       sameNames(columnNames(database, 'analytics_sessions'), COLUMNS),
   });
   if (decision === 'drop-and-rebuild') {
-    for (const table of tableNames(database)) database.run(`DROP TABLE IF EXISTS "${table.replaceAll('"', '""')}"`);
+    for (const table of [...tableNames(database), ...COMMAND_TABLES])
+      database.run(`DROP TABLE IF EXISTS "${table.replaceAll('"', '""')}"`);
   }
   configure(database);
   writeAnalyticsIndexVersion(database, ANALYTICS_INDEX_SCHEMA_VERSION);
-  return { store: new SqliteAnalyticsStore(database), rebuildRequired: decision !== 'use' };
+  const store = new SqliteAnalyticsStore(database);
+  return { store, commands: store, rebuildRequired: decision !== 'use' };
 }
