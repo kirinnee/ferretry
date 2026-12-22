@@ -344,11 +344,11 @@ export function AgentsPage({
   const nothingListed = harnessRead.kind === 'ready' && installed.length === 0;
   const anyInstalled = installed.some(harness => !isBuiltin(harness) && isInstalled(harness));
   const emptyWords = nothingListed
-    ? 'No AI tool is installed on this machine, so there is nothing to set up here yet. Choose Later.'
+    ? 'No AI tool is installed on this machine, so there is nothing to set up here yet. Press Skip for now.'
     : checking && !rechecked.current
       ? 'Still checking what is installed on this computer…'
       : anyInstalled
-        ? 'Pick at least one AI tool to set up, or choose Later.'
+        ? 'Pick at least one AI tool to set up, or press Skip for now.'
         : 'No AI tool is on this computer yet. Tick one below and we install it.';
   const targets = installTargets(pick, installed, hosts);
   const targetKey = targets.map(target => `${target.harness.key}:${target.command}`).join('|');

@@ -1,0 +1,222 @@
+/**
+ * THE TIME VIEW (`ferret.side:time`): where ONE ferret's time and token cost went. It opens as an instance tab from "+" or the
+ * ferret menu, like Context. One scrollable page of sections under hairlines (no boxes), written for 390 px first and
+ * widening by the pane's own width. Top to bottom: how numbers are shown, Duration or Token cost, one sentence and one line
+ * under it, where it went, the timeline, and the longest waits or the dearest turns.
+ *
+ * Every state has a sentence: reading, partial, unreadable, no events yet, refused. Nothing is drawn for a number that is not known.
+ */
+import { DataViewSwitch, isWhole, SegmentedChoice, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { TimeAnalysis, TimeSpan, TimeTurn } from '../../../contract/index.ts';
+import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
+import type { UsageClient } from '../../shell.ts';
+import { useContextPanelVisible } from '../context/use-context.ts';
+import { usdText } from '../context/format.ts';
+import { clockStyle, clockText, formatDuration } from './format.ts';
+import { DearestTurns, LongestWaits } from './time-lists.tsx';
+import {
+  costAxisLength,
+  costHeadline,
+  costRows,
+  dearestTurns,
+  backgroundFailures,
+  durationHeadline,
+  spanKey,
+  timeRows,
+  type TimeUnit,
+} from './time-model.ts';
+import { covers, TimeTimeline } from './time-timeline.tsx';
+import { useTimeAnalysis, useWindowRead } from './use-time.ts';
+import { WhereItWent } from './where-it-went.tsx';
+
+const UNITS = [
+  { value: 'time', label: 'Duration' },
+  { value: 'cost', label: 'Token cost' },
+] as const;
+
+function Section({ title, children }: { readonly title: string; readonly children: React.ReactNode }) {
+  return (
+    <section className="tm-sec">
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** The sentence a state that has no picture says. */
+function stateSentence(analysis: TimeAnalysis): string | undefined {
+  if (analysis.status === 'unreadable')
+    return `Time cannot be read for this ferret: ${analysis.note ?? 'its transcript could not be read.'}`;
+  if (analysis.startedAt === null || analysis.wallMs <= 0)
+    return 'No events yet: nothing has been recorded for this ferret, so there is no timeline to draw.';
+  return undefined;
+}
+
+export function TimePanel({
+  client,
+  subject,
+  pollMs,
+}: {
+  readonly client: UsageClient;
+  readonly subject: string | undefined;
+  /** How often a ferret is read again; a suite shortens it. */
+  readonly pollMs?: number;
+}) {
+  const ferret = subject ?? '';
+  const { ref, shown } = useContextPanelVisible(ferret);
+  const { read, reload } = useTimeAnalysis(client, ferret, shown, pollMs);
+  const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
+  const { zone } = useInsightsTimeZone();
+  const [unit, setUnit] = useState<TimeUnit>('time');
+  // The window a person set stays put while a live ferret is read again; `null` is "all of it", which follows a growing ferret.
+  const [windows, setWindows] = useState<Readonly<Record<TimeUnit, TimelineWindow | null>>>({ time: null, cost: null });
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<{ key: string; n: number } | undefined>(undefined);
+  const chart = useRef<HTMLDivElement | null>(null);
+
+  const startMs = analysis?.startedAt == null ? 0 : Date.parse(analysis.startedAt);
+  const wall = analysis?.wallMs ?? 0;
+  const costLength = useMemo(() => (analysis === undefined ? 0 : costAxisLength(analysis)), [analysis]);
+  const length = unit === 'time' ? wall : costLength;
+  const set = windows[unit];
+  const window: TimelineWindow = set ?? { from: 0, to: length };
+  const finer = useWindowRead(
+    client,
+    ferret,
+    unit === 'time' && set !== null ? set : undefined,
+    analysis?.computedAt,
+    shown,
+  );
+  const picture = covers(finer, window) ? finer : analysis;
+
+  const onWindow = useCallback(
+    (next: TimelineWindow): void => {
+      setWindows(previous => ({ ...previous, [unit]: isWhole(next, length) ? null : next }));
+    },
+    [unit, length],
+  );
+  // Another unit has other rows: what was tapped in the first means nothing in the second.
+  const changeUnit = (next: TimeUnit): void => {
+    setUnit(next);
+    setChosen(null);
+  };
+
+  const clockAt = (offset: number): string =>
+    clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, 60 * 60_000, zone));
+  const show = (key: string, from: number, to: number, minimum: number): void => {
+    onWindow(windowOnBar({ from, to }, length, minimum));
+    setReveal(previous => ({ key, n: (previous?.n ?? 0) + 1 }));
+    chart.current?.scrollIntoView?.({ block: 'center' });
+  };
+  const showSpan = (span: TimeSpan): void => show(spanKey(span), span.from, span.to, 1_000);
+  const showTurn = (turn: TimeTurn): void => {
+    const dearest = analysis?.turns.filter(t => (t.usdMicros ?? 0) > 0) ?? [];
+    const before = dearest.slice(0, dearest.indexOf(turn)).reduce((sum, t) => sum + (t.usdMicros ?? 0), 0);
+    const start = costLength - dearest.reduce((sum, t) => sum + (t.usdMicros ?? 0), 0);
+    show(`t:${String(turn.n)}`, start + before, start + before + (turn.usdMicros ?? 0), 1);
+  };
+
+  if (subject === undefined) return <p className="tm-cap">Open a ferret to see where its time went.</p>;
+  const sentence = analysis === undefined ? undefined : stateSentence(analysis);
+  const headline =
+    analysis === undefined ? undefined : unit === 'time' ? durationHeadline(analysis) : costHeadline(analysis);
+  const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis) : costRows(analysis);
+  const busy = read.kind === 'loading';
+
+  return (
+    <div className="tm" data-time-panel="" ref={ref}>
+      <div className="tm-vt">
+        <span className="tm-view">
+          <DataViewSwitch />
+        </span>
+        <SegmentedChoice
+          label="What to show"
+          layout="fit"
+          onChange={changeUnit}
+          options={UNITS}
+          size="sm"
+          value={unit}
+        />
+        {busy && analysis !== undefined ? <span className="tm-mut">reading…</span> : null}
+        {read.kind === 'ready' && read.since !== undefined ? (
+          <span className="tm-mut" data-time-stale="">
+            Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+          </span>
+        ) : null}
+      </div>
+      {read.kind === 'refused' ? (
+        <div className="tm-refused" role="alert">
+          <p>{read.why}</p>
+          <button className="tm-btn" onClick={reload} type="button">
+            Try again
+          </button>
+        </div>
+      ) : analysis === undefined || headline === undefined ? (
+        <p className="tm-cap" role="status">
+          Reading the transcript…
+        </p>
+      ) : sentence !== undefined ? (
+        <p className="tm-cap" data-time-state="">
+          {sentence}
+        </p>
+      ) : (
+        <>
+          {/* Only a timeline whose end was not read says so here; a cut price speaks at the cost, a cut turn list at the list. */}
+          {analysis.cut.includes('time') ? (
+            <p className="tm-warn" data-time-state="">
+              Only the first {formatDuration(analysis.wallMs)} were read. The rest is not counted yet.
+              {analysis.note === undefined ? null : <span className="tm-block">{analysis.note}</span>}
+            </p>
+          ) : null}
+          <p className="tm-say" data-time-say="">
+            {headline.say}
+          </p>
+          {headline.sub === '' ? null : <p className="tm-sub">{headline.sub}</p>}
+          {unit === 'cost' && analysis.cut.includes('cost') && analysis.cost.usdMicros > 0 ? (
+            <p className="tm-warn" data-time-state="">
+              {analysis.cost.why ?? 'This price covers only part of the ferret, so the real cost is higher.'}
+            </p>
+          ) : null}
+          <Section title="Where it went">
+            <WhereItWent
+              elsewhere={backgroundFailures(analysis, rows)}
+              chosen={chosen}
+              onChoose={setChosen}
+              rows={rows}
+              spell={unit === 'time' ? formatDuration : usdText}
+              total={unit === 'time' ? wall : analysis.cost.usdMicros}
+            />
+          </Section>
+          <Section title="Timeline">
+            <div ref={chart}>
+              <TimeTimeline
+                analysis={analysis}
+                dimGroup={chosen}
+                onWindow={onWindow}
+                partial={analysis.cut.includes('time')}
+                picture={picture ?? analysis}
+                reveal={reveal}
+                unit={unit}
+                window={window}
+                zone={zone}
+              />
+            </div>
+          </Section>
+          <Section title={unit === 'time' ? 'Longest waits' : 'Dearest turns'}>
+            {unit === 'time' ? (
+              <LongestWaits clock={offset => clockAt(offset)} onShow={showSpan} spans={analysis.longestWaits} />
+            ) : (
+              <>
+                <DearestTurns clock={offset => clockAt(offset)} onShow={showTurn} turns={dearestTurns(analysis, 10)} />
+                {analysis.cut.includes('turns') ? (
+                  <p className="tm-cap">From the newest {analysis.turns.length} turns.</p>
+                ) : null}
+              </>
+            )}
+          </Section>
+        </>
+      )}
+    </div>
+  );
+}

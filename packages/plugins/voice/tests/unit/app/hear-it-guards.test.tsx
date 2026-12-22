@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
+import { advanceBy } from '../../support/app/clock-until.ts';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { HEAR_IT_LIMITS, HearIt, type HearItClock } from '../../../app/features/settings/reply-voice.tsx';
 import { testClassOf } from '../../../app/lib/voice-mode/link-switch.ts';
@@ -420,6 +422,7 @@ describe('Hear it never hangs', () => {
   });
 
   test("the page's own timers work: a heard sentence ends on the real clock and names who made the sound", async () => {
+    const clock = installManualClock();
     const r = rig();
     mounted = await mount(
       <HearIt
@@ -436,7 +439,8 @@ describe('Hear it never hangs', () => {
     await r.reply('ready');
     await r.started();
     await r.finished();
-    await interact(() => new Promise(resolve => setTimeout(resolve, 300)));
+    await interact(() => advanceBy(clock, 300));
+    clock.restore();
     expect(mounted.container.textContent).toContain('Spoken by ElevenLabs, through PR3049.');
   });
 });

@@ -367,3 +367,22 @@ test('R5: mutating the queued caller object cannot remove its prompt-refusal fla
   expect((await result).ok).toBe(true);
   expect(seen).toEqual([{ refuseOverPrompt: true }]);
 });
+
+test('the caller’s synchronous last look reaches the runner, and a no from it presses nothing', async () => {
+  const f = await fixture();
+  let looked = 0;
+  const refused = await f.form.keyOnly!('Enter', {
+    launch: f.launch,
+    confirm: async () => true,
+    last: () => {
+      looked++;
+      return false;
+    },
+  });
+  expect(refused.ok).toBe(false);
+  expect(looked).toBe(1);
+  expect(f.runner.formKeys).toEqual([]);
+  const pressed = await f.form.keyOnly!('Enter', { launch: f.launch, confirm: async () => true, last: () => true });
+  expect(pressed).toEqual({ ok: true, value: undefined });
+  expect(f.runner.formKeys).toEqual([{ handle: f.launch, key: 'Enter' }]);
+});

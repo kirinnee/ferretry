@@ -142,10 +142,19 @@ async function probeReads(): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
                     return (invocation as { raw?: unknown }).raw;
                   },
                 };
-                return await Promise.race([
-                  handler(probe),
-                  new Promise<number>(resolve => setTimeout(() => resolve(0), PATIENCE_MS)),
-                ]);
+                // The one cause of 4,379 left-running 400 ms timers: the let-go timer was never cleared when the
+                // handler answered first (nearly always). Clear it as soon as the race is decided.
+                let letGo: ReturnType<typeof setTimeout> | undefined;
+                try {
+                  return await Promise.race([
+                    handler(probe),
+                    new Promise<number>(resolve => {
+                      letGo = setTimeout(() => resolve(0), PATIENCE_MS);
+                    }),
+                  ]);
+                } finally {
+                  clearTimeout(letGo);
+                }
               };
             }
             return { ...built, verbs };

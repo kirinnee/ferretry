@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { bunWorkers } from '../host/adapters/process.ts';
+import { inThreadDatabases } from './in-thread-db.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { missingFakeSentence } from './missing-fake.ts';
@@ -253,6 +254,8 @@ export interface TestHostOptions {
   readonly redaction?: Redaction;
   readonly workFolders?: WorkFolders;
   readonly clock?: DrivenClock;
+  /** Database workers on real threads. Default: in this thread, the same code over the same file (`in-thread-db.ts`). */
+  readonly workerThreads?: boolean;
   /** Config values by `file` or `collection` (a collection is `{ name: value }`). Parsed with the declared schema. */
   readonly config?: Readonly<Record<string, unknown>>;
   /** A real config service for tests of reload preparation and durable publication boundaries. */
@@ -657,6 +660,7 @@ async function start(world: World): Promise<TestHost> {
   const stopHandlers: (() => void | Promise<void>)[] = [];
   const stopController = new AbortController();
   /** The worker threads plugins started and the temp folder their files live in (ended by `host.stop()`). */
+  const threads = options.workerThreads === true ? bunWorkers() : inThreadDatabases(bunWorkers());
   const workerThreads = {
     live: new Set<{ terminate(): Promise<void> }>(),
     add<Handle extends { terminate(): Promise<void> }>(handle: Handle): Handle {
@@ -1906,6 +1910,7 @@ async function start(world: World): Promise<TestHost> {
             pool?.checked(path);
             if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new Error(`${path} already exists`);
             if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new Error(`no such file ${path}`);
+            if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
             writingFile(path);
             rootFiles.set(path, text);
           },
@@ -1914,12 +1919,14 @@ async function start(world: World): Promise<TestHost> {
               pool.checked(path);
               if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new RootError('outside');
               if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new RootError('outside');
+              if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
               writingFile(path);
               pool.write(path, bytes);
               return;
             }
             if (writeOptions?.exclusive === true && rootFiles.has(path)) throw new Error(`${path} already exists`);
             if (writeOptions?.replaceExisting === true && !rootFiles.has(path)) throw new Error(`no such file ${path}`);
+            if (writeOptions?.replaceExisting === true) await writeOptions.beforeReplace?.();
             writingFile(path);
             rootFiles.set(path, new TextDecoder().decode(bytes));
           },
@@ -2659,10 +2666,10 @@ async function start(world: World): Promise<TestHost> {
           if (run !== undefined) track(run(stopController.signal));
         },
       },
-      // A REAL worker thread over a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
+      // A real file in a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
       // Granted only what the manifest declares (`workersFor`); every thread and the folder end with `host.stop()`.
       workers: workersFor(
-        { start: (url, workerOptions) => workerThreads.add(bunWorkers().start(url, workerOptions)) },
+        { start: (url, workerOptions) => workerThreads.add(threads.start(url, workerOptions)) },
         () => (def, name) => {
           world.workerHome ??= mkdtempSync(join(tmpdir(), 'fy-test-workers-'));
           const path = join(world.workerHome, manifest.id, name ?? def.path);

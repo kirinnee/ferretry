@@ -21,9 +21,6 @@
   background: var(--surface);
   color: var(--fg);
 }
-.fy-stop__mark {
-  color: var(--fg-soft);
-}
 .fy-stop__headline {
   margin: 4px 0 0;
   font-size: calc(var(--fy-text-scale, 1) * 1.6rem);
@@ -62,6 +59,10 @@
   color: var(--muted);
   font-size: var(--text-sm, 0.85rem);
   overflow-wrap: anywhere;
+}
+/* The card's own padding is the air above the ferret, and the ferret is left-aligned with the words. */
+.fy-stop__card > .fy-empty-ferret {
+  margin-top: 0;
 }
 @media (max-width: 479.98px) {
   .fy-stop {

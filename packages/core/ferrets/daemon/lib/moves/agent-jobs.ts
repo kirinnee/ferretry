@@ -1,5 +1,5 @@
 import { isHarnessCommand, type KnownProcess } from './harness-provenance.ts';
-import type { InflightReport } from './inflight-report.ts';
+import type { InflightReport, ProcessInfo } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
 import { age, truncate } from './render-text.ts';
 import { verdictBlocksMove } from './verdict.ts';
@@ -68,14 +68,28 @@ export interface AgentJob {
  * where stopping these is the whole remedy.
  */
 export function blockingAgentJobs(report: InflightReport): readonly AgentJob[] {
-  return report.processes
-    .filter(entry => entry.toolShell !== undefined && verdictBlocksMove(entry.verdict))
-    .map(entry => ({
-      pid: entry.pid,
-      command: truncate(entry.argv, COMMAND_WIDTH),
-      ...(entry.startedSecondsAgo === undefined ? {} : { age: age(entry.startedSecondsAgo) }),
-    }));
+  return report.processes.filter(entry => entry.toolShell !== undefined && verdictBlocksMove(entry.verdict)).map(toJob);
 }
+
+/**
+ * What the Warden's READ may NAME before it holds a move: ONLY jobs the preflight POSITIVELY marked as background work
+ * Ferretry is not keeping (`unkeptJob`) — a Codex app-server's command, or a Claude tool shell that
+ * `withUnkeptJobs` proved outlived its call (every open call identified and none its own, or no turn running).
+ * `toolShell` alone is NOT evidence: it proves which tool launched a process, not that it outlived the call, so a
+ * foreground or uncertain tool shell (`agentCommand`, or no mark) is left out and reaches the move's own unforced gate,
+ * the final authority. ADVISORY and for NAMING only — nothing selects this list to stop anything.
+ */
+export function visibleAgentJobs(report: InflightReport): readonly AgentJob[] {
+  return report.processes
+    .filter(entry => verdictBlocksMove(entry.verdict) && entry.unkeptJob === true && entry.known === undefined)
+    .map(toJob);
+}
+
+const toJob = (entry: ProcessInfo): AgentJob => ({
+  pid: entry.pid,
+  command: truncate(entry.argv, COMMAND_WIDTH),
+  ...(entry.startedSecondsAgo === undefined ? {} : { age: age(entry.startedSecondsAgo) }),
+});
 
 /**
  * The words the agent gets. Who sent it is the queue entry's `by`, never text here; the pids are named

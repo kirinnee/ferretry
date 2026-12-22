@@ -765,10 +765,10 @@ describe('the diff route', () => {
     should(opened).eql(1);
   });
 
-  it('R-0151 the file browser mount has no write route (every key is a GET)', async () => {
+  it('R-0151 the file browser mount has one write route, a person’s save of an existing file (every other key is a GET)', async () => {
     const keys = Object.keys(sessionFilesystemRoutes({ filesystem: undefined, reach: person, redaction: noSecrets() }));
 
-    should(keys.every(key => key.startsWith('GET '))).be.true();
+    should(keys.filter(key => !key.startsWith('GET '))).eql(['PUT /v1/ferrets/:ferretId/fs/file']);
   });
 
   it('R-0150 a vault that cannot open serves no diff at all', async () => {

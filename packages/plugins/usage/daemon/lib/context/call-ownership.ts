@@ -7,7 +7,10 @@ const instant = (value: string | undefined): number | undefined => {
 };
 
 /** The copied file keeps timestamps while only session ids change. An exact daemon byte receipt takes precedence. */
-export function inheritedEvent(fold: FerretFold, event: ContextEvent): boolean {
+export function inheritedEvent(
+  fold: Pick<FerretFold, 'spendFromOffset' | 'ownerCreatedAt'>,
+  event: ContextEvent,
+): boolean {
   if (fold.spendFromOffset !== undefined) return event.offset < fold.spendFromOffset;
   const birth = instant(fold.ownerCreatedAt);
   const at = instant(event.at);

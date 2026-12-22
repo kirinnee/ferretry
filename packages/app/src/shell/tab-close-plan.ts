@@ -18,11 +18,11 @@ export function closeTargets(tabs: readonly PhoneTab[], key: string, scope: Clos
   return tabs.filter(keep).map(tab => tab.key);
 }
 
-/** A tab is worth a question when a ferret or a job is using it, or it is working or waiting on the person; an ended one never is. */
+/** A tab is worth a question when a ferret or a job is using it, it is working or waiting on the person, or it holds text a person typed and did not save; an ended one never is. */
 const needsQuestion = (tab: PhoneTab): boolean => {
   if (tab.state === 'ended') return false;
   const status = statusOf(tab);
-  return tab.inUse === true || status === 'working' || status === 'needs-you';
+  return tab.inUse === true || status === 'working' || status === 'needs-you' || status === 'unsaved';
 };
 
 /** The tabs `keys` name, split into the ones the shared question names and the quiet rest, both in tab order. */

@@ -534,7 +534,7 @@ const settle = async (rounds = 20): Promise<void> => {
   for (let round = 0; round < rounds; round += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
-/** Quiet rounds (about 6 ms each) after which a pump with nothing to wait for takes the daemon to be done. */
+/** Quiet rounds (about 6 ms each: the session's real crypto answers on its own threads, which no count of loop turns covers) after which a pump with nothing to wait for takes the daemon to be done. */
 const QUIET_ROUNDS = 6;
 /** Quiet rounds a pump that waits for a reply the daemon must send allows before it calls the reply lost. */
 const WAIT_ROUNDS = 4_000;

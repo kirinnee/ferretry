@@ -158,12 +158,12 @@ function world(
     startWorker,
     ports,
     { FY_CHROME_BIN: CHROME, PATH: '/usr/bin', HOME: '/home/example', FY_SECRET: 'must-not-be-forwarded' },
-    // The worker's own shutdown budget is as short as Chrome's: a far end that never answers costs 0.1 s, not 2 s.
-    options => BrowserWorkerClient.connect({ ...options, shutdownTimeoutMs: 100 }),
+    // The worker's own shutdown budget is as short as Chrome's: a far end that never answers costs 0.04 s, not 2 s.
+    options => BrowserWorkerClient.connect({ ...options, shutdownTimeoutMs: 40 }),
     {
       cdpPort: async () => 9333,
       listenerProver: { prove: async () => ({ kind: 'proven' }), holder: async () => undefined },
-      shutdownTimeoutMs: 100,
+      shutdownTimeoutMs: 40,
       stageDirectory: '/fake/stage',
       ...options.modes,
     },

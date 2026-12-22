@@ -15,13 +15,13 @@
  *      with Next, and leaves Next ready to run it again;
  *   6. a step that does not declare `stepHost` is a LEGACY page (it never calls `ready()`): it is drawn with no cover, Next
  *      enabled and done recorded on Next, so a page not yet written against StepHost is never trapped behind a cover.
- * Back and Later are the shell's and live in the step bar (‹ Back at the start, one quiet *Finish later* at the end), never in the
- * footer; the footer holds ONE primary: Next, or - when the page registered its own act (`act`, contract rule 10) - that act in Next's
- * place, with the page's one quiet action beside it. So every page has the same bar and the same footer.
+ * Back is the shell's and lives in the step bar (‹ at the start), and *Skip for now* is the frame's, one quiet button under the primary; the
+ * footer holds ONE primary: Next, or - when the page registered its own act (`act`, contract rule 10) - that act in Next's place, with the
+ * page's one quiet action beside it (a page with a quiet action of its own draws no second skip). So every page has the same bar and the same footer.
  */
 import { PanelSlot, StepPageFrame, useSlotPanels } from '@ferretry/app';
 import { Badge, Button, Loading, useHeldLoading, useMotionAllowed } from '@ferretry/app/ui';
-import type { StepAct, StepHost } from '@ferretry/kernel/contract';
+import type { StepAct, StepHost, StepWords } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { STEP_SILENCE_MS } from '../../../contract/step-host.ts';
@@ -46,7 +46,7 @@ export interface FlowPageProps {
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly onLater: () => void;
-  /** The words on the footer's Later button when the page has better ones ("Skip for now" on project setup); default "Later". */
+  /** The words on the footer's skip button when the page has better ones; default "Skip for now". */
   readonly laterLabel?: string;
   /** Called once when this visit has truly drawn its own content (the page said `ready()` or put up a `busy` label). */
   readonly onShown?: () => void;
@@ -112,6 +112,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
   const [held, setHeld] = useState(false);
   // The page's own act is the footer's primary (`act`): it replaces Next, so the page draws no primary of its own.
   const [act, setAct] = useState<StepAct | null>(null);
+  const [words, setWords] = useState<StepWords | null>(null);
   const [silent, setSilent] = useState(false);
   // The loader is drawn only once the cover has waited COVER_DELAY_MS; before that the cover only holds the page's room.
   const [loaderDue, setLoaderDue] = useState(false);
@@ -196,6 +197,11 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         flagless('act');
         setAct(spec);
       },
+      // The same words again change nothing: a page may say them on every render without drawing the frame again.
+      say: next =>
+        setWords(now =>
+          now?.title === next?.title && now?.line === next?.line && now?.pose === next?.pose ? now : next,
+        ),
       busy: label => {
         flagless('busy');
         if (label !== null) {
@@ -253,9 +259,24 @@ export function FlowPage(props: FlowPageProps): ReactNode {
     commit.current = null;
     latest.current.onBack();
   }, []);
+  // The first page of a run says which machine this is (the "Connected to <machine>" toast is not drawn on setup pages): the machine's name
+  // as the app shows it, in the place of the page's line; no line when the page says one of its own or the name is not known.
+  const machine = step.appliesTo.find(row => row.daemon === daemon)?.name ?? '';
+  const line =
+    words?.line ?? (canBack || machine === '' || machine === daemon ? undefined : `Connected to ${machine}.`);
   return (
     <StepPageFrame
-      title={step.title}
+      title={words?.title ?? step.title}
+      {...(line === undefined ? {} : { line })}
+      page={step.key}
+      covered={covered}
+      pose={
+        saveError !== null
+          ? 'worried'
+          : covered || act?.busy === true
+            ? 'think'
+            : (words?.pose ?? (canBack ? 'sit' : 'wave'))
+      }
       {...(progress === undefined ? {} : { progress })}
       {...(canBack ? { back: { onClick: pressBack, disabled: busy !== null } } : {})}
       next={
@@ -290,7 +311,7 @@ export function FlowPage(props: FlowPageProps): ReactNode {
         ? {
             later: {
               ...(props.laterLabel === undefined ? {} : { label: props.laterLabel }),
-              title: 'Come back to this from Settings',
+              means: 'You can do this later in Settings.',
               disabled: busy !== null,
               onClick: props.onLater,
               marks: { 'data-flow-later': '' },

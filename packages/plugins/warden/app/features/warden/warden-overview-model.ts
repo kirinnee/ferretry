@@ -148,6 +148,13 @@ const guardWarning = (status: WardenStatusView, now: number): string | undefined
 };
 
 export const wardenStatusLine = (status: WardenStatusView, now: number): WardenStatusLine => {
+  if (status.network?.offline) {
+    const since = Date.parse(status.network.since ?? '');
+    const time = Number.isFinite(since)
+      ? ` since ${new Date(since).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
+      : '';
+    return { lead: `Offline${time} — holding nudges, stops, moves and asks`, parts: [] };
+  }
   if (!status.config.enabled || status.triage.jev.reason === 'disabled')
     return { lead: 'The Warden is off.', parts: ['Nothing is watched.'] };
   const { layers } = status.config;

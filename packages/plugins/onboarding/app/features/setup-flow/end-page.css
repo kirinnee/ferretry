@@ -1,10 +1,8 @@
 /* ============================================================================
    THE LAST PAGE ("You're set up", end-page.tsx + setup-summary.tsx). Nothing in the body is a box: no border, no card,
-   no gradient; only spacing. The ferret sits in the frame's demo column (the right gutter from 1280px of the frame, above
-   the page under it); the body is the two checklists (this machine, this device) stacked, one row per segment, then the
-   way on: the two ways to start and the footer's "Open this machine" share ONE width on a desktop (--fy-end-action) and
-   fill the row on a phone, where the footer is Back at its fixed 136px and Open this machine on ONE line beside it.
-   Theme tokens only; no colour chosen here.
+   no gradient; only spacing. The ferret is the frame's, on the heading's ledge; the body is the two checklists (this machine, this
+   device) stacked, one row per segment, then the way on: the two ways to start and the footer's "Open this machine" share ONE
+   width on a desktop (--fy-end-action) and fill the row on a phone. Theme tokens only; no colour chosen here.
    ========================================================================== */
 
 /* The footer's Open this machine is outside .fy-end but takes the same width, so the token sits on the frame. */
@@ -15,34 +13,6 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
-}
-
-/* The ferret's place: the demo column. The ferret is taller than wide (600 x 880): 124px tall here, 96px on a phone, and 16rem on a
-   wide screen. The stage stays 28rem tall; the drawing is smaller than it because the demo column clips (overflow hidden, 284px
-   wide at 1280px, 360px at 1440px) and a cheering ferret's tail and arms paint outside the drawing's own box. */
-.fy-end__mascot {
-  align-items: center;
-  display: flex;
-  justify-content: center;
-  padding: 8px;
-  width: 100%;
-}
-.fy-end__mascot .fy-mascot {
-  height: 124px;
-  max-width: 340px;
-  width: auto;
-}
-/* From 1280px the right gutter is a tall stage for the ferret (it sticks to the top as the lists scroll), not a strip. */
-@container (min-width: 1280px) {
-  .fy-spf:has(.fy-end) .fy-spf__demo {
-    min-height: 28rem;
-  }
-  .fy-end__mascot {
-    padding: 32px;
-  }
-  .fy-end__mascot .fy-mascot {
-    height: 16rem;
-  }
 }
 
 .fy-end__summary {
@@ -168,25 +138,6 @@
     inline-size: var(--fy-end-action);
   }
 }
-/* On a phone the footer is two buttons, not three thirds: Back keeps the footer's fixed 136px and Open this machine takes
-   the rest, so its label stays on ONE line (a third of 390px wrapped it to two). A 320px phone leaves that button 140px,
-   narrower than the label at the footer's size, so below 360px the label is a little smaller and still one line (a second
-   line would make the footer taller than the room the page reserves for it). */
-@container (max-width: 599.98px) {
-  .fy-spf:has(.fy-end) .fy-spf__footer .fy-spf__actions {
-    grid-template-columns: 8.5rem minmax(0, 1fr);
-  }
-  .fy-spf:has(.fy-end) .fy-spf__footer [data-step-next] {
-    grid-column: 2;
-    white-space: nowrap;
-  }
-}
-@container (max-width: 359.98px) {
-  .fy-spf:has(.fy-end) .fy-spf__footer [data-step-next] {
-    font-size: 0.8125rem;
-    padding-inline: 2px;
-  }
-}
 /* The shared words about working without a project stay whole, but behind one line (the page says little). */
 .fy-end__more summary {
   color: var(--muted);
@@ -217,10 +168,4 @@
 }
 .fy-end__summary {
   order: 2;
-}
-/* A phone: the decorative ferret is a shorter strip. */
-@container (max-width: 599.98px) {
-  .fy-end__mascot .fy-mascot {
-    height: 96px;
-  }
 }

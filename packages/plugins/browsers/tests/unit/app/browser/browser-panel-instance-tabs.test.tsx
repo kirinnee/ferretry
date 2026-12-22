@@ -4,7 +4,15 @@
  * A DOM mount of the real panel over a scripted client: the ask is the shared Dialog drawn in `document.body`.
  */
 import { writeAskBeforeClosing } from '@ferretry/app';
-import { ensureDom, interact, mount, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  mount,
+  WorkspaceInstances,
+  WorkspaceInstancesProvider,
+} from '@ferretry/app/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { BrowserPanel } from '../../../../app/features/browser/browser-panel.tsx';
 import { PageChanged } from '../../../../contract/index.ts';
@@ -39,7 +47,10 @@ const MINE: BrowserPageSummary = {
 /** The panel's own identity key: the surface's remembered engine is read off it. */
 const scope = browserSessionScope(browserDaemon(recordingClient(() => undefined).client), 'session-a');
 
+let clock: ManualClock | null = null;
 afterEach(() => {
+  clock?.restore();
+  clock = null;
   resetBrowserSurfaceSessions();
   globalThis.localStorage?.removeItem('fy:app:ask-before-closing');
   writeAskBeforeClosing('on');
@@ -60,6 +71,7 @@ const press = async (selector: string): Promise<void> => {
 };
 
 const open = async (pageState: 'ready' | 'error' = 'ready') => {
+  clock ??= installManualClock(); // a test that opens two panels keeps one clock, so the real one comes back
   let pages: readonly BrowserPageSummary[] = [KIT, MINE];
   const closed: string[] = [];
   const { client, heard } = recordingClient((route, init) => {
@@ -107,7 +119,7 @@ const open = async (pageState: 'ready' | 'error' = 'ready') => {
       pages = pages.filter(item => item.id !== id);
       await interact(() => heard.emit(PageChanged, { ferret: 'session-a', page: id, change: 'closed' }));
       await interact(async () => {
-        await new Promise(resolve => setTimeout(resolve, 320));
+        clock?.advance(320);
       });
       await settle();
       await settle();

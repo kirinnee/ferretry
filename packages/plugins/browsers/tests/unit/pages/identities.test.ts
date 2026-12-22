@@ -502,12 +502,15 @@ describe('identity browsers — one Chrome per identity behind the one surface',
     const work = await pages.openPage('s1', 'work', { identity: 'work' });
     const home = await pages.openPage('s1', 'home', { identity: 'agent' });
     const frames: string[] = [];
+    const stopped: string[] = [];
     const attachment = await pages.attachViewer(
       's1',
       frame => frames.push(frame.pageId ?? ''),
       () => undefined,
       'admin',
+      pageId => stopped.push(pageId),
     );
+    tabsOf('agent').emitStopped(home.id);
     const viewer = { id: attachment.viewerId, caller: 'admin' };
     tabsOf('agent').emit(home.id);
 
@@ -516,8 +519,11 @@ describe('identity browsers — one Chrome per identity behind the one surface',
     const shown = { status: await pages.status('s1', viewer) };
     tabsOf('work').emit(work.id);
     tabsOf('agent').emit(home.id);
+    tabsOf('work').emitStopped(work.id);
+    tabsOf('agent').emitStopped(home.id);
 
     // Assert — the screen is on the other identity's Chrome: its frames come from there, the old one's no longer reach it
+    should(stopped).deepEqual([home.id, work.id]);
     should(frames).deepEqual([home.id, work.id]);
     should('activePageId' in shown.status ? shown.status.activePageId : undefined).equal(work.id);
     should(shown.status.pages.map(page => page.identity).sort()).deepEqual(['agent', 'work']);

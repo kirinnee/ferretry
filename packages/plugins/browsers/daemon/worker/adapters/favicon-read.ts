@@ -1,4 +1,12 @@
-import { type FaviconReading, type SeenIcon, iconLinksOf, implicitIconOf, pickIcon } from '../favicon.ts';
+import {
+  type FaviconReading,
+  type SeenIcon,
+  drawAllowedByStatus,
+  iconLinksOf,
+  implicitIconOf,
+  pickIcon,
+} from '../favicon.ts';
+import { drawSvgVia } from './favicon-draw.ts';
 import { FAVICON_LOCATE } from './favicon-locate.ts';
 
 /** The DevTools side of the icon reader: worker-only, since the daemon loads nothing from this folder (the checks it shares are in `../favicon.ts`). */
@@ -25,7 +33,7 @@ type Evaluated = { result?: { value?: unknown }; exceptionDetails?: unknown };
  * its document but not its JavaScript objects, so they cannot swap what runs), and picks the first whose picture Chrome already
  * fetched (`seen`, `./favicon-seen.ts`). The worker asks the network for nothing. The reading is of ONE document: the one whose
  * `loaderId` the caller names, checked before the page is read and again before the answer is given, so a navigation part
- * way discards it. The page's answer is its own data, so the addresses are re-checked here and the picture's bytes in
+ * way discards it. An SVG icon is drawn to a small PNG in this same isolated world only when no raster icon passes and Chrome says the page's policies allow it (`./favicon-draw.ts`). The page's answer is its own data, so the addresses are re-checked here and the picture's bytes in
  * `../favicon.ts` before anything is believed. `wait` bounds each DevTools call, so a page that cannot answer cannot hold the worker.
  */
 export async function readFaviconVia(
@@ -33,6 +41,7 @@ export async function readFaviconVia(
   wait: <T>(ms: number, work: Promise<T>) => Promise<T>,
   seen: IconSource,
   loaderId: string,
+  chromeVersion?: string,
 ): Promise<FaviconReading> {
   const frameId = await mainFrameOf(cdp, wait, loaderId);
   if (frameId === undefined) return { faviconWhy: 'unavailable' };
@@ -53,6 +62,11 @@ export async function readFaviconVia(
     links,
     async href => await wait(BODY_WAIT_MS, seen.read(href, loaderId)),
     implicitIconOf(located.result?.value),
+    // An SVG is drawn only where Chrome itself says the document's policies let a data: image through (a blocked one is an event and a report the page can read).
+    async svg =>
+      (await drawAllowed(cdp, wait, frameId, chromeVersion))
+        ? await drawSvgVia(cdp, wait, contextId, loaderId, svg)
+        : { faviconWhy: 'unsupported' },
   );
   // Still the document that was read? Else this is another page's answer.
   return (await mainFrameOf(cdp, wait, loaderId)) === frameId ? reading : { faviconWhy: 'unavailable' };
@@ -69,4 +83,20 @@ async function mainFrameOf(
   };
   const frame = tree.frameTree?.frame;
   return typeof frame?.id === 'string' && frame.loaderId === loaderId ? frame.id : undefined;
+}
+
+/**
+ * Chrome's own answer about the policies of this frame's document, asked right before a draw; an unreadable answer is a no. A call that
+ * FAILS (or times out) is no draw too: it throws, the look ends as "unavailable" (`FaviconCache`), and the SVG is never drawn.
+ */
+async function drawAllowed(
+  cdp: DevToolsPort,
+  wait: <T>(ms: number, work: Promise<T>) => Promise<T>,
+  frameId: string,
+  chromeVersion: string | undefined,
+): Promise<boolean> {
+  return drawAllowedByStatus(
+    await wait(FRAME_WAIT_MS, cdp.send('Network.getSecurityIsolationStatus', { frameId })),
+    chromeVersion,
+  );
 }

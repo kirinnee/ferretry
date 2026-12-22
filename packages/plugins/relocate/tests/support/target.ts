@@ -11,6 +11,7 @@ import { Importer, type ImporterDeps } from '../../daemon/lib/import.ts';
 import { normalizeRemote } from '../../daemon/lib/remote.ts';
 import { offerSignedBytes } from '../../contract/index.ts';
 import { crypto, newIdentity } from './identity.ts';
+import { cloneInMemory, memoryCheckout, memoryGitOn, memoryMachine, memoryShape } from './memory-git.ts';
 import { git, REMOTE_URL, realKernel } from './real-git.ts';
 import type { World } from './world.ts';
 import { FERRET } from './fake-ferrets.ts';
@@ -96,7 +97,13 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
   const removedProjects: string[] = [];
   const bare = remoteBare ?? '';
   const havingProject = options.project ?? true;
-  if (havingProject && bare !== '') {
+  const memory = memoryGitOn();
+  const model = memoryMachine({
+    project: havingProject && bare !== '' ? repo : undefined,
+    remote: bare,
+    worktreesRoot: join(machine, 'managed-worktrees'),
+  });
+  if (havingProject && bare !== '' && !memory) {
     git(machine, 'clone', '-q', bare, repo);
     git(repo, 'remote', 'set-url', 'origin', REMOTE_URL);
   }
@@ -128,9 +135,11 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
       },
     },
   });
-  const realCheckout = kernelCheckout(
-    realKernel(new Map([[REMOTE_URL.replace(/\.git$/u, ''), bare]]), join(machine, 'managed-worktrees')),
-  );
+  const realCheckout = memory
+    ? memoryCheckout(model, new Map([[REMOTE_URL.replace(/\.git$/u, ''), bare]]))
+    : kernelCheckout(
+        realKernel(new Map([[REMOTE_URL.replace(/\.git$/u, ''), bare]]), join(machine, 'managed-worktrees')),
+      );
   const deps: ImporterDeps = {
     crypto: options.crypto ?? crypto,
     ownDaemonId: identity.daemonId,
@@ -178,7 +187,8 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
             register: async (request: { readonly kind: string; readonly path: string }) => {
               if (request.kind !== 'clone') return err({ code: 'registration_failed', message: 'only clones here' });
               registered.push(request.path);
-              git(machine, 'clone', '-q', bare, request.path);
+              if (!memory) git(machine, 'clone', '-q', bare, request.path);
+              else model.project = { path: request.path, commits: cloneInMemory(bare), branches: new Set(['main']) };
               return ok({ id: 'p-cloned', name: 'cloned', path: request.path });
             },
             remove: async (id: string) => {
@@ -225,11 +235,14 @@ export async function targetWorld(options: TargetOptions = {}, remoteBare?: stri
     log: { warn: () => {} },
   };
   const importer = new Importer(deps);
-  const shape = (): Shape => ({
-    folders: readdirSync(machine).sort(),
-    worktrees: havingProject ? git(repo, 'worktree', 'list', '--porcelain') : '',
-    refs: havingProject ? git(repo, 'for-each-ref') : '',
-  });
+  const shape = (): Shape =>
+    memory
+      ? memoryShape(model)
+      : {
+          folders: readdirSync(machine).sort(),
+          worktrees: havingProject ? git(repo, 'worktree', 'list', '--porcelain') : '',
+          refs: havingProject ? git(repo, 'for-each-ref') : '',
+        };
   return Object.assign(self, {
     importer,
     offers,

@@ -74,8 +74,9 @@ const hostedApp = (flag: '--key-file' | '--next-key-file'): string => {
   return result.stdout.trim();
 };
 
-const COMMITTED_RELEASE_KEY = hostedApp('--key-file');
-const NEXT_RELEASE_KEY = hostedApp('--next-key-file');
+// Read when a build asks, not when the module loads: a test that imports a helper from this file starts no process.
+const committedReleaseKey = (): string => hostedApp('--key-file');
+const nextReleaseKey = (): string => hostedApp('--next-key-file');
 
 /**
  * NO PLUGIN CODE RUNS IN THE RELEASE WORKER. Code evaluated in the worker's realm could rewrite the globals the release
@@ -164,7 +165,7 @@ interface ReleaseIdentity {
 
 const buildRelease = async (
   distDirectory: string,
-  publicKeyFile = COMMITTED_RELEASE_KEY,
+  publicKeyFile = committedReleaseKey(),
   identity: ReleaseIdentity,
 ): Promise<void> => {
   const pem = await readFile(publicKeyFile, 'utf8').catch(() => null);
@@ -205,9 +206,10 @@ const buildRelease = async (
     files[path] = await sha256Base64Url(new Uint8Array(await readFile(join(distDirectory, path))));
   }
 
-  const nextKeyPem = await readFile(NEXT_RELEASE_KEY, 'utf8').catch(() => null);
+  const nextKeyFile = nextReleaseKey();
+  const nextKeyPem = await readFile(nextKeyFile, 'utf8').catch(() => null);
   const nextKey = nextKeyPem === null ? null : releaseKeyFromPem(nextKeyPem);
-  if (nextKeyPem !== null && nextKey === null) fail(`${NEXT_RELEASE_KEY} is not one Ed25519 key`);
+  if (nextKeyPem !== null && nextKey === null) fail(`${nextKeyFile} is not one Ed25519 key`);
 
   const manifest = ReleaseManifestSchema.parse({
     // The release this app ships from (`release.json`, §10.6): the app ships from the release, not from `main`.
@@ -235,7 +237,7 @@ if (import.meta.main) {
   if (!/^(0|[1-9]\d*)$/u.test(sequence)) fail('--sequence must be a whole number');
   await buildRelease(
     resolve(distDirectory ?? join(packageRoot, 'dist')),
-    resolve(flagValue(args, '--public-key', COMMITTED_RELEASE_KEY)),
+    resolve(flagValue(args, '--public-key', committedReleaseKey())),
     {
       sequence: Number(sequence),
       ...(commit === '' ? {} : { commit }),

@@ -16,7 +16,7 @@ import {
   scriptedClient,
   SECRETS,
 } from './mcp-fixtures.ts';
-import { click, mountSettled, settle, text } from './mcp-view-support.tsx';
+import { click, mountSettled, settle, text, elapse, withManualClock } from './mcp-view-support.tsx';
 
 /** What Gate's grants answer when this caller may change the fleet right now. */
 const GRANTS_OPEN = { capabilities: [{ capability: 'fleet', configure: true, configureRefusal: 'granted' }] };
@@ -27,6 +27,7 @@ const SIGN_OUT = 'DELETE /v1/mcp/auth/:component';
 const FINISH = 'POST /v1/mcp/auth/flows/:flowId';
 
 let mounted: Mounted | undefined;
+withManualClock();
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
@@ -191,9 +192,7 @@ for (const fail of [false, true]) {
       button.click();
       button.click();
     });
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 170));
-    });
+    await elapse(170);
     expect(calls.filter(call => call.route === LIST)).toHaveLength(2);
     expect(button.getAttribute('aria-busy')).toBe('true');
     expect(button.querySelector('[data-spinner]')).not.toBeNull();

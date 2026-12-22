@@ -19,6 +19,7 @@
  *
  * Pure but for its ports.
  */
+import { OfflineRefusedError } from './offline-guard.ts';
 import {
   coachCandidate,
   coachMessage,
@@ -36,6 +37,8 @@ export interface CoachLastWords {
 }
 
 export interface RequestCoachPorts {
+  /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
+  offlineNow?(): Promise<boolean>;
   /** Whether the Warden may speak right now: it is on, the owner lets it nudge alone and the machine is not overloaded. */
   allowed(): Promise<boolean>;
   fleet(): Promise<readonly WardenSessionView[]>;
@@ -49,7 +52,7 @@ export interface RequestCoachPorts {
    * Type the word into the ferret now. `withdrawn`: it had to wait in the queue, and was taken back before it was typed. Throws when it
    * did not go.
    */
-  nudge(sessionId: string, message: string): Promise<'sent' | 'withdrawn'>;
+  nudge(sessionId: string, message: string): Promise<'sent' | 'withdrawn' | 'offline'>;
   memory: MachineMembersStore;
   record(type: string, data: Readonly<Record<string, unknown>>): void;
   nowMs(): number;
@@ -70,11 +73,43 @@ const EMPTY: CoachLook = { coached: [], checked: [], failed: [] };
 export class WardenRequestCoach {
   /** Ferret → when a word to it was last taken back. Memory only: after a restart it is simply tried again. */
   private readonly withdrawnAt = new Map<string, number>();
+  /**
+   * Ferret → a claim whose word was KNOWN not to have been typed (the link was down) but whose give-back could not be written. It is
+   * released, silently, at the start of the next look, before that turn is judged again; nothing else can read it as spent.
+   */
+  private readonly unsent = new Map<
+    string,
+    { readonly turnKey: string; readonly earlier: readonly string[] | undefined }
+  >();
 
   constructor(private readonly ports: RequestCoachPorts) {}
 
+  /** Completes every pending give-back of a known-unsent claim. Silent; one that cannot be written stays pending for the next look. */
+  private async release(): Promise<void> {
+    if (this.unsent.size === 0) return;
+    try {
+      const held = { ...(await this.ports.memory.read()) };
+      let changed = false;
+      for (const [id, pending] of [...this.unsent]) {
+        const now = held[id];
+        // Only the very claim that was given back is undone: a turn judged since stands as it is.
+        if (now?.[0] === pending.turnKey && now[1] === 'claimed') {
+          if (pending.earlier === undefined) delete held[id];
+          else held[id] = pending.earlier;
+          changed = true;
+        }
+      }
+      if (changed) await this.ports.memory.write(held);
+      this.unsent.clear();
+    } catch {
+      // Still pending: the next look tries again, and until then the turn is not judged.
+    }
+  }
+
   async look(): Promise<CoachLook> {
     const ports = this.ports;
+    await this.release();
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return EMPTY;
     if (!(await ports.allowed())) return EMPTY;
     const fleet = await ports.fleet();
     const byId = new Map(fleet.map(session => [session.config.id, session]));
@@ -92,13 +127,13 @@ export class WardenRequestCoach {
       changed = true;
     };
     /** Writes the memory now. `false` when it could not be written: the caller then does nothing that must not repeat. */
-    const persist = async (): Promise<boolean> => {
+    const persist = async (silent = false): Promise<boolean> => {
       try {
         await ports.memory.write(memory);
         changed = false;
         return true;
       } catch (error) {
-        ports.record('fleet.warden_request_coach_unsaved', { reason: String(error).slice(0, 200) });
+        if (!silent) ports.record('fleet.warden_request_coach_unsaved', { reason: String(error).slice(0, 200) });
         return false;
       }
     };
@@ -107,6 +142,7 @@ export class WardenRequestCoach {
       const verdict = coachCandidate(session, byId, memory as CoachMemory, ports.nowMs());
       if (verdict.kind === 'skip') continue;
       if (ports.nowMs() - (this.withdrawnAt.get(id) ?? Number.NEGATIVE_INFINITY) < COACH_WITHDRAWN_PAUSE_MS) continue;
+      if (this.unsent.has(id)) continue;
       // A look can take a while: an owner who switched it off, or a machine that filled up, ends it here.
       if (!(await ports.allowed())) break;
       const turnKey = verdict.turnKey;
@@ -130,6 +166,7 @@ export class WardenRequestCoach {
         ports.record('fleet.warden_request_coach_unread', { sessionId: id, reason: String(error).slice(0, 200) });
         continue;
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) break;
       if (hold !== undefined) {
         ports.record('fleet.warden_request_coach_held', { sessionId: id, reason: hold.slice(0, 200) });
         continue;
@@ -137,6 +174,7 @@ export class WardenRequestCoach {
       // THE CLAIM COMES FIRST, one ferret at a time: this turn is written down as taken BEFORE a word is typed, so a
       // restart, a refused write or a send nobody saw land can never make a second note for the same turn. A claim that
       // cannot be written means nothing is sent, and the ferret stays quiet until the next look.
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) break;
       const { [id]: earlier } = memory;
       remember(id, turnKey, 'claimed');
       if (!(await persist())) {
@@ -144,14 +182,20 @@ export class WardenRequestCoach {
         continue;
       }
       /** Nothing was typed, so the claim is given back. If that cannot be written it stands, and the ferret is left quiet. */
-      const giveBack = async (reason: string): Promise<void> => {
-        ports.record('fleet.warden_request_coach_held', { sessionId: id, reason });
+      const giveBack = async (reason?: string): Promise<void> => {
+        if (reason !== undefined) ports.record('fleet.warden_request_coach_held', { sessionId: id, reason });
         if (earlier === undefined) delete memory[id];
         else memory[id] = earlier;
         changed = true;
-        await persist();
+        // A give-back with no reason is the outage's: the word is known unsent, so a failed write stays pending as a release.
+        if (reason === undefined) this.unsent.set(id, { turnKey, earlier });
+        if (await persist(reason === undefined)) this.unsent.delete(id);
       };
       const now = await this.mayStill(id, turnKey);
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+        await giveBack();
+        return { coached, checked, failed };
+      }
       if (now === 'turn_over') {
         // It stopped, or began another turn: this question is past, and a stop stays stopped.
         ports.record('fleet.warden_request_coach_ended', { sessionId: id });
@@ -164,7 +208,12 @@ export class WardenRequestCoach {
         continue;
       }
       try {
-        if ((await ports.nudge(id, coachMessage())) === 'withdrawn') {
+        const sent = await ports.nudge(id, coachMessage());
+        if (sent === 'offline') {
+          await giveBack();
+          return { coached, checked, failed };
+        }
+        if (sent === 'withdrawn') {
           this.withdrawnAt.set(id, ports.nowMs());
           await giveBack('it could not be typed at once');
           continue;
@@ -172,6 +221,11 @@ export class WardenRequestCoach {
         remember(id, turnKey, 'coached');
         coached.push(id);
       } catch (error) {
+        // Refused at the call because the internet went: nothing was typed, so the turn is given back and coached online.
+        if (error instanceof OfflineRefusedError) {
+          await giveBack();
+          return { coached, checked, failed };
+        }
         // A send that threw (the Mailbox refuses a stopped ferret) is not repeated this turn.
         ports.record('fleet.warden_request_coach_failed', { sessionId: id, reason: String(error).slice(0, 200) });
         remember(id, turnKey, 'failed');
@@ -179,7 +233,7 @@ export class WardenRequestCoach {
       }
     }
     // The outcomes are only for the log's sake: the claim already holds the turn, so a refused write here costs nothing.
-    if (changed) await persist();
+    if (changed && !((await this.ports.offlineNow?.().catch(() => false)) === true)) await persist();
     return { coached, checked, failed };
   }
 

@@ -12,7 +12,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
-import { FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
+import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
@@ -63,6 +63,13 @@ export function buildContext(deps: {
   readonly handler: RouteHandler;
   /** `GET /v1/usage/cost`: the rolling cost of live sessions, from the same cached folds. */
   readonly cost: RouteHandler;
+  /** Context's one reader of folds: Time takes its cost from the same fold, so both pages show the same number. */
+  readonly reads: FoldReads;
+  /**
+   * The same reader (same events, same launch history, same bite) over a store of its OWN: for a background walk of many
+   * sessions that must not push what somebody is looking at out of the shared cache.
+   */
+  readonly readsOver: (store: FoldStore) => FoldReads;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
@@ -92,14 +99,9 @@ export function buildContext(deps: {
   };
   // ONE reader of folds for the view of every caller and for the background reader of session spend: one fold per
   // ferret, so the two can only ever show the same number.
-  const reads = new FoldReads({
-    events,
-    store,
-    logins,
-    nowMs,
-    yieldToLoop,
-    pageBytes: CONTEXT_LIMITS.pageBytes,
-  });
+  const readerOver = (over: FoldStore): FoldReads =>
+    new FoldReads({ events, store: over, logins, nowMs, yieldToLoop, pageBytes: CONTEXT_LIMITS.pageBytes });
+  const reads = readerOver(store);
   const analyzer = new ContextAnalyzer(
     {
       events,
@@ -132,6 +134,8 @@ export function buildContext(deps: {
   return {
     handler: contextHandler(analyzer, ferrets),
     cost: costHandler(ferrets, spend, nowMs, generationOf),
+    reads,
+    readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
   };
 }

@@ -14,6 +14,7 @@ import type { BehindEvent } from './lib/mcp-behind.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenSubsystem, stopwatch } from './subsystem.ts';
+import { selfWatchFinding } from './lib/self-watch-finding.ts';
 
 /**
  * Warden (§2.3): the sweep that watches ferrets, flags trouble and applies the remedies the owner allowed.
@@ -88,6 +89,7 @@ export default implementDaemon(manifest, {
       accounts: () => ctx.uses.accounts.current(),
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
+      tidy: () => ctx.uses.tidy?.current(),
       projects: () => ctx.uses.projects.current(),
       pulls: () => ctx.uses.pulls.current(),
       terminals: () => ctx.uses.terminals.current(),
@@ -101,7 +103,7 @@ export default implementDaemon(manifest, {
     });
 
     // Arming reads the interval from `warden.yaml` and starts the timer: after `build`, in a job (§7.6 step 4).
-    let disarm: (() => void) | undefined;
+    let disarm: (() => void | Promise<void>) | undefined;
     kernel.lifecycle.onStop(() => disarm?.());
     kernel.jobs.add({
       id: 'warden-arm',
@@ -113,6 +115,10 @@ export default implementDaemon(manifest, {
     });
 
     return {
+      doctor: {
+        // Warden watching its own sweep: nothing before the sweep loop is armed, then one row.
+        'warden-self-watch': async () => selfWatchFinding(await subsystem.selfWatch()),
+      },
       routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), featureRoutes, [
         'GET /v1/warden/command-refusals',
         'POST /v1/warden/command-overrule',

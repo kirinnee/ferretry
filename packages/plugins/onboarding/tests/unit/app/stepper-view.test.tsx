@@ -219,7 +219,7 @@ describe('the stepper on a machine', () => {
     const view = await mount(<harness.Component />);
     await harness.settle();
     expect(harness.calls()).toBe(6);
-    await new Promise(resolve => setTimeout(resolve, 60));
+    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setImmediate(resolve));
     expect(harness.calls()).toBe(6);
     await view.unmount();
   });

@@ -96,6 +96,10 @@ describe('browserChip — the one chip the bar shows', () => {
 
   it('reports a lost display and a stopped browser', () => {
     expect(browserChip(input({ connection: 'disconnected' })).kind).toBe('disconnected');
+    expect(browserChip(input({ connection: 'stopped', busy: true }))).toMatchObject({
+      kind: 'picture-stopped',
+      summary: 'The live picture stopped.',
+    });
     expect(browserChip(input({ status: { ...base, state: 'stopped', pages: [] } as BrowserStatus })).kind).toBe(
       'stopped',
     );

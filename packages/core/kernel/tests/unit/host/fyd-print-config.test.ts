@@ -1,29 +1,13 @@
-import { afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { expect, test } from 'bun:test';
 import { renderSettings, resolveSettings } from '../../../host/settings.ts';
 
-const FYD = join(import.meta.dir, '../../../host/fyd.ts');
-const parents: string[] = [];
-afterEach(() => {
-  for (const parent of parents.splice(0)) rmSync(parent, { recursive: true, force: true });
-});
-
-test('V-0512 --print-config names each effective value and where it came from, and creates nothing', () => {
-  const parent = mkdtempSync(join(tmpdir(), 'fyd-print-'));
-  parents.push(parent);
-  const home = join(parent, 'home');
-  const child = Bun.spawnSync(['bun', FYD, '--print-config', '--port', '9123'], {
-    env: { ...process.env, FY_HOME: home, FY_PORT: '8000' },
-    timeout: 20_000,
-  });
-  const out = child.stdout.toString();
-  expect(child.exitCode).toBe(0);
+test('V-0512 --print-config names each effective value and where it came from', () => {
+  // The real process, and that it creates nothing, is `tests/integration/host/fyd-command-line.test.ts`'s.
+  const settings = resolveSettings({ FY_HOME: '/h/home', FY_PORT: '8000' }, { port: 9123 }, '/u');
+  const out = settings.kind === 'settings' ? renderSettings(settings.settings).join('\n') : '';
   expect(out).toMatch(/home\s+\S+home\s+environment \(FY_HOME\)/);
   expect(out).toMatch(/port\s+9123\s+flag \(--port\)/);
   expect(out).toMatch(/host\s+127\.0\.0\.1\s+default/);
-  expect(existsSync(home)).toBe(false);
 });
 
 test('flag beats environment beats default, and a bad port is refused', () => {

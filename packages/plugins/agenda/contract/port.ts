@@ -21,7 +21,11 @@ export interface AgendaApi {
   setMode(ferret: FerretId, enabled: boolean): Promise<AgendaMode>;
   clearAgents(options: { readonly dryRun: boolean }): Promise<AgendaClearAgentsResult>;
   /** Buzzes once per `key`; a second call with the same key is a no-op. Resolves whether it buzzed. */
-  buzz(key: string, kind: BuzzKind, message: { readonly title: string; readonly body: string }): Promise<boolean>;
+  buzz(
+    key: string,
+    kind: BuzzKind,
+    message: { readonly title: string; readonly body: string; readonly request?: string },
+  ): Promise<boolean>;
 }
 export const AgendaPort = definePort<AgendaApi>('agenda');
 

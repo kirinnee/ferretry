@@ -146,7 +146,9 @@ describe('the Kernel app half draws the surfaces today’s Settings had for conf
         view: status() as never,
         write: async () => undefined,
         confirming: {},
+        discarding: {},
         onConfirm: () => undefined,
+        onDiscard: () => undefined,
         onEdit: () => undefined,
       }),
     );

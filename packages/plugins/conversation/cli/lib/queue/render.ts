@@ -1,4 +1,5 @@
 import type { QueuedMessage, QueueWaitReason } from '@ferretry/core-mailbox/contract';
+import { NOT_SURE_SENT_INLINE } from '../../../contract/send-words.ts';
 
 /** The tick a person reads for each state: one when accepted, two when delivered, three when read. */
 const MARK: Readonly<Record<QueuedMessage['state'], string>> = {
@@ -6,7 +7,7 @@ const MARK: Readonly<Record<QueuedMessage['state'], string>> = {
   typing: '✓ typing',
   delivered: '✓✓',
   read: '✓✓✓',
-  unconfirmed: '? unconfirmed',
+  unconfirmed: `? ${NOT_SURE_SENT_INLINE}`,
   cancelled: '✗ cancelled',
   failed: '✗ failed',
 };

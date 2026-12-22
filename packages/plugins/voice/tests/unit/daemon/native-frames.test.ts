@@ -104,3 +104,15 @@ describe('a frame whose header is not JSON', () => {
     expect(() => new FrameReader().push(frame)).toThrow(/could not be read/u);
   });
 });
+
+describe('a stream that ends', () => {
+  test('in the middle of a frame is known as cut, and between two frames is not', () => {
+    const reader = new FrameReader();
+    const frame = encodeFrame({ a: 1 });
+    expect(reader.incomplete).toBe(false);
+    reader.push(frame.subarray(0, 5));
+    expect(reader.incomplete).toBe(true);
+    reader.push(frame.subarray(5));
+    expect(reader.incomplete).toBe(false);
+  });
+});

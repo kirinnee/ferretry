@@ -6,15 +6,22 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import type { RawEvent } from '../../../src/client/transport.ts';
 import { CORE, FakeTransport, inventoryOf, json } from './fixtures.ts';
 
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+let clock: ManualClock;
+/** The page clock moves one millisecond at a time with a real turn of the event loop between, so every answer the timers release settles. */
+const wait = async (ms: number): Promise<void> => {
+  for (let spent = 0; spent < ms; spent += 1) {
+    clock.advance(1);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+};
 const until = async (condition: () => boolean, what: string, limit = 1_000): Promise<void> => {
-  const deadline = Date.now() + limit;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`waited ${limit} ms for ${what}`);
-    await wait(2);
+  for (let spent = 0; !condition(); spent += 1) {
+    if (spent > limit) throw new Error(`waited ${limit} ms of page time for ${what}`);
+    await wait(1);
   }
 };
 
@@ -66,18 +73,17 @@ const started = async (transport: Dials, options: Partial<ConstructorParameters<
  * step, and a test names the schedule without reading a clock.
  */
 const asked: number[] = [];
-const realSetTimeout = globalThis.setTimeout;
 beforeEach(() => {
   asked.length = 0;
+  clock = installManualClock();
+  const clockSetTimeout = globalThis.setTimeout;
   const spy = (handler: () => void, ms?: number): ReturnType<typeof setTimeout> => {
     if (typeof ms === 'number') asked.push(ms);
-    return realSetTimeout(handler, ms);
+    return clockSetTimeout(handler, ms);
   };
   globalThis.setTimeout = spy as unknown as typeof setTimeout;
 });
-afterEach(() => {
-  globalThis.setTimeout = realSetTimeout;
-});
+afterEach(() => clock.restore());
 
 describe('a feed that closed is dialled again by itself', () => {
   test('after the first step, and it is live again once it opens (red on base: it stayed down for good)', async () => {

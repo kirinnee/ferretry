@@ -118,6 +118,15 @@ export default definePlugin({
         audit: { skip: 'a read of the index' },
         guard: none('rows carry labels and working directories of ferrets, never pane or page text'),
       }),
+      route('GET /v1/usage/insights/commands', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of the index' },
+        guard: none(
+          'counts, milliseconds, dollar estimates and fixed group words per period; no command, path or tool name, and a ferret reads its own lineage only',
+        ),
+      }),
       route('GET /v1/ferrets/:ferretId/context', {
         minimum: 'operator',
         caller: 'any',
@@ -126,6 +135,16 @@ export default definePlugin({
         audit: { skip: "a read of a ferret's own token numbers" },
         guard: none(
           "token counts, sizes, prices and short item names; every name was cut and masked by Conversation's reader before it left",
+        ),
+      }),
+      route('GET /v1/ferrets/:ferretId/time', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a ferret's own times and token cost" },
+        guard: none(
+          "milliseconds, fixed kind words and the short names Context already shows; no command line, message text or path ever left Conversation's reader",
         ),
       }),
       route('GET /v1/usage/cost', {
@@ -261,6 +280,9 @@ export default definePlugin({
       // Context: where a ferret's, or its pack's, tokens went, turn by turn; an instance tab from "+" and the ferret menu's "Open Context".
       panel('ferret.side', { id: 'context', order: 66 }),
       panel(ACTIONS_ROW_SLOT, { id: 'context-row', order: 66 }),
+      // Time: where one ferret's time and token cost went, as a timeline; opened like Context (from "+" and the ferret menu's "Open Time").
+      panel('ferret.side', { id: 'time', order: 67 }),
+      panel(ACTIONS_ROW_SLOT, { id: 'time-row', order: 67 }),
       panel('daemon.status', { id: 'spend-today', order: 70 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),

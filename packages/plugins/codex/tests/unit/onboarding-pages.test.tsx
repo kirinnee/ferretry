@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import app from '../../app/index.ts';
@@ -10,6 +11,14 @@ import { createRoot } from '../support/dom.ts';
 import { type StepHarness, stepHarness } from '@ferretry/plugin-onboarding/contract/testing';
 
 const mounted: Root[] = [];
+let clock: ManualClock | undefined;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 afterEach(async () => {
   await act(async () => {
     for (const root of mounted.splice(0)) root.unmount();
@@ -217,7 +226,7 @@ describe('waiting actions (B5-24)', () => {
     expect(button.disabled).toBe(true);
     expect(button.getAttribute('aria-busy')).toBe('true');
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 175));
+      clock?.advance(175);
     });
     expect(button.querySelector('[data-spinner]') !== null).toBe(true);
   };

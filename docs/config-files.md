@@ -45,10 +45,12 @@ terminals open is one of them (`terminals.shell`, [terminals.md](terminals.md)).
 `schema` only for a name the daemon listed in `config/.schema/.published.json`, read as a regular file). Every other verb
 asks it, because the daemon owns the checker and the files' state (any `fy` command starts one): `check` and `status`
 read `GET /v1/config/status`, the schema list too, and a pinned `FY_URL` sends `path` and `schema` to the daemon it names;
-`show` one file with its etag, `write` and `confirm` change
+`show` one file with its etag, `write`, `confirm` and `discard` change
 one. `fy config write <file> [--if-match <etag>]` reads the text from stdin and is refused whole unless it checks, with
-every located problem said, and `fy config confirm <file>` names the etag it reviewed. A bare `fy config` is
+every located problem said, and `fy config confirm <file>` names the etag it reviewed; `fy config discard <file>` drops the waiting change by the same etag, and the file goes back to the version in effect. A bare `fy config` is
 `check`. (Declared GAP: `check` and the schema list need the daemon; v4 ran them with it stopped.)
+
+`fy config confirm <file>` SHOWS what waits (the sentences name only what LOOSENS, so it says that ALL of the file goes into effect and where to read it: `fy config show <file>`; a removed file is said as that), asks `[y/N]` (No is the default) and confirms exactly what it showed: after the answer it reads the waiting change AGAIN and confirms only if the etag, the sentences and the key paths are the ones shown (every held removal has the same etag, `absent`). With no terminal it refuses, unless `--etag <full etag>` is the one waiting now (a shortened or old etag is refused; a removal has no etag of its own and is confirmed at a terminal or in Settings › Files); there is no `--yes`. **Declared GAP:** a change can still arrive between that second read and the confirm (a real etag for removals is a daemon change). `fy config confirm` with no file lists what waits, each with its full etag.
 
 One item of a component folder has its own verbs, composed over the same routes: `fy mcp ls|show|add|edit|rm <name>` and
 `fy harness claude-code|codex settings|hooks ls|show|add|edit|rm <name>`. An item is a file, so an `add` or `edit`
@@ -107,11 +109,20 @@ that is not there). Three rules, in order:
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
    one field never puts that held edit into effect; a WHOLE text saved over a held edit that still loosens is held whole, see below). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
-   a held edit by its etag — at the machine with `fy config confirm <file>`, in the app with a passkey
-   proved for that act (`loosen-config`), or by answering **Allow** on the agenda item a ferret raised with
-   `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
-   confirmation can never put into effect an edit nobody saw. The same item's **Discard change** drops a held
-   edit: the file goes back to the version in effect, or is removed when it never was in effect.
+   a held edit by its etag — at the machine with `fy config confirm <file>`, or in the app with a passkey
+   proved for that act (`loosen-config`), from Settings › Files or the Requests screen — so a confirmation can never
+   put into effect an edit nobody saw. No agenda answer confirms one in 5.0 ([agenda.md](agenda.md#confirming-a-configuration-change)).
+   The owner DISCARDS a held edit (the file goes back to the version in effect, or is removed when it never was in
+   effect) with `fy config discard <file>`, the **Discard** button beside Confirm in Settings › Files, or
+   `POST /v1/config/discard`: a person's only (an agent credential is refused), and it asks no passkey of its own,
+   because it only tightens. A discard drops the whole waiting version, so it **also drops everything else saved in
+   the file since then** (the person's own save that waits with it, a hand edit), and every surface says so before:
+   the button and the Request's Refuse ask once more, and `fy config discard` shows what it drops (and says it again
+   after) and discards exactly that etag — asked y/N at a terminal, and without one only with `--etag <etag>`.
+   **The daemon also asks the owner itself:** it raises one Request per held edit, names who made it from the session
+   credential, and ends it when the edit is confirmed, discarded or changed ([agenda.md](agenda.md#the-daemon-asks-the-owner-itself)).
+   Answering that Request confirms nothing: **Allow** is `POST /v1/config/confirm` and **Refuse** is `POST /v1/config/discard`,
+   both a person's, from the Requests screen or Settings › Files.
    A staged login add or environment edit that names a secret reference asks for `loosen-config` bound to that
    immutable staged id, including credential changes applied through Runtimes' Logins port. Its challenge records
    that id; an unbound proof, another staged id or another act is refused before the change lands. Import and clone
@@ -207,7 +218,7 @@ that is not there). Three rules, in order:
    **Declared gaps of this rule** (named, not fixed here; the next change):
    - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.
    - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
-   - The held answer does not yet name the key paths that differ (`pending.keys`), and `fy config confirm <file>` still confirms before it shows what it confirms.
+   - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions shows the WAITING state without a word that it is waiting.
    - Voice files (`machine-engine-choice.tsx`, `elevenlabs-voice.tsx`, `use-machine-voice-cleanup.ts`) are PR 4201's.
@@ -400,6 +411,7 @@ left out.
 | `PUT /v1/config/file`          | the file's capability, `configure`; `If-Match: <etag>`                                                                                                                     | write a file that checks; a loosening may be held      |
 | `DELETE /v1/config/file?path=` | the file's capability, `configure`; `If-Match: <etag>` (or `?etag=`) required                                                                                              | remove one declared file; a loosening removal is held  |
 | `POST /v1/config/confirm`      | the file's capability, `configure`; fresh passkey remotely                                                                                                                 | confirm one held edit by its etag                      |
+| `POST /v1/config/discard`      | the file's capability, `configure`; no passkey of its own (it only tightens); never an agent                                                                               | drop one held edit by its etag                         |
 | `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹                                       | the owner sets or clears one default account line      |
 | `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account    |
 | `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                   |
@@ -423,9 +435,8 @@ loosens (a budget, a rule) is held with the file still in effect unless somebody
 device's passkey proof is never spent on a removal, so its loosening removal is held. `PUT /v1/config/file` is a person's route (`caller: 'person'`): a ferret's
 credential, or the admin token naming a ferret's session, is refused with `403 owner_only` before the body is read,
 so `fy config write` from inside a ferret is refused too. A ferret's one write door is `config.write`
-(`POST /v1/agent/config`), where every loosening is held. An agent never confirms. The agenda's Allow
-([agenda.md](agenda.md#confirming-a-configuration-change)) is a third door to the same act and asks exactly
-what `POST /v1/config/confirm` asks: one rule, `heldEditRefusal` in `runtime/mounts/config-files.ts`.
+(`POST /v1/agent/config`), where every loosening is held. An agent never confirms, and no agenda answer
+confirms for it ([agenda.md](agenda.md#confirming-a-configuration-change)): `POST /v1/config/confirm` is the one door.
 
 ## Default accounts
 
@@ -816,6 +827,14 @@ ended, gets that browser closed — the browser only, never the ferret, and the 
 of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLeftovers` (default **on**);
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
+
+**Old worktrees are cleaned up by rule, and only when you say so.** `mayActAlone.cleanUpWorktrees` (default **off**, its own
+switch, separate from `closeLeftovers`; switching it on is a loosening, held for the owner) lets the Warden, once an hour
+and with Tidy, Projects and Pulls live, ask Tidy to move the checkout of a merged, clean, long-ended ferret into a
+seven-day trash, and delete trash older than seven days. Core is handed the Warden's own "may this still happen?" and asks
+it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
+off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
+(or a provider missing) trash that already exists is simply kept, never purged.
 
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses

@@ -62,6 +62,7 @@ export {
   type TestResponse,
   testHost,
 } from './host.ts';
+export { inThreadDatabases } from './in-thread-db.ts';
 export { testPluginClient } from './plugin-client.ts';
 // File-browser and worktree tests must exercise the same pinners the host uses.
 export { PosixSessionRootPinner, ProcfsSessionRootPinner } from '../host/adapters/pinned/index.ts';
