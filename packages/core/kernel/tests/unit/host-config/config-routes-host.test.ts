@@ -259,9 +259,13 @@ test('R-0419 PUT /v1/config/file through the host: a RELAYED owner is remote —
     expect(await readFile(file, 'utf8')).toBe('limit: 50\n');
     const read = json(await host.dispatch(view()));
     expect(read.state).toBe('pending');
-    // The same loosening from somebody at the machine is put into effect at once.
+    // Even somebody at the machine does not put a WAITING edit into effect by saving the text over it: that waits too,
+    // until its own confirmation (docs/config-files.md rule 3).
     const local = json(await host.dispatch(put('limit: 60\n', 'host', 'owner', String(read.etag))));
-    expect(local.outcome).toBe('applied');
+    expect(local.outcome).toBe('pending');
+    // Taking the loosening out of the text is how the waiting change is dropped, and that goes into effect.
+    const dropped = json(await host.dispatch(put('limit: 5\n', 'host', 'owner', String(local.etag))));
+    expect(dropped.outcome).toBe('applied');
   } finally {
     await host.stop();
   }

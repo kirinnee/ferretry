@@ -1,6 +1,7 @@
 import { ChoiceCards, SettingFieldset, SettingSaveBar } from '@ferretry/app';
 import { type ChangeAuthority, changeRefusalExplanation, InlineCode, SetupNote, SetupSection } from '@ferretry/app/ui';
 import { useState } from 'react';
+import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
 import type { BrowserMode } from '../../../contract/index.ts';
 
 /** "Browser mode" (docs/browser-mode.md): each choice's words. */
@@ -17,7 +18,7 @@ const BROWSER_MODE_WORDS: Readonly<Record<BrowserMode, { readonly title: string;
 };
 
 /** The sentence for a change the daemon holds until the owner confirms it (it loosens what this machine allows). */
-export const HELD_CHANGE_SENTENCE = 'Saved, but not in effect until you confirm it.';
+export const HELD_CHANGE_SENTENCE = HELD_SAVE_WORDS;
 
 /** The name the tab is given when there is no machine to name (a suite): "This machine", "this machine" mid-sentence. */
 export const UNNAMED_MACHINE = 'This machine';

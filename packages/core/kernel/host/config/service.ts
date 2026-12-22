@@ -825,7 +825,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         ),
       // As `write`, except that the secret references the edit adds go into effect when the ambient call is the owner.
       // Nothing the plugin passes is read for that: the options carry `ifMatch` alone.
-      // A whole text is the caller's whole text. A patch of a file with an edit held is made to BOTH versions (the
+      // A whole text over a held edit that still loosens is held whole (`writeLocked`). A patch of a file with an edit held is made to BOTH versions (the
       // version in effect and the held one), so it never puts the held edit into effect nor discards it.
       writeAsCaller: async (def, name, edit, writeOptions = {}): Promise<ConfigWriteOutcome> => {
         const callerOptions: ConfigWriteOptions = {
@@ -1032,8 +1032,17 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const known = [before, onDisk];
     const byCaller = added.length === 0 ? [] : addedSecretReferenceSentences(known, checked.value);
     const fromHeld = added.length > byCaller.length;
-    const ownerAdds = byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
+    // THE rule over a waiting edit (docs/config-files.md rule 3): a WHOLE text saved over a file with an edit HELD for the
+    // owner, that still loosens against the version in effect, is held — whoever saves, a passkey proof, the unlock or the
+    // host admin included. The text on disk is the ferret's edit with the saver's own line in it, so a "yes" to the text
+    // would be a "yes" to a sentence nobody read. Only `confirm`, by the etag that was reviewed, puts it into effect.
+    // Nobody is ASKED either: a proof is spent only by a save that can take effect. A text that no longer loosens, or a
+    // patch (which goes to `patchBothVersions`), is not this case.
+    const overHeld =
+      typeof edit === 'string' && settled.get(slot.path)?.evaluated.held !== undefined && loosens.length > 0;
+    const ownerAdds = !overHeld && byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
     const confirmed =
+      !overHeld &&
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
@@ -1073,7 +1082,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     if (slot === undefined) return { kind: 'refused', reason: 'bad_name', issues: [] };
     // A PATCH of a file with an edit held is made to BOTH versions (as `writeAsOwner`), judged as the caller's change
     // alone: a plain write patch applied to the held disk text would let a caller who may confirm a loosening confirm
-    // the held one too. A whole text is the caller's whole text and stays on `writeLocked`.
+    // the held one too. A whole text stays on `writeLocked`, which holds it whole while it still loosens.
     return await serial(async () => {
       const entry = settled.get(slot.path);
       if (typeof edit === 'string' || entry?.evaluated.held === undefined)
@@ -1127,7 +1136,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
    * The caller's own PATCH of one of its files (`ConfigPort.writeAsCaller`). With no edit held it is exactly the plain
    * write of that patch. With an edit of the same file held for the owner it is made to BOTH versions
    * ({@link patchBothVersions}), so a patch of one field can neither put another caller's held edit into effect nor
-   * discard it; a whole text is the caller's whole text, as for any write.
+   * discard it; a whole text goes to `writeLocked`, as for any write, and is held whole while it still loosens.
    */
   const writeAsCallerPatch = async (
     plugin: string,

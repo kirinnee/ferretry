@@ -354,7 +354,12 @@ describe('fy machine set (V-0316)', () => {
     should(off.text()).containEql('no longer use terminals');
     const held = made('held');
     await setAgentControl(held.deps, ['settings', 'on'], false);
-    should(held.text()).containEql('waits for the owner');
+    should(held.text())
+      .containEql('not in effect yet')
+      .and.containEql('What you saved waits with it')
+      .and.containEql('fy config confirm limits.yaml')
+      .and.containEql('take the waiting lines out of limits.yaml');
+    should(held.text()).not.containEql('applied');
     should(held.text()).containEql('config confirm limits.yaml');
     const dry = made('applied');
     await setAgentControl(dry.deps, ['scripts', 'on'], true);

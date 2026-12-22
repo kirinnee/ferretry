@@ -12,6 +12,7 @@
  * published under `config/.schema/`. GAP: `check` and the schema LIST still ask the daemon (any `fy` command starts
  * one), because only it holds the plugins' declarations that say which files exist and what each must contain.
  */
+import { heldSaveInTerminal } from '@ferretry/kernel/contract';
 import { SCHEMA_FOLDER, SCHEMA_MANIFEST } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { daemonUrlPinned } from '../address.ts';
@@ -63,7 +64,7 @@ export const PutSchema = z.looseObject({
 export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string, bin: string): string =>
   written.outcome === 'applied'
     ? `Wrote ${file}; it is in effect (etag ${written.etag}).`
-    : `Wrote ${file}; it waits for your confirmation: ${(written.pending?.changes ?? []).join('; ')}.\n  confirm: ${bin} config confirm ${file}`;
+    : heldSaveInTerminal({ file, binary: bin, sentences: written.pending?.changes ?? [] });
 
 const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 

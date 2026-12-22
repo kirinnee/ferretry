@@ -325,14 +325,50 @@ describe('held-edit patch: what does not change', () => {
     expect(h.disk()).toContain('capA: 50');
   });
 
-  test('held-edit patch: a WHOLE text from a plain write replaces the held edit, as for any write', async () => {
+  test('held-edit patch: a WHOLE text that still loosens is held over a waiting edit, whatever the judge says, and the judge is not asked', async () => {
     const h = harness();
     await h.stage();
     h.verdicts.other = true;
     const outcome = await h.port.write(capsDef, undefined, 'capA: 6\ncapB: 5\n');
+    expect(outcome.kind).toBe('held');
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 5, capB: 5 });
+    expect(h.files.held()).toHaveLength(1);
+    expect(h.asked).toEqual([]);
+    // Nobody is asked even with Gate's own yes (`confirmedLoosening`: the host admin, a proved device).
+    const confirmed = await h.files.write('caps', capsDef, undefined, 'capA: 7\ncapB: 5\n', {
+      confirmedLoosening: true,
+    });
+    expect(confirmed.kind).toBe('held');
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 5, capB: 5 });
+    expect(h.asked).toEqual([]);
+  });
+
+  test('held-edit patch: a WHOLE text that no longer loosens replaces the waiting edit: that is how a person drops it', async () => {
+    const h = harness();
+    await h.stage();
+    const outcome = await h.port.write(capsDef, undefined, 'capA: 4\ncapB: 5\n');
     expect(outcome.kind).toBe('written');
-    expect(h.port.file(capsDef)).toMatchObject({ capA: 6, capB: 5 });
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 4, capB: 5 });
     expect(h.files.held()).toEqual([]);
+  });
+
+  test('held-edit patch: a WHOLE text over a waiting edit that is a loosening ONLY against the version in effect, not the waiting sentence, is held too', async () => {
+    const h = harness();
+    await h.stage();
+    // The waiting edit raises capA to 50; this text raises capB (a different sentence) and lowers capA.
+    const outcome = await h.files.write('caps', capsDef, undefined, 'capA: 4\ncapB: 9\n', { confirmedLoosening: true });
+    expect(outcome.kind).toBe('held');
+    expect(h.files.held()).toHaveLength(1);
+  });
+
+  test('held-edit patch: a WHOLE text with a loosening is judged as before when nothing is waiting', async () => {
+    const h = harness();
+    await h.files.reload();
+    const outcome = await h.files.write('caps', capsDef, undefined, 'capA: 50\ncapB: 5\n', {
+      confirmedLoosening: true,
+    });
+    expect(outcome.kind).toBe('applied');
+    expect(h.port.file(capsDef)).toMatchObject({ capA: 50 });
   });
 
   test('held-edit patch: the etag is the disk’s: the held text’s etag lands the patch, a stale one is a conflict', async () => {

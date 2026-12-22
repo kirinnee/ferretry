@@ -106,7 +106,7 @@ that is not there). Three rules, in order:
    bound applies to a plain `write` loosening from work a call spawned. Only
    the references the caller's own edit adds are the owner's to answer for: one that only an edit already held names
    keeps the whole write held (a PATCH of a file with an edit held is made to both versions, rule 3, so the caller's
-   one field never puts that held edit into effect; a WHOLE text is the caller's whole text). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
+   one field never puts that held edit into effect; a WHOLE text saved over a held edit that still loosens is held whole, see below). An agent's session credential, a job and a member call keep the hold. Deleting a file is an edit to its defaults and is judged the same way. The owner confirms
    a held edit by its etag — at the machine with `fy config confirm <file>`, in the app with a passkey
    proved for that act (`loosen-config`), or by answering **Allow** on the agenda item a ferret raised with
    `fy agenda add --confirms <file>` ([agenda.md](agenda.md#confirming-a-configuration-change)) — so a
@@ -133,8 +133,18 @@ that is not there). Three rules, in order:
    between them keeps the held edit held and never puts it into effect.
    Every PATCH of a file with an edit held for the owner — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
-   effect alone, and the held edit, changed, stays held. A WHOLE text is the caller's whole text and replaces the held
-   edit. The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner` (with only
+   effect alone, and the held edit, changed, stays held. **A WHOLE text saved over a held edit is judged against the
+   version in effect, and if it still loosens anything it is HELD WHOLE — whoever saves it** (a passkey proof, the unlock
+   or the host admin included, with Gate's yes or without it), because the text on disk is the waiting edit with the
+   saver's own line in it, and a "yes" to that text would be a "yes" to a sentence nobody read. Nothing is compared with
+   the waiting sentences (a waiting 5000 does not make a saved 4999 safe: the saved text is judged against what is in
+   effect). The judge is not even asked, so a passkey proof is not spent on a save that is held anyway, and what the
+   person saved waits with the waiting change; every form and `fy` verb says so, never "saved" or "applied" (`config-waiting.ts`). A whole text that no longer loosens takes effect
+   as before: that is how a person drops a waiting change. Only `POST /v1/config/confirm`, by the exact etag that was
+   reviewed (a save gives the waiting text a new etag, so an older confirm releases nothing and says the change moved
+   on), puts the waiting text into effect. A removal never puts a waiting edit into effect (the file goes back to its
+   defaults), and a set (`writeAll`) refuses a file with an edit waiting (`already_held`). This holds for the raw
+   editor and `fy config write` too: saving the held text again no longer confirms it. The lessons settings and the default-account lines (`accounts.yaml`) go through `writeAsOwner` (with only
    the changed keys, or lines, beside a held edit). In every case the caller's change is judged against the version
    in effect alone. The held edit, changed too, is then judged afresh against the new version in effect and stays held
    while it still loosens it, so a person changing one field puts another caller's held edit into effect only by making

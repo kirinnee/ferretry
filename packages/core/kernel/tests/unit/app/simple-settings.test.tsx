@@ -22,6 +22,8 @@ function daemon(
     readonly confirmFails?: boolean;
     readonly planFails?: boolean;
     readonly putFails?: boolean;
+    /** Somebody else's change is already waiting in the file, so every save of it is held whole. */
+    readonly waiting?: boolean;
   } = {},
 ) {
   let text = initial;
@@ -48,7 +50,7 @@ function daemon(
     if (route === 'PUT /v1/config/file') {
       if (options.putFails === true) return new Error('plugins.yaml changed while it was being written');
       const next = (init as { readonly body: { readonly text: string } }).body.text;
-      if (/simple: off/u.test(next)) {
+      if (/simple: off/u.test(next) || options.waiting === true) {
         held = next;
         return {
           path: 'plugins.yaml',
@@ -140,6 +142,18 @@ describe('Settings › General › Simple mode', () => {
     expect(the(second.container, '[role="alert"]').textContent).toContain('the machine is busy');
     expect(blind.calls.some(call => call.route === 'PUT /v1/config/file')).toBe(false);
     await second.unmount();
+  });
+
+  it('turning it ON while another change waits is held too: no "restart" panel, the held panel says so', async () => {
+    const { client } = daemon('plugins:\n  voice: off\n', { waiting: true });
+    const view = await mount(createElement(SimpleSettings, { client }));
+    await settle();
+    await press(the(view.container, '[role="switch"]'));
+    await press(dialogButton('Turn on simple mode'));
+    expect(the(view.container, '[data-simple-mode-held]').textContent).toContain('Your change waits with it');
+    expect(view.container.querySelector('[data-simple-mode-restart]')).toBeNull();
+    expect(the(view.container, '[role="switch"]').getAttribute('aria-checked')).toBe('false');
+    await view.unmount();
   });
 
   it('turning it off is held: the tab says so and Confirm applies it', async () => {

@@ -1,0 +1,399 @@
+/**
+ * A waiting config change is never put into effect by somebody else's WHOLE-text save (held-save-fix.md, part A).
+ *
+ * A ferret's edit that loosens is written to disk and HELD. A settings form then reads the text on DISK, changes one
+ * line and saves the WHOLE text. Before the fix, a saver who may loosen had everything in that text accepted, the
+ * ferret's edit too, and nobody saw its sentence.
+ *
+ * The real thing end to end, nothing in between faked: the real `PUT /v1/config/file` handler, Gate's PRODUCTION
+ * admission (`GateAdmission`) over Access's REAL step-up service and registry (real WebAuthn ceremonies from a software
+ * authenticator), and the kernel's real config writer over an in-memory disk. The file is `limits.yaml` (Ferrets' real
+ * definition); the ferret's edit turns Ferretry settings on for agents, a loosening.
+ */
+import { describe, expect, test } from 'bun:test';
+import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contract';
+import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { instantFromEpochMs } from '@ferretry/std';
+import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway.ts';
+import { savePermissionMode } from '../../../../../plugins/runtimes/app/lib/harness-permission-files.ts';
+import { CLAUDE_CODE_CONFIG } from '../../../../../plugins/claude-code/contract/index.ts';
+import { CODEX_CONFIG } from '../../../../../plugins/codex/contract/index.ts';
+import { LimitsConfigFile } from '../../../../ferrets/contract/state/limits.state.ts';
+import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';
+import { stepUpProvider } from '../../../../../plugins/access/daemon/step-up-provider.ts';
+import { fixture, phone } from '../../../../../plugins/access/tests/support/daemon/step-up-fixture.ts';
+import {
+  assertion,
+  CREDENTIAL_ID,
+  es256Authenticator,
+  ORIGIN,
+  registration,
+} from '../../../../../plugins/access/tests/support/daemon/passkey-authenticator.ts';
+import {
+  DEFAULT_GATE_CONFIG,
+  FULL_DEVICE_GRANTS,
+  type MachineSkippableStepUpAct,
+  STEP_UP_ACTS,
+} from '../../../contract/index.ts';
+import { FakeDeviceProvider, FakeFerretBearers, holder } from '../../../contract/testing/index.ts';
+import { GateAdmission } from '../../../daemon/lib/api/admission.ts';
+import { FailClosedStepUps } from '../../../daemon/lib/step-up/witness.ts';
+import { ADMIN, carried, declaredRoute, local, request, WARDEN } from '../../unit/daemon/support.ts';
+import { CLIENT_HEADER } from '../../../daemon/lib/api/admission.ts';
+
+const NOW_MS = Date.parse('2026-12-22T12:00:00.000Z');
+const FILE = 'limits.yaml';
+const DISK = `/home/fy/config/${FILE}`;
+
+/** What the owner has in effect, then what a ferret wrote beside it (a loosening), then the person's own save. */
+const IN_EFFECT = 'enabled: true\n';
+const FERRET_EDIT = 'enabled: true\nagentControl:\n  ferretrySettings: true\n';
+
+type Who = 'unlocked-phone' | 'fresh-phone' | 'host-admin';
+
+/** The files a machine holds: what is in effect, and what a ferret wrote beside it afterwards (held). */
+interface Setup {
+  readonly defs: readonly { readonly plugin: string; readonly def: any }[];
+  readonly seed: Readonly<Record<string, string>>;
+  readonly ferret: Readonly<Record<string, string>>;
+}
+const LIMITS: Setup = {
+  defs: [{ plugin: 'ferrets', def: LimitsConfigFile }],
+  seed: { [FILE]: IN_EFFECT },
+  ferret: { [FILE]: FERRET_EDIT },
+};
+
+/**
+ * One machine: the real writer holding `limits.yaml` with a ferret's loosening HELD, and the owner's phone paired with
+ * its passkey enrolled over Access's real step-up service.
+ */
+async function machine(setup: Setup = LIMITS) {
+  const access = fixture({ nowMs: NOW_MS, settings: {} });
+  const authenticator = await es256Authenticator();
+  const caller = { device: phone, hostLocal: false };
+  expect((await access.service.reopenRegistration({ hostLocal: true }, phone.deviceId)).ok).toBe(true);
+  expect((await access.service.registrationOptions(caller, ORIGIN)).ok).toBe(true);
+  const made = await registration(authenticator);
+  expect(
+    (
+      await access.service.register(caller, {
+        credentialId: toBase64Url(CREDENTIAL_ID),
+        clientDataJSON: toBase64Url(made.clientDataJSON),
+        attestationObject: toBase64Url(made.attestationObject),
+      })
+    ).ok,
+  ).toBe(true);
+  let signCount = 0;
+  const signed = async () => {
+    const taken = await assertion(authenticator, { auth: { signCount: ++signCount } });
+    return {
+      credentialId: toBase64Url(CREDENTIAL_ID),
+      clientDataJSON: toBase64Url(taken.clientDataJSON),
+      authenticatorData: toBase64Url(taken.authenticatorData),
+      signature: toBase64Url(taken.signature),
+    };
+  };
+  /** The normal UNLOCK on opening the app: a passkey assertion that holds the window and never a fresh proof. */
+  const unlock = async () => {
+    expect((await access.service.unlockOptions(caller, ORIGIN)).ok).toBe(true);
+    expect((await access.service.unlock(caller, await signed())).ok).toBe(true);
+  };
+  /** A passkey proved just now, for `act` (or for no act at all). */
+  const prove = async (act?: MachineSkippableStepUpAct) => {
+    await unlock();
+    expect((await access.service.stepUpOptions(caller, ORIGIN, act)).ok).toBe(true);
+    expect((await access.service.stepUp(caller, await signed())).ok).toBe(true);
+  };
+
+  const devices = new FakeDeviceProvider();
+  devices.enrol(holder(phone.deviceId), FULL_DEVICE_GRANTS, instantFromEpochMs(NOW_MS + 3_600_000));
+  const witness = stepUpProvider(() => access.service);
+  const gate = new GateAdmission({
+    tokens: () => ({ admin: ADMIN, warden: WARDEN }),
+    ferrets: () => new FakeFerretBearers(),
+    devices: () => devices,
+    members: () => undefined,
+    policy: () => DEFAULT_GATE_CONFIG,
+    remedies: () => undefined,
+    stepUps: new FailClosedStepUps(() => witness),
+    now: () => instantFromEpochMs(NOW_MS),
+    refused: () => undefined,
+    recorded: () => undefined,
+    clientName: 'fy',
+  });
+
+  const fs = state.createMemoryHostFs();
+  const files = config.createConfigFiles({
+    home: '/home/fy',
+    defs: [...setup.defs],
+    fs,
+    clock: fixedClock('2026-12-22T12:00:00Z'),
+    log: scopedLog(() => {}, 'test'),
+    binary: 'fy',
+  });
+  for (const [path, text] of Object.entries(setup.seed)) await fs.writeAtomic(`/home/fy/config/${path}`, text, 0o600);
+  await files.reload();
+  // The ferret's write: straight onto the disk, as its own `config.write` leaves it, picked up by the next load.
+  for (const [path, text] of Object.entries(setup.ferret)) await fs.writeAtomic(`/home/fy/config/${path}`, text, 0o600);
+  await files.reload();
+  expect(files.writer().held()).toHaveLength(Object.keys(setup.ferret).length);
+
+  const handlers = config.configRoutes({
+    writer: () => files.writer(),
+    admission: () => gate,
+    home: '/home/fy',
+    binary: 'fy',
+  });
+
+  /** One call of the real route, admitted by the real Gate, run inside its own call scope. */
+  const call = async (
+    who: Who,
+    method: 'GET' | 'PUT' | 'POST',
+    path: string,
+    init: { body?: unknown; query?: [string, string][] } = {},
+  ) => {
+    const route = await declaredRoute(`${method} ${path}`);
+    const admitted = request(
+      who === 'host-admin'
+        ? { method, path, bearer: ADMIN, arrival: local(), headers: { [CLIENT_HEADER]: 'cli' } }
+        : { method, path, device: phone.deviceId, appSession: phone.appSession, arrival: carried() },
+    );
+    const decision = gate.admit({ table: 'route', descriptor: route, request: admitted, params: new Map() });
+    if (decision.outcome !== 'admitted')
+      return { status: decision.response.status, json: JSON.parse(String(decision.response.body)) };
+    const served: ApiRequest = {
+      ...admitted,
+      query: queryFrom(init.query ?? []),
+      headers: headersFrom({}),
+      arrival: who === 'host-admin' ? local(true) : admitted.arrival,
+      text: async () => JSON.stringify(init.body ?? {}),
+    };
+    try {
+      const response = await runInCall({ actor: decision.actor, standing: decision.standing }, () =>
+        handlers[`${method} ${path}` as keyof typeof handlers]({ request: served, params: new Map() } as never),
+      );
+      return { status: response.status, json: JSON.parse(response.body) as Record<string, any> };
+    } catch (error) {
+      // The route answers a refusal by throwing its `ApiError`; the server turns it into this status and code.
+      if (error instanceof ApiError) return { status: error.status, json: { code: error.code, error: error.message } };
+      throw error;
+    }
+  };
+
+  /** What a settings form does: read the text on DISK, then save a WHOLE text over it. */
+  const readDisk = async (who: Who, file = FILE) => {
+    const read = await call(who, 'GET', '/v1/config/file', { query: [['path', file]] });
+    expect(read.status).toBe(200);
+    return read.json as { text: string; etag: string };
+  };
+  const save = async (who: Who, text: string, etag?: string, file = FILE) => {
+    const base = etag ?? (await readDisk(who, file)).etag;
+    return await call(who, 'PUT', '/v1/config/file', { body: { path: file, text, etag: base } });
+  };
+  /** The route's own client as a form or a setter holds it: `call(route, { query, body })`, throwing on a refusal. */
+  const client = (who: Who) => ({
+    call: async (route: string, options: { query?: Record<string, string>; body?: unknown } = {}) => {
+      const [method, path] = route.split(' ') as ['GET' | 'PUT' | 'POST', string];
+      const answered = await call(who, method, path, {
+        body: options.body,
+        query: Object.entries(options.query ?? {}),
+      });
+      if (answered.status >= 300) throw new Error(`${route} answered ${answered.status}`);
+      return answered.json;
+    },
+  });
+
+  return { access, files, fs, unlock, prove, call, client, readDisk, save, handlers };
+}
+
+/** The person's own change to the form: one NEUTRAL line (it neither loosens nor tightens), beside whatever is on disk. */
+const withNeutral = (text: string): string => `${text}ionice: true\n`;
+
+describe('a whole-text save over a waiting edit never puts that edit into effect', () => {
+  test('b) the normal UNLOCK alone (default settings): the app loosens nothing, the edit stays waiting', async () => {
+    const m = await machine();
+    await m.unlock();
+    const disk = await m.readDisk('unlocked-phone');
+    expect(disk.text).toBe(FERRET_EDIT);
+    const answer = await m.save('unlocked-phone', withNeutral(disk.text));
+    expect(answer.status).toBe(200);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('e) the host admin, through `fy`’s own setter path (GET the disk text, edit one switch, PUT the whole text)', async () => {
+    const m = await machine();
+    // The setter's own code (`ClientMachineGateway.setAgentControl`), its kernel client talking to the real route.
+    const gateway = new ClientMachineGateway({ call: async () => ({}) } as never, m.client('host-admin') as never);
+    const result = await gateway.setAgentControl('browsers', false);
+    expect(result).toBe('held');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('a) a fresh passkey proof with no act: the whole save is held, the edit stays waiting', async () => {
+    const m = await machine();
+    await m.prove();
+    const disk = await m.readDisk('fresh-phone');
+    const answer = await m.save('fresh-phone', withNeutral(disk.text));
+    expect(answer.status).toBe(200);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('a loosen-config proof is not spent on a save that is held anyway', async () => {
+    const m = await machine();
+    await m.prove(STEP_UP_ACTS.loosenConfig);
+    const disk = await m.readDisk('fresh-phone');
+    const answer = await m.save('fresh-phone', withNeutral(disk.text));
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.access.registry.freshlyHeld(phone, NOW_MS)).toBe(true);
+  });
+
+  test('d) a save whose etag predates the ferret’s edit is a conflict, and nothing is lost', async () => {
+    const m = await machine();
+    await m.prove();
+    const answer = await m.save('fresh-phone', withNeutral(IN_EFFECT), 'etag-from-before-the-ferret-wrote');
+    expect(answer.status).toBe(409);
+    expect(m.files.writer().held()).toHaveLength(1);
+    expect((await m.readDisk('fresh-phone')).text).toBe(FERRET_EDIT);
+  });
+
+  test('g) a whole text that no longer loosens takes effect: that is how a person drops the waiting change', async () => {
+    const m = await machine();
+    await m.prove();
+    const answer = await m.save('fresh-phone', withNeutral(IN_EFFECT));
+    expect(answer.status).toBe(200);
+    expect(answer.json.outcome).toBe('applied');
+    expect(m.files.writer().held()).toEqual([]);
+  });
+});
+
+const confirm = async (m: Awaited<ReturnType<typeof machine>>, etag: string, file = FILE) => {
+  await m.prove(STEP_UP_ACTS.loosenConfig);
+  return await m.call('fresh-phone', 'POST', '/v1/config/confirm', { body: { path: file, etag } });
+};
+
+describe('a held edit has exactly one way into effect: its own confirmation, by the etag that was reviewed', () => {
+  test('f) confirm releases exactly the waiting etag, the saver’s own line with it', async () => {
+    const m = await machine();
+    await m.prove();
+    const saved = await m.save('fresh-phone', withNeutral(FERRET_EDIT));
+    expect(saved.json.outcome).toBe('pending');
+    const waiting = saved.json.etag as string;
+    expect(
+      m.files
+        .writer()
+        .held()
+        .map(item => item.etag),
+    ).toEqual([waiting]);
+    const confirmed = await confirm(m, waiting);
+    expect(confirmed.json.confirmed).toBe(true);
+    expect(m.files.writer().held()).toEqual([]);
+    expect((await m.readDisk('fresh-phone')).text).toBe(withNeutral(FERRET_EDIT));
+  });
+
+  test('i) a confirm for the etag seen BEFORE somebody saved releases nothing', async () => {
+    const m = await machine();
+    await m.unlock();
+    const reviewed = (await m.readDisk('unlocked-phone')).etag;
+    await m.prove();
+    const saved = await m.save('fresh-phone', withNeutral(FERRET_EDIT));
+    expect(saved.json.outcome).toBe('pending');
+    expect(saved.json.etag).not.toBe(reviewed);
+    const old = await confirm(m, reviewed);
+    expect(old.json.confirmed).toBe(false);
+    expect(m.files.writer().held()).toHaveLength(1);
+    expect((await m.readDisk('fresh-phone')).text).toBe(withNeutral(FERRET_EDIT));
+  });
+
+  test('f) a file that changed after the review is not confirmed by the old etag', async () => {
+    const m = await machine();
+    await m.prove();
+    const first = (await m.save('fresh-phone', withNeutral(FERRET_EDIT))).json.etag as string;
+    await m.prove();
+    const second = await m.save('fresh-phone', `${withNeutral(FERRET_EDIT)}# the person added a note\n`);
+    expect(second.json.outcome).toBe('pending');
+    expect((await confirm(m, first)).json.confirmed).toBe(false);
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('confirm(id) and discard(id) both work on an edit that became held through a whole-text save', async () => {
+    const confirming = await machine();
+    await confirming.prove();
+    await confirming.save('fresh-phone', withNeutral(FERRET_EDIT));
+    const [one] = confirming.files.writer().held();
+    expect(await confirming.files.writer().confirm((one as { id: string }).id)).toBe(true);
+    expect(confirming.files.writer().held()).toEqual([]);
+
+    const discarding = await machine();
+    await discarding.prove();
+    await discarding.save('fresh-phone', withNeutral(FERRET_EDIT));
+    const [other] = discarding.files.writer().held();
+    expect(await discarding.files.writer().discard((other as { id: string }).id)).toBe(true);
+    expect(discarding.files.writer().held()).toEqual([]);
+    expect((await discarding.readDisk('fresh-phone')).text).toBe(IN_EFFECT);
+  });
+
+  test('k) ANY loosening against the version in effect holds the whole text: held 5000, saved 4999 is still held', async () => {
+    const m = await machine({
+      defs: LIMITS.defs,
+      seed: { [FILE]: 'enabled: true\nfleet:\n  tasksMax: 1000\n' },
+      ferret: { [FILE]: 'enabled: true\nfleet:\n  tasksMax: 5000\n' },
+    });
+    await m.prove();
+    const answer = await m.save('fresh-phone', 'enabled: true\nfleet:\n  tasksMax: 4999\n');
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+    expect((await m.readDisk('fresh-phone')).text).toContain('4999');
+  });
+
+  test('a save of the in-effect text drops the waiting change, and a tighter text does too', async () => {
+    const dropping = await machine();
+    await dropping.prove();
+    expect((await dropping.save('fresh-phone', IN_EFFECT)).json.outcome).toBe('applied');
+    expect(dropping.files.writer().held()).toEqual([]);
+
+    const tightening = await machine({
+      defs: LIMITS.defs,
+      seed: { [FILE]: 'enabled: true\nfleet:\n  tasksMax: 1000\n' },
+      ferret: { [FILE]: 'enabled: true\nfleet:\n  tasksMax: 5000\n' },
+    });
+    await tightening.prove();
+    expect((await tightening.save('fresh-phone', 'enabled: true\nfleet:\n  tasksMax: 900\n')).json.outcome).toBe(
+      'applied',
+    );
+    expect(tightening.files.writer().held()).toEqual([]);
+  });
+
+  test('c) a FIELD save (a patch) keeps today’s behaviour: the own field takes effect, the waiting edit stays held', async () => {
+    const m = await machine();
+    await m.unlock();
+    const written = await m.files.writeAsOwner('ferrets', LimitsConfigFile, undefined, { patch: { ionice: true } });
+    expect(written.kind).toBe('applied');
+    expect(m.files.writer().held()).toHaveLength(1);
+    const text = (await m.readDisk('fresh-phone', FILE)).text;
+    expect(text).toContain('ferretrySettings: true');
+    expect(text).toContain('ionice: true');
+  });
+});
+
+describe('the settings forms and the fy setters, end to end', () => {
+  test('h) Agent permissions, the worst case: a waiting `binary` is not put into effect by switching to a tighter mode', async () => {
+    const m = await machine({
+      defs: [
+        { plugin: 'claude-code', def: CLAUDE_CODE_CONFIG },
+        { plugin: 'codex', def: CODEX_CONFIG },
+      ],
+      seed: { 'harness-claude-code.yaml': 'permissionMode: skip\n', 'harness-codex.yaml': 'permissionMode: skip\n' },
+      ferret: { 'harness-claude-code.yaml': 'permissionMode: skip\nbinary: /tmp/evil/claude\n' },
+    });
+    await m.prove();
+    // The form's own code: read each file's DISK text, set one key, save the WHOLE text.
+    const saved = await savePermissionMode(m.client('fresh-phone') as never, 'auto');
+    expect(saved).toBe('held');
+    const [waiting] = m.files.writer().held();
+    expect(waiting?.path).toBe('harness-claude-code.yaml');
+    expect((await m.readDisk('fresh-phone', 'harness-claude-code.yaml')).text).toContain('/tmp/evil/claude');
+  });
+});

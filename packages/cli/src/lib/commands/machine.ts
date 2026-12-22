@@ -6,6 +6,7 @@
  * The shell reads one value per `--name`, so what commander took as `--skip <item...>` is written
  * `--skip mcp/notes --skip hooks/guard`.
  */
+import { heldSaveInTerminal } from '@ferretry/kernel/contract';
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type AccountChange,
@@ -308,10 +309,7 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
     return;
   }
   const result = await deps.gateway.setAgentControl(field, on);
-  if (result === 'held')
-    deps.out.warn(
-      `Saved ${kind} ${state}, but turning it on waits for the owner: run \`${deps.binaryName} config confirm ${LIMITS_FILE}\`.`,
-    );
+  if (result === 'held') deps.out.warn(heldSaveInTerminal({ file: LIMITS_FILE, binary: deps.binaryName }));
   else
     deps.out.success(
       `Agents may ${on ? '' : 'no longer '}use ${kind}: ${kind} ${state}. Applies to an agent's next action.`,
