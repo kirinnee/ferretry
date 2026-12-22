@@ -392,8 +392,10 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
       expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
     });
 
+  // Alone, never beside another case: `ferretWorld`'s own afterEach removes EVERY service home it made, so a case that ended
+  // would delete the home of the one still running.
   for (const kind of ['start', 'resume'] as const)
-    test.concurrent(`a ferret ${kind} racing the Git move is refused before it can launch`, async () => {
+    test.serial(`a ferret ${kind} racing the Git move is refused before it can launch`, async () => {
       const fleet = await ferretWorld();
       const w = await fixture(`project-move-${kind}-race`, fleet.service);
       let id: string | undefined;

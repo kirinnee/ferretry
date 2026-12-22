@@ -111,7 +111,9 @@ test('a test daemon is gone within seconds of its test process being killed with
   // Booted and serving before its parent dies (its run file is written once it listens), so what is proved is a RUNNING
   // daemon dying, not one that never started.
   const serving = Date.now() + 30_000;
-  while (!existsSync(join(root, 'fy-home', 'run', 'daemon.json')) && Date.now() < serving) await Bun.sleep(50);
+  const runFile = join(root, 'fy-home', 'run', 'daemon.json');
+  while (!existsSync(runFile) && Date.now() < serving) await Bun.sleep(50);
+  expect(existsSync(runFile)).toBe(true);
   expect(alive()).toBe(true);
   parent.kill('SIGKILL');
   await parent.exited;

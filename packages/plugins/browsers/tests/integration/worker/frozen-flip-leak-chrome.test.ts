@@ -188,22 +188,14 @@ for (const trigger of ['resize', 'join'] as const) {
       const second = (v: { dataBase64: string }) => frames.push(v.dataBase64);
       if (trigger === 'join') await client.startScreencast(id, { width: 800, height: 600 }, second);
       else await client.resize(id, { width: 790 - (round % 5), height: 590 });
-      // Wait for what must be judged: a frame drawn after the flip (white page), then until the cast goes quiet.
+      // Wait for what must be judged: a frame drawn after the flip (white page), then everything the worker may still send of it.
       await waitFor(async () => {
         for (const f of frames) if ((await readFlip(f)).white) return true;
         return false;
       }, 'a frame drawn after the flip');
-      let seen = -1;
-      await waitFor(
-        async () => {
-          const stable = seen === frames.length;
-          seen = frames.length;
-          if (!stable) await Bun.sleep(200);
-          return stable;
-        },
-        'the cast to go quiet',
-        { every: 0 },
-      );
+      // A real wait on purpose: the worker confirms a sharp frame 1 s later and reconciles after 2 s (sharp-settle.ts), so a cast
+      // that is quiet for a moment is not done, and a late unmasked frame is the leak this test is for.
+      await Bun.sleep(2_500);
       await client.stopScreencast(id, second);
       for (const f of frames) if (await unmaskedAfterFlip(f)) leaks++;
       await client.stopScreencast(id, viewer);

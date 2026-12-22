@@ -10,7 +10,7 @@ import should from 'should';
 import { AFTER_KEY, KEY_BODY_MARK, privateKeyShapes } from './redact-private-keys.ts';
 import { s25Shapes } from '../../support/s25-shapes.ts';
 import { axesOf, blockingSample, unreadAxisValues } from '../../support/blocking-sample.ts';
-import { HIDDEN, shownForOnce as shownFor } from './redact-support.ts';
+import { HIDDEN, shownFor as readNow, shownForOnce as shownFor } from './redact-support.ts';
 
 describe('component text redaction', () => {
   it('keeps Git SHA-1/SHA-256 ids readable, while a credential name still masks the same value', () => {
@@ -1485,7 +1485,8 @@ describe('the redaction guarantees', () => {
   for (const [label, shape] of s25Shapes) {
     it(`S25 every shape rule reads a long run of any shape the same way each time: ${label}`, () => {
       const text = shape(3_000);
-      should(shownFor(text)).deepEqual(shownFor(text));
+      // Read for real both times: the remembered answer would be compared with itself.
+      should(readNow(text)).deepEqual(readNow(text));
     });
   }
 });

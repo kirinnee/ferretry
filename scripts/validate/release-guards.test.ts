@@ -1271,7 +1271,6 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
   });
 
   test('a token secret read in no job at all fails the check instead of passing it vacuously', async () => {
-    // Every job of the file changes at once, so this fixture has a gate run of its own.
     const result = await gate(
       checkout(p => edit(p('.github/workflows/pwa-pages.yaml'), /secrets\.CLOUDFLARE_/gu, 'secrets.RENAMED_')),
     );
