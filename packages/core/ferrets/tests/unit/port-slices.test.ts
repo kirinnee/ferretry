@@ -155,6 +155,8 @@ interface FerretsApiAtBase {
   readonly tailProcess?: TailApi['tailProcess'];
   readonly tailHost?: TailApi['tailHost'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
+  archivedFerrets?(): readonly FerretId[] | undefined;
+  foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
