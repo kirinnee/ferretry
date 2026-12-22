@@ -354,11 +354,15 @@ jobs:
   # "nothing to check" for any other base, so a `main` pull request passes in seconds. They had no caller after
   # `one-folder.yaml` was deleted (task I39); the node proofs on the test servers run the same script, and this job runs it
   # on the final train root. On the full set's events (a perf-scope event, pull requests only), on GitHub's free runner, and
-  # BLOCKING: Full CI needs it and `full-status.sh` requires its success on a pull request. The body is event DATA, passed
+  # BLOCKING except on a train head (see `continue-on-error`): Full CI needs it and `full-status.sh` requires its success. The body is event DATA, passed
   # through the environment and a file, never interpolated into a script. A body fixed afterwards counts on the next push or
   # reopen: an `edited` run starts no job (a rerun replays the old payload).
   folder:
     name: Folder Checks
+    # ADVISORY ON A TRAIN: the rules are about one feature in one folder, and a train root joins many teams, so it can never
+    # name one home. There the job reports (its log is the list each team follows up) and does not fail Full CI. The rule
+    # BINDS on each node, where the same script runs as part of the node proof, and on every other pull request.
+    continue-on-error: ${{ startsWith(github.event.pull_request.head.ref, 'train/') }}
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && github.event_name == 'pull_request' && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) }}
     timeout-minutes: 10
     permissions:
