@@ -1554,6 +1554,7 @@
   .fy-board .fy-board__view,
   .fy-board[data-phone] .fy-board__view,
   :root .fy-board[data-phone] .fy-board-filters__toggle,
+  :root .fy-board[data-phone] .fy-board-filters__clear,
   :root .fy-board[data-phone] .fy-board-count,
   :root .fy-board[data-phone] .fy-board-counts__closed,
   :root .fy-board[data-phone] .fy-board-phone__chip,
@@ -1563,6 +1564,7 @@
   }
   .fy-board .fy-board__view::after,
   :root .fy-board[data-phone] .fy-board-filters__toggle::after,
+  :root .fy-board[data-phone] .fy-board-filters__clear::after,
   :root .fy-board[data-phone] .fy-board-count::after,
   :root .fy-board[data-phone] .fy-board-counts__closed::after,
   :root .fy-board[data-phone] .fy-board-phone__chip::after {
