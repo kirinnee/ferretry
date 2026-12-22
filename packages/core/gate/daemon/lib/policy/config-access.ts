@@ -49,6 +49,7 @@ const refuse = (response: ApiResponse): ConfigAccessVerdict => ({ allowed: false
  *   verdict says whether this call may put a loosening into effect (`mayLoosen`: somebody at this machine). A governed
  *   caller gets `claimLoosening` instead, which the writer asks ONLY when the text really loosens and which takes the
  *   one passkey proof atomically (G126: of two requests admitted on one proof exactly one loosens).
+ * - `discard`: the same asks as `confirm` and never an agent, but no passkey of its own: it only tightens.
  * - `confirm`: the same asks, and — from a governed device — a passkey that already existed when the request was
  *   admitted (`loosen-config`), which is CLAIMED here, atomically, never read from the admission snapshot (so a confirm that finds nothing still used
  *   its proof — stricter than the snapshot-and-spend it replaces).
@@ -79,7 +80,9 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
         403,
         act === 'write'
           ? `only a person may use PUT /v1/config/file; a ferret writes a config file with config_write, where the owner turned "Ferretry settings" on`
-          : 'an agent cannot confirm a configuration change; the owner confirms it',
+          : act === 'discard'
+            ? 'an agent cannot discard a held configuration change; the owner decides'
+            : 'an agent cannot confirm a configuration change; the owner confirms it',
         act === 'write' ? OWNER_ONLY_CODE : 'forbidden',
       ),
     );
@@ -115,6 +118,8 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
   if (path === ACCOUNT_DEFAULTS_FILE && !governance.governed) {
     // The host admin has no passkey to prove: it may write the file (a line it adds waits), never put a default into effect.
     if (act === 'write') return { allowed: true, mayLoosen: false };
+    // Dropping a held default only tightens, so it needs no passkey.
+    if (act === 'discard') return { allowed: true };
     return refuse(
       errorResponse(
         403,
@@ -127,7 +132,8 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
     return governance.governed
       ? { allowed: true, mayLoosen: false, claimLoosening: () => claimLooseningProof(standing) }
       : { allowed: true, mayLoosen: true };
-  if (governance.governed && !claimLooseningProof(standing))
+  // A discard only tightens (the version in effect stays), so it is the owner's act without a passkey of its own.
+  if (act === 'confirm' && governance.governed && !claimLooseningProof(standing))
     return refuse(
       stepUpRefusal(`putting this change to ${path} into effect needs a passkey confirmation for it`, capability, true),
     );

@@ -16,7 +16,6 @@
  */
 
 import type { BrowserAction, BrowserStatus } from '../../../contract/wire/browser.ts';
-import { Monitor } from 'lucide-react';
 import type {
   FormEvent,
   ClipboardEvent as ReactClipboardEvent,
@@ -40,6 +39,7 @@ import {
   remoteViewportForContainer,
 } from '../../lib/remote-browser.ts';
 import { BrowserChallengeBanner, shownChallenge } from './browser-challenge-banner.tsx';
+import { REMOTE_BROWSER_COVER_BUTTON, RemoteBrowserCover } from './remote-browser-cover.tsx';
 import {
   type RemoteBrowserConnection,
   RemoteBrowserControls,
@@ -110,8 +110,8 @@ const displayConnection = (state: RemoteBrowserDisplayState): RemoteBrowserConne
     ? 'connecting'
     : state === 'live' || state === 'stalled'
       ? 'connected'
-      : state === 'disconnected'
-        ? 'disconnected'
+      : state === 'disconnected' || state === 'stopped'
+        ? state
         : 'detached';
 
 /** True for a key a virtual keyboard commits as text rather than as a keystroke. */
@@ -215,7 +215,7 @@ export function RemoteBrowserPane({
   // The app's one keyboard signal (`<html data-keyboard>`, written from the visual viewport on a phone-like screen only), so
   // a shorter desktop window is never mistaken for a keyboard, and a keyboard already open when this pane mounts is one.
   const keyboardOpen = useKeyboardOpen();
-  const { status, error, busy, needsPasskey, runAction, reportError, clearError } = useRemoteBrowser({
+  const { status, error, busy, needsPasskey, runAction, reloadPicture, reportError, clearError } = useRemoteBrowser({
     daemon,
     scope,
     isActive,
@@ -537,6 +537,7 @@ export function RemoteBrowserPane({
           fit={fit}
           showHeader={false}
           onDisplayStateChange={setDisplayState}
+          onReloadPicture={reloadPicture}
           onHumanActivity={onHumanActivity}
           onTouchInputFocus={() => textInputRef.current?.focus({ preventScroll: true })}
           socketFactory={socketFactory}
@@ -553,52 +554,46 @@ export function RemoteBrowserPane({
           </div>
         )}
         {!running && (
-          <div
-            className={`absolute inset-0 flex items-center justify-center bg-code-bg px-panel text-center ${waitingForPasskey ? '' : 'pointer-events-none'}`}
+          <RemoteBrowserCover
+            failed={unavailableReason !== null}
+            pressable={waitingForPasskey}
             data-browser-unavailable={
               waitingForPasskey ? 'passkey' : unheard ? 'checking' : unavailableReason === null ? 'stopped' : 'error'
             }
           >
-            <div className="max-w-xs">
-              <Monitor
-                size={30}
-                aria-hidden="true"
-                className={`mx-auto ${unavailableReason === null ? 'text-muted' : 'text-err'}`}
-              />
-              {waitingForPasskey ? (
-                <>
-                  <p className="mb-0 mt-3 text-ui font-medium text-fg">Confirm it’s you to use the browser</p>
-                  <p className="mb-0 mt-1 text-meta leading-base text-muted">
-                    This machine asks for your passkey before this device can show or drive its browser. Nothing is
-                    stopped.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => runAction({ action: 'start' })}
-                    className="mt-3 min-h-[44px] rounded-control border border-border bg-surface px-3 text-ui font-medium text-fg hover:bg-accent-soft disabled:opacity-60"
-                  >
-                    Confirm with passkey
-                  </button>
-                </>
-              ) : unheard ? (
-                <p className="mb-0 mt-3 text-ui font-medium text-muted">Checking the browser…</p>
-              ) : unavailableReason === null ? (
-                <>
-                  <p className="mb-0 mt-3 text-ui font-medium text-fg">Browser is stopped</p>
-                  <p className="mb-0 mt-1 text-meta leading-base text-muted">
-                    Start it here or run <code>fy browser start --session {scope.sessionId}</code>. Login state remains
-                    in the persistent profile.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="mb-0 mt-3 text-ui font-medium text-err">Browser unavailable</p>
-                  <p className="mb-0 mt-1 break-words text-meta leading-base text-err">{unavailableReason}</p>
-                </>
-              )}
-            </div>
-          </div>
+            {waitingForPasskey ? (
+              <>
+                <p className="mb-0 mt-3 text-ui font-medium text-fg">Confirm it’s you to use the browser</p>
+                <p className="mb-0 mt-1 text-meta leading-base text-muted">
+                  This machine asks for your passkey before this device can show or drive its browser. Nothing is
+                  stopped.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runAction({ action: 'start' })}
+                  className={REMOTE_BROWSER_COVER_BUTTON}
+                >
+                  Confirm with passkey
+                </button>
+              </>
+            ) : unheard ? (
+              <p className="mb-0 mt-3 text-ui font-medium text-muted">Checking the browser…</p>
+            ) : unavailableReason === null ? (
+              <>
+                <p className="mb-0 mt-3 text-ui font-medium text-fg">Browser is stopped</p>
+                <p className="mb-0 mt-1 text-meta leading-base text-muted">
+                  Start it here or run <code>fy browser start --session {scope.sessionId}</code>. Login state remains in
+                  the persistent profile.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mb-0 mt-3 text-ui font-medium text-err">Browser unavailable</p>
+                <p className="mb-0 mt-1 break-words text-meta leading-base text-err">{unavailableReason}</p>
+              </>
+            )}
+          </RemoteBrowserCover>
         )}
       </div>
       {!hosted && <RemoteBrowserGovernor status={status} />}

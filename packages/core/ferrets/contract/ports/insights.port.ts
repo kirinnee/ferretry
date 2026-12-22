@@ -127,4 +127,18 @@ export interface InsightsApi {
    * their state now (see {@link FerretPaneLimit}). A reader that wants them by login aggregates them (Usage owns that).
    */
   paneLimits?(): Promise<readonly FerretPaneLimit[]>;
+  /**
+   * Additive (Usage reads it): the ids of the ferrets the archive took out of the live list and a purge has not removed
+   * (docs/session-archive.md), the one archived last first, from the lineage index IN MEMORY: no disk walk, one sort of the ids.
+   * `undefined` when the index is not known yet (still loading, or it could not be read): that is never an empty archive, so a
+   * reader must decide nothing about a session it cannot find in the live list. A Ferrets that keeps none reads as no archive.
+   */
+  archivedFerrets?(): readonly FerretId[] | undefined;
+  /**
+   * Additive (Usage reads it): of these ferrets, the ones whose folder is REALLY gone — a purge that finished, or an id this
+   * machine holds no record of at all. A ferret the index knows and has not purged is not in the answer, whatever its record says
+   * (a record that could not be loaded at boot is still a folder on disk). `undefined` is "no answer" (the index is not read yet):
+   * a reader keeps what it holds. Only ids a reader is about to forget are asked, so the read is bounded by that list.
+   */
+  foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
 }

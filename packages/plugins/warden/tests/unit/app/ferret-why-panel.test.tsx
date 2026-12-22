@@ -2,7 +2,7 @@
  * The `ferret-why` panel on `ferret.toolbar` (Surfaces S4): a stopped ferret says who stopped it, a running one says its
  * ladder step, anything else draws nothing. Mounted through the built half over a scripted daemon client.
  */
-import { interact, type Mounted, mount } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createElement, Suspense } from 'react';
@@ -10,6 +10,11 @@ import app from '../../../app/index.ts';
 import { readFerretWhy } from '../../../app/features/warden/use-ferret-why.ts';
 import manifest from '../../../manifest.ts';
 import { wardenStatus } from '../../support/app/warden.ts';
+
+// The panel is a lazy chunk and `draw` below waits a fixed number of turns for it: load it here, once, so a first load on a busy
+// machine is not what a test waits on.
+ensureDom();
+await import('../../../app/views/warden-ferret.tsx');
 
 const MINE = 'mvuc7tsf-0c3d50df';
 const OTHER = 'mvuc7tsg-11111111';

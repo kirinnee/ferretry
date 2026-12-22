@@ -26,7 +26,12 @@ export function RequestsPlace({
   const rows = requestsOf(open.list.rows);
   return (
     <section aria-label="Requests" className="fy-places__section" data-place-body="requests">
-      <PlaceStatus empty="No Requests. Nothing is stopped, waiting on you." list={open.list} none={rows.length === 0} />
+      <PlaceStatus
+        empty="No Requests. Nothing is stopped, waiting on you."
+        list={open.list}
+        none={rows.length === 0}
+        pose="sit"
+      />
       <ul className="fy-asks__rows">
         {rows.map(row => (
           <li className="fy-ask-row fy-request-row" data-ask={row.id} key={row.id}>

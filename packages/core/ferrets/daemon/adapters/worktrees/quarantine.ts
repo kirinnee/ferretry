@@ -84,13 +84,12 @@ export async function removeQuarantinedCheckout(
   entry: ManagedWorktree,
   expected: WorktreeRemovalIdentity,
   recordRemovalIdentity?: RecordRemovalIdentity,
-  expectedLock?: string,
 ): Promise<WorktreeRemovalIdentity> {
   const quarantine = quarantinePath(entry);
   const result = await files.removeTree(
     quarantine,
     expected.checkout,
-    async () => await verifyRemovalMetadata(files, entry, expected, true, false, expectedLock),
+    async () => await verifyRemovalMetadata(files, entry, expected, true, false),
   );
   if (result !== 'deleted' || (await files.type(quarantine)) !== 'missing') throw missingRemovalProof();
   const completed = { ...expected, checkoutRemoved: true as const };

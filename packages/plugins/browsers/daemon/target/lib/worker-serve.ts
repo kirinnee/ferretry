@@ -1,8 +1,8 @@
-import { InputTargetFactsSchema } from '@ferretry/core-vault/contract';
 import { type PushNumberPage, readPushNumber } from '../../challenges/push-number-read.ts';
 import { CAPTCHA_KINDS, type CaptchaKind, injectCaptchaToken, probeCaptcha } from '../../challenges/solver-page.ts';
 import {
   BROWSER_INPUT_WORKER_METHODS,
+  BrowserInputFactsSchema,
   type BrowserInputClearJob,
   type BrowserInputFacts,
   type BrowserInputValue,
@@ -48,7 +48,7 @@ export const isInputMethod = (method: string): boolean => INPUT_METHODS.has(meth
 
 /** The input bridge's page facts as the worker receives them: parsed, because it trusts no line. */
 function pageFactsParam(value: unknown): BrowserInputFacts {
-  const parsed = InputTargetFactsSchema.safeParse(value);
+  const parsed = BrowserInputFactsSchema.safeParse(value);
   if (!parsed.success || parsed.data.kind !== 'page') throw new Error('facts are not page facts');
   return parsed.data;
 }

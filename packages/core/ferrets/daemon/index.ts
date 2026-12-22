@@ -15,7 +15,7 @@ import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retr
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { wireTails } from './modules/tails.ts';
-import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
+import { archivedSummaryReader, ferretReviver, readFerretDocuments } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
@@ -207,6 +207,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
+  // Whether the lineage index was READ (the boot, or the background retry after one that could not): the archived list is unknown until it was.
+  let lineageRead = false;
   let missingRecord = false;
   // The pane each live record named WHEN THE DAEMON FOUND IT ON DISK: the only incarnations the boot re-attach may adopt.
   const persistedPanes = new Map<FerretId, string>();
@@ -259,6 +261,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     });
     // An index the boot could not read is read again in the background, never awaited: until it is, the mirror is held and the
     // archive and purge passes do not run; the first read that succeeds reconciles memory with it once (CORE-79).
+    const afterReconciled = afterLineageReconcile({
+      dropArchivedRows: () => sessionStore.dropArchivedRows(),
+      announce: ferret => hooks.observe(FerretChanged, { ferret, state: 'stopped', change: 'archived' }),
+    });
     if (!roster.lineageKnown)
       void retryLineage({
         store: lineageStore,
@@ -268,10 +274,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
         signal: stopWaits.signal,
         stopped: () => stopping,
-        afterReconcile: afterLineageReconcile({
-          dropArchivedRows: () => sessionStore.dropArchivedRows(),
-          announce: ferret => hooks.observe(FerretChanged, { ferret, state: 'stopped', change: 'archived' }),
-        }),
+        afterReconcile: left => {
+          lineageRead = true;
+          afterReconciled(left);
+        },
         log,
       });
     sessionStore.dropArchivedRows();
@@ -281,6 +287,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // An unreadable/missing token document beside existing records cannot prove no owner cut-off was held.
     if (!held.ok || (held.value === undefined && registry.list().length > 0)) tokens.unavailable();
     if (held.ok && held.value !== undefined) for (const entry of held.value.tokens) tokens.add(entry as TokenEntry);
+    lineageRead ||= roster.lineageKnown;
     hydrated = true;
   })();
   // The boot's announcements, once the daemon is listening: ANNOUNCE_SLICE at a time, a turn for the loop between slices.
@@ -932,6 +939,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.movedBy === undefined ? {} : { movedBy: options.movedBy }),
         origin: options.origin,
       }),
+    // The agent's own background jobs, read from the moves module: for the Warden's port alone. Forced stop is a declared GAP.
+    agentJobs: {
+      blocking: async ferret => await lateOf(late.moves, 'moves').move.blockingJobs(ferret),
+    },
     // What the pane is asking (`FerretsApi.prompt`, U4): the turn watch's record, masked again on the way out.
     promptState: async ferret => {
       const state = SessionStateSchema.safeParse(
@@ -1001,17 +1012,25 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
    * says nothing, so an index row is never assembled from a document the schema rejected.
    */
   const ingestEvidenceOf = async (ferret: FerretId): Promise<FerretIngestEvidence | undefined> => {
-    if (registry.summary(ferret) === undefined) return undefined;
+    // An archived ferret left memory, not the disk: its documents are read by id like any other's.
+    if (registry.summary(ferret) === undefined && !registry.lineage.isArchived(ferret)) return undefined;
     const id = ferret as unknown as SessionId;
     const config = SessionConfigSchema.safeParse(await sessionStore.readConfig(id).catch(() => undefined));
     const state = SessionStateSchema.safeParse(await sessionStore.readState(id).catch(() => undefined));
     return config.success && state.success ? ingestEvidence(config.data, state.data) : undefined;
   };
 
-  /** The sign-in a ferret spent over time, from its record's launch evidence; `undefined` when the ferret is not in memory. */
+  /**
+   * The sign-in a ferret spent over time, from its record's launch evidence. An archived ferret left memory, not the disk: its
+   * record is read by id (a read never revives it), so its figures are not marked "launch history could not be read". `undefined`
+   * for a ferret that is neither in memory nor archived, or whose record cannot be read.
+   */
   const loginTimelineOf = async (ferret: FerretId): Promise<FerretLoginTimeline | undefined> => {
     const record = registry.get(ferret);
-    return record === undefined ? undefined : loginTimeline(record);
+    if (record !== undefined) return loginTimeline(record);
+    if (!registry.lineage.isArchived(ferret) || registry.lineage.isPurged(ferret)) return undefined;
+    const read = await readFerretDocuments(kernel.state, ferret);
+    return read.kind === 'read' ? loginTimeline(read.documents.record) : undefined;
   };
 
   /** The ferret an id or a name addresses; a name two ferrets hold on one footing addresses none. */
@@ -1265,6 +1284,22 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           mayTouch: (caller, target) => registry.mayTouch(caller, target),
         }),
         ingestEvidence: ingestEvidenceOf,
+        // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
+        archivedFerrets: () => (hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst() : undefined),
+        // Purged for good, or never held on this machine (no index row and no record on disk); anything unreadable is kept.
+        foldersGone: async ferrets => {
+          if (!(hydrated && lineageRead)) return undefined;
+          const gone: FerretId[] = [];
+          for (const ferret of ferrets) {
+            if (registry.lineage.get(ferret)?.purge === 'done') gone.push(ferret);
+            else if (
+              !registry.lineage.has(ferret) &&
+              (await readFerretDocuments(kernel.state, ferret)).kind === 'absent'
+            )
+              gone.push(ferret);
+          }
+          return gone;
+        },
         loginTimeline: loginTimelineOf,
         // What live panes prove about their logins, read from the session documents each time and kept nowhere.
         paneLimits: async () =>
