@@ -73,6 +73,8 @@ export interface WeeklyReading {
   readonly usedPercent: number | undefined;
   /** An instant (ms) the reading was taken; absent: unknown. */
   readonly readAtMs: number | undefined;
+  /** When the week's window resets (ms); absent: not known. A window past its reset is a new week, whatever was read. */
+  readonly resetsAtMs?: number | undefined;
 }
 
 /** A login is named above this share of its week used (design: limits, case 7). */
@@ -88,10 +90,12 @@ export function weeklyReadings(rows: readonly Pick<FleetCredentialView, 'id' | '
   return rows.map(row => {
     const stamp = row.usage.at ?? row.usage.provider?.at;
     const readAt = stamp === undefined ? Number.NaN : Date.parse(stamp);
+    const resetsAt = row.usage.weekly.resetsAt === undefined ? Number.NaN : Date.parse(row.usage.weekly.resetsAt);
     return {
       login: row.id,
       usedPercent: row.usage.weekly.usedPercent,
       readAtMs: Number.isFinite(readAt) ? readAt : undefined,
+      ...(Number.isFinite(resetsAt) ? { resetsAtMs: resetsAt } : {}),
     };
   });
 }
@@ -116,6 +120,8 @@ function weeklyHigh(readings: readonly WeeklyReading[], nowMs: number): readonly
       readAtMs > nowMs ||
       nowMs - readAtMs > WEEKLY_READING_MAX_AGE_MS
     )
+      continue;
+    if (reading.resetsAtMs !== undefined && Number.isFinite(reading.resetsAtMs) && reading.resetsAtMs <= nowMs)
       continue;
     const before = named.get(reading.login);
     if (before === undefined || (before.usedPercent ?? 0) < usedPercent) named.set(reading.login, reading);

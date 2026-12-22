@@ -202,6 +202,15 @@ describe('the logins above 80 % of the week (limits, case 7)', () => {
     );
   });
 
+  it('should not name a login whose week has already reset, however high the old reading was', () => {
+    const weekly = [
+      { login: 'a', usedPercent: 94, readAtMs: NOW - 60_000, resetsAtMs: NOW - 1 },
+      { login: 'b', usedPercent: 94, readAtMs: NOW - 60_000, resetsAtMs: NOW },
+      { login: 'c', usedPercent: 94, readAtMs: NOW - 60_000, resetsAtMs: NOW + 1 },
+    ];
+    should(dailyLine({ ...day, weekly })?.why).equal('Above 80 % of the week used: c 94 %.');
+  });
+
   it('should say nothing for exactly 80 %, an unknown number, a missing, old or future reading', () => {
     const weekly = [
       read('a', 80),
@@ -228,12 +237,16 @@ describe('the logins above 80 % of the week (limits, case 7)', () => {
     const at = new Date(NOW - 60_000).toISOString();
     should(
       weeklyReadings([
-        { id: 'x', status: { word: 'ready' }, usage: { at, fiveHour: {}, weekly: { usedPercent: 91 } } },
+        {
+          id: 'x',
+          status: { word: 'ready' },
+          usage: { at, fiveHour: {}, weekly: { usedPercent: 91, resetsAt: new Date(NOW + 60_000).toISOString() } },
+        },
         { id: 'y', status: {}, usage: { fiveHour: {}, weekly: { usedPercent: 50 }, provider: { at } } },
         { id: 'z', status: {}, usage: { at: 'nonsense', fiveHour: {}, weekly: {} } },
       ] as never),
     ).eql([
-      { login: 'x', usedPercent: 91, readAtMs: NOW - 60_000 },
+      { login: 'x', usedPercent: 91, readAtMs: NOW - 60_000, resetsAtMs: NOW + 60_000 },
       { login: 'y', usedPercent: 50, readAtMs: NOW - 60_000 },
       { login: 'z', usedPercent: undefined, readAtMs: undefined },
     ]);
