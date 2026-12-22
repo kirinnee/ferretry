@@ -20,7 +20,17 @@ import {
 import { clockText } from '../time/format.ts';
 import { Section } from '../time/time-section.tsx';
 import { LastHour } from './last-hour.tsx';
-import { bytesText, ferretsUnknown, HOLD_WHY, RESTART_WHY, tilesOf } from './system-model.ts';
+import {
+  bytesText,
+  ferretsLine,
+  ferretsUnknown,
+  HOLD_WHY,
+  hourLine,
+  RESTART_WHY,
+  tilesOf,
+  waitingCount,
+} from './system-model.ts';
+import { ClosedSection, PlainSection } from './system-section.tsx';
 import { useSystem } from './use-system.ts';
 
 const FIRST = 10;
@@ -61,12 +71,9 @@ function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (i
                     : bytesText(row.capBytes)}
               </td>
               <td className="sy-line">
-                {row.memoryBytes === null ? 'Not known' : bytesText(row.memoryBytes)}
-                {row.capBytes === undefined
-                  ? ''
-                  : row.capBytes === null
-                    ? ', no limit'
-                    : ` of ${bytesText(row.capBytes)}`}
+                {row.memoryBytes === null
+                  ? 'Not known'
+                  : `${bytesText(row.memoryBytes)}${row.capBytes === undefined ? '' : row.capBytes === null ? ', no limit' : ` of ${bytesText(row.capBytes)}`}`}
               </td>
               <td data-empty={row.slowed ? undefined : ''} data-label="State" data-slowed={row.slowed ? '' : undefined}>
                 {row.slowed ? 'Slowed' : ''}
@@ -95,9 +102,17 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
   ];
   const nothing =
     unknown.length === 0 && !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
+  if (nothing) return <PlainSection says="Nothing is waiting." title="What is waiting" />;
+  const { count, unknown: someUnknown } = waitingCount(view);
   return (
-    <Section title="What is waiting">
-      {nothing ? <p className="tm-cap">Nothing is waiting.</p> : null}
+    <ClosedSection
+      id="waiting"
+      line={{
+        says: someUnknown ? `${String(count)}, and some of it is not known` : String(count),
+        ...(count > 0 ? { problem: 'waiting' } : {}),
+      }}
+      title="What is waiting"
+    >
       <ul className="sy-list" data-system-waiting="">
         {held && hold !== null ? (
           <li>
@@ -131,7 +146,7 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
           {line}
         </p>
       ))}
-    </Section>
+    </ClosedSection>
   );
 }
 
@@ -193,7 +208,7 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
           </div>
         ))}
       </div>
-      <Section title="Each ferret now">
+      <ClosedSection id="ferrets" line={ferretsLine(view)} title="Each ferret now">
         {!view.ferrets.known ? (
           <p className="tm-cap" data-system-ferrets-unknown="">
             {ferretsUnknown(view.ferrets.why)}
@@ -211,11 +226,11 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
             .
           </p>
         ) : null}
-      </Section>
+      </ClosedSection>
       <Waiting view={view} zone={zone} />
-      <Section title="Last hour">
+      <ClosedSection id="hour" line={hourLine(view)} title="Last hour">
         <LastHour rows={view.history} zone={zone} />
-      </Section>
+      </ClosedSection>
       <Section title="Settings and tools">
         <div className="sy-links">
           {(

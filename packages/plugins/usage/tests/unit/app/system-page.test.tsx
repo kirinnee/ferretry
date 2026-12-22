@@ -42,10 +42,11 @@ describe('usage#0 System page', () => {
     const { view } = await open(() => strainedView());
     const shown = text(view.container);
     expect(shown).toContain('New automatic ferrets wait: memory is low (6% free).');
-    expect(shown).toContain('Ferrets you start yourself still start.');
-    expect([...view.container.querySelectorAll('[data-problem]')].map(tile => tile.getAttribute('data-tile'))).toEqual([
-      'memory',
-    ]);
+    // The hold is said once, in the headline, not again under "What is waiting".
+    expect(shown.split('Ferrets you start yourself still start.')).toHaveLength(2);
+    expect(
+      [...view.container.querySelectorAll('[data-tile][data-problem]')].map(tile => tile.getAttribute('data-tile')),
+    ).toEqual(['memory']);
     expect(view.container.querySelector('[data-tile="memory"]')?.textContent).toContain('low');
     expect(shown).toContain('Slowed');
     expect(shown).toContain('tess waits to restart');
@@ -81,7 +82,7 @@ describe('usage#0 System page', () => {
   });
 
   it('puts what is happening now before the last hour', async () => {
-    const { view } = await open(() => systemView());
+    const { view } = await open(() => strainedView());
     const order = ['Each ferret now', 'What is waiting', 'Last hour', 'Settings and tools'].map(title =>
       text(view.container).indexOf(title),
     );
@@ -156,5 +157,50 @@ describe('usage#0 System page', () => {
     const { client } = await open(() => systemView());
     await pause(10_500);
     expect(client.calls.filter(call => call.route === ROUTE).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('starts the three sections closed, each with a line that already says the main thing, and a problem is said in words', async () => {
+    const { view } = await open(() => strainedView());
+    const sections = [...view.container.querySelectorAll('details[data-section]')] as HTMLDetailsElement[];
+    expect(sections.map(each => each.getAttribute('data-section'))).toEqual(['ferrets', 'waiting', 'hour']);
+    expect(sections.every(each => !each.open)).toBe(true);
+    const lines = sections.map(each => each.querySelector('summary')?.textContent ?? '');
+    expect(lines[0]).toContain('Each ferret now: 5, most memory nora 11 GB');
+    expect(lines[0]).toContain('nora slowed');
+    expect(lines[1]).toContain('What is waiting: 3');
+    expect(lines[1]).toContain('waiting');
+    expect(lines[2]).toContain('Last hour: load');
+    expect(lines[2]).toMatch(/\d+% to \d+%/);
+    expect(view.container.querySelectorAll('summary [data-problem]').length).toBe(2);
+    // The headline and the four tiles are never behind a summary.
+    expect(view.container.querySelector('[data-system-headline]')?.closest('details')).toBeNull();
+    expect(view.container.querySelector('[data-system-tiles]')?.closest('details')).toBeNull();
+  });
+
+  it('has no section to open when nothing waits, and says when it is not all known', async () => {
+    const quiet = await open(() => systemView());
+    expect(quiet.view.container.querySelector('details[data-section="waiting"]')).toBeNull();
+    expect(text(quiet.view.container)).toContain('Nothing is waiting.');
+    const unknown = await open(() => systemView({ hold: null, waiting: { restarts: [], stopped: null } }));
+    expect(unknown.view.container.querySelector('details[data-section="waiting"] summary')?.textContent).toContain(
+      'not known',
+    );
+  });
+
+  it('remembers on this device which sections were opened', async () => {
+    const first = await open(() => systemView());
+    const section = first.view.container.querySelector('details[data-section="hour"]') as HTMLDetailsElement;
+    section.open = true;
+    section.dispatchEvent(new Event('toggle'));
+    await pause(20);
+    const again = await open(() => systemView());
+    expect((again.view.container.querySelector('details[data-section="hour"]') as HTMLDetailsElement).open).toBe(true);
+    expect((again.view.container.querySelector('details[data-section="ferrets"]') as HTMLDetailsElement).open).toBe(
+      false,
+    );
+    // Put it back, so the next test starts closed.
+    const back = again.view.container.querySelector('details[data-section="hour"]') as HTMLDetailsElement;
+    back.open = false;
+    back.dispatchEvent(new Event('toggle'));
   });
 });

@@ -6,6 +6,13 @@ import { bytesText, type SystemView } from '../../../contract/index.ts';
 
 export { bytesText };
 
+export interface SectionLine {
+  /** What a closed section's line says besides its title: "26, most memory nora 2.5 GB". */
+  readonly says: string;
+  /** A problem, in words ("nora slowed"): shown in the problem colour next to the line, open or closed. */
+  readonly problem?: string;
+}
+
 const percent = (part: number, whole: number): number => Math.round((part / whole) * 100);
 
 export interface Tile {
@@ -110,3 +117,34 @@ export const HOLD_WHY: Readonly<Record<NonNullable<SystemView['hold']>['reason']
   delay: 'Ferretry is slow to answer',
   disk: 'the disk is nearly full',
 };
+
+/** The closed line of "Each ferret now": how many, which holds the most memory, and who is slowed (a problem, in words). */
+export function ferretsLine(view: SystemView): SectionLine {
+  const { ferrets } = view;
+  if (!ferrets.known) return { says: 'not known' };
+  if (ferrets.rows.length === 0) return { says: 'no ferret is running' };
+  const top = ferrets.rows.find(row => row.memoryBytes !== null);
+  const says = `${String(ferrets.rows.length)}${top === undefined || top.memoryBytes === null ? '' : `, most memory ${top.name} ${bytesText(top.memoryBytes)}`}`;
+  const slowed = ferrets.rows.filter(row => row.slowed).map(row => row.name);
+  if (ferrets.fleetSlowed) return { says, problem: 'all slowed' };
+  if (slowed.length === 0) return { says };
+  return { says, problem: slowed.length <= 2 ? `${slowed.join(' and ')} slowed` : `${String(slowed.length)} slowed` };
+}
+
+/** What waits, counted: held starts, restarts waiting and ferrets stopped for memory; `null` unknown parts are said, never counted as 0. */
+export function waitingCount(view: SystemView): { readonly count: number; readonly unknown: boolean } {
+  const { hold, waiting } = view;
+  const held = hold !== null && (hold.holdStarts || hold.shedOptional) ? 1 : 0;
+  return {
+    count: held + (waiting.restarts?.length ?? 0) + (waiting.stopped?.length ?? 0),
+    unknown: hold === null || waiting.restarts === null || waiting.stopped === null,
+  };
+}
+
+/** The closed line of "Last hour": the range of the load over it, or why there is none. */
+export function hourLine(view: SystemView): SectionLine {
+  const loads = view.history.flatMap(row => (row.load === null ? [] : [Math.round(row.load * 100)]));
+  if (view.history.length === 0) return { says: 'filling in, one point every 30 seconds' };
+  if (loads.length === 0) return { says: 'load not read' };
+  return { says: `load ${String(Math.min(...loads))}% to ${String(Math.max(...loads))}%` };
+}

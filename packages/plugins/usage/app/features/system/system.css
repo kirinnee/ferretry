@@ -141,3 +141,48 @@
 .sy-charts > .tm-cap {
   grid-column: 1 / -1;
 }
+
+/* A section that starts closed: one line that already says the main thing, a touch-sized summary, a hairline above like Time's. */
+.sy-sec {
+  margin-top: var(--flow-4);
+  border-top: 1px solid var(--border);
+}
+.sy-sec > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--gap-xs);
+  min-height: 44px;
+  padding: var(--gap-sm) 0;
+  cursor: pointer;
+  list-style: none;
+}
+.sy-sec > summary::-webkit-details-marker {
+  display: none;
+}
+.sy-sec > summary::before {
+  content: '▸';
+  color: var(--muted);
+  transition: transform 120ms;
+}
+.sy-sec[open] > summary::before {
+  transform: rotate(90deg);
+}
+.sy-sum-title {
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--chrome-fg);
+}
+.sy-sum-problem {
+  margin-left: var(--gap-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  color: var(--warn);
+}
+.sy-plain {
+  margin-bottom: 0;
+  padding: var(--gap-sm) 0;
+  color: var(--muted);
+}

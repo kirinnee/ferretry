@@ -11,7 +11,7 @@ export interface SystemDeps {
   readonly loop: Pick<LoopPort, 'pressure' | 'machineHold' | 'machineStrain' | 'machineHealth'>;
   /** Terminals as it is now; absent when that plugin is off. */
   readonly terminals: () => Pick<TerminalsApi, 'ferretMemory'> | undefined;
-  readonly ferrets: Pick<FerretsApi, 'list' | 'waitingRestarts'>;
+  readonly ferrets: Pick<FerretsApi, 'list' | 'waitingRestarts' | 'rosterComplete'>;
   /** The last hour the daemon kept in memory. */
   readonly history: Pick<SystemHistory, 'rows'>;
 }
