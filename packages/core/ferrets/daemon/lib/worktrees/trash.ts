@@ -240,9 +240,9 @@ export class WorktreeTrash {
           entry = await this.row(entry.path);
           if (!entry.trash) return;
           const elapsed = now - Date.parse(entry.trash.trashedAt);
-          if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS) return;
-          if (entry.trash.phase !== 'held' && entry.trash.phase !== 'purge-pending' && entry.trash.phase !== 'purging')
-            return;
+          // Only a checkout that is positively held (or already being purged) can be purged; settle has resolved the rest.
+          const purgeable = ['held', 'purge-pending', 'purging'].includes(entry.trash.phase);
+          if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS || !purgeable) return;
           await this.needs.disk.purge(
             entry,
             // Every proof of a chunk (the first unlink of each reopened walk included) asks again.

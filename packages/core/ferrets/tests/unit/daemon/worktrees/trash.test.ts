@@ -397,6 +397,11 @@ test('a replaced registry row is never cleared by restore, and list preserves th
   w.setChanged();
   await expect(w.guard.restore(initial.path)).rejects.toThrow('changed');
   expect((await w.guard.list())[0]!.phase).toBe('restoring');
+  // An expired row that is still mid-restore is never purged.
+  w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  await w.guard.purge(yes);
+  expect(w.deletes).toBe(0);
+  expect((await w.guard.list())[0]!.phase).toBe('restoring');
 });
 test('an expired moving entry is never purged until it is positively held; unreadable time leaves trash untouched', async () => {
   const w = world();

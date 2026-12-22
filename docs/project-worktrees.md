@@ -136,6 +136,11 @@ records the successful removal of that exact root. Only those durable receipts p
 A missing or moved folder alone proves nothing. If the root was removed but its receipt could not be saved, cleanup
 keeps the metadata and journal for manual inspection; it never infers a completed deletion from an empty path.
 
+Declared gap: the purge walks names in sorted order, so a root folder such as `.claude/` or `.direnv/` can lose its
+first file before `.git` goes. If that unlink's receipt then fails to save, a pending restore can still pass its
+integrity proof with that one file missing. A tracked file shows as deleted in Git status and comes back from `HEAD`;
+an ignored file (`.direnv/`, caches) is not shown at all and is regenerable by kind.
+
 ## Deleting a project removes its worktrees
 
 Worktrees are project-scoped (owner point 1, 2026-12-14): **deleting a project takes its worktrees with it**, and shows
