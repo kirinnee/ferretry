@@ -2,14 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AuditDraft } from '@ferretry/core-gate/contract';
-import { device, testHost } from '@ferretry/kernel/testing';
-import { type ByteLink, LaneMux, REMOTES_PROTOCOL } from '@ferretry/plugin-remotes/contract';
-import remotes from '@ferretry/plugin-remotes/daemon';
-import { phoneLane } from '@ferretry/plugin-remotes/phones-worker';
+import { device } from '@ferretry/kernel/testing';
 import { PICTURE_CHUNK_HEADER_BYTES, PhonesAnswerSchema, TreeAnswerSchema } from '../../contract/index.ts';
-import devices from '../../daemon/index.ts';
 import { flatPng } from '../support/png.ts';
+import { WORKER, workerOnRealLink } from '../support/worker-lane.ts';
 
 /**
  * THE WORKER'S PHONES LANE OVER THE REAL DAEMON SIDE. The daemon is the real Remotes plugin and the real Devices plugin in a test host
@@ -22,13 +18,11 @@ import { flatPng } from '../support/png.ts';
  * same `phoneLane` composition `main.ts` calls, over the test host's link socket.
  */
 
-const WORKER = `fy_device_id_${'w'.repeat(22)}`;
 const SERIAL = 'emulator-5554';
 const OTHER = 'R5CT123ABC';
 const VIEWER = device('phone-1', ['device.use', 'device.configure']);
 const SEER = device('phone-2', ['device.use']);
 const base = `/v1/devices/${WORKER}/${SERIAL}`;
-const gate = { audit: async (_draft: AuditDraft) => undefined, policy: () => undefined };
 
 const ADB = `#!/bin/sh
 S="$FAKE_PHONE_STATE"
@@ -89,54 +83,10 @@ async function machine() {
   writeFileSync(files.log, '');
   process.env.FAKE_PHONE_STATE = state;
 
-  const host = await testHost({ plugins: [remotes, devices], fakes: { gate } });
-  const link = await host.socket('/v1/remotes/link', { as: device(WORKER) });
-  link.handler?.fromClient(
-    JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'android vm', capabilities: ['android'] }),
-  );
-  // The worker's own end of the link: the same lane mux the daemon runs, over the socket's frames.
-  const incoming = new Set<(chunk: Uint8Array) => void>();
-  const closed = new Set<() => void>();
-  let read = 0;
-  const poll = setInterval(() => {
-    for (; read < link.frames.length; read += 1) {
-      const frame = link.frames[read];
-      if (frame === undefined || typeof frame === 'string') continue;
-      for (const listener of [...incoming]) listener(frame);
-    }
-  }, 2);
-  const raw: ByteLink = {
-    write: bytes => {
-      link.handler?.fromClient(bytes.slice());
-      return bytes.length;
-    },
-    onData: listener => {
-      incoming.add(listener);
-      return () => incoming.delete(listener);
-    },
-    onWritable: () => () => undefined,
-    onClose: listener => {
-      closed.add(listener);
-      return () => closed.delete(listener);
-    },
-    close: () => undefined,
-  };
-  const lane = new LaneMux(raw, sentence => {
-    throw new Error(sentence);
-  }).lane('phones');
-  const said: string[] = [];
-  const stop = phoneLane({
-    environment: { ANDROID_HOME: sdk, PATH: process.env.PATH },
-    timer: (delayMs, run) => {
-      const handle = setTimeout(run, delayMs);
-      return () => clearTimeout(handle);
-    },
-    now: Date.now,
-    say: line => void said.push(line),
-  })(lane, ['android']);
+  const worker = await workerOnRealLink({ ANDROID_HOME: sdk, PATH: process.env.PATH });
+  const { host, link, said, closed } = worker;
   cleanups.push(() => {
-    stop();
-    clearInterval(poll);
+    worker.stop();
     rmSync(state, { recursive: true, force: true });
     delete process.env.FAKE_PHONE_STATE;
   });
@@ -168,7 +118,7 @@ async function machine() {
         magic: [...chunk.subarray(PICTURE_CHUNK_HEADER_BYTES, PICTURE_CHUNK_HEADER_BYTES + 3)],
         size: new DataView(chunk.buffer, chunk.byteOffset).getUint32(9, false),
       }));
-  return { host, link, files, said, calls, acts, shots, phones, closed, started };
+  return { host, link, files, said, calls, acts, shots, phones, closed, started, dropLink: worker.dropLink };
 }
 
 const openIt = async (m: Awaited<ReturnType<typeof machine>>) => {
@@ -283,8 +233,7 @@ describe('a worker’s phones over the real daemon side', () => {
       await m.host.clock.advance(250);
       return m.started(stream).length >= 1;
     });
-    m.link.handler?.close();
-    for (const listener of [...m.closed]) listener();
+    m.dropLink();
     await pause(400);
     const after = m.shots();
     await pause(900);

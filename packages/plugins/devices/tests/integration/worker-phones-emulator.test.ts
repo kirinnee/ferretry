@@ -1,0 +1,178 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { device } from '@ferretry/kernel/testing';
+import { PICTURE_CHUNK_HEADER_BYTES, PhonesAnswerSchema, TreeAnswerSchema } from '../../contract/index.ts';
+import { WORKER, workerOnRealLink } from '../support/worker-lane.ts';
+
+/**
+ * A REAL EMULATOR (and real `adb`), THE REAL WORKER LANE, THE REAL LINK, THE REAL DAEMON SIDE. It runs only where an emulator is
+ * already running and the runner says so (`FY_REAL_EMULATOR=1`, set by the proof workflow on the `proof/worker-phones` branch,
+ * which is not part of any pull request): everywhere else it is skipped, and the integration test beside it is what runs.
+ * An EMPTY emulator: no account is signed in. The pictures it sees are saved to `FY_PROOF_DIR` for the run's artifacts.
+ */
+
+const REAL = process.env.FY_REAL_EMULATOR === '1';
+const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? '';
+const proof = process.env.FY_PROOF_DIR ?? join(tmpdir(), 'fyw-emulator-proof');
+const VIEWER = device('phone-1', ['device.use', 'device.configure']);
+const SEER = device('phone-2', ['device.use']);
+
+const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+const until = async (what: string, ready: () => boolean | Promise<boolean>, seconds = 60): Promise<void> => {
+  for (let spin = 0; spin < seconds * 20; spin += 1) {
+    if (await ready()) return;
+    await sleep(50);
+  }
+  throw new Error(`never happened: ${what}`);
+};
+/** Test SETUP only (bring an app up): the worker never does this. */
+const adb = (...args: string[]): string => {
+  const ran = Bun.spawnSync([join(sdk, 'platform-tools', 'adb'), ...args], { stdout: 'pipe', stderr: 'pipe' });
+  return new TextDecoder().decode(ran.stdout);
+};
+
+/** The pictures a stream carried, whole: serial → bytes (only those whose every chunk arrived), in arrival order. */
+function pictures(
+  frames: readonly (string | Uint8Array)[],
+): { serial: number; width: number; height: number; jpeg: Uint8Array }[] {
+  const parts = new Map<number, { total: number; width: number; height: number; chunks: Map<number, Uint8Array> }>();
+  const order: number[] = [];
+  for (const frame of frames) {
+    if (typeof frame === 'string') continue;
+    const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    const serial = view.getUint32(1, false);
+    if (!parts.has(serial)) {
+      parts.set(serial, {
+        total: view.getUint32(9, false),
+        width: view.getUint16(5, false),
+        height: view.getUint16(7, false),
+        chunks: new Map(),
+      });
+      order.push(serial);
+    }
+    parts.get(serial)?.chunks.set(view.getUint32(13, false), frame.subarray(PICTURE_CHUNK_HEADER_BYTES));
+  }
+  const whole: { serial: number; width: number; height: number; jpeg: Uint8Array }[] = [];
+  for (const serial of order) {
+    const part = parts.get(serial);
+    if (part === undefined) continue;
+    const jpeg = new Uint8Array(part.total);
+    let filled = 0;
+    for (const [offset, chunk] of part.chunks) {
+      jpeg.set(chunk, offset);
+      filled += chunk.length;
+    }
+    if (filled === part.total) whole.push({ serial, width: part.width, height: part.height, jpeg });
+  }
+  return whole;
+}
+
+describe.skipIf(!REAL)('a real emulator over the real worker lane and the real daemon side', () => {
+  test('listed, opened, a picture that changes, a tap and a swipe that do something, text typed and read back, keys, close', async () => {
+    mkdirSync(proof, { recursive: true });
+    const w = await workerOnRealLink({ ANDROID_HOME: sdk, PATH: process.env.PATH });
+    try {
+      // Setup of the EMPTY emulator: awake, no animations, the Settings app up.
+      adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP');
+      adb('shell', 'wm', 'dismiss-keyguard');
+      for (const key of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'])
+        adb('shell', 'settings', 'put', 'global', key, '0');
+      adb('shell', 'am', 'start', '-n', 'com.android.settings/.Settings');
+
+      const phones = async () =>
+        PhonesAnswerSchema.parse((await w.host.request('GET', '/v1/devices', { as: SEER })).json()).phones;
+      await until(
+        'an emulator is listed',
+        async () => (await phones()).some(phone => phone.id.startsWith('emulator-')),
+        120,
+      );
+      const listed = (await phones()).find(phone => phone.id.startsWith('emulator-'));
+      expect(listed?.kind).toBe('android');
+      const base = `/v1/devices/${WORKER}/${listed?.id}`;
+      const size = /(\d+)x(\d+)/.exec(
+        adb('shell', 'wm', 'size')
+          .split('\n')
+          .filter(line => line.includes('size'))
+          .at(-1) ?? '',
+      );
+      expect([listed?.width, listed?.height]).toEqual([Number(size?.[1]), Number(size?.[2])]);
+
+      expect((await w.host.request('POST', `${base}/open`, { as: VIEWER })).status).toBe(200);
+      const stream = await w.host.socket(`${base}/stream`, { as: SEER });
+      const shots = () => pictures(stream.frames);
+      const pump = async (what: string, ready: () => boolean) =>
+        await until(what, async () => {
+          await w.host.clock.advance(100);
+          return ready();
+        });
+      await pump('a picture arrives', () => shots().length >= 1);
+      const first = shots()[0];
+      expect(first?.jpeg.subarray(0, 3)).toEqual(new Uint8Array([0xff, 0xd8, 0xff]));
+      expect([first?.width, first?.height]).toEqual([listed?.width, listed?.height]);
+      writeFileSync(join(proof, '01-first.jpg'), first?.jpeg ?? new Uint8Array());
+
+      const tree = async () =>
+        TreeAnswerSchema.parse((await w.host.request('GET', `${base}/tree`, { as: SEER })).json()).nodes;
+      const send = (message: unknown) => stream.handler?.fromClient(JSON.stringify(message));
+      const tapAt = async (x: number, y: number) => {
+        send({ t: 'touch', action: 'down', pointer: 0, x, y });
+        await sleep(60);
+        send({ t: 'touch', action: 'up', pointer: 0, x, y });
+      };
+
+      // A TAP that visibly does something: the Settings home has a search bar; a tap on it opens the search page.
+      await until('the Settings home is read', async () => (await tree()).some(node => /search/i.test(node.label)), 60);
+      const bar = (await tree()).find(node => /search/i.test(node.label));
+      expect(bar).toBeDefined();
+      const [bx = 0, by = 0, bw = 0, bh = 0] = bar?.bounds ?? [];
+      const before = shots().length;
+      await tapAt(Math.round(bx + bw / 2), Math.round(by + bh / 2));
+      await pump('the screen changed after the tap', () => shots().length > before);
+      writeFileSync(join(proof, '02-after-tap.jpg'), shots().at(-1)?.jpeg ?? new Uint8Array());
+
+      // TEXT typed on the phone and READ BACK through the tree.
+      send({ t: 'text', text: 'wifi' });
+      await until(
+        'the typed text is in the tree',
+        async () => (await tree()).some(node => node.label.toLowerCase() === 'wifi'),
+        60,
+      );
+      await pump('a picture shows the typed text', () => shots().length > before + 1);
+      writeFileSync(join(proof, '03-typed.jpg'), shots().at(-1)?.jpeg ?? new Uint8Array());
+
+      // KEYS: Back leaves the search page, and the typed text is gone from the tree.
+      send({ t: 'key', key: 'back' });
+      send({ t: 'key', key: 'back' });
+      await until(
+        'Back left the search page',
+        async () => !(await tree()).some(node => node.label.toLowerCase() === 'wifi'),
+        60,
+      );
+
+      // A SWIPE that visibly does something: the list scrolls (the picture changes).
+      const mid = Math.round((listed?.width ?? 1080) / 2);
+      const h = listed?.height ?? 2400;
+      const beforeSwipe = shots().length;
+      send({ t: 'touch', action: 'down', pointer: 0, x: mid, y: Math.round(h * 0.8) });
+      await sleep(80);
+      send({ t: 'touch', action: 'move', pointer: 0, x: mid, y: Math.round(h * 0.5) });
+      send({ t: 'touch', action: 'up', pointer: 0, x: mid, y: Math.round(h * 0.25) });
+      await pump('the screen changed after the swipe', () => shots().length > beforeSwipe);
+      writeFileSync(join(proof, '04-after-swipe.jpg'), shots().at(-1)?.jpeg ?? new Uint8Array());
+
+      // A LONG PRESS is accepted by the real adb (its effect depends on the screen): the worker said nothing went wrong.
+      send({ t: 'touch', action: 'down', pointer: 0, x: mid, y: Math.round(h * 0.5) });
+      await sleep(800);
+      send({ t: 'touch', action: 'up', pointer: 0, x: mid, y: Math.round(h * 0.5) });
+      await sleep(1500);
+      expect(w.said.filter(line => line.includes('did not work'))).toEqual([]);
+
+      expect((await w.host.request('POST', `${base}/close`, { as: VIEWER })).status).toBe(200);
+    } finally {
+      w.stop();
+      await w.host.stop();
+    }
+  }, 300_000);
+});
