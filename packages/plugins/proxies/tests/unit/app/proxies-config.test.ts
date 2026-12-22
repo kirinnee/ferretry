@@ -5,6 +5,7 @@ import {
   readProxies,
   reasonOf,
   fileSignIn,
+  otherProxiesUsing,
   proxyEntry,
   secretNamesFor,
   writeProxies,
@@ -149,5 +150,27 @@ describe('secrets and small helpers', () => {
       seen.push(await browserProxyAddress(client));
     }
     expect(seen).toEqual(['http://b.example:3128', undefined, undefined]);
+  });
+});
+
+describe('otherProxiesUsing', () => {
+  const pair = (user: string, pass: string): string =>
+    `    username: \${secret:${user}}\n    password: \${secret:${pass}}\n`;
+  const pool =
+    'pool:\n  us1:\n    url: http://a.test:1\n' +
+    pair('PROXY_POOL_US1_USER', 'PROXY_POOL_US1_PASS') +
+    '  eu1:\n    url: http://b.test:1\n' +
+    pair('PROXY_POOL_US1_USER', 'PROXY_POOL_EU1_PASS') +
+    '  ap1:\n    url: http://c.test:1\n' +
+    pair('PROXY_POOL_AP1_USER', 'PROXY_POOL_AP1_PASS') +
+    '  plain:\n    url: http://d.test:1\n';
+  const own = ['PROXY_POOL_US1_USER', 'PROXY_POOL_US1_PASS'];
+
+  test('names the other proxies that use one of the secrets, never the proxy itself, one with no sign-in, or an unrelated one', () => {
+    expect(otherProxiesUsing(pool, 'us1', own)).toEqual(['eu1']);
+  });
+  test('a file with no pool, or no text, names nobody', () => {
+    expect(otherProxiesUsing('machine:\n  via: off\n', 'us1', own)).toEqual([]);
+    expect(otherProxiesUsing('', 'us1', own)).toEqual([]);
   });
 });

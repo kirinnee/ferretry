@@ -29,6 +29,8 @@ interface Script {
   readonly put?: unknown;
   readonly pending?: readonly string[];
   readonly secretFails?: boolean;
+  /** The daemon refuses because a secret of that name is already stored (a proxy added again under its old name). */
+  readonly secretExists?: boolean;
   readonly staleOnce?: boolean;
   readonly browserText?: string;
 }
@@ -82,6 +84,14 @@ const tab = async (script: Script = {}, confirmPollMs?: number) => {
     if (route === 'GET /v1/grants') return OPEN;
     if (route === 'POST /v1/proxies/:name/sign-in') {
       if (script.secretFails === true) return new Error('The secret store is locked.');
+      if (script.secretExists === true)
+        return Object.assign(
+          new Error('A secret for this proxy is already stored. This page never replaces an existing secret.'),
+          {
+            status: 409,
+            code: 'secret_exists',
+          },
+        );
       filed = true;
       return { filed: true };
     }
@@ -312,6 +322,23 @@ describe('Settings › Proxy', () => {
     expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain(
       'did not save: The secret store is locked.',
     );
+    expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain(
+      'Enter it again on the approved row.',
+    );
+    await view.unmount();
+  });
+
+  it('says to change it in Secrets when a secret of that name is already stored', async () => {
+    const { view } = await tab({ secretExists: true });
+    await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
+    await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
+    await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
+    await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
+    await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
+    const note = q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent ?? '';
+    expect(note).toContain('already stored.');
+    expect(note).toContain('Change it in Secrets.');
+    expect(note).not.toContain('approved row');
     await view.unmount();
   });
 

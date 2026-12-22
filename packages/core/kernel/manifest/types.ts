@@ -327,7 +327,7 @@ export interface Permissions extends PublicDoorPermission {
   readonly secretNamePicker?: true;
   /** It may CREATE a secret under a name the Vault does not hold yet (`VaultApi.putNew`: Runtimes' import); never replace, remove or read one. */
   readonly createSecrets?: true;
-  /** Restricts create-only writes and take-back to valid whole-name prefixes; an empty or invalid list grants nothing. */
+  /** Restricts create-only writes (`putNew`) to valid whole-name prefixes; an empty or invalid list grants nothing. */
   readonly createSecretPrefixes?: readonly string[];
   /** It may read back a secret IT MINTED, and only that (the Vault's `mintedValueOf` reader: MCP's and the ChatGPT sign-in's exceptions, docs/secrets.md); the kernel's boot refuses any other plugin that declares it. */
   readonly revealMinted?: true;

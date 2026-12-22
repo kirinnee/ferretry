@@ -23,6 +23,7 @@ async function world(
     listFailure?: boolean;
     pending?: boolean;
     recipes?: readonly { name: string; origin: string }[];
+    poolText?: string;
   } = {},
 ) {
   const order: string[] = [];
@@ -40,9 +41,9 @@ async function world(
             everyTerminal: true,
           },
         ],
-        references: (options.recipes ?? [{ name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_PASSWORD' }]).map(
-          one => ({ ...one, resolved: true }),
-        ),
+        references: (
+          options.recipes ?? [{ name: PASS, origin: 'config/vault.yaml → secretEnvironment.PROXY_PASSWORD' }]
+        ).map(one => ({ ...one, resolved: true })),
       };
     }
     if (route === 'DELETE /v1/secrets/:name') {
@@ -55,7 +56,7 @@ async function world(
   const view = await mount(
     <ProxyPoolSection
       client={recorded.client}
-      document={document}
+      document={{ ...document, text: options.poolText ?? text }}
       mayChange
       save={async () => {
         order.push('remove-proxy');
@@ -164,7 +165,7 @@ test('a held pool removal does not delete the sign-in', async () => {
   }
 });
 
-test('each recipe that uses the sign-in is named and told it will stop working if the tick is on', async () => {
+test('each recipe that uses the sign-in is named and told it will stop working if you delete this sign-in', async () => {
   const w = await world();
   try {
     const one = w.view.container.ownerDocument.body.textContent!;
@@ -174,10 +175,10 @@ test('each recipe that uses the sign-in is named and told it will stop working i
   }
   const many = await world({
     recipes: [
-      { name: USER, origin: 'vault.yaml → secretEnvironment.PROXY_USER' },
-      { name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_PASSWORD' },
-      { name: PASS, origin: 'vault.yaml → secretEnvironment.PROXY_USER' },
-      { name: PASS, origin: 'profiles/work.yaml → env.PROXY_PASSWORD' },
+      { name: USER, origin: 'config/vault.yaml → secretEnvironment.PROXY_USER' },
+      { name: PASS, origin: 'config/vault.yaml → secretEnvironment.PROXY_PASSWORD' },
+      { name: PASS, origin: 'config/vault.yaml → secretEnvironment.PROXY_USER' },
+      { name: PASS, origin: 'config/daemon.json → agentEnvironment.API_BASE' },
     ],
   });
   try {
@@ -187,7 +188,7 @@ test('each recipe that uses the sign-in is named and told it will stop working i
     expect(items).toEqual([
       'The recipe “PROXY_USER” will stop working if you delete this sign-in.',
       'The recipe “PROXY_PASSWORD” will stop working if you delete this sign-in.',
-      '“profiles/work.yaml → env.PROXY_PASSWORD” uses this sign-in and will stop working if you delete it.',
+      '“config/daemon.json → agentEnvironment.API_BASE” uses this sign-in and will stop working if you delete it.',
     ]);
   } finally {
     await many.view.unmount();
@@ -212,5 +213,28 @@ test('the whole tick label is the tap target: tapping its words toggles it, and 
     expect(tick.checked).toBe(false);
   } finally {
     await w.view.unmount();
+  }
+});
+
+test('every other pool proxy that names the same sign-in is named, and Runtimes and MCP servers are said to be unchecked', async () => {
+  const shared =
+    text +
+    '  eu1:\n    url: socks5://eu.example:1080\n    username: ${secret:PROXY_POOL_US1_USER}\n    password: ${secret:PROXY_POOL_EU1_PASS}\n' +
+    '  ap1:\n    url: http://ap.example:8080\n    username: ${secret:PROXY_POOL_AP1_USER}\n    password: ${secret:PROXY_POOL_AP1_PASS}\n';
+  const w = await world({ poolText: shared, recipes: [] });
+  try {
+    const words = w.view.container.ownerDocument.body.textContent!;
+    expect(words).toContain('The proxy “eu1” will stop working if you delete this sign-in.');
+    expect(words).not.toContain('The proxy “ap1”');
+    expect(words).not.toContain('The proxy “us1”');
+    expect(words).toContain('Runtimes and MCP servers are not checked');
+  } finally {
+    await w.view.unmount();
+  }
+  const alone = await world({ recipes: [] });
+  try {
+    expect(alone.view.container.ownerDocument.body.textContent!).not.toContain('The proxy “');
+  } finally {
+    await alone.view.unmount();
   }
 });

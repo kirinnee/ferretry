@@ -76,9 +76,11 @@ export function ProxyPoolSection({
       try {
         await fileSignIn(client, proxy, username.read(), password.read(), binding);
       } catch (caught) {
+        // A name that already holds a secret is never replaced here, so the approved row cannot help: Secrets can.
+        const held = (caught as { readonly code?: unknown } | null)?.code === 'secret_exists';
         return {
           kind: 'refused',
-          sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} Enter it again on the approved row.`,
+          sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} ${held ? 'Change it in Secrets.' : 'Enter it again on the approved row.'}`,
         };
       } finally {
         username.clear();
@@ -262,6 +264,7 @@ export function ProxyPoolSection({
           client={client}
           name={removing.name}
           entry={removing.entry}
+          poolText={document.text}
           remove={() => save({ remove: removing.name })}
           close={() => setRemoving(null)}
         />
