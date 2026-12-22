@@ -1062,6 +1062,18 @@ list when they land. All five are claimed at the route, never read off the unloc
 local caller**: the `registry-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
 the machine installs from a file, or moves a ferret, without one.
 
+**`copy-accounts`: copying accounts to another machine** (W4-4b, review of #4121) is asked of EVERY caller and is one of the acts that
+return a value, so **no build skips it** (`STEP_UP_ACTS_RETURN_VALUE`, beside reveal and export). The offer's "target" is whoever signed
+it and anyone can mint one, so a copy of accounts is, in effect, a reveal of those accounts to that target: the proof is bound to
+`cpa_<24 hex of the SHA-256 of the import id, the target's daemon id, the offer's public key, the secret names, the account handles and the
+seeds flag>`, derived from the one verified offer and the exact request, and the 403's summary shows the target's whole daemon id, the
+number of accounts and secrets, and "with" or "without 2FA seeds". The caller must be a governed paired device holding **both**
+`secrets.configure` and `fleet.configure` (the same check as reveal and export); the admin token and every ferret are refused. The target
+claims `import-accounts` for the same copy before the import is spent, so there are two passkeys, one per machine. **Declared gap:
+this machine cannot know which machines you paired** — the source holds no record of the other machine's identity, so it cannot refuse an
+offer from an identity somebody made up; your passkey approval of the fingerprint shown is the proof, and the app must offer only machines
+this device has pinned, with their name beside the fingerprint (the later "Copy to machine" panel). A copy of secrets alone stays `clone-secrets`.
+
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
 name, who the page is signing in). A caller without `secrets.use` gets every input **without `saved`**; it still answers
@@ -1229,8 +1241,8 @@ What does **not** change: grants still narrow exactly as before (a `--limited` d
 still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
 predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
 a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
-ceremony; the app starts none. **The two acts that return a plaintext value are the exception** (`reveal-value` and `export-accounts`,
-[Owner reveal and export](#owner-reveal-and-export)): no build skips them, and a claim is checked for its act and its staged subject before any bypass can
+ceremony; the app starts none. **The acts that return a plaintext value are the exception** (`reveal-value` and `export-accounts`,
+[Owner reveal and export](#owner-reveal-and-export), and `copy-accounts`, which seals accounts for a machine the caller names): no build skips them, and a claim is checked for its act and its staged subject before any bypass can
 accept it. Every act that would have asked a passkey and was admitted without one leaves a
 `step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
 build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
