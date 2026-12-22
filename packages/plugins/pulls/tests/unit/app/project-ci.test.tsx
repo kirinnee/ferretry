@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { ListClient } from '../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import { ProjectChecksSource, ProjectRuns } from '../../../app/features/list/project-ci.tsx';
 import { pullsWithCi, redChecks } from '../../../app/features/list/project-ci-model.ts';
 import type { WatchOverview } from '../../../contract/index.ts';
 import { mixed, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
 
-const fake = (current: () => WatchOverview | Error): ListClient => ({
+const fake = (current: () => WatchOverview | Error): PullsClient => ({
   call: (async (route: string) => {
     if (route === 'GET /v1/pulls/watch') {
       const answer = current();
@@ -16,7 +16,7 @@ const fake = (current: () => WatchOverview | Error): ListClient => ({
     }
     if (route === 'GET /v1/projects') return [];
     throw new Error(`unexpected ${route}`);
-  }) as ListClient['call'],
+  }) as PullsClient['call'],
 });
 
 const href = (_daemon: string, _plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
@@ -25,7 +25,7 @@ const href = (_daemon: string, _plugin: string, screen: string, params: Readonly
 const shown = async (mounted: Mounted, selector: string): Promise<void> =>
   await settleUntil(() => mounted.container.querySelector(selector) !== null, selector, interact);
 
-const runs = (client: ListClient, navigated: string[] = []) => (
+const runs = (client: PullsClient, navigated: string[] = []) => (
   <RouterProvider>
     <ScreenHrefProvider href={href}>
       <ProjectRuns client={client} daemon="box" project={PROJECT} onNavigate={to => navigated.push(to)} />
@@ -88,7 +88,7 @@ describe('the Runs tab', () => {
   it('keeps the last good rows across a tab change and a failed refresh, and says it could not refresh', async () => {
     let answer: WatchOverview | Error = mixed();
     let wake: (() => void) | undefined;
-    const client: ListClient = {
+    const client: PullsClient = {
       ...fake(() => answer),
       subscribe: ((_event: unknown, handler: () => void) => {
         wake = handler;
@@ -125,14 +125,14 @@ describe('the red-checks source', () => {
     readonly route: string;
     readonly query?: Record<string, string>;
   }
-  const record = (client: ListClient, reads: Read[]): ListClient => ({
+  const record = (client: PullsClient, reads: Read[]): PullsClient => ({
     ...client,
     call: (async (route: string, init?: { query?: Record<string, string> }) => {
       reads.push({ route, ...(init?.query === undefined ? {} : { query: init.query }) });
       return await client.call(route as never, init as never);
-    }) as ListClient['call'],
+    }) as PullsClient['call'],
   });
-  const source = (client: ListClient, seen: unknown[]) => (
+  const source = (client: PullsClient, seen: unknown[]) => (
     <RouterProvider>
       <ScreenHrefProvider href={href}>
         <ProjectChecksSource client={client} daemon="box" project={PROJECT} report={need => seen.push(need)} />
@@ -214,7 +214,7 @@ describe('the red-checks source', () => {
     const reads: Read[] = [];
     let answer: WatchOverview | Error = mixed();
     let wake: (() => void) | undefined;
-    const client: ListClient = {
+    const client: PullsClient = {
       ...record(
         fake(() => answer),
         reads,

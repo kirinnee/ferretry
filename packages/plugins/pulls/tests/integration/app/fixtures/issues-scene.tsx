@@ -9,7 +9,7 @@
  */
 import { ScreenHrefProvider } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
-import type { IssuesClient } from '../../../../app/features/issues/api.ts';
+import type { PullsClient } from '../../../../app/lib/client.ts';
 import { IssuePageView } from '../../../../app/features/issues/issue-page.tsx';
 import { IssuesSection } from '../../../../app/features/issues/issues-section.tsx';
 import { IssuePageAnswerSchema, IssuesAnswerSchema } from '../../../../contract/index.ts';
@@ -119,7 +119,7 @@ const pageFor = (card?: string) => ({
 });
 
 let made = kind === 'made';
-const client: IssuesClient = {
+const client: PullsClient = {
   call: (async (route: string) => {
     if (route === 'GET /v1/pulls/:project/issues')
       return IssuesAnswerSchema.parse({ project: PROJECT, repos: kind === 'long' ? long : states });
@@ -130,7 +130,7 @@ const client: IssuesClient = {
       return { kind: 'card', id: 'F412', existing: false, replayed: false, holder: 'lead-fake' };
     }
     throw new Error(`unexpected ${route}`);
-  }) as IssuesClient['call'],
+  }) as PullsClient['call'],
 };
 
 const root = document.getElementById('root');

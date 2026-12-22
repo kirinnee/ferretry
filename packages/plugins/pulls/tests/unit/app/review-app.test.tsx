@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import { FerretChoicesAnswerSchema, OWN_PULL_SENTENCE, type ReviewThread } from '../../../contract/index.ts';
-import type { PullAddress, PullsClient } from '../../../app/features/compose/api.ts';
+import type { PullAddress, PullsClient } from '../../../app/lib/client.ts';
 import { useCompose } from '../../../app/features/compose/context.tsx';
 import { ComposeDock, OpenComment, ReviewButton } from '../../../app/features/compose/index.ts';
 import { ReplyBox } from '../../../app/features/compose/reply-box.tsx';

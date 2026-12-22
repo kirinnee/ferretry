@@ -11,7 +11,7 @@
  */
 import { createRoot } from 'react-dom/client';
 import { CiRunPage } from '../../../../app/features/ci-run/ci-run-page.tsx';
-import type { CiClient } from '../../../../app/features/ci-run/ci-api.ts';
+import type { PullsClient } from '../../../../app/lib/client.ts';
 import type { CiRun } from '../../../../contract/wire.ts';
 import { NOW, runningRun } from '../../../fixtures/ci-run-views.ts';
 import { BIG_RUN, CANCELLED_RUN, FAILED_RUN, secondsAfterT0 } from '../../../fixtures/flame-runs.ts';
@@ -45,7 +45,7 @@ const which = params.get('run') ?? 'long';
 const run =
   which === 'big' ? bigRun() : which === 'stopped' ? CANCELLED_RUN : which === 'running' ? runningRun() : longRun();
 const nowMs = which === 'stopped' ? secondsAfterT0(11 + 3_600) : which === 'running' ? NOW : secondsAfterT0(20_000);
-const client: CiClient = { call: (async () => run) as CiClient['call'] };
+const client: PullsClient = { call: (async () => run) as PullsClient['call'] };
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('the scene page has no #root');
