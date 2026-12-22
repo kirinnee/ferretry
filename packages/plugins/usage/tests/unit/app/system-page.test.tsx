@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import { SystemPage } from '../../../app/features/system/system-page.tsx';
 import { ferretsLine, ferretsUnknown, tilesOf, waitingLine } from '../../../app/features/system/system-model.ts';
+import { insightsTimeZonePreference, DEVICE_TIME_ZONE } from '../../../app/lib/insights-time-zone.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { fakeClient, refusingClient } from './support/client.ts';
 import { pageClock } from './support/page-clock.ts';
@@ -19,6 +20,10 @@ const open = async (answer: unknown) => {
 };
 
 describe('usage#0 System page', () => {
+  // The times in the words are read in the reader's zone: pin it, so the answer does not depend on the computer's clock.
+  beforeAll(() => insightsTimeZonePreference.write('UTC'));
+  afterAll(() => insightsTimeZonePreference.write(DEVICE_TIME_ZONE));
+
   it('says the headline, four tiles, each ferret largest first with an unread one as "Not known", and nothing waiting', async () => {
     const { view } = await open(() => systemView());
     const shown = text(view.container);
