@@ -90,7 +90,7 @@ async function fillRelated() {
 }
 
 for (const mode of ['text', 'snapshot', 'a11y'] as const) {
-  it(`first ${mode} capture discovers a newly filled native field in another tab`, async () => {
+  it.serial(`first ${mode} capture discovers a newly filled native field in another tab`, async () => {
     await fillRelated();
     const result = await client.read(targetId, { mode });
     expect(JSON.stringify(result)).not.toContain(VALUE);
@@ -98,87 +98,95 @@ for (const mode of ['text', 'snapshot', 'a11y'] as const) {
   });
 }
 
-it('first PDF export discovers a newly filled native field in another tab', async () => {
+it.serial('first PDF export discovers a newly filled native field in another tab', async () => {
   await fillRelated();
   await expect(client.pdf(targetId)).rejects.toThrow(/sensitive/u);
 });
 
-it('first screenshot discovers another tab before painting an echoed value', async () => {
-  await fillRelated();
-  await target.evaluate(() => {
-    document.querySelector('#echo')?.setAttribute('style', 'color:magenta;font:28px monospace');
-  });
-  const result = await client.screenshot(targetId);
-  // Decode in the test-owned blank tab, not an agent eval through the masking boundary.
-  const decoder = await context.newPage();
-  const magenta = await decoder.evaluate(async base64 => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${base64}`;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const drawing = canvas.getContext('2d');
-    if (!drawing) throw new Error('fixture image decoder unavailable');
-    drawing.drawImage(image, 0, 0);
-    const pixels = drawing.getImageData(0, 0, image.width, image.height).data;
-    let count = 0;
-    for (let at = 0; at < pixels.length; at += 4)
-      if ((pixels[at] ?? 0) > 220 && (pixels[at + 1] ?? 255) < 30 && (pixels[at + 2] ?? 0) > 220) count++;
-    return count;
-  }, result.screenshotBase64);
-  expect(magenta).toBe(0);
-}, 15_000);
+it.serial(
+  'first screenshot discovers another tab before painting an echoed value',
+  async () => {
+    await fillRelated();
+    await target.evaluate(() => {
+      document.querySelector('#echo')?.setAttribute('style', 'color:magenta;font:28px monospace');
+    });
+    const result = await client.screenshot(targetId);
+    // Decode in the test-owned blank tab, not an agent eval through the masking boundary.
+    const decoder = await context.newPage();
+    const magenta = await decoder.evaluate(async base64 => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const drawing = canvas.getContext('2d');
+      if (!drawing) throw new Error('fixture image decoder unavailable');
+      drawing.drawImage(image, 0, 0);
+      const pixels = drawing.getImageData(0, 0, image.width, image.height).data;
+      let count = 0;
+      for (let at = 0; at < pixels.length; at += 4)
+        if ((pixels[at] ?? 0) > 220 && (pixels[at + 1] ?? 255) < 30 && (pixels[at + 2] ?? 0) > 220) count++;
+      return count;
+    }, result.screenshotBase64);
+    expect(magenta).toBe(0);
+  },
+  15_000,
+);
 
-it('clean native frames take one selector scan per page, no snapshots and no renderer freeze', async () => {
-  await source.close();
-  for (const page of context.pages()) await page.setContent('<!doctype html><p>Clean page</p>');
-  const commands: string[] = [];
-  const sessions = new Map<Page, Awaited<ReturnType<BrowserContext['newCDPSession']>>>();
-  const capture = new BrowserCapture(
-    async page => {
-      let session = sessions.get(page);
-      if (!session) {
-        session = await context.newCDPSession(page);
-        sessions.set(page, session);
-        const send = session.send.bind(session);
-        session.send = ((method: string, params: never) => {
-          commands.push(method);
-          return send(method as never, params);
-        }) as typeof session.send;
-      }
-      return session;
-    },
-    async () => {
-      throw new Error('clean frames need no compositor');
-    },
-    // Bounded like the worker's own: an unbounded capture outlives this test's timeout and Bun waits on it for good.
-    work => Promise.race([work, Bun.sleep(5_000).then(() => Promise.reject(new Error('capture did not answer')))]),
-    () => Date.now(),
-  );
-  await expect(capture.frame(target, 'unprimed-native-pixels', Date.now() / 1000)).rejects.toThrow();
-  // The setup above leaves page and DOM events in flight, and each one rightly voids a clean scan (a frame is only trusted
-  // between two scans nothing changed in): prime until one holds, then count the commands of a frame of its own.
-  for (let attempt = 0; attempt < 40; attempt++) {
-    if (
-      await capture.frame(target, 'primed-native-pixels', Date.now() / 1000).then(
-        () => true,
-        () => false,
+it.serial(
+  'clean native frames take one selector scan per page, no snapshots and no renderer freeze',
+  async () => {
+    await source.close();
+    for (const page of context.pages()) await page.setContent('<!doctype html><p>Clean page</p>');
+    const commands: string[] = [];
+    const sessions = new Map<Page, Awaited<ReturnType<BrowserContext['newCDPSession']>>>();
+    const capture = new BrowserCapture(
+      async page => {
+        let session = sessions.get(page);
+        if (!session) {
+          session = await context.newCDPSession(page);
+          sessions.set(page, session);
+          const send = session.send.bind(session);
+          session.send = ((method: string, params: never) => {
+            commands.push(method);
+            return send(method as never, params);
+          }) as typeof session.send;
+        }
+        return session;
+      },
+      async () => {
+        throw new Error('clean frames need no compositor');
+      },
+      // Bounded like the worker's own: an unbounded capture outlives this test's timeout and Bun waits on it for good.
+      work => Promise.race([work, Bun.sleep(5_000).then(() => Promise.reject(new Error('capture did not answer')))]),
+      () => Date.now(),
+    );
+    await expect(capture.frame(target, 'unprimed-native-pixels', Date.now() / 1000)).rejects.toThrow();
+    // The setup above leaves page and DOM events in flight, and each one rightly voids a clean scan (a frame is only trusted
+    // between two scans nothing changed in): prime until one holds, then count the commands of a frame of its own.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (
+        await capture.frame(target, 'primed-native-pixels', Date.now() / 1000).then(
+          () => true,
+          () => false,
+        )
       )
-    )
-      break;
-    await Bun.sleep(25);
-  }
-  await Bun.sleep(5);
-  commands.length = 0;
-  expect(await capture.frame(target, 'synthetic-native-pixels', Date.now() / 1000)).toBe('synthetic-native-pixels');
-  expect(commands.filter(method => method === 'DOM.performSearch')).toHaveLength(context.pages().length);
-  expect(commands).not.toContain('Page.setWebLifecycleState');
-  expect(commands).not.toContain('DOMSnapshot.captureSnapshot');
-  await target.evaluate(() => {
-    const host = document.createElement('div');
-    document.body.append(host);
-    host.attachShadow({ mode: 'closed' }).innerHTML = '<input autocomplete="one-time-code">';
-  });
-  await expect(capture.frame(target, 'unsafe-old-pixels')).rejects.toThrow(/sensitive/u);
-}, 15_000);
+        break;
+      await Bun.sleep(25);
+    }
+    await Bun.sleep(5);
+    commands.length = 0;
+    expect(await capture.frame(target, 'synthetic-native-pixels', Date.now() / 1000)).toBe('synthetic-native-pixels');
+    expect(commands.filter(method => method === 'DOM.performSearch')).toHaveLength(context.pages().length);
+    expect(commands).not.toContain('Page.setWebLifecycleState');
+    expect(commands).not.toContain('DOMSnapshot.captureSnapshot');
+    await target.evaluate(() => {
+      const host = document.createElement('div');
+      document.body.append(host);
+      host.attachShadow({ mode: 'closed' }).innerHTML = '<input autocomplete="one-time-code">';
+    });
+    await expect(capture.frame(target, 'unsafe-old-pixels')).rejects.toThrow(/sensitive/u);
+  },
+  15_000,
+);

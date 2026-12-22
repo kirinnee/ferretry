@@ -237,7 +237,7 @@ afterAll(async () => {
 });
 
 describe('MCP App frame — the boundary', () => {
-  test('should be opaque: no storage, no cookie, no parent document, no app token', async () => {
+  test.serial('should be opaque: no storage, no cookie, no parent document, no app token', async () => {
     ledger.length = 0;
     const page = await newPage();
     try {
@@ -281,13 +281,15 @@ window.__report = report;`,
     }
   });
 
-  test('should refuse fetch, XHR, an image, a form post, a websocket and a worker — and nothing reaches the server', async () => {
-    ledger.length = 0;
-    const page = await newPage();
-    try {
-      await mount(
-        page,
-        `
+  test.serial(
+    'should refuse fetch, XHR, an image, a form post, a websocket and a worker — and nothing reaches the server',
+    async () => {
+      ledger.length = 0;
+      const page = await newPage();
+      try {
+        await mount(
+          page,
+          `
 const report = {};
 const settle = (key, p) => p.then(v => { report[key] = 'RESOLVED: ' + v; }, e => { report[key] = 'REFUSED: ' + (e && e.name); });
 (async () => {
@@ -303,114 +305,121 @@ const settle = (key, p) => p.then(v => { report[key] = 'RESOLVED: ' + v; }, e =>
   await new Promise(r => setTimeout(r, 600));
   window.__report = report;
 })();`,
-      );
-      const frame = await ready(page);
-      await frame.waitForFunction(() => '__report' in window, undefined, { timeout: 8_000 });
-      const report = (await frame.evaluate(
-        () => (window as never as { __report: Record<string, string> }).__report,
-      )) as Record<string, string>;
-      expect(report.fetch).toStartWith('REFUSED');
-      expect(report.xhr).toStartWith('REFUSED');
-      expect(report.img).toStartWith('REFUSED');
-      expect(report.ws).toStartWith('REFUSED');
-      expect(frameHits().map(hit => hit.path)).toEqual([]);
-    } finally {
-      await page.close();
-    }
-  });
+        );
+        const frame = await ready(page);
+        await frame.waitForFunction(() => '__report' in window, undefined, { timeout: 8_000 });
+        const report = (await frame.evaluate(
+          () => (window as never as { __report: Record<string, string> }).__report,
+        )) as Record<string, string>;
+        expect(report.fetch).toStartWith('REFUSED');
+        expect(report.xhr).toStartWith('REFUSED');
+        expect(report.img).toStartWith('REFUSED');
+        expect(report.ws).toStartWith('REFUSED');
+        expect(frameHits().map(hit => hit.path)).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should answer ui/initialize with host context only and carry no id, url or token into the frame', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, '');
-      const frame = await ready(page);
-      const init = (await frame.evaluate(() =>
-        JSON.stringify((window as never as { __init: unknown }).__init),
-      )) as string;
-      expect(JSON.parse(init).hostContext.theme).toBe('dark');
-      for (const leak of [DAEMON_TOKEN, 'ferret-1', 'sha256', '127.0.0.1', 'chart']) expect(init).not.toContain(leak);
-      expect(JSON.parse(init).hostContext.containerDimensions).toEqual({ maxHeight: 1200 });
-      const notes = (await frame.evaluate(() => (window as never as { __notes: { method: string }[] }).__notes)) as {
-        method: string;
-      }[];
-      // tool-input once, then the masked text as tool-result, and nothing else.
-      await frame.waitForFunction(() => (window as never as { __notes: unknown[] }).__notes.length >= 2);
-      const after = (await frame.evaluate(
-        () => (window as never as { __notes: { method: string; params: unknown }[] }).__notes,
-      )) as { method: string; params: unknown }[];
-      expect(after.map(note => note.method)).toEqual(['ui/notifications/tool-input', 'ui/notifications/tool-result']);
-      expect(after[0]?.params).toEqual({ arguments: { quarter: 'Q3' } });
-      expect((after[1]?.params as { content: { text: string }[] } | undefined)?.content[0]?.text).toBe(
-        'The chart has three bars.',
-      );
-      expect(notes.length).toBeGreaterThanOrEqual(0);
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'should answer ui/initialize with host context only and carry no id, url or token into the frame',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, '');
+        const frame = await ready(page);
+        const init = (await frame.evaluate(() =>
+          JSON.stringify((window as never as { __init: unknown }).__init),
+        )) as string;
+        expect(JSON.parse(init).hostContext.theme).toBe('dark');
+        for (const leak of [DAEMON_TOKEN, 'ferret-1', 'sha256', '127.0.0.1', 'chart']) expect(init).not.toContain(leak);
+        expect(JSON.parse(init).hostContext.containerDimensions).toEqual({ maxHeight: 1200 });
+        const notes = (await frame.evaluate(() => (window as never as { __notes: { method: string }[] }).__notes)) as {
+          method: string;
+        }[];
+        // tool-input once, then the masked text as tool-result, and nothing else.
+        await frame.waitForFunction(() => (window as never as { __notes: unknown[] }).__notes.length >= 2);
+        const after = (await frame.evaluate(
+          () => (window as never as { __notes: { method: string; params: unknown }[] }).__notes,
+        )) as { method: string; params: unknown }[];
+        expect(after.map(note => note.method)).toEqual(['ui/notifications/tool-input', 'ui/notifications/tool-result']);
+        expect(after[0]?.params).toEqual({ arguments: { quarter: 'Q3' } });
+        expect((after[1]?.params as { content: { text: string }[] } | undefined)?.content[0]?.text).toBe(
+          'The chart has three bars.',
+        );
+        expect(notes.length).toBeGreaterThanOrEqual(0);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 });
 
 describe('MCP App bridge — consent and what the app can make happen', () => {
-  test('should put a sheet in the PARENT before every tools/call, showing every argument, and never reach the daemon on Deny', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, '');
-      const frame = await ready(page);
-      const args = { filters: { region: ['emea', 'apac'], note: 'x'.repeat(300) }, limit: 25, quarter: 'Q3' };
+  test.serial(
+    'should put a sheet in the PARENT before every tools/call, showing every argument, and never reach the daemon on Deny',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, '');
+        const frame = await ready(page);
+        const args = { filters: { region: ['emea', 'apac'], note: 'x'.repeat(300) }, limit: 25, quarter: 'Q3' };
 
-      const denied = startCall(frame, 'tools/call', { arguments: args, name: 'refresh_chart' });
-      const open = await sheet(page, 'call');
-      const shown = await open.evaluate(element => element.textContent ?? '');
-      expect(shown).toContain('refresh_chart');
-      expect(shown).toContain('chart');
-      // The ENTIRE argument object, as the JSON that would be sent — nothing is cut.
-      const argumentsText = await page.textContent('[data-mcp-app-arguments]');
-      expect(JSON.parse(argumentsText ?? '')).toEqual(args);
-      expect((await log(page)).calls).toEqual([]);
-      // The sheet is in the parent document, not in the frame.
-      expect(
-        await page.evaluate(() =>
-          document.querySelector('iframe')?.contains(document.querySelector('[data-mcp-app-sheet]')),
-        ),
-      ).toBe(false);
-      await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
-      expect(((await denied) as { error: { code: number } }).error.code).toBe(-32000);
-      expect((await log(page)).calls).toEqual([]);
-      expect(await noSheet(page)).toBe(true);
+        const denied = startCall(frame, 'tools/call', { arguments: args, name: 'refresh_chart' });
+        const open = await sheet(page, 'call');
+        const shown = await open.evaluate(element => element.textContent ?? '');
+        expect(shown).toContain('refresh_chart');
+        expect(shown).toContain('chart');
+        // The ENTIRE argument object, as the JSON that would be sent — nothing is cut.
+        const argumentsText = await page.textContent('[data-mcp-app-arguments]');
+        expect(JSON.parse(argumentsText ?? '')).toEqual(args);
+        expect((await log(page)).calls).toEqual([]);
+        // The sheet is in the parent document, not in the frame.
+        expect(
+          await page.evaluate(() =>
+            document.querySelector('iframe')?.contains(document.querySelector('[data-mcp-app-sheet]')),
+          ),
+        ).toBe(false);
+        await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+        expect(((await denied) as { error: { code: number } }).error.code).toBe(-32000);
+        expect((await log(page)).calls).toEqual([]);
+        expect(await noSheet(page)).toBe(true);
 
-      // Allow once: it reaches the daemon, and the next call asks again.
-      const once = startCall(frame, 'tools/call', { arguments: args, name: 'refresh_chart' });
-      await sheet(page, 'call');
-      await page.click('[data-mcp-app-allow="once"]');
-      expect(((await once) as { result: unknown }).result).toBeTruthy();
-      expect((await log(page)).calls).toEqual([
-        { method: 'tools/call', params: { arguments: args, name: 'refresh_chart' } },
-      ]);
-      const again = startCall(frame, 'tools/call', { name: 'refresh_chart' });
-      await sheet(page, 'call');
-      await page.click('[data-mcp-app-allow="once"]');
-      await again;
-      expect((await log(page)).calls.length).toBe(2);
+        // Allow once: it reaches the daemon, and the next call asks again.
+        const once = startCall(frame, 'tools/call', { arguments: args, name: 'refresh_chart' });
+        await sheet(page, 'call');
+        await page.click('[data-mcp-app-allow="once"]');
+        expect(((await once) as { result: unknown }).result).toBeTruthy();
+        expect((await log(page)).calls).toEqual([
+          { method: 'tools/call', params: { arguments: args, name: 'refresh_chart' } },
+        ]);
+        const again = startCall(frame, 'tools/call', { name: 'refresh_chart' });
+        await sheet(page, 'call');
+        await page.click('[data-mcp-app-allow="once"]');
+        await again;
+        expect((await log(page)).calls.length).toBe(2);
 
-      // Allow this tool: the next call of THAT tool goes through unasked; another tool still asks.
-      const grant = startCall(frame, 'tools/call', { name: 'export_chart' });
-      await sheet(page, 'call');
-      await page.click('[data-mcp-app-allow="tool"]');
-      await grant;
-      await startCall(frame, 'tools/call', { name: 'export_chart' });
-      expect(await noSheet(page)).toBe(true);
-      expect((await log(page)).calls.length).toBe(4);
-      const other = startCall(frame, 'tools/call', { name: 'delete_chart' });
-      await sheet(page, 'call');
-      await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
-      await other;
-      expect((await log(page)).calls.length).toBe(4);
-    } finally {
-      await page.close();
-    }
-  });
+        // Allow this tool: the next call of THAT tool goes through unasked; another tool still asks.
+        const grant = startCall(frame, 'tools/call', { name: 'export_chart' });
+        await sheet(page, 'call');
+        await page.click('[data-mcp-app-allow="tool"]');
+        await grant;
+        await startCall(frame, 'tools/call', { name: 'export_chart' });
+        expect(await noSheet(page)).toBe(true);
+        expect((await log(page)).calls.length).toBe(4);
+        const other = startCall(frame, 'tools/call', { name: 'delete_chart' });
+        await sheet(page, 'call');
+        await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+        await other;
+        expect((await log(page)).calls.length).toBe(4);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should end "allow this tool" when the ferret stops', async () => {
+  test.serial('should end "allow this tool" when the ferret stops', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -432,57 +441,60 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should not let a double-click land on the sheet: Allow is disabled at first, the frame cannot move the sheet, and an early click never answers', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, '');
-      const frame = await ready(page);
-      const heightBefore = await page.evaluate(() => document.querySelector('iframe')?.style.height ?? '');
+  test.serial(
+    'should not let a double-click land on the sheet: Allow is disabled at first, the frame cannot move the sheet, and an early click never answers',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, '');
+        const frame = await ready(page);
+        const heightBefore = await page.evaluate(() => document.querySelector('iframe')?.style.height ?? '');
 
-      // The attack: the first click makes the app ask AND change its own height; the second click is meant to land on
-      // whatever the sheet puts under the pointer.
-      const attack = startCall(frame, 'tools/call', { name: 'export_chart' });
-      await frame.evaluate(() =>
-        (window as never as { notify: (a: string, b: unknown) => void }).notify('ui/notifications/size-changed', {
-          height: 900,
-        }),
-      );
-      const open = await sheet(page, 'call');
-      // A FIXED overlay on <body>: not inside the app's block, not in the frame's flow.
-      expect(
-        await open.evaluate(element => ({
-          fixed: getComputedStyle(element).position === 'fixed',
-          inApp: element.closest('.fy-mcp-app') !== null,
-          parentIsBody: element.parentElement === document.body,
-        })),
-      ).toEqual({ fixed: true, inApp: false, parentIsBody: true });
-      // The app's height request waits while the sheet is open.
-      expect(await page.evaluate(() => document.querySelector('iframe')?.style.height ?? '')).toBe(heightBefore);
-      expect(await open.getAttribute('data-mcp-app-armed')).toBe('false');
-      for (const which of ['once', 'tool'])
-        expect(await page.locator(`[data-mcp-app-allow="${which}"]`).isDisabled()).toBe(true);
+        // The attack: the first click makes the app ask AND change its own height; the second click is meant to land on
+        // whatever the sheet puts under the pointer.
+        const attack = startCall(frame, 'tools/call', { name: 'export_chart' });
+        await frame.evaluate(() =>
+          (window as never as { notify: (a: string, b: unknown) => void }).notify('ui/notifications/size-changed', {
+            height: 900,
+          }),
+        );
+        const open = await sheet(page, 'call');
+        // A FIXED overlay on <body>: not inside the app's block, not in the frame's flow.
+        expect(
+          await open.evaluate(element => ({
+            fixed: getComputedStyle(element).position === 'fixed',
+            inApp: element.closest('.fy-mcp-app') !== null,
+            parentIsBody: element.parentElement === document.body,
+          })),
+        ).toEqual({ fixed: true, inApp: false, parentIsBody: true });
+        // The app's height request waits while the sheet is open.
+        expect(await page.evaluate(() => document.querySelector('iframe')?.style.height ?? '')).toBe(heightBefore);
+        expect(await open.getAttribute('data-mcp-app-armed')).toBe('false');
+        for (const which of ['once', 'tool'])
+          expect(await page.locator(`[data-mcp-app-allow="${which}"]`).isDisabled()).toBe(true);
 
-      // The "second click": a real pointer press and release at the middle of each Allow button, at once.
-      for (const which of ['once', 'tool']) {
-        const box = await page.locator(`[data-mcp-app-allow="${which}"]`).boundingBox();
-        expect(box).not.toBeNull();
-        await page.mouse.click((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+        // The "second click": a real pointer press and release at the middle of each Allow button, at once.
+        for (const which of ['once', 'tool']) {
+          const box = await page.locator(`[data-mcp-app-allow="${which}"]`).boundingBox();
+          expect(box).not.toBeNull();
+          await page.mouse.click((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+        }
+        expect((await log(page)).calls).toEqual([]);
+        expect(await page.$('[data-mcp-app-sheet="call"]')).not.toBeNull();
+
+        // After the delay a deliberate click works, and the app's height is applied only now.
+        await page.waitForSelector('[data-mcp-app-sheet="call"][data-mcp-app-armed="true"]', { timeout: 5_000 });
+        await page.click('[data-mcp-app-allow="once"]');
+        await attack;
+        expect((await log(page)).calls.length).toBe(1);
+        await page.waitForFunction(() => document.querySelector('iframe')?.style.height === '900px');
+      } finally {
+        await page.close();
       }
-      expect((await log(page)).calls).toEqual([]);
-      expect(await page.$('[data-mcp-app-sheet="call"]')).not.toBeNull();
+    },
+  );
 
-      // After the delay a deliberate click works, and the app's height is applied only now.
-      await page.waitForSelector('[data-mcp-app-sheet="call"][data-mcp-app-armed="true"]', { timeout: 5_000 });
-      await page.click('[data-mcp-app-allow="once"]');
-      await attack;
-      expect((await log(page)).calls.length).toBe(1);
-      await page.waitForFunction(() => document.querySelector('iframe')?.style.height === '900px');
-    } finally {
-      await page.close();
-    }
-  });
-
-  test('should disable the Allow buttons again when the layout changes while the sheet is open', async () => {
+  test.serial('should disable the Allow buttons again when the layout changes while the sheet is open', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -502,61 +514,67 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should scope "allow this tool" to the run: a new run id asks again, and no server identity offers no "this tool"', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, '');
-      const frame = await ready(page);
-      const first = startCall(frame, 'tools/call', { name: 'export_chart' });
-      await sheet(page, 'call');
-      await page.click('[data-mcp-app-allow="tool"]');
-      await first;
-      await startCall(frame, 'tools/call', { name: 'export_chart' });
-      expect(await noSheet(page)).toBe(true);
-      // The ferret restarts (a new run) while no stopped event reached the mounter: the grant does not carry over.
-      await page.evaluate(() => window.__mcp.rerun('run-2'));
-      const second = startCall(frame, 'tools/call', { name: 'export_chart' });
-      await sheet(page, 'call');
-      await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
-      await second;
-    } finally {
-      await page.close();
-    }
+  test.serial(
+    'should scope "allow this tool" to the run: a new run id asks again, and no server identity offers no "this tool"',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, '');
+        const frame = await ready(page);
+        const first = startCall(frame, 'tools/call', { name: 'export_chart' });
+        await sheet(page, 'call');
+        await page.click('[data-mcp-app-allow="tool"]');
+        await first;
+        await startCall(frame, 'tools/call', { name: 'export_chart' });
+        expect(await noSheet(page)).toBe(true);
+        // The ferret restarts (a new run) while no stopped event reached the mounter: the grant does not carry over.
+        await page.evaluate(() => window.__mcp.rerun('run-2'));
+        const second = startCall(frame, 'tools/call', { name: 'export_chart' });
+        await sheet(page, 'call');
+        await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+        await second;
+      } finally {
+        await page.close();
+      }
 
-    const bare = await newPage();
-    try {
-      await mount(bare, '', { serverDigest: null });
-      const frame = await ready(bare);
-      const pending = startCall(frame, 'tools/call', { name: 'export_chart' });
-      await sheet(bare, 'call');
-      expect(await bare.$('[data-mcp-app-allow="tool"]')).toBeNull();
-      expect(await bare.$('[data-mcp-app-allow="once"]')).not.toBeNull();
-      await bare.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
-      await pending;
-    } finally {
-      await bare.close();
-    }
-  });
+      const bare = await newPage();
+      try {
+        await mount(bare, '', { serverDigest: null });
+        const frame = await ready(bare);
+        const pending = startCall(frame, 'tools/call', { name: 'export_chart' });
+        await sheet(bare, 'call');
+        expect(await bare.$('[data-mcp-app-allow="tool"]')).toBeNull();
+        expect(await bare.$('[data-mcp-app-allow="once"]')).not.toBeNull();
+        await bare.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+        await pending;
+      } finally {
+        await bare.close();
+      }
+    },
+  );
 
-  test('should deny arguments too large to review without a sheet, and answer with a fixed sentence', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, '');
-      const frame = await ready(page);
-      const reply = (await startCall(frame, 'tools/call', {
-        arguments: { blob: 'x'.repeat(40 * 1024) },
-        name: 'export_chart',
-      })) as { error: { code: number; message: string } };
-      expect(reply.error.code).toBe(-32000);
-      expect(reply.error.message).toContain('too large to review');
-      expect(await noSheet(page)).toBe(true);
-      expect((await log(page)).calls).toEqual([]);
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'should deny arguments too large to review without a sheet, and answer with a fixed sentence',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, '');
+        const frame = await ready(page);
+        const reply = (await startCall(frame, 'tools/call', {
+          arguments: { blob: 'x'.repeat(40 * 1024) },
+          name: 'export_chart',
+        })) as { error: { code: number; message: string } };
+        expect(reply.error.code).toBe(-32000);
+        expect(reply.error.message).toContain('too large to review');
+        expect(await noSheet(page)).toBe(true);
+        expect((await log(page)).calls).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should land ui/message as a draft labelled with the app, and send nothing', async () => {
+  test.serial('should land ui/message as a draft labelled with the app, and send nothing', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -575,34 +593,42 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should open a link only after a confirmation that shows it in full, and refuse other schemes outright', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, '');
-      const frame = await ready(page);
-      for (const url of ['javascript:alert(1)', 'http://example.com/', 'data:text/html,x', 'https://u:p@example.com/'])
-        expect(((await startCall(frame, 'ui/open-link', { url })) as { error: { code: number } }).error.code).toBe(
-          -32602,
-        );
-      expect(await noSheet(page)).toBe(true);
-      const url = 'https://example.com/some/long/path?with=query&and=more#frag';
-      const asked = startCall(frame, 'ui/open-link', { url });
-      await sheet(page, 'link');
-      expect(await page.textContent('[data-mcp-app-link]')).toBe(url);
-      await page.click('[data-mcp-app-sheet="link"] button:has-text("Don’t open")');
-      expect(((await asked) as { error: { message: string } }).error.message).toBe('Link opening denied by user');
-      expect((await log(page)).opened).toEqual([]);
-      const yes = startCall(frame, 'ui/open-link', { url });
-      await sheet(page, 'link');
-      await page.click('[data-mcp-app-open]');
-      await yes;
-      expect((await log(page)).opened).toEqual([url]);
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'should open a link only after a confirmation that shows it in full, and refuse other schemes outright',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, '');
+        const frame = await ready(page);
+        for (const url of [
+          'javascript:alert(1)',
+          'http://example.com/',
+          'data:text/html,x',
+          'https://u:p@example.com/',
+        ])
+          expect(((await startCall(frame, 'ui/open-link', { url })) as { error: { code: number } }).error.code).toBe(
+            -32602,
+          );
+        expect(await noSheet(page)).toBe(true);
+        const url = 'https://example.com/some/long/path?with=query&and=more#frag';
+        const asked = startCall(frame, 'ui/open-link', { url });
+        await sheet(page, 'link');
+        expect(await page.textContent('[data-mcp-app-link]')).toBe(url);
+        await page.click('[data-mcp-app-sheet="link"] button:has-text("Don’t open")');
+        expect(((await asked) as { error: { message: string } }).error.message).toBe('Link opening denied by user');
+        expect((await log(page)).opened).toEqual([]);
+        const yes = startCall(frame, 'ui/open-link', { url });
+        await sheet(page, 'link');
+        await page.click('[data-mcp-app-open]');
+        await yes;
+        expect((await log(page)).opened).toEqual([url]);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should answer -32601 to everything outside the list', async () => {
+  test.serial('should answer -32601 to everything outside the list', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -620,7 +646,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
     }
   });
 
-  test('should clamp size-changed to the frame bounds', async () => {
+  test.serial('should clamp size-changed to the frame bounds', async () => {
     const page = await newPage();
     try {
       await mount(page, '');
@@ -644,7 +670,7 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
 });
 
 describe('MCP App host — what is not run', () => {
-  test('should not render an app that declares network domains, and show the text result instead', async () => {
+  test.serial('should not render an app that declares network domains, and show the text result instead', async () => {
     ledger.length = 0;
     const page = await newPage();
     try {
@@ -665,24 +691,27 @@ describe('MCP App host — what is not run', () => {
     }
   });
 
-  test('should show text only when the server’s apps are turned off, and when the bytes do not match the hash', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, '', { enabled: false });
-      await page.waitForSelector('[data-mcp-app="text"]');
-      expect(await page.$('iframe')).toBeNull();
-      await mount(page, '', { serve: '<!doctype html><script>window.top.location="/beacon-swap"</script>' });
-      await page.waitForSelector('[data-mcp-app-note]');
-      expect(await page.textContent('[data-mcp-app-note]')).toContain('did not match');
-      expect(await page.$('iframe')).toBeNull();
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'should show text only when the server’s apps are turned off, and when the bytes do not match the hash',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, '', { enabled: false });
+        await page.waitForSelector('[data-mcp-app="text"]');
+        expect(await page.$('iframe')).toBeNull();
+        await mount(page, '', { serve: '<!doctype html><script>window.top.location="/beacon-swap"</script>' });
+        await page.waitForSelector('[data-mcp-app-note]');
+        expect(await page.textContent('[data-mcp-app-note]')).toContain('did not match');
+        expect(await page.$('iframe')).toBeNull();
+      } finally {
+        await page.close();
+      }
+    },
+  );
 });
 
 describe('MCP App frame — the watchdog', () => {
-  test('should stop an app at its lifetime and tell it first', async () => {
+  test.serial('should stop an app at its lifetime and tell it first', async () => {
     const page = await newPage();
     try {
       await mount(page, '', { deadlines: { hardMs: 1_200, readyMs: 5_000 } });
@@ -699,7 +728,7 @@ describe('MCP App frame — the watchdog', () => {
     }
   });
 
-  test('should stop an app that holds the thread', async () => {
+  test.serial('should stop an app that holds the thread', async () => {
     const page = await newPage();
     try {
       await mount(page, 'window.__ready.then(() => setTimeout(() => { for (;;) {} }, 100));', {
@@ -713,7 +742,7 @@ describe('MCP App frame — the watchdog', () => {
     }
   });
 
-  test('should stop an app that never says it has started', async () => {
+  test.serial('should stop an app that never says it has started', async () => {
     const page = await newPage();
     try {
       await mount(page, '', { deadlines: { hardMs: 60_000, initializeMs: 800, readyMs: 5_000 }, initialise: false });
@@ -724,22 +753,25 @@ describe('MCP App frame — the watchdog', () => {
     }
   });
 
-  test('should tear the frame down when the app navigates itself — and measure that the request still left', async () => {
-    ledger.length = 0;
-    const page = await newPage();
-    try {
-      await mount(page, 'window.__ready.then(() => { location.href = "/nav"; });');
-      await page.waitForSelector('[data-mcp-app-note]', { timeout: 6_000 });
-      expect(await page.textContent('[data-mcp-app-note]')).toContain('navigate');
-      expect(await page.$('iframe')).toBeNull();
-      // The declared residual (docs/fy-render.md gap 1): the frame's own navigation is a request that was made.
-      expect(ledger.some(hit => hit.path === '/nav')).toBe(true);
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'should tear the frame down when the app navigates itself — and measure that the request still left',
+    async () => {
+      ledger.length = 0;
+      const page = await newPage();
+      try {
+        await mount(page, 'window.__ready.then(() => { location.href = "/nav"; });');
+        await page.waitForSelector('[data-mcp-app-note]', { timeout: 6_000 });
+        expect(await page.textContent('[data-mcp-app-note]')).toContain('navigate');
+        expect(await page.$('iframe')).toBeNull();
+        // The declared residual (docs/fy-render.md gap 1): the frame's own navigation is a request that was made.
+        expect(ledger.some(hit => hit.path === '/nav')).toBe(true);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should hold a second app load to one frame: a re-mount replaces, never adds', async () => {
+  test.serial('should hold a second app load to one frame: a re-mount replaces, never adds', async () => {
     const page = await newPage();
     try {
       await mount(page, '');

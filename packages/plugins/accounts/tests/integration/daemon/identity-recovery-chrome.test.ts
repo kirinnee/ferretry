@@ -621,423 +621,475 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     if (root !== '') await rm(root, { recursive: true, force: true });
   });
 
-  it('should press the chooser, with no owner card, and say it could not confirm the sign-in, when the site logs out and the agent names no identity', async () => {
-    // Arrange — the setup of U6: alice signs into the IdP in the identity `work` (saved password, then her code), then the site through it.
-    const opened = await pages.openPage(SESSION, PAGE, { identity: 'work', url: fixture.idpUrl('/login') });
-    const lifetime = pages.pageLifetime(opened.id);
-    if (lifetime === undefined) throw new Error('expected the opened page lifetime');
-    identities.landed(opened.id, opened.url, lifetime.id);
-    await typeSaved('#username', 'username');
-    await typeSaved('#password', 'password');
-    await act({ action: 'click', selector: '#submit' });
-    await typeSaved('#code', 'totp');
-    await act({ action: 'click', selector: '#submit' });
-    should(await act({ action: 'navigate', url: fixture.idpUrl('/home') })).containEql('IdP: signed in as');
-    should(document.links.map(each => each.identity)).eql(['work']);
-    await act({ action: 'navigate', url: fixture.siteUrl('/') });
-    await act({ action: 'click', selector: '#signin' });
-    should(await act({ action: 'click', selector: '#choose-alice' })).containEql('Site: signed in as');
+  it.serial(
+    'should press the chooser, with no owner card, and say it could not confirm the sign-in, when the site logs out and the agent names no identity',
+    async () => {
+      // Arrange — the setup of U6: alice signs into the IdP in the identity `work` (saved password, then her code), then the site through it.
+      const opened = await pages.openPage(SESSION, PAGE, { identity: 'work', url: fixture.idpUrl('/login') });
+      const lifetime = pages.pageLifetime(opened.id);
+      if (lifetime === undefined) throw new Error('expected the opened page lifetime');
+      identities.landed(opened.id, opened.url, lifetime.id);
+      await typeSaved('#username', 'username');
+      await typeSaved('#password', 'password');
+      await act({ action: 'click', selector: '#submit' });
+      await typeSaved('#code', 'totp');
+      await act({ action: 'click', selector: '#submit' });
+      should(await act({ action: 'navigate', url: fixture.idpUrl('/home') })).containEql('IdP: signed in as');
+      should(document.links.map(each => each.identity)).eql(['work']);
+      await act({ action: 'navigate', url: fixture.siteUrl('/') });
+      await act({ action: 'click', selector: '#signin' });
+      should(await act({ action: 'click', selector: '#choose-alice' })).containEql('Site: signed in as');
 
-    // Act — the site logs out; the agent opens it naming no identity.
-    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
-    const opening = await tool({ tool: 'browser.open', name: 'site', url: fixture.siteUrl('/') });
+      // Act — the site logs out; the agent opens it naming no identity.
+      await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
+      const opening = await tool({ tool: 'browser.open', name: 'site', url: fixture.siteUrl('/') });
 
-    // Assert — it landed in `work` and was signed back in through the provider's button and alice on the chooser; no card.
-    should(opening).containEql('in identity work');
-    // W1-14: "signed back in" is logged only on the identity observer's proof, which is a saved login the Vault typed into this
-    // page. A chooser round trip through a provider session that is still live types nothing, so it is NOT proof: the page is
-    // signed in (read below), recovery says it could not confirm that and logs nothing (fail closed, a declared gap).
-    should(opening).containEql('could not confirm you are signed in');
-    should(opening).not.containEql('signed back in');
-    should(await pageText('site')).containEql('Site: signed in as');
-    should((await pages.status(SESSION)).pages.find(each => each.name === 'site')?.identity).equal('work');
-    should(await pendingCards()).eql([]);
-    should(presses.map(each => (each as { step: string }).step)).eql(['provider-button', 'account-chooser']);
-    should(JSON.stringify(presses)).not.containEql(IDP_PASSWORD);
-  }, 180_000);
-
-  it('should raise ONE owner card and type nothing when the IdP is logged out too and no standing rule covers alice', async () => {
-    // Arrange — the IdP logs out (in `work`) and the site too; no rule.
-    const typedBefore = typed.length;
-    await act({ action: 'navigate', url: fixture.idpUrl('/logout') });
-    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
-
-    // Act
-    const opening = await tool({ tool: 'browser.open', name: 'site2', url: fixture.siteUrl('/') });
-
-    // Assert — recovery reached the IdP's login, raised the Vault's card for the owner and typed nothing.
-    should(opening).containEql('No standing rule covers it');
-    const cards = await pendingCards();
-    should(cards).have.length(1);
-    should(typed.length).equal(typedBefore);
-    const username = await pages.scriptOnPage(SESSION, 'site2', {
-      source: '() => document.querySelector("#username").value',
-    });
-    should(username.text).equal('""');
-    await inputs.cancel(SESSION, (cards[0] as { id: string }).id, owner);
-  }, 120_000);
-
-  it('should fill alice’s password and code through the Vault under a standing rule, and the agent sees no value', async () => {
-    // Arrange — the owner approved alice's IdP sign-in as a standing rule (password and code); still logged out at the IdP.
-    claimsHttps = true;
-    const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
-    const rule = aliceRule(
-      ['username', 'password', 'totp'],
-      [
-        await identityAtIdp(`/login?next=${recoveryNext()}`, { username: '#username', password: '#password' }),
-        await identityAtIdp(`/totp?next=${recoveryNext()}`, { totp: '#code' }),
-      ],
-    );
-    ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: key } } }];
-    const typedBefore = typed.length;
-    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
-
-    // Act
-    const opening = await tool({ tool: 'browser.open', name: 'site3', url: fixture.siteUrl('/') });
-    claimsHttps = false;
-
-    // Assert — signed back in at the site, her password and a code were typed by the Vault, and none reached the agent.
-    should(await pageText('site3')).containEql('Site: signed in as');
-    should(opening).containEql('signed back in');
-    should(typed.length).be.aboveOrEqual(typedBefore + 2);
-    should(await pendingCards()).eql([]);
-    const everything = [transcript.join('\n'), JSON.stringify(presses), JSON.stringify(document)].join('\n');
-    for (const value of [
-      IDP_PASSWORD,
-      IDP_TOTP_SEED,
-      ...typed,
-      totpCode(IDP_TOTP_SEED, IDP_TOTP_PARAMETERS, Date.now()) ?? '?',
-    ])
-      should(everything).not.containEql(value);
-  }, 180_000);
-
-  it('should leave signed-in pages and provider username links alone', async () => {
-    for (const path of ['/signed-in-provider-link', '/provider-profile', '/prefix']) {
-      const before = presses.length;
-      const handed = surfaceEvents.filter(each => each.type === 'surface.asked').length;
-      const cards = (await pendingCards()).length;
-      await tool({ tool: 'browser.open', name: 'unrelated', url: fixture.siteUrl(path) });
-      should(presses.length).equal(before);
-      should((await pendingCards()).length).equal(cards);
-      should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(handed);
-      await pages.closePage(SESSION, 'unrelated');
-    }
-  }, 120_000);
-
-  it('should stop after a provider click whose real landing origin or path differs from its declared destination', async () => {
-    for (const path of ['/wrong-destination', '/wrong-path', '/hijacked']) {
-      const before = presses.length;
-      const typedBefore = typed.length;
-      const opening = await tool({ tool: 'browser.open', name: 'misdirected', url: fixture.siteUrl(path) });
-      should(opening).containEql('outside the authorized sign-in destination');
-      should(presses.length).equal(before + 1);
-      should(typed.length).equal(typedBefore);
+      // Assert — it landed in `work` and was signed back in through the provider's button and alice on the chooser; no card.
+      should(opening).containEql('in identity work');
+      // W1-14: "signed back in" is logged only on the identity observer's proof, which is a saved login the Vault typed into this
+      // page. A chooser round trip through a provider session that is still live types nothing, so it is NOT proof: the page is
+      // signed in (read below), recovery says it could not confirm that and logs nothing (fail closed, a declared gap).
+      should(opening).containEql('could not confirm you are signed in');
+      should(opening).not.containEql('signed back in');
+      should(await pageText('site')).containEql('Site: signed in as');
+      should((await pages.status(SESSION)).pages.find(each => each.name === 'site')?.identity).equal('work');
       should(await pendingCards()).eql([]);
-      await pages.closePage(SESSION, 'misdirected');
-    }
-  }, 120_000);
+      should(presses.map(each => (each as { step: string }).step)).eql(['provider-button', 'account-chooser']);
+      should(JSON.stringify(presses)).not.containEql(IDP_PASSWORD);
+    },
+    180_000,
+  );
 
-  it('should deliver verification to the existing owner handoff without a form or an automated tap', async () => {
-    const before = presses.length;
-    const askedBefore = surfaceEvents.filter(each => each.type === 'surface.asked').length;
-    const opening = await tool({ tool: 'browser.open', name: 'verification', url: fixture.siteUrl('/verify') });
-    should(opening).containEql('handed to the owner');
-    should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(askedBefore + 1);
-    should(presses.length).equal(before);
-    should(await pendingCards()).eql([]);
-    // The owner gives the page back: the recovery holds this profile's turn until they do, and the next test needs it free.
-    const row = (await pages.status(SESSION)).pages.find(each => each.name === 'verification');
-    if (row === undefined) throw new Error('expected the handed-over page');
-    await control.handback(SESSION, { surface: 'browser', id: row.id });
-    await pages.closePage(SESSION, 'verification');
-    // The recovery notices the hand-back on its next poll (HAND_BACK_POLL_MS, 2 s), re-reads the closed page and lets go.
-    await Bun.sleep(8_000);
-  }, 120_000);
+  it.serial(
+    'should raise ONE owner card and type nothing when the IdP is logged out too and no standing rule covers alice',
+    async () => {
+      // Arrange — the IdP logs out (in `work`) and the site too; no rule.
+      const typedBefore = typed.length;
+      await act({ action: 'navigate', url: fixture.idpUrl('/logout') });
+      await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
 
-  it('should refuse a queued recovery press after owner takeover', async () => {
-    await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
-    duringDecision = async () => {
-      const row = (await pages.status(SESSION)).pages.find(each => each.name === 'taken');
-      if (row === undefined) throw new Error('expected recovery page');
-      await control.takeover(SESSION, { surface: 'browser', id: row.id }, { by: 'local' });
-    };
-    await should(tool({ tool: 'browser.open', name: 'taken', url: fixture.siteUrl('/') })).be.rejectedWith(
-      /taken over/,
-    );
-    const read = await pages.actOnPage(SESSION, 'taken', { action: 'read' });
-    should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/'));
-    should(await pendingCards()).eql([]);
-    await pages.closePage(SESSION, 'taken');
-  }, 120_000);
+      // Act
+      const opening = await tool({ tool: 'browser.open', name: 'site2', url: fixture.siteUrl('/') });
 
-  it('should press nothing when takeover lands during the live login re-read', async () => {
-    duringGuard = async () => {
-      const row = (await pages.status(SESSION)).pages.find(each => each.name === 'guard-taken');
-      if (row === undefined) throw new Error('expected recovery page');
-      await control.takeover(SESSION, { surface: 'browser', id: row.id }, { by: 'local' });
-    };
-    await should(tool({ tool: 'browser.open', name: 'guard-taken', url: fixture.siteUrl('/') })).be.rejectedWith(
-      /taken over/,
-    );
-    const read = await pages.actOnPage(SESSION, 'guard-taken', { action: 'read' });
-    should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/'));
-    should(await pendingCards()).eql([]);
-    await pages.closePage(SESSION, 'guard-taken');
-  }, 120_000);
+      // Assert — recovery reached the IdP's login, raised the Vault's card for the owner and typed nothing.
+      should(opening).containEql('No standing rule covers it');
+      const cards = await pendingCards();
+      should(cards).have.length(1);
+      should(typed.length).equal(typedBefore);
+      const username = await pages.scriptOnPage(SESSION, 'site2', {
+        source: '() => document.querySelector("#username").value',
+      });
+      should(username.text).equal('""');
+      await inputs.cancel(SESSION, (cards[0] as { id: string }).id, owner);
+    },
+    120_000,
+  );
 
-  it('should type nothing when an ordinary agent login grant is taken over after its page check but before the queued fill', async () => {
-    await pages.openPage(SESSION, 'fill-taken', {
-      identity: 'work',
-      url: fixture.idpUrl('/login'),
-      openedBy: { by: 'agent', sessionId: SESSION },
-    });
-    const aliceSignIn = listing.signIns.find(each => each.account === 'ALICE');
-    claimsHttps = true;
-    const checked = await tools.pageFor(agent, 'fill-taken');
-    // The owner's standing rule for alice's password form here: the grant the takeover lands in the middle of.
-    const passwordField = [
-      { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
-    ] as const;
-    const seen = await pageTarget.observe(SESSION as never, { kind: 'page', key: checked.id }, passwordField);
-    if (!seen.ok) throw new Error('expected live synthetic login');
-    const rule = aliceRule(['password'], [identityOf(scheme(seen.facts, 'https'), fixture.idpHost) as string]);
-    const aliceKey = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
-    ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: aliceKey } } }];
-    duringFill = async page => {
-      await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
-    };
-    // Raise is the ordinary agent card path. Takeover lands inside the grant write's queue turn, after observation.
-    const view = await inputs.raise(SESSION, {
-      prompt: 'Sign in at the synthetic provider',
-      submit: 'agent',
-      target: { kind: 'page', key: checked.id },
-      secretHint: aliceSignIn?.id,
-      fields: [{ id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } }],
-    });
-    claimsHttps = false;
-    should(duringFill).equal(undefined);
-    should(await tools.isTakenOver(SESSION, checked.id)).be.true();
-    should(view.state).not.equal('delivered');
-    const value = await pages.scriptOnPage(SESSION, 'fill-taken', {
-      source: '() => document.querySelector("#password").value.length',
-    });
-    should(value.text).equal('0');
-    for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
-    ruleRecords = [];
-    await pages.closePage(SESSION, 'fill-taken');
-  }, 120_000);
+  it.serial(
+    'should fill alice’s password and code through the Vault under a standing rule, and the agent sees no value',
+    async () => {
+      // Arrange — the owner approved alice's IdP sign-in as a standing rule (password and code); still logged out at the IdP.
+      claimsHttps = true;
+      const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
+      const rule = aliceRule(
+        ['username', 'password', 'totp'],
+        [
+          await identityAtIdp(`/login?next=${recoveryNext()}`, { username: '#username', password: '#password' }),
+          await identityAtIdp(`/totp?next=${recoveryNext()}`, { totp: '#code' }),
+        ],
+      );
+      ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: key } } }];
+      const typedBefore = typed.length;
+      await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
 
-  it('should leave the rule approval intact after takeover, and fill on a later retry', async () => {
-    const alice = listing.accounts.find(each => each.id === 'ALICE');
-    const signIn = listing.signIns.find(each => each.account === 'ALICE');
-    if (alice === undefined || signIn === undefined) throw new Error('expected synthetic approval');
-    const opened = await pages.openPage(SESSION, 'retry-rule', {
-      identity: 'work',
-      url: fixture.idpUrl('/login'),
-      openedBy: { by: 'agent', sessionId: SESSION },
-    });
-    const fields = [
-      { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
-    ] as const;
-    const target = { kind: 'page', key: opened.id } as const;
-    const observed = await pageTarget.observe(SESSION as never, target, fields);
-    if (!observed.ok) throw new Error('expected live synthetic login');
-    const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
-    const rule = aliceRule(['password'], [identityOf(scheme(observed.facts, 'https'), fixture.idpHost) as string]);
-    ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: key } } }];
-    const request: Parameters<InputRequestService['raise']>[1] = {
-      prompt: 'Synthetic provider',
-      submit: 'agent',
-      target,
-      secretHint: signIn.id,
-      fields: [...fields],
-    };
-    claimsHttps = true;
-    duringFill = async page => {
-      await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
-    };
-    fillOutcome = undefined;
-    try {
-      const refused = await inputs.raise(SESSION, request);
+      // Act
+      const opening = await tool({ tool: 'browser.open', name: 'site3', url: fixture.siteUrl('/') });
+      claimsHttps = false;
+
+      // Assert — signed back in at the site, her password and a code were typed by the Vault, and none reached the agent.
+      should(await pageText('site3')).containEql('Site: signed in as');
+      should(opening).containEql('signed back in');
+      should(typed.length).be.aboveOrEqual(typedBefore + 2);
+      should(await pendingCards()).eql([]);
+      const everything = [transcript.join('\n'), JSON.stringify(presses), JSON.stringify(document)].join('\n');
+      for (const value of [
+        IDP_PASSWORD,
+        IDP_TOTP_SEED,
+        ...typed,
+        totpCode(IDP_TOTP_SEED, IDP_TOTP_PARAMETERS, Date.now()) ?? '?',
+      ])
+        should(everything).not.containEql(value);
+    },
+    180_000,
+  );
+
+  it.serial(
+    'should leave signed-in pages and provider username links alone',
+    async () => {
+      for (const path of ['/signed-in-provider-link', '/provider-profile', '/prefix']) {
+        const before = presses.length;
+        const handed = surfaceEvents.filter(each => each.type === 'surface.asked').length;
+        const cards = (await pendingCards()).length;
+        await tool({ tool: 'browser.open', name: 'unrelated', url: fixture.siteUrl(path) });
+        should(presses.length).equal(before);
+        should((await pendingCards()).length).equal(cards);
+        should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(handed);
+        await pages.closePage(SESSION, 'unrelated');
+      }
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should stop after a provider click whose real landing origin or path differs from its declared destination',
+    async () => {
+      for (const path of ['/wrong-destination', '/wrong-path', '/hijacked']) {
+        const before = presses.length;
+        const typedBefore = typed.length;
+        const opening = await tool({ tool: 'browser.open', name: 'misdirected', url: fixture.siteUrl(path) });
+        should(opening).containEql('outside the authorized sign-in destination');
+        should(presses.length).equal(before + 1);
+        should(typed.length).equal(typedBefore);
+        should(await pendingCards()).eql([]);
+        await pages.closePage(SESSION, 'misdirected');
+      }
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should deliver verification to the existing owner handoff without a form or an automated tap',
+    async () => {
+      const before = presses.length;
+      const askedBefore = surfaceEvents.filter(each => each.type === 'surface.asked').length;
+      const opening = await tool({ tool: 'browser.open', name: 'verification', url: fixture.siteUrl('/verify') });
+      should(opening).containEql('handed to the owner');
+      should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(askedBefore + 1);
+      should(presses.length).equal(before);
+      should(await pendingCards()).eql([]);
+      // The owner gives the page back: the recovery holds this profile's turn until they do, and the next test needs it free.
+      const row = (await pages.status(SESSION)).pages.find(each => each.name === 'verification');
+      if (row === undefined) throw new Error('expected the handed-over page');
+      await control.handback(SESSION, { surface: 'browser', id: row.id });
+      await pages.closePage(SESSION, 'verification');
+      // The recovery notices the hand-back on its next poll (HAND_BACK_POLL_MS, 2 s), re-reads the closed page and lets go.
+      await Bun.sleep(8_000);
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should refuse a queued recovery press after owner takeover',
+    async () => {
+      await act({ action: 'navigate', url: fixture.siteUrl('/logout') });
+      duringDecision = async () => {
+        const row = (await pages.status(SESSION)).pages.find(each => each.name === 'taken');
+        if (row === undefined) throw new Error('expected recovery page');
+        await control.takeover(SESSION, { surface: 'browser', id: row.id }, { by: 'local' });
+      };
+      await should(tool({ tool: 'browser.open', name: 'taken', url: fixture.siteUrl('/') })).be.rejectedWith(
+        /taken over/,
+      );
+      const read = await pages.actOnPage(SESSION, 'taken', { action: 'read' });
+      should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/'));
+      should(await pendingCards()).eql([]);
+      await pages.closePage(SESSION, 'taken');
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should press nothing when takeover lands during the live login re-read',
+    async () => {
+      duringGuard = async () => {
+        const row = (await pages.status(SESSION)).pages.find(each => each.name === 'guard-taken');
+        if (row === undefined) throw new Error('expected recovery page');
+        await control.takeover(SESSION, { surface: 'browser', id: row.id }, { by: 'local' });
+      };
+      await should(tool({ tool: 'browser.open', name: 'guard-taken', url: fixture.siteUrl('/') })).be.rejectedWith(
+        /taken over/,
+      );
+      const read = await pages.actOnPage(SESSION, 'guard-taken', { action: 'read' });
+      should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/'));
+      should(await pendingCards()).eql([]);
+      await pages.closePage(SESSION, 'guard-taken');
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should type nothing when an ordinary agent login grant is taken over after its page check but before the queued fill',
+    async () => {
+      await pages.openPage(SESSION, 'fill-taken', {
+        identity: 'work',
+        url: fixture.idpUrl('/login'),
+        openedBy: { by: 'agent', sessionId: SESSION },
+      });
+      const aliceSignIn = listing.signIns.find(each => each.account === 'ALICE');
+      claimsHttps = true;
+      const checked = await tools.pageFor(agent, 'fill-taken');
+      // The owner's standing rule for alice's password form here: the grant the takeover lands in the middle of.
+      const passwordField = [
+        { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
+      ] as const;
+      const seen = await pageTarget.observe(SESSION as never, { kind: 'page', key: checked.id }, passwordField);
+      if (!seen.ok) throw new Error('expected live synthetic login');
+      const rule = aliceRule(['password'], [identityOf(scheme(seen.facts, 'https'), fixture.idpHost) as string]);
+      const aliceKey = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
+      ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: aliceKey } } }];
+      duringFill = async page => {
+        await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
+      };
+      // Raise is the ordinary agent card path. Takeover lands inside the grant write's queue turn, after observation.
+      const view = await inputs.raise(SESSION, {
+        prompt: 'Sign in at the synthetic provider',
+        submit: 'agent',
+        target: { kind: 'page', key: checked.id },
+        secretHint: aliceSignIn?.id,
+        fields: [{ id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } }],
+      });
+      claimsHttps = false;
       should(duringFill).equal(undefined);
-      should(fillOutcome).equal('target_changed');
-      should(refused.state).equal('pending');
-      should(ruleRecords[0]?.suspended).equal(undefined);
-      const value = await pages.scriptOnPage(SESSION, opened.id, {
+      should(await tools.isTakenOver(SESSION, checked.id)).be.true();
+      should(view.state).not.equal('delivered');
+      const value = await pages.scriptOnPage(SESSION, 'fill-taken', {
         source: '() => document.querySelector("#password").value.length',
       });
       should(value.text).equal('0');
       for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
-      await control.handback(SESSION, { surface: 'browser', id: opened.id });
-      fillOutcome = undefined;
-      await inputs.raise(SESSION, request);
-      should(fillOutcome).equal('typed');
-    } finally {
-      claimsHttps = false;
-      for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
-      await pages.closePage(SESSION, opened.id);
       ruleRecords = [];
-    }
-  }, 120_000);
+      await pages.closePage(SESSION, 'fill-taken');
+    },
+    120_000,
+  );
 
-  it('should refuse a decision after the document changes or its page name is reused', async () => {
-    for (const replace of [false, true]) {
-      duringDecision = async () => {
-        if (replace) {
-          await pages.closePage(SESSION, 'changed');
-          await pages.openPage(SESSION, 'changed', { identity: 'work', url: fixture.siteUrl('/escaped') });
-        } else await pages.actOnPage(SESSION, 'changed', { action: 'navigate', url: fixture.siteUrl('/escaped') });
-      };
-      await should(tool({ tool: 'browser.open', name: 'changed', url: fixture.siteUrl('/') })).be.rejected();
-      should(await pendingCards()).eql([]);
-      const read = await pages.actOnPage(SESSION, 'changed', { action: 'read' });
-      should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/escaped'));
-      await pages.closePage(SESSION, 'changed');
-    }
-  }, 120_000);
-
-  it('should tell the agent which identities hold alice, and open and press nothing, when two do', async () => {
-    // Arrange — alice is signed into the IdP in a second identity as well.
-    document = { ...document, links: [...document.links, aliceIn('other')] };
-    const before = presses.length;
-    const pagesBefore = (await pages.status(SESSION)).pages.length;
-
-    // Act
-    const opening = await tool({ tool: 'browser.open', name: 'site4', url: fixture.siteUrl('/') });
-
-    // Assert
-    should(opening).containEql('more than one browser identity (other, work)');
-    should(presses.length).equal(before);
-    should((await pages.status(SESSION)).pages.length).equal(pagesBefore);
-  }, 120_000);
-
-  it('should carry HTML bounds and late passwordrules through a real browser and approved recipe into generation, preserving the seal on refusal', async () => {
-    const click = async (element: Element | null) =>
-      await interact(() => (must(element, 'generator button') as HTMLElement).click());
-    for (const { minimum, rulesOnly, oversize } of [
-      { minimum: 10, rulesOnly: false, oversize: false },
-      { minimum: 10000, rulesOnly: false, oversize: false },
-      { minimum: 10, rulesOnly: true, oversize: false },
-      { minimum: 10000, rulesOnly: true, oversize: false },
-      // A rule too long to read whole: the page sends no text and no limits, only a refusal.
-      { minimum: 10, rulesOnly: true, oversize: true },
-    ]) {
-      // The site's effective length and alphabet clauses follow more than 128 characters of valid rules.
-      const rules = oversize
-        ? `${' '.repeat(PASSWORD_RULES_MAX + 1)}maxlength: 12; allowed: digit`
-        : rulesOnly
-          ? `${'required: digit; '.repeat(12)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`
-          : 'allowed: lower, upper, digit';
-      const bounds = rulesOnly ? '' : `minlength="${String(minimum)}" ${minimum === 10 ? 'maxlength="12"' : ''}`;
-      const server = Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        fetch: () =>
-          new Response(
-            `<form><label>Password<input type="password" autocomplete="current-password" ${bounds} passwordrules="${rules}"></label></form>`,
-            { headers: { 'content-type': 'text/html' } },
-          ),
+  it.serial(
+    'should leave the rule approval intact after takeover, and fill on a later retry',
+    async () => {
+      const alice = listing.accounts.find(each => each.id === 'ALICE');
+      const signIn = listing.signIns.find(each => each.account === 'ALICE');
+      if (alice === undefined || signIn === undefined) throw new Error('expected synthetic approval');
+      const opened = await pages.openPage(SESSION, 'retry-rule', {
+        identity: 'work',
+        url: fixture.idpUrl('/login'),
+        openedBy: { by: 'agent', sessionId: SESSION },
       });
-      const url = new URL(server.url);
-      const opened = await pages.openPage(SESSION, 'limits', { identity: 'work', url: url.href });
-      const index = new MemoryLoginIndex();
-      const sealed = new CountingSealed();
-      const w = daemonOver(index, sealed);
-      await w.directory.putAccount('LIMITED', { label: 'Limited site', password: 'prior-working-password' });
-      const signIn = await w.directory.addSignIn('LIMITED', {
-        place: { kind: 'site', domains: [url.hostname], match: [url.hostname] },
-      });
-      let observed = false;
-      const guide: BrowserIdentityGuide = {
-        identityFor: async () => ({ identity: 'work' }),
-        names: async () => [],
-        beginSignIn: async () => ({ release: () => undefined }),
-        next: async () => ({ do: 'hand-over' }),
-        seen: async ask => {
-          const steps = RecipeStepsSchema.parse(proposedOrder(undefined, ask.steps));
-          if (oversize) should(steps[0]?.limits).eql({ unreadable: true });
-          else {
-            should(steps[0]?.limits?.minLength).equal(minimum);
-            should(steps[0]?.limits?.classes).eql(rulesOnly ? ['digit'] : ['upper', 'lower', 'digit']);
-            if (rulesOnly || minimum === 10) should(steps[0]?.limits?.maxLength).equal(12);
-          }
-          await w.directory.proposeSignIn(signIn.id, {
-            id: 'rp_0000000000000001',
-            recipe: stepsRecipe(steps),
-            steps,
-            why: 'Observed sign-in steps',
-            sessionId: SESSION,
-            proposedAt: CLOCK.now(),
-          });
-          await w.directory.decideSignIn(signIn.id, 'rp_0000000000000001', 'approve');
-          observed = true;
-        },
+      const fields = [
+        { id: 'password', sensitivity: 'secret', element: { kind: 'selector', selector: '#password' } },
+      ] as const;
+      const target = { kind: 'page', key: opened.id } as const;
+      const observed = await pageTarget.observe(SESSION as never, target, fields);
+      if (!observed.ok) throw new Error('expected live synthetic login');
+      const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
+      const rule = aliceRule(['password'], [identityOf(scheme(observed.facts, 'https'), fixture.idpHost) as string]);
+      ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: key } } }];
+      const request: Parameters<InputRequestService['raise']>[1] = {
+        prompt: 'Synthetic provider',
+        submit: 'agent',
+        target,
+        secretHint: signIn.id,
+        fields: [...fields],
       };
-      let view: Awaited<ReturnType<typeof mount>> | undefined;
+      claimsHttps = true;
+      duringFill = async page => {
+        await control.takeover(SESSION, { surface: 'browser', id: page }, { by: 'local' });
+      };
+      fillOutcome = undefined;
       try {
-        const recovery = new LoginRecovery({
-          guide: () => guide,
-          browser: pages,
-          act: browserKernel().kernel.act,
-          raise: async () => {
-            throw new Error('no input is needed to read limits');
-          },
-          sleep: async () => undefined,
-          nowMs: Date.now,
-          profileOf: async () => 'work',
+        const refused = await inputs.raise(SESSION, request);
+        should(duringFill).equal(undefined);
+        should(fillOutcome).equal('target_changed');
+        should(refused.state).equal('pending');
+        should(ruleRecords[0]?.suspended).equal(undefined);
+        const value = await pages.scriptOnPage(SESSION, opened.id, {
+          source: '() => document.querySelector("#password").value.length',
         });
-        await recovery.recover(
-          { sessionId: SESSION, page: opened.id, identity: 'work', from: url.host, origin: url.origin },
-          {
-            lifetime: pages.pageLifetime(opened.id),
-            guard: () => undefined,
-            handOver: async () => undefined,
-          },
-        );
-        should(observed).be.true();
-        const listing = await w.directory.list();
-        const before = JSON.stringify(index.accounts);
-        const beforeSealed = JSON.stringify(await sealed.read());
-        const transport = fakeClient(call =>
-          w.directory.generatePassword('LIMITED', GeneratePasswordRequestSchema.parse(call.body)),
-        );
-        view = await mount(
-          createElement(AccountPassword, {
-            account: must(listing.accounts[0], 'limited account'),
-            signIns: listing.signIns,
-            client: transport.client,
-            busy: false,
-            onSaved: () => undefined,
-          }),
-        );
-        // Open, make, confirm replacement. No owner types a bound or a rule, and the daemon really generates and seals.
-        await click(view.container.querySelector('[data-accounts-generator-open]'));
-        await click(view.container.querySelector('[data-accounts-generator-make]'));
-        await click(view.container.querySelector('[data-accounts-generator-make]'));
-        await interact(async () => await new Promise(resolve => setTimeout(resolve, 0)));
-        should(transport.calls.length).equal(oversize ? 0 : 1);
-        if (oversize) {
-          should(view.container.textContent).containEql('could not be read in full');
-          should(JSON.stringify(index.accounts)).equal(before);
-          should(JSON.stringify(await sealed.read())).equal(beforeSealed);
-          should(await w.vault.fill('LIMITED', 'password', 0)).equal('prior-working-password');
-        } else if (minimum === 10) {
-          const password = await w.vault.fill('LIMITED', 'password', 0);
-          should(password.length).be.within(10, 12);
-          should(password).match(rulesOnly ? /^\d+$/u : /^[A-Za-z0-9]+$/u);
-          should(view.container.textContent).containEql('12 characters');
-        } else {
-          should(view.container.textContent).containEql('more than 1024 characters');
-          should(JSON.stringify(index.accounts)).equal(before);
-          should(JSON.stringify(await sealed.read())).equal(beforeSealed);
-          should(await w.vault.fill('LIMITED', 'password', 0)).equal('prior-working-password');
-        }
+        should(value.text).equal('0');
+        for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
+        await control.handback(SESSION, { surface: 'browser', id: opened.id });
+        fillOutcome = undefined;
+        await inputs.raise(SESSION, request);
+        should(fillOutcome).equal('typed');
       } finally {
-        await view?.unmount();
-        await unregisterDom();
+        claimsHttps = false;
+        for (const card of await pendingCards()) await inputs.cancel(SESSION, card.id, owner);
         await pages.closePage(SESSION, opened.id);
-        server.stop(true);
+        ruleRecords = [];
       }
-    }
-  }, 120_000);
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should refuse a decision after the document changes or its page name is reused',
+    async () => {
+      for (const replace of [false, true]) {
+        duringDecision = async () => {
+          if (replace) {
+            await pages.closePage(SESSION, 'changed');
+            await pages.openPage(SESSION, 'changed', { identity: 'work', url: fixture.siteUrl('/escaped') });
+          } else await pages.actOnPage(SESSION, 'changed', { action: 'navigate', url: fixture.siteUrl('/escaped') });
+        };
+        await should(tool({ tool: 'browser.open', name: 'changed', url: fixture.siteUrl('/') })).be.rejected();
+        should(await pendingCards()).eql([]);
+        const read = await pages.actOnPage(SESSION, 'changed', { action: 'read' });
+        should('result' in read ? read.result.url : '').equal(fixture.siteUrl('/escaped'));
+        await pages.closePage(SESSION, 'changed');
+      }
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should tell the agent which identities hold alice, and open and press nothing, when two do',
+    async () => {
+      // Arrange — alice is signed into the IdP in a second identity as well.
+      document = { ...document, links: [...document.links, aliceIn('other')] };
+      const before = presses.length;
+      const pagesBefore = (await pages.status(SESSION)).pages.length;
+
+      // Act
+      const opening = await tool({ tool: 'browser.open', name: 'site4', url: fixture.siteUrl('/') });
+
+      // Assert
+      should(opening).containEql('more than one browser identity (other, work)');
+      should(presses.length).equal(before);
+      should((await pages.status(SESSION)).pages.length).equal(pagesBefore);
+    },
+    120_000,
+  );
+
+  it.serial(
+    'should carry HTML bounds and late passwordrules through a real browser and approved recipe into generation, preserving the seal on refusal',
+    async () => {
+      const click = async (element: Element | null) =>
+        await interact(() => (must(element, 'generator button') as HTMLElement).click());
+      for (const { minimum, rulesOnly, oversize } of [
+        { minimum: 10, rulesOnly: false, oversize: false },
+        { minimum: 10000, rulesOnly: false, oversize: false },
+        { minimum: 10, rulesOnly: true, oversize: false },
+        { minimum: 10000, rulesOnly: true, oversize: false },
+        // A rule too long to read whole: the page sends no text and no limits, only a refusal.
+        { minimum: 10, rulesOnly: true, oversize: true },
+      ]) {
+        // The site's effective length and alphabet clauses follow more than 128 characters of valid rules.
+        const rules = oversize
+          ? `${' '.repeat(PASSWORD_RULES_MAX + 1)}maxlength: 12; allowed: digit`
+          : rulesOnly
+            ? `${'required: digit; '.repeat(12)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`
+            : 'allowed: lower, upper, digit';
+        const bounds = rulesOnly ? '' : `minlength="${String(minimum)}" ${minimum === 10 ? 'maxlength="12"' : ''}`;
+        const server = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch: () =>
+            new Response(
+              `<form><label>Password<input type="password" autocomplete="current-password" ${bounds} passwordrules="${rules}"></label></form>`,
+              { headers: { 'content-type': 'text/html' } },
+            ),
+        });
+        const url = new URL(server.url);
+        const opened = await pages.openPage(SESSION, 'limits', { identity: 'work', url: url.href });
+        const index = new MemoryLoginIndex();
+        const sealed = new CountingSealed();
+        const w = daemonOver(index, sealed);
+        await w.directory.putAccount('LIMITED', { label: 'Limited site', password: 'prior-working-password' });
+        const signIn = await w.directory.addSignIn('LIMITED', {
+          place: { kind: 'site', domains: [url.hostname], match: [url.hostname] },
+        });
+        let observed = false;
+        const guide: BrowserIdentityGuide = {
+          identityFor: async () => ({ identity: 'work' }),
+          names: async () => [],
+          beginSignIn: async () => ({ release: () => undefined }),
+          next: async () => ({ do: 'hand-over' }),
+          seen: async ask => {
+            const steps = RecipeStepsSchema.parse(proposedOrder(undefined, ask.steps));
+            if (oversize) should(steps[0]?.limits).eql({ unreadable: true });
+            else {
+              should(steps[0]?.limits?.minLength).equal(minimum);
+              should(steps[0]?.limits?.classes).eql(rulesOnly ? ['digit'] : ['upper', 'lower', 'digit']);
+              if (rulesOnly || minimum === 10) should(steps[0]?.limits?.maxLength).equal(12);
+            }
+            await w.directory.proposeSignIn(signIn.id, {
+              id: 'rp_0000000000000001',
+              recipe: stepsRecipe(steps),
+              steps,
+              why: 'Observed sign-in steps',
+              sessionId: SESSION,
+              proposedAt: CLOCK.now(),
+            });
+            await w.directory.decideSignIn(signIn.id, 'rp_0000000000000001', 'approve');
+            observed = true;
+          },
+        };
+        let view: Awaited<ReturnType<typeof mount>> | undefined;
+        try {
+          const recovery = new LoginRecovery({
+            guide: () => guide,
+            browser: pages,
+            act: browserKernel().kernel.act,
+            raise: async () => {
+              throw new Error('no input is needed to read limits');
+            },
+            sleep: async () => undefined,
+            nowMs: Date.now,
+            profileOf: async () => 'work',
+          });
+          await recovery.recover(
+            { sessionId: SESSION, page: opened.id, identity: 'work', from: url.host, origin: url.origin },
+            {
+              lifetime: pages.pageLifetime(opened.id),
+              guard: () => undefined,
+              handOver: async () => undefined,
+            },
+          );
+          should(observed).be.true();
+          const listing = await w.directory.list();
+          const before = JSON.stringify(index.accounts);
+          const beforeSealed = JSON.stringify(await sealed.read());
+          const transport = fakeClient(call =>
+            w.directory.generatePassword('LIMITED', GeneratePasswordRequestSchema.parse(call.body)),
+          );
+          view = await mount(
+            createElement(AccountPassword, {
+              account: must(listing.accounts[0], 'limited account'),
+              signIns: listing.signIns,
+              client: transport.client,
+              busy: false,
+              onSaved: () => undefined,
+            }),
+          );
+          // Open, make, confirm replacement. No owner types a bound or a rule, and the daemon really generates and seals.
+          await click(view.container.querySelector('[data-accounts-generator-open]'));
+          await click(view.container.querySelector('[data-accounts-generator-make]'));
+          await click(view.container.querySelector('[data-accounts-generator-make]'));
+          await interact(async () => await new Promise(resolve => setTimeout(resolve, 0)));
+          should(transport.calls.length).equal(oversize ? 0 : 1);
+          if (oversize) {
+            should(view.container.textContent).containEql('could not be read in full');
+            should(JSON.stringify(index.accounts)).equal(before);
+            should(JSON.stringify(await sealed.read())).equal(beforeSealed);
+            should(await w.vault.fill('LIMITED', 'password', 0)).equal('prior-working-password');
+          } else if (minimum === 10) {
+            const password = await w.vault.fill('LIMITED', 'password', 0);
+            should(password.length).be.within(10, 12);
+            should(password).match(rulesOnly ? /^\d+$/u : /^[A-Za-z0-9]+$/u);
+            should(view.container.textContent).containEql('12 characters');
+          } else {
+            should(view.container.textContent).containEql('more than 1024 characters');
+            should(JSON.stringify(index.accounts)).equal(before);
+            should(JSON.stringify(await sealed.read())).equal(beforeSealed);
+            should(await w.vault.fill('LIMITED', 'password', 0)).equal('prior-working-password');
+          }
+        } finally {
+          await view?.unmount();
+          await unregisterDom();
+          await pages.closePage(SESSION, opened.id);
+          server.stop(true);
+        }
+      }
+    },
+    120_000,
+  );
 });

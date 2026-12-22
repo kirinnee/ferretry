@@ -190,80 +190,85 @@ afterAll(async () => {
 });
 
 describe('the sample added plugin (examples/plugins/hello-panel) in its frame', () => {
-  test('describes itself as data, draws the time its OWN daemon answered and asks only for its own route', async () => {
-    const page = await newPage();
-    try {
-      const source = files.get('hello-panel.js') as string;
-      await mount(page, { id: 'd', daemon: 'A', pluginId: 'hello-panel', source, mode: 'describe' });
-      await until(async () => (await outcome(page, 'd')).described !== undefined, 'the half described itself');
-      expect((await outcome(page, 'd')).described).toEqual({
-        title: 'Hello Panel',
-        panels: [{ id: 'time', slot: 'ferret.side', order: 90 }],
-      });
+  test.serial(
+    'describes itself as data, draws the time its OWN daemon answered and asks only for its own route',
+    async () => {
+      const page = await newPage();
+      try {
+        const source = files.get('hello-panel.js') as string;
+        await mount(page, { id: 'd', daemon: 'A', pluginId: 'hello-panel', source, mode: 'describe' });
+        await until(async () => (await outcome(page, 'd')).described !== undefined, 'the half described itself');
+        expect((await outcome(page, 'd')).described).toEqual({
+          title: 'Hello Panel',
+          panels: [{ id: 'time', slot: 'ferret.side', order: 90 }],
+        });
 
-      await mount(page, { id: 'a', daemon: 'A', pluginId: 'hello-panel', source, panel: 'time' });
-      const frame = await frameOf(page, 'a');
-      await frame.waitForSelector('.fy-num', { timeout: 10_000 });
-      const shown = await frame.textContent('.fy-num');
-      expect(shown).toMatch(/\d/u);
-      const asked = await requests(page, 'A');
-      expect(asked.map(r => `${r.method} ${r.path}`)).toContain('GET /v1/hello-panel/time');
-      expect(asked.every(r => r.pluginId === 'hello-panel' && r.path.startsWith('/v1/hello-panel/'))).toBe(true);
-      expect(await requests(page, 'B')).toEqual([]);
-      await until(async () => (await outcome(page, 'a')).rendered === true, 'the panel reported it had drawn');
+        await mount(page, { id: 'a', daemon: 'A', pluginId: 'hello-panel', source, panel: 'time' });
+        const frame = await frameOf(page, 'a');
+        await frame.waitForSelector('.fy-num', { timeout: 10_000 });
+        const shown = await frame.textContent('.fy-num');
+        expect(shown).toMatch(/\d/u);
+        const asked = await requests(page, 'A');
+        expect(asked.map(r => `${r.method} ${r.path}`)).toContain('GET /v1/hello-panel/time');
+        expect(asked.every(r => r.pluginId === 'hello-panel' && r.path.startsWith('/v1/hello-panel/'))).toBe(true);
+        expect(await requests(page, 'B')).toEqual([]);
+        await until(async () => (await outcome(page, 'a')).rendered === true, 'the panel reported it had drawn');
 
-      // The button asks the daemon again.
-      const before = (await requests(page, 'A')).length;
-      await frame.click('button.fy-btn');
-      await until(async () => (await requests(page, 'A')).length > before, 'Refresh asked again');
-      // Its height was reported as data and clamped by the owner of the frame.
-      expect(((await outcome(page, 'a')).height ?? 0) >= 40).toBe(true);
-      // The kit gave the button its colours from the app's theme: nothing in the half named one.
-      const accent = await frame.evaluate(() =>
-        getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
-      );
-      expect(accent).toBe('rgb(12, 34, 56)');
-      // The half's DOM reads in the PAGE's font, not the browser's serif default: the body, the text the half drew and its button.
-      const pageFont = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
-      expect(pageFont).toBe(PAGE_FONT);
-      const framed = await frame.evaluate(() => ({
-        body: getComputedStyle(document.body).fontFamily,
-        text: getComputedStyle(document.querySelector('.fy-num') as Element).fontFamily,
-        button: getComputedStyle(document.querySelector('button.fy-btn') as Element).fontFamily,
-      }));
-      expect(framed).toEqual({ body: pageFont, text: pageFont, button: pageFont });
-    } finally {
-      await page.context().close();
-    }
-  });
+        // The button asks the daemon again.
+        const before = (await requests(page, 'A')).length;
+        await frame.click('button.fy-btn');
+        await until(async () => (await requests(page, 'A')).length > before, 'Refresh asked again');
+        // Its height was reported as data and clamped by the owner of the frame.
+        expect(((await outcome(page, 'a')).height ?? 0) >= 40).toBe(true);
+        // The kit gave the button its colours from the app's theme: nothing in the half named one.
+        const accent = await frame.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+        );
+        expect(accent).toBe('rgb(12, 34, 56)');
+        // The half's DOM reads in the PAGE's font, not the browser's serif default: the body, the text the half drew and its button.
+        const pageFont = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+        expect(pageFont).toBe(PAGE_FONT);
+        const framed = await frame.evaluate(() => ({
+          body: getComputedStyle(document.body).fontFamily,
+          text: getComputedStyle(document.querySelector('.fy-num') as Element).fontFamily,
+          button: getComputedStyle(document.querySelector('button.fy-btn') as Element).fontFamily,
+        }));
+        expect(framed).toEqual({ body: pageFont, text: pageFont, button: pageFont });
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 
-  test("DAEMON A'S FRAME CANNOT REACH DAEMON B: the same plugin on each draws its own daemon's answer, and B's port hears only B's frame", async () => {
-    const page = await newPage();
-    try {
-      await page.evaluate(() => {
-        const harness = (window as never as { __harness: { setAnswer: (n: string, f: () => unknown) => void } })
-          .__harness;
-        harness.setAnswer('A', () => ({ status: 200, body: { now: '2026-12-17T10:00:00.000Z' } }));
-        harness.setAnswer('B', () => ({ status: 200, body: { now: '2026-12-17T22:00:00.000Z' } }));
-      });
-      const source = files.get('hello-panel.js') as string;
-      await mount(page, { id: 'a', daemon: 'A', pluginId: 'hello-panel', source, panel: 'time' });
-      await mount(page, { id: 'b', daemon: 'B', pluginId: 'hello-panel', source, panel: 'time' });
-      const [fa, fb] = [await frameOf(page, 'a'), await frameOf(page, 'b')];
-      await fa.waitForSelector('.fy-num', { timeout: 10_000 });
-      await fb.waitForSelector('.fy-num', { timeout: 10_000 });
-      expect(await fa.textContent('.fy-num')).not.toBe(await fb.textContent('.fy-num'));
-      // Each port heard exactly its own frame's asks.
-      for (const name of ['A', 'B'] as const) expect((await requests(page, name)).length).toBeGreaterThan(0);
+  test.serial(
+    "DAEMON A'S FRAME CANNOT REACH DAEMON B: the same plugin on each draws its own daemon's answer, and B's port hears only B's frame",
+    async () => {
+      const page = await newPage();
+      try {
+        await page.evaluate(() => {
+          const harness = (window as never as { __harness: { setAnswer: (n: string, f: () => unknown) => void } })
+            .__harness;
+          harness.setAnswer('A', () => ({ status: 200, body: { now: '2026-12-17T10:00:00.000Z' } }));
+          harness.setAnswer('B', () => ({ status: 200, body: { now: '2026-12-17T22:00:00.000Z' } }));
+        });
+        const source = files.get('hello-panel.js') as string;
+        await mount(page, { id: 'a', daemon: 'A', pluginId: 'hello-panel', source, panel: 'time' });
+        await mount(page, { id: 'b', daemon: 'B', pluginId: 'hello-panel', source, panel: 'time' });
+        const [fa, fb] = [await frameOf(page, 'a'), await frameOf(page, 'b')];
+        await fa.waitForSelector('.fy-num', { timeout: 10_000 });
+        await fb.waitForSelector('.fy-num', { timeout: 10_000 });
+        expect(await fa.textContent('.fy-num')).not.toBe(await fb.textContent('.fy-num'));
+        // Each port heard exactly its own frame's asks.
+        for (const name of ['A', 'B'] as const) expect((await requests(page, name)).length).toBeGreaterThan(0);
 
-      // An attacker in A's frame names B in every way it can think of.
-      await mount(page, {
-        id: 'evil',
-        daemon: 'A',
-        pluginId: 'evil',
-        source: half(
-          'h("p", null, "evil")',
-          `const asks = [
+        // An attacker in A's frame names B in every way it can think of.
+        await mount(page, {
+          id: 'evil',
+          daemon: 'A',
+          pluginId: 'evil',
+          source: half(
+            'h("p", null, "evil")',
+            `const asks = [
             () => client.call('GET /v1/hello-panel/time'),
             () => client.call('GET /v1/evil/x', { query: { daemon: 'daemon-b' } }),
             () => client.call('GET /v1/gate/grants'),
@@ -274,27 +279,28 @@ describe('the sample added plugin (examples/plugins/hello-panel) in its frame', 
           for (const ask of asks) ask().then(() => globalThis.__asked.push('ok'), e => globalThis.__asked.push(String(e.code)));
           window.parent.postMessage({ kind: 'request', id: 1, method: 'GET', path: '/v1/hello-panel/time', daemon: 'daemon-b' }, '*');
           window.parent.postMessage({ kind: 'shell-ready' }, '*');`,
-        ),
-      });
-      const evil = await frameOf(page, 'evil');
-      await evil.waitForFunction(() => (globalThis as never as { __asked?: string[] }).__asked?.length === 5);
-      const asked = await evil.evaluate(() => (globalThis as never as { __asked: string[] }).__asked);
-      // Two asks were under the plugin's OWN prefix (`evil`, and a hello-panel one this plugin has no right to); the gate
-      // admits only the `/v1/evil/` one.
-      expect(asked.filter(code => code === 'ok')).toHaveLength(1);
-      const onB = (await requests(page, 'B')).filter(r => r.pluginId !== 'hello-panel');
-      expect(onB).toEqual([]);
-      const onA = await requests(page, 'A');
-      expect(onA.filter(r => r.pluginId === 'evil').map(r => r.path)).toEqual(['/v1/evil/x']);
-      expect(onA.some(r => r.path.startsWith('/v1/gate') || r.path.startsWith('/v1/plugins'))).toBe(false);
-    } finally {
-      await page.context().close();
-    }
-  });
+          ),
+        });
+        const evil = await frameOf(page, 'evil');
+        await evil.waitForFunction(() => (globalThis as never as { __asked?: string[] }).__asked?.length === 5);
+        const asked = await evil.evaluate(() => (globalThis as never as { __asked: string[] }).__asked);
+        // Two asks were under the plugin's OWN prefix (`evil`, and a hello-panel one this plugin has no right to); the gate
+        // admits only the `/v1/evil/` one.
+        expect(asked.filter(code => code === 'ok')).toHaveLength(1);
+        const onB = (await requests(page, 'B')).filter(r => r.pluginId !== 'hello-panel');
+        expect(onB).toEqual([]);
+        const onA = await requests(page, 'A');
+        expect(onA.filter(r => r.pluginId === 'evil').map(r => r.path)).toEqual(['/v1/evil/x']);
+        expect(onA.some(r => r.path.startsWith('/v1/gate') || r.path.startsWith('/v1/plugins'))).toBe(false);
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 });
 
 describe('the frame — the boundary', () => {
-  test('is opaque: no storage, no cookie, no parent document; fetch and <img> reach nothing', async () => {
+  test.serial('is opaque: no storage, no cookie, no parent document; fetch and <img> reach nothing', async () => {
     ledger.length = 0;
     const page = await newPage();
     try {
@@ -334,7 +340,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a half hears only the events of its own plugin that it asked for', async () => {
+  test.serial('a half hears only the events of its own plugin that it asked for', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -368,7 +374,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a panel kept in the back/forward cache retains its calls and event subscription', async () => {
+  test.serial('a panel kept in the back/forward cache retains its calls and event subscription', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -437,7 +443,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test("the theme crosses as data and repaints a running half; the half's height is reported", async () => {
+  test.serial("the theme crosses as data and repaints a running half; the half's height is reported", async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -468,7 +474,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a half that throws on import or in build is a failure that says so; the page is untouched', async () => {
+  test.serial('a half that throws on import or in build is a failure that says so; the page is untouched', async () => {
     const page = await newPage();
     try {
       await mount(page, { id: 'x1', daemon: 'A', pluginId: 'evil', source: 'throw new Error("no good");' });
@@ -495,7 +501,7 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a half that stops responding is stopped by the watchdog', async () => {
+  test.serial('a half that stops responding is stopped by the watchdog', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -515,99 +521,108 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a describe frame whose half never says what it offers fails at its deadline, and its gate is closed', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, {
-        id: 'hang',
-        daemon: 'A',
-        pluginId: 'evil',
-        mode: 'describe',
-        deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
-        source: half('h("p")', 'for (;;) {}'),
-      });
-      await until(async () => (await outcome(page, 'hang')).failure !== undefined, 'the describe deadline fired');
-      expect((await outcome(page, 'hang')).failure).toMatchObject({ kind: 'plugin' });
-      expect((await outcome(page, 'hang')).described).toBeUndefined();
-    } finally {
-      await page.context().close();
-    }
-  });
+  test.serial(
+    'a describe frame whose half never says what it offers fails at its deadline, and its gate is closed',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, {
+          id: 'hang',
+          daemon: 'A',
+          pluginId: 'evil',
+          mode: 'describe',
+          deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
+          source: half('h("p")', 'for (;;) {}'),
+        });
+        await until(async () => (await outcome(page, 'hang')).failure !== undefined, 'the describe deadline fired');
+        expect((await outcome(page, 'hang')).failure).toMatchObject({ kind: 'plugin' });
+        expect((await outcome(page, 'hang')).described).toBeUndefined();
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 
-  test('AFTER its deadline a describe frame is dead to the app: a late request is carried nowhere, a late event is heard by nobody, a late answer is dropped', async () => {
-    const page = await newPage();
-    try {
-      const listening = (): Promise<boolean> =>
-        page.evaluate(() =>
-          (window as never as { __harness: { listening: (n: string, p: string) => boolean } }).__harness.listening(
-            'A',
-            'evil',
-          ),
-        );
-      // The half is slow to build (past the 800 ms deadline), and only THEN asks its daemon and listens for events.
-      await mount(page, {
-        id: 'late',
-        daemon: 'A',
-        pluginId: 'evil',
-        mode: 'describe',
-        deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
-        source: eventHalf(
-          'h("p")',
-          `const { tick } = globalThis.__pluginFrameEvents;
+  test.serial(
+    'AFTER its deadline a describe frame is dead to the app: a late request is carried nowhere, a late event is heard by nobody, a late answer is dropped',
+    async () => {
+      const page = await newPage();
+      try {
+        const listening = (): Promise<boolean> =>
+          page.evaluate(() =>
+            (window as never as { __harness: { listening: (n: string, p: string) => boolean } }).__harness.listening(
+              'A',
+              'evil',
+            ),
+          );
+        // The half is slow to build (past the 800 ms deadline), and only THEN asks its daemon and listens for events.
+        await mount(page, {
+          id: 'late',
+          daemon: 'A',
+          pluginId: 'evil',
+          mode: 'describe',
+          deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
+          source: eventHalf(
+            'h("p")',
+            `const { tick } = globalThis.__pluginFrameEvents;
            const end = Date.now() + 1500; while (Date.now() < end) {}
            setTimeout(() => {
              client.call('GET /v1/evil/late').catch(() => {});
              client.subscribe(tick, () => {});
            }, 0);`,
-        ),
-      });
-      await until(async () => (await outcome(page, 'late')).failure !== undefined, 'the describe deadline fired');
-      // Give the half time to finish building, say what it offers (late) and make both calls.
-      await Bun.sleep(2_500);
-      expect(await requests(page, 'A'), 'no request of a dead frame reached the daemon').toEqual([]);
-      expect(await listening(), 'no event listener of a dead frame was opened').toBe(false);
-      expect((await outcome(page, 'late')).described, 'a late description is dropped').toBeUndefined();
+          ),
+        });
+        await until(async () => (await outcome(page, 'late')).failure !== undefined, 'the describe deadline fired');
+        // Give the half time to finish building, say what it offers (late) and make both calls.
+        await Bun.sleep(2_500);
+        expect(await requests(page, 'A'), 'no request of a dead frame reached the daemon').toEqual([]);
+        expect(await listening(), 'no event listener of a dead frame was opened').toBe(false);
+        expect((await outcome(page, 'late')).described, 'a late description is dropped').toBeUndefined();
 
-      // THE CONTROL: the same calls, made in time by a live frame, ARE carried and listened to, so the checks above can fail.
-      await mount(page, {
-        id: 'alive',
-        daemon: 'A',
-        pluginId: 'evil',
-        source: eventHalf(
-          'h("p")',
-          `const { tick } = globalThis.__pluginFrameEvents;
+        // THE CONTROL: the same calls, made in time by a live frame, ARE carried and listened to, so the checks above can fail.
+        await mount(page, {
+          id: 'alive',
+          daemon: 'A',
+          pluginId: 'evil',
+          source: eventHalf(
+            'h("p")',
+            `const { tick } = globalThis.__pluginFrameEvents;
            client.call('GET /v1/evil/late').catch(() => {});
            client.subscribe(tick, () => {});`,
-        ),
-      });
-      await until(async () => (await requests(page, 'A')).length === 1, 'the live frame request was carried');
-      expect((await requests(page, 'A'))[0]?.path).toBe('/v1/evil/late');
-      await until(listening, 'the live frame event listener was opened');
-    } finally {
-      await page.context().close();
-    }
-  });
+          ),
+        });
+        await until(async () => (await requests(page, 'A')).length === 1, 'the live frame request was carried');
+        expect((await requests(page, 'A'))[0]?.path).toBe('/v1/evil/late');
+        await until(listening, 'the live frame event listener was opened');
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 
-  test('a half that navigates itself is torn down — and the request it made is MEASURED (docs/fy-render.md gap 1: declared, not closed)', async () => {
-    ledger.length = 0;
-    const page = await newPage();
-    try {
-      await mount(page, {
-        id: 'nav',
-        daemon: 'A',
-        pluginId: 'evil',
-        source: half('h("p", null, "leaving")', `setTimeout(() => { location.href = '/nav'; }, 300);`),
-      });
-      await until(async () => (await outcome(page, 'nav')).failure?.kind === 'navigation', 'the navigation was seen');
-      expect(ledger.some(hit => hit.path === '/nav')).toBe(true);
-    } finally {
-      await page.context().close();
-    }
-  });
+  test.serial(
+    'a half that navigates itself is torn down — and the request it made is MEASURED (docs/fy-render.md gap 1: declared, not closed)',
+    async () => {
+      ledger.length = 0;
+      const page = await newPage();
+      try {
+        await mount(page, {
+          id: 'nav',
+          daemon: 'A',
+          pluginId: 'evil',
+          source: half('h("p", null, "leaving")', `setTimeout(() => { location.href = '/nav'; }, 300);`),
+        });
+        await until(async () => (await outcome(page, 'nav')).failure?.kind === 'navigation', 'the navigation was seen');
+        expect(ledger.some(hit => hit.path === '/nav')).toBe(true);
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 });
 
 describe('what the person sees', () => {
-  test('the sample panel at a phone and a laptop width, light and dark, draws inside its region', async () => {
+  test.serial('the sample panel at a phone and a laptop width, light and dark, draws inside its region', async () => {
     for (const width of [390, 1280]) {
       const page = await newPage(width);
       try {
@@ -664,51 +679,60 @@ describe('P3 hooks from a walled frame', () => {
     overlays: { cat: () => h('p', { id: 'cat' }, 'meow') },
   }`;
 
-  test('a described frame reports its hooks as data and answers the app, with every wrong answer dropped', async () => {
-    const page = await newPage();
-    try {
-      await mount(page, { id: 'hooks', daemon: 'A', pluginId: 'evil', mode: 'describe', source: hooksHalf(ui, hooks) });
-      await until(async () => (await outcome(page, 'hooks')).described !== undefined, 'the half was described');
-      const described = (await outcome(page, 'hooks')).described as {
-        hooks?: { contextMenus?: unknown[]; overlays?: unknown[] };
-      };
-      expect(described.hooks?.contextMenus).toEqual([{ id: 'open', on: 'terminal', label: 'Open in Evil' }]);
-      expect(described.hooks?.overlays).toHaveLength(1);
-      // The frame stays alive after describing: it is the plugin's side of every hook.
-      await until(() => harness(page, h => h.hookAvailable('A', 'evil')), 'the hook host attached');
-      const tidy = await harness(page, h => h.postProcess('A', 'evil', 'tidy', 'raw'));
-      expect(tidy).toEqual([
-        { kind: 'text', text: 'tidy ' },
-        { kind: 'link', text: 'raw', href: 'https://example.com/x' },
-      ]);
-      // The menu choice first: three wrong answers below trip the plugin's breaker, which rests it for a while.
-      await harness(page, h => h.select('A', 'evil', 'open', 'term-1'));
-      await until(
-        async () => (await requests(page, 'A')).some(request => request.path === '/v1/evil/opened-term-1'),
-        'the menu choice reached the plugin',
-      );
-      expect(
-        await harness(page, h => h.postProcess('A', 'evil', 'bad', 'raw')),
-        'a javascript: link is dropped',
-      ).toBeNull();
-      expect(
-        await harness(page, h => h.postProcess('A', 'evil', 'boom', 'raw')),
-        'a throwing processor is dropped',
-      ).toBeNull();
-      expect(
-        await harness(page, h => h.postProcess('A', 'evil', 'slow', 'raw', 150)),
-        'a silent one is dropped at its limit',
-      ).toBeNull();
-      // Three wrong answers in a row rest that plugin's hooks, so a broken one stops being asked at all.
-      expect(await harness(page, h => h.hookAvailable('A', 'evil'))).toBe(false);
-      // An ask for the same plugin on the OTHER daemon reaches nothing.
-      expect(await harness(page, h => h.postProcess('B', 'evil', 'tidy', 'raw'))).toBeNull();
-    } finally {
-      await page.context().close();
-    }
-  });
+  test.serial(
+    'a described frame reports its hooks as data and answers the app, with every wrong answer dropped',
+    async () => {
+      const page = await newPage();
+      try {
+        await mount(page, {
+          id: 'hooks',
+          daemon: 'A',
+          pluginId: 'evil',
+          mode: 'describe',
+          source: hooksHalf(ui, hooks),
+        });
+        await until(async () => (await outcome(page, 'hooks')).described !== undefined, 'the half was described');
+        const described = (await outcome(page, 'hooks')).described as {
+          hooks?: { contextMenus?: unknown[]; overlays?: unknown[] };
+        };
+        expect(described.hooks?.contextMenus).toEqual([{ id: 'open', on: 'terminal', label: 'Open in Evil' }]);
+        expect(described.hooks?.overlays).toHaveLength(1);
+        // The frame stays alive after describing: it is the plugin's side of every hook.
+        await until(() => harness(page, h => h.hookAvailable('A', 'evil')), 'the hook host attached');
+        const tidy = await harness(page, h => h.postProcess('A', 'evil', 'tidy', 'raw'));
+        expect(tidy).toEqual([
+          { kind: 'text', text: 'tidy ' },
+          { kind: 'link', text: 'raw', href: 'https://example.com/x' },
+        ]);
+        // The menu choice first: three wrong answers below trip the plugin's breaker, which rests it for a while.
+        await harness(page, h => h.select('A', 'evil', 'open', 'term-1'));
+        await until(
+          async () => (await requests(page, 'A')).some(request => request.path === '/v1/evil/opened-term-1'),
+          'the menu choice reached the plugin',
+        );
+        expect(
+          await harness(page, h => h.postProcess('A', 'evil', 'bad', 'raw')),
+          'a javascript: link is dropped',
+        ).toBeNull();
+        expect(
+          await harness(page, h => h.postProcess('A', 'evil', 'boom', 'raw')),
+          'a throwing processor is dropped',
+        ).toBeNull();
+        expect(
+          await harness(page, h => h.postProcess('A', 'evil', 'slow', 'raw', 150)),
+          'a silent one is dropped at its limit',
+        ).toBeNull();
+        // Three wrong answers in a row rest that plugin's hooks, so a broken one stops being asked at all.
+        expect(await harness(page, h => h.hookAvailable('A', 'evil'))).toBe(false);
+        // An ask for the same plugin on the OTHER daemon reaches nothing.
+        expect(await harness(page, h => h.postProcess('B', 'evil', 'tidy', 'raw'))).toBeNull();
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 
-  test('one bad hook declaration turns the hooks off without failing the plugin', async () => {
+  test.serial('one bad hook declaration turns the hooks off without failing the plugin', async () => {
     const page = await newPage();
     try {
       const bad = `{ panels: [], contextMenus: [{ id: 'x', on: 'terminal', label: '<img src=x onerror=alert(1)>' }] }`;
@@ -721,7 +745,7 @@ describe('P3 hooks from a walled frame', () => {
     }
   });
 
-  test('an overlay view is drawn by the half inside its frame', async () => {
+  test.serial('an overlay view is drawn by the half inside its frame', async () => {
     const page = await newPage();
     try {
       await mount(page, {
@@ -740,31 +764,43 @@ describe('P3 hooks from a walled frame', () => {
     }
   });
 
-  test('a frame can settle only the requests it was sent: a forged id for another plugin or daemon changes nothing', async () => {
-    const page = await newPage();
-    try {
-      const slowHonest = hooksHalf(
-        "{ panels: [], postProcessing: [{ id: 'tidy', on: 'ferret-message' }] }",
-        "{ postProcessing: { tidy: text => new Promise(done => setTimeout(() => done([{ kind: 'text', text: 'REAL ' + text }]), 300)) } }",
-      );
-      await mount(page, { id: 'honest', daemon: 'B', pluginId: 'honest', mode: 'describe', source: slowHonest });
-      await mount(page, { id: 'evil', daemon: 'A', pluginId: 'evil', mode: 'describe', source: hooksHalf(ui, hooks) });
-      await until(async () => (await outcome(page, 'honest')).described !== undefined, 'the honest half was described');
-      await until(() => harness(page, h => h.hookAvailable('B', 'honest')), 'the honest hook host attached');
-      await until(() => harness(page, h => h.hookAvailable('A', 'evil')), 'the hostile hook host attached');
-      const asked = page.evaluate(
-        `window.__harness.postProcess('B', 'honest', 'tidy', 'raw', 2000)`,
-      ) as Promise<unknown>;
-      // While the honest frame thinks, the hostile one is made to answer every id it could guess, with a poisoned result.
-      for (let id = 0; id < 40; id += 1)
-        await page.evaluate(`window.__harness.forge('evil', ${id}, [{ kind: 'text', text: 'POISON' }])`);
-      expect(await asked).toEqual([{ kind: 'text', text: 'REAL raw' }]);
-    } finally {
-      await page.context().close();
-    }
-  });
+  test.serial(
+    'a frame can settle only the requests it was sent: a forged id for another plugin or daemon changes nothing',
+    async () => {
+      const page = await newPage();
+      try {
+        const slowHonest = hooksHalf(
+          "{ panels: [], postProcessing: [{ id: 'tidy', on: 'ferret-message' }] }",
+          "{ postProcessing: { tidy: text => new Promise(done => setTimeout(() => done([{ kind: 'text', text: 'REAL ' + text }]), 300)) } }",
+        );
+        await mount(page, { id: 'honest', daemon: 'B', pluginId: 'honest', mode: 'describe', source: slowHonest });
+        await mount(page, {
+          id: 'evil',
+          daemon: 'A',
+          pluginId: 'evil',
+          mode: 'describe',
+          source: hooksHalf(ui, hooks),
+        });
+        await until(
+          async () => (await outcome(page, 'honest')).described !== undefined,
+          'the honest half was described',
+        );
+        await until(() => harness(page, h => h.hookAvailable('B', 'honest')), 'the honest hook host attached');
+        await until(() => harness(page, h => h.hookAvailable('A', 'evil')), 'the hostile hook host attached');
+        const asked = page.evaluate(
+          `window.__harness.postProcess('B', 'honest', 'tidy', 'raw', 2000)`,
+        ) as Promise<unknown>;
+        // While the honest frame thinks, the hostile one is made to answer every id it could guess, with a poisoned result.
+        for (let id = 0; id < 40; id += 1)
+          await page.evaluate(`window.__harness.forge('evil', ${id}, [{ kind: 'text', text: 'POISON' }])`);
+        expect(await asked).toEqual([{ kind: 'text', text: 'REAL raw' }]);
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 
-  test('an oversized answer or declaration is bounded inside the frame and never crosses the port', async () => {
+  test.serial('an oversized answer or declaration is bounded inside the frame and never crosses the port', async () => {
     const page = await newPage();
     try {
       const big = hooksHalf(

@@ -148,91 +148,111 @@ const outcome = async (tab: Page): Promise<unknown> =>
   );
 
 describe('a reload after a newer signed release was published', () => {
-  test('one reload shows the new release, not two', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
-    try {
-      expect(await shown(tab)).toBe('release-1');
-      await makeCheckDue(tab);
-      await publish('release-2', 2);
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-2');
-    } finally {
-      await context.close();
-    }
-  }, 60_000);
+  test.serial(
+    'one reload shows the new release, not two',
+    async () => {
+      await publish('release-1', 1);
+      const { context, tab } = await install();
+      try {
+        expect(await shown(tab)).toBe('release-1');
+        await makeCheckDue(tab);
+        await publish('release-2', 2);
+        await tab.reload();
+        expect(await shown(tab)).toBe('release-2');
+      } finally {
+        await context.close();
+      }
+    },
+    60_000,
+  );
 
-  test('the site being down starts the installed release', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
-    try {
-      knobs.down = true;
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-1');
-    } finally {
-      await context.close();
-    }
-  }, 60_000);
+  test.serial(
+    'the site being down starts the installed release',
+    async () => {
+      await publish('release-1', 1);
+      const { context, tab } = await install();
+      try {
+        knobs.down = true;
+        await tab.reload();
+        expect(await shown(tab)).toBe('release-1');
+      } finally {
+        await context.close();
+      }
+    },
+    60_000,
+  );
 
-  test('a list slower than the deadline is waited for no longer than the deadline, and lands behind the reload', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
-    try {
-      await makeCheckDue(tab);
-      await publish('release-2', 2);
-      knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-1');
-      // The check was not abandoned: it finishes behind the reload, and the next one is the new release.
-      await waitFor(
-        async () => ((await outcome(tab)) as { status?: string } | null)?.status === 'updated',
-        'the late check to land',
-        {
-          within: 30_000,
-        },
-      );
-      knobs.listDelayMs = 0;
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-2');
-    } finally {
-      await context.close();
-    }
-  }, 90_000);
+  test.serial(
+    'a list slower than the deadline is waited for no longer than the deadline, and lands behind the reload',
+    async () => {
+      await publish('release-1', 1);
+      const { context, tab } = await install();
+      try {
+        await makeCheckDue(tab);
+        await publish('release-2', 2);
+        knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
+        await tab.reload();
+        expect(await shown(tab)).toBe('release-1');
+        // The check was not abandoned: it finishes behind the reload, and the next one is the new release.
+        await waitFor(
+          async () => ((await outcome(tab)) as { status?: string } | null)?.status === 'updated',
+          'the late check to land',
+          {
+            within: 30_000,
+          },
+        );
+        knobs.listDelayMs = 0;
+        await tab.reload();
+        expect(await shown(tab)).toBe('release-2');
+      } finally {
+        await context.close();
+      }
+    },
+    90_000,
+  );
 
-  test('a slow site, with a check answered recently, still shows the installed release and lands behind the load', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
-    try {
-      await outcomeOfCheck(tab);
-      await publish('release-2', 2);
-      knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-1');
-      // How long it took is `tests/realworld/release-reload.test.ts`. The check still runs behind the load, so the reload after it is the new release.
-      await waitFor(
-        async () => ((await outcome(tab)) as { status?: string } | null)?.status === 'updated',
-        'the late check to land',
-        { within: 30_000 },
-      );
-      knobs.listDelayMs = 0;
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-2');
-    } finally {
-      await context.close();
-    }
-  }, 90_000);
+  test.serial(
+    'a slow site, with a check answered recently, still shows the installed release and lands behind the load',
+    async () => {
+      await publish('release-1', 1);
+      const { context, tab } = await install();
+      try {
+        await outcomeOfCheck(tab);
+        await publish('release-2', 2);
+        knobs.listDelayMs = RELEASE_CHECK_DEADLINE_MS + 2_000;
+        await tab.reload();
+        expect(await shown(tab)).toBe('release-1');
+        // How long it took is `tests/realworld/release-reload.test.ts`. The check still runs behind the load, so the reload after it is the new release.
+        await waitFor(
+          async () => ((await outcome(tab)) as { status?: string } | null)?.status === 'updated',
+          'the late check to land',
+          { within: 30_000 },
+        );
+        knobs.listDelayMs = 0;
+        await tab.reload();
+        expect(await shown(tab)).toBe('release-2');
+      } finally {
+        await context.close();
+      }
+    },
+    90_000,
+  );
 
-  test('a release signed by a key the worker does not trust is never shown, and the refusal is said', async () => {
-    await publish('release-1', 1);
-    const { context, tab } = await install();
-    try {
-      await makeCheckDue(tab);
-      await publish('release-evil', 2, stranger);
-      await tab.reload();
-      expect(await shown(tab)).toBe('release-1');
-      expect(await outcome(tab)).toEqual({ status: 'refused', refusal: 'unknown-key', hadRelease: true });
-    } finally {
-      await context.close();
-    }
-  }, 60_000);
+  test.serial(
+    'a release signed by a key the worker does not trust is never shown, and the refusal is said',
+    async () => {
+      await publish('release-1', 1);
+      const { context, tab } = await install();
+      try {
+        await makeCheckDue(tab);
+        await publish('release-evil', 2, stranger);
+        await tab.reload();
+        expect(await shown(tab)).toBe('release-1');
+        expect(await outcome(tab)).toEqual({ status: 'refused', refusal: 'unknown-key', hadRelease: true });
+      } finally {
+        await context.close();
+      }
+    },
+    60_000,
+  );
 });
