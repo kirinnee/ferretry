@@ -115,7 +115,7 @@ function kernelSignedIdentity(identity: DaemonIdentity): SecretCloneIdentitySour
   return {
     daemonId: async () => identity.daemonId as DaemonId,
     signOffer: async fields => {
-      const signed = await signer.signSecretOffer({ ...fields });
+      const signed = await signer.signSecretOffer({ ...fields }).catch(error => { console.error('SIGNER ERROR', String(error), JSON.stringify(Object.keys(fields)), JSON.stringify(fields.names), typeof fields.v, fields.scope); throw error; });
       return { ...signed, daemonId: signed.daemonId as DaemonId };
     },
   };
