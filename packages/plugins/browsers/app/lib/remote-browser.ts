@@ -52,7 +52,7 @@ export type RemoteViewportMode = 'responsive' | 'desktop';
 /** The stream's route: the one browser route that is a socket, so it is not a row of the table. */
 const SESSION_BROWSER_STREAM = 'GET /v1/ferrets/:ferretId/browser/stream';
 
-const sessionParams = (scope: BrowserSessionScope): Readonly<Record<string, string>> => ({
+const sessionParams = (scope: BrowserSessionScope): { readonly ferretId: string } => ({
   ferretId: scope.sessionId,
 });
 

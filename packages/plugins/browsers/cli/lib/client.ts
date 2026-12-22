@@ -1,11 +1,7 @@
+import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
 import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import {
-  BROWSER_WAIT_MAX_MS,
-  type BrowserToolCall,
-  BrowserToolAnswerSchema,
-  BrowsersEndpoints,
-} from '../../contract/index.ts';
+import { BROWSER_WAIT_MAX_MS, BrowserToolAnswerSchema, BrowsersEndpoints } from '../../contract/index.ts';
 import { BROWSER_WAIT_TOTAL_MAX_MS } from './limits.ts';
 
 /**
