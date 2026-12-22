@@ -9,6 +9,8 @@ const allow = 'Allow these 2 screens and turn on';
 describe('MCP screens review (phone)', () => {
   it('shows the screen in a sandboxed frame, keeps Allow off until both are looked at, then turns the server on', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      // The sandboxed frame loads its own document from a URL that is not the scene's origin: lift the helper's outside-request block for this page.
+      await page.context().unroute('**/*');
       await run.goto('/?theme=studio-light&view=review');
       await page.getByRole('button', { name: 'Review screens', exact: true }).click();
       await page.locator('[data-mcp-screens-review]').waitFor();
