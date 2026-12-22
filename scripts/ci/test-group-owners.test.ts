@@ -10,7 +10,7 @@ const REAL_CONFIG = join(import.meta.dir, '..', '..', 'config', 'test-groups.jso
 const groups: TestGroup[] = [
   { name: 'b', prefixes: ['packages/plugins/pinned/'], folderDefault: true },
   { name: 'a', prefixes: ['packages/app/tests/integration/a'], folderDefault: true },
-  { name: 'solo', prefixes: ['packages/app/tests/integration/round-safe-'] },
+  { name: 'solo', prefixes: ['packages/app/tests/integration/solo-'] },
 ];
 
 const dirs: string[] = [];
@@ -90,38 +90,28 @@ test('ACCEPTANCE: a fixture plugin with int tests is owned by one real int group
 test('the real config still fails a file in no group (an unpinned packages/app letter) and keeps every pin', () => {
   const { out } = run('int', [
     'packages/app/tests/integration/y-unpinned.test.ts',
-    'packages/app/tests/integration/round-safe-x.test.ts',
     'packages/plugins/board/tests/integration/x.test.ts',
   ]);
   // The pin is whatever the config says today: a re-balance moves plugin folders between shards, and this test is about the pin being kept.
   const config = JSON.parse(readFileSync(REAL_CONFIG, 'utf8')) as { int: TestGroup[] };
   const boardPin = config.int.find(group => group.prefixes.includes('packages/plugins/board/'))!.name;
-  const roundSafePin = config.int.find(group =>
-    group.prefixes.includes('packages/app/tests/integration/round-safe-'),
-  )!.name;
   expect(out.trim().split('\n')).toEqual([
     'packages/app/tests/integration/y-unpinned.test.ts\t',
-    `packages/app/tests/integration/round-safe-x.test.ts\t${roundSafePin}`,
     `packages/plugins/board/tests/integration/x.test.ts\t${boardPin}`,
   ]);
 });
 
-// Four test files bind the SAME fixed port (7488 and 7489; a connector file picks one of the two by pid) and two more
+// Three test files bind the SAME fixed port (7488 and 7489; a connector file picks one of the two by pid) and two more
 // bind 7490 and 7491. The ten shards of one job run side by side on one runner, so files that share a port must sit in
-// ONE shard (run one after another) or be a job apart (another machine). Dispatch run 48645910011: inbox-second-refusal
-// died with EADDRINUSE on 7489 while move-machine, in another shard of the same job, held it.
+// ONE shard (run one after another) or be a job apart (another machine).
 test('the files that bind the same fixed port run in one shard, so no two of them run side by side', () => {
   const sharing = [
     [
       'packages/plugins/relocate/tests/integration/app/move-machine.visual.test.ts',
-      'packages/plugins/access/tests/integration/app/pair-replaced.visual.test.ts',
-      'packages/plugins/agenda/tests/integration/app/inbox-second-refusal.visual.test.ts',
-      'packages/plugins/agenda/tests/integration/app/pending-answer-history.visual.test.ts',
       'packages/plugins/connector/tests/integration/real-daemon-app.test.ts',
       'packages/app/tests/integration/durian-worker-dev.test.ts',
     ],
     [
-      'packages/plugins/connections/tests/integration/app/pair-again-card.visual.test.ts',
       'packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts',
       'packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts',
     ],

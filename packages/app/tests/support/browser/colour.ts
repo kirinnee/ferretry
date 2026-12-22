@@ -6,10 +6,6 @@
  * (`color-mix`, `oklch`, a translucent fill) reads as sRGB; `backdrop` composites the fills behind an element.
  */
 import type { Page } from 'playwright-core';
-import { PALETTE_IDS } from '../../../src/theme/catalog.ts';
-
-/** Every palette id, in catalogue order: what "every palette" means to a test. */
-export const ALL_PALETTE_IDS: readonly string[] = PALETTE_IDS;
 
 export interface ColourTools {
   rgba: (css: string) => [number, number, number, number];

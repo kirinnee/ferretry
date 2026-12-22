@@ -97,15 +97,12 @@ that comes and goes lands on both sides instead of on whichever batch ran during
 the two sizes in separate batches, and never loosens the sizes or the bound to absorb noise: only the
 measurement changes.
 
-**Moving a matrix.** A deterministic browser file whose full matrix costs more than a merge gate may spend
-(a desktop and a phone, eight cold boots of the real app) may keep its whole matrix in `tests/realworld/` with
-no assertion dropped, if a FAST blocking file in `tests/integration/` still proves every distinct behaviour
-once, on one form factor, over the same scene. The shared rig lives in `tests/integration/support/`; the
-blocking file names what it dropped. The first one is `nav-cache` (Back, reload and the session cache):
-`tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix. The same shape (the rig takes the part of
-the matrix a file runs, so both files assert the same things) holds `packages/app`'s `round-safe-settings` (blocking: Gen Z and Neumorphism, 390, light; ~1,690 s down to ~300 s) and
-`step-frame-centred` (blocking: 1440, light; ~700 s down to ~110 s), measured 2026-12-08 for the nightly's 60-minute cap.
-The onboarding step pages follow it too: `packages/plugins/onboarding`'s `agents-step` (~1,450 s under CI load, blocking: every state at 390 light and 1440 dark in Studio and Gen Z, ~50 s) and `packages/plugins/projects`'s `first-ferret-step` (~1,270 s, the same shape, ~50 s) keep the FULL matrix (every style x default palette x light + dark x four widths, and every palette on one style) in `tests/realworld/`, which the Realworld workflow runs nightly (~09:17 UTC) and on a manual dispatch; their shared rigs are `tests/integration/support/*-rig.ts`. `packages/plugins/onboarding`'s `sign-in-step` (the Sign in page, its Antigravity row and its built-in row: three matrices, 28 tests, ~1,800 s and the file timeout in the six-shard verdict run 48298861982) is moved the same way: blocking = every state at 390 light and 1440 dark in Studio and Gen Z (26 tests, ~120 s), full matrix in `tests/realworld/sign-in-step.visual.test.ts`, rig `tests/integration/support/sign-in-step-rig.ts`.
+**Real-browser tests are few.** A real-browser file keeps a user path a unit or component test cannot see (the app
+opens and signs in, pairing, a chat, an ask, a terminal, each main screen on a phone with no sideways scroll and no
+console error), at one phone cell, plus a desktop cell only where the layout really differs. There is no matrix of
+styles, palettes, schemes or widths, no screenshot, and no copy of one in `tests/realworld/`. Every case opens its own page and
+may overlap the others in its file (`bun test --concurrent`); cases that share a live page are `it.serial`. The count may only
+go up with a written reason.
 
 **A fixture never hands a daemon a port it guessed.** Probing a free port, closing it and passing the number
 on is a check-then-use race: a parallel test file or the kernel's outgoing-connection ports can take the
@@ -679,7 +676,7 @@ a passing run of the same files at the same commit, so this proves nothing a gre
 entry older than 14 days still works, and its warning says it has outstayed the budget.
 
 **Integration shard-b flakes (2026-12-18).** Across 300 shard-b runs (2026-12-14 → 12-17), 63 had a failing
-test and 39 of those (62%) were one file, `layout-shift.visual.test.ts` (route `projects`, 39 / 300 = 13%). No
+test and 39 of those (62%) were one real-browser file, `layout-shift` (since removed) (route `projects`, 39 / 300 = 13%). No
 shard hit the timeout and `oom_kill` was 0 in all 300, so memory is not the cause. Rows 1, 3 and 4 (layout-shift
 `projects`, `relaunch-origin-real-disk`, `receipts-caps`) are listed while their fix PRs (#3582, #3591, #3592)
 are open, and each is deleted when its fix merges; rows 5–10 (1–2 sightings each, not investigated) stay until

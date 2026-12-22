@@ -4,7 +4,7 @@
  * Chromium per test process (see `chromium.ts`): a copy per plugin would bring back the first-launch race.
  */
 export { sharedChromium } from './chromium.ts';
-export { boundedContext, gate, overlapped } from './overlap.ts';
+export { gate } from './overlap.ts';
 export { describeRoundMisses, roundSafeMisses } from './round-safe.ts';
 export { type ReleaseKey, releaseKey, run, type SignedReleaseOptions, signedRelease } from './signed-release.ts';
 export { type WaitForOptions, waitFor } from './wait-for.ts';
@@ -26,33 +26,11 @@ export const sceneServerCommand = (entry?: string): string[] => [
   ...(entry === undefined ? [] : ['--entry', entry]),
 ];
 
-export { ALL_PALETTE_IDS, COLOUR_TOOLS, type ColourTools, type TextContrastReport, textContrast } from './colour.ts';
+export { textContrast } from './colour.ts';
 
-export {
-  type ArrowWalk,
-  arrowWalkRings,
-  type EdgeRings,
-  edgeRings,
-  type FocusStop,
-  type FocusWalk,
-  placeFromFrameTop,
-  ringContrastOf,
-  ringOf,
-  ringOfFocused,
-  walkFocusRings,
-} from './focus-ring.ts';
+export { type FocusStop, type FocusWalk, walkFocusRings } from './focus-ring.ts';
 export { onePrimary } from './one-primary.ts';
-export {
-  actionsAttached,
-  blockCentred,
-  type DemoScroll,
-  demoScroll,
-  type PinReading,
-  type PinScroll,
-  type PreviewFit,
-  pinnedStrip,
-  previewFit,
-} from './stepper-layout.ts';
+export { actionsAttached, blockCentred } from './stepper-layout.ts';
 export { NEXT_SPINNER_LOG, type NextSpinnerRun } from './next-spinner-log.ts';
 export { sceneOrigin } from './scene-server.ts';
 export { type CellLike, cells, fullGrid } from './visual-cells.ts';
