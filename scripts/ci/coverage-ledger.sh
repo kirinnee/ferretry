@@ -23,6 +23,10 @@
 # is under 100% and that no test which ran imports is exercised only by those skipped tests, so it is left out too. It says so in its last line, which is
 # NEVER the complete-ledger sentence: a scoped ledger must not pass for a complete one. int is never scoped.
 #
+# A PREFLIGHT RUN (scripts/ci/preflight.ts): FY_LEDGER_ONLY names a file of source paths (one `packages/...` path a line), and ONLY those files are
+# judged, by the same rules (100% in one group, present in the ledger). The groups run are a few, so every other file is partial by design
+# and is neither judged nor named. It says so in its last line, which is NEVER the complete-ledger sentence.
+#
 # Only POSIX tools (bash, awk, grep, find, sort, comm), so the CI ledger job runs without a nix shell. The scope file is
 # JSON, read with jq like config/test-groups.json above.
 set -euo pipefail
@@ -66,12 +70,19 @@ if [[ ${mode} == "unit" && -n ${FY_CI_SCOPE_FILE:-} ]]; then
 fi
 # One alternation of the skipped plugins' folders (empty when nothing is skipped), for awk's path tests.
 skipped_alternation="$(IFS='|' && echo "${skipped_rels[*]:-}")"
+only_file="${FY_LEDGER_ONLY:-}"
+only_sorted=""
+if [[ -n ${only_file} ]]; then
+  [[ -s ${only_file} ]] || { echo "❌ FY_LEDGER_ONLY (${only_file}) is missing or empty" >&2 && exit 1; }
+  only_sorted="$(mktemp)"
+  sort -u "${only_file}" >"${only_sorted}"
+fi
 # A SCOPED run judges a PLATFORM file (not under packages/plugins/) only when a test that ran names it: its own tests are
 # then in the run. A platform file nothing that ran imports is exercised only by the skipped plugins' tests, so under 100%
 # it is left out of the ledger (and out of its source list) here; a FULL run has no such exemption.
 owned="$(mktemp)"
 exempt_list="$(mktemp)"
-trap 'rm -f "${source_list:-}" "${coverage_list:-}" "${judged:-}" "${owned}" "${exempt_list}"' EXIT
+trap 'rm -f "${only_sorted:-}" "${source_list:-}" "${coverage_list:-}" "${judged:-}" "${owned}" "${exempt_list}"' EXIT
 if [[ ${#skipped_rels[@]} -gt 0 ]]; then
   {
     jq -r '.alwaysRun[].file' "${FY_CI_SCOPE_FILE}"
@@ -96,7 +107,13 @@ if [[ $# -gt 1 || $1 != "${coverage_file}" ]]; then
   merged="$(mktemp)"
   ledger_scope="lib/"
   [[ ${mode} == "int" ]] && ledger_scope="adapters/"
-  awk -v scope="${ledger_scope}" -v scoped="${scoped}" -v owned_file="${owned}" -v skips="${skipped_alternation}" "${exempt_awk}"'
+  awk -v scope="${ledger_scope}" -v scoped="${scoped}" -v owned_file="${owned}" -v skips="${skipped_alternation}" -v only_file="${only_sorted}" "${exempt_awk}"'
+    BEGIN { if (only_file != "") while ((getline name < only_file) > 0) only[name] = 1 }
+    function wanted(sf,   rel) {
+      if (only_file == "") return 1
+      rel = sf; gsub(/\\\\/, "/", rel); sub(/^.*\/packages\//, "packages/", rel)
+      return rel in only
+    }
     FNR == 1 { group = FILENAME; sub(/\/lcov\.info$/, "", group); sub(/^.*\//, "", group); sub(/^coverage-(unit|int)-/, "", group) }
     /^SF:/ { sf = substr($0, 4); record = $0 "\n"; lf = 0; lh = 0; next }
     /^end_of_record/ {
@@ -120,7 +137,7 @@ if [[ $# -gt 1 || $1 != "${coverage_file}" ]]; then
         if (most_lf[sf] == 0) { printf "%s", best[sf]; continue }
         # Only a file the tier judges (below) is reported; any other is carried for the record.
         # A SCOPED run does not judge a skipped plugin file, nor a platform file only skipped plugin tests exercise.
-        if (sf ~ ("(^|/)packages/.*/" scope) && !exempt(sf) && !(skips != "" && sf ~ ("(^|/)(" skips ")/"))) printf "❌ %s reaches 100%% in no single test group (lines hit/found:%s); test its missed lines in the group that owns it\n", sf, seen[sf] > "/dev/stderr"
+        if (wanted(sf) && sf ~ ("(^|/)packages/.*/" scope) && !exempt(sf) && !(skips != "" && sf ~ ("(^|/)(" skips ")/"))) printf "❌ %s reaches 100%% in no single test group (lines hit/found:%s); test its missed lines in the group that owns it\n", sf, seen[sf] > "/dev/stderr"
         printf "%s", best[sf]
       }
     }
@@ -140,10 +157,12 @@ coverage_list="$(mktemp)"
 judged="$(mktemp)"
 
 # Only the records inside the tier's scope are judged.
-awk -v scope="${scope}" -v skips="${skipped_alternation}" -v scoped="${scoped}" -v owned_file="${owned}" -v exempt_out="${exempt_list}" "${exempt_awk}"'
+awk -v scope="${scope}" -v skips="${skipped_alternation}" -v scoped="${scoped}" -v owned_file="${owned}" -v exempt_out="${exempt_list}" -v only_file="${only_sorted}" "${exempt_awk}"'
+  BEGIN { if (only_file != "") while ((getline name < only_file) > 0) only[name] = 1 }
   /^SF:/ {
     path = substr($0, 4); gsub(/\\\\/, "/", path)
     keep = (path ~ "(^|/)packages/.*/" scope)
+    if (keep && only_file != "") { rel = path; sub(/^.*\/packages\//, "packages/", rel); keep = (rel in only) }
     if (keep && skips != "" && path ~ ("(^|/)(" skips ")/")) keep = 0
     buf = ""; lf = 0; lh = 0
   }
@@ -195,6 +214,7 @@ awk '
 grep -rlE --include='*.ts' --include='*.tsx' --include='*.mts' --include='*.cts' \
   '^(export )?(async )?(function|class|const|let|var|enum)\b|^[[:space:]]*(const|let|var)\b' "${scope_dirs[@]}" |
   sort -u >"${source_list}"
+[[ -n ${only_sorted} ]] && { comm -12 "${source_list}" "${only_sorted}" >"${source_list}.only" && mv "${source_list}.only" "${source_list}"; }
 awk '
   /^SF:/ {
     path = substr($0, 4)
@@ -211,6 +231,10 @@ if [[ -n ${missing} ]]; then
   exit 1
 fi
 
+if [[ -n ${only_sorted} ]]; then
+  echo "✅ PREFLIGHT ledger: $(wc -l <"${only_sorted}" | tr -d ' ') named file(s) reach 100% in one group (the groups run only). This is NOT the complete ${mode} production ledger."
+  exit 0
+fi
 if [[ ${#skipped_rels[@]} -gt 0 ]]; then
   exempted="$(sort -u "${exempt_list}" | wc -l | tr -d ' ')"
   # Deliberately a different sentence from the full run's below, in the log and the step summary.
