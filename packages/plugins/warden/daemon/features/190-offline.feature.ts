@@ -26,6 +26,7 @@ function register({ kernel, nowMs }: Pick<WardenContext, 'kernel' | 'nowMs'>) {
     offlineKnown: () => connectivity.offlineKnown(),
     recentCut: () => connectivity.recentCut(),
     offlineNow: async () => await connectivity.offlineNow(),
+    offlineFresh: async () => await connectivity.offlineFresh(),
     silenceFloor: async () => await connectivity.silenceFloor(),
   };
 

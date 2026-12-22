@@ -39,7 +39,8 @@ function paneRefusal(error: unknown): never {
  * What the ferret is stopped on: Ferrets' record of its pane (`FerretsApi.prompt`), served as it is — the permission
  * request and the harness dialog as data, every string masked by Ferrets inside one `Redaction.read`. The caller is
  * passed through, so a ferret reading another's prompt is refused 403 by Ferrets' own rule; a ferret this daemon does
- * not know is 404. A pane that records nothing is `{}`. It reads and answers nothing on the pane.
+ * not know is 404. A pane that records nothing is `{}`; one whose state could not be read is `{ unreadable: true }`. It reads and
+ * answers nothing on the pane.
  */
 export function promptRoute(ferrets: Pick<FerretsApi, 'prompt'>): RouteHandler {
   return async call => {

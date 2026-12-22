@@ -26,6 +26,18 @@
  * the dialog is handed back to the notice path ({@link DialogClearResult.toTell}); if the frame no longer shows it, the
  * keys worked and the record was only slow. A ferret's key refused (a Vault hold) is a failure the same way.
  *
+ * A key is NEVER sent twice for one screen. Three rules keep that true when something fails (a missed key is acceptable, a second one is not):
+ *
+ *   - WRITE-AHEAD: the receipt is written BEFORE the first key; if it cannot be written, nothing is sent, and a daemon that exits after
+ *     a key finds the receipt and presses nothing again. A press called off before any key takes its receipt back.
+ *   - UNKNOWN is not empty: a read that FAILED (`UNREADABLE`) keeps every receipt and presses nothing; only a read that succeeded and
+ *     shows the screen gone ends one.
+ *   - An older receipt that holds only the dialog's bare id names the same screen: it counts as keyed, and is rewritten as the episode.
+ *
+ * The armed check is the guarded key's synchronous last look (`GuardedKey.last`), run by the runner after every read it makes and
+ * immediately before it sends. GAP(warden): a host with no launch to bind (no `ferrets.handle`) types through the plain form key, whose
+ * own pane read follows the check; only a guarded key can have nothing between the last look and the send.
+ *
  * Never a grant: see `dialog-rules.ts`. Pure but for its ports.
  */
 import type { FormKey } from '@ferretry/core-ferrets/contract';
@@ -60,6 +72,19 @@ function episodeOf(dialog: ClearableDialogWords): string {
   for (let at = 0; at < words.length; at += 1) hash = Math.imul(hash ^ words.charCodeAt(at), 0x01000193) >>> 0;
   return `${dialog.id}#${hash.toString(16)}`;
 }
+
+/**
+ * What `words` answers when the ferret's state could NOT be read. It is not "no dialog": only a read that succeeded and shows none may
+ * end a receipt, so an unreadable one keeps every receipt of that ferret and presses nothing.
+ */
+export const UNREADABLE = 'unreadable' as const;
+
+/** What one read of a ferret's dialog words found: the words, none (the read succeeded and shows no dialog), or {@link UNREADABLE}. */
+export type WordsRead = ClearableDialogWords | typeof UNREADABLE | undefined;
+
+/** The words of a read, or nothing when it found none or could not look (for a reader that keeps no receipt). */
+export const knownWords = (read: WordsRead): ClearableDialogWords | undefined =>
+  read === UNREADABLE ? undefined : read;
 
 /** How long the pane gets to redraw after the cursor moved, before it is read again. */
 const CURSOR_SETTLE_MS = 200;
@@ -97,8 +122,11 @@ export interface DialogClearPorts {
   builtIn?(rule: DialogRule): boolean;
   /** What the ferret is told after `ruleId` declined its prompt (the harness plugin's fixed words), or `undefined`: nothing. */
   nudgeOf?(ruleId: string): string | undefined;
-  /** The words of the ferret's dialog, read for this press only (pane text: never logged, stored or told). */
-  words(sessionId: string): Promise<ClearableDialogWords | undefined>;
+  /**
+   * The words of the ferret's dialog, read for this press only (pane text: never logged, stored or told). `undefined`: the read
+   * succeeded and shows no dialog. {@link UNREADABLE}: it could not look, which keeps the ferret's receipts and presses nothing.
+   */
+  words(sessionId: string): Promise<WordsRead>;
   /** The ferret's live frame, or `undefined` when it cannot be read (gone, held, no pane). */
   frame(sessionId: string): Promise<ClearFrame | undefined>;
   /**
@@ -110,8 +138,8 @@ export interface DialogClearPorts {
   nudge(sessionId: string, text: string): void;
   sleep(ms: number): Promise<void>;
   /**
-   * Whether the owner of this clearer is still armed: asked right before EVERY key (inside the guarded key when the launch is
-   * bound), so a clear already under way presses nothing once disarming starts. Absent: always armed.
+   * Whether the owner of this clearer is still armed: asked right before EVERY key (as the guarded key's synchronous last look, after
+   * every read the runner makes), so a clear already under way presses nothing once disarming starts. Absent: always armed.
    */
   armed?(): boolean;
   /**
@@ -157,16 +185,22 @@ export class WardenDialogClear {
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) return { toTell: dialogs, cleared: 0 };
       const rules = await this.ports.rules();
       const memory = await this.ports.memory.read();
+      // What is on disk NOW: the write-ahead of a receipt (before its keys) moves it, and the last write is compared with it.
+      let onDisk: Record<string, readonly string[]> = memory;
       const next: Record<string, readonly string[]> = {};
+      // What an outage that ends the look early leaves: each finished screen's receipt, and what stood before for every other one, so
+      // the write-ahead of a press the outage called off is taken back and the key is still owed.
       const completed: Record<string, readonly string[]> = { ...memory };
-      const saveCompleted = async (): Promise<void> => {
-        if (JSON.stringify(completed) !== JSON.stringify(memory)) await this.ports.memory.write(completed);
+      const settle = async (rows: Record<string, readonly string[]>): Promise<void> => {
+        if (JSON.stringify(rows) !== JSON.stringify(onDisk)) await this.ports.memory.write(rows);
       };
       const toTell: WatchedDialog[] = [];
+      // Ferrets whose words could not be read this look: whatever is remembered of them is kept, as for an unreadable screen.
+      const unread = new Set<string>();
       let cleared = 0;
       for (const watched of dialogs) {
         if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
-          await saveCompleted();
+          await settle(completed);
           return { toTell: dialogs, cleared };
         }
         const { sessionId } = watched;
@@ -174,10 +208,17 @@ export class WardenDialogClear {
         // The screen's own words may only CONFIRM the registered family, never choose one.
         const registered = watched.harness;
         // The words are read only for a screen some rule is about, and must be the very dialog the look saw.
-        const read =
+        const asked =
           registered !== undefined && rules.some(each => each.kind === watched.dialog.kind)
             ? await this.ports.words(sessionId)
             : undefined;
+        if (asked === UNREADABLE) {
+          // It could not look: the dialog is the notice's for now, nothing is pressed and no receipt is touched.
+          unread.add(sessionId);
+          toTell.push(watched);
+          continue;
+        }
+        const read = asked;
         const dialog =
           registered !== undefined && read?.id === watched.dialog.id && read.harness === registered ? read : undefined;
         const rule = dialog === undefined ? undefined : ruleFor(dialog, rules);
@@ -193,7 +234,10 @@ export class WardenDialogClear {
         }
         const episode = episodeOf(dialog);
         const toldBefore = memory[sessionId]?.[0] === episode && memory[sessionId]?.[1] === TOLD;
-        if (memory[sessionId]?.[0] === episode && !toldBefore) {
+        // A receipt is the screen's episode, or the BARE dialog id an older clearer wrote before the episode was keyed by its words:
+        // that one names the same screen, and when unsure the screen is taken as keyed already (a missed key, never a second one).
+        const receipt = memory[sessionId]?.[0];
+        if ((receipt === episode && !toldBefore) || receipt === dialog.id) {
           // Keyed already. Still on screen: the keys failed, and the owner is told once. Gone from it: they worked.
           const frame = await this.ports.frame(sessionId);
           const reported = memory[sessionId]?.[1] === FAILED;
@@ -210,6 +254,7 @@ export class WardenDialogClear {
             }
             toTell.push(watched);
           }
+          completed[sessionId] = next[sessionId]!;
           continue;
         }
         if (driven) {
@@ -222,7 +267,20 @@ export class WardenDialogClear {
           }
           if (verdict !== 'press') continue;
         }
-        const pressed = await this.press(sessionId, dialog, rule, driven);
+        // WRITE-AHEAD: the receipt is on disk BEFORE the first key, so a write that fails sends nothing and a daemon that dies after a key
+        // finds it. A refused or called-off press takes it back below.
+        const commit = async (): Promise<boolean> => {
+          try {
+            const ahead = { ...onDisk, [sessionId]: [episode] };
+            await this.ports.memory.write(ahead);
+            onDisk = ahead;
+            return true;
+          } catch {
+            this.ports.record('fleet.warden_dialog_clear_receipt_unwritten', { sessionId });
+            return false;
+          }
+        };
+        const pressed = await this.press(sessionId, dialog, rule, driven, commit);
         if (pressed === 'stale') {
           // A person took the screen between the look and the key: the told stays told.
           if (toldBefore) {
@@ -241,15 +299,19 @@ export class WardenDialogClear {
         completed[sessionId] = next[sessionId]!;
       }
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
-        await saveCompleted();
+        await settle(completed);
         return { toTell: dialogs, cleared };
       }
       const handled = new Set(dialogs.map(each => each.sessionId));
       for (const sessionId of [...standing.map(each => each.sessionId), ...unreadable]) {
-        const kept = memory[sessionId];
+        const kept = onDisk[sessionId];
         if (!handled.has(sessionId) && kept !== undefined) next[sessionId] = kept;
       }
-      if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
+      for (const sessionId of unread) {
+        const kept = memory[sessionId];
+        if (kept !== undefined) next[sessionId] = kept;
+      }
+      await settle(next);
       return { toTell, cleared };
     });
   }
@@ -268,6 +330,7 @@ export class WardenDialogClear {
     dialog: ClearableDialogWords,
     rule: DialogRule,
     driven: boolean,
+    commit: () => Promise<boolean>,
   ): Promise<'sent' | 'failed' | 'stale'> {
     // The gate is asked again immediately before EVERY key of a ferret the owner drives, not once per press.
     let handedOver = false;
@@ -277,10 +340,13 @@ export class WardenDialogClear {
       return !disarmed;
     };
     /**
-     * THE ONE PLACE a key is typed. The armed check is its first statement and the key starts in the same turn: nothing awaits
-     * between them, so a disarm that lands during any earlier read (the screen state, the cursor redraw) presses nothing.
+     * THE ONE PLACE a key is typed. The armed check is its first statement and the key starts in the same turn. The key then needs the
+     * pane bound (an await), so the SAME check goes with it as the guarded key's synchronous last look (`last`): the runner runs it after
+     * every read it makes and immediately before it sends, with nothing awaited between, so a disarm that lands during any read (the
+     * screen state, the cursor redraw, the pane binding, its metadata) presses nothing.
      */
-    const act = (type: () => Promise<boolean>): Promise<boolean> => (armed() ? type() : Promise.resolve(false));
+    const act = (type: (last: () => boolean) => Promise<boolean>): Promise<boolean> =>
+      armed() ? type(armed) : Promise.resolve(false);
     const send = async (key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean> => {
       if (driven && stateAllows(await this.screenStateOf(sessionId)) !== 'press') {
         handedOver = true;
@@ -291,15 +357,18 @@ export class WardenDialogClear {
         return false;
       }
       return await act(
-        async () =>
+        async last =>
           await this.ports.key(
             sessionId,
             key,
-            stillOn,
+            // Also the last test on the frame the key is typed for, so a key with no guarded launch (an older host) is checked
+            // immediately after its own final read.
+            live => stillOn(live) && last(),
             launch === undefined
               ? undefined
               : {
                   launch,
+                  last,
                   confirm: async () => {
                     // Inside the guard, the last look before the key is typed: the state and the shared outage verdict are read FIRST and
                     // the disarm asked LAST, so no read stands between the answer and the key.
@@ -330,6 +399,8 @@ export class WardenDialogClear {
       });
       return 'failed';
     }
+    // The receipt is written BEFORE the first key. If it cannot be, nothing is sent (a missed key is acceptable, a second key is not).
+    if (!(await commit())) return 'stale';
     for (const move of plan.moves) if (!(await send(move, stillOn))) return failed();
     if (plan.row !== undefined) {
       await this.ports.sleep(CURSOR_SETTLE_MS);

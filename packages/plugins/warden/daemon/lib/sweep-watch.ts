@@ -4,15 +4,16 @@
  *
  * Progress is a completed step: a page or a ferret the sweep finished with ({@link SweepPulse.step}), or an intentional wait it
  * announced first ({@link SweepPulse.wait}: the revive wave gap). A step that began and never ended is not progress. A sweep with
- * no progress for five minutes is ONE owner notice under a standing key, raised again at the next look if the write failed or took
- * too long, and closed by a sweep that completed successfully afterwards.
+ * no progress for five minutes is ONE owner notice per HANG (its episode: this run and the sweeps completed so far), raised through
+ * Asks' own raise-once, so a retry in the same hang, after a write that failed or took too long, can never open a second one even if
+ * the first was closed meanwhile; a later hang is a new episode and a new notice. A sweep that completed successfully closes it.
  *
  * ASKS is the source of truth for whether the notice stands, not this class: it keeps NO marker of what it may have raised. Every look
  * that finds a sweep completed since the last resolve calls the idempotent resolve-by-key on Asks, unconditionally (a no-op when
  * nothing is open), so a raise that landed late, in whatever order it and a resolve committed, is closed at the next healthy look.
  * A daemon starts with no completed sweep resolved, so the first sweep that completes also closes a notice the last run left.
  */
-import type { MachineAgendaPort } from './machine-notices.ts';
+import type { MachineEpisodeCloser, MachineEpisodePort } from './machine-notices.ts';
 import { pacificClockOf } from './time.ts';
 
 /** No completed step for this long, in a sweep that is running, is "no progress". */
@@ -110,7 +111,7 @@ const isPlain = (value: object): boolean =>
 
 export interface SweepWatchPorts {
   pulse: Pick<SweepPulse, 'quietMs' | 'finished'>;
-  notices: MachineAgendaPort;
+  notices: Pick<MachineEpisodePort, 'raiseOnce'> & MachineEpisodeCloser;
   /** Whether the feature is still armed: asked right before every notice write, so nothing is written once disarming starts. */
   armed(): boolean;
   nowMs(): number;
@@ -123,8 +124,12 @@ export class SweepWatch {
   private resolvedAt = 0;
   /** Whether a raise is KNOWN to have landed; false keeps the watch raising while the sweep stays quiet. */
   private standing = false;
+  /** When this watch began: it makes a hang's episode unique across daemon runs (the completed-sweep count restarts at zero). */
+  private readonly bootMs: number;
 
-  constructor(private readonly ports: SweepWatchPorts) {}
+  constructor(private readonly ports: SweepWatchPorts) {
+    this.bootMs = ports.nowMs();
+  }
 
   async look(): Promise<void> {
     if (!this.ports.armed()) return;
@@ -132,7 +137,7 @@ export class SweepWatch {
     if (finished > this.resolvedAt) {
       // Unconditional: whether anything is open is Asks' to say, and a raise that landed late is closed here at the next sweep.
       const closed = await this.write(async () => {
-        await this.ports.notices.resolve(SWEEP_STUCK_REF, 'A sweep completed.');
+        await this.ports.notices.resolveEpisodes(SWEEP_STUCK_REF, 'A sweep completed.');
       });
       if (!closed) {
         this.ports.journal('warden.sweep_stuck_close_failed', {});
@@ -148,7 +153,7 @@ export class SweepWatch {
     const since = pacificClockOf(this.ports.nowMs() - quietMs);
     const minutes = SWEEP_QUIET_MS / 60_000;
     const raised = await this.write(async () => {
-      await this.ports.notices.raiseOrUpdate(
+      await this.ports.notices.raiseOnce(
         SWEEP_STUCK_REF,
         {
           title: 'Warden has made no progress',
@@ -158,7 +163,8 @@ export class SweepWatch {
             'Restart the daemon if it stays stuck. This closes by itself once a later sweep completes successfully.',
           notice: true,
         },
-        [SWEEP_STUCK_REF],
+        // The hang: the sweeps completed before it began name it, and this run's start keeps it apart from an earlier run's.
+        `${this.bootMs}.${finished}`,
       );
     });
     if (raised) {
