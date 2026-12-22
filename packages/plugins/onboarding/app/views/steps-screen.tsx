@@ -54,7 +54,7 @@ export function RouterLink({
   readonly button?: true;
   /** Replaces the link's own classes (a row that is itself the link). */
   readonly className?: string;
-  /** Called when the link is followed (any click on it, new tab included). */
+  /** Called when the link is followed (a click on it, a new tab and a middle click included). */
   readonly onFollow?: () => void;
   readonly [mark: `data-${string}` | `aria-${string}`]: string;
 }): ReactNode {
@@ -70,6 +70,9 @@ export function RouterLink({
     <a
       href={href}
       onClick={go}
+      onAuxClick={event => {
+        if (event.button === 1) onFollow?.();
+      }}
       className={
         className ??
         (button === true ? 'kt-btn min-h-11 px-4 no-underline' : 'inline-flex min-h-11 items-center text-cell')

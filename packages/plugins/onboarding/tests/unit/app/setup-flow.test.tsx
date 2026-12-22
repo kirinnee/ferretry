@@ -2773,6 +2773,19 @@ describe('steps the setup never asks (asked: false)', () => {
     // Only that row: the other default of this run still says what this run did.
     expect(noteOf('warden.warden')).toBe('Watches your ferrets with rules only: free, and no key needed.');
   });
+
+  it('2d (middle click on Change): opening it in a new tab with the middle button also takes the row over', async () => {
+    reset();
+    await reachEnd(setup({ machines: [machine()] }));
+    expect(noteOf('voice.speedups')).toBe('Off until you add a key.');
+    await interact(() =>
+      view?.container
+        .querySelector('[data-defaults-change="voice.speedups"]')
+        ?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })),
+    );
+    await settle();
+    expect(noteOf('voice.speedups')).toBe('Already set up on this machine.');
+  });
 });
 
 describe('the closing page after the Permissions question was left unanswered', () => {
