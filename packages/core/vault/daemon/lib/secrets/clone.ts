@@ -107,6 +107,9 @@ const TTL_MS = SECRET_IMPORT_TTL_SECONDS * 1000;
 const STORE_WORDS = 'the secret store could not be written';
 
 /** A clone step that refused, carrying the closed reason a client words. */
+/** Names this machine already checked against the clone grammar (an opened bundle carries no other), as that type. */
+const named = (list: readonly string[]): readonly CloneableSecretName[] => list as readonly CloneableSecretName[];
+
 export class SecretCloneError extends Error {
   constructor(
     readonly refusal: SecretCloneRefusal,
@@ -459,9 +462,9 @@ export class SecretImportService {
             skipped: filed.filed.skipped.map(one => ({ id: one.id, as: one.as })),
           },
           secrets: {
-            held: heldNames,
-            notHeld: held === undefined ? [] : notHeld,
-            notConfirmed: held === undefined ? names : [],
+            held: named(heldNames),
+            notHeld: held === undefined ? [] : named(notHeld),
+            notConfirmed: held === undefined ? named(names) : [],
           },
         },
       );

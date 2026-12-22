@@ -14,7 +14,6 @@ import {
 } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { CopyPanel, CopyToAnotherMachine } from '../../../app/features/copy/copy-panel.tsx';
-import type { VaultClient } from '../../../app/shell.tsx';
 import type { SecretList } from '../../../contract/index.ts';
 import { DESK, HERE, LIST, listOf, scripted } from './copy-fixtures.ts';
 
@@ -39,7 +38,10 @@ export interface World {
 
 export interface WorldOptions {
   readonly pairs?: readonly PairedDaemon[];
-  readonly rows?: (client: { here: VaultClient; target: VaultClient }) => readonly DaemonReach[];
+  readonly rows?: (client: {
+    here: ReturnType<typeof scripted>;
+    target: ReturnType<typeof scripted>;
+  }) => readonly DaemonReach[];
   readonly here?: Record<string, unknown>;
   readonly target?: Record<string, unknown>;
   readonly hooks?: Record<string, Record<string, unknown>>;

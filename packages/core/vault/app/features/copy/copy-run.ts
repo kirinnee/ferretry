@@ -102,8 +102,6 @@ function factsOf(body: unknown): { readonly facts: CopyIncompleteFacts } | Recor
   return parsed.success ? { facts: parsed.data } : {};
 }
 
-const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
 export class CopyRun {
   readonly #ports: RunPorts;
   readonly #ask: CopyAsk;

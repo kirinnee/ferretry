@@ -280,7 +280,7 @@ describe('press 2: save', () => {
     });
     await run.send();
     await run.save();
-    expect(run.state).toEqual({ phase: 'partway', says: 'Stopped.', facts: FACTS });
+    expect(run.state).toEqual({ phase: 'partway', says: 'Stopped.', facts: FACTS as never });
   });
 
   it('ignores facts that do not have the shape: the sentence stands alone', async () => {
