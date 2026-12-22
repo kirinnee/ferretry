@@ -6,7 +6,7 @@ import { TimePackSchema } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import { TimeAnalyzer } from '../../../daemon/lib/time/analyzer.ts';
-import { chooseLanes, TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
+import { chooseLanes, LaneCache, TimePackAnalyzer } from '../../../daemon/lib/time/pack.ts';
 import { TimeFoldCache } from '../../../daemon/lib/time/cache.ts';
 import { foldSpans, type Span } from '../../../daemon/lib/time/spans.ts';
 import { timePackHandler } from '../../../daemon/routes/time.ts';
@@ -120,15 +120,19 @@ describe('the pack timeline', () => {
       { id: 'a', parent: 'lead', born: 60, length: 300, done: 360 },
       { id: 'b', parent: 'a', born: 120 },
     ]);
-    const answer = await pack.analyze('lead' as FerretId, all);
+    const answer = await pack.analyze('lead' as FerretId, all, { breakdown: true });
     expect(TimePackSchema.parse(answer)).toEqual(answer);
+    // asked for or not asked for: the lanes carry the sum only when it was
+    expect((await pack.analyze('lead' as FerretId, all)).lanes.every(lane => lane.breakdown === undefined)).toBe(true);
     expect(answer.lanes.map(lane => [lane.ferret, lane.parent, lane.depth, lane.from])).toEqual([
       ['lead', undefined, 0, 0],
       ['a', 'lead', 1, 60_000],
       ['b', 'a', 2, 120_000],
     ] as never);
-    for (const lane of answer.lanes)
+    for (const lane of answer.lanes) {
       expect(lane.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane.to ?? 0) - (lane.from ?? 0));
+      expect(lane.breakdown?.reduce((sum, row) => sum + row.ms, 0)).toBe((lane.to ?? 0) - (lane.from ?? 0));
+    }
     expect(answer.wallMs).toBe(1_000_000);
     expect((await analyzer.analyze('lead' as FerretId, {})).helpers).toBe(2);
     expect(answer.handoffs).toEqual([
@@ -146,7 +150,11 @@ describe('the pack timeline', () => {
       { id: 'c', parent: 'lead', born: 70 },
     ]);
     const mayTouch = (caller: FerretId, ferret: FerretId): boolean => ferret === caller || ferret === 'b';
-    const call = { params: new Map([['ferretId', 'a']]), credential: { tokenClass: 'ferret', ferret: 'a' } } as never;
+    const call = {
+      params: new Map([['ferretId', 'a']]),
+      credential: { tokenClass: 'ferret', ferret: 'a' },
+      request: { query: new Map<string, string[]>(), headers: new Headers() },
+    } as never;
     const handler = timePackHandler(pack, { mayTouch });
     const body = JSON.parse(String(((await handler(call)) as { body: string }).body)) as {
       lanes: { ferret: string }[];
@@ -254,10 +262,65 @@ describe('the pack timeline', () => {
     const answer = await rig([{ id: 'lead', born: 0, length: 30_000, script: script.events }]).pack.analyze(
       'lead' as FerretId,
       all,
+      { breakdown: true },
     );
     const lane = answer.lanes[0];
     expect(lane?.spans.length).toBeLessThanOrEqual(300);
     expect(lane?.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
+    // folding the drawn spans never touches the exact sum
+    expect(lane?.breakdown?.reduce((sum, row) => sum + row.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
+  });
+
+  test('a live lane carries the running call in its exact sum, up to now', async () => {
+    const script = new Scenario().person(0).reply(2).call(3, 'a', 'Read', { target: 'a.ts' }).events;
+    const answer = await rig([{ id: 'lead', born: 0, length: 3, state: 'working', script }], T0 + 503_000).pack.analyze(
+      'lead' as FerretId,
+      all,
+      { breakdown: true },
+    );
+    const lane = answer.lanes[0];
+    expect(lane?.live).toBe(true);
+    const cells = lane?.breakdown ?? [];
+    expect(cells.find(cell => cell.target === 'a.ts')).toMatchObject({ ms: 500_000, count: 1 });
+    expect(cells.reduce((sum, cell) => sum + cell.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
+  });
+
+  test('the lane cache counts the cells of a lane: one with very many cells pushes an older lane out', () => {
+    const cache = new LaneCache();
+    const lane = (cells: number) =>
+      ({
+        spans: [],
+        breakdown: Array.from({ length: cells }, () => ({})),
+      }) as never;
+    cache.set('old', 'k', lane(0));
+    expect(cache.get('old', 'k')).toBeDefined();
+    // 15,000 cells are over the 8 MB the cache holds when a cell is counted at its real size (not at half of it)
+    cache.set('big', 'k', lane(15_000));
+    expect(cache.get('old', 'k')).toBeUndefined();
+    expect(cache.get('big', 'k')).toBeDefined();
+  });
+
+  test('a lane keeps at most 32 named cells in the pack, the rest in one "other" per kind, and still adds up', async () => {
+    const script = new Scenario().person(0);
+    for (let n = 0; n < 150; n += 1)
+      script
+        .call(n * 10 + 1, `c${String(n)}`, 'Read', { target: `file-${String(n)}.ts` })
+        .result(n * 10 + 1 + (n % 7) + 1, `c${String(n)}`)
+        .reply(n * 10 + 9);
+    const answer = await rig([{ id: 'lead', born: 0, length: 30_000, script: script.events }]).pack.analyze(
+      'lead' as FerretId,
+      all,
+      { breakdown: true },
+    );
+    const cells = answer.lanes[0]?.breakdown ?? [];
+    expect(cells.filter(cell => cell.tool !== undefined)).toHaveLength(32);
+    expect(cells.some(cell => cell.other === true && cell.kind === 'command')).toBe(true);
+    expect(cells.reduce((sum, cell) => sum + cell.ms, 0)).toBe(
+      (answer.lanes[0]?.to ?? 0) - (answer.lanes[0]?.from ?? 0),
+    );
+    expect(cells.reduce((sum, cell) => sum + (cell.tool === 'Read' || cell.other === true ? cell.count : 0), 0)).toBe(
+      150,
+    );
   });
 
   test('one limit for the whole answer: the lead is read first, what the limit left out is unread, and the next request reads on', async () => {

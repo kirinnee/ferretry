@@ -4,7 +4,7 @@
  * it waits on you, Reply. A ferret that needs you shows its question under its name. Long packs are paged.
  */
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
-import { heldBack, toneOf, totalsOf } from '../../lib/pack-model.ts';
+import { figuresOf, heldBack, toneOf, totalsOf } from '../../lib/pack-model.ts';
 import { Button } from '../../ui.ts';
 import { CostNote, costLegend } from './pack-ledger.tsx';
 import { Cost, ModelName, PrChip, StateDot, StateWord, TaskRef } from './pack-parts.tsx';
@@ -16,16 +16,23 @@ type Member = PackRow | PackSelfRow;
 function ListRow({
   member,
   depth,
+  startedBy,
+  here,
   onOpen,
   onReport,
 }: {
   readonly member: Member;
   readonly depth: number;
+  /** The name of the ferret that started this one, when the table names it. */
+  readonly startedBy?: string | undefined;
+  /** This is the ferret the pack was opened for. */
+  readonly here?: boolean;
   readonly onOpen: (id: string) => void;
   readonly onReport: (id: string) => void;
 }) {
   const { handlers, consumed } = useLongPress(() => onReport(member.id));
   const needs = toneOf(member) === 'needs';
+  const figures = figuresOf(member);
   return (
     <li
       className="fy-pk-prow"
@@ -56,10 +63,23 @@ function ListRow({
             <Cost member={member} />
           </span>
         </span>
+        {startedBy === undefined && here !== true ? null : (
+          <span className="fy-pk-by-line">
+            {startedBy === undefined ? null : <span data-pack-started-by="">started by {startedBy}</span>}
+            {here === true ? (
+              <span className="fy-pk-here-chip" data-pack-here="">
+                You are here
+              </span>
+            ) : null}
+          </span>
+        )}
         <span className="fy-pk-prow-m">
           <StateWord member={member} />
           <TaskRef member={member} />
           <PrChip member={member} none />
+        </span>
+        <span className="fy-pk-prow-f" data-pack-figures="" title={figures.cached ?? figures.why}>
+          <span>{figures.turns}</span> · <span>{figures.tokens}</span> · <span>{figures.context}</span>
         </span>
       </button>
       {needs && member.last !== undefined ? (
@@ -75,11 +95,14 @@ function ListRow({
 }
 
 export function PhoneList({
+  above = [],
   members,
   depths,
   onOpen,
   onReport,
 }: {
+  /** The ferrets above the asked one, oldest first: listed first and not counted in the pack. */
+  readonly above?: readonly Member[];
   readonly members: readonly Member[];
   readonly depths: ReadonlyMap<string, number>;
   readonly onOpen: (id: string) => void;
@@ -90,16 +113,31 @@ export function PhoneList({
   // A dash is never unexplained, and a phone has no hover: the reason a price is missing is one line under the list.
   const drawn = members.slice(0, shown);
   const totals = totalsOf(drawn);
+  const names = new Map([...above, ...members].map(member => [member.id, member.name] as const));
+  const startedBy = (member: Member): string | undefined =>
+    member.parent === undefined ? undefined : names.get(member.parent);
   return (
     <div data-pack-list="">
       <ul className="fy-pk-plist">
-        {members.slice(0, shown).map(member => (
+        {above.map((member, index) => (
           <ListRow
-            depth={depths.get(member.id) ?? 0}
+            depth={index}
             key={member.id}
             member={member}
             onOpen={onOpen}
             onReport={onReport}
+            startedBy={startedBy(member)}
+          />
+        ))}
+        {members.slice(0, shown).map(member => (
+          <ListRow
+            depth={above.length + (depths.get(member.id) ?? 0)}
+            here={member.id === members[0]?.id}
+            key={member.id}
+            member={member}
+            onOpen={onOpen}
+            onReport={onReport}
+            startedBy={startedBy(member)}
           />
         ))}
       </ul>

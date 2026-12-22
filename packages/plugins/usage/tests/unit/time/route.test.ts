@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { timeHandler } from '../../../daemon/routes/time.ts';
+import { timeHandler, timePackHandler } from '../../../daemon/routes/time.ts';
 
 const callOf = (query: Record<string, string>, ferretId: string, caller?: string) =>
   ({
@@ -37,6 +37,36 @@ describe('GET /v1/ferrets/:ferretId/time', () => {
       { from: undefined, to: undefined },
       { from: 1_000, to: 5_000 },
     ]);
+  });
+
+  test('sends the exact sum only when asked: ?breakdown=1 is read, and nothing else turns it on', async () => {
+    const { handler, asked } = handlerOf();
+    await handler(callOf({}, 'lead'));
+    await handler(callOf({ breakdown: '1' }, 'lead'));
+    await handler(callOf({ breakdown: 'true' }, 'lead'));
+    await handler(callOf({ breakdown: '0' }, 'lead'));
+    expect(asked.map(args => args[2])).toEqual([
+      { breakdown: false },
+      { breakdown: true },
+      { breakdown: false },
+      { breakdown: false },
+    ]);
+  });
+
+  test('the pack route asks the same way: only ?breakdown=1 turns the exact sum on', async () => {
+    const asked: unknown[][] = [];
+    const handler = timePackHandler(
+      {
+        analyze: (async (...args: unknown[]) => {
+          asked.push(args);
+          return { v: 1 };
+        }) as never,
+      },
+      { mayTouch: () => true },
+    );
+    await handler(callOf({}, 'lead'));
+    await handler(callOf({ breakdown: '1' }, 'lead'));
+    expect(asked.map(args => args[2])).toEqual([{ breakdown: false }, { breakdown: true }]);
   });
 
   test('refuses a window nobody can use, in a sentence', async () => {

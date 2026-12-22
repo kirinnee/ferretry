@@ -22,6 +22,12 @@ const BASE64_VALUE = /^[A-Za-z0-9+/]{16,}={0,2}$/u;
 
 const sealed = (name: string, value: string): boolean => SEALED_NAME.test(name) && BASE64_VALUE.test(value);
 
+/** Whether a key is a sealed field's `iv` or `ciphertext` (the text rules of a file body read the key before the value). */
+export const namesSealedField = (name: string): boolean => SEALED_NAME.test(name);
+
+/** Whether `value` is the base64 value of a sealed field's `iv` / `ciphertext` held under `name`. */
+export const sealedFieldSecret = sealed;
+
 /**
  * Whether a string value is a secret by the NARROW name rule: the fleet's {@link looksSecret} (a credential word, a
  * known shape), or the base64 value of a sealed field's `iv` / `ciphertext`. It is the rule that CUTS credential-named
@@ -92,13 +98,15 @@ const holdsNamedSecret = (value: unknown): boolean => {
  * - `show` (component text): a bare 40/64-hex run (a Git object id, a content hash).
  * - `settings` (environment rows, conflict sentences, the overridden row, copy review rows, the login view): a launch flag
  *   made of words (`--dangerously-skip-permissions`).
+ * - `config` (the configuration file read, `GET /v1/config/file` and `config_read`): what `words` leaves readable, EXCEPT a
+ *   UUID, which stays hidden (a configuration file shows a bare hash, a kebab word and a store path, as it always did).
  * - `words` (a command's arguments, flags, command and url, and a held sentence): a kebab word, a bare 40/64-hex run, a
  *   UUID, and a `/nix/store` path whose hash is followed by words; a path or url is read piece by piece (between `/`), so
  *   one made of such pieces is readable too.
  *
  * Under every reading, a run the text right before it assigns to a credential name (`password: <words>`) is hidden.
  */
-export type PublicIds = 'hide' | 'show' | 'settings' | 'words';
+export type PublicIds = 'hide' | 'show' | 'settings' | 'words' | 'config';
 
 const HEX_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/iu;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -162,6 +170,7 @@ const readable = (run: string, publicIds: PublicIds): boolean => {
   if (publicIds === 'hide') return false;
   if (publicIds === 'show') return HEX_ID.test(run);
   if (publicIds === 'settings') return /^--?[a-z]/u.test(run) && wordsRun(run);
+  if (publicIds === 'config') return !run.split('/').some(piece => UUID.test(piece)) && readable(run, 'words');
   // Piece by piece between `/`, so a path or a url of readable pieces stays readable; a store path's hash is not a piece.
   const segments = run
     .replace(STORE_HASH, '$1nix/store/')
