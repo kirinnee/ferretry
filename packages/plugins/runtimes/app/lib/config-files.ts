@@ -56,6 +56,13 @@ export async function readConfigFile(client: RuntimesClient, path: string): Prom
   return ConfigFileViewSchema.parse(await client.call('GET /v1/config/file', { query: { path } }));
 }
 
+/**
+ * What a save comes to when the text on disk already says what was asked, so nothing is written: in effect only when the
+ * file is the version in effect. One that waits holds a waiting text, and one that does not check is not in effect at all.
+ */
+export const alreadySaid = (file: Pick<ConfigFileView, 'state'>): 'applied' | 'broken' | 'held' =>
+  file.state === 'pending' ? 'held' : file.state === 'invalid' ? 'broken' : 'applied';
+
 /** Writes one file against the etag it was edited from; the daemon refuses a file that moved since. */
 export async function writeConfigFile(
   client: RuntimesClient,
