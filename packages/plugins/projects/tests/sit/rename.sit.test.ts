@@ -194,9 +194,12 @@ describe('PATCH /v1/projects/:id through the real daemon', () => {
     const response = await asHost('PATCH', `/v1/projects/${projectId}`, { name: '  Alpha Prime  ' });
     expect(response.status, await response.clone().text()).toBe(200);
     const after = ProjectInfoSchema.parse(await response.json());
-    expect(after).toEqual({ ...before, name: 'Alpha Prime' });
+    // The mark (+handle) follows the name, and the old one stays an alias, so a reference written before still finds it.
+    const renamed = { ...before, name: 'Alpha Prime', handle: 'alpha-prime', aliases: ['alpha'] };
+    expect(before.handle).toBe('alpha');
+    expect(after).toEqual(renamed);
     // The registry the other screens read says the same, and the folder on disk was never touched.
-    expect(await registry()).toEqual([{ ...before, name: 'Alpha Prime' }]);
+    expect(await registry()).toEqual([renamed]);
     expect((await stat(folder)).isDirectory()).toBe(true);
     const records = (await auditRecords('project.renamed')).filter(entry => entry.outcome === 'succeeded');
     expect(records).toHaveLength(1);

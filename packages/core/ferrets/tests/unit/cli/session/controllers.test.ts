@@ -390,6 +390,18 @@ describe('fy start', () => {
     expect(io.err).toEqual(['note: lead is still starting — watch it with `fy ps` or `fy status lead`']);
   });
 
+  test('a start that is waiting for the machine says where it stands, how to wait for it and how to cancel it', async () => {
+    const waiting = { since: '2026-12-22T10:00:00.000Z', condition: 'waiting for memory: 2 ahead of you' } as never;
+    const api = new RecordingApi({ get: { ...fleet[0]!, state: 'starting', waiting } });
+    const { io, presenter } = capturedPresenter();
+    await new StartSessionController(api, presenter, { cwd: '/w' }, 'fy').execute({ mode: 'auto', prompt: 'go' });
+    expect(io.err).toEqual([
+      `queued ${fleet[0]!.name} (lead): waiting for memory: 2 ahead of you.\n  fy wait lead   returns its result once it has run\n  fy stop lead   cancels it; nothing has started`,
+    ]);
+    // never the "still starting" note: it is not slow, it is in line
+    expect(io.err.join('')).not.toContain('still starting');
+  });
+
   test('E-266 prints the daemon’s "Started without Fast" sentence on its own line after the ferret, and stays quiet without one', async () => {
     const notice = 'Started without Fast: Codex’s model list is still loading; try again in a few seconds';
     const noisy = capturedPresenter();

@@ -266,7 +266,7 @@ export function JobLogView({ client, scope, jobId, jobName, githubUrl }: JobLogP
           </ExternalLink>
         )}
       </div>
-      {load.kind === 'loading' && <Loading kind="bar" label="Reading the log…" />}
+      {load.kind === 'loading' && <Loading compact kind="panel" label="Reading the log…" />}
       {load.kind === 'failed' && (
         <p className="m-0 text-meta text-warn" role="alert" data-ci-log-failed-read="">
           Could not read the log: {load.failure.message}{' '}

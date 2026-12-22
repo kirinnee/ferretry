@@ -20,6 +20,7 @@ import {
   WorkProse,
   ReferenceSurfaceProvider,
   useFerretWorkspace,
+  useProjectReferences,
   useReferenceSurface,
   useRouter,
 } from '../../shell.ts';
@@ -52,7 +53,7 @@ export interface AskPageProps {
   readonly onBack: () => void;
 }
 
-/** What the ask's words may link to: the ferrets this machine names and, for an ask from a ferret, that ferret's files. */
+/** What the ask's words may link to: the ferrets this machine names, the projects it holds and, for an ask from a ferret, that ferret's files. */
 function AskReferences({
   runtime,
   ferret,
@@ -78,7 +79,15 @@ function AskReferences({
   );
   const facts = useAgendaReferenceFacts(runtime, navigate, subject);
   const outer = useReferenceSurface();
-  const surface = useMemo(() => agendaReferenceSurface(outer, facts), [outer, facts]);
+  // `+project`: proved by the owner of the project list on THIS machine, unless the surface the ask sits in already proves it.
+  const projects = useProjectReferences(facts.daemonId, ferret, navigate);
+  const surface = useMemo(
+    () => ({
+      ...(outer.projectReferenceResolver === undefined ? projects : {}),
+      ...agendaReferenceSurface(outer, facts),
+    }),
+    [outer, facts, projects],
+  );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }
 
