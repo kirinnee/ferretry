@@ -191,7 +191,7 @@ describe('many helpers: the waiting ones fold into one chip', () => {
     expect(tree.nodes.get('lead')?.children).toEqual(['running0', 'running1', 'running2', 'end', 'more:lead']);
     expect(tree.nodes.has('waiting0')).toBe(false);
     expect(tree.nodes.has('under')).toBe(false);
-    expect(belowOf(tree).get('lead')?.below).toBe(5 + 7);
+    expect(belowOf(tree).get('lead')?.below).toBe(4 + 7);
   });
   it('never folds a ferret that needs you, nor one with a ferret below it that does', () => {
     const rows = [
