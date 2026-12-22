@@ -327,6 +327,7 @@ export class FleetMemoryWatcher {
     | {
         readonly at: string;
         readonly rows: readonly FerretMemoryRow[];
+        readonly fleetSlowed: boolean;
         readonly stopped: readonly { readonly ferret: string; readonly at: string }[];
       }
     | undefined {
@@ -335,8 +336,11 @@ export class FleetMemoryWatcher {
     const caps = new Map<string, number | null>();
     for (const scope of this.applied?.scopes ?? []) {
       if (scope.sessionId === undefined) continue;
-      const cap = scope.memoryHigh ?? scope.memoryMax ?? null;
-      caps.set(scope.sessionId, cap);
+      const { memoryHigh: high, memoryMax: max } = scope;
+      // A number is the cap; null on both is "no limit"; anything unread leaves the cap out (not the same as no limit).
+      if (typeof high === 'number') caps.set(scope.sessionId, high);
+      else if (typeof max === 'number') caps.set(scope.sessionId, max);
+      else if (high === null && max === null) caps.set(scope.sessionId, null);
     }
     const rows = new Map<string, { bytes: number | null; slowed: boolean }>();
     for (const [name, state] of this.scopes) {
@@ -349,7 +353,12 @@ export class FleetMemoryWatcher {
     }
     return {
       at: this.ports.iso(this.lookedAt),
-      rows: [...rows].map(([ferret, row]) => ({ ferret, ...row, capBytes: caps.get(ferret) ?? null })),
+      fleetSlowed: this.fleetSlowedAt !== undefined && now - this.fleetSlowedAt <= THROTTLE_MEMORY_MS,
+      rows: [...rows].map(([ferret, row]) => ({
+        ferret,
+        ...row,
+        ...(caps.has(ferret) ? { capBytes: caps.get(ferret) ?? null } : {}),
+      })),
       stopped: this.killed.flatMap(entry =>
         entry.sessionId === undefined ? [] : [{ ferret: entry.sessionId, at: entry.at }],
       ),

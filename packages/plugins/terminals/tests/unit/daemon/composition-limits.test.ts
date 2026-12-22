@@ -340,6 +340,7 @@ describe('what the port hands out of the limits watcher', () => {
     const kept = {
       at: '2026-12-22T18:00:00.000Z',
       rows: [{ ferret: FERRET, bytes: 5, capBytes: null, slowed: false }],
+      fleetSlowed: false,
       stopped: [],
     };
     spyOn(FleetMemoryWatcher.prototype, 'memoryNow').mockReturnValue(kept);

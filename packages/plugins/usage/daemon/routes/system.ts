@@ -8,7 +8,7 @@ import type { SystemHistory } from '../lib/system/history.ts';
 
 export interface SystemDeps {
   readonly nowMs: () => number;
-  readonly loop: Pick<LoopPort, 'pressure' | 'machineHold' | 'machineHealth'>;
+  readonly loop: Pick<LoopPort, 'pressure' | 'machineHold' | 'machineStrain' | 'machineHealth'>;
   /** Terminals as it is now; absent when that plugin is off. */
   readonly terminals: () => Pick<TerminalsApi, 'ferretMemory'> | undefined;
   readonly ferrets: Pick<FerretsApi, 'list' | 'waitingRestarts'>;
@@ -34,21 +34,25 @@ export function systemHandler(deps: SystemDeps): RouteHandler {
   return async call => {
     if (ferretOf(call) !== undefined)
       throw new ApiError(403, 'machine totals and other ferrets’ names are not for a ferret', 'forbidden');
-    const [health, memory, restarts, list] = await Promise.all([
-      attempt(() => deps.loop.machineHealth?.()),
+    const [memory, restarts, list] = await Promise.all([
       attempt(() => deps.terminals()?.ferretMemory?.()),
       attempt(() => deps.ferrets.waitingRestarts?.()),
       attempt(() => deps.ferrets.list()),
     ]);
-    const names = new Map((list ?? []).map(ferret => [ferret.id as string, ferret.name]));
+    const ferrets = list?.map(ferret => ({
+      id: ferret.id as string,
+      name: ferret.name,
+      running: ferret.state !== 'stopped',
+    }));
     const view = buildSystem({
       nowMs: deps.nowMs(),
       pressure: deps.loop.pressure?.(),
       hold: deps.loop.machineHold?.(),
-      health,
+      strain: deps.loop.machineStrain?.(),
+      health: deps.loop.machineHealth?.(),
       memory,
       restarts,
-      names,
+      ferrets,
       history: deps.history.rows(),
     });
     return jsonResponse(SystemViewSchema.parse(view));

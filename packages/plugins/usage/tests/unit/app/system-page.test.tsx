@@ -49,7 +49,7 @@ describe('usage#0 System page', () => {
     expect(view.container.querySelector('[data-tile="memory"]')?.textContent).toContain('low');
     expect(shown).toContain('Slowed');
     expect(shown).toContain('tess waits to restart');
-    expect(shown).toContain('juno was stopped for too much memory');
+    expect(shown).toContain('juno had a process stopped for too much memory');
     expect(shown).toContain('since Ferretry last started');
     expect(shown).not.toContain('Nothing is waiting.');
   });
@@ -75,7 +75,7 @@ describe('usage#0 System page', () => {
     expect(shown).not.toContain('Nothing is waiting.');
     expect(shown).toContain('Not known: whether new ferrets are being held.');
     expect(shown).toContain('Not known: which ferrets wait to restart.');
-    expect(shown).toContain('Not known: which ferrets were stopped for too much memory.');
+    expect(shown).toContain('Not known: which ferrets had a process stopped for too much memory.');
     const read = await open(() => systemView());
     expect(text(read.view.container)).toContain('Nothing is waiting.');
   });
@@ -98,7 +98,7 @@ describe('usage#0 System page', () => {
       slowed: false,
     }));
     const { view } = await open(() =>
-      systemView({ ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', rows } }),
+      systemView({ ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', fleetSlowed: false, rows } }),
     );
     expect(view.container.querySelectorAll('[data-system-ferrets] tbody tr')).toHaveLength(10);
     await interact(() =>
@@ -121,7 +121,7 @@ describe('usage#0 System page', () => {
   it('says no ferret is running, and "Not known" for what the machine did not report', async () => {
     const { view } = await open(() =>
       systemView({
-        ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', rows: [] },
+        ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', fleetSlowed: false, rows: [] },
         memory: { freeBytes: null, totalBytes: null, problem: false },
         load: { perCpu: null, cpus: null, problem: false },
       }),

@@ -2,8 +2,8 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { ferretMemoryView } from '../../../../daemon/lib/cgroups/memory-view.ts';
 
-const kept = { at: '2026-12-22T18:00:00.000Z', rows: [], stopped: [] };
-const linux = { enabled: true, platform: 'linux', unifiedHierarchy: true, kept };
+const kept = { at: '2026-12-22T18:00:00.000Z', fleetSlowed: false, rows: [], stopped: [] };
+const linux = { enabled: true, platform: 'linux', unifiedHierarchy: true, kept, watchedMs: 5_000 };
 
 describe('when the memory of each ferret is known', () => {
   it('should be known only on Linux with cgroup v2, limits on and one look made', () => {
@@ -19,5 +19,10 @@ describe('when the memory of each ferret is known', () => {
     should(ferretMemoryView({ ...linux, unifiedHierarchy: false })).deepEqual({ known: false, why: 'no-cgroups' });
     should(ferretMemoryView({ ...linux, platform: 'freebsd' })).deepEqual({ known: false, why: 'no-cgroups' });
     should(ferretMemoryView({ ...linux, kept: undefined })).deepEqual({ known: false, why: 'not-yet' });
+    // A first look is awaited for a minute; with none after that, "no look" is the answer, not "soon".
+    should(ferretMemoryView({ ...linux, kept: undefined, watchedMs: 61_000 })).deepEqual({
+      known: false,
+      why: 'no-look',
+    });
   });
 });

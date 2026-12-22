@@ -45,6 +45,7 @@ describe('what the watcher hands out of its last look', () => {
     // Assert
     should(watcher.memoryNow()).deepEqual({
       at: new Date(1_000_000).toISOString(),
+      fleetSlowed: false,
       rows: [{ ferret: SESSION, bytes: 3 * GIBIBYTE, capBytes: 12 * GIBIBYTE, slowed: false }],
       stopped: [],
     });
@@ -59,7 +60,7 @@ describe('what the watcher hands out of its last look', () => {
     await watcher.tickLinux();
 
     // Assert
-    should(watcher.memoryNow()?.rows).deepEqual([{ ferret: SESSION, bytes: null, capBytes: null, slowed: false }]);
+    should(watcher.memoryNow()?.rows).deepEqual([{ ferret: SESSION, bytes: null, slowed: false }]);
   });
 
   it('should name who was stopped for memory and never what was running', async () => {
@@ -76,5 +77,32 @@ describe('what the watcher hands out of its last look', () => {
     const stopped = watcher.memoryNow()?.stopped;
     should(stopped).deepEqual([{ ferret: SESSION, at: new Date(1_000_000).toISOString() }]);
     should(JSON.stringify(watcher.memoryNow())).not.containEql('bun');
+  });
+
+  it('should say no limit only when the kernel reports none, and leave the cap out when it was not read', async () => {
+    const { watcher, see } = harness();
+    const looked = async (applied: Record<string, unknown> | undefined) => {
+      see({
+        events: events(0),
+        scopes: [{ scope: SCOPE, events: events(0), currentBytes: 1, ...(applied ? { applied } : {}) }],
+      });
+      await watcher.tickLinux();
+      return watcher.memoryNow()?.rows[0];
+    };
+    should(await looked({ memoryHigh: null, memoryMax: null })).containEql({ capBytes: null });
+    should(await looked({ memoryHigh: null, memoryMax: 5 })).containEql({ capBytes: 5 });
+    should(await looked({ memoryHigh: null })).not.have.property('capBytes');
+    should(await looked(undefined)).not.have.property('capBytes');
+  });
+
+  it('should say the ferrets together are slowed when only the fleet slice went over its soft limit', async () => {
+    const { watcher, see } = harness();
+    see({ events: events(0), localEvents: events(0), scopes: [{ scope: SCOPE, events: events(0), currentBytes: 1 }] });
+    await watcher.tickLinux();
+    should(watcher.memoryNow()?.fleetSlowed).be.false();
+    see({ events: events(2), localEvents: events(2), scopes: [{ scope: SCOPE, events: events(0), currentBytes: 1 }] });
+    await watcher.tickLinux();
+    should(watcher.memoryNow()).containEql({ fleetSlowed: true });
+    should(watcher.memoryNow()?.rows[0]?.slowed).be.false();
   });
 });

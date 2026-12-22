@@ -32,6 +32,10 @@ export interface MachineStrain {
   readonly daemonMemoryBytes?: number;
   /** This sample had no usable disk reading: no opinion about the disk (not "the disk is fine"), so a consumer must not end anything on it. */
   readonly diskUnread?: true;
+  /** The machine's load per core while it is over its line (the load hold). */
+  readonly load?: number;
+  /** The loop is answering late enough to hold starts, or has been slow long enough to shed optional work. */
+  readonly delayed?: true;
 }
 
 /**
@@ -41,14 +45,10 @@ export interface MachineStrain {
 export interface MachineHealth {
   /** The 99th-percentile lateness of the recent loop ticks, in ms. */
   readonly p99Ms: number;
-  /** How many ticks were late enough to count as a stall since this daemon started. */
-  readonly stalls: number;
-  /** The disk's I/O pressure now, where the host reports it. */
-  readonly ioSaturated?: boolean;
   /** How many CPU cores and how much memory the machine has, as the host reports them; absent when it cannot say (never zero). */
   readonly cpus?: number;
   readonly totalMemoryBytes?: number;
-  /** The state folder's disk, one snapshot; absent when the host cannot say (never zero). */
+  /** The state folder's disk, one snapshot at most two minutes old; absent when it was never read, is older, or the host cannot say (never zero). */
   readonly disk?: { readonly freeBytes: number; readonly totalBytes: number };
 }
 
@@ -71,10 +71,10 @@ export interface LoopPort extends WorkPort {
   machineStrain?(): MachineStrain;
   /**
    * How the loop and the state disk are doing right now ({@link MachineHealth}), for a page that says what slows the
-   * daemon down. Read-only and cheap (the meter's own window and one `statfs`); absent on a host without metrics. It
+   * daemon down. Read-only, synchronous and awaiting no disk (the meter's own window and the last disk reading the kernel took); absent on a host without metrics. It
    * does not check who asks: the route that hands it out decides that.
    */
-  machineHealth?(): Promise<MachineHealth>;
+  machineHealth?(): MachineHealth;
   /**
    * The total milliseconds the loop has been unable to run anything since this daemon started, through NOW (a late tick
    * that has not fired yet is counted). Never decreasing, so the blocked time over a window is the difference of two

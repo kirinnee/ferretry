@@ -2,15 +2,9 @@
  * THE WORDS OF THE SYSTEM PAGE, as pure functions of the daemon's answer (`contract/system.ts`). A number that was not read is
  * "Not known", never 0, and a tile is coloured only when the daemon says it is a problem (never from a limit chosen here).
  */
-import type { SystemView } from '../../../contract/index.ts';
+import { bytesText, type SystemView } from '../../../contract/index.ts';
 
-/** `6.4 GB`, `820 MB`. */
-export function bytesText(bytes: number): string {
-  const gb = bytes / 1024 ** 3;
-  if (gb >= 10) return `${String(Math.round(gb))} GB`;
-  if (gb >= 1) return `${gb.toFixed(1)} GB`;
-  return `${String(Math.max(1, Math.round(bytes / 1024 ** 2)))} MB`;
-}
+export { bytesText };
 
 const percent = (part: number, whole: number): number => Math.round((part / whole) * 100);
 
@@ -92,7 +86,9 @@ export function ferretsUnknown(why: Extract<SystemView['ferrets'], { known: fals
     case 'no-cgroups':
       return 'Not known: this computer has no memory groups for ferrets.';
     case 'not-yet':
-      return 'Not read yet: the first look comes within 30 seconds.';
+      return 'Not read yet: the first look comes within a minute.';
+    case 'no-look':
+      return 'Not known: the memory watcher has made no look.';
     case 'unavailable':
       return 'Not known: the terminals did not answer.';
   }

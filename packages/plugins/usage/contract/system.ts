@@ -14,19 +14,22 @@ import { InstantSchema } from './common.ts';
 const Bytes = z.number().int().nonnegative();
 const Count = z.number().int().nonnegative();
 
-/** The most ferrets one answer lists; the page shows the largest ten and the rest behind "Show all". */
 /** The most rows of the last hour one answer carries: 30 seconds apart. */
 export const HISTORY_ROWS = 120;
 
+/** The most ferrets one answer lists; the page shows the largest ten and the rest behind "Show all". */
 export const SYSTEM_LIMITS = { ferrets: 200, waiting: 100 } as const;
 
 export const SystemHeadlineSchema = z.strictObject({
-  /** The worst thing, by weight: a start hold, a pause of optional work, ferrets slowed, nothing, or the kernel could not tell. */
-  kind: z.enum(['unknown', 'start-hold', 'optional-paused', 'ferrets-slowed', 'ok']),
+  /**
+   * The worst thing, by weight: a start hold, a pause of optional work, ferrets slowed; or nothing wrong in what could be read
+   * (`ok` only when EVERY reading was read and fine, `partly-unknown` when some were not), or the kernel could not tell.
+   */
+  kind: z.enum(['unknown', 'start-hold', 'optional-paused', 'ferrets-slowed', 'partly-unknown', 'ok']),
   /** `problem` is the only tone that is coloured, and it always comes with the words. */
   tone: z.enum(['ok', 'problem', 'unknown']),
   /** One number and one consequence. */
-  text: z.string().min(1).max(160),
+  text: z.string().min(1).max(240),
   /** At most one short sentence, only when it helps. */
   also: z.string().min(1).max(120).optional(),
 });
@@ -54,8 +57,7 @@ export const SystemViewSchema = z.strictObject({
     rssBytes: Bytes.nullable(),
     /** The 99th-percentile delay of the daemon's own loop, in ms. */
     p99Ms: z.number().nonnegative().finite().nullable(),
-    stalls: Count.nullable(),
-    /** `false` only when the kernel itself calls the loop slow; `null` when it cannot tell. */
+    /** `false` when the kernel calls the loop late; `true` when it does not; `null` when it cannot tell. */
     keepingUp: z.boolean().nullable(),
     ...Tile,
   }),
@@ -70,16 +72,19 @@ export const SystemViewSchema = z.strictObject({
   ferrets: z.discriminatedUnion('known', [
     z.strictObject({
       known: z.literal(true),
-      /** When the watcher last looked. */
-      readAt: InstantSchema,
-      /** Largest memory first; a ferret whose memory was not read comes last with `memoryBytes: null`. */
+      /** When the watcher last looked; absent when it has not (no ferret was running to look at). */
+      readAt: InstantSchema.optional(),
+      /** The ferrets together went past the fleet's soft memory limit: all of them are slowed, whoever holds the memory. */
+      fleetSlowed: z.boolean(),
+      /** The running ferrets, largest memory first; one the watcher has no value for comes last with `memoryBytes: null`. */
       rows: z
         .array(
           z.strictObject({
             id: z.string().min(1),
             name: z.string().min(1),
             memoryBytes: Bytes.nullable(),
-            capBytes: Bytes.nullable(),
+            /** A number is its cap; `null` is no limit; absent is a cap that could not be read. */
+            capBytes: Bytes.nullable().optional(),
             slowed: z.boolean(),
           }),
         )
@@ -87,7 +92,7 @@ export const SystemViewSchema = z.strictObject({
     }),
     z.strictObject({
       known: z.literal(false),
-      why: z.enum(['limits-off', 'macos', 'no-cgroups', 'not-yet', 'unavailable']),
+      why: z.enum(['limits-off', 'macos', 'no-cgroups', 'not-yet', 'no-look', 'unavailable']),
     }),
   ]),
   /**
@@ -110,7 +115,7 @@ export const SystemViewSchema = z.strictObject({
       )
       .max(SYSTEM_LIMITS.waiting)
       .nullable(),
-    /** Ferrets stopped for too much memory since this daemon started (the last 20 it still holds), newest first; `null`: not known. */
+    /** Ferrets that had a PROCESS stopped for too much memory (the ferret may still run) since this daemon started, the last 20, newest first; `null`: not known. */
     stopped: z
       .array(z.strictObject({ id: z.string().min(1), name: z.string().min(1), at: InstantSchema }))
       .max(SYSTEM_LIMITS.waiting)
@@ -118,3 +123,11 @@ export const SystemViewSchema = z.strictObject({
   }),
 });
 export type SystemView = z.infer<typeof SystemViewSchema>;
+
+/** `6.4 GB`, `820 MB`: the one spelling of a size, in the daemon's sentences and on the page. */
+export function bytesText(bytes: number): string {
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 10) return `${String(Math.round(gb))} GB`;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${String(Math.max(1, Math.round(bytes / 1024 ** 2)))} MB`;
+}

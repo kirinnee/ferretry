@@ -20,6 +20,7 @@ async function boot() {
     ferretMemory: async () => ({
       known: true as const,
       at: AT,
+      fleetSlowed: false,
       rows: [{ ferret: 'nora', bytes: 5_000, capBytes: null, slowed: false }],
       stopped: [],
     }),

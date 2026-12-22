@@ -51,7 +51,7 @@
 }
 .sy-tile[data-problem] .sy-big,
 .sy-tile[data-problem] .sy-flag,
-.sy-pt td[data-slowed] {
+.tm-pt td[data-slowed] {
   color: var(--warn);
 }
 .sy-list {

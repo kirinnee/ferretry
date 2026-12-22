@@ -1,37 +1,54 @@
 import { describe, it } from 'bun:test';
-import type { MachineHealth, MachineHold, MachinePressure } from '@ferretry/kernel/contract';
+import type { MachineHealth, MachineHold, MachinePressure, MachineStrain } from '@ferretry/kernel/contract';
+import type { FerretMemoryView } from '@ferretry/plugin-terminals/contract';
 import should from 'should';
 import { SystemViewSchema } from '../../../contract/index.ts';
 import { buildSystem, type SystemSources } from '../../../daemon/lib/system/build.ts';
 
 const GB = 1024 ** 3;
 const NOW = Date.UTC(2026, 11, 22, 18, 0, 0);
+const AT = new Date(NOW).toISOString();
 const healthyHold: MachineHold = { shedOptional: false, holdStarts: false, reason: 'healthy' };
 const pressure: MachinePressure = { loadPerCpu: 0.4, freeMemoryRatio: 0.3, daemonRssBytes: 2 * GB };
 const health: MachineHealth = {
   p99Ms: 4,
-  stalls: 0,
   cpus: 16,
   totalMemoryBytes: 70 * GB,
   disk: { freeBytes: 400 * GB, totalBytes: 800 * GB },
 };
+const list = [
+  { id: 'a', name: 'alpha', running: true },
+  { id: 'b', name: 'beta', running: true },
+  { id: 'c', name: 'gamma', running: true },
+];
+const read = (rows: { ferret: string; bytes: number | null; slowed?: boolean }[], over = {}): FerretMemoryView => ({
+  known: true,
+  at: AT,
+  fleetSlowed: false,
+  rows: rows.map(row => ({ capBytes: 12 * GB, slowed: false, ...row })),
+  stopped: [],
+  ...over,
+});
 
 const sources = (over: Partial<SystemSources> = {}): SystemSources => ({
   nowMs: NOW,
   pressure,
   hold: healthyHold,
+  strain: {},
   health,
-  memory: undefined,
+  memory: read(list.map(ferret => ({ ferret: ferret.id, bytes: GB }))),
   restarts: [],
-  names: new Map(),
+  ferrets: list,
   history: [],
   ...over,
 });
 const build = (over: Partial<SystemSources> = {}) => SystemViewSchema.parse(buildSystem(sources(over)));
 const held = (reason: MachineHold['reason']): MachineHold => ({ shedOptional: true, holdStarts: true, reason });
+const slowed = (...ids: string[]) =>
+  read(list.map(ferret => ({ ferret: ferret.id, bytes: GB, slowed: ids.includes(ferret.id) })));
 
 describe('the headline, worst thing first', () => {
-  it('should say all is fine with the memory free', () => {
+  it('should say all is fine with the memory free, only when everything was read and is fine', () => {
     should(build().headline).deepEqual({ kind: 'ok', tone: 'ok', text: 'All fine. 21 GB of memory free.' });
   });
 
@@ -42,77 +59,97 @@ describe('the headline, worst thing first', () => {
   });
 
   it('should name the one consequence and the one number of each hold, with the self-start line', () => {
-    const cases: [MachineHold['reason'], Partial<SystemSources>, string][] = [
-      ['memory', { pressure: { ...pressure, freeMemoryRatio: 0.06 } }, 'memory is low (6% free).'],
-      ['disk', { health: { ...health, disk: { freeBytes: 4, totalBytes: 100 } } }, 'the disk is nearly full: 4% free.'],
-      ['load', { pressure: { ...pressure, loadPerCpu: 1.8 } }, 'the machine is busy (180% load per core).'],
-      ['delay', { health: { ...health, p99Ms: 240 } }, 'Ferretry is slow to answer (240 ms delay).'],
-      ['daemon-memory', {}, 'Ferretry itself holds 2.0 GB memory.'],
+    const cases: [MachineHold['reason'], Partial<SystemSources>, MachineStrain, string][] = [
+      ['memory', { pressure: { ...pressure, freeMemoryRatio: 0.06 } }, { memory: 0.06 }, 'memory is low (6% free).'],
+      [
+        'disk',
+        { health: { ...health, disk: { freeBytes: 4, totalBytes: 100 } } },
+        { disk: 0.04 },
+        'the disk is nearly full: 4% free.',
+      ],
+      [
+        'load',
+        { pressure: { ...pressure, loadPerCpu: 1.8 } },
+        { load: 1.8 },
+        'the machine is busy (180% load per core).',
+      ],
+      ['delay', { health: { ...health, p99Ms: 240 } }, { delayed: true }, 'Ferretry is slow to answer (240 ms delay).'],
+      ['daemon-memory', {}, { daemonMemoryBytes: 2 * GB }, 'Ferretry itself holds 2.0 GB memory.'],
     ];
-    for (const [reason, over, text] of cases) {
-      const headline = build({ hold: held(reason), ...over }).headline;
-      should(headline).deepEqual({
+    for (const [reason, over, strain, text] of cases)
+      should(build({ hold: held(reason), strain, ...over }).headline).deepEqual({
         kind: 'start-hold',
         tone: 'problem',
         text: `New automatic ferrets wait: ${text}`,
         also: 'Ferrets you start yourself still start.',
       });
-    }
   });
 
-  it('should put a start hold before slowed ferrets, and a pause of optional work before them too', () => {
-    const memory = {
-      known: true as const,
-      at: new Date(NOW).toISOString(),
-      rows: [{ ferret: 'a', bytes: 1, capBytes: 2, slowed: true }],
-      stopped: [],
-    };
-    const names = new Map([['a', 'alpha']]);
-    should(build({ hold: held('memory'), memory, names }).headline.kind).equal('start-hold');
-    should(build({ hold: { ...held('load'), holdStarts: false }, memory, names }).headline.kind).equal(
-      'optional-paused',
-    );
-    should(build({ memory, names }).headline).containEql({
+  it('should name the ferrets that are slowed: one, two, then a count', () => {
+    should(build({ memory: slowed('a') }).headline).containEql({
       kind: 'ferrets-slowed',
       text: 'alpha is slowed: it reached its memory limit.',
     });
-    const slowed = (...ferrets: string[]) => ({
-      ...memory,
-      rows: ferrets.map(ferret => ({ ferret, bytes: 1, capBytes: 2, slowed: true })),
-    });
-    const many = new Map([
-      ['a', 'alpha'],
-      ['b', 'beta'],
-      ['c', 'gamma'],
-    ]);
-    should(build({ memory: slowed('a', 'b'), names: many }).headline.text).equal(
+    should(build({ memory: slowed('a', 'b') }).headline.text).equal(
       'alpha and beta are slowed: they reached their memory limit.',
     );
-    should(build({ memory: slowed('a', 'b', 'c'), names: many }).headline.text).equal(
+    should(build({ memory: slowed('a', 'b', 'c') }).headline.text).equal(
       '3 ferrets are slowed: they reached their memory limit.',
     );
+  });
+
+  it('should say all ferrets are slowed when together they passed the fleet’s limit, though none is slowed alone', () => {
+    const view = build({
+      memory: read(
+        list.map(f => ({ ferret: f.id, bytes: GB })),
+        { fleetSlowed: true },
+      ),
+    });
+    should(view.headline).containEql({
+      kind: 'ferrets-slowed',
+      text: 'All ferrets are slowed: together they reached the memory limit.',
+    });
+    should(view.ferrets).containEql({ known: true, fleetSlowed: true });
+  });
+
+  it('should put a start hold before slowed ferrets, and a pause of optional work before them too', () => {
+    const memory = slowed('a');
+    should(build({ hold: held('memory'), strain: { memory: 0.01 }, memory }).headline.kind).equal('start-hold');
+    should(build({ hold: { ...held('load'), holdStarts: false }, strain: { load: 3 }, memory }).headline.kind).equal(
+      'optional-paused',
+    );
+  });
+
+  it('should name the second problem in "also", and the ferrets slowed after it', () => {
+    const view = build({
+      hold: held('load'),
+      strain: { load: 3, disk: 0.01, delayed: true },
+      pressure: { ...pressure, loadPerCpu: 3 },
+      health: { ...health, p99Ms: 4800, disk: { freeBytes: 1, totalBytes: 100 } },
+      memory: slowed('a'),
+    });
+    should(view.headline.also).equal('Also: the disk is nearly full, Ferretry is slow to answer, ferrets are slowed.');
   });
 });
 
 describe('what the headline leaves out', () => {
-  it('should write a small memory in megabytes, and leave out a ferret the daemon no longer holds', () => {
-    const small = build({ hold: held('daemon-memory'), pressure: { ...pressure, daemonRssBytes: 500 * 1024 ** 2 } });
+  it('should write a small memory in megabytes, and leave out a ferret that is not in the list', () => {
+    const small = build({
+      hold: held('daemon-memory'),
+      strain: { daemonMemoryBytes: 1 },
+      pressure: { ...pressure, daemonRssBytes: 500 * 1024 ** 2 },
+    });
     should(small.headline.text).containEql('Ferretry itself holds 500 MB memory.');
-    const memory = {
-      known: true as const,
-      at: new Date(NOW).toISOString(),
-      rows: [{ ferret: 'gone', bytes: 1, capBytes: null, slowed: false }],
-      stopped: [],
-    };
-    should(build({ memory }).ferrets).containEql({ known: true, rows: [] });
+    const view = build({ memory: read([{ ferret: 'gone', bytes: 1 }]), ferrets: [] });
+    should(view.ferrets).containEql({ known: true, rows: [] });
   });
 });
 
 describe('what is not known is null', () => {
-  it('should not invent a free-memory or disk number on a machine that gives none (macOS)', () => {
+  it('should not invent a free-memory or disk number on a machine that gives none (macOS), and not say all fine', () => {
     const view = build({
       pressure: { loadPerCpu: 0.2, daemonRssBytes: GB },
-      health: { p99Ms: 1, stalls: 0 },
+      health: { p99Ms: 1 },
       memory: { known: false, why: 'macos' },
     });
     should(view.memory).deepEqual({ freeBytes: null, totalBytes: null, problem: false });
@@ -120,46 +157,157 @@ describe('what is not known is null', () => {
     should(view.load.cpus).be.null();
     should(view.ferrets).deepEqual({ known: false, why: 'macos' });
     should(view.waiting.stopped).be.null();
-    should(view.headline.text).equal('All fine.');
+    should(view.headline).containEql({ kind: 'partly-unknown', tone: 'unknown' });
+    should(view.headline.text).equal(
+      'Nothing is wrong in what could be read. Free memory, free disk space and each ferret’s memory are not known.',
+    );
   });
 
   it('should keep a ferret whose memory was not read as null, last, and say a missing source is unavailable', () => {
-    const memory = {
-      known: true as const,
-      at: new Date(NOW).toISOString(),
-      rows: [
-        { ferret: 'a', bytes: null, capBytes: null, slowed: false },
-        { ferret: 'b', bytes: 5 * GB, capBytes: 12 * GB, slowed: false },
-      ],
-      stopped: [{ ferret: 'b', at: new Date(NOW).toISOString() }],
-    };
-    const view = build({
-      memory,
-      names: new Map([
-        ['a', 'alpha'],
-        ['b', 'beta'],
-      ]),
-      restarts: undefined,
-    });
+    const memory = read([{ ferret: 'b', bytes: 5 * GB }], { stopped: [{ ferret: 'b', at: AT }] });
+    const view = build({ memory, restarts: undefined });
     should(view.ferrets.known && view.ferrets.rows.map(row => [row.name, row.memoryBytes])).deepEqual([
       ['beta', 5 * GB],
       ['alpha', null],
+      ['gamma', null],
     ]);
-    should(view.waiting.stopped).deepEqual([{ id: 'b', name: 'beta', at: new Date(NOW).toISOString() }]);
+    should(view.waiting.stopped).deepEqual([{ id: 'b', name: 'beta', at: AT }]);
     should(view.waiting.restarts).be.null();
-    should(build().ferrets).deepEqual({ known: false, why: 'unavailable' });
+    should(build({ memory: undefined }).ferrets).deepEqual({ known: false, why: 'unavailable' });
+  });
+
+  it('should say the ferret list is unavailable when it could not be read, not "no ferret is running"', () => {
+    const view = build({ ferrets: undefined });
+    should(view.ferrets).deepEqual({ known: false, why: 'unavailable' });
+    should(view.headline.kind).equal('partly-unknown');
+  });
+
+  it('should never list an ended ferret as running now, and say nothing is running when so', () => {
+    const ended = list.map(ferret => ({ ...ferret, running: ferret.id === 'a' }));
+    const view = build({ ferrets: ended });
+    should(view.ferrets.known && view.ferrets.rows.map(row => row.name)).deepEqual(['alpha']);
+    const none = build({
+      ferrets: list.map(ferret => ({ ...ferret, running: false })),
+      memory: { known: false, why: 'not-yet' },
+    });
+    should(none.ferrets).deepEqual({ known: true, fleetSlowed: false, rows: [] });
+  });
+
+  it('should leave a cap out when it was not read, and say no limit only for a null', () => {
+    const memory: FerretMemoryView = {
+      known: true,
+      at: AT,
+      fleetSlowed: false,
+      rows: [
+        { ferret: 'a', bytes: 3, slowed: false },
+        { ferret: 'b', bytes: 2, capBytes: null, slowed: false },
+      ],
+      stopped: [],
+    };
+    const rows = build({ memory }).ferrets;
+    should(rows.known && rows.rows.map(row => ('capBytes' in row ? row.capBytes : 'absent'))).deepEqual([
+      'absent',
+      null,
+      'absent',
+    ]);
   });
 });
 
 describe('which tile is a problem', () => {
-  it('should colour only the tile the kernel’s own decision names', () => {
-    const view = build({ hold: held('memory') });
+  it('should mark every pressure the kernel names, whichever one wins the headline', () => {
+    const view = build({
+      hold: held('memory'),
+      strain: { memory: 0.01, load: 3, disk: 0.01, delayed: true, daemonMemoryBytes: 5 * GB },
+    });
     should([view.load.problem, view.memory.problem, view.disk.problem, view.daemon.problem]).deepEqual([
-      false,
       true,
-      false,
-      false,
+      true,
+      true,
+      true,
     ]);
-    should(build({ hold: held('delay') }).daemon).containEql({ keepingUp: false, problem: true });
+    should(view.daemon.keepingUp).equal(false);
+    should(build({ hold: held('delay'), strain: { delayed: true } }).daemon).containEql({
+      keepingUp: false,
+      problem: true,
+    });
+  });
+
+  it('should say keeping up only when the kernel said so, and not known when it cannot tell', () => {
+    should(build().daemon.keepingUp).equal(true);
+    should(build({ strain: undefined }).daemon.keepingUp).be.null();
+  });
+
+  it('should leave the disk unknown when the kernel could not read it, even if an old snapshot exists', () => {
+    should(build({ strain: { diskUnread: true } }).disk).containEql({ freeBytes: null, totalBytes: null });
+  });
+});
+
+describe('"All fine" only when every reading is fine', () => {
+  type Reading = 'fine' | 'bad' | 'unread';
+  const readings: Reading[] = ['fine', 'bad', 'unread'];
+  const scene = (load: Reading, memory: Reading, disk: Reading, daemon: Reading, ferrets: Reading) => {
+    const over: Partial<SystemSources> = {};
+    const strain: { -readonly [K in keyof MachineStrain]: MachineStrain[K] } = {};
+    let p = { ...pressure };
+    let h = { ...health };
+    if (load === 'unread') p = { ...p, loadPerCpu: Number.NaN };
+    if (load === 'bad') {
+      p = { ...p, loadPerCpu: 3 };
+      strain.load = 3;
+    }
+    if (memory === 'bad') {
+      p = { ...p, freeMemoryRatio: 0.01 };
+      strain.memory = 0.01;
+    }
+    if (memory === 'unread') p = { loadPerCpu: p.loadPerCpu, daemonRssBytes: p.daemonRssBytes };
+    if (disk === 'bad') strain.disk = 0.01;
+    if (disk === 'unread') strain.diskUnread = true;
+    if (daemon === 'bad') {
+      strain.delayed = true;
+      h = { ...h, p99Ms: 4800 };
+    }
+    if (daemon === 'unread') over.strain = undefined;
+    if (ferrets === 'bad') over.memory = slowed('a');
+    if (ferrets === 'unread') over.memory = { known: false, why: 'macos' };
+    // The kernel's winner is the heaviest bad reading; the others are named only by its strain.
+    const winner =
+      memory === 'bad'
+        ? 'memory'
+        : load === 'bad'
+          ? 'load'
+          : disk === 'bad'
+            ? 'disk'
+            : daemon === 'bad'
+              ? 'delay'
+              : undefined;
+    const hold: MachineHold = winner === undefined ? healthyHold : held(winner);
+    return { ...over, pressure: p, health: h, hold, strain: 'strain' in over ? over.strain : strain };
+  };
+
+  it('should say "All fine" for exactly the one combination where nothing is bad or unread, and mark every bad tile', () => {
+    let fine = 0;
+    for (const load of readings)
+      for (const memory of readings)
+        for (const disk of readings)
+          for (const daemon of readings)
+            for (const ferrets of readings) {
+              const input = scene(load, memory, disk, daemon, ferrets);
+              const view = build(input);
+              const all = [load, memory, disk, daemon, ferrets];
+              const label = all.join(',');
+              if (view.headline.text.startsWith('All fine')) fine += 1;
+              should([label, view.headline.text.startsWith('All fine')]).deepEqual([
+                label,
+                all.every(each => each === 'fine'),
+              ]);
+              // With no strain from the kernel (daemon unread) only the winner's own tile can be named.
+              const named = (reading: Reading, own: string) =>
+                reading === 'bad' && (daemon !== 'unread' || input.hold.reason === own);
+              should([label, view.load.problem]).deepEqual([label, named(load, 'load')]);
+              should([label, view.memory.problem]).deepEqual([label, named(memory, 'memory')]);
+              should([label, view.disk.problem]).deepEqual([label, named(disk, 'disk')]);
+              should([label, view.daemon.problem]).deepEqual([label, daemon === 'bad' && daemon !== 'unread']);
+            }
+    should(fine).equal(1);
   });
 });

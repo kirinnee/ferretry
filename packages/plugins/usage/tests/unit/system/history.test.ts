@@ -13,7 +13,6 @@ describe('the last hour in memory', () => {
       { loadPerCpu: 0, freeMemoryRatio: 0.25, daemonRssBytes: 1 },
       {
         p99Ms: 1,
-        stalls: 0,
         disk: { freeBytes: 25, totalBytes: 100 },
       },
     );
@@ -22,7 +21,7 @@ describe('the last hour in memory', () => {
 
   it('should say null for a reading that was not there, never 0', () => {
     const ring = new SystemHistory();
-    ring.record(NOW, undefined, { p99Ms: 1, stalls: 0, disk: { freeBytes: 5, totalBytes: 0 } });
+    ring.record(NOW, undefined, { p99Ms: 1, disk: { freeBytes: 5, totalBytes: 0 } });
     should(ring.rows()[0]).containEql({ load: null, memoryFree: null, diskFree: null });
     ring.record(NOW, { loadPerCpu: Number.NaN, freeMemoryRatio: 7, daemonRssBytes: 1 }, undefined);
     should(ring.rows()[1]).containEql({ load: null, memoryFree: null, diskFree: null });

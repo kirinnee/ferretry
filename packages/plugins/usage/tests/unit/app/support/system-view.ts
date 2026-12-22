@@ -41,11 +41,12 @@ export const systemView = (over: Partial<SystemView> = {}): SystemView => {
     load: { perCpu: 0.58, cpus: 16, problem: false },
     memory: { freeBytes: 21 * GB, totalBytes: 64 * GB, problem: false },
     disk: { freeBytes: 410 * GB, totalBytes: 930 * GB, problem: false },
-    daemon: { rssBytes: 620 * 1024 ** 2, p99Ms: 4, stalls: 0, keepingUp: true, problem: false },
+    daemon: { rssBytes: 620 * 1024 ** 2, p99Ms: 4, keepingUp: true, problem: false },
     hold: { holdStarts: false, shedOptional: false, reason: 'healthy' },
     ferrets: {
       known: true,
       readAt: READ_AT,
+      fleetSlowed: false,
       rows: [
         ferret('f1', 'nora', 9.6),
         ferret('f2', 'tess', 8.4),
@@ -85,6 +86,7 @@ export const strainedView = (): SystemView =>
     ferrets: {
       known: true,
       readAt: READ_AT,
+      fleetSlowed: false,
       rows: [
         ferret('f1', 'nora', 11.4, true),
         ferret('f2', 'tess', 10.1),

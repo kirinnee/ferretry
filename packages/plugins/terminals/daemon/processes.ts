@@ -382,6 +382,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
   /** The doctor's `tmux-scope` row: the latest look at the terminal server, asked of nothing (a doctor report starts no move). */
   const scopeDoctor = async (): Promise<TmuxScopeFinding | undefined> =>
     tmuxScopeFinding((await serverPlacement)?.latest());
+  const builtAt = nowMs();
   const memory = async (): Promise<FerretMemoryView> => {
     const { host, watcher } = await built;
     return ferretMemoryView({
@@ -389,6 +390,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       platform: host.platform,
       unifiedHierarchy: host.unifiedHierarchy,
       kept: watcher.memoryNow(),
+      watchedMs: nowMs() - builtAt,
     });
   };
   return {

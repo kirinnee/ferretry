@@ -51,7 +51,13 @@ function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (i
                 </button>
               </td>
               <td data-label="Memory now">{row.memoryBytes === null ? 'Not known' : bytesText(row.memoryBytes)}</td>
-              <td data-label="Its cap">{row.capBytes === null ? 'Not known' : bytesText(row.capBytes)}</td>
+              <td data-label="Its cap">
+                {row.capBytes === undefined
+                  ? 'Not known'
+                  : row.capBytes === null
+                    ? 'No limit'
+                    : bytesText(row.capBytes)}
+              </td>
               <td data-empty={row.slowed ? undefined : ''} data-label="State" data-slowed={row.slowed ? '' : undefined}>
                 {row.slowed ? 'Slowed' : ''}
               </td>
@@ -75,7 +81,7 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
   const unknown = [
     ...(hold === null ? ['Not known: whether new ferrets are being held.'] : []),
     ...(waiting.restarts === null ? ['Not known: which ferrets wait to restart.'] : []),
-    ...(waiting.stopped === null ? ['Not known: which ferrets were stopped for too much memory.'] : []),
+    ...(waiting.stopped === null ? ['Not known: which ferrets had a process stopped for too much memory.'] : []),
   ];
   const nothing =
     unknown.length === 0 && !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
@@ -106,7 +112,7 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
         {(waiting.stopped ?? []).map(entry => (
           <li key={`s-${entry.id}-${entry.at}`}>
             <span>
-              {entry.name} was stopped for too much memory
+              {entry.name} had a process stopped for too much memory
               <small>since Ferretry last started, newest first</small>
             </span>
             <span className="tm-mut">at {at(entry.at)}</span>
@@ -192,7 +198,7 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
         )}
         <p className="tm-cap">Memory is read every 30 seconds. Memory includes files kept in memory for the ferret.</p>
         <p className="tm-cap">CPU per ferret is not known yet; Time, Calls shows it per command.</p>
-        {view.ferrets.known ? (
+        {view.ferrets.known && view.ferrets.readAt !== undefined ? (
           <p className="tm-cap">
             The daemon last looked at {clockText(Date.parse(view.ferrets.readAt), zone, { seconds: false, day: false })}
             .

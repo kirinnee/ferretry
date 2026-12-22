@@ -13,9 +13,6 @@ export function systemHistoryJob(kernel: HistoryKernel, history: SystemHistory):
   kernel.jobs.add({
     id: 'usage-system-history',
     schedule: { every: milliseconds(HISTORY_EVERY_MS) },
-    run: async () => {
-      const health = await kernel.loop.machineHealth?.().catch(() => undefined);
-      history.record(kernel.clock.nowMs(), kernel.loop.pressure?.(), health);
-    },
+    run: () => history.record(kernel.clock.nowMs(), kernel.loop.pressure?.(), kernel.loop.machineHealth?.()),
   });
 }

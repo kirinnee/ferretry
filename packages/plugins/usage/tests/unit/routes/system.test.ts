@@ -11,13 +11,12 @@ const deps = (over: Record<string, unknown> = {}) =>
     loop: {
       pressure: () => ({ loadPerCpu: 0.1, daemonRssBytes: 1 }),
       machineHold: () => ({ shedOptional: false, holdStarts: false, reason: 'healthy' }),
-      machineHealth: async (): Promise<MachineHealth> => ({ p99Ms: 1, stalls: 0 }),
     },
     history: { rows: () => [] },
     terminals: () => ({ ferretMemory: async () => ({ known: false, why: 'limits-off' }) }),
     // Only these two reads exist: a route that asked a ferret for anything else would throw here.
     ferrets: {
-      list: async () => (reads.push('list'), [{ id: 'f1', name: 'alpha' }]),
+      list: async () => (reads.push('list'), [{ id: 'f1', name: 'alpha', state: 'running' }]),
       waitingRestarts: async () => (reads.push('waitingRestarts'), []),
     },
     ...over,
@@ -43,4 +42,23 @@ test('a source that throws is "not known", not a failed page', async () => {
     deps({ terminals: () => ({ ferretMemory: boom }), ferrets: { list: boom, waitingRestarts: boom } }),
   )(call({ tokenClass: 'owner' }));
   expect(response.status).toBe(200);
+});
+
+test('the route awaits no disk: it reads the kernel’s last disk reading and answers at once', async () => {
+  let asked = 0;
+  const response = await systemHandler(
+    deps({
+      loop: {
+        pressure: () => ({ loadPerCpu: 0.1, daemonRssBytes: 1 }),
+        machineHold: () => ({ shedOptional: false, holdStarts: false, reason: 'healthy' }),
+        machineStrain: () => ({}),
+        machineHealth: (): MachineHealth => {
+          asked += 1;
+          return { p99Ms: 1 };
+        },
+      },
+    }),
+  )(call({ tokenClass: 'owner' }));
+  expect(response.status).toBe(200);
+  expect(asked).toBe(1);
 });
