@@ -377,11 +377,13 @@ describe('Claude switches conversation inside a running ferret', () => {
     expect(await proof(harness, NEW_ID)).toMatchObject({ proved: true, cleared: false });
     // A first record longer than the whole window: nothing complete to read, which waiting does not change.
     await writeFile(poolFile(NEW_ID), giant);
-    expect(await proof(harness, NEW_ID)).toMatchObject({ proved: false });
-    expect(await proof(harness, NEW_ID)).not.toHaveProperty('missing');
+    expect(await proof(harness, NEW_ID)).toEqual({ proved: false, why: expect.any(String) });
+    // An old conversation opened with /resume: readable records that never say where it came from. Its front is written for good.
+    await writeFile(poolFile(NEW_ID), `${JSON.stringify(owner(A, NEW_ID))}\n${giant}`);
+    expect(await proof(harness, NEW_ID)).toEqual({ proved: false, why: expect.any(String) });
   });
 
-  test("RED: Claude's hooks tell the daemon which conversation it is in", () => {
+  test("Claude's hooks tell the daemon which conversation it is in", () => {
     const start = CLAUDE_SIGNAL_HOOKS.SessionStart as readonly { readonly matcher?: string }[];
     expect(start.some(group => group.matcher !== 'compact')).toBe(true);
     expect(JSON.stringify(CLAUDE_SIGNAL_HOOKS)).toContain('session_id');

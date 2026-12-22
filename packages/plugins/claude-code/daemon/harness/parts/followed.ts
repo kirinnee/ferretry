@@ -48,11 +48,11 @@ export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 
       const records = windowRecords(bytes);
       if (records === undefined) return refused('a line of the conversation file is not a record');
       const judged = judgeFollowed({ records, reported, bound });
-      // A file that holds no complete record yet is still being started: looked at again, not refused for good. A window that
-      // is full and still holds none is a record too long to read, which waiting does not change.
+      // A file with no complete record yet, or with no word yet on where it came from, is still being started: looked at again,
+      // not refused for good. A file longer than the window has its front written for good, so waiting changes nothing there.
       return judged.proved
         ? { proved: true, cleared: judged.cleared, size: stat.size }
-        : refused(judged.why, judged.pending === true || (records.length === 0 && stat.size <= length));
+        : refused(judged.why, (judged.pending === true || records.length === 0) && stat.size <= length);
     } catch {
       return refused('the conversation file could not be read');
     }
