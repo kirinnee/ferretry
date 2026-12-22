@@ -7,8 +7,9 @@
  */
 import { PanelSlot, useOptionalRouter } from '@ferretry/app';
 import { Button, LivingBackground, Loading } from '@ferretry/app/ui';
-import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
-import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
+import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/kernel/manifest';
+import { ONBOARDING_STEP_SLOT, OnboardingEndpoints } from '../../../contract/index.ts';
+import { optionalGapsLine } from '../host-tools/host-tools-model.ts';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingWithin } from '../permissions/permissions-panel.tsx';
@@ -68,6 +69,21 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         current = false;
       };
     }, [flow.at, left]);
+    // The optional tools this machine lacks are one line here, not a page: read once on arrival, and silent when it cannot be read.
+    const [optionalTools, setOptionalTools] = useState<string | undefined>(undefined);
+    useEffect(() => {
+      if (flow.at !== END) return;
+      let current = true;
+      endpointsClient(OnboardingEndpoints, client)
+        .hostTools({ quiet: true })
+        .then(
+          view => current && setOptionalTools(optionalGapsLine(view)),
+          () => current && setOptionalTools(undefined),
+        );
+      return () => {
+        current = false;
+      };
+    }, [flow.at]);
     const { openHref, firstFerretId } = flow.memoryOf(PROJECTS_PLUGIN);
     const opening = typeof firstFerretId === 'string' && typeof openHref === 'string' ? openHref : undefined;
     const goes = opening !== undefined && router !== null && flow.unsaved.length === 0;
@@ -118,6 +134,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             onRetry={flow.retryStep}
             offers={flow.offers.map(step => step.key)}
             permissionsStanding={standing}
+            optionalTools={optionalTools}
           />
         );
       }

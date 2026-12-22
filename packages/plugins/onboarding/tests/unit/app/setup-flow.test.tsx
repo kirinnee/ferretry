@@ -400,6 +400,8 @@ function setup(options: {
   }[];
   /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
   readonly configFiles?: Record<string, string | null>;
+  /** What the machine says about its tools (`GET /v1/onboarding/host-tools`): rows, or `fails` when the read is refused. */
+  readonly hostTools?: readonly { id: string; label: string; state: string; needed: string; line: string }[] | 'fails';
   /** File names whose write the machine refuses (403). */
   readonly refusePut?: Set<string>;
   /** Holds a daemon answer until the returned promise settles (the test releases it). */
@@ -461,6 +463,10 @@ function setup(options: {
           if (text?.startsWith('BAD'))
             return { text: 'permissionMode: auto\nbogus: 1\n', etag: 'e1', state: 'invalid' };
           return { text: text ?? '', etag: 'e1', absolutePath: `/fy/config/${path}` };
+        }
+        if (route === 'GET /v1/onboarding/host-tools') {
+          if (options.hostTools === 'fails') throw new Error('The machine did not answer.');
+          return { platform: 'linux', tools: options.hostTools ?? [] };
         }
         if (route === 'PUT /v1/config/file') {
           const body = (request as unknown as { body: { path: string; text: string } }).body;
@@ -2677,5 +2683,43 @@ describe('Permissions through the real flow: time and the last answer', () => {
     await later(8000);
     expect(row()).toBe('Could not read what applies.');
     expect(states(run).at(-1)).toBe('later');
+  });
+});
+
+describe('optional tools on the closing page', () => {
+  const tool = (id: string, state: string, needed = 'optional') => ({
+    id,
+    label: id,
+    state,
+    needed,
+    line: `${id} line.`,
+  });
+  const line = (): string | null =>
+    view?.container.querySelector('[data-flow-end-optional-tools]')?.textContent ?? null;
+  const toEnd = async (): Promise<void> => {
+    for (let round = 0; round < 10 && view?.container.querySelector('[data-flow-end]') === null; round += 1) {
+      await next();
+      for (let again = 0; again < 4; again += 1) await settle();
+    }
+  };
+
+  it('says one line with the optional tools that are missing and where to see how to get them', async () => {
+    view = await mount(setup({ hostTools: [tool('git', 'present'), tool('cloudflared', 'missing')] }).tree);
+    await toEnd();
+    expect(line()).toBe(
+      'Optional tools not on this machine: cloudflared. Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
+    );
+  });
+
+  it('says nothing when the read fails (never that all is well), and nothing when every optional tool is here', async () => {
+    view = await mount(setup({ hostTools: 'fails' }).tree);
+    await toEnd();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(line()).toBeNull();
+    await view.unmount();
+    view = await mount(setup({ hostTools: [tool('git', 'present')] }).tree);
+    await toEnd();
+    expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(line()).toBeNull();
   });
 });
