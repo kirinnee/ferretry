@@ -57,7 +57,8 @@ const trackedTests = (): Map<string, string> => {
   const files = Bun.spawnSync(['git', 'ls-files', '*.test.ts', '*.test.tsx'])
     .stdout.toString()
     .split('\n')
-    .filter(Boolean);
+    // a product test of a package, not a repo script's own test
+    .filter(file => /^packages\/.*\/tests\/(?:unit|integration)\//u.test(file));
   return new Map(files.filter(f => existsSync(f)).map(f => [f, readFileSync(f, 'utf8')] as const));
 };
 
