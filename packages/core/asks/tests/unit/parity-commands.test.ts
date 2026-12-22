@@ -127,4 +127,20 @@ describe('the verbs Agenda owns for the items on a board', () => {
       response: { kind: 'multiple-choice', choice: 'Yes' },
     });
   });
+
+  test('a fy with no clock says so rather than guessing a time', async () => {
+    const errors: string[] = [];
+    const bare = cli.build?.({
+      manifest,
+      client: {
+        call: async () => snapshot([OPEN_ITEM], { sessionId: 'f1' }),
+        subscribe: () => () => {},
+      } as unknown as PluginClient,
+      io: { out: () => {}, err: text => errors.push(text), isTty: false },
+      env: { FY_SESSION_ID: 'f1' },
+    }) as CliHalf<typeof manifest>;
+    const verbs = bare.verbs as Record<string, (invocation: VerbInvocation) => Promise<number>>;
+    expect(await verbs['agenda ls']?.({ args: [], options: {} })).toBe(1);
+    expect(errors.join('')).toContain('no clock');
+  });
 });
