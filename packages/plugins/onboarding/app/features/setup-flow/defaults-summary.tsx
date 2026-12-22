@@ -6,12 +6,12 @@
  * The words describe the default each plugin applies itself (`defaults-host.tsx` runs the plugin's own write); this table holds
  * only words and where to change them, never a value to write. Permissions comes FIRST: it is the one default with real authority.
  * A step the machine did not need (Shells when nix is present) is not listed; a step whose default could not be applied says
- * "Not set yet." and links to the same page, with the same "Change" link.
+ * "Setup could not confirm this." and links to the same page, with the same "Change" link.
  *
- * WHAT A ROW MAY CLAIM (2d). The default's own words stand only when THIS run applied the default, the write was answered as in
- * effect, and nobody pressed Change since. Anything else (found already set, set in an earlier run, taken over by the person) is the
- * neutral "Already set up on this machine." ("on this device." for a device's own row): no reading, so it is always true. A default
- * that could not be applied has no tick and says "Not set yet." with the same Change link.
+ * WHAT A ROW MAY CLAIM (2d). The default's own words stand only when a save the page registered really RAN and resolved in this
+ * run, and nobody pressed Change since. Anything else (a page with no save, found already set, set in an earlier run, taken over
+ * by the person) is the neutral "Kept as it is on this machine." ("on this device." for a device's own row): no reading, so it is
+ * always true. A default that could not be applied has no tick and says "Setup could not confirm this." with the same Change link.
  */
 import { daemonSettingsHref } from '@ferretry/app';
 import { Check, Minus } from 'lucide-react';
@@ -87,9 +87,9 @@ const FIRST = 'onboarding.permissions';
 const unanswered = (step: SummaryStep): boolean =>
   keyOf(step) === FIRST && (step.state === 'later' || step.state === 'pending');
 
-/** What is true of a default this run did not apply itself: it is set, and nothing more is claimed. */
+/** What is true of a default this run did not apply itself: it was left as it is, and nothing more is claimed. */
 const alreadySet = (step: SummaryStep): string =>
-  step.phase === 'client' ? 'Already set up on this device.' : 'Already set up on this machine.';
+  step.phase === 'client' ? 'Kept as it is on this device.' : 'Kept as it is on this machine.';
 
 const keyOf = (step: SummaryStep): string => `${step.plugin}.${step.id}`;
 
@@ -157,7 +157,8 @@ function Row({
         <span className="fy-end__name">
           <span id={ids.name}>{words.name}</span>
           <span className="fy-end__note" id={ids.note}>
-            {note ?? (set ? (step.appliedHere === true ? words.words : alreadySet(step)) : 'Not set yet.')}
+            {note ??
+              (set ? (step.appliedHere === true ? words.words : alreadySet(step)) : 'Setup could not confirm this.')}
           </span>
         </span>
         <span className="fy-end__go" id={ids.go}>

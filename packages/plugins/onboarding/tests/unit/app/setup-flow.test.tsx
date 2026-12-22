@@ -2724,7 +2724,7 @@ describe('steps the setup never asks (asked: false)', () => {
     expect(row?.getAttribute('data-defaults-state')).toBe('later');
     // Not applied: no tick, and the line says only what is true. The link still says Change (there is a setting to look at).
     expect(row?.querySelector('[data-mark="none"]')).not.toBeNull();
-    expect(nameOf('voice.speedups')).toBe('Speed-ups Not set yet. Change');
+    expect(nameOf('voice.speedups')).toBe('Speed-ups Setup could not confirm this. Change');
   });
 
   // 2d: a row tells what is TRUE. The default's own words stand only when THIS run applied the default, the write was answered as in
@@ -2744,8 +2744,8 @@ describe('steps the setup never asks (asked: false)', () => {
     view = await mount(setup({ machines: [machine('done')] }).tree);
     await settleAll();
     expect(defaults.writes).toEqual([]);
-    expect(noteOf('voice.speedups')).toBe('Already set up on this machine.');
-    expect(noteOf('warden.warden')).toBe('Already set up on this machine.');
+    expect(noteOf('voice.speedups')).toBe('Kept as it is on this machine.');
+    expect(noteOf('warden.warden')).toBe('Kept as it is on this machine.');
     expect(
       view.container.querySelector('[data-defaults-row="voice.speedups"]')?.getAttribute('data-defaults-state'),
     ).toBe('set');
@@ -2760,7 +2760,7 @@ describe('steps the setup never asks (asked: false)', () => {
     ]);
     view = await mount(setup({ machines: [{ ...base, steps: [...base.steps, look] }], storage: ledger }).tree);
     await settleAll();
-    expect(noteOf('onboarding.appearance')).toBe('Already set up on this device.');
+    expect(noteOf('onboarding.appearance')).toBe('Kept as it is on this device.');
   });
 
   it('2d (Change pressed): the person took the row over, so it no longer claims the default, though this run applied it', async () => {
@@ -2769,7 +2769,7 @@ describe('steps the setup never asks (asked: false)', () => {
     expect(noteOf('voice.speedups')).toBe('Off until you add a key.');
     await press('[data-defaults-change="voice.speedups"]');
     await settle();
-    expect(noteOf('voice.speedups')).toBe('Already set up on this machine.');
+    expect(noteOf('voice.speedups')).toBe('Kept as it is on this machine.');
     // Only that row: the other default of this run still says what this run did.
     expect(noteOf('warden.warden')).toBe('Watches your ferrets with rules only: free, and no key needed.');
   });
@@ -2784,7 +2784,7 @@ describe('steps the setup never asks (asked: false)', () => {
         ?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })),
     );
     await settle();
-    expect(noteOf('voice.speedups')).toBe('Already set up on this machine.');
+    expect(noteOf('voice.speedups')).toBe('Kept as it is on this machine.');
   });
 });
 
