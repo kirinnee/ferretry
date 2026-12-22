@@ -223,6 +223,19 @@ const agree = (log: readonly string[], what: string, before: string, after: stri
     throw new Error(`${what} differ after ${log.join(' > ')}\nOLD ${sketch(before)}\nNEW ${sketch(after)}`);
 };
 
+/** A tag names one answer: what it said before is what it says now, or the two are shown where they part. */
+const holds = (log: readonly string[], seen: Map<string, string>, key: string, said: string): void => {
+  const before = seen.get(key);
+  if (before !== undefined && before !== said) {
+    let at = 0;
+    while (before[at] === said[at]) at += 1;
+    throw new Error(
+      `one tag, two answers after ${log.join(' > ')}\nFIRST ${before.slice(Math.max(0, at - 200), at + 200)}\nNOW   ${said.slice(Math.max(0, at - 200), at + 200)}`,
+    );
+  }
+  seen.set(key, said);
+};
+
 const settled = async <T>(work: () => Promise<T>): Promise<string> =>
   await work().then(
     value => JSON.stringify(value),
@@ -341,8 +354,7 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         if (tag !== undefined && (JSON.parse(after) as { partial?: unknown }).partial === null) {
           const key = `ctx|${scope}|${tag}`;
           const said = strip(JSON.parse(after));
-          expect(tags.get(key) ?? said).toBe(said);
-          tags.set(key, said);
+          holds(log, tags, key, said);
         }
       }
       for (const breakdown of [false, true]) {
@@ -359,8 +371,7 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         ) {
           const key = `pack|${String(breakdown)}|${tag}`;
           const said = atRest(JSON.parse(String(after)));
-          expect(rest.get(key) ?? said).toBe(said);
-          rest.set(key, said);
+          holds(log, rest, key, said);
         }
       }
     }
