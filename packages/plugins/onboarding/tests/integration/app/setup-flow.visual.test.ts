@@ -101,13 +101,13 @@ describe('the setup flow', () => {
             await tab.waitForSelector('[data-flow-silent]');
             // The loader fades in after a beat (no flash for a fast answer): wait for it to be drawn, then shoot it settled.
             await tab.waitForSelector('[data-flow-cover] .fy-loading__orb');
-            await settled(tab);
+            await settled(tab, { loading: true });
           } else if (scene === 'transition') {
             // A frame MID slide-in is the point of this scene: settled() would finish the slide, so the page gets three frames only.
             await tab.evaluate(async () => {
               for (let frame = 0; frame < 3; frame += 1) await new Promise(done => requestAnimationFrame(done));
             });
-          } else await settled(tab);
+          } else await settled(tab, { loading: scene === 'loading' });
           const overflow = await tab.evaluate(
             () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
           );
@@ -332,7 +332,7 @@ describe('C59 O8-4 the silent loading cover', () => {
         await tab.goto(`${origin}/?theme=studio-${scheme}&case=silent`);
         await tab.waitForSelector('[data-flow-silent]');
         await tab.waitForSelector('[data-flow-cover] .fy-loading__orb');
-        await settled(tab);
+        await settled(tab, { loading: true });
         const geometry = await tab.evaluate(() => {
           const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
           const head = rect('.fy-spf__head');
@@ -504,7 +504,7 @@ describe('r11 O1: Next saves the choice and the loader waits 120 ms', () => {
         await tab.waitForFunction(
           () => (window as unknown as { __releaseSave?: () => void }).__releaseSave !== undefined,
         );
-        await settled(tab);
+        await settled(tab, { loading: true });
         expect(await title(tab), 'still on the first page while the save is pending').toBe('How should it import?');
         expect(
           await tab.$eval('[data-step-next]', next => (next as HTMLButtonElement).disabled),

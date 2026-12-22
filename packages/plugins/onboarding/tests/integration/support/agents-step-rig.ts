@@ -337,7 +337,7 @@ export function registerAgentsStep(options: AgentsStepOptions): void {
             await tab.waitForSelector('[data-install-item="opencode"]');
             // The install is drawn once a step is under way or it has failed: wait for that, not for a fixed time.
             await tab.waitForSelector('[data-install-step][data-step-state="now"], [data-install-failed]');
-            await settled(tab);
+            await settled(tab, { loading: true });
             const seen = await tab.evaluate(() => ({
               how: document.querySelector('[data-install-how]')?.textContent ?? '',
               steps: [...document.querySelectorAll('[data-install-step]')].map(step =>

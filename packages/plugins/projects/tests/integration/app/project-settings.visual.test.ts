@@ -57,6 +57,8 @@ const STATES: readonly {
   name: string;
   query: string;
   phoneOnly?: boolean;
+  /** The state IS a loading state (a scan under way): settled() must not wait for the loader to leave. */
+  loading?: boolean;
   act?: (page: Page, phone: boolean) => Promise<void>;
   waitFor: (phone: boolean) => string;
   check: (page: Page, phone: boolean) => Promise<void>;
@@ -244,6 +246,7 @@ const STATES: readonly {
   },
   {
     name: 'scanning-settings',
+    loading: true,
     query: 'view=settings&setup=done&repos=scanning',
     act: async (page, phone) => {
       await page.waitForSelector(phone ? '[data-settings-toggle="repos"]' : '[data-settings-section]');
@@ -285,7 +288,7 @@ for (const { look, viewport, scheme } of cells(uniqueRows, { sample: ['look'] })
           await page.waitForSelector('[data-scene-ready]');
           await state.act?.(page, viewport.phone);
           await page.waitForSelector(state.waitFor(viewport.phone));
-          await settled(page);
+          await settled(page, { loading: state.loading });
           // The screen scrolls inside its own box; the window is made as tall as the screen, so the shot takes all of it.
           // (Only when FY_PROJECT_SETTINGS_SHOTS_DIR keeps pictures.)
           if (process.env.FY_PROJECT_SETTINGS_SHOTS_DIR) {
