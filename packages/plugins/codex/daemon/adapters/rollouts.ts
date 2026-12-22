@@ -240,13 +240,15 @@ async function walkRollouts(
   absent?: () => Promise<boolean>,
   only?: WalkFilter,
   bindFiles?: Binding,
+  /** How many rollouts one walk may open before it says it did not see everything. */
+  max: number = MAX_ROLLOUTS,
 ): Promise<{ readonly found: readonly Rollout[]; readonly complete: boolean }> {
   const pending = [directory];
   const found: Rollout[] = [];
   let visited = 0;
   let inspected = 0;
   let complete = true;
-  while (pending.length > 0 && found.length < MAX_ROLLOUTS && visited++ < MAX_DIRECTORIES) {
+  while (pending.length > 0 && found.length < max && visited++ < MAX_DIRECTORIES) {
     const relative = pending.shift() as string;
     const path = root.resolve(relative);
     if (!path.ok) {
@@ -275,7 +277,7 @@ async function walkRollouts(
       // Codex names a rollout `rollout-<time>-<id>.jsonl`: a walk for ONE conversation opens only the files that say it.
       // (The header is still what proves it; a name is never identity.)
       if (only?.id !== undefined && !name.endsWith(`-${only.id}.jsonl`)) continue;
-      if (bindFiles !== undefined && ++inspected > MAX_ROLLOUTS) {
+      if (bindFiles !== undefined && ++inspected > max) {
         complete = false;
         break;
       }
@@ -311,11 +313,11 @@ async function walkRollouts(
           }
         }
         found.push(candidate);
-        if (found.length >= MAX_ROLLOUTS) break;
+        if (found.length >= max) break;
       }
     }
   }
-  return { found, complete: complete && pending.length === 0 && found.length < MAX_ROLLOUTS };
+  return { found, complete: complete && pending.length === 0 && found.length < max };
 }
 
 export class CodexRollouts {
@@ -331,6 +333,8 @@ export class CodexRollouts {
      * proved to lead to this daemon's pool. A composition with none cannot prove it and takes the link as it is.
      */
     private readonly realPath?: (path: string) => Promise<string | undefined>,
+    /** The rollouts one walk may open: a test names a small one so the cap needs a handful of files, not thousands. */
+    private readonly maxRollouts: number = MAX_ROLLOUTS,
   ) {}
 
   /**
@@ -612,6 +616,7 @@ export class CodexRollouts {
       where.pooled ? async () => false : async () => await this.sessionsAbsent(ferret),
       where.pooled ? { since: binding.since, id: binding.native } : undefined,
       bindFiles ? binding : undefined,
+      this.maxRollouts,
     );
     let held: Rollout | undefined;
     try {
