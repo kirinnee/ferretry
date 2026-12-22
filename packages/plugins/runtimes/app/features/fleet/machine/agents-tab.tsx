@@ -241,11 +241,12 @@ function AgentControlSection({
     readonly onDisk: AgentControl | null;
     readonly waiting: boolean;
     readonly invalid: boolean;
-  }>({
-    onDisk: null,
-    waiting: false,
-    invalid: false,
-  });
+    readonly etag: string;
+  }>({ onDisk: null, waiting: false, invalid: false, etag: '' });
+  /** What the file looked like when the notes under the switches were written: they stay while it still reads that way. */
+  const notesAt = useRef<{ readonly etag: string; readonly waiting: boolean; readonly invalid: boolean } | null>(null);
+  /** Stops the read that is still running: only the newest read counts. */
+  const stopRead = useRef<() => void>(() => undefined);
   const savedRef = useRef<AgentControl>(machine.agentControl);
   /** The switches whose waiting value differs from the one in effect: only a file that really WAITS has any. */
   const waiting = {
@@ -257,6 +258,7 @@ function AgentControlSection({
   };
 
   const read = useCallback((): (() => void) => {
+    stopRead.current();
     let live = true;
     readAgentControl(client).then(
       next => {
@@ -264,23 +266,32 @@ function AgentControlSection({
       },
       () => undefined,
     );
-    return () => {
+    const stop = (): void => {
       live = false;
     };
+    stopRead.current = stop;
+    return stop;
   }, [client]);
   useEffect(read, [read]);
-  // The file moved (a confirm elsewhere, fy, a ferret): re-read the file AND what is in effect, and drop what an earlier
-  // save said about it. An edit in progress stays the person's (the draft is not touched).
+  // The file moved (a confirm elsewhere, fy, a ferret, this page's own save): re-read the file AND what is in effect. An
+  // edit in progress stays the person's (the draft is not touched). What an earlier save said stays only while the file
+  // read now still agrees with it (same etag, same state): its own frame changes nothing, a change made elsewhere does.
+  useEffect(() => {
+    const at = notesAt.current;
+    if (at === null) return;
+    if (at.etag === file.etag && at.waiting === file.waiting && at.invalid === file.invalid) return;
+    notesAt.current = null;
+    setLeft(null);
+    setReplaced([]);
+    setProblem(false);
+    setNotSaved(null);
+  }, [file]);
   useConfigFileChanges(
     client,
     LIMITS_FILE,
     () => {
       void read();
       onRefresh();
-      setLeft(null);
-      setReplaced([]);
-      setProblem(false);
-      setNotSaved(null);
     },
     LIMITS_PLUGIN,
   );
@@ -311,6 +322,11 @@ function AgentControlSection({
     );
     setReplaced(result.replaced);
     setProblem(result.problem);
+    notesAt.current = {
+      etag: result.etag ?? file.etag,
+      waiting: result.etag === null ? file.waiting : result.held || result.waiting.length > 0,
+      invalid: result.etag === null ? file.invalid : result.problem,
+    };
     setNotSaved(
       result.failure === null
         ? null
@@ -358,6 +374,7 @@ function AgentControlSection({
         <SwitchRow
           key={kind}
           checked={draft[kind]}
+          disabled={busy}
           label={AGENT_CONTROL_WORDS[kind].title}
           {...(waiting.kinds.includes(kind)
             ? {

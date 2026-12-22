@@ -392,6 +392,43 @@ describe('4) the same switch waits as ON and the person turns it OFF', () => {
   });
 });
 
+describe('the answer’s etag is the etag of the text on disk afterwards (the page keeps its notes only while the file still reads so)', () => {
+  test('applied, held, and applied beside a waiting change', async () => {
+    const applied = await machine({ seed: IN_EFFECT });
+    const first = await applied.patch('host-admin', { browsers: false });
+    expect(first.json.etag).toBe((await applied.disk()).etag);
+    const held = await machine({ seed: IN_EFFECT });
+    await held.unlock();
+    const second = await held.patch('unlocked-phone', { pageScripts: true });
+    expect(second.json.outcome).toBe('pending');
+    expect(second.json.etag).toBe((await held.disk()).etag);
+    const beside = await machine({ ferret: FERRET_EDIT });
+    const third = await beside.patch('host-admin', { browsers: false });
+    expect(third.json.waiting).toHaveLength(1);
+    expect(third.json.etag).toBe((await beside.disk()).etag);
+  });
+});
+
+describe('N1) a waiting ON turned ON by a person who may loosen: it came into effect, it was not "taken out"', () => {
+  test('host admin turns the waiting switch ON: in effect, nothing waits, and replaced is EMPTY', async () => {
+    const m = await machine({ ferret: FERRET_EDIT });
+    const answer = await m.patch('host-admin', { ferretrySettings: true });
+    expect([answer.status, answer.json.outcome]).toEqual([200, 'applied']);
+    expect(m.inEffect().ferretrySettings).toBe(true);
+    expect(answer.json.waiting).toEqual([]);
+    expect(answer.json.replaced).toEqual([]);
+  });
+
+  test('two wait, host admin turns ONE of them on and the other OFF: the one turned off is replaced, the one turned on is not', async () => {
+    const m = await machine({ ferret: 'agentControl:\n  ferretrySettings: true\n  pageScripts: true\n' });
+    const answer = await m.patch('host-admin', { ferretrySettings: true, pageScripts: false });
+    expect(answer.status).toBe(200);
+    expect(m.inEffect()).toMatchObject({ ferretrySettings: true, pageScripts: false });
+    expect(answer.json.replaced).toHaveLength(1);
+    expect(String(answer.json.replaced[0])).toContain('page scripts');
+  });
+});
+
 describe('4b) two changes wait and the person turns ONE of those switches off', () => {
   test('exactly one is replaced and exactly one still waits, said in the daemon’s own sentences', async () => {
     const m = await machine({

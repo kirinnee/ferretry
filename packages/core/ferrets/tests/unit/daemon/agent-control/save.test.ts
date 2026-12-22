@@ -14,11 +14,13 @@ const port = (input: {
   readonly after: ConfigFileStatus;
   readonly outcome: ConfigWriteOutcome;
   readonly value?: unknown;
+  /** What is in effect after the write (default: the same). */
+  readonly valueAfter?: unknown;
 }): AgentControlSaveConfig => {
   let written = false;
   return {
     etag: async () => 'e',
-    file: (() => input.value) as never,
+    file: (() => (written && 'valueAfter' in input ? input.valueAfter : input.value)) as never,
     fileState: () => (written ? input.after : input.before),
     writeAsOwner: async () => {
       written = true;
@@ -56,6 +58,21 @@ describe('what the field-save route says it did', () => {
     expect(answer.problem).toBe(true);
     expect(answer.waiting).toEqual([]);
     expect(JSON.stringify(answer)).not.toContain('Invalid input');
+  });
+
+  test('N1) a waiting sentence that CAME INTO EFFECT with this save is not "replaced"', async () => {
+    const came = await said(
+      port({
+        before: HELD(['agents may now control Ferretry settings']),
+        after: OK,
+        outcome: WRITTEN,
+        value: {},
+        valueAfter: { agentControl: { ferretrySettings: true } },
+      }),
+      { ferretrySettings: true },
+    );
+    expect(came.replaced).toEqual([]);
+    expect(came.waiting).toEqual([]);
   });
 
   test('a file that checks says no problem', async () => {
