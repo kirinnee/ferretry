@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'bun:test';
 import { PALETTE_PACKS } from '../../src/generated/theme-packs.ts';
 import { DEFAULT_PALETTE, PALETTE_IDS, PALETTES } from '../../src/theme/catalog.ts';
-import { readPaletteCss } from '../../src/testing/theme-css.ts';
+import { readPaletteCss, readStyleFile } from '../../src/testing/theme-css.ts';
+import { ratioOf, resolveColour, tokenMap } from '../support/theme-tokens.ts';
 
 const NEW_PALETTES = ['vaporwave', 'hacker', 'vintage', 'mesh', 'aurora', 'afterglow', 'briefing'] as const;
 const MODES = ['light', 'dark'] as const;
@@ -76,12 +77,50 @@ for (const id of NEW_PALETTES)
           expect(ratio(hexOf(status), hexOf(`${status}-bg`)), `${status} on its tint`).toBeGreaterThanOrEqual(4.5);
           expect(ratio(hexOf(status), hexOf('surface')), `${status} on surface`).toBeGreaterThanOrEqual(4.5);
         }
-        for (const syntax of ['comment', 'keyword', 'string', 'type', 'number', 'meta', 'addition', 'deletion'])
+        for (const syntax of [
+          'comment',
+          'keyword',
+          'string',
+          'function',
+          'type',
+          'number',
+          'property',
+          'meta',
+          'punct',
+          'addition',
+          'deletion',
+        ])
           expect(ratio(hexOf(`syn-${syntax}`), hexOf('code-bg')), `syntax ${syntax}`).toBeGreaterThanOrEqual(4.5);
         for (const tool of ['bash', 'read', 'edit', 'write', 'patch', 'search', 'plan', 'wait', 'generic'])
           expect(ratio(hexOf(`tool-${tool}`), hexOf('surface')), `tool ${tool}`).toBeGreaterThanOrEqual(3);
       });
     });
+
+describe('the syntax ramp: eight roles, eight colours, on the code ground and the selected line, in every palette', () => {
+  const ROLES = ['keyword', 'string', 'function', 'type', 'number', 'property', 'meta', 'comment'] as const;
+  const baseStyle = readStyleFile('tokens/base-style.css');
+  const basePalette = readStyleFile('tokens/base-palette.css');
+  for (const { id } of PALETTES)
+    for (const mode of MODES)
+      it(`${id} ${mode}: every role differs and holds 4.5:1 on code-bg and code-sel-bg`, () => {
+        const map = tokenMap(
+          { baseStyle, basePalette, palette: readPaletteCss(id), style: '' },
+          { mode, palette: id, style: 'studio' },
+        );
+        const colour = (name: string) => {
+          const resolved = resolveColour(map, name);
+          if (!resolved.ok) throw new Error(`${name}: ${resolved.reason}`);
+          return resolved.colour;
+        };
+        const page = colour('bg');
+        for (const ground of ['code-bg', 'code-sel-bg'])
+          for (const role of [...ROLES, 'punct', 'addition', 'deletion'])
+            expect(ratioOf(colour(`syn-${role}`), colour(ground), page), `${role} on ${ground}`).toBeGreaterThanOrEqual(
+              4.5,
+            );
+        expect(new Set(ROLES.map(role => JSON.stringify(colour(`syn-${role}`)))).size).toBe(ROLES.length);
+      });
+});
 
 describe('palettes are packs: one folder each, discovered, nothing listed by hand (G2 U3)', () => {
   it('discovers every palette from its folder, in picker order, with exactly one default', () => {
