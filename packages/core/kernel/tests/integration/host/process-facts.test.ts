@@ -101,6 +101,18 @@ describe('a fixture /proc tree', () => {
     expect(await tree({ stat }).read(7, 'full')).toBeUndefined();
   });
 
+  test('a file that cannot be read as a file makes everything unknown, and an unreadable exe is an unknown file, not a refusal to read', async () => {
+    const root = mkdtempSync(join(work, 'proc-'));
+    mkdirSync(join(root, '7'));
+    writeFileSync(join(root, '7', 'stat'), stat);
+    // No `exe` link at all: the file it runs is unknown, and the facts still come back for the judge to refuse.
+    expect((await hostProcessFacts({ procRoot: root }).read(7, 'executable'))?.executable).toBeUndefined();
+    // `cmdline` is a folder: opening it works and reading it fails, which is unknown, never a throw.
+    mkdirSync(join(root, '7', 'cmdline'));
+    writeFileSync(join(root, '7', 'environ'), 'X=1\0');
+    expect(await hostProcessFacts({ procRoot: root }).read(7, 'full')).toBeUndefined();
+  });
+
   test('an environment larger than 1 MiB is unknown, never read whole', async () => {
     const huge = `X=${'a'.repeat(1_048_600)}\0`;
     expect(await tree({ stat, cmdline: 'a\0', environ: huge }).read(7)).toBeUndefined();
