@@ -786,7 +786,7 @@ describe('what the renewal source hands over is checked at this boundary', () =>
     const { group, warns } = await walk(
       source(
         () => list,
-        () => ({ secondsLeft: 3600 }),
+        () => ({ secondsLeft: 6 * 3600 }),
       ),
     );
     should(group.snapshot().map(status => [status.label, status.state])).eql([
