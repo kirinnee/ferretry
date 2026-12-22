@@ -33,13 +33,17 @@ const port = (input: {
     }) as never,
   };
 };
-const request = (body: unknown): ApiRequest =>
+/** The etag is REQUIRED on the route: a body that names none gets this one, unless the case is about leaving it out. */
+const request = (body: unknown, ownEtag = false): ApiRequest =>
   ({
     method: 'PATCH',
     path: '/v1/usage/budget',
     query: queryFrom([]),
     headers: headersFrom({}),
-    text: async () => JSON.stringify(body),
+    text: async () =>
+      JSON.stringify(
+        ownEtag || typeof body !== 'object' || body === null || 'etag' in body ? body : { ...body, etag: 'e1' },
+      ),
   }) as never;
 const said = async (config: BudgetSaveConfig, body: unknown) =>
   JSON.parse(String((await budgetSave(config)(request(body))).body)) as Record<string, any>;
@@ -54,18 +58,21 @@ describe('what the budget save sends to the writer', () => {
     const sent: Sent[] = [];
     const config = port({ before: OK, after: OK, outcome: WRITTEN, sent });
     await said(config, { login: 'beta', budget: LOWER, etag: 'e1' });
-    await said(config, { login: 'beta', budget: null });
+    await said(config, { login: 'beta', budget: null, etag: 'e7' });
     expect(sent[0]).toEqual({
       change: { patch: { budgets: { beta: LOWER } }, within: ['budgets'] },
       options: { ifMatch: 'e1' },
     });
-    expect(sent[1]).toEqual({ change: { patch: { budgets: { beta: undefined } }, within: ['budgets'] }, options: {} });
+    expect(sent[1]).toEqual({
+      change: { patch: { budgets: { beta: undefined } }, within: ['budgets'] },
+      options: { ifMatch: 'e7' },
+    });
   });
 
   test('the zone is a top-level key on its own: no `within`', async () => {
     const sent: Sent[] = [];
     await said(port({ before: OK, after: OK, outcome: WRITTEN, sent }), { timeZone: 'Asia/Singapore' });
-    expect(sent).toEqual([{ change: { patch: { timeZone: 'Asia/Singapore' } }, options: {} }]);
+    expect(sent).toEqual([{ change: { patch: { timeZone: 'Asia/Singapore' } }, options: { ifMatch: 'e1' } }]);
   });
 });
 
@@ -158,6 +165,20 @@ describe('what the budget save refuses', () => {
     });
   });
 
+  test('a save that names no etag is a 400 before the writer is asked (the etag is required)', async () => {
+    const sent: Sent[] = [];
+    const config = port({ before: OK, after: OK, outcome: WRITTEN, sent });
+    await expect(budgetSave(config)(request({ login: 'beta', budget: LOWER, from: null }, true))).rejects.toMatchObject(
+      {
+        status: 400,
+      },
+    );
+    await expect(budgetSave(config)(request({ timeZone: 'UTC', from: null }, true))).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(sent).toEqual([]);
+  });
+
   test('a body that is not exactly one login with its budget, or the zone alone, is a 400 before the writer is asked', async () => {
     const sent: Sent[] = [];
     const config = port({ before: OK, after: OK, outcome: WRITTEN, sent });
@@ -173,7 +194,8 @@ describe('what the budget save refuses', () => {
   });
 
   describe('the edit says what it STARTED FROM (round 4): the route writes only when that is what is in effect now', () => {
-    const IN_EFFECT = { budgets: { work: { daily: { hard: 20 }, weekly: { hard: 100 } } }, timeZone: 'Asia/Tokyo' };
+    // weekly FIRST: the body schema puts the keys back in its own order (daily, weekly), so only the sort makes these two equal.
+    const IN_EFFECT = { budgets: { work: { weekly: { hard: 100 }, daily: { hard: 20 } } }, timeZone: 'Asia/Tokyo' };
     const conflict = async (config: BudgetSaveConfig, body: unknown) =>
       await budgetSave(config)(request(body)).catch((cause: unknown) => cause);
 

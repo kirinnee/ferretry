@@ -238,6 +238,8 @@ function AgentControlSection({
   const [notSaved, setNotSaved] = useState<{
     readonly kinds: readonly (keyof AgentControl)[];
     readonly text: string;
+    /** It came from "Keep it off": the switch is already off in the draft AND in effect, so nothing it names differs; it must still be seen. */
+    readonly keptOff?: true;
   } | null>(null);
   /** What the file on disk says and how it stands: its text is the WAITING one only when its state is `pending`. */
   const [file, setFile] = useState<{
@@ -314,8 +316,18 @@ function AgentControlSection({
   }, [machine.agentControl]);
 
   const pending = !sameAgentControl(draft, saved);
+  // "X was not saved" goes once nothing of it is left to save: Undo, or every switch it names flipped back to what is in effect.
+  // A failed "Keep it off" is the exception: its switch is off in the draft and in effect from the start, so only a new save or a flip of that switch clears it.
+  useEffect(() => {
+    if (notSaved !== null && notSaved.keptOff !== true && !notSaved.kinds.some(kind => draft[kind] !== saved[kind]))
+      setNotSaved(null);
+  }, [notSaved, draft, saved]);
   /** What a save came to: what is IN EFFECT now (from the daemon's answers), what waits, and which switch was not saved. */
-  const settle = (result: Awaited<ReturnType<typeof saveAgentControl>>, wanted: AgentControl): void => {
+  const settle = (
+    result: Awaited<ReturnType<typeof saveAgentControl>>,
+    wanted: AgentControl,
+    keptOff = false,
+  ): void => {
     setBusy(false);
     savedRef.current = result.agentControl;
     setSaved(result.agentControl);
@@ -337,6 +349,7 @@ function AgentControlSection({
         : {
             kinds: result.notSaved,
             text: `${result.notSaved.map(kind => AGENT_CONTROL_WORDS[kind].title).join(', ')} ${result.notSaved.length === 1 ? 'was' : 'were'} not saved: ${result.failure.reason}`,
+            ...(keptOff ? { keptOff: true as const } : {}),
           },
     );
     if (result.held || result.waiting.length > 0) setLeft({ held: result.held, sentences: result.waiting });
@@ -366,7 +379,7 @@ function AgentControlSection({
     const others = AGENT_CONTROL_KINDS.filter(other => other !== kind && draft[other] !== saved[other]);
     saveAgentControl(client, saved, { ...saved, [kind]: false }, [kind]).then(
       result => {
-        settle(result, { ...saved, [kind]: false });
+        settle(result, { ...saved, [kind]: false }, true);
         setDraft(now => others.reduce<AgentControl>((next, other) => ({ ...next, [other]: draft[other] }), now));
       },
       (failure: unknown) => {

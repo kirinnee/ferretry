@@ -74,15 +74,13 @@ export class ConfigSecretLimits implements SecretLimitsSource, SecretLimitsAdmin
       hosts: body.hosts ?? answer.limits.hosts,
       programs: body.programs ?? answer.limits.programs,
     };
-    // An absent file is written whole (a patch edits keys that are already there); a present one by the keys that changed.
-    const absent = this.config.fileState(VaultLimitsFile, file).state === 'absent';
-    const outcome = await this.config.write(
-      VaultLimitsFile,
-      file,
-      absent
-        ? `hosts: ${JSON.stringify(next.hosts)}\nprograms: ${JSON.stringify(next.programs)}\n`
-        : { patch: { hosts: [...next.hosts], programs: [...next.programs] } },
-    );
+    // Only the list the person named is sent, a file that is not there yet included.
+    const outcome = await this.config.write(VaultLimitsFile, file, {
+      patch: {
+        ...(body.hosts === undefined ? {} : { hosts: [...next.hosts] }),
+        ...(body.programs === undefined ? {} : { programs: [...next.programs] }),
+      },
+    });
     if (outcome.kind === 'written' || outcome.kind === 'held') {
       const held = outcome.kind === 'held' ? outcome.sentences : (outcome.stillHeld?.sentences ?? []);
       const now = this.of(key);

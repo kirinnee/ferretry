@@ -278,15 +278,36 @@ describe('StatePairingRepository device keys', () => {
     const before = document();
 
     // Act
-    const missing = await repository.setGrants('fy_device_id_cccccccccccccccccccccc', FULL_DEVICE_GRANTS);
+    const missing = await repository.change('fy_device_id_cccccccccccccccccccccc', current => ({
+      ...current,
+      grants: FULL_DEVICE_GRANTS,
+    }));
     const unchanged = document();
-    const changed = await repository.setGrants('fy_device_id_aaaaaaaaaaaaaaaaaaaaaa', FULL_DEVICE_GRANTS);
+    const changed = await repository.change('fy_device_id_aaaaaaaaaaaaaaaaaaaaaa', current => ({
+      ...current,
+      grants: FULL_DEVICE_GRANTS,
+    }));
     const reopened = await reopen().open(identity());
 
     // Assert
-    should([missing, changed]).deepEqual([false, true]);
+    should([missing, changed?.after.grants]).deepEqual([undefined, FULL_DEVICE_GRANTS]);
     should(unchanged).equal(before);
     should(reopened.devices[0]?.grants).deepEqual(FULL_DEVICE_GRANTS);
+  });
+
+  it('should write nothing when a change answers that nothing changes, and answer the record as it was', async () => {
+    // Arrange
+    const { repository, document } = fixture();
+    const state = await repository.open(identity());
+    await repository.add(record(state.daemonId, 'fy_device_id_aaaaaaaaaaaaaaaaaaaaaa'));
+    const before = document();
+
+    // Act
+    const answer = await repository.change('fy_device_id_aaaaaaaaaaaaaaaaaaaaaa', () => undefined);
+
+    // Assert
+    should(answer?.after).equal(answer?.before);
+    should(document()).equal(before);
   });
 
   it('should keep one device’s form and unlock choice durably, and write nothing for a device it does not hold', async () => {
@@ -297,13 +318,21 @@ describe('StatePairingRepository device keys', () => {
     const before = document();
 
     // Act
-    const missing = await repository.setUnlock('fy_device_id_cccccccccccccccccccccc', 'laptop', true);
+    const missing = await repository.change('fy_device_id_cccccccccccccccccccccc', current => ({
+      ...current,
+      form: 'laptop',
+      unlock: true,
+    }));
     const unchanged = document();
-    const changed = await repository.setUnlock('fy_device_id_aaaaaaaaaaaaaaaaaaaaaa', 'laptop', true);
+    const changed = await repository.change('fy_device_id_aaaaaaaaaaaaaaaaaaaaaa', current => ({
+      ...current,
+      form: 'laptop',
+      unlock: true,
+    }));
     const reopened = await reopen().open(identity());
 
     // Assert — an unknown id is refused without touching the document; a known one survives a restart.
-    should([missing, changed]).deepEqual([false, true]);
+    should([missing, changed?.after.form]).deepEqual([undefined, 'laptop']);
     should(unchanged).equal(before);
     should(reopened.devices[0]?.form).equal('laptop');
     should(reopened.devices[0]?.unlock).equal(true);

@@ -539,10 +539,23 @@ describe('wardenInboxLine', () => {
     status: 'ready',
     view,
   });
+  const owner: WardenReadState<WardenStatusView> = { status: 'ready', view: wardenStatus() };
+  const withNotices = (notices: WardenStatusView['notices']): WardenReadState<WardenStatusView> => ({
+    status: 'ready',
+    view: wardenStatus({ notices }),
+  });
+  const pressure = {
+    id: 'A9',
+    title: 'The disk is nearly full',
+    why: 'Disk: 97% full.',
+    howToResolve: 'Free disk space.',
+    since: InstantSchema.parse('2026-07-31T11:00:00.000Z'),
+    needsOwner: true,
+  };
 
   it('should show nothing while the read is loading', () => {
     // Arrange / Act / Assert
-    expect(wardenInboxLine({ status: 'loading' })).toEqual({ kind: 'hidden' });
+    expect(wardenInboxLine({ status: 'loading' }, owner)).toEqual({ kind: 'hidden' });
   });
 
   it('should count the notifications and link to the Inbox', () => {
@@ -551,13 +564,17 @@ describe('wardenInboxLine', () => {
     const two = ready(wardenAgenda({ items: [agendaItem(), agendaItem({ id: 'item-2' })] }));
 
     // Act / Assert
-    expect(wardenInboxLine(one)).toEqual({ kind: 'link', text: '1 Warden notification in Inbox', stale: false });
-    expect(wardenInboxLine(two)).toEqual({ kind: 'link', text: '2 Warden notifications in Inbox', stale: false });
+    expect(wardenInboxLine(one, owner)).toEqual({ kind: 'link', text: '1 Warden notification in Inbox', stale: false });
+    expect(wardenInboxLine(two, owner)).toEqual({
+      kind: 'link',
+      text: '2 Warden notifications in Inbox',
+      stale: false,
+    });
   });
 
   it('should say none only after a clean read of an empty inbox', () => {
     // Arrange / Act / Assert
-    expect(wardenInboxLine(ready(wardenAgenda()))).toEqual({ kind: 'none', text: 'No Warden notifications' });
+    expect(wardenInboxLine(ready(wardenAgenda()), owner)).toEqual({ kind: 'none', text: 'No Warden notifications' });
   });
 
   it('should mark a count taken from an older read as stale', () => {
@@ -569,7 +586,7 @@ describe('wardenInboxLine', () => {
     };
 
     // Act / Assert
-    expect(wardenInboxLine(stale)).toMatchObject({ kind: 'link', stale: true });
+    expect(wardenInboxLine(stale, owner)).toMatchObject({ kind: 'link', stale: true });
   });
 
   it('should warn, never all-clear, over a failed, degraded, stale-empty or unswept read', () => {
@@ -585,10 +602,46 @@ describe('wardenInboxLine', () => {
     };
 
     // Act / Assert
-    expect(wardenInboxLine(failed)).toEqual(warning);
-    expect(wardenInboxLine(degraded)).toEqual(warning);
-    expect(wardenInboxLine(noSweep)).toEqual(warning);
-    expect(wardenInboxLine(staleEmpty)).toEqual(warning);
+    expect(wardenInboxLine(failed, owner)).toEqual(warning);
+    expect(wardenInboxLine(degraded, owner)).toEqual(warning);
+    expect(wardenInboxLine(noSweep, owner)).toEqual(warning);
+    expect(wardenInboxLine(staleEmpty, owner)).toEqual(warning);
+  });
+
+  it('should never say none while the Warden has an open notice of its own', () => {
+    // Arrange: a clean agenda feed (nothing on any ferret) and a status that holds one disk notice.
+    const agenda = ready(wardenAgenda({ outcome: 'clean-sweep' }));
+
+    // Act / Assert
+    expect(wardenInboxLine(agenda, withNotices([pressure]))).toEqual({
+      kind: 'link',
+      text: '1 Warden notification in Inbox',
+      stale: false,
+    });
+  });
+
+  it('should add the Warden’s own notices to the ferrets’ notifications', () => {
+    const agenda = ready(wardenAgenda({ items: [agendaItem()] }));
+    expect(wardenInboxLine(agenda, withNotices([pressure]))).toMatchObject({
+      text: '2 Warden notifications in Inbox',
+    });
+  });
+
+  it('should still show an open notice when the agenda feed could not be read, marked as a count that may be short', () => {
+    expect(wardenInboxLine({ status: 'error', reason: 'offline' }, withNotices([pressure]))).toEqual({
+      kind: 'link',
+      text: '1 Warden notification in Inbox',
+      stale: true,
+    });
+  });
+
+  it('should not take a status with no notices read for none, and wait while the status loads', () => {
+    const clean = ready(wardenAgenda({ outcome: 'clean-sweep' }));
+    expect(wardenInboxLine(clean, withNotices(undefined))).toEqual({
+      kind: 'warning',
+      text: 'Couldn’t count Warden notifications',
+    });
+    expect(wardenInboxLine(clean, { status: 'loading' })).toEqual({ kind: 'hidden' });
   });
 });
 
