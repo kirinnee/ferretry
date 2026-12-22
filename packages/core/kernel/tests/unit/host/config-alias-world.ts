@@ -2,7 +2,8 @@
  * The booted world of `config-alias-boot.test.ts` (unit: small files, every answer checked) and of
  * `tests/perf/host/config-alias-boot.test.ts` (perf: files at the size limit, every boot timed). It reads no clock.
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { expect } from 'bun:test';
 import { z } from 'zod';
@@ -15,6 +16,7 @@ import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 /**
  * An alias NAME only the file holds, so a message that repeated the name would be caught. Not key-shaped: a name that
@@ -43,10 +45,25 @@ export async function cleanup(): Promise<void> {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 }
 
-/** A fresh home, not yet claimed: the first boot claims it (a home that is not empty and unclaimed is refused). */
+let claimed: Promise<string> | undefined;
+
+/**
+ * A fresh home that a first boot has already claimed (a home that is not empty and unclaimed is refused). The first boot
+ * happens once for the whole file, in a folder of its own; each test gets a copy, so none of them pays for a claiming boot.
+ */
 export async function home(): Promise<string> {
+  claimed ??= (async () => {
+    const root = await mkdtemp(`${tmpdir()}/config-alias-template-`);
+    // Kept for the whole file (the tests' `cleanup` runs after each one) and removed when the process ends.
+    process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+    const at = `${root}/home`;
+    await bootOnce(at, async () => {});
+    return at;
+  })();
+  const template = await claimed;
   const root = await mkdtemp(`${tmpdir()}/config-alias-`);
   roots.push(root);
+  await cp(template, `${root}/home`, { recursive: true });
   return `${root}/home`;
 }
 
@@ -80,6 +97,7 @@ export async function boot(at: string) {
     version: '5.0.0',
     adapters: {
       ...real,
+      workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
       config: (declarations, judge) => {

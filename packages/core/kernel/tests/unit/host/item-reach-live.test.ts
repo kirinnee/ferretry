@@ -16,6 +16,7 @@ import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon, type Manifest } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { testHost } from '../../../testing/index.ts';
+import { noWorkers } from './no-workers.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
@@ -144,6 +145,7 @@ async function onRealHost() {
     version: '5.0.0',
     adapters: {
       ...realAdapters(home, () => undefined, { binary: 'fy' }),
+      workers: noWorkers,
       spawn: stubSpawn(),
       fetch: stubFetch,
       clock: fixedClock(),
