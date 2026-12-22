@@ -145,9 +145,13 @@ export function TreeCanvas({
     return () => window.removeEventListener('resize', measure);
   }, [treeHeight]);
   /** Every move goes through here, so none can leave the window without a card. */
+  // Once the reader has moved the view (or asked for one), the canvas no longer re-opens it by itself when its own height settles.
+  const userMoved = useRef(false);
   const move = useCallback(
-    (next: (current: View) => View): void =>
-      setView(current => keepInView(current, next(current), layoutRef.current, size())),
+    (next: (current: View) => View): void => {
+      userMoved.current = true;
+      setView(current => keepInView(current, next(current), layoutRef.current, size()));
+    },
     [size],
   );
   const opened = useRef(false);
@@ -165,11 +169,20 @@ export function TreeCanvas({
     if (box.width <= 0 || layout.nodes.length === 0 || !opened.current) return;
     setView(current => (cardInView(layout, current, box) ? current : openView(layout, box, here, direction)));
   }, [layout, size, here, direction]);
-  const back = useCallback(
-    () => setView(openView(layoutRef.current, size(), here, direction)),
-    [size, here, direction],
-  );
-  const fit = useCallback(() => setView(fitView(layoutRef.current, size())), [size]);
+  // The height is measured after the first drawing, so the opening view is made again, once it has settled, until the reader moves.
+  useEffect(() => {
+    if (!opened.current || userMoved.current || measuredDirection.current !== direction) return;
+    // The new height is the state, not yet the DOM: the view is made for it.
+    setView(openView(layoutRef.current, { width: size().width, height }, here, direction));
+  }, [height, size, here, direction]);
+  const back = useCallback(() => {
+    userMoved.current = true;
+    setView(openView(layoutRef.current, size(), here, direction));
+  }, [size, here, direction]);
+  const fit = useCallback(() => {
+    userMoved.current = true;
+    setView(fitView(layoutRef.current, size()));
+  }, [size]);
   const middle = (): Point => {
     const box = size();
     return { x: box.width / 2, y: box.height / 2 };
@@ -188,6 +201,7 @@ export function TreeCanvas({
         holding === id || folded?.open === true
           ? undefined
           : new Set(layoutRef.current.nodes.map(candidate => candidate.id));
+      userMoved.current = true;
       if (node !== undefined)
         hold.current = { id: holding, x: node.x, y: node.y, ...(before === undefined ? {} : { before }) };
       onToggle(id);
@@ -333,6 +347,7 @@ export function TreeCanvas({
   const onFocus = (event: React.FocusEvent): void => {
     const id = (event.target as HTMLElement).getAttribute('data-pack-node');
     if (id === null || (lastInput.current !== 'key' && !focusVisible(event.target as HTMLElement))) return;
+    userMoved.current = true;
     setView(current => viewFollowing(layoutRef.current, current, size(), id));
   };
   const onKeyDown = (event: KeyboardEvent): void => {
