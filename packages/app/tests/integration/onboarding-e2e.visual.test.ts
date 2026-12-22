@@ -232,8 +232,9 @@ const endPage = async (tab: Page, variant: Variant, key: string): Promise<void> 
   const row = await footerButtons(tab);
   expect(
     row.map(button => button.label),
-    `${key}: the footer is Back · Open this machine`,
-  ).toEqual(['Back', 'Open this machine']);
+    `${key}: the footer is just Open this machine (Back is the bar's)`,
+  ).toEqual(['Open this machine']);
+  expect(await tab.locator('[data-step-progress] [data-step-back]').count(), `${key}: Back is in the bar`).toBe(1);
   expect(
     await tab.locator('[data-variant="primary"]:visible').count(),
     `${key}: exactly one primary button on the page`,
