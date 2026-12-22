@@ -37,6 +37,7 @@ for (const bundle of [true, false])
     await until(async () => !(await w.records()).builds.some(item => !item.ref.includes(PIN)));
     const before = await readFile(w.projectPath, 'utf8').catch(() => undefined);
     w.release();
+    await until(async () => w.newerKept());
     await until(async () => (await w.records()).builds.length === 0 && (await links(w.home)).length === 0);
     expect(await readFile(w.projectPath, 'utf8').catch(() => undefined)).toBe(before);
     expect((await w.records()).builds).toEqual([]);
