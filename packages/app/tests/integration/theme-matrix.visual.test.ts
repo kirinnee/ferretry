@@ -45,7 +45,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { PALETTES, STYLES } from '../../src/theme/catalog.ts';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, fullGrid, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 import {
   contractMisses,
   contrastRatio,
@@ -697,7 +697,7 @@ const press = async (tab: Page, key: string, previous: string | null): Promise<F
   await tab.keyboard.press(key);
   let read = (await tab.evaluate(FOCUSED)) as FocusRead | null;
   for (let attempt = 0; attempt < 5 && read !== null && read.id === previous && key !== 'Tab'; attempt += 1) {
-    await tab.waitForTimeout(10);
+    await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())));
     read = (await tab.evaluate(FOCUSED)) as FocusRead | null;
   }
   return read;
@@ -800,84 +800,49 @@ const known: Row[] = [];
 const observed = new Set<string>();
 let measuredCombos = 0;
 const EXPECTED_COMBOS = VIEWPORTS.length * MODES.length * STYLES.length * PALETTES.length;
+/**
+ * WHAT A DEFAULT RUN MEASURES. `cells` samples the width x scheme rows (one phone-light, one desktop-dark; every row under
+ * `FY_VISUAL_GRID=full`, the nightly run), and a style is read on its own default palette and on High contrast (the palette whose
+ * floors are hard on every style); the full grid reads every palette. The ledger test below compares pins with the misses of a FULL
+ * grid only, so a sampled run never calls a pin stale.
+ */
+const ROWS = VIEWPORTS.flatMap(viewport =>
+  MODES.map(mode => ({ viewport, mode, width: viewport.width, scheme: mode })),
+);
+const palettesOf = (style: (typeof STYLES)[number]) =>
+  fullGrid() ? PALETTES : PALETTES.filter(palette => palette.id === style.defaultPalette || palette.id === 'contrast');
 
-for (const viewport of VIEWPORTS)
-  for (const mode of MODES)
-    describe(`the theme matrix at ${viewport.name} in ${mode}`, () => {
-      let session: Awaited<ReturnType<typeof open>>;
-      beforeAll(async () => {
-        session = await open(viewport, mode);
-      }, 60_000);
-      afterAll(async () => {
-        await session.close();
-      });
-
-      for (const style of STYLES)
-        for (const palette of PALETTES)
-          it(`${style.id} x ${palette.id}`, async () => {
-            const measured = await settle(session.tab, style.id, palette.id, mode);
-            measuredCombos += 1;
-            if (shotsDir !== '')
-              await session.tab.screenshot({
-                path: join(shotsDir, `${viewport.name}-${style.id}-${palette.id}-${mode}.png`),
-                fullPage: true,
-              });
-            const where = { viewport: viewport.name, style: style.id, palette: palette.id, mode };
-            const hard: Miss[] = [];
-            const highContrast = palette.id === 'contrast';
-            for (const miss of misses(measured, { style: style.id, highContrast, wide: !viewport.phone })) {
-              const { verdict, key } = verdictOf(style.loud === true, where, miss, pins, highContrast);
-              const row: Row = { ...where, miss };
-              if (verdict === 'known') {
-                usedPins.add(key);
-                known.push(row);
-              } else if (verdict === 'warn') warnings.push(row);
-              else {
-                failures.push(row);
-                hard.push(miss);
-              }
-              observed.add(key);
-            }
-            expect(
-              hard.map(miss => `${miss.check}: ${miss.what} ${miss.got} (need ${miss.need})`),
-              `${style.id} x ${palette.id} ${mode} at ${viewport.name}`,
-            ).toEqual([]);
-          });
+for (const { viewport, mode } of cells(ROWS))
+  describe(`the theme matrix at ${viewport.name} in ${mode}`, () => {
+    let session: Awaited<ReturnType<typeof open>>;
+    beforeAll(async () => {
+      session = await open(viewport, mode);
+    }, 60_000);
+    afterAll(async () => {
+      await session.close();
     });
 
-/**
- * Probe 5, across styles: each style on ITS default palette, at BOTH widths in BOTH modes (the signatures carry no colour, so the
- * palette only has to be the same one the owner gets), read with the style's real motion. Every style differs from Studio on
- * >= 6 of 8 components and owns its spinner, in every variant: a phone or a dark mode that falls back to Studio is a miss.
- */
-let contractMeasured = 0;
-for (const viewport of VIEWPORTS)
-  for (const mode of MODES)
-    describe(`the style contract at ${viewport.name} in ${mode}`, () => {
-      const signatures = new Map<string, Signature>();
-      let session: Awaited<ReturnType<typeof open>>;
-      beforeAll(async () => {
-        session = await open(viewport, mode, 'real');
-        for (const style of STYLES) {
-          await apply(session.tab, style.id, style.defaultPalette, mode);
-          signatures.set(style.id, (await session.tab.evaluate(SIGNATURE)) as Signature);
-        }
-      }, 120_000);
-      afterAll(async () => {
-        await session.close();
-      });
-      for (const style of STYLES)
-        it(`${style.id} differs from Studio on its components and has a spinner of its own`, () => {
-          contractMeasured += 1;
-          const where = { viewport: viewport.name, style: style.id, palette: style.defaultPalette, mode };
+    for (const style of STYLES)
+      for (const palette of palettesOf(style))
+        it(`${style.id} x ${palette.id}`, async () => {
+          const measured = await settle(session.tab, style.id, palette.id, mode);
+          measuredCombos += 1;
+          if (shotsDir !== '')
+            await session.tab.screenshot({
+              path: join(shotsDir, `${viewport.name}-${style.id}-${palette.id}-${mode}.png`),
+              fullPage: true,
+            });
+          const where = { viewport: viewport.name, style: style.id, palette: palette.id, mode };
           const hard: Miss[] = [];
-          for (const miss of contractMisses(style.id, signatures)) {
-            const { verdict, key } = verdictOf(style.loud === true, where, miss, pins);
+          const highContrast = palette.id === 'contrast';
+          for (const miss of misses(measured, { style: style.id, highContrast, wide: !viewport.phone })) {
+            const { verdict, key } = verdictOf(style.loud === true, where, miss, pins, highContrast);
             const row: Row = { ...where, miss };
             if (verdict === 'known') {
               usedPins.add(key);
               known.push(row);
-            } else {
+            } else if (verdict === 'warn') warnings.push(row);
+            else {
               failures.push(row);
               hard.push(miss);
             }
@@ -885,10 +850,54 @@ for (const viewport of VIEWPORTS)
           }
           expect(
             hard.map(miss => `${miss.check}: ${miss.what} ${miss.got} (need ${miss.need})`),
-            `${style.id} contract at ${viewport.name} in ${mode}`,
+            `${style.id} x ${palette.id} ${mode} at ${viewport.name}`,
           ).toEqual([]);
         });
+  });
+
+/**
+ * Probe 5, across styles: each style on ITS default palette, at BOTH widths in BOTH modes (the signatures carry no colour, so the
+ * palette only has to be the same one the owner gets), read with the style's real motion. Every style differs from Studio on
+ * >= 6 of 8 components and owns its spinner, in every variant: a phone or a dark mode that falls back to Studio is a miss.
+ */
+let contractMeasured = 0;
+for (const { viewport, mode } of cells(ROWS))
+  describe(`the style contract at ${viewport.name} in ${mode}`, () => {
+    const signatures = new Map<string, Signature>();
+    let session: Awaited<ReturnType<typeof open>>;
+    beforeAll(async () => {
+      session = await open(viewport, mode, 'real');
+      for (const style of STYLES) {
+        await apply(session.tab, style.id, style.defaultPalette, mode);
+        signatures.set(style.id, (await session.tab.evaluate(SIGNATURE)) as Signature);
+      }
+    }, 120_000);
+    afterAll(async () => {
+      await session.close();
     });
+    for (const style of STYLES)
+      it(`${style.id} differs from Studio on its components and has a spinner of its own`, () => {
+        contractMeasured += 1;
+        const where = { viewport: viewport.name, style: style.id, palette: style.defaultPalette, mode };
+        const hard: Miss[] = [];
+        for (const miss of contractMisses(style.id, signatures)) {
+          const { verdict, key } = verdictOf(style.loud === true, where, miss, pins);
+          const row: Row = { ...where, miss };
+          if (verdict === 'known') {
+            usedPins.add(key);
+            known.push(row);
+          } else {
+            failures.push(row);
+            hard.push(miss);
+          }
+          observed.add(key);
+        }
+        expect(
+          hard.map(miss => `${miss.check}: ${miss.what} ${miss.got} (need ${miss.need})`),
+          `${style.id} contract at ${viewport.name} in ${mode}`,
+        ).toEqual([]);
+      });
+  });
 
 /**
  * The positive control for probe 7: the same walk, with every focus ring drawn INSIDE its control (a negative offset as deep as
@@ -1020,33 +1029,32 @@ describe('the probes read the real page', () => {
    * disagree). The overlay is held OUT of the sample (the one rule below, removed with the page), so the sample is the band as painted
    * and the coverage this test gave stays whole.
    */
-  for (const viewport of VIEWPORTS)
-    for (const mode of MODES)
-      for (const palette of ['studio', 'mission']) {
-        it(`Gen Z's Name ring is read on its topmost band, as painted (${palette}, ${mode}, ${viewport.name})`, async () => {
-          const session = await open(viewport, mode);
-          try {
-            await session.tab.addStyleTag({ content: 'body::after { display: none !important; }' });
-            const name = 'input[aria-label="Name"]';
-            const read = await probeRatio(session.tab, 'genz', palette, mode, 'Name');
-            const pixels = await ringPixels(session.tab, name);
-            expect(pixels.visible).toBe(true);
-            expect(read, 'the probe on the surface band').toBeGreaterThanOrEqual(3);
-            expect(Math.min(pixels.inside, pixels.outside), 'the painted ring on both sides').toBeGreaterThanOrEqual(3);
-            expect(Math.abs(read - pixels.inside), 'the probe and the pixels agree').toBeLessThan(0.5);
-            // The same two bands, accent on top: what the viewer sees at the ring is now the accent band.
-            const swapped = await session.tab.addStyleTag({
-              content: `:root[data-style='genz'] :is(select, input, textarea).kt-input:focus-visible { box-shadow: inset 0 0 0 calc(var(--focus-width) + 5px) var(--focus-color), inset 0 0 0 calc(var(--focus-width) + 2px) var(--surface) !important; }`,
-            });
-            const readSwapped = await probeRatio(session.tab, 'genz', palette, mode, 'Name');
-            const pixelsSwapped = await ringPixels(session.tab, name);
-            await gone(swapped);
-            expect(Math.abs(readSwapped - pixelsSwapped.inside), 'the probe follows the top band').toBeLessThan(0.5);
-          } finally {
-            await session.close();
-          }
-        });
-      }
+  for (const { viewport, mode } of cells(ROWS))
+    for (const palette of ['studio', 'mission']) {
+      it(`Gen Z's Name ring is read on its topmost band, as painted (${palette}, ${mode}, ${viewport.name})`, async () => {
+        const session = await open(viewport, mode);
+        try {
+          await session.tab.addStyleTag({ content: 'body::after { display: none !important; }' });
+          const name = 'input[aria-label="Name"]';
+          const read = await probeRatio(session.tab, 'genz', palette, mode, 'Name');
+          const pixels = await ringPixels(session.tab, name);
+          expect(pixels.visible).toBe(true);
+          expect(read, 'the probe on the surface band').toBeGreaterThanOrEqual(3);
+          expect(Math.min(pixels.inside, pixels.outside), 'the painted ring on both sides').toBeGreaterThanOrEqual(3);
+          expect(Math.abs(read - pixels.inside), 'the probe and the pixels agree').toBeLessThan(0.5);
+          // The same two bands, accent on top: what the viewer sees at the ring is now the accent band.
+          const swapped = await session.tab.addStyleTag({
+            content: `:root[data-style='genz'] :is(select, input, textarea).kt-input:focus-visible { box-shadow: inset 0 0 0 calc(var(--focus-width) + 5px) var(--focus-color), inset 0 0 0 calc(var(--focus-width) + 2px) var(--surface) !important; }`,
+          });
+          const readSwapped = await probeRatio(session.tab, 'genz', palette, mode, 'Name');
+          const pixelsSwapped = await ringPixels(session.tab, name);
+          await gone(swapped);
+          expect(Math.abs(readSwapped - pixelsSwapped.inside), 'the probe follows the top band').toBeLessThan(0.5);
+        } finally {
+          await session.close();
+        }
+      });
+    }
 
   /**
    * r11 S13b, review of PR 2258: an inset band thick enough to match the ring is no use if it stops short of it. Studio's ring
@@ -1166,30 +1174,32 @@ describe('the probes read the real page', () => {
     }
   });
 
-  for (const viewport of VIEWPORTS)
-    for (const mode of MODES)
-      it(`the signature reads the REAL spinner animation, on a stable clock, at ${viewport.name} in ${mode}`, async () => {
-        const session = await open(viewport, mode, 'real');
-        try {
-          await apply(session.tab, 'studio', 'studio', mode);
-          const drawn = (await session.tab.evaluate(() => {
-            const svg = document.querySelector('[data-probe="spinner"] svg');
-            const parts = svg === null ? [] : [svg, ...svg.querySelectorAll('*')];
-            return {
-              names: parts.map(part => getComputedStyle(part).animationName).filter(name => name !== 'none'),
-              running: parts.reduce((count, part) => count + part.getAnimations().length, 0),
-            };
-          })) as { names: string[]; running: number };
-          expect(drawn.names.length, "Studio's spinner has a computed animation").toBeGreaterThan(0);
-          expect(drawn.running, 'and it is a running animation').toBeGreaterThan(0);
-          const first = ((await session.tab.evaluate(SIGNATURE)) as Signature).spinner;
-          expect(first, 'the signature carries the animation by name').toContain(drawn.names[0] as string);
-          await session.tab.waitForTimeout(350);
-          expect(((await session.tab.evaluate(SIGNATURE)) as Signature).spinner, 'a stable reading').toBe(first);
-        } finally {
-          await session.close();
-        }
-      });
+  for (const { viewport, mode } of cells(ROWS))
+    it(`the signature reads the REAL spinner animation, on a stable clock, at ${viewport.name} in ${mode}`, async () => {
+      const session = await open(viewport, mode, 'real');
+      try {
+        await apply(session.tab, 'studio', 'studio', mode);
+        const drawn = (await session.tab.evaluate(() => {
+          const svg = document.querySelector('[data-probe="spinner"] svg');
+          const parts = svg === null ? [] : [svg, ...svg.querySelectorAll('*')];
+          return {
+            names: parts.map(part => getComputedStyle(part).animationName).filter(name => name !== 'none'),
+            running: parts.reduce((count, part) => count + part.getAnimations().length, 0),
+          };
+        })) as { names: string[]; running: number };
+        expect(drawn.names.length, "Studio's spinner has a computed animation").toBeGreaterThan(0);
+        expect(drawn.running, 'and it is a running animation').toBeGreaterThan(0);
+        const first = ((await session.tab.evaluate(SIGNATURE)) as Signature).spinner;
+        expect(first, 'the signature carries the animation by name').toContain(drawn.names[0] as string);
+        // A stable clock: two frames later the spinner still reads the same (a time-varying value in the signature would differ by then).
+        await session.tab.evaluate(
+          () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
+        expect(((await session.tab.evaluate(SIGNATURE)) as Signature).spinner, 'a stable reading').toBe(first);
+      } finally {
+        await session.close();
+      }
+    });
 
   it('the shared --radius-sm is not hypermedia distinctness', async () => {
     // The terminal's corner is the style's `--hm-radius` (r12 H5), not the shared control radius every style sets for its buttons

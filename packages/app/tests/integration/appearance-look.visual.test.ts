@@ -29,7 +29,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { PALETTES as CATALOGUE_PALETTES, STYLES as CATALOGUE_STYLES } from '../../src/theme/catalog.ts';
-import { COLOUR_TOOLS, type ColourTools, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import {
+  cells,
+  COLOUR_TOOLS,
+  type ColourTools,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -88,6 +95,10 @@ const VIEWPORTS = [
 ] as const;
 type Viewport = (typeof VIEWPORTS)[number];
 const FOUR_STYLES = ['studio', 'neo', 'mission', 'pixel'] as const;
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all under FY_VISUAL_GRID=full). */
+const MATRIX = VIEWPORTS.flatMap(viewport =>
+  (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
+);
 
 const open = async (viewport: Viewport, options: { seed?: object; scheme?: 'light' | 'dark' } = {}) => {
   const context = await browser.newContext({
@@ -294,7 +305,8 @@ const judgeRing = (where: string, ring: FocusRing): void => {
 
 const pick = async (tab: Page, style: string): Promise<void> => {
   await tab.locator(`[data-choice="${style}"]`).click();
-  await tab.waitForTimeout(400);
+  await tab.waitForSelector(`[data-choice="${style}"][data-selected="true"]`);
+  await settled(tab);
 };
 
 describe('r11 T13 · the Appearance page', () => {
@@ -391,7 +403,6 @@ describe('r11 T13 · the Appearance page', () => {
       try {
         for (const style of FOUR_STYLES) {
           await pick(tab, style);
-          await tab.waitForTimeout(1_200);
           const read = await tab.evaluate(() => {
             const spec = document.querySelector('[data-specimen]') as HTMLElement;
             const md = spec.querySelector<HTMLElement>('.md');
@@ -508,7 +519,6 @@ describe('r11 T13 · the Appearance page', () => {
         const none = await readGrain();
         expect(none.image, 'studio has no grain image').toBe('none');
         await pick(tab, 'glass');
-        await tab.waitForTimeout(600);
         const grain = await readGrain();
         if (measuring)
           console.log(
@@ -535,7 +545,6 @@ describe('r11 T13 · the Appearance page', () => {
     try {
       for (const style of FOUR_STYLES) {
         await pick(tab, style);
-        await tab.waitForTimeout(600);
         const frames = await tab.evaluate(() =>
           [...document.querySelectorAll<HTMLElement>('.fy-dap-frame--motion')].map(frame => {
             const spinner = frame.querySelector<SVGElement>('.fy-spinner');
@@ -554,7 +563,7 @@ describe('r11 T13 · the Appearance page', () => {
       }
       // Reduced: the preview holds the still frame.
       await tab.locator('[role="radiogroup"][aria-label="Motion"] label', { hasText: 'Reduced' }).click();
-      await tab.waitForTimeout(600);
+      await settled(tab);
       const still = await tab.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>('.fy-dap-frame--motion')].map(frame => ({
           motion: frame.dataset.dapMotion ?? '',
@@ -573,18 +582,16 @@ describe('r11 T13 · the Appearance page', () => {
   });
 
   it('the new controls keep their focus ring inside the control, inside every clipping ancestor (both axes) and >= 3:1 against what is painted behind it (S13)', async () => {
-    for (const viewport of VIEWPORTS) {
-      for (const scheme of ['light', 'dark'] as const) {
-        const { tab, close } = await open(viewport, { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
-        try {
-          for (const target of FOCUS_TARGETS(tab)) {
-            const where = `${viewport.name} ${scheme} ${target.name}`;
-            const ring = await focusRing(tab, target.locator);
-            judgeRing(where, ring);
-          }
-        } finally {
-          await close();
+    for (const { viewport, scheme } of cells(MATRIX)) {
+      const { tab, close } = await open(viewport, { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
+      try {
+        for (const target of FOCUS_TARGETS(tab)) {
+          const where = `${viewport.name} ${scheme} ${target.name}`;
+          const ring = await focusRing(tab, target.locator);
+          judgeRing(where, ring);
         }
+      } finally {
+        await close();
       }
     }
   });
@@ -632,27 +639,25 @@ describe('r11 T13 · the Appearance page', () => {
     }
   });
 
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`shots: the Look group in four styles (${viewport.name} ${scheme})`, async () => {
-        const { tab, problems, close } = await open(viewport, { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
-        try {
-          for (const style of FOUR_STYLES) {
-            await pick(tab, style);
-            await tab.waitForTimeout(1_400);
-            const group = tab.locator('[data-setting-group="Look"]');
-            const png = await group.screenshot();
-            if (shotsDir !== '') await Bun.write(join(shotsDir, `${viewport.name}-${style}-${scheme}.png`), png);
-            expect(
-              await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-              `${style}: no sideways overflow`,
-            ).toBe(true);
-          }
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
+  for (const { viewport, scheme } of cells(MATRIX))
+    it(`shots: the Look group in four styles (${viewport.name} ${scheme})`, async () => {
+      const { tab, problems, close } = await open(viewport, { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
+      try {
+        for (const style of FOUR_STYLES) {
+          await pick(tab, style);
+          const group = tab.locator('[data-setting-group="Look"]');
+          const png = await group.screenshot();
+          if (shotsDir !== '') await Bun.write(join(shotsDir, `${viewport.name}-${style}-${scheme}.png`), png);
+          expect(
+            await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+            `${style}: no sideways overflow`,
+          ).toBe(true);
         }
-      });
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
 });
 
 /**
@@ -770,7 +775,7 @@ const selectedCardsHovered = async (
     const card = tab.locator('.fy-cc__card[data-selected="true"]').nth(index);
     await card.scrollIntoViewIfNeeded();
     await card.hover();
-    await tab.waitForTimeout(250);
+    await settled(tab);
     const read = await card.evaluate(element => {
       const { backdrop, over, ratio, rgba } = (window as unknown as { __colour: ColourTools }).__colour;
       const label = `${element.getAttribute('data-choice') ?? '?'}`;
@@ -791,29 +796,27 @@ const selectedCardsHovered = async (
 };
 
 describe('r11 FR3 · the Appearance page, every style', () => {
-  for (const scheme of ['light', 'dark'] as const)
-    for (const viewport of VIEWPORTS)
-      it(`no specimen card has its text clipped by its own rounded corner, all ${CATALOGUE_STYLES.length} styles (${viewport.name} ${scheme})`, async () => {
-        const { tab, problems, close } = await open(viewport, { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
-        try {
-          const found: string[] = [];
-          let checked = 0;
-          for (const entry of CATALOGUE_STYLES) {
-            await pick(tab, entry.id);
-            await tab.waitForTimeout(300);
-            const read = await tab.evaluate(specimenClipped);
-            checked += read.checked;
-            for (const line of read.clipped) found.push(`${entry.id}: ${line}`);
-          }
-          if (measuring)
-            console.log(`MEASURED clip ${viewport.name} ${scheme}: ${checked} text boxes, ${found.length} clipped`);
-          expect(checked, 'the probe read text boxes').toBeGreaterThan(CATALOGUE_STYLES.length * 10);
-          expect(found, 'no text box leaves its card’s rounded outline').toEqual([]);
-          expect(problems).toEqual([]);
-        } finally {
-          await close();
+  for (const { viewport, scheme } of cells(MATRIX))
+    it(`no specimen card has its text clipped by its own rounded corner, all ${CATALOGUE_STYLES.length} styles (${viewport.name} ${scheme})`, async () => {
+      const { tab, problems, close } = await open(viewport, { scheme, seed: { ...INDIGO_STUDIO, mode: scheme } });
+      try {
+        const found: string[] = [];
+        let checked = 0;
+        for (const entry of CATALOGUE_STYLES) {
+          await pick(tab, entry.id);
+          const read = await tab.evaluate(specimenClipped);
+          checked += read.checked;
+          for (const line of read.clipped) found.push(`${entry.id}: ${line}`);
         }
-      });
+        if (measuring)
+          console.log(`MEASURED clip ${viewport.name} ${scheme}: ${checked} text boxes, ${found.length} clipped`);
+        expect(checked, 'the probe read text boxes').toBeGreaterThan(CATALOGUE_STYLES.length * 10);
+        expect(found, 'no text box leaves its card’s rounded outline').toEqual([]);
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
+    });
 
   for (const scheme of ['light', 'dark'] as const)
     it(`a selected choice card keeps its text >= 4.5:1 against its fill while hovered, all ${CATALOGUE_STYLES.length} styles (${scheme})`, async () => {
@@ -823,7 +826,6 @@ describe('r11 FR3 · the Appearance page, every style', () => {
         let rows = 0;
         for (const entry of CATALOGUE_STYLES) {
           await pick(tab, entry.id);
-          await tab.waitForTimeout(300);
           const read = await selectedCardsHovered(tab);
           expect(read.cards, `${entry.id}: the page has a selected choice card`).toBeGreaterThan(0);
           rows += read.worst.length;

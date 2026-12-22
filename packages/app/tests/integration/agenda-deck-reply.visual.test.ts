@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -60,48 +60,54 @@ const VIEWPORTS = [
   { width: 1_440, height: 900, phone: false },
 ] as const;
 
+/** Every width x scheme row (the narrowest phone first); `cells` runs one phone-light and one desktop-dark of them (all six under FY_VISUAL_GRID=full). */
+const GRID = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(theme => ({ viewport, theme, width: viewport.width, scheme: theme })),
+  ),
+);
+
 describe('the chat reply field shows its whole placeholder', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['light', 'dark'] as const)
-      for (const state of STATES)
-        it(`${state.name} ferret, ${viewport.width}, ${theme}`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-            colorScheme: theme,
-          });
-          try {
-            const tab = await context.newPage();
-            tab.setDefaultTimeout(20_000);
-            const busy = state.busy === '' ? '' : `&busy=${state.busy}`;
-            await tab.goto(`${origin}/d/ws/ferrets/kai/chat?theme=studio-${theme}${busy}`);
-            await tab.waitForSelector(COMPOSER, { timeout: 30_000 });
-            await tab.waitForTimeout(1_500);
-            expect(await tab.$$('[data-composer-interrupt]')).toHaveLength(state.busy === '' ? 0 : 1);
-            const reading = await tab.evaluate(selector => {
-              const editor = document.querySelector(selector) as HTMLElement;
-              const placeholder = editor.getAttribute('data-placeholder') ?? '';
-              // The placeholder drawn whole: its text measured in the field's own type, on one line.
-              const canvas = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D;
-              canvas.font = getComputedStyle(editor).font;
-              return {
-                field: editor.getBoundingClientRect().width,
-                whole: canvas.measureText(placeholder).width,
-                placeholder,
-              };
-            }, COMPOSER);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.width}-${theme}-${state.name}.png`) });
-            // A running turn queues the send, and its shorter line is what the 390 phone's one row has room for.
-            expect(reading.placeholder).toBe(state.busy === '' ? 'Message this ferret' : 'Add to the queue');
-            expect(reading.whole, 'the browser has fonts, so the text has a width').toBeGreaterThan(0);
-            expect(reading.field, 'the field is wide enough for the whole placeholder').toBeGreaterThanOrEqual(
-              reading.whole,
-            );
-          } finally {
-            await context.close();
-          }
+  for (const { viewport, theme } of GRID)
+    for (const state of STATES)
+      it(`${state.name} ferret, ${viewport.width}, ${theme}`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          colorScheme: theme,
         });
+        try {
+          const tab = await context.newPage();
+          tab.setDefaultTimeout(20_000);
+          const busy = state.busy === '' ? '' : `&busy=${state.busy}`;
+          await tab.goto(`${origin}/d/ws/ferrets/kai/chat?theme=studio-${theme}${busy}`);
+          await tab.waitForSelector(COMPOSER, { timeout: 30_000 });
+          await settled(tab);
+          expect(await tab.$$('[data-composer-interrupt]')).toHaveLength(state.busy === '' ? 0 : 1);
+          const reading = await tab.evaluate(selector => {
+            const editor = document.querySelector(selector) as HTMLElement;
+            const placeholder = editor.getAttribute('data-placeholder') ?? '';
+            // The placeholder drawn whole: its text measured in the field's own type, on one line.
+            const canvas = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D;
+            canvas.font = getComputedStyle(editor).font;
+            return {
+              field: editor.getBoundingClientRect().width,
+              whole: canvas.measureText(placeholder).width,
+              placeholder,
+            };
+          }, COMPOSER);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.width}-${theme}-${state.name}.png`) });
+          // A running turn queues the send, and its shorter line is what the 390 phone's one row has room for.
+          expect(reading.placeholder).toBe(state.busy === '' ? 'Message this ferret' : 'Add to the queue');
+          expect(reading.whole, 'the browser has fonts, so the text has a width').toBeGreaterThan(0);
+          expect(reading.field, 'the field is wide enough for the whole placeholder').toBeGreaterThanOrEqual(
+            reading.whole,
+          );
+        } finally {
+          await context.close();
+        }
+      });
 });

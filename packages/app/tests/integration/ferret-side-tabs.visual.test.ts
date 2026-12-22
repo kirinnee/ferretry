@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -81,6 +81,10 @@ interface Viewport {
 }
 type Mode = 'light' | 'dark';
 const MODES: readonly Mode[] = ['light', 'dark'];
+/** The sample: one phone-light and one desktop-dark by default, every width x scheme under FY_VISUAL_GRID=full. */
+const SAMPLE = cells([PHONE, DESK].flatMap(viewport => MODES.map(mode => ({ width: viewport.width, scheme: mode }))));
+const modesAt = (viewport: { readonly phone: boolean }): readonly Mode[] =>
+  SAMPLE.filter(row => row.width <= 600 === viewport.phone).map(row => row.scheme as Mode);
 
 const TOGGLE = '[data-side-toggle]';
 /** The toggle a person can see: a closed column keeps its own hidden one inside it. */
@@ -118,7 +122,7 @@ const open = async (viewport: Viewport, mode: Mode, query = '') => {
 /** Waits for every loading state to be gone and the page to stop moving, so a screenshot shows the settled page. */
 const calm = async (tab: Page): Promise<void> => {
   await tab.waitForFunction(() => document.querySelector('[data-loading]') === null, undefined, { timeout: 20_000 });
-  await tab.waitForTimeout(250);
+  await settled(tab);
 };
 
 const shot = async (tab: Page, viewport: Viewport, mode: Mode, name: string): Promise<void> => {
@@ -194,7 +198,7 @@ const drag = async (tab: Page, dx: number): Promise<void> => {
 };
 
 describe('the ferret page’s side panel at a desk', () => {
-  for (const mode of MODES) {
+  for (const mode of modesAt(DESK)) {
     it(`${mode}: the toggle is a quiet icon, and it opens the column on the Console and hides it again`, async () => {
       const { tab, close } = await open(DESK, mode);
       try {
@@ -302,7 +306,7 @@ describe('the ferret page’s side panel at a desk', () => {
     }
   });
 
-  for (const mode of MODES)
+  for (const mode of modesAt(DESK))
     it(`${mode}: at the narrowest width the tab row clips no label and the chat keeps its room`, async () => {
       const { tab, close } = await open(DESK, mode);
       try {
@@ -330,7 +334,7 @@ describe('the ferret page’s side panel at a desk', () => {
       }
     });
 
-  for (const mode of MODES) {
+  for (const mode of modesAt(DESK)) {
     it(`${mode}: a stopped ferret says Resume beside its state, and a running one says Stop`, async () => {
       const stopped = await open(DESK, mode, '&state=stopped');
       try {
@@ -362,7 +366,7 @@ const tapTab = async (tab: Page, label: string): Promise<void> => {
 };
 
 describe('the ferret page on a phone keeps its chips', () => {
-  for (const mode of MODES) {
+  for (const mode of modesAt(PHONE)) {
     it(`${mode}: Chat, then the Terminal and the Browser chips each show one panel full width`, async () => {
       const { tab, close } = await open(PHONE, mode);
       try {
@@ -407,7 +411,7 @@ describe('the ferret page on a phone keeps its chips', () => {
  */
 describe('the chat keeps its floor at mid widths', () => {
   for (const viewport of [TABLET, MIDDLE, { name: '980', width: 980, height: 900, phone: false }])
-    for (const mode of MODES)
+    for (const mode of modesAt(viewport))
       it(`${viewport.name} ${mode}: with the column open the chat is still >= 320px and the column stays on screen`, async () => {
         const { tab, close } = await open(viewport, mode);
         try {
@@ -442,7 +446,7 @@ describe('an open side panel at the Fold width', () => {
       query => [...document.querySelectorAll(query)].map(node => Math.round(node.getBoundingClientRect().top)),
       `${ASIDE} [role="tab"]`,
     );
-  for (const mode of MODES)
+  for (const mode of modesAt(FOLD))
     it(`${mode}: at 884 the chat keeps >= 420px and the Live tabs fit one row`, async () => {
       const { tab, close } = await open(FOLD, mode);
       try {
@@ -458,7 +462,7 @@ describe('an open side panel at the Fold width', () => {
         await close();
       }
     });
-  for (const mode of MODES)
+  for (const mode of modesAt(WIDE))
     it(`${mode}: at 1280 the column still sits beside the chat`, async () => {
       const { tab, close } = await open(WIDE, mode);
       try {
@@ -496,7 +500,7 @@ describe('the divider uses the drawn width, not the saved one', () => {
     max: Number(await tab.getAttribute(HANDLE, 'aria-valuemax')),
   });
 
-  for (const mode of MODES)
+  for (const mode of modesAt(DESK))
     it(`${mode}: aria-valuenow and aria-valuemax say the drawn width and the real room`, async () => {
       const { tab, close } = await narrowed(mode);
       try {
@@ -564,7 +568,7 @@ describe('the ferret page clips no text and keeps its composer', () => {
       return { hint: canvas.measureText(input.placeholder).width, room: input.clientWidth - padding };
     });
 
-  for (const mode of MODES)
+  for (const mode of modesAt(DESK))
     it(`${mode}: the Console at 1440 shows its whole pane and its whole hint`, async () => {
       const { tab, close } = await open(DESK, mode);
       try {
@@ -584,7 +588,7 @@ describe('the ferret page clips no text and keeps its composer', () => {
       }
     });
 
-  for (const mode of MODES)
+  for (const mode of modesAt(PHONE))
     it(`${mode}: the phone scrolls one thin row and opens kinds only from +`, async () => {
       const { tab, close } = await open(PHONE, mode);
       try {
@@ -619,7 +623,7 @@ describe('the ferret page clips no text and keeps its composer', () => {
     });
 
   for (const viewport of [TABLET, MIDDLE])
-    for (const mode of MODES)
+    for (const mode of modesAt(viewport))
       it(`${viewport.name} ${mode}: with the column open the composer is whole and Send can be pressed`, async () => {
         const { tab, close } = await open(viewport, mode);
         try {
@@ -657,9 +661,9 @@ describe('the ferret page clips no text and keeps its composer', () => {
 
 /** OB-S1: the same instance row at phone, both fold widths and a desktop, in both themes. */
 describe('open instances replace the kind row', () => {
-  for (const width of [390, 880, 980, 1280])
-    for (const mode of MODES) {
-      const viewport = { name: String(width), width, height: 900, phone: width === 390 };
+  for (const width of [390, 880, 980, 1280]) {
+    const viewport = { name: String(width), width, height: 900, phone: width === 390 };
+    for (const mode of modesAt(viewport)) {
       it(`${width} ${mode}: two shells, a page, a file and an opened queue; then no surfaces`, async () => {
         const { tab, close } = await open(viewport, mode);
         try {
@@ -763,4 +767,5 @@ describe('open instances replace the kind row', () => {
         }
       });
     }
+  }
 });

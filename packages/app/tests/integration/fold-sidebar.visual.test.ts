@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -55,8 +55,11 @@ afterAll(() => {
   server?.kill();
 });
 
-const WIDTHS = [390, 750, 880, 980, 1_280] as const;
+/** The fold width first: the sample takes the first desktop-dark row, and 880 is the width that breaks. */
+const WIDTHS = [390, 880, 750, 980, 1_280] as const;
 const MODES = ['light', 'dark'] as const;
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark of them (all ten under FY_VISUAL_GRID=full). */
+const GRID = cells(WIDTHS.flatMap(width => MODES.map(mode => ({ width, mode }))));
 const PHONE_LINE = 768;
 
 const open = async (width: number, mode: 'light' | 'dark', path: string, menu: boolean) => {
@@ -101,63 +104,61 @@ const listOf = async (tab: Page) =>
   });
 
 describe('the drawer lists the ferrets, or says it is reading them, at every width', () => {
-  for (const width of WIDTHS)
-    for (const mode of MODES) {
-      it(`${width} ${mode}: every ferret is a row once the list has read`, async () => {
-        const { tab, close } = await open(width, mode, '/d/ws/settings', true);
-        try {
-          await tab.waitForSelector('.fy-drawer [data-sbar-session]');
-          await shot(tab, width, mode, 'drawer-list');
-          const seen = await listOf(tab);
-          expect(seen.slot, 'the list slot is drawn').toBe(true);
-          expect(seen.rows, 'the fake machine has three running ferrets').toBeGreaterThanOrEqual(3);
-        } finally {
-          await close();
-        }
-      });
+  for (const { width, mode } of GRID) {
+    it(`${width} ${mode}: every ferret is a row once the list has read`, async () => {
+      const { tab, close } = await open(width, mode, '/d/ws/settings', true);
+      try {
+        await tab.waitForSelector('.fy-drawer [data-sbar-session]');
+        await shot(tab, width, mode, 'drawer-list');
+        const seen = await listOf(tab);
+        expect(seen.slot, 'the list slot is drawn').toBe(true);
+        expect(seen.rows, 'the fake machine has three running ferrets').toBeGreaterThanOrEqual(3);
+      } finally {
+        await close();
+      }
+    });
 
-      it(`${width} ${mode}: a slow read is SAID in the drawer, never an empty drawer`, async () => {
-        const { tab, close } = await open(width, mode, '/d/ws/settings?holdFerrets=6000', true);
-        try {
-          // Past the one 300 ms gate and its fade, well inside the 6 s hold.
-          await tab.waitForSelector('.fy-drawer__list [data-loading="page"]', { timeout: 5_000 });
-          await tab.waitForTimeout(900);
-          await shot(tab, width, mode, 'drawer-reading');
-          const seen = await listOf(tab);
-          expect(seen.slot, 'the list slot is drawn').toBe(true);
-          expect(seen.rows, 'no row has arrived yet').toBe(0);
-          expect(seen.reading.join(' '), 'the drawer says what it waits for').toContain('Reading ferrets');
-        } finally {
-          await close();
-        }
-      });
-    }
+    it(`${width} ${mode}: a slow read is SAID in the drawer, never an empty drawer`, async () => {
+      const { tab, close } = await open(width, mode, '/d/ws/settings?holdFerrets=6000', true);
+      try {
+        // Past the one 300 ms gate and its fade, well inside the 6 s hold.
+        await tab.waitForSelector('.fy-drawer__list [data-loading="page"]', { timeout: 5_000 });
+        await settled(tab);
+        await shot(tab, width, mode, 'drawer-reading');
+        const seen = await listOf(tab);
+        expect(seen.slot, 'the list slot is drawn').toBe(true);
+        expect(seen.rows, 'no row has arrived yet').toBe(0);
+        expect(seen.reading.join(' '), 'the drawer says what it waits for').toContain('Reading ferrets');
+      } finally {
+        await close();
+      }
+    });
+  }
 });
 
 describe('Settings shows its titles at every width (the phone menu shut: an open one covers the left of the page)', () => {
-  for (const width of WIDTHS)
-    for (const mode of MODES)
-      it(`${width} ${mode}: the settings list's titles are on screen and covered by nothing`, async () => {
-        const { tab, close } = await open(width, mode, '/d/ws/settings', false);
-        try {
-          await tab.waitForSelector('.fy-settings-nav');
-          await shot(tab, width, mode, 'settings');
-          const titles = await tab.evaluate(() => {
-            const nodes = [...document.querySelectorAll<HTMLElement>('.fy-tab-group__title, .fy-tab-group .fy-tab')];
-            return nodes
-              .filter(node => {
-                const box = node.getBoundingClientRect();
-                if (box.width === 0 || box.height === 0) return false;
-                const top = document.elementFromPoint(box.left + 12, box.top + box.height / 2);
-                return top !== null && node.contains(top);
-              })
-              .map(node => (node.textContent ?? '').trim())
-              .filter(text => text !== '');
-          });
-          expect(titles.length, 'titled rows are visible').toBeGreaterThanOrEqual(4);
-          expect(titles).toContain('Look and feel');
-        } finally {
-          await close();
-        }
-      });
+  for (const { width, mode } of GRID)
+    it(`${width} ${mode}: the settings list's titles are on screen and covered by nothing`, async () => {
+      const { tab, close } = await open(width, mode, '/d/ws/settings', false);
+      try {
+        await tab.waitForSelector('.fy-settings-nav');
+        await shot(tab, width, mode, 'settings');
+        const titles = await tab.evaluate(() => {
+          const nodes = [...document.querySelectorAll<HTMLElement>('.fy-tab-group__title, .fy-tab-group .fy-tab')];
+          return nodes
+            .filter(node => {
+              const box = node.getBoundingClientRect();
+              if (box.width === 0 || box.height === 0) return false;
+              const top = document.elementFromPoint(box.left + 12, box.top + box.height / 2);
+              return top !== null && node.contains(top);
+            })
+            .map(node => (node.textContent ?? '').trim())
+            .filter(text => text !== '');
+        });
+        expect(titles.length, 'titled rows are visible').toBeGreaterThanOrEqual(4);
+        expect(titles).toContain('Look and feel');
+      } finally {
+        await close();
+      }
+    });
 });

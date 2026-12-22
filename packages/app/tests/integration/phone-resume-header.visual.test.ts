@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -44,50 +44,49 @@ afterAll(() => {
 
 const FERRETS = ['piper', 'quill'] as const;
 const WIDTHS = [320, 390, 430, 1_280] as const;
+/** Every width x scheme row (the narrowest first: the sample takes the first phone-light); `cells` runs one phone-light and one desktop-dark of them (all eight under FY_VISUAL_GRID=full). */
+const GRID = cells(WIDTHS.flatMap(width => (['light', 'dark'] as const).map(scheme => ({ width, scheme }))));
 
 describe('a stopped ferret header keeps Resume clear of Modes', () => {
   for (const ferret of FERRETS)
-    for (const width of WIDTHS)
-      for (const scheme of ['light', 'dark'] as const)
-        it(`${ferret} at ${width}px, ${scheme}`, async () => {
-          const phone = width < 768;
-          const context = await browser.newContext({
-            viewport: { width, height: 844 },
-            deviceScaleFactor: phone ? 2 : 1,
-            hasTouch: phone,
-            isMobile: phone,
-            colorScheme: scheme,
-          });
-          try {
-            const tab = await context.newPage();
-            await tab.goto(`${origin}/d/ws/ferrets/${ferret}/chat?theme=studio-${scheme}`, { timeout: 120_000 });
-            await tab.waitForSelector('[data-ferret-start]', { timeout: 60_000 });
-            await tab.waitForSelector('[data-modes-trigger]', { timeout: 60_000 });
-            await tab.waitForTimeout(500);
-            if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${ferret}-${width}-${scheme}.png`) });
-            const m = await tab.evaluate(() => {
-              const rect = (selector: string) => {
-                const box = (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
-                return { left: box.left, right: box.right };
-              };
-              const line = document.querySelector('.fy-slot[data-slot="ferret.toolbar"]') as HTMLElement;
-              return {
-                resume: rect('[data-ferret-start]'),
-                modes: rect('[data-modes-trigger]'),
-                lineClient: line.clientWidth,
-                lineScroll: line.scrollWidth,
-                pageClient: document.documentElement.clientWidth,
-                pageScroll: document.documentElement.scrollWidth,
-              };
-            });
-            expect(m.resume.right, 'Resume ends before Modes begins').toBeLessThanOrEqual(m.modes.left);
-            expect(m.resume.left, 'Resume starts inside the window').toBeGreaterThanOrEqual(0);
-            expect(m.lineScroll, 'the header line has nothing to scroll sideways').toBeLessThanOrEqual(
-              m.lineClient + 1,
-            );
-            expect(m.pageScroll, 'the page does not scroll sideways').toBeLessThanOrEqual(m.pageClient);
-          } finally {
-            await context.close();
-          }
+    for (const { width, scheme } of GRID)
+      it(`${ferret} at ${width}px, ${scheme}`, async () => {
+        const phone = width < 768;
+        const context = await browser.newContext({
+          viewport: { width, height: 844 },
+          deviceScaleFactor: phone ? 2 : 1,
+          hasTouch: phone,
+          isMobile: phone,
+          colorScheme: scheme,
         });
+        try {
+          const tab = await context.newPage();
+          await tab.goto(`${origin}/d/ws/ferrets/${ferret}/chat?theme=studio-${scheme}`, { timeout: 120_000 });
+          await tab.waitForSelector('[data-ferret-start]', { timeout: 60_000 });
+          await tab.waitForSelector('[data-modes-trigger]', { timeout: 60_000 });
+          await settled(tab);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${ferret}-${width}-${scheme}.png`) });
+          const m = await tab.evaluate(() => {
+            const rect = (selector: string) => {
+              const box = (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
+              return { left: box.left, right: box.right };
+            };
+            const line = document.querySelector('.fy-slot[data-slot="ferret.toolbar"]') as HTMLElement;
+            return {
+              resume: rect('[data-ferret-start]'),
+              modes: rect('[data-modes-trigger]'),
+              lineClient: line.clientWidth,
+              lineScroll: line.scrollWidth,
+              pageClient: document.documentElement.clientWidth,
+              pageScroll: document.documentElement.scrollWidth,
+            };
+          });
+          expect(m.resume.right, 'Resume ends before Modes begins').toBeLessThanOrEqual(m.modes.left);
+          expect(m.resume.left, 'Resume starts inside the window').toBeGreaterThanOrEqual(0);
+          expect(m.lineScroll, 'the header line has nothing to scroll sideways').toBeLessThanOrEqual(m.lineClient + 1);
+          expect(m.pageScroll, 'the page does not scroll sideways').toBeLessThanOrEqual(m.pageClient);
+        } finally {
+          await context.close();
+        }
+      });
 });

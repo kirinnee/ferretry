@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneServerCommand, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(90_000);
 
@@ -43,6 +43,9 @@ const SIZES = [
 type Size = (typeof SIZES)[number];
 const MODES = ['light', 'dark'] as const;
 type Mode = (typeof MODES)[number];
+/** Every size x scheme row; `cells` runs one phone-light and one desktop-dark of them (all under FY_VISUAL_GRID=full). */
+const GRID = cells(SIZES.flatMap(size => MODES.map(mode => ({ size, mode, width: size.width }))));
+const DESK_MODES = GRID.filter(row => !row.size.phone).map(row => row.mode);
 type Orientation = 'horizontal' | 'vertical';
 /** Tabs open besides Chat: none, 3 (two shells and a page) or 8 (four shells and four pages). */
 const COUNTS = [
@@ -98,7 +101,7 @@ const open = async (size: Size, mode: Mode, orientation: Orientation, query: str
     const seen = await tab.locator(`${rowOf} [role="tab"]`).allInnerTexts();
     throw new Error(`expected ${expected} tabs, saw [${seen.join(' | ')}]: ${String(error)}`);
   }
-  await tab.waitForTimeout(300);
+  await settled(tab);
   return { tab, close: async () => await context.close() };
 };
 
@@ -122,54 +125,53 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
     return cut;
   }, scope);
 
-for (const size of SIZES)
-  for (const mode of MODES)
-    for (const orientation of ['horizontal', 'vertical'] as const)
-      for (const count of COUNTS) {
-        const name = `${size.name}-${mode}-${orientation}-${count.tabs}`;
-        // A phone always draws the row, so its "vertical" case proves that the setting is ignored there.
-        const rail = orientation === 'vertical' && !size.phone;
-        it(`${name}: one ${rail ? 'rail' : 'thin row'}, a status on every tab but Chat, nothing clipped`, async () => {
-          const { tab, close } = await open(size, mode, orientation, count.query, count.tabs);
-          try {
-            const facts = await tab.evaluate(
-              ({ row, aside }) => {
-                const bar = document.querySelector(row) as HTMLElement;
-                const box = bar.getBoundingClientRect();
-                const chips = Array.from(bar.querySelectorAll('[data-phone-chip]'));
-                return {
-                  orientation: bar.getAttribute('data-tab-orientation'),
-                  height: box.height,
-                  width: box.width,
-                  tabs: chips.length - 1,
-                  chatMarks: bar.querySelectorAll('[data-phone-chip="chat"] [data-tab-status]').length,
-                  marks: bar.querySelectorAll('[role="tab"]:not([data-phone-chip="chat"]) [data-tab-status]').length,
-                  innerLists: document.querySelectorAll(
-                    '[data-browser-trigger="pages"], [aria-label="Chrome pages"], [aria-label="Open shell terminals"]',
-                  ).length,
-                  pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
-                  hasAside: document.querySelector(aside) !== null,
-                };
-              },
-              { row: rowOf, aside: ASIDE },
-            );
-            expect(facts.orientation).toBe(rail ? 'vertical' : 'horizontal');
-            expect(facts.chatMarks, 'Chat carries no status').toBe(0);
-            expect(facts.marks, 'every other tab carries one').toBe(facts.tabs);
-            expect(facts.innerLists, 'no surface keeps a tab list of its own').toBe(0);
-            expect(facts.pageOverflow, 'no sideways page scroll').toBeLessThanOrEqual(0);
-            if (!rail) expect(facts.height, 'a thin bar: the 24px target floor and its rule').toBeLessThanOrEqual(26);
-            else expect(facts.width, 'a slim rail').toBeLessThanOrEqual(168);
-            expect(await clippedText(tab, rowOf), 'no clipped text in the bar').toEqual([]);
-            if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
-          } finally {
-            await close();
-          }
-        });
-      }
+for (const { size, mode } of GRID)
+  for (const orientation of ['horizontal', 'vertical'] as const)
+    for (const count of COUNTS) {
+      const name = `${size.name}-${mode}-${orientation}-${count.tabs}`;
+      // A phone always draws the row, so its "vertical" case proves that the setting is ignored there.
+      const rail = orientation === 'vertical' && !size.phone;
+      it(`${name}: one ${rail ? 'rail' : 'thin row'}, a status on every tab but Chat, nothing clipped`, async () => {
+        const { tab, close } = await open(size, mode, orientation, count.query, count.tabs);
+        try {
+          const facts = await tab.evaluate(
+            ({ row, aside }) => {
+              const bar = document.querySelector(row) as HTMLElement;
+              const box = bar.getBoundingClientRect();
+              const chips = Array.from(bar.querySelectorAll('[data-phone-chip]'));
+              return {
+                orientation: bar.getAttribute('data-tab-orientation'),
+                height: box.height,
+                width: box.width,
+                tabs: chips.length - 1,
+                chatMarks: bar.querySelectorAll('[data-phone-chip="chat"] [data-tab-status]').length,
+                marks: bar.querySelectorAll('[role="tab"]:not([data-phone-chip="chat"]) [data-tab-status]').length,
+                innerLists: document.querySelectorAll(
+                  '[data-browser-trigger="pages"], [aria-label="Chrome pages"], [aria-label="Open shell terminals"]',
+                ).length,
+                pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+                hasAside: document.querySelector(aside) !== null,
+              };
+            },
+            { row: rowOf, aside: ASIDE },
+          );
+          expect(facts.orientation).toBe(rail ? 'vertical' : 'horizontal');
+          expect(facts.chatMarks, 'Chat carries no status').toBe(0);
+          expect(facts.marks, 'every other tab carries one').toBe(facts.tabs);
+          expect(facts.innerLists, 'no surface keeps a tab list of its own').toBe(0);
+          expect(facts.pageOverflow, 'no sideways page scroll').toBeLessThanOrEqual(0);
+          if (!rail) expect(facts.height, 'a thin bar: the 24px target floor and its rule').toBeLessThanOrEqual(26);
+          else expect(facts.width, 'a slim rail').toBeLessThanOrEqual(168);
+          expect(await clippedText(tab, rowOf), 'no clipped text in the bar').toEqual([]);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
+        } finally {
+          await close();
+        }
+      });
+    }
 
 describe('no outer margin while the side column is closed', () => {
-  for (const mode of MODES)
+  for (const mode of DESK_MODES)
     it(`1280-${mode}: the chat runs edge to edge`, async () => {
       const context = await browser.newContext({ viewport: { width: 1_280, height: 800 }, colorScheme: mode });
       await context.route('**/*', async route =>
@@ -181,7 +183,7 @@ describe('no outer margin while the side column is closed', () => {
           `${origin}/d/ws/ferrets/zoe/chat?theme=studio-${mode}&agenda=off&asks=0&instances=1&terms=2&pages=1`,
         );
         await tab.waitForSelector(TOGGLE_SHOWN, { timeout: 30_000 });
-        await tab.waitForTimeout(300);
+        await settled(tab);
         const box = await tab.evaluate(() => {
           const row = document.querySelector('.fy-ferret-row') as HTMLElement;
           const chat = row.firstElementChild as HTMLElement;
@@ -223,7 +225,7 @@ describe('no outer margin while the side column is closed', () => {
 });
 
 describe('a page’s own icon, or the globe with its reason', () => {
-  for (const mode of MODES)
+  for (const mode of DESK_MODES)
     it(`1280-${mode}: the page that has an icon draws it, one that names none draws a globe, a too-large one says why`, async () => {
       const { tab, close } = await open(
         SIZES[0] as (typeof SIZES)[number],
@@ -257,31 +259,30 @@ describe('a page’s own icon, or the globe with its reason', () => {
 });
 
 describe('the + menu', () => {
-  for (const size of SIZES)
-    for (const mode of MODES)
-      it(`${size.name}-${mode}: every panel at once, no "More panels", scrolls inside the screen, filters`, async () => {
-        const { tab, close } = await open(size, mode, 'horizontal', 'instances=1&terms=2&pages=1');
-        try {
-          await tab.click('[data-phone-new-tab]');
-          await tab.waitForSelector('[role="menu"]');
-          const items = (await tab.getByRole('menuitem').allInnerTexts()).map(text => text.trim());
-          expect(items.length).toBeGreaterThan(10);
-          expect(items).toEqual(
-            expect.arrayContaining(['New terminal', 'New page', 'Files', 'Queue', 'Warden', 'MCP', 'Insights']),
-          );
-          expect(items).not.toContain('More panels…');
-          const menu = await tab.locator('[role="menu"]').boundingBox();
-          expect(menu?.y ?? -1).toBeGreaterThanOrEqual(0);
-          expect((menu?.y ?? 0) + (menu?.height ?? 0), 'inside the screen').toBeLessThanOrEqual(size.height);
-          expect(await tab.locator('[data-menu-heading]').count(), 'grouped under headings').toBeGreaterThan(1);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-plus-menu.png`) });
-          await tab.locator('[data-menu-filter]').fill('war');
-          expect((await tab.getByRole('menuitem').allInnerTexts()).map(text => text.trim())).toEqual(['Warden']);
-          await tab.keyboard.press('Enter');
-          await tab.waitForSelector('[role="menu"]', { state: 'detached' });
-          expect(await tab.locator('[role="tab"][aria-selected="true"]').innerText()).toContain('Warden');
-        } finally {
-          await close();
-        }
-      });
+  for (const { size, mode } of GRID)
+    it(`${size.name}-${mode}: every panel at once, no "More panels", scrolls inside the screen, filters`, async () => {
+      const { tab, close } = await open(size, mode, 'horizontal', 'instances=1&terms=2&pages=1');
+      try {
+        await tab.click('[data-phone-new-tab]');
+        await tab.waitForSelector('[role="menu"]');
+        const items = (await tab.getByRole('menuitem').allInnerTexts()).map(text => text.trim());
+        expect(items.length).toBeGreaterThan(10);
+        expect(items).toEqual(
+          expect.arrayContaining(['New terminal', 'New page', 'Files', 'Queue', 'Warden', 'MCP', 'Insights']),
+        );
+        expect(items).not.toContain('More panels…');
+        const menu = await tab.locator('[role="menu"]').boundingBox();
+        expect(menu?.y ?? -1).toBeGreaterThanOrEqual(0);
+        expect((menu?.y ?? 0) + (menu?.height ?? 0), 'inside the screen').toBeLessThanOrEqual(size.height);
+        expect(await tab.locator('[data-menu-heading]').count(), 'grouped under headings').toBeGreaterThan(1);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.name}-${mode}-plus-menu.png`) });
+        await tab.locator('[data-menu-filter]').fill('war');
+        expect((await tab.getByRole('menuitem').allInnerTexts()).map(text => text.trim())).toEqual(['Warden']);
+        await tab.keyboard.press('Enter');
+        await tab.waitForSelector('[role="menu"]', { state: 'detached' });
+        expect(await tab.locator('[role="tab"][aria-selected="true"]').innerText()).toContain('Warden');
+      } finally {
+        await close();
+      }
+    });
 });

@@ -20,7 +20,14 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { chromium } from 'playwright-core';
-import { ALL_PALETTE_IDS, COLOUR_TOOLS, sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import {
+  ALL_PALETTE_IDS,
+  cells,
+  COLOUR_TOOLS,
+  sceneServerCommand,
+  settled,
+  sharedChromium,
+} from '../support/browser/index.ts';
 import { STYLE_IDS } from '../../src/theme/catalog.ts';
 import { readStyleFile, readThemeCss } from '../../src/testing/theme-css.ts';
 
@@ -79,6 +86,8 @@ const VIEWPORTS = [
   { width: 1_440, height: 900, phone: false },
 ] as const;
 const SCHEMES = ['light', 'dark'] as const;
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark (all four under FY_VISUAL_GRID=full). */
+const GRID = VIEWPORTS.flatMap(viewport => SCHEMES.map(scheme => ({ viewport, scheme, width: viewport.width })));
 
 const open = async (
   page: (typeof PAGES)[number],
@@ -98,7 +107,7 @@ const open = async (
   tab.setDefaultTimeout(30_000);
   await tab.goto(`${origin}${page.path}?theme=studio-${scheme}`);
   await tab.waitForSelector(page.ready, { timeout: 30_000 });
-  await tab.waitForTimeout(1_200);
+  await settled(tab);
   return { tab, close: async () => await context.close() };
 };
 
@@ -123,42 +132,41 @@ const visible = (value: Read): boolean => {
 };
 
 describe('every scroll area is thin and themed', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of SCHEMES)
-      for (const page of PAGES)
-        it(`${page.name} at ${viewport.width}, ${scheme}`, async () => {
-          const { tab, close } = await open(page, viewport, scheme);
-          try {
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.width}-${scheme}-${page.name}.png`) });
-            const root = await read(tab, ':root');
-            expect(root?.width, 'the page scrollbar is thin').toBe('thin');
-            expect(visible(root as Read), `the page scrollbar is coloured (${root?.color})`).toBe(true);
-            // Every element that scrolls and has not hidden its own strip: thin and coloured.
-            const scrollers = await tab.evaluate(() =>
-              [...document.querySelectorAll('*')]
-                .filter(node => {
-                  const style = getComputedStyle(node);
-                  return (
-                    /(auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`) &&
-                    style.scrollbarWidth !== 'none' &&
-                    (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth)
-                  );
-                })
-                .map(node => ({
-                  node: `${node.tagName.toLowerCase()}.${String(node.className).split(' ')[0]}`,
-                  width: getComputedStyle(node).scrollbarWidth,
-                  color: getComputedStyle(node).scrollbarColor,
-                })),
-            );
-            for (const scroller of scrollers) {
-              expect(scroller.width, `${scroller.node} is thin`).toBe('thin');
-              expect(visible(scroller), `${scroller.node} is coloured (${scroller.color})`).toBe(true);
-            }
-          } finally {
-            await close();
+  for (const { viewport, scheme } of cells(GRID))
+    for (const page of PAGES)
+      it(`${page.name} at ${viewport.width}, ${scheme}`, async () => {
+        const { tab, close } = await open(page, viewport, scheme);
+        try {
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.width}-${scheme}-${page.name}.png`) });
+          const root = await read(tab, ':root');
+          expect(root?.width, 'the page scrollbar is thin').toBe('thin');
+          expect(visible(root as Read), `the page scrollbar is coloured (${root?.color})`).toBe(true);
+          // Every element that scrolls and has not hidden its own strip: thin and coloured.
+          const scrollers = await tab.evaluate(() =>
+            [...document.querySelectorAll('*')]
+              .filter(node => {
+                const style = getComputedStyle(node);
+                return (
+                  /(auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`) &&
+                  style.scrollbarWidth !== 'none' &&
+                  (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth)
+                );
+              })
+              .map(node => ({
+                node: `${node.tagName.toLowerCase()}.${String(node.className).split(' ')[0]}`,
+                width: getComputedStyle(node).scrollbarWidth,
+                color: getComputedStyle(node).scrollbarColor,
+              })),
+          );
+          for (const scroller of scrollers) {
+            expect(scroller.width, `${scroller.node} is thin`).toBe('thin');
+            expect(visible(scroller), `${scroller.node} is coloured (${scroller.color})`).toBe(true);
           }
-        });
+        } finally {
+          await close();
+        }
+      });
 });
 
 /** Surfaces that paint their own dark or inverted background: the thumb must come from THEIR ink, not the page's. */
@@ -339,7 +347,7 @@ const SHOTS = [
       else await tab.getByRole('tab', { name: 'Console', exact: true }).click();
       await tab.waitForSelector('[data-panel="terminals.console"]');
       await tab.locator('[data-panel="terminals.console"]').scrollIntoViewIfNeeded();
-      await tab.waitForTimeout(600);
+      await settled(tab);
     },
   },
   { name: 'settings', page: PAGES[2], prepare: async (_tab: Page) => {} },
@@ -397,7 +405,7 @@ describe.skipIf(shotsDir === '')('shots', () => {
           const { tab, close } = await open(shot.page, viewport, scheme, drawn, false);
           try {
             await shot.prepare(tab);
-            await tab.waitForTimeout(300);
+            await settled(tab);
             await tab.screenshot({ path: join(shotsDir, `${viewport.width}-${scheme}-${shot.name}.png`) });
           } finally {
             await close();

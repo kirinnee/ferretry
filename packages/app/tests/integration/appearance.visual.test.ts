@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -71,6 +71,10 @@ const VIEWPORTS = [
 const STYLES = ['studio', 'mission', 'neo', 'geist', 'hud'] as const;
 const PALETTES = ['neo', 'hacker'] as const;
 const MODES = ['Light', 'Dark'] as const;
+/** Every width x scheme row; `cells` runs one phone-light and one desktop-dark (all four under FY_VISUAL_GRID=full). */
+const GRID = VIEWPORTS.flatMap(viewport =>
+  MODES.map(mode => ({ viewport, mode, scheme: mode.toLowerCase(), width: viewport.width })),
+);
 
 const open = async (viewport: (typeof VIEWPORTS)[number]) => {
   const context = await browser.newContext({
@@ -97,49 +101,48 @@ const choose = async (tab: Page, style: string, palette: string, mode: string): 
   await tab.locator(`[data-palette-chip="${palette}"]`).click();
   await tab.locator('[role="radiogroup"][aria-label="Colour mode"] label', { hasText: mode }).click();
   // Let the one replay finish so every frame is its resting state.
-  await tab.waitForTimeout(1_500);
+  await settled(tab);
 };
 
 describe('Settings › Look and feel', () => {
-  for (const viewport of VIEWPORTS) {
-    it(`${viewport.name}: 5 styles x 2 palettes x light/dark each draw the cards, chips and one specimen without overflow`, async () => {
+  for (const { viewport, mode } of cells(GRID)) {
+    it(`${viewport.name} ${mode.toLowerCase()}: 5 styles x 2 palettes each draw the cards, chips and one specimen without overflow`, async () => {
       const { tab, problems, close } = await open(viewport);
       const frames: { readonly name: string; readonly png: Buffer }[] = [];
       try {
         for (const style of STYLES) {
           for (const palette of PALETTES) {
-            for (const mode of MODES) {
-              await choose(tab, style, palette, mode);
-              const name = `${viewport.name}-${style}-${palette}-${mode.toLowerCase()}`;
-              const root = await tab.evaluate(() => ({
-                style: document.documentElement.dataset.style,
-                palette: document.documentElement.dataset.palette,
-                mode: document.documentElement.dataset.mode,
-                wide: document.documentElement.scrollWidth > window.innerWidth,
-              }));
-              expect(root, name).toEqual({ style, palette, mode: mode.toLowerCase(), wide: false });
-              // One specimen, and its focused input draws a real ring (>= 2px).
-              expect(await tab.locator('[data-specimen]').count(), name).toBe(1);
-              const ring = await tab.locator('.fy-spec__input').evaluate(node => {
-                const css = getComputedStyle(node);
-                return { width: parseFloat(css.outlineWidth), style: css.outlineStyle };
-              });
-              expect(ring.style, name).toBe('solid');
-              expect(ring.width, name).toBeGreaterThanOrEqual(2);
-              // The specimen never spills out of its container.
-              expect(
-                await tab.locator('[data-specimen]').evaluate(node => node.scrollWidth <= node.clientWidth + 1),
-                `${name}: the specimen fits`,
-              ).toBe(true);
-              const group = tab.locator('[data-setting-group="Look"]');
-              frames.push({ name, png: await group.screenshot() });
-            }
+            await choose(tab, style, palette, mode);
+            const name = `${viewport.name}-${style}-${palette}-${mode.toLowerCase()}`;
+            const root = await tab.evaluate(() => ({
+              style: document.documentElement.dataset.style,
+              palette: document.documentElement.dataset.palette,
+              mode: document.documentElement.dataset.mode,
+              wide: document.documentElement.scrollWidth > window.innerWidth,
+            }));
+            expect(root, name).toEqual({ style, palette, mode: mode.toLowerCase(), wide: false });
+            // One specimen, and its focused input draws a real ring (>= 2px).
+            expect(await tab.locator('[data-specimen]').count(), name).toBe(1);
+            const ring = await tab.locator('.fy-spec__input').evaluate(node => {
+              const css = getComputedStyle(node);
+              return { width: parseFloat(css.outlineWidth), style: css.outlineStyle };
+            });
+            expect(ring.style, name).toBe('solid');
+            expect(ring.width, name).toBeGreaterThanOrEqual(2);
+            // The specimen never spills out of its container.
+            expect(
+              await tab.locator('[data-specimen]').evaluate(node => node.scrollWidth <= node.clientWidth + 1),
+              `${name}: the specimen fits`,
+            ).toBe(true);
+            // A frame is only kept for the contact sheet, which only a run with a shots folder writes.
+            if (shotsDir !== '')
+              frames.push({ name, png: await tab.locator('[data-setting-group="Look"]').screenshot() });
           }
         }
         expect(problems).toEqual([]);
         if (shotsDir !== '') {
           for (const frame of frames) await Bun.write(join(shotsDir, `${frame.name}.png`), frame.png);
-          const cells = frames
+          const sheetCells = frames
             .map(
               frame =>
                 `<figure><img src="data:image/png;base64,${frame.png.toString('base64')}"><figcaption>${frame.name}</figcaption></figure>`,
@@ -147,7 +150,7 @@ describe('Settings › Look and feel', () => {
             .join('');
           const sheet = await tab.context().newPage();
           await sheet.setContent(
-            `<!doctype html><body style="margin:0;background:#888;font:12px sans-serif"><div style="display:grid;grid-template-columns:repeat(${viewport.phone ? 5 : 2},1fr);gap:8px;padding:8px">${cells}</div><style>figure{margin:0}img{width:100%;display:block}</style>`,
+            `<!doctype html><body style="margin:0;background:#888;font:12px sans-serif"><div style="display:grid;grid-template-columns:repeat(${viewport.phone ? 5 : 2},1fr);gap:8px;padding:8px">${sheetCells}</div><style>figure{margin:0}img{width:100%;display:block}</style>`,
           );
           await sheet.screenshot({ path: join(shotsDir, `${viewport.name}-sheet.png`), fullPage: true });
         }
