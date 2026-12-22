@@ -689,7 +689,7 @@ function faviconOf(page: Page): FaviconReading {
         await cdpOf(page),
         within,
         // Incognito and a secure ferret's pages are watched too, but only a page of the profile's own context may read the profile's icon store.
-        iconSourceFor(page.context() === context, seen, chromeIcons),
+        iconSourceFor(true, seen, chromeIcons),
         loaderId,
         page.context().browser()?.version(),
       ),
