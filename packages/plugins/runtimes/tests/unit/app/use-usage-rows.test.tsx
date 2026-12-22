@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LiveRuntimesClient } from '../../../app/lib/client.ts';
-import { USAGE_REREAD_MS, useUsageRows } from '../../../app/hooks/use-usage-rows.ts';
+import { USAGE_FIRST_READ_MS, USAGE_REREAD_MS, useUsageRows } from '../../../app/hooks/use-usage-rows.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
 
 /** The quota rows an open page keeps: read again every five minutes while mounted, and kept when a re-read fails. */
@@ -18,9 +18,10 @@ function Probe({
   seen,
 }: {
   readonly client: LiveRuntimesClient;
-  readonly seen: { at: number | null; rows: number; error: string | null };
+  readonly seen: { at: number | null; rows: number; error: string | null; settled?: boolean };
 }) {
   const read = useUsageRows(client);
+  seen.settled = read.settled;
   seen.at = read.at;
   seen.rows = read.rows.length;
   seen.error = read.error;
@@ -58,6 +59,37 @@ const withTimerSpy = async <T,>(
   } finally {
     globalThis.setInterval = real.set;
     globalThis.clearInterval = real.clear;
+  }
+};
+
+/** Catches the first-read timer (3 s), so a test can fire it without waiting. */
+const withFirstReadTimer = async <T,>(
+  run: (fire: () => Promise<void>, state: { cleared: number }) => Promise<T>,
+): Promise<T> => {
+  const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  const waiting = new Map<number, () => void>();
+  const state = { cleared: 0 };
+  let next = 2_000_000;
+  globalThis.setTimeout = ((callback: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay !== USAGE_FIRST_READ_MS) return (real.set as (...args: unknown[]) => unknown)(callback, delay, ...rest);
+    next += 1;
+    waiting.set(next, callback);
+    return next as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: number) => {
+    if (waiting.delete(id)) state.cleared += 1;
+    else real.clear(id);
+  }) as typeof clearTimeout;
+  try {
+    return await run(async () => {
+      await interact(() => {
+        for (const callback of waiting.values()) callback();
+        waiting.clear();
+      });
+    }, state);
+  } finally {
+    globalThis.setTimeout = real.set;
+    globalThis.clearTimeout = real.clear;
   }
 };
 
@@ -103,6 +135,46 @@ describe('useUsageRows', () => {
       expect(seen.rows).toBe(1);
       expect(seen.at).toBe(Date.parse(AT));
       expect(seen.error).toBeNull();
+    });
+  });
+
+  it('counts a first read that never answers as finished after 3 seconds, and still takes a late answer', async () => {
+    await withFirstReadTimer(async fire => {
+      let answer: (feed: unknown) => void = () => undefined;
+      const client = {
+        call: () => new Promise(resolve => (answer = resolve)),
+        subscribe: () => () => undefined,
+      } as unknown as LiveRuntimesClient;
+      const seen: { at: number | null; rows: number; error: string | null; settled?: boolean } = {
+        at: null,
+        rows: 0,
+        error: null,
+      };
+      const view = await mount(<Probe client={client} seen={seen} />);
+      mounted.push(view);
+      await interact(async () => await Promise.resolve());
+      expect(seen.settled, 'still reading').toBe(false);
+      await fire();
+      expect(seen.settled, 'quota is optional: the runtimes no longer wait for it').toBe(true);
+      expect(seen.rows).toBe(0);
+      await interact(async () => answer(feed));
+      expect(seen.rows, 'a late answer still lands').toBe(1);
+      expect(seen.settled).toBe(true);
+    });
+  });
+
+  it('stops waiting for the 3 seconds once the first read answers, and when unmounted', async () => {
+    await withFirstReadTimer(async (_fire, state) => {
+      const seen: { at: number | null; rows: number; error: string | null; settled?: boolean } = {
+        at: null,
+        rows: 0,
+        error: null,
+      };
+      const view = await mount(<Probe client={clientOf([feed])} seen={seen} />);
+      mounted.push(view);
+      await interact(async () => await Promise.resolve());
+      expect(seen.settled).toBe(true);
+      expect(state.cleared, 'the timer was cleared when the read answered').toBeGreaterThanOrEqual(1);
     });
   });
 });

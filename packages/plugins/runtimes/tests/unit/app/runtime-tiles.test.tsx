@@ -142,7 +142,7 @@ const ROSTER = [
   { wrapper: 'claude-a', displayName: 'Claude A' },
   { wrapper: 'claude-b', displayName: 'Claude B', available: false, unavailableReason: 'Claude is not installed' },
   { wrapper: 'codex-c', displayName: 'Codex C' },
-  { wrapper: 'claude-d', displayName: 'Claude D', credentialId: 'login-claude-b' },
+  { wrapper: 'claude-d', displayName: 'Claude D', credentialId: 'login-claude-d' },
 ] as const;
 
 describe('the runtime tiles', () => {
@@ -165,9 +165,9 @@ describe('the runtime tiles', () => {
 
   it('grey a runtime that cannot be chosen: disabled, only its reason, never "ready" or a quota', async () => {
     const usage: UsageAccountView[] = [
-      { agent: 'claude-b', fiveHourPercent: 10 },
-      { agent: 'codex-c', authOk: false },
-      { agent: 'claude-d', atLimit: true, retryAt: NOW + 3 * HOUR },
+      { agent: 'login-claude-b', fiveHourPercent: 10 },
+      { agent: 'login-codex-c', authOk: false },
+      { agent: 'login-claude-d', atLimit: true, retryAt: NOW + 3 * HOUR },
     ];
     const { view } = await draw(storeOf(...ROSTER), usage);
     const reasons = Object.fromEntries(
@@ -192,8 +192,8 @@ describe('the runtime tiles', () => {
 
   it('say "used" once on a runtime with usage windows, and never "at limit" on one that can be chosen', async () => {
     const { view } = await draw(storeOf(...ROSTER), [
-      { agent: 'claude-a', fiveHourPercent: 0, weeklyPercent: 0 },
-      { agent: 'codex-c', atLimit: true, retryAt: NOW - HOUR, fiveHourPercent: 100 },
+      { agent: 'login-claude-a', fiveHourPercent: 0, weeklyPercent: 0 },
+      { agent: 'login-codex-c', atLimit: true, retryAt: NOW - HOUR, fiveHourPercent: 100 },
     ]);
     expect(tile(view, 'claude-a').textContent).toContain('5h 0%');
     expect(tile(view, 'claude-a').textContent?.match(/used/g)).toHaveLength(1);
@@ -245,7 +245,7 @@ describe('the runtime tiles', () => {
         },
         { wrapper: 'codex-c', displayName: 'Codex C' },
       ),
-      [{ agent: 'codex-c', authOk: false }],
+      [{ agent: 'login-codex-c', authOk: false }],
     );
     expect(tiles(view).every(candidate => candidate.disabled)).toBe(true);
     expect(view.container.querySelectorAll('[data-runtime-blocked]')).toHaveLength(2);
@@ -269,7 +269,7 @@ describe('the runtime tiles', () => {
     expect(seen.chosen?.account.wrapper).toBe('codex-c');
     const before = tiles(view).map(candidate => candidate.dataset.runtimeTile);
 
-    await again([{ agent: 'codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }]);
+    await again([{ agent: 'login-codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }]);
 
     expect(
       tiles(view).map(candidate => candidate.dataset.runtimeTile),
@@ -288,7 +288,7 @@ describe('the runtime tiles', () => {
   it('leave the choice empty, not on a blocked runtime, when the last usable one runs out', async () => {
     const { seen, again } = await draw(storeOf({ wrapper: 'claude-a', displayName: 'Claude A' }), []);
     expect(seen.value).toBe('claude-a');
-    await again([{ agent: 'claude-a', authOk: false }]);
+    await again([{ agent: 'login-claude-a', authOk: false }]);
     expect(seen.value).toBe('');
     expect(seen.chosen).toBeNull();
     expect(seen.offered).toEqual([]);
@@ -307,8 +307,8 @@ describe('the runtime tiles', () => {
         },
       ),
       [
-        { agent: 'claude-a', atLimit: true, retryAt: NOW + 5 * HOUR },
-        { agent: 'codex-c', atLimit: true, retryAt: NOW + 2 * HOUR },
+        { agent: 'login-claude-a', atLimit: true, retryAt: NOW + 5 * HOUR },
+        { agent: 'login-codex-c', atLimit: true, retryAt: NOW + 2 * HOUR },
       ],
     );
     const lines = view.container.querySelectorAll('[data-runtime-none-can-start][role="status"]');
@@ -336,7 +336,7 @@ describe('the runtime tiles', () => {
 
   it('keep a runtime pickable on an old reading, with "Quota reading is old" in place of its figures', async () => {
     const usage: UsageAccountView[] = [
-      { agent: 'claude-a', atLimit: true, retryAt: NOW + 3 * HOUR, fiveHourPercent: 100 },
+      { agent: 'login-claude-a', atLimit: true, retryAt: NOW + 3 * HOUR, fiveHourPercent: 100 },
     ];
     const { view, seen } = await draw(storeOf(...ROSTER), usage, { usageAt: NOW - 20 * 60_000 });
     expect(tile(view, 'claude-a').disabled).toBe(false);
@@ -350,13 +350,13 @@ describe('the runtime tiles', () => {
     const failed = await draw(storeOf(...ROSTER), [], { usageAt: null });
     expect(tiles(failed.view).filter(candidate => !candidate.disabled)).toHaveLength(3);
     expect(failed.view.container.textContent).not.toContain('Quota reading');
-    const missing = await draw(storeOf(...ROSTER), [{ agent: 'codex-c', fiveHourPercent: 5 }]);
+    const missing = await draw(storeOf(...ROSTER), [{ agent: 'login-codex-c', fiveHourPercent: 5 }]);
     expect(tile(missing.view, 'claude-a').disabled).toBe(false);
     expect(tile(missing.view, 'claude-a').textContent).not.toContain('Quota reading');
   });
 
   it('let the clock alone unblock a tile: the reading ages, with no new read', async () => {
-    const usage: UsageAccountView[] = [{ agent: 'claude-a', atLimit: true, retryAt: NOW + 5 * HOUR }];
+    const usage: UsageAccountView[] = [{ agent: 'login-claude-a', atLimit: true, retryAt: NOW + 5 * HOUR }];
     const { view, seen, again } = await draw(storeOf(...ROSTER), usage);
     expect(tile(view, 'claude-a').disabled).toBe(true);
     expect(seen.value, 'the next usable one is chosen').toBe('codex-c');
@@ -367,7 +367,7 @@ describe('the runtime tiles', () => {
 
   it('draw nothing, order nothing and fill nothing until the first usage read has finished, then put the usable first', async () => {
     let told = 0;
-    const usage: UsageAccountView[] = [{ agent: 'claude-a', atLimit: true, retryAt: NOW + 5 * HOUR }];
+    const usage: UsageAccountView[] = [{ agent: 'login-claude-a', atLimit: true, retryAt: NOW + 5 * HOUR }];
     // The roster answers first (a store that already holds it): Usage has not, so nothing can be said of who is out of quota.
     const { view, seen, again } = await draw(storeOf(...ROSTER), [], {
       usageSettled: false,
@@ -405,7 +405,7 @@ describe('the runtime tiles', () => {
     await interact(() => tile(view, 'codex-c').click());
     expect(seen.value).toBe('codex-c');
 
-    await again([{ agent: 'codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }]);
+    await again([{ agent: 'login-codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }]);
     expect(tile(view, 'codex-c').disabled, 'the picked one greys in place').toBe(true);
     expect(seen.value, 'and Start is left to say "Choose a runtime first", not moved to another login').toBe('');
     expect(seen.chosen).toBeNull();

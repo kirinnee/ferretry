@@ -93,9 +93,8 @@ export function RuntimeTiles({ id, labelId, tiles, value, now, onChange }: Runti
             data-runtime-tile={option.wrapper}
             disabled={blocked !== null}
             key={option.wrapper}
-            onClick={() => {
-              if (!on) onChange(option.wrapper);
-            }}
+            // Pressed even when already on: a runtime that was filled in becomes the one the person chose.
+            onClick={() => onChange(option.wrapper)}
             onKeyDown={event => onKeyDown(event, option.wrapper)}
             ref={node => {
               if (node === null) buttons.current.delete(option.wrapper);

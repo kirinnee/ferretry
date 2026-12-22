@@ -33,7 +33,7 @@ const optionOf = (
 ): AccountPickerOption => {
   const options = accountPickerOptions(
     [pickerAccount({ wrapper: 'claude-a', ...account })],
-    quota === null ? [] : [{ agent: account.wrapper ?? 'claude-a', ...quota }],
+    quota === null ? [] : [{ agent: `login-${account.wrapper ?? 'claude-a'}`, ...quota }],
     null,
   );
   const [option] = options ?? [];

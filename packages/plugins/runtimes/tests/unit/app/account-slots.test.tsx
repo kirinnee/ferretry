@@ -10,6 +10,7 @@ import { type ComponentType, Suspense, useState } from 'react';
 import half from '../../../app/index.ts';
 import { RuntimesChanged } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
+import { UsageFeedViewSchema } from '@ferretry/plugin-usage/contract';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 import { openBox, optionsOpen } from '../support/select-box.ts';
@@ -41,7 +42,7 @@ const READS = {
   'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-a' }), runtimeView({ wrapper: 'codex-b' })),
   'GET /v1/logins': loginList(loginView('login-claude-a'), loginView('login-codex-b', 'needs_sign_in')),
 };
-const FEED = { stale: false, accounts: [{ agent: 'claude-a', fiveHourPercent: 42, fiveHourResetAt: 1 }] };
+const FEED = { stale: false, accounts: [{ agent: 'login-claude-a', fiveHourPercent: 42, fiveHourResetAt: 1 }] };
 
 /** Usage's own refusal, as the shell's client throws it, unsent, for a plugin that is off on this daemon. */
 const usageOff = (): Error =>
@@ -195,6 +196,38 @@ describe('the new-ferret account slot, Usage on', () => {
     const broken = await draw(panelFor(NEW_FERRET_ACCOUNT_SLOT, {}), { value: '', chosen: undefined });
     expect(broken.container.querySelector('input#agent-fallback')).not.toBeNull();
     expect(broken.container.querySelector('[role="alert"]')?.textContent).toContain('Type a runtime name instead');
+  });
+
+  it('draws pickable tiles after 3 seconds when Usage never answers: quota is optional', async () => {
+    const real = { set: globalThis.setTimeout };
+    const waiting: (() => void)[] = [];
+    globalThis.setTimeout = ((callback: () => void, delay?: number, ...rest: unknown[]) => {
+      if (delay !== 3_000) return (real.set as (...args: unknown[]) => unknown)(callback, delay, ...rest);
+      waiting.push(callback);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout;
+    try {
+      const page: Page = { value: '', chosen: undefined };
+      const view = await draw(
+        panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...READS, 'GET /v1/usage': () => new Promise(() => undefined) }),
+        page,
+      );
+      expect(tilesOf(view.container), 'while the first read is on its way nothing is drawn from nothing').toHaveLength(
+        0,
+      );
+      expect(page.value).toBe('');
+      expect(waiting).toHaveLength(1);
+      await interact(async () => waiting[0]?.());
+      await settle();
+      expect(tilesOf(view.container)).toHaveLength(2);
+      expect(page.value, 'and the first runtime is chosen').toBe('claude-a');
+      await interact(() =>
+        must(view.container.querySelector<HTMLElement>('[data-runtime-tile="codex-b"]'), 'codex').click(),
+      );
+      expect(page.value).toBe('codex-b');
+    } finally {
+      globalThis.setTimeout = real.set;
+    }
   });
 
   it('offers no health check on this page: starting a ferret asks nothing of the host beyond the stored verdicts', async () => {
@@ -421,5 +454,75 @@ describe('the move account slot on a page that keeps the chosen account in state
     expect(proposals).toBeGreaterThan(0);
     expect(proposals).toBeLessThan(6);
     expect(renders).toBeLessThan(20);
+  });
+});
+
+/**
+ * THE REAL WIRE SHAPE: the usage feed names each row by the LOGIN it measures (`UsageFeedViewSchema`), and a runtime has its own
+ * name and a login with another one, as on a real machine. Quota must reach the runtime through its login and nothing else.
+ */
+describe('quota reaches a runtime through its login', () => {
+  const HOUR = 3_600_000;
+  const login = (id: string) => ({ id, store: 'host' as const, status: 'ready' as const });
+  const machine = {
+    'GET /v1/runtimes': runtimeCatalog(
+      runtimeView({ wrapper: 'claude-default', credential: login('claude-work') }),
+      runtimeView({ wrapper: 'claude-review', credential: login('claude-work') }),
+      runtimeView({ wrapper: 'codex-default', credential: login('codex-you') }),
+      // A runtime named like somebody else's login: its quota is its OWN login's, never the one that shares its name.
+      runtimeView({ wrapper: 'codex-you', credential: login('codex-other') }),
+    ),
+    'GET /v1/logins': loginList(loginView('claude-work'), loginView('codex-you'), loginView('codex-other')),
+  };
+  const feed = (accounts: unknown[]) =>
+    UsageFeedViewSchema.parse({ stale: false, at: new Date().toISOString(), accounts });
+  const tile = (container: HTMLElement, wrapper: string): HTMLButtonElement =>
+    must(container.querySelector<HTMLButtonElement>(`[data-runtime-tile="${wrapper}"]`), wrapper);
+
+  it('greys both runtimes on a login that is out of quota, and shows another login’s figures on its own runtime', async () => {
+    const usage = feed([
+      { agent: 'claude-work', atLimit: true, retryAt: Date.now() + 3 * HOUR },
+      { agent: 'codex-you', fiveHourPercent: 10, weeklyPercent: 20 },
+    ]);
+    const page: Page = { value: '', chosen: undefined };
+    const view = await draw(panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...machine, 'GET /v1/usage': usage }), page);
+    for (const wrapper of ['claude-default', 'claude-review']) {
+      expect(tile(view.container, wrapper).disabled, wrapper).toBe(true);
+      expect(tile(view.container, wrapper).textContent, wrapper).toContain('Out of quota until');
+    }
+    // codex-default is on login codex-you: it shows that login's figures, once "used".
+    expect(tile(view.container, 'codex-default').disabled).toBe(false);
+    expect(tile(view.container, 'codex-default').textContent).toContain('5h 10%');
+    expect(tile(view.container, 'codex-default').textContent).toContain('wk 20% used');
+    // The runtime that is only NAMED codex-you is on login codex-other, which has no row: no quota words, still pickable.
+    expect(tile(view.container, 'codex-you').disabled).toBe(false);
+    expect(tile(view.container, 'codex-you').textContent).not.toContain('%');
+    expect(page.value, 'the first runtime that can start is chosen').toBe('codex-default');
+  });
+
+  it('blocks nothing on Move: a runtime at its limit is shown with its quota and can still be picked', async () => {
+    const usage = feed([{ agent: 'claude-work', atLimit: true, retryAt: Date.now() + 3 * HOUR, fiveHourPercent: 100 }]);
+    const page: Page = { value: '', chosen: undefined };
+    const view = await draw(panelFor(MOVE_ACCOUNT_SLOT, { ...machine, 'GET /v1/usage': usage }), page, {
+      harness: 'claude-code',
+    });
+    await openBox(view.container);
+    const rows = optionsOpen();
+    expect(rows).toHaveLength(2);
+    expect(
+      rows.some(row => row.getAttribute('aria-disabled') === 'true'),
+      'nothing is greyed by quota on Move',
+    ).toBe(false);
+    expect(
+      rows.some(row => row.textContent?.includes('5h 100%')),
+      'Move now shows quota',
+    ).toBe(true);
+    await interact(() =>
+      must(
+        rows.find(row => row.textContent?.includes('claude-default')),
+        'claude-default row',
+      ).click(),
+    );
+    expect(page.value).toBe('claude-default');
   });
 });

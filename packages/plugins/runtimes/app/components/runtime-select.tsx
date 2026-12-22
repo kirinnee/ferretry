@@ -75,7 +75,7 @@ export interface RuntimeSelectProps {
   readonly client: Pick<PluginClient, 'subscribe'>;
   /** The instant the quota readouts are judged against, in epoch milliseconds: the shell's clock, never this file's. */
   readonly now: number;
-  /** Usage's quota rows for this daemon, joined by wrapper (empty when Usage is off). */
+  /** Usage's quota rows for this daemon, joined by the login each runtime uses (empty when Usage is off). */
   readonly usage: readonly UsageAccountView[];
   /** When those rows were collected (epoch ms); `null` when unknown, stale or unread. Tiles are blocked by them only while fresh. */
   readonly usageAt?: number | null;
@@ -312,8 +312,10 @@ export function RuntimeSelect({
     }
     if (selected !== null) return;
     const next = suggested?.wrapper ?? '';
+    // A runtime a Launch button named is the person's own choice from the moment it is filled in.
+    if (tiles && next !== '' && hintedAccountOption(offered, preferred)?.wrapper === next) person.current = next;
     if (next !== value) onValueChange(next);
-  }, [offered, ready, tiles, selected, suggested, value, onValueChange]);
+  }, [offered, ready, tiles, selected, suggested, preferred, value, onValueChange]);
 
   useEffect(() => {
     onChosen(selected === null ? null : { account: selected });
