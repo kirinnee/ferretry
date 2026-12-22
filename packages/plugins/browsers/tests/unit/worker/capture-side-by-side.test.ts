@@ -49,6 +49,7 @@ function browser(count: number) {
         nodes: {
           backendNodeId: [1, 2, 3],
           attributes: [field ? [1, 2] : [], [], []],
+          nodeName: [-1, -1, -1],
           nodeValue: [-1, text === undefined ? -1 : 4, -1],
           inputValue: field ? { index: [0, 2], value: [3, 5] } : { index: [2], value: [5] },
         },
@@ -85,6 +86,8 @@ function browser(count: number) {
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
       if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 800, clientHeight: 600 } };
       if (method === 'Animation.getPlaybackRate') return { playbackRate: 1 };
+      if (method === 'DOM.resolveNode') return { object: { objectId: 'node' } };
+      if (method === 'Runtime.callFunctionOn') return { result: { objectId: 'covers', value: true } };
       if (method !== 'Page.captureScreenshot') return {};
       pictures.push(tab);
       return { data: JSON.stringify(now) };
@@ -267,7 +270,8 @@ describe('no picture leaves without a scan done after the page last changed', ()
           if (asked === step) {
             change(on);
             ended = false;
-            shot = tab === 0 && method === 'Page.captureScreenshot';
+            // The first one is thrown away: it only makes Chrome draw the cover.
+            shot = tab === 0 && method === 'Page.captureScreenshot' && on.pictures.length === 1;
           }
           asked += 1;
         });

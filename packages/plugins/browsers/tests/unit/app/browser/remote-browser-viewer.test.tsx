@@ -1502,7 +1502,9 @@ describe('RemoteBrowserViewer pictures that wait to be decoded', () => {
 
     // What was held is let go of; after that nothing is typed into or clicked on a page nobody can see
     expect(socket.inputs().map(input => ('type' in input ? input.type : input.kind))).toEqual(['keyDown', 'keyUp']);
-    expect(text(must(cover(renderer), 'the cover'))).toBe('The live picture stopped.Reload it');
+    expect(text(must(cover(renderer), 'the cover'))).toBe(
+      'The live picture stopped.The page keeps changing or does not answer, so it could not be checked for passwords.Reload it',
+    );
     expect(states.at(-1)).toBe('stopped');
     expect(surface(renderer)).toHaveLength(0);
     // The picture that was still being decoded is older than the word, and an old image loading late paints nothing

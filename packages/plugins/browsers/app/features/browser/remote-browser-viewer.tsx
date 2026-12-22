@@ -925,6 +925,9 @@ export function RemoteBrowserViewer({
           <p role="status" className="mb-0 mt-3 text-ui font-medium text-fg">
             The live picture stopped.
           </p>
+          <p className="mb-0 mt-1 text-ui text-muted">
+            The page keeps changing or does not answer, so it could not be checked for passwords.
+          </p>
           {onReloadPicture !== undefined && (
             <button
               type="button"

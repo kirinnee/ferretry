@@ -11,6 +11,8 @@ export const secretAttribute = (name: string, value: string): boolean =>
       .some(hint => SECRET_HINTS.includes(hint)));
 
 export interface InsertedNode {
+  readonly nodeType?: number;
+  readonly nodeValue?: string;
   readonly nodeId?: number;
   readonly backendNodeId?: number;
   readonly childNodeCount?: number;
@@ -45,6 +47,8 @@ export interface InsertedBlocksPorts {
   readonly needless: () => boolean;
   /** Where every read that has not answered yet is waited for. */
   readonly reads: Set<Promise<void>>;
+  /** What a read found, for whoever looks for more than fields. */
+  readonly read?: (node: InsertedNode) => void;
 }
 
 /**
@@ -131,6 +135,7 @@ export class InsertedBlocks {
   ): Promise<void> {
     try {
       const { node } = await this.ports.session.send('DOM.describeNode', { ...named, depth: -1, pierce: true });
+      this.ports.read?.(node);
       if (holdsSecretField(node)) this.ports.secretSeen();
       // Emptied before the read: what it held is unknown.
       else if ((node.childNodeCount ?? 0) < block.most) this.ports.unknown();

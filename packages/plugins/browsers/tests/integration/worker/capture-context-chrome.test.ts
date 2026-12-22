@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
 import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
-import { REAL_WORKER } from '../../support/process-workers.ts';
+import { type ProcessWorkers, REAL_WORKER } from '../../support/process-workers.ts';
+import { waitFor } from '../../support/wait-for.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
 const VALUE = 'synthetic-related-native-482913';
@@ -14,6 +15,7 @@ let ORIGIN = '';
 let root: string;
 let context: BrowserContext;
 let client: BrowserWorkerClient;
+let workers: ProcessWorkers;
 let site: ReturnType<typeof Bun.serve>;
 let target: Page;
 let source: Page;
@@ -59,8 +61,9 @@ beforeEach(async () => {
   await target.goto(`${ORIGIN}/target`);
   source = await context.newPage();
   await source.goto(`${ORIGIN}/source`);
+  workers = REAL_WORKER();
   client = await BrowserWorkerClient.connect({
-    start: REAL_WORKER().start,
+    start: workers.start,
     clock: wallClock(),
     endpoint: `http://127.0.0.1:${cdp}`,
     stageDirectory: join(root, 'stage'),
@@ -137,7 +140,25 @@ it('first screenshot discovers another tab before painting an echoed value', asy
     return count;
   }, result.screenshotBase64);
   expect(magenta).toBe(0);
-}, 15_000);
+
+  // The worker dies in the middle of a picture: what it put on the page ends by itself.
+  const covers = () => source.evaluate(() => document.getAnimations().length);
+  const covered = source.evaluate(
+    () =>
+      new Promise<void>(resolve => {
+        const look = () => (document.getAnimations().length > 0 ? resolve() : void setTimeout(look, 0));
+        look();
+      }),
+  );
+  const sourceId = (await client.location()).pages.find(page => page.url.endsWith('/source'))?.id ?? '';
+  const cut = client.screenshot(sourceId).catch(() => 'cut');
+  await covered;
+  workers.crash(0);
+  expect(await covers()).toBe(1);
+  expect(await cut).toBe('cut');
+  await waitFor(async () => (await covers()) === 0, 'the end of the cover');
+  expect(await source.evaluate(() => getComputedStyle(document.querySelector('#secret') as Element).opacity)).toBe('1');
+}, 30_000);
 
 it('clean native frames take one selector scan per page, no snapshots and no renderer freeze', async () => {
   await source.close();

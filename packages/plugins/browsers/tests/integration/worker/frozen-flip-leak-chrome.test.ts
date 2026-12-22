@@ -9,6 +9,7 @@ import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 import { waitFor } from '../../support/wait-for.ts';
+import { DURING, coverPage, lettersIn } from '../../support/cover-cases.ts';
 
 /**
  * REPRO (security review of PR 2738): the FROZEN (masked-screenshot) live-view path can send a native picture of a
@@ -81,7 +82,7 @@ beforeAll(async () => {
     hostname: '127.0.0.1',
     port: 0,
     fetch: r =>
-      new Response(`<!doctype html><title>p</title>${pages[new URL(r.url).pathname] ?? ''}`, {
+      new Response(`<!doctype html><title>p</title>${pages[new URL(r.url).pathname] ?? coverPage(new URL(r.url))}`, {
         headers: { 'content-type': 'text/html' },
       }),
   });
@@ -137,6 +138,8 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
   const plain = await own.newPage();
   await plain.goto(`http://127.0.0.1:${site.port}/plain`);
   let flipAt: 'screenshot' | undefined;
+  /** What the page being pictured does while its picture is taken (tests/support/cover-cases.ts). */
+  let during: { page: Page; go: string; back: string } | undefined;
   const sessions = new Map<Page, CDPSession>();
   const capture = new BrowserCapture(
     async page => {
@@ -151,6 +154,12 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
               await send('Runtime.evaluate', {
                 expression: `f.value=${JSON.stringify(SECRET)};f.type='password'`,
               });
+            }
+            if (method === 'Page.captureScreenshot' && during?.page === page) {
+              await send('Runtime.evaluate', { expression: during.go, awaitPromise: true });
+              const shot = await send(method, params);
+              await send('Runtime.evaluate', { expression: during.back, awaitPromise: true });
+              return shot;
             }
             return await send(method, params);
           },
@@ -175,6 +184,39 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
       /changed during capture/u,
     );
     expect(flipAt).toBeUndefined(); // the flip really ran between the scan and the picture
+    for (const [name, { go, back, sent, options }] of Object.entries(DURING)) {
+      const page = await own.newPage();
+      await page.goto(`http://127.0.0.1:${site.port}/cover?${encodeURIComponent(name)}`, { waitUntil: 'load' });
+      // The letters are on the page (a frame of another site draws them a little after the load).
+      if (!name.includes('comes') && !name.includes('dots'))
+        await waitFor(
+          async () => (await lettersIn(decoder, (await page.screenshot()).toString('base64'))) > 0,
+          `the letters of: ${name}`,
+        );
+      during = { page, go, back };
+      const pictures = {
+        picture: async () => (await capture.screenshot(page, options ?? {})).base64,
+        live: async () => await capture.frame(page, ''),
+      };
+      for (const [kind, take] of Object.entries(pictures)) {
+        const taken = await take().catch((error: unknown) => {
+          expect(String(error), `${name}, ${kind}`).toMatch(/withheld|changed during/u);
+          return undefined;
+        });
+        const letters = taken === undefined ? 0 : await lettersIn(decoder, taken);
+        console.info(
+          `cover: ${name}, ${kind}: ${taken === undefined ? 'withheld' : 'sent'}, ${String(letters)} letter pixels`,
+        );
+        expect(letters, `${name}, ${kind}`).toBe(0);
+        expect(taken !== undefined, `${name}, ${kind}: sent`).toBe(sent === 'next' ? kind === 'live' : sent);
+        expect(
+          await page.evaluate(() => document.getAnimations().filter(each => !(each instanceof CSSAnimation)).length),
+          `${name}: left on the page`,
+        ).toBe(0);
+      }
+      during = undefined;
+      await page.close();
+    }
   } finally {
     await own.close();
   }

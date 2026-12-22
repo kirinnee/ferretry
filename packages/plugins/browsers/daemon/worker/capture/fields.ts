@@ -11,7 +11,11 @@ export interface CaptureRect {
 export interface CaptureScan {
   readonly rects: readonly CaptureRect[];
   readonly filled: boolean;
+  /** What {@link rects} measures, as nodes of the page's own document: a cover on them stays right when they move. */
+  readonly hides: readonly number[];
 }
+/** The elements that show another document. */
+const FRAMES = new Set(['IFRAME', 'FRAME', 'FENCEDFRAME', 'OBJECT', 'EMBED']);
 const HINTS = new Set(['current-password', 'new-password', 'one-time-code']);
 const MAX_NODES = 200_000;
 const MAX_RECTS = 2048;
@@ -120,7 +124,9 @@ export class CaptureFields {
     const sessions = await this.frameSessions();
     const main = sessions[0];
     const rects: CaptureRect[] = [];
-    const textBoxes: { text: string; rect: CaptureRect }[] = [];
+    const textBoxes: { text: string; rect: CaptureRect; node: number }[] = [];
+    const fieldNodes: number[] = [];
+    const frameNodes: number[] = [];
     const childTexts: string[] = [];
     let filled = false;
     let childSensitive = false;
@@ -151,12 +157,14 @@ export class CaptureFields {
           for (let i = 0; i < attributes.length; i += 2)
             attrs.set(word(attributes[i]).toLowerCase(), word(attributes[i + 1]));
           const key = `${frameId}:${nodeId}`;
+          const own = session === main && document === snapshot.documents[0];
+          if (own && FRAMES.has(word(nodes.nodeName?.[at]).toUpperCase())) frameNodes.push(nodeId);
           const value = inputs.get(at) ?? '';
           /** Kept with its place, and compared with the known values only once every page is read: another page may hold them. */
           const shows = (text: string): void => {
             const box = layout.get(at);
             if (text === '' || box === undefined) return;
-            if (session !== main || document !== snapshot.documents[0]) {
+            if (!own) {
               childTexts.push(text);
               return;
             }
@@ -165,6 +173,7 @@ export class CaptureFields {
               throw new Error('a private text box could not be measured');
             textBoxes.push({
               text,
+              node: nodeId,
               rect: { x: x - (document.scrollOffsetX ?? 0), y: y - (document.scrollOffsetY ?? 0), w, h },
             });
           };
@@ -188,9 +197,10 @@ export class CaptureFields {
             if (value) this.protection.mark();
           }
           if (value !== '') filled = true;
+          if (own) fieldNodes.push(nodeId);
           if (!document.layout.nodeIndex.includes(at)) continue;
           // Mask a whole child frame. Its transform, borders and nested frames cannot leave a sliver of a field exposed.
-          if (session !== main || document !== snapshot.documents[0]) {
+          if (!own) {
             childSensitive = true;
             continue;
           }
@@ -213,15 +223,16 @@ export class CaptureFields {
       }
     }
     const values = this.contextValues;
+    const echoes = () => textBoxes.filter(box => values.text(box.text) !== box.text);
+    const framed = () => childSensitive || childTexts.some(text => values.text(text) !== text);
     return {
       filled,
+      get hides() {
+        return [...fieldNodes, ...echoes().map(box => box.node), ...(framed() ? frameNodes : [])];
+      },
       // Resolve echoes only AFTER every related page has contributed its native values.
       get rects() {
-        const masked = [
-          ...rects,
-          ...textBoxes.filter(box => values.text(box.text) !== box.text).map(box => box.rect),
-          ...(childSensitive || childTexts.some(text => values.text(text) !== text) ? childRects : []),
-        ];
+        const masked = [...rects, ...echoes().map(box => box.rect), ...(framed() ? childRects : [])];
         if (masked.length > MAX_RECTS) throw new Error('this page has too many sensitive fields to capture');
         return masked;
       },
