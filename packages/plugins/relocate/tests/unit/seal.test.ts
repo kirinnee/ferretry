@@ -4,6 +4,9 @@ import { FERRET } from '../support/fake-ferrets.ts';
 import { crypto, newIdentity, openOffer } from '../support/identity.ts';
 import { openBundle } from '../support/open-bundle.ts';
 import { world } from '../support/world.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 const refusal = async (promise: Promise<unknown>) =>
   await promise.then(

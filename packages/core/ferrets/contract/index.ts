@@ -35,6 +35,7 @@ export * from './which-harness.ts';
 export * from './kinds.ts';
 export * from './launch-origin.ts';
 export * from './live-read.ts';
+export * from './file-save.ts';
 export * from './media-bytes.ts';
 export * from './transcript-bytes.ts';
 export * from './port.ts';

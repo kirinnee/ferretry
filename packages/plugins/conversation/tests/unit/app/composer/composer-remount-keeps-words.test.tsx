@@ -10,6 +10,7 @@
  * The rule tested here: whatever is in the box when a composer goes is what the next composer for that session starts
  * with, however soon it comes back, and a Send in the new box sends exactly those words.
  */
+import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readLiveDocument, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, must, runAsync } from '@ferretry/app/testing';
@@ -58,7 +59,7 @@ class MemoryStorage implements DraftStorage {
 
 const settle = async (): Promise<void> =>
   await runAsync(async () => {
-    for (let index = 0; index < 40; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let index = 0; index < 40; index += 1) await nextTurn();
   });
 
 /** No signal: the shared draft's stream opens and never says anything, so only this device can keep the words. */
@@ -233,6 +234,8 @@ class Machine {
   }
 }
 
+const clock = pageClock();
+
 describe('the composer drawn again right after a key (F8188)', () => {
   test('the words typed just before it went are in the new box', async () => {
     // Arrange — no signal; the person types, and the chat redraws its composer before the 400 ms save.
@@ -258,7 +261,7 @@ describe('the composer drawn again right after a key (F8188)', () => {
     const first = await draw();
     expect(first.shown()).toBe('.');
     await first.type('x');
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await clock.wait(600);
     expect(drafts.load(scope)).toBe('.x');
 
     // Act — the words typed now, then the redraw inside 400 ms, then Send in the new box.
@@ -312,7 +315,7 @@ describe('the composer drawn again right after a key (F8188)', () => {
     // Act — the person types; the refusal re-reads the whole draft (the reconnect waits a second).
     await box.type(' and my words');
     await runAsync(async () => {
-      await new Promise(resolve => setTimeout(resolve, 1_500));
+      await clock.wait(1_500);
     });
     await settle();
 
@@ -335,7 +338,7 @@ describe('the composer drawn again right after a key (F8188)', () => {
     // Act — the person types on; the next stream comes a second later.
     await box.type(' and my words');
     await runAsync(async () => {
-      await new Promise(resolve => setTimeout(resolve, 1_500));
+      await clock.wait(1_500);
     });
     await settle();
 

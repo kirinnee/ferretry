@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { MAX_CONFIG_ISSUES } from '../../../host/config/check.ts';
-import { CONFIG_FILE_MAX_BYTES } from '@ferretry/std/yaml';
+import { CONFIG_FILE_MAX_BYTES, configTextTooLarge } from '@ferretry/std/yaml';
 import { mcpReviewShapes, sweepTextOf } from '../../unit/host-config/real-schemas.ts';
 import { everyDoor, KINDS, type Measure } from '../../unit/host-config/real-schema-doors.ts';
 
@@ -45,6 +45,9 @@ describe('every declared kind, its own schema, wrong values at the size cap: eve
     test(
       `T-0032 T-0033 T-0034 ${kind.path} (${label}): reload, read, validate and write each under ${BOUND_MS} ms`,
       async () => {
+        // The sweep text really is at the cap (the unit tier checks the same at a small size).
+        expect(configTextTooLarge(text)).toBe(false);
+        expect(text.length).toBeGreaterThan(CONFIG_FILE_MAX_BYTES - 1024);
         await everyDoor(kind, text, measure);
       },
       TEST_TIMEOUT_MS,

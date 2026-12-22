@@ -3,8 +3,8 @@
  * both (shared, debounced) and what each says while reading, when the read failed and when the topic holds nothing.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
@@ -180,7 +180,22 @@ const fake = (answer: () => Promise<unknown>): Fake => {
   });
 };
 
-const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+/** The page's timers are a manual clock in every test of this file: `pause(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let pageClock: ManualClock | null = null;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
+afterEach(() => {
+  pageClock?.restore();
+  pageClock = null;
+});
+const pause = async (ms: number): Promise<void> => {
+  await new Promise<void>(resolve => setImmediate(resolve));
+  for (let left = ms; left > 0; left -= 20) {
+    pageClock?.advance(Math.min(20, left));
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+};
 const settle = async (): Promise<void> => {
   for (let turn = 0; turn < 10; turn += 1) await interact(() => pause(0));
 };

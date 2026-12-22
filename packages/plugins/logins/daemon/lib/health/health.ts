@@ -48,6 +48,14 @@ const READ_DEADLINE_MS = 25_000;
 /** Refreshes running at once, machine-wide. */
 const MAX_CONCURRENT_REFRESHES = 2;
 
+/** A login whose renewal is a person's step and whose expiry is known: what asking ahead (W1-21) reads. */
+export interface ExpiringLogin {
+  readonly id: string;
+  readonly harness: HarnessKind;
+  /** When its access token expires (epoch ms). */
+  readonly expiresAt: number;
+}
+
 /** One login the job may read. */
 export interface HealthLogin {
   readonly id: string;
@@ -64,11 +72,11 @@ export interface HealthReading {
 }
 
 /**
- * A group of renewals that runs AFTER the agent logins in the same pass (the refresher's order: agent logins, then tools, then
- * MCP servers). The slot exists so Tools (part B) and the MCP gateway add a group, not a second loop; it must never throw.
+ * A group that runs AFTER the agent logins in the same pass (the refresher's order: agent logins, then tools, then MCP servers, then
+ * asking ahead about whatever needs a person, W1-21). The slot exists so each adds a group, not a second loop; it must never throw.
  */
 export interface RenewalGroup {
-  readonly id: 'tools' | 'mcp-servers';
+  readonly id: 'tools' | 'mcp-servers' | 'ask-ahead';
   pass(signal: AbortSignal): Promise<void>;
 }
 
@@ -142,6 +150,8 @@ export class LoginHealth {
     string,
     { readonly expiresAt: number; readonly seenAt: number; readonly exact: boolean }
   >();
+  /** Logins whose renewal needs a person (no refresh of the harness's own that runs without one), by id, with their last known expiry. */
+  readonly #expiring = new Map<string, ExpiringLogin>();
   /** The held document was PRESENT but could not be read: it is never written over (the first warning is the only one). */
   #unreadable = false;
 
@@ -190,6 +200,20 @@ export class LoginHealth {
       ...(entry.ended === undefined ? {} : { ended: wireEnded(entry.ended) }),
       ...(renewal === undefined ? {} : { renewal }),
     };
+  }
+
+  /**
+   * The logins that will need a person (a harness with no quiet renewal: Claude) and whose expiry is known, whether or not a renewal is
+   * due yet: asking ahead (W1-21) starts 30 minutes before the expiry, well before the renewal's own due time. A login a live ferret is
+   * on is left out (a running Claude renews its own login), and so is one whose roster cannot be read (the next pass asks again).
+   */
+  async needsYouSoon(): Promise<readonly ExpiringLogin[]> {
+    const found: ExpiringLogin[] = [];
+    for (const login of [...this.#expiring.values()].toSorted((a, b) => a.expiresAt - b.expiresAt)) {
+      const asked = await this.#within(() => this.ports.liveFerrets(login.id), PORT_DEADLINE_MS).catch(() => undefined);
+      if (asked !== undefined && !asked.timedOut && asked.value === 0) found.push(login);
+    }
+    return found;
   }
 
   /** Refreshes now running, for the machine-wide cap and for tests. */
@@ -328,6 +352,7 @@ export class LoginHealth {
     this.#lastRead.delete(id);
     this.#renewals.delete(id);
     this.#tokens.delete(id);
+    this.#expiring.delete(id);
   }
 
   /** Reads one login, applies the step, and (a pass only) may start an idle Codex renewal: whether it did, and what was read. */
@@ -341,6 +366,8 @@ export class LoginHealth {
     const prev = this.#held?.[login.id];
     const step = observe(prev, reading?.observation ?? { kind: 'unknown' }, this.options.clock.nowMs());
     await this.#apply(login.id, step.entry, step.changed, step.effect);
+    // A login that ended has no expiry to ask ahead about; one whose read failed or said nothing keeps what was known.
+    if (reading?.observation.kind === 'ended') this.#expiring.delete(login.id);
     if (!mayRefresh || reading === undefined || reading.observation.kind !== 'alive')
       return { started: false, reading };
     return { started: await this.#renewAhead(login, reading, generation), reading };
@@ -466,6 +493,7 @@ export class LoginHealth {
    */
   async #renewAhead(login: HealthLogin, reading: HealthReading, generation: number): Promise<boolean> {
     const dueAt = this.#schedule(login, reading, this.options.clock.nowMs());
+    this.#trackExpiry(login, reading);
     if (dueAt === undefined || this.options.clock.nowMs() < dueAt) return false;
     const live = async (): Promise<boolean> => {
       // "Maybe a ferret is on it" is a no: a roster that cannot be read, or not in time, never starts a renewal.
@@ -517,6 +545,12 @@ export class LoginHealth {
       })
       .catch(() => undefined);
     return true;
+  }
+
+  /** Remembers a login that needs a person (not Codex) and its expiry, for asking ahead; a login with no readable expiry is forgotten. */
+  #trackExpiry(login: HealthLogin, reading: HealthReading): void {
+    if (isKind(login.harness, 'codex') || reading.expiresAt === undefined) this.#expiring.delete(login.id);
+    else this.#expiring.set(login.id, { id: login.id, harness: login.harness, expiresAt: reading.expiresAt });
   }
 
   /** Keeps what a renewal came to: the last result, and the back-off after one that moved nothing or failed. Name-only warning. */

@@ -989,7 +989,7 @@ const MAX_AGENDA_CONFIRMS_PATH_LENGTH = 256;
 const MAX_AGENDA_CONFIRMS_CHANGES = 12;
 
 /**
- * THE HELD CONFIGURATION CHANGE an item asks the owner to confirm (`fy agenda add --confirms <file>`):
+ * 4.x only (5.0 answers 410). THE HELD CONFIGURATION CHANGE an item asked the owner to confirm (`--confirms`):
  * the file, the digest of the held edit (its etag, so Allow confirms exactly the change the task
  * shows and never a later one), and each loosening in the daemon's words. `restated` is set when the
  * held edit changed after the item was raised and the task was re-armed with the new one.
@@ -1688,7 +1688,7 @@ const AddAgendaRequestSchema = z.strictObject({
   /** The ferret asked for the phone to buzz for this notice; only a notice can ask. */
   ping: z.literal(true).optional(),
   /**
-   * The configuration file whose HELD change this item asks the owner to confirm (`--confirms`). The daemon
+   * 4.x only (5.0 answers 410). The configuration file whose HELD change this item asks the owner to confirm (`--confirms`). The daemon
    * records the held edit's digest and words and writes the task's ask and answers; refused when the file has
    * no held change.
    */

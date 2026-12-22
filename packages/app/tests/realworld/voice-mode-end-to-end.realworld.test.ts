@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright-core';
 import { chatUrl } from './bad-network/chat.ts';
 import { startWorld, type World } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
 
 const MODELS = process.env.FY_VOICE_E2E_MODELS ?? '';
 const shots = process.env.FY_VOICE_E2E_SHOTS_DIR ?? '';
@@ -98,6 +99,7 @@ describe.skipIf(MODELS === '' || DAEMON === '')('voice mode end to end', () => {
     await page.evaluate(fragment => {
       window.location.hash = fragment;
     }, target.fragment);
+    await pageSettled(page);
     await page.getByRole('button', { name: 'Connect' }).click();
     const offer = page.locator('[data-first-passkey-offer]');
     await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });

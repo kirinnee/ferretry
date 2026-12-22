@@ -245,7 +245,10 @@ const doneListener = () => {
   );
   return { heard, plugin };
 };
-const settle = async () => await new Promise(resolve => setTimeout(resolve, 20));
+/** A few turns of the event loop: the hook is told from a later turn, never a real wait. */
+const settle = async () => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+};
 
 describe('signal done tells `ferret.done` once per launch', () => {
   test('a done is told with the ferret and its own words', async () => {

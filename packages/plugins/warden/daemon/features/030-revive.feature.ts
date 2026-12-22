@@ -20,6 +20,7 @@ function register({
   machineNotices,
   bootRecovery,
   automaticResume,
+  pulse,
   late,
 }: Pick<
   WardenContext,
@@ -32,7 +33,8 @@ function register({
   | 'machineNotices'
   | 'bootRecovery'
   | 'automaticResume'
-> & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove'> }) {
+  | 'pulse'
+> & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove' | 'outage'> }) {
   // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
   // the session journal said is now Ferrets' own `FerretSummary.cause`, read back as that one event (`reviveEventsOf`).
@@ -42,7 +44,8 @@ function register({
       read: async ferret => reviveEventsOf(await ferrets.get(ferret as FerretId)),
       emit: async (ferret, type, data) => kernel.log.info(type, { ferret, ...scalars(data) }),
     },
-    resume: automaticResume,
+    // A resume that finished is a step of the sweep, and the wave gap is a wait announced before it begins (`lib/sweep-watch.ts`).
+    resume: pulse.completing(automaticResume),
     // Ferrets owns the runner and refuses a resume it cannot start; there is no separate tmux server to wait for.
     tmuxReady: async () => true,
     // The machine's restart, told from a crash by the boot id each of the ferret's own cause lines carries (Ferrets' read).
@@ -70,7 +73,9 @@ function register({
         ['boot-recovery'],
       );
     },
-    startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
+    // Machine load, or the internet is known to be down (the shared verdict, read synchronously: asked before every ferret).
+    startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true || late.outage.offlineKnown(),
+    startsHeldWhy: () => (late.outage.offlineKnown() ? 'the internet is down' : 'machine load holds starts'),
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await late.facts.facts(), login),
     cutCommand: async id => await readCutProgram(conversation, kernel, id),
@@ -88,10 +93,13 @@ function register({
     // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or
     // unable to say, is no: the revive then does nothing, as a hold that cannot be checked is a hold.
     autoResume: async () => await host.runtimes?.()?.autoResume(),
-    sleep: async ms =>
+    sleep: async ms => {
+      pulse.wait(ms);
       await new Promise<void>(resolve => {
         kernel.clock.after(milliseconds(ms), resolve);
-      }),
+      });
+      pulse.step();
+    },
     notifyOwner: async notice => {
       // The breaker's one notice lands on the ferret that tripped it, as a plain notification (today's); a ferret left
       // dead at the hourly cap gets the same kind of notice, one per ferret per hour.

@@ -54,7 +54,7 @@ afterEach(async () => {
 
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 

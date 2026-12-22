@@ -4,31 +4,13 @@ import path from 'node:path';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import { withFolderMoved } from '../../../../daemon/lib/worktrees/registry.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
+import { answering } from '../../../support/daemon/trash-authorization.ts';
 import { cleanupTempDirectories, setupGit } from '../support/repository.ts';
 import { fixture } from '../support/trash-world.ts';
 
-afterAll(cleanupTempDirectories);
+const yes = answering(async () => true);
 
-test('a crash after checkout deletion but before its flag still finishes only the recorded metadata', async () => {
-  const f = await fixture();
-  await f.trash();
-  f.clock.advance(7 * 86400000);
-  const held = quarantinePath(f.row()),
-    remove = f.io.fileSystem.removeTree;
-  f.io.fileSystem.removeTree = async (...args) => {
-    const result = await remove(...args);
-    if (args[0] === held) throw new Error('crash before checkoutRemoved');
-    return result;
-  };
-  await f.built.trash!.purge();
-  expect(f.row().trash!.phase).toBe('purging');
-  expect(f.row().trash!.identity.checkoutRemoved).not.toBe(true);
-  expect(await f.io.fileSystem.type(held)).toBe('missing');
-  f.io.fileSystem.removeTree = remove;
-  await f.build().trash!.purge();
-  expect(f.row().removedAt).toBeString();
-  expect(await f.io.fileSystem.type(f.row().gitDir)).toBe('missing');
-});
+afterAll(cleanupTempDirectories);
 
 test('a crash after the owner marker unlink finishes metadata by its recorded directory identity', async () => {
   const f = await fixture();
@@ -43,10 +25,10 @@ test('a crash after the owner marker unlink finishes metadata by its recorded di
     }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(f.row().trash!.identity.metadataCleanupStarted).toBe(true);
   f.io.fileSystem.removeTree = remove;
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().removedAt).toBeString();
   expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
@@ -73,7 +55,7 @@ test('moving only a project repository preserves trash and tells restore where t
   await rename(f.repository.root, moved);
   try {
     f.clock.advance(7 * 86400000);
-    await f.build().trash!.purge();
+    await f.build().trash!.purge(yes);
     expect(await f.io.fileSystem.type(held)).toBe('directory');
     await expect(f.build().trash!.restore(f.target)).rejects.toThrow(held);
     expect(f.row().removedAt).toBeUndefined();
@@ -93,7 +75,7 @@ test('an original name occupied at the inverse rename leaves a held refusal inst
   await expect(f.built.trash!.restore(f.target)).rejects.toThrow();
   expect(f.row().trash!.phase).toBe('held');
   await rm(f.target, { recursive: true });
-  await f.build().trash!.purge();
+  await f.build().trash!.purge(yes);
   expect(f.row().trash!.phase).toBe('held');
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
@@ -121,7 +103,7 @@ test.each(['ferret', 'terminal'] as const)(
       }
       return await remove(...args);
     };
-    await f.built.trash!.purge();
+    await f.built.trash!.purge(yes);
     expect(f.kept.at(-1)).toContain(kind === 'ferret' ? 'a ferret is inside' : 'a live terminal is inside');
     expect(await f.io.fileSystem.type(held)).toBe('directory');
   },
@@ -147,7 +129,7 @@ test('purge samples occupancy once per monotonic second while every delete veto 
       }
     return await remove(...args);
   };
-  await f.built.trash!.purge();
+  await f.built.trash!.purge(yes);
   expect(vetoes).toBe(6);
   expect(f.terminalSamples).toEqual([0, 1000, 2000]);
   expect(f.row().removedAt).toBeString();

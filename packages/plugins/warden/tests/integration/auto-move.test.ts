@@ -504,6 +504,92 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     should(w.ferrets.moves).eql([]);
   });
 
+  describe('with background jobs the agent left running', () => {
+    const JOB = { pid: 4242, command: 'bun run dev', age: '3m' };
+    const worldWithJobs = (forceStopBackground: boolean) => {
+      const w = world({
+        held: false,
+        config: { enabled: true, autoMove: { enabled: true, when: ['rate_limited'], forceStopBackground } },
+      });
+      return w;
+    };
+    const approveFirst = async (w: ReturnType<typeof world>) => {
+      await w.sweep();
+      const [asked] = await w.proposals();
+      return await w.approve(asked!.ref).then(
+        () => undefined,
+        (error: Error) => error,
+      );
+    };
+
+    it('should not move it, and stop nothing, when the owner has not allowed stopping jobs, naming the jobs', async () => {
+      const w = worldWithJobs(false);
+      w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
+
+      const refusal = await approveFirst(w);
+
+      should(refusal?.message).containEql('background jobs are still running');
+      should(refusal?.message).containEql('pid 4242 (bun)');
+      should(w.ferrets.moves).eql([]);
+    });
+
+    it('GAP: should hold for the jobs, naming them and stopping nothing, even when the owner turned force-stop on', async () => {
+      // A forced stop of the agent's jobs is not built (it needs a verified-identity signal adapter): the setting stays,
+      // and the Warden holds exactly as when stopping is not allowed.
+      const w = worldWithJobs(true);
+      w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
+
+      const refusal = await approveFirst(w);
+
+      should(refusal?.message).containEql('background jobs are still running');
+      should(refusal?.message).containEql('pid 4242 (bun)');
+      should(refusal?.message).containEql("The Warden does not stop a ferret's background jobs yet");
+      should(refusal?.message).containEql('Approve it again once they have ended.');
+      should(w.ferrets.moves).eql([]);
+      should('stopBackgroundJobs' in w.ferrets).be.false();
+    });
+
+    it("should reach the move's own gate when the job read is rejected: its decision (here: go) controls the result", async () => {
+      const w = worldWithJobs(true);
+      w.ferrets.unreadableJobs = new Error('the pane could not be read');
+
+      const refusal = await approveFirst(w);
+
+      should(refusal).be.undefined();
+      should(w.ferrets.moves).have.length(1);
+    });
+
+    it("should reach the move's own gate when the job read is rejected: its refusal (here: no) controls the result", async () => {
+      const w = worldWithJobs(true);
+      w.ferrets.unreadableJobs = new Error('the pane could not be read');
+      w.ferrets.refusal = 'its safety check refused: a tool call is still running';
+
+      const refusal = await approveFirst(w);
+
+      should(refusal?.message).containEql('a tool call is still running');
+      should(refusal?.message).not.containEql('could not be read');
+    });
+
+    it("should reach the move's own gate when Ferrets publishes no job read at all", async () => {
+      const w = worldWithJobs(true);
+      (w.ferrets as { backgroundJobs?: unknown }).backgroundJobs = undefined;
+
+      const refusal = await approveFirst(w);
+
+      should(refusal).be.undefined();
+      should(w.ferrets.moves).have.length(1);
+    });
+
+    it('should move a ferret with no jobs exactly as before', async () => {
+      const w = worldWithJobs(true);
+
+      const refusal = await approveFirst(w);
+
+      should(refusal).be.undefined();
+      should(w.ferrets.moves).have.length(1);
+    });
+  });
+
   it("should say Ferrets' own refusal when the approved move does not take, and never force it", async () => {
     // Arrange: a background job in flight is the move's own refusal.
     const w = world({ held: false });

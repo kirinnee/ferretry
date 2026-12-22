@@ -1,10 +1,18 @@
-import { describe, expect, it } from 'bun:test';
-import { render, run, runAsync } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installManualClock, type ManualClock, render, run, runAsync } from '@ferretry/app/testing';
 import { useSettledBusy } from '../../../../app/features/browser/use-settled-busy.ts';
 
-/** Short delays on the page's own timers, so the suite waits real milliseconds, not today's fake clock. */
+/** The hook's timers run on the manual clock: `wait` moves it, so no test waits for real. */
 const SHOW_MS = 40;
 const HIDE_MS = 90;
+let clock: ManualClock | null = null;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
 
 const Probe = ({ busy, onValue }: { busy: boolean; onValue: (shown: boolean) => void }) => {
   onValue(useSettledBusy(busy, SHOW_MS, HIDE_MS));
@@ -13,7 +21,8 @@ const Probe = ({ busy, onValue }: { busy: boolean; onValue: (shown: boolean) => 
 
 const wait = async (milliseconds: number): Promise<void> => {
   await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, milliseconds));
+    clock?.advance(milliseconds);
+    await new Promise<void>(resolve => setImmediate(resolve));
   });
 };
 

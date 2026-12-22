@@ -1,15 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import { CORE, FakeTransport, inventoryOf, json } from './fixtures.ts';
+import { holdPageTime } from '../../support/page-time.ts';
 
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, what: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`waited 2000 ms for ${what}`);
-    await wait(2);
-  }
-};
+const { wait, until } = holdPageTime();
 
 /** A daemon whose plugin list fails `failures` times (as `how` says) and then answers. */
 function flaky(failures: number, how: 'throw' | 'status' | 'damaged') {

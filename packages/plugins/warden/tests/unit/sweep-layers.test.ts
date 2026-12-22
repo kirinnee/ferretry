@@ -586,6 +586,7 @@ describe('the liveness reflex', () => {
           failover: true,
           stop: false,
           closeLeftovers: true,
+          cleanUpWorktrees: false,
           kill: true,
         },
       }),

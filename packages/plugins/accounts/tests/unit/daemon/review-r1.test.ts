@@ -424,7 +424,7 @@ it('S79 owner ruling 2026-12-17: the proof is asked whatever the unlock says, an
     expect(asked.status).toBe(403);
     const demand = asked.json<{ demand: { act: string; subject: string } }>().demand;
     expect(demand.act).toBe('approve-account-default');
-    expect(demand.subject).toMatch(/^ad_[0-9a-f]{24}$/u);
+    expect(demand.subject).toMatch(/^ad_[0-9a-f]{64}$/u);
     subject = demand.subject;
     // The proof for that default sets that default; another key is a different subject and asks again.
     expect((await h.request('PUT', '/v1/accounts/defaults', { body: defaultLine('other.example') })).status).toBe(403);

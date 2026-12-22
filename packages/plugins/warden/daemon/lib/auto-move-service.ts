@@ -9,6 +9,7 @@ import {
   settle,
   observeStay,
 } from './auto-move-memory.ts';
+import { OfflineRefusedError } from './offline-guard.ts';
 import type {
   Wave,
   Considered,
@@ -343,6 +344,8 @@ export class WardenAutoMoveService {
           `Ferretry's Warden: the usage limit on ${subject.agent} has reset (${pacificOf(resetAt)}). Re-read your last turn, then continue from where you stopped.`,
         );
       } catch (error) {
+        // The internet was down at the call: nothing was asked of Ferrets, so this reset is NOT marked used and is tried again.
+        if (error instanceof OfflineRefusedError) return none;
         // Counted either way: a resume Ferrets refused is not asked again every sweep, and the flag stays for Jev.
         const detail = `Tried to resume it because the ${subject.agent} limit reset at ${pacificOf(resetAt)}, and it did not start: ${failureMessage(error)}.`;
         await this.toLead(
@@ -998,7 +1001,7 @@ export class WardenAutoMoveService {
           from: proposal.from,
           to: proposal.to,
           because: await this.proposalBecause(proposal),
-          why: { code: 'refused', reason: result.refused },
+          why: { code: 'refused', reason: result.refused, approved: true },
         },
       );
     return result;
@@ -1174,19 +1177,31 @@ export class WardenAutoMoveService {
         await this.tell(subject, subject.id + ' could not be moved', detail);
       return { ...held, failure: cause };
     };
-    const jobs = await this.ports.blockingJobs(subject.id);
+    // The job read is ADVISORY: it only names jobs it can positively see. When it cannot answer (the port is absent, the read
+    // throws) the diagnostic is kept in the journal and the move goes on to Ferrets' own UNFORCED safety check, which stays the
+    // final authority — no owner notice, no hold, no failure record is made of a read that did not happen.
+    let jobs: readonly AgentJob[] = [];
+    try {
+      jobs = await this.ports.blockingJobs(subject.id);
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_auto_move_jobs_unread', {
+        sessionId: subject.id,
+        reason: `its background jobs could not be read (${failureMessage(error)}); the move's own check decides`,
+      });
+    }
     let stopped: readonly AgentJob[] = [];
     if (jobs.length > 0) {
-      if (!config.autoMove.forceStopBackground)
+      // A wiring that cannot stop jobs (`stopsJobs` false) is treated exactly as the owner not allowing it.
+      if (!config.autoMove.forceStopBackground || this.ports.stopsJobs?.() === false)
         return await heldCause(
           'jobs',
-          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}), and the Warden may not stop them.`,
+          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}). The Warden does not stop a ferret's background jobs yet. ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
           {
             kind: 'move_rejected',
             from: subject.agent,
             to: target.wrapper,
             because,
-            why: { code: 'jobs', jobs: jobList(jobs) },
+            why: { code: 'jobs', jobs: jobList(jobs), ...(approved ? { approved: true as const } : {}) },
             ...resetFacts(subject, config, nowMs),
           },
           false,
@@ -1264,6 +1279,8 @@ export class WardenAutoMoveService {
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
       await this.ports.move(subject.id, { agent: target.wrapper, from: subject.agent, note, keep: gate.keep });
     } catch (error) {
+      // The internet was down at the call: nothing moved and nothing failed, so nothing is held, listed, told or counted.
+      if (error instanceof OfflineRefusedError) return { memory, moved: false };
       // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
       const rotate = !approved && anotherLoginMayTakeIt(error);
       let next = rotate

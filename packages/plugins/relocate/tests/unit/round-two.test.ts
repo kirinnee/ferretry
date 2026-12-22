@@ -3,6 +3,9 @@ import { RELOCATE_MAX_FILE_BYTES } from '../../contract/index.ts';
 import { plan } from '../../daemon/lib/snapshot.ts';
 import { fakeSource, FERRET, summaryOf } from '../support/fake-ferrets.ts';
 import { world } from '../support/world.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 test('R2 an oversized untracked total refuses using metadata before any content, bundle or diff read', async () => {
   const calls: string[] = [];

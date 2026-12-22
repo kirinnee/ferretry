@@ -10,7 +10,7 @@
 
 import { type BoardActivityFilter, type BoardProjectId, WORK_LANES } from '../../contract/index.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loading } from '@ferretry/app/ui';
+import { EmptyFerret, Loading } from '@ferretry/app/ui';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
 import { useNow } from '@ferretry/app/ui';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -510,7 +510,10 @@ export function BoardPage({
       ) : view === 'kanban' ? (
         kanbanModel.groups.length === 0 ? (
           filters.project === null ? (
-            <p className="fy-board__empty">{env.emptyState ?? 'No project has a board yet.'}</p>
+            <div className="fy-board__empty-state">
+              <EmptyFerret kind="page" pose="think" />
+              <p className="fy-board__empty">{env.emptyState ?? 'No project has a board yet.'}</p>
+            </div>
           ) : (
             // Narrowed to a project whose last visible task has left: it is still named, with the way back.
             <div className="fy-board-rows">

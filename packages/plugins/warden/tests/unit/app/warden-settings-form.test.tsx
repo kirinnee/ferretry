@@ -166,6 +166,24 @@ describe('WardenSettingsForm', () => {
     for (const renderer of [linked, bare]) run(() => renderer.unmount());
   });
 
+  it('should offer the worktree cleanup as its own switch, off by default, apart from closing leftover browsers', () => {
+    // Arrange
+    const changes: WardenConfig[] = [];
+    const renderer = render(<Harness initial={wardenConfig(BOTH)} changes={changes} />);
+
+    // Act
+    const box = option(renderer, 'Off by default. Once an hour');
+    const before = box.props.checked;
+    run(() => box.props.onChange({ target: { checked: true } }));
+
+    // Assert
+    expect(text(renderer)).toContain('Clean up old worktrees');
+    expect(before).toBe(false);
+    expect(last(changes).mayActAlone.cleanUpWorktrees).toBe(true);
+    expect(last(changes).mayActAlone.closeLeftovers).toBe(wardenConfig(BOTH).mayActAlone.closeLeftovers);
+    run(() => renderer.unmount());
+  });
+
   it('should show the key pill for each key state and the no-key box with its links', () => {
     // Arrange
     const navigated: string[] = [];
@@ -694,8 +712,9 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     // Assert
     expect(before).toBe(false);
     expect(last(changes).autoMove.enabled).toBe(true);
-    expect(text(renderer)).toContain('Stop its background jobs if they are in the way');
+    expect(text(renderer)).toContain('Stop its background jobs if they are in the way (not built yet)');
     expect(text(renderer)).toContain('same chat, same task');
+    expect(text(renderer)).toContain('are not stopped by the Warden yet. It names them and waits');
     run(() => renderer.unmount());
   });
 
@@ -747,7 +766,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     run(() => renderer.unmount());
   });
 
-  it('should hide the wait once the Warden may stop the jobs itself, and say what it stops', () => {
+  it('should hide the wait once the stop is ticked, and still say the Warden does not stop jobs yet', () => {
     // Arrange
     const changes: WardenConfig[] = [];
     const renderer = render(<Harness initial={moving()} changes={changes} />);
@@ -755,13 +774,16 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
 
     // Act
     run(() =>
-      option(renderer, 'Stop its background jobs if they are in the way').props.onChange({ target: { checked: true } }),
+      option(renderer, 'Stop its background jobs if they are in the way (not built yet)').props.onChange({
+        target: { checked: true },
+      }),
     );
 
     // Assert
     expect(last(changes).autoMove.forceStopBackground).toBe(true);
     expect(text(renderer)).not.toContain('Wait for the ferret to stop them (min)');
-    expect(text(renderer)).toContain('never anything else');
+    expect(text(renderer)).toContain('are NOT stopped by the Warden yet');
+    expect(text(renderer)).not.toContain('never anything else');
     run(() => renderer.unmount());
   });
 });

@@ -32,11 +32,11 @@ export interface FolderSteps {
   /** A NEW file (`O_EXCL | O_NOFOLLOW`) with exactly `mode`, written and synced; what it is. Removes only what this call made on a failure. */
   writeNew(leaf: string, data: string | Uint8Array, mode: number): Promise<HeldIdentity>;
   /** Renames `leaf` to `toLeaf` in the folder `into`, which is proven the same way; replaces silently (the caller looks first). */
-  renameInto(leaf: string, into: object, toLeaf: string): Promise<void>;
+  renameInto(leaf: string, into: object, toLeaf: string, permit?: () => void): Promise<void>;
   /** A hard link to `leaf` named `toLeaf` in `into`; `EEXIST` when taken. */
   link(leaf: string, into: object, toLeaf: string): Promise<void>;
-  /** Removes the non-folder `leaf`. */
-  unlink(leaf: string): Promise<void>;
+  /** Removes the non-folder `leaf`. `permit` runs after the proof, with nothing awaited before the system call; it throws to stop. */
+  unlink(leaf: string, permit?: () => void): Promise<void>;
   /**
    * The folder `leaf`, opened from THIS folder's descriptor without following a link (`O_DIRECTORY | O_NOFOLLOW`): a
    * link there answers `ELOOP`, a file `ENOTDIR`, nothing `ENOENT`. Held in its own right; the caller closes it.
@@ -94,8 +94,8 @@ export interface FolderRemoval {
   lstat(leaf: string): Promise<HeldIdentity | undefined>;
   /** The names in the folder, sorted. */
   list(): Promise<readonly string[]>;
-  /** Removes the EMPTY folder `leaf` (`rmdir`: a link there answers `ENOTDIR`, an entry inside `ENOTEMPTY`). */
-  rmdir(leaf: string): Promise<void>;
+  /** Removes the EMPTY folder `leaf` (`rmdir`: a link there answers `ENOTDIR`, an entry inside `ENOTEMPTY`). `permit` as `unlink`'s. */
+  rmdir(leaf: string, permit?: () => void): Promise<void>;
   /** The folder `leaf`, opened without following a link (`O_DIRECTORY | O_NOFOLLOW`); throws the errno's `code` otherwise. */
   openFolder(leaf: string): Promise<HeldChild>;
 }
@@ -213,9 +213,10 @@ function removalSteps(
       return stats === undefined ? undefined : support.identityOfStats(stats);
     },
     list: async () => await step<readonly string[]>('list', ops => ops.list()),
-    rmdir: async leaf => {
+    rmdir: async (leaf, permit) => {
       plainName('remove', leaf);
       await step<void>('remove', ops => {
+        permit?.();
         ops.rmdir(leaf);
       });
     },
@@ -384,9 +385,10 @@ export function folderSteps(
         throw error;
       }
     },
-    renameInto: async (leaf, into, toLeaf) => {
+    renameInto: async (leaf, into, toLeaf, permit) => {
       const other = target('rename', into);
       await proveHeld('rename', folder, other);
+      permit?.();
       calls.renameat(folder.fd, leaf, other.fd, toLeaf);
     },
     link: async (leaf, into, toLeaf) => {
@@ -394,8 +396,9 @@ export function folderSteps(
       await proveHeld('link', folder, other);
       calls.linkat(folder.fd, leaf, other.fd, toLeaf);
     },
-    unlink: async leaf => {
+    unlink: async (leaf, permit) => {
       await proveHeld('unlink', folder);
+      permit?.();
       calls.unlinkat(folder.fd, leaf);
     },
     openFolder: async leaf => await openChild(calls, folder, identityOf, support, leaf),
