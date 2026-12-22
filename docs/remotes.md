@@ -303,8 +303,10 @@ touches `adb` for the daemon). **The worker keeps its own rules and does not tru
   can see it (`ps`); use a machine nobody else uses, and never type a secret into a phone from here.
 - **Proof.** Unit tests of the worker's parts and a **real-daemon integration test** (`packages/plugins/devices/tests/integration/worker-phones.test.ts`:
   the real Remotes and Devices plugins, the real phones lane of the worker, `androidSystem` running real programs, only `adb` a small shell
-  script that records its argv). **Not proved on a real emulator or phone** until the proof run on GitHub's runner (below); **Apple is
-  not proved on a Mac**.
+  script that records its argv). **Proved on a real emulator on GitHub's standard Linux runner, not on a real phone**: a workflow that exists only
+  on the branch `proof/worker-phones` (the PR head plus that one file, never in a PR) runs the real `fyw` process (`agent/main.ts`) and
+  the in-process lane against an emulator and real `adb`, and checks that no `adb` child of the worker is left after a close and after
+  the worker stops. **Apple is not proved on a Mac.**
 
 ## Key rotation
 

@@ -32,6 +32,7 @@ const adbChildren = (parent: number): string[] => {
 describe.skipIf(!REAL)('the real fyw process over a real emulator', () => {
   test('listed, opened, a picture, a tap, text, the tree and a close: and no adb child of the worker is left', async () => {
     mkdirSync(proof, { recursive: true });
+    let failure: unknown;
     const w = await realWorker({ androidHome: sdk, home: process.env.HOME, extraEnv: { ANDROID_SDK_ROOT: sdk } });
     try {
       await until('a phone is listed', () => (w.last('phones')?.phones.length ?? 0) >= 1, 120_000);
@@ -77,12 +78,28 @@ describe.skipIf(!REAL)('the real fyw process over a real emulator', () => {
       w.say({ t: 'open', req: 4, phone: phone.id });
       await until('open answered again', () => w.answer(4) !== undefined, 30_000);
       await pause(800);
+    } catch (error) {
+      failure = error;
+      throw error;
     } finally {
+      // A stop that does not end in 10 s is SAID, and fails the test when nothing else failed; when something did, both are printed.
       const pid = w.child.pid ?? 0;
-      await w.stop();
-      await pause(1500);
-      // The process is gone; whatever it started must be gone too.
-      expect(adbChildren(pid)).toEqual([]);
+      const began = Date.now();
+      const stopped = await Promise.race([
+        w.stop().then(() => 'stopped' as const),
+        pause(10_000).then(() => 'late' as const),
+      ]);
+      if (stopped === 'late') {
+        const said = 'THE STOP DID NOT END IN 10 s: the worker process or its rendezvous was still waiting.';
+        console.error(`${said}${failure === undefined ? '' : ` The test had already failed: ${String(failure)}`}`);
+        if (failure === undefined) throw new Error(said);
+      } else {
+        console.log(`stop: ended in ${String(Date.now() - began)} ms`);
+        await pause(1500);
+        // The process is gone; whatever it started must be gone too.
+        if (failure === undefined) expect(adbChildren(pid)).toEqual([]);
+        else console.error(`adb children left: ${String(adbChildren(pid).length)}`);
+      }
     }
   }, 600_000);
 });
