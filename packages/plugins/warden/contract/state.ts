@@ -7,6 +7,7 @@ import {
   WardenFileSchema,
   WardenStateFileSchema,
   wardenLoosens,
+  wardenNotes,
 } from './wire.ts';
 
 /** `state/warden/state.json`: sweep memory, blessings, the move ledger, daily statistics. */
@@ -65,4 +66,5 @@ export const WARDEN_CONFIG = defineConfig({
   schema: WardenFileSchema,
   axis: 'configure',
   loosens: wardenLoosens,
+  notes: wardenNotes,
 });
