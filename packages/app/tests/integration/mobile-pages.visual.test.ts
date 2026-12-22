@@ -17,6 +17,7 @@
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Browser } from 'playwright-core';
+import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
@@ -62,11 +63,7 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   });
   const tab = await context.newPage();
   tab.setDefaultTimeout(20_000);
-  const problems: string[] = [];
-  tab.on('pageerror', error => problems.push(error.message));
-  tab.on('console', message => {
-    if (message.type() === 'error') problems.push(message.text());
-  });
+  const problems = watchPageProblems(tab);
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);
   try {
