@@ -194,7 +194,6 @@ const shard3 = [
   'packages/core/ferrets/tests/integration/daemon/session/health/storage-consistency-pass.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/launch/launch-switches.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/lifecycle/conversation-lease-disk.test.ts',
-  'packages/core/ferrets/tests/integration/daemon/session/lifecycle/ferret-session-lifecycle-launcher.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/lifecycle/file-session-environment-store.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/lifecycle/file-session-task-store.test.ts',
   'packages/core/ferrets/tests/integration/daemon/session/lifecycle/process-incarnation.test.ts',
@@ -316,7 +315,7 @@ describe('chunk-files: the real shard-3 list at the CI default of 40', () => {
   it('puts ferrets files only in chunks of ferrets files, with every one of them placed', () => {
     for (const files of ferretsChunks)
       expect(files.every(file => packageOf(file) === 'packages/core/ferrets')).toBe(true);
-    expect(ferretsChunks.flat()).toHaveLength(158);
+    expect(ferretsChunks.flat()).toHaveLength(157);
     expect(ferretsChunks).toHaveLength(5);
   });
 
@@ -326,7 +325,7 @@ describe('chunk-files: the real shard-3 list at the CI default of 40', () => {
       shard3.filter(file => file.startsWith('packages/core/ferrets/')),
     ).chunks;
     expect(ferretsChunks).toEqual(alone);
-    expect(alone.map(files => files.length)).toEqual([31, 34, 77, 8, 8]);
+    expect(alone.map(files => files.length)).toEqual([31, 34, 76, 8, 8]);
   });
 
   it('packs the other packages as before: the plugins stay in their two chunks, each package whole', () => {

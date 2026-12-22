@@ -1,4 +1,4 @@
-import type { FerretEndCause, FerretRecord, ResumeOptions } from '../../../contract/index.ts';
+import type { FerretEndCause, ResumeOptions } from '../../../contract/index.ts';
 
 /**
  * The end causes of today's `failed` phase (the Warden's `FAILED_ENDS`, the same five): an end NOBODY CHOSE (the
@@ -15,15 +15,6 @@ export const FAILED_ENDS: ReadonlySet<FerretEndCause['kind']> = new Set([
   'start_failed',
   'login_ended',
 ]);
-
-/** Why a held (daemon-origin) launch will not revive a ferret that ended on purpose. */
-export const ENDED_ON_PURPOSE =
-  'this ferret was stopped on purpose or finished its work, so only a deliberate resume revives it';
-
-/** An end somebody chose: the owner's stop, or the ferret's own `signal done`. A crash, a lost terminal and the rest were nobody's choice. */
-export function endedOnPurpose(record: FerretRecord): boolean {
-  return record.state === 'stopped' && (record.cause?.kind === 'stopped' || record.cause?.kind === 'completed');
-}
 
 /** Tells a resume's caller what was typed for its message; a caller's own failure there never changes the resume. */
 export function tellCarried(

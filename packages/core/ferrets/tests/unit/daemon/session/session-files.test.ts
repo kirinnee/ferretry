@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle, RootName, RootsPort } from '@ferretry/kernel/contract';
-import { diskPaths, diskRoot, diskSessionsRoot } from '@ferretry/kernel/testing';
+import { diskRoot, diskSessionsRoot } from '@ferretry/kernel/testing';
 import { FileSessionEffectLedger } from '../../../../daemon/adapters/session/effects/file-session-effect-ledger.ts';
 import {
   FileSessionEnvironmentStore,
@@ -75,7 +75,6 @@ async function files(
     storage,
     clock: { now: () => NOW },
     sleep: async () => undefined,
-    paths: diskPaths(),
     fleet: () => fleet,
     ...(seed === undefined ? {} : { seed }),
     log: { warn: message => void warnings.push(message) },
@@ -103,7 +102,6 @@ describe('GAP(composition) the environment store, task store and effect ledger a
       subject.environmentStore(id);
       subject.taskStore(id);
       subject.effectLedger(id);
-      subject.createLifecycle(id);
       await subject.environment.read(id).catch(() => undefined);
       await subject.port.prepare(ferretId(id));
     }
@@ -458,7 +456,6 @@ describe('unbuilt adapters: provenance', () => {
       storage,
       clock: { now: () => NOW },
       sleep: async () => undefined,
-      paths: diskPaths(),
       // The daemon's own wiring (daemon/index.ts): the registry's requested label and its parent link.
       fleet: () =>
         registry.list().map(ferret => {

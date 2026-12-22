@@ -2,13 +2,13 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootsPort } from '@ferretry/kernel/contract';
-import { diskPaths, diskSessionsRoots } from '@ferretry/kernel/testing';
+import { diskSessionsRoots } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { PERSON_ORIGIN, type FerretRecord } from '../../../contract/index.ts';
 import { ferretId, T0 } from '../../../contract/testing/index.ts';
 import { FerretsService, type FerretsPorts } from '../../../daemon/lib/ferrets/service.ts';
 import { SessionFiles } from '../../../daemon/modules/session-files.ts';
-import { DirectoryCutOff } from '../../../daemon/lib/tokens/cut-off-mark.ts';
+
 import type { FerretLaunchLeases } from '../../../daemon/lib/ferrets/launch-leases.ts';
 import type { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
 import { additivesFixture } from '../../unit/daemon/ferrets/additives-fixture.ts';
@@ -29,19 +29,12 @@ export async function liveSession(
   const f = additivesFixture({ empty: true });
   for (const record of options.records ?? []) f.registry.put(record);
   const id = ferretId(options.id ?? 'live-session');
-  const directory = new DirectoryCutOff({
-    ready: async () => {},
-    tokens: f.tokens,
-    save: async () => {},
-    now: () => T0,
-  });
   const roots: Pick<RootsPort, 'root'> = { root: (_name, scope) => disk.root(scope?.subfolder ?? id) };
   const files = new SessionFiles({
     roots,
     storage,
     clock: { now: () => T0 },
     sleep: async () => {},
-    paths: diskPaths(),
     fleet: () =>
       f.registry
         .list()
@@ -50,7 +43,6 @@ export async function liveSession(
       const record = f.registry.get(ferretId(id));
       return record === undefined ? undefined : { record, details: f.registry.detailsOf(record.id) };
     },
-    tokenCutOff: directory,
     log: { warn: () => {} },
   });
   const vault = new FakeVault();
@@ -74,7 +66,6 @@ export async function liveSession(
     files,
     ports,
     service,
-    directory,
     roots,
     start: async (request: Partial<Parameters<FerretsService['start']>[0]> = {}) => {
       const result = await service.start({ folder: `${home}/work`, by: 'owner', ...request }, PERSON_ORIGIN);

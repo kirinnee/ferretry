@@ -28,7 +28,7 @@ describe('a person revoking a credential through FerretsService', () => {
   });
   test('a directory-only cut-off refuses resume before another pane opens', async () => {
     const world = await built();
-    await world.directory.cutOff(world.id);
+    world.tokens.cutOff(world.id, world.ports.now());
     expect((await config(world)).credentialRevoked).toBeUndefined();
     const resumed = await world.service.resume(world.id, undefined, { origin: PERSON_ORIGIN });
     expect(resumed).toEqual({
