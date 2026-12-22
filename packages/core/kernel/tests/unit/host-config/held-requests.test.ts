@@ -775,7 +775,7 @@ describe('the same edit made again', () => {
     expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved', 'resolved', undefined]);
   });
 
-  test('a file’s second held removal (its etag is always the same) raises too', async () => {
+  test('a file’s second held removal raises too', async () => {
     const removal = (): HeldConfig => ({ ...edit('voice.yaml', 'absent'), removal: true });
     const h = harness({ held: [removal()] });
     h.raiser.start();

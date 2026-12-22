@@ -316,7 +316,7 @@ describe('asking again (blocker 3)', () => {
     expect((await pending(host))[0]?.ask).toBe('A2');
   });
 
-  test('a file’s second held removal (its etag is always "absent") raises too', async () => {
+  test('a file’s second held removal raises too, and the owner’s own removal is named as theirs', async () => {
     const { host, asks } = await boot();
     // A limit tighter than the default is in effect; removing the file puts the looser default back, so the removal is held.
     const put = await ownerSaves(host, 'voice.yaml', 'limit: 5\n');
@@ -342,6 +342,8 @@ describe('asking again (blocker 3)', () => {
     await settle();
     expect(asks.asks).toHaveLength(1);
     const [first] = await pending(host);
+    // DELETE claims the held removal's own etag (not the disk's `absent`), so the owner's removal is theirs.
+    expect(first?.madeByLine).toBe('Made by your own save.');
     expect(await decide(host, 'discard', 'voice.yaml', first?.etag ?? '')).toEqual({
       path: 'voice.yaml',
       discarded: true,

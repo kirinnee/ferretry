@@ -256,10 +256,22 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       if (!verdict.allowed) return verdict.response;
       const settle = sources.held?.writing({ owner: true }, path.data);
       let outcome: Awaited<ReturnType<ConfigFilesWriter['remove']>> | undefined;
+      // The disk etag of a removal is `absent` (nothing is there); the held removal is named by its own etag, so the
+      // owner's claim and the answer both carry that one.
+      let heldEtag: string | undefined;
       try {
-        outcome = await writerOrFail().remove(target, { confirmedLoosening: verdict.mayLoosen === true, ifMatch });
+        const removed = await writerOrFail().remove(target, {
+          confirmedLoosening: verdict.mayLoosen === true,
+          ifMatch,
+        });
+        outcome = removed;
+        if (removed.kind === 'held')
+          heldEtag =
+            writerOrFail()
+              .held()
+              .find(item => item.id === removed.id)?.etag ?? removed.etag;
       } finally {
-        settle?.(outcome?.kind === 'held' ? outcome.etag : undefined);
+        settle?.(heldEtag);
       }
       switch (outcome.kind) {
         case 'written':
@@ -272,10 +284,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
             // `etag` is the disk's (nothing is there); what is confirmed is named by the held removal's own etag.
             pending: {
               path: path.data,
-              etag:
-                writerOrFail()
-                  .held()
-                  .find(item => item.id === outcome.id)?.etag ?? outcome.etag,
+              etag: heldEtag ?? outcome.etag,
               changes: [...outcome.sentences],
             },
           });

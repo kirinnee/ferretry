@@ -904,13 +904,12 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   (an explicit press, or following its Review link to Settings › Files), and links the file. What it first showed is remembered **per
   machine and path**, is never forgotten because a read does not list the path (a ferret can swap the text through a moment when
   nothing is held, and another machine's read says nothing of this one), and goes only when the owner's own Allow or Refuse on that
-  entry succeeds; the memory holds at most 200 paths. A removal reads "The removal of <file>". A removal's etag is always
-  `absent`, so the etag alone cannot tell two removals of one file apart (the sentences are compared too, but the Request's key and
-  Allow do not use them yet: a declared gap until the kernel's `absent` etag is fixed).
+  entry succeeds; the memory holds at most 200 paths. A removal reads "The removal of <file>" (known by the held edit's `removal` flag, never by its etag). A held removal has an
+  etag of its own (`absent:<digest>`), which changes when what it would end changes, so two removals of one file are two edits.
 - **It ends by itself.** When the edit is confirmed, discarded, or saved so that it no longer loosens, the daemon ends the
   Request as settled. A restart ends the ones whose edit is gone.
 - **Asked again.** A Request the daemon ended is never reused: the same edit made again (after a Refuse, after an Allow and a
-  change back, a file's second removal, whose etag is always `absent`) raises a NEW Request under `<key>.<n>`. Only a
+  change back, a file's second removal) raises a NEW Request under `<key>.<n>`. Only a
   Request the OWNER closed while the edit stayed held is reused (they are not asked twice about what they dismissed), and the boot
   sweep matches the key by its prefix and keeps the latest. The ferret is told "The owner has been asked" only when that is true.
 - **THE ASK APPROVES NOTHING.** Answering the agenda item never confirms or discards. The Requests screen shows an entry for
