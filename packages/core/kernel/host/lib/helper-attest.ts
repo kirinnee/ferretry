@@ -42,5 +42,9 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   const { parentNow, peerFirst, peerAgain } = evidence;
   if (parentNow === undefined || peerFirst === undefined || peerAgain === undefined) return 'unreadable';
   if (peerFirst.pid !== evidence.peer.pid || peerAgain.pid !== evidence.peer.pid) return 'reused';
+  // 3. A direct child of the exact process named at spawn, and neither pid has been replaced since.
+  if (parentNow.startedAt !== evidence.parent.startedAt || parentNow.pid !== evidence.parent.pid) return 'reused';
+  if (peerFirst.parent !== evidence.parent.pid || peerAgain.parent !== evidence.parent.pid) return 'parent';
+  if (peerAgain.startedAt !== peerFirst.startedAt || peerFirst.startedAt < parentNow.startedAt) return 'reused';
   return undefined;
 }
