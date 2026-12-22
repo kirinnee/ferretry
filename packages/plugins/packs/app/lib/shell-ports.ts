@@ -71,6 +71,3 @@ export const clockOfInstant = (at: number | string | undefined): MessageClock | 
     full: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(date),
   };
 };
-
-/** Where a ferret's own page is in the app (the shell's route for a ferret). */
-export const ferretHref = (ferretId: string): string => `/ferret/${encodeURIComponent(ferretId)}`;

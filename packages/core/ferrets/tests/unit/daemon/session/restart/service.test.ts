@@ -526,3 +526,19 @@ describe('RestartService: a restart blocked BEFORE the old harness is stopped', 
     should(result.queued.map(entry => entry.reason)).eql(['blocked']);
   });
 });
+
+describe('RestartService.waiting', () => {
+  it('should hand out the queue from memory without asking any ferret whether it is outdated', async () => {
+    const w = world([idle('a'), idle('b')], { a: REASON });
+    w.queue = [{ id: 'a', since: AT, reason: 'mid-turn', onlyIfOutdated: false }];
+    const service = make(w);
+
+    const waiting = await service.waiting();
+    await service.waiting();
+
+    should(waiting).eql(w.queue);
+    should(w.loads).equal(1);
+    should(w.listed).equal(0);
+    should(w.looked).eql([]);
+  });
+});

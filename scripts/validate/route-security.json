@@ -3094,7 +3094,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/ferrets/:ferretId/time/pack",
+      "key": "GET /v1/ferrets/:ferretId/time/calls",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -3110,7 +3110,7 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/ferrets/:ferretId/time/calls",
+      "key": "GET /v1/ferrets/:ferretId/time/pack",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -5556,6 +5556,22 @@
       "caller": "any",
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/usage/system",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
     },
     {
       "table": "route",
@@ -8196,6 +8212,22 @@
       "demand": {
         "capability": "fleet",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/settings",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
       }
     },
     {
@@ -12982,6 +13014,21 @@
       "caller": "any",
       "privilegedOnly": true,
       "guard": "none"
+    },
+    {
+      "table": "tool",
+      "key": "ferret_settings",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
     },
     {
       "table": "tool",

@@ -67,8 +67,14 @@ function grants(start = DEFAULT_CAPABILITY_GRANTS) {
     document: {
       read: () => current,
       written: () => [],
-      write: async next => {
-        current = next;
+      write: async changes => {
+        const next: Record<string, { use: boolean; configure: boolean }> = { ...current };
+        for (const change of changes)
+          next[change.capability] = {
+            ...(next[change.capability] as { use: boolean; configure: boolean }),
+            [change.axis]: change.on,
+          };
+        current = next as typeof current;
       },
     },
     history: { record: async () => undefined, recent: async () => ({ entries: [], unreadable: 0, truncated: false }) },
