@@ -86,6 +86,7 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
   test('listed, opened, a picture that changes, a tap and a swipe that do something, text typed and read back, keys, close', async () => {
     mkdirSync(proof, { recursive: true });
     const w = await workerOnRealLink({ ANDROID_HOME: sdk, PATH: process.env.PATH });
+    let failure: unknown;
     try {
       // Setup of the EMPTY emulator: awake, no animations, the Settings app up.
       adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP');
@@ -147,15 +148,56 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
         send({ t: 'touch', action: 'up', pointer: 0, x, y });
       };
 
-      // A TAP that visibly does something: the Settings home has a search bar; a tap on it opens the search page.
-      await until('the Settings home is read', async () => (await tree()).some(node => /search/i.test(node.label)), 60);
-      const bar = (await tree()).find(node => /search/i.test(node.label));
+      // The screen is "still" when two trees in a row are the same (a picture taken at a changing moment proves nothing).
+      type Row = Awaited<ReturnType<typeof tree>>[number];
+      const sig = (rows: readonly Row[]): string => JSON.stringify(rows.map(row => [row.role, row.label, row.bounds]));
+      const still = async (what: string): Promise<readonly Row[]> => {
+        let last = '';
+        let rows: readonly Row[] = [];
+        await until(
+          what,
+          async () => {
+            rows = await tree();
+            const now = sig(rows);
+            const same = now === last && rows.length > 0;
+            last = now;
+            if (!same) await sleep(700);
+            return same;
+          },
+          60,
+        );
+        await sleep(1500); // the last picture of the settled screen has left the lane
+        await w.host.clock.advance(250);
+        return rows;
+      };
+      const lastJpeg = (): Uint8Array => shots().at(-1)?.jpeg ?? new Uint8Array();
+      const same = (x: Uint8Array, y: Uint8Array): boolean => String(Bun.hash(x)) === String(Bun.hash(y));
+
+      // A TAP that visibly does something: the Settings home has a search bar; a tap on it opens the search page. The proof is the TREE
+      // (the search page has an edit field), and the picture is kept only after the screen is still.
+      const home = await still('the Settings home is still');
+      const bar = home.find(node => /search/i.test(node.label));
       expect(bar).toBeDefined();
       const [bx = 0, by = 0, bw = 0, bh = 0] = bar?.bounds ?? [];
-      const before = shots().length;
+      const homeJpeg = lastJpeg();
       await tapAt(Math.round(bx + bw / 2), Math.round(by + bh / 2));
-      await pump('the screen changed after the tap', () => shots().length > before);
-      writeFileSync(join(proof, '02-after-tap.jpg'), shots().at(-1)?.jpeg ?? new Uint8Array());
+      console.log(
+        `tap sent at (${String(Math.round(bx + bw / 2))},${String(Math.round(by + bh / 2))}) on row "${bar?.label}" role ${bar?.role} bounds ${JSON.stringify(bar?.bounds)}; home rows: ${JSON.stringify(home.map(row => [row.role, row.label.slice(0, 24), row.bounds]))}`,
+      );
+      await sleep(3000);
+      const afterTapRows = await tree();
+      console.log(
+        `rows 3 s after the tap: ${JSON.stringify(afterTapRows.map(row => [row.role, row.label.slice(0, 24), row.bounds]))}`,
+      );
+      await until(
+        'the tree shows the search page (an edit field)',
+        async () => (await tree()).some(node => /EditText|SearchView|AutoComplete/i.test(node.role)),
+        30,
+      );
+      await still('the search page is still');
+      await pump('the picture after the tap differs from the Settings home', () => !same(lastJpeg(), homeJpeg));
+      writeFileSync(join(proof, '02-after-tap.jpg'), lastJpeg());
+      const afterTap = lastJpeg();
 
       // TEXT typed on the phone and READ BACK through the tree.
       send({ t: 'text', text: 'wifi' });
@@ -164,7 +206,8 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
         async () => (await tree()).some(node => node.label.toLowerCase() === 'wifi'),
         60,
       );
-      await pump('a picture shows the typed text', () => shots().length > before + 1);
+      await still('the typed text is still');
+      await pump('a picture that differs from the one after the tap', () => !same(lastJpeg(), afterTap));
       writeFileSync(join(proof, '03-typed.jpg'), shots().at(-1)?.jpeg ?? new Uint8Array());
 
       // KEYS: Back leaves the search page, and the typed text is gone from the tree.
@@ -176,16 +219,41 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
         60,
       );
 
-      // A SWIPE that visibly does something: the list scrolls (the picture changes).
+      // A SWIPE that visibly does something. Back left the search page: wait until the screen is STILL, read the tree, swipe, then
+      // wait until the TREE says it moved (a row from the top is gone or higher, and a row from below is there); only then the picture,
+      // and it must differ from the one before the swipe. Nothing is accepted on "one more picture arrived".
+      const settled = await still('the Settings home is still after Back');
+      const rowOf = (rows: readonly Row[], label: string) => rows.find(row => row.label === label);
+      const topRow = settled.find(row => row.bounds[3] > 0 && /network|internet/i.test(row.label)) ?? settled[1];
+      expect(topRow, 'a row near the top of the Settings list to watch').toBeDefined();
+      const topY = topRow?.bounds[1] ?? 0;
+      const labelsBefore = new Set(settled.map(row => row.label));
+      const settledJpeg = lastJpeg();
+      writeFileSync(join(proof, '04-before-swipe.jpg'), settledJpeg);
       const mid = Math.round((listed?.width ?? 1080) / 2);
       const h = listed?.height ?? 2400;
-      const beforeSwipe = shots().length;
+      console.log(
+        `swipe sent: down (${String(mid)},${String(Math.round(h * 0.8))}) up (${String(mid)},${String(Math.round(h * 0.25))})`,
+      );
       send({ t: 'touch', action: 'down', pointer: 0, x: mid, y: Math.round(h * 0.8) });
       await sleep(80);
       send({ t: 'touch', action: 'move', pointer: 0, x: mid, y: Math.round(h * 0.5) });
       send({ t: 'touch', action: 'up', pointer: 0, x: mid, y: Math.round(h * 0.25) });
-      await pump('the screen changed after the swipe', () => shots().length > beforeSwipe);
-      writeFileSync(join(proof, '04-after-swipe.jpg'), shots().at(-1)?.jpeg ?? new Uint8Array());
+      await until(
+        'the tree says the list moved',
+        async () => {
+          const rows = await tree();
+          const now = rowOf(rows, topRow?.label ?? '');
+          const gone = now === undefined || now.bounds[1] < topY - 100;
+          const fresh = rows.some(row => !labelsBefore.has(row.label));
+          return gone && fresh;
+        },
+        30,
+      );
+      await still('the Settings list is still after the swipe');
+      await pump('a picture that differs from the one before the swipe', () => !same(lastJpeg(), settledJpeg));
+      writeFileSync(join(proof, '04-after-swipe.jpg'), lastJpeg());
+      expect(same(lastJpeg(), settledJpeg)).toBe(false);
 
       // A LONG PRESS is accepted by the real adb (its effect depends on the screen): the worker said nothing went wrong.
       send({ t: 'touch', action: 'down', pointer: 0, x: mid, y: Math.round(h * 0.5) });
@@ -195,10 +263,22 @@ describe.skipIf(!REAL)('a real emulator over the real worker lane and the real d
       expect(w.said.filter(line => line.includes('did not work'))).toEqual([]);
 
       expect((await w.host.request('POST', `${base}/close`, { as: VIEWER })).status).toBe(200);
+    } catch (error) {
+      failure = error;
+      throw error;
     } finally {
+      // A stop that does not end in 10 s is SAID, and fails the test when nothing else failed; when something did, both are printed.
       w.stop();
-      // A stop that hangs must never hide the failure above it (a masked failure looks like a 300 s hang).
-      await Promise.race([w.host.stop(), sleep(10_000)]);
+      const began = Date.now();
+      const stopped = await Promise.race([
+        w.host.stop().then(() => 'stopped' as const),
+        sleep(10_000).then(() => 'late' as const),
+      ]);
+      if (stopped === 'late') {
+        const said = 'THE STOP DID NOT END IN 10 s: the daemon side (host.stop) was still waiting.';
+        console.error(`${said}${failure === undefined ? '' : ` The test had already failed: ${String(failure)}`}`);
+        if (failure === undefined) throw new Error(said);
+      } else console.log(`stop: ended in ${String(Date.now() - began)} ms`);
     }
   }, 300_000);
 });

@@ -28,6 +28,8 @@ const SCREENSHOT_MAX_BYTES = DRIVER_PICTURE_MAX_BYTES;
 export const APK_MAX_BYTES = 200 * 1_048_576;
 const SHORT_MS = 10_000;
 const INSTALL_MS = 120_000;
+/** The text tree is given up on before the daemon gives up on its own wait (10 s): a try that outlives the daemon's wait would make the next try hear "already being read". */
+const TREE_MS = 9_000;
 
 export interface RunResult {
   /** The exit status; `undefined` when the program could not run (`missing`) or was stopped (`timedOut`). */
@@ -291,7 +293,7 @@ export function createAndroidDriver(ports: AndroidPorts) {
         ['exec-out', 'uiautomator', 'dump', '/dev/tty'],
         "Reading the screen's text",
         {
-          timeoutMs: 20_000,
+          timeoutMs: TREE_MS,
           maxBytes: TREE_MAX_BYTES,
           ...(signal === undefined ? {} : { signal }),
         },
