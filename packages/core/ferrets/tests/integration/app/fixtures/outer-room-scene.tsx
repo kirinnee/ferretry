@@ -64,6 +64,19 @@ createRoot(document.getElementById('root') as HTMLElement).render(
               <FerretListBody client={client} needing={new Map() as never} scope={scope as never} />
             </RowMenuContext>
           </div>
+          {/* The dock under the list slot, as the real drawer has it (`fy-nav--dock`): the list is never the last thing before the window's edge. */}
+          <nav
+            aria-label="Places"
+            className="fy-nav--dock fy-nav--dock-icons"
+            style={{ boxSizing: 'border-box', height: 56 }}
+          >
+            <a href="#home" style={{ flex: 1, lineHeight: '24px' }}>
+              Home
+            </a>
+            <a href="#inbox" style={{ flex: 1, lineHeight: '24px' }}>
+              Inbox
+            </a>
+          </nav>
         </aside>
       </div>
     </WithSlotPanels>
