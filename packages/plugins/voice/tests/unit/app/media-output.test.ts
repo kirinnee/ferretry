@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
+import { advanceBy } from '../../support/app/clock-until.ts';
 import { loopbackRig } from '../../support/app/loopback-env.ts';
 import { outputRig as rig } from '../../support/app/output-env.ts';
 import { NOMINAL_DELAY_S } from '../../../app/lib/stream/reply-loopback.ts';
@@ -15,6 +17,17 @@ import {
   unlockVoiceOutput,
   wakeVoiceOutput,
 } from '../../../app/lib/stream/media-output.ts';
+
+/** Every timer here (a deadline, a poll) runs on a manual clock, moved by `waitMs`: no test waits in real time. */
+let clock: ManualClock | null = null;
+beforeEach(() => {
+  clock = installManualClock();
+});
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
+const waitMs = (ms: number): Promise<void> => advanceBy(clock as ManualClock, ms);
 
 /**
  * V-11 (B-5): the reply voice and the earcons come out of ONE `<audio>` element fed from a MediaStreamAudioDestinationNode, so iOS
@@ -137,7 +150,7 @@ describe('the output is opened again once the microphone is live (Android: a voi
     await Promise.resolve();
     r.failPlays(true);
     output?.reopen();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setImmediate(resolve));
     expect(output?.context.destination).toBe(r.hardware);
     expect(codes).toEqual(['NotAllowedError']);
   });
@@ -162,7 +175,7 @@ describe('a play that fails is not lost sound (V-11 review H2)', () => {
     const output = createVoiceOutput(r.environment, code => codes.push(code));
     expect(output?.context.destination).toBe(r.node);
     output?.start();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setImmediate(resolve));
     expect(output?.context.destination).toBe(r.hardware);
     // A code only: the error's name, never its message.
     expect(codes).toEqual(['NotAllowedError']);
@@ -173,7 +186,7 @@ describe('a play that fails is not lost sound (V-11 review H2)', () => {
     const r = rig();
     r.element.play = () => Promise.reject('refused');
     createVoiceOutput(r.environment, code => codes.push(code))?.start();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setImmediate(resolve));
     expect(codes).toEqual(['unknown']);
   });
 
@@ -181,11 +194,11 @@ describe('a play that fails is not lost sound (V-11 review H2)', () => {
     const r = rig({ playFails: true });
     const output = createVoiceOutput(r.environment);
     output?.start();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setImmediate(resolve));
     expect(output?.context.destination).toBe(r.hardware);
     r.failPlays(false);
     output?.ensurePlaying();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setImmediate(resolve));
     expect(r.log.plays).toBe(2);
     expect(output?.context.destination).toBe(r.node);
     // Playing: waking again asks for nothing.
@@ -237,7 +250,7 @@ describe('two panels, one element (V-11 review L4)', () => {
 
 describe('the reply audio route: direct, or a local loopback behind a setting', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+  const later = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
   const withLoopback = (over: Parameters<typeof loopbackRig>[0] = {}, route: 'direct' | 'loopback' = 'loopback') => {
     const r = rig({ timestamp: { contextTime: 3.98, performanceTime: 1234.5 } });
@@ -285,7 +298,7 @@ describe('the reply audio route: direct, or a local loopback behind a setting', 
     const output = createVoiceOutput(environment, code => codes.push(code));
     output?.start();
     output?.reopen();
-    await new Promise(resolve => setTimeout(resolve, 80));
+    await waitMs(80);
     expect(codes).toEqual(['loopback-timeout']);
     expect(r.element.srcObject).toBe(r.stream);
     expect(l.log.closed).toBe(2);
@@ -418,8 +431,8 @@ describe('the reply audio route: direct, or a local loopback behind a setting', 
 
 describe('the loopback keeps its deadline through playback, watches both ends and is cancelled at once (fix round 1)', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
-  const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+  const later = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+  const wait = (ms: number): Promise<void> => waitMs(ms);
 
   const setup = (over: Parameters<typeof loopbackRig>[0] = {}, deadlineMs = 40) => {
     const r = rig({ timestamp: { contextTime: 3.98, performanceTime: 1234.5 } });
@@ -497,8 +510,8 @@ describe('the loopback keeps its deadline through playback, watches both ends an
 
 describe('the route is settled at voice-mode start, so nothing is ever held (fix round 3)', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
-  const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+  const later = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+  const wait = (ms: number): Promise<void> => waitMs(ms);
   const clip = { engine: 'wasm' as const, decode: async () => new Float32Array(1_600), close: () => undefined };
 
   /** Loopback chosen. `hold` decides, per source the element is given, whether its `play()` answers now, is refused or waits for the test. */
@@ -702,8 +715,8 @@ describe('the route is settled at voice-mode start, so nothing is ever held (fix
 
 describe('every route change is an attempt with its own readiness (fix round 4)', () => {
   afterEach(() => forgetVoiceOutput());
-  const later = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
-  const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+  const later = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+  const wait = (ms: number): Promise<void> => waitMs(ms);
   const clip = { engine: 'wasm' as const, decode: async () => new Float32Array(640), close: () => undefined };
   const settled = (promise: Promise<void> | undefined): Promise<boolean> =>
     promise === undefined

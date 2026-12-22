@@ -149,7 +149,7 @@ class HangsAfterPane extends FakeRunner {
 }
 
 const until = async (done: () => boolean): Promise<void> => {
-  for (let waited = 0; !done() && waited < 5_000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20));
+  for (let turns = 0; !done() && turns < 50_000; turns += 1) await new Promise(resolve => setImmediate(resolve));
 };
 
 test('F0 a REAL start that created its pane and never answered, then a restart: the replay attaches, ONE ferret', async () => {

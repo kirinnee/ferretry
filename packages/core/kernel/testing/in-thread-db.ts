@@ -21,7 +21,7 @@ const nextTurn = setImmediate;
 const isDatabase = new Map<string, boolean>();
 const served = new Map<string, ServeOptions>();
 /** Loads a program at once, so the one `serveWorkerDb` call made meanwhile is its own. */
-const load = createRequire(import.meta.url);
+const requireProgram = createRequire(import.meta.url);
 
 /** What each program builds in an empty file, by program: building it anew each time is mostly waiting for the disk. */
 const built = new WeakMap<ServeOptions, Uint8Array>();
@@ -66,7 +66,7 @@ export function inThreadDatabases(threads: WorkersPort): WorkersPort {
       if (!servesDatabase(url)) return threads.start(moduleUrl, options);
       let program = served.get(url);
       if (program === undefined) {
-        program = takeServed(() => load(fileURLToPath(url)));
+        program = takeServed(() => requireProgram(`${fileURLToPath(url).replace(/\.ts$/u, '')}.ts`));
         served.set(url, program);
       }
       return start(program, (options as { readonly workerData?: unknown } | undefined)?.workerData);
