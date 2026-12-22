@@ -28,3 +28,17 @@ describe('condition 1: the peer is this user', () => {
     expect(judgePeer(with_({ peer: { pid: 501, uid: 0 } }))).toBe('uid');
   });
 });
+
+describe('condition 2: the pid is the socket’s own, and the facts are about that pid', () => {
+  test('facts that belong to another pid are refused', () => {
+    expect(judgePeer(with_({ peerFirst: { ...peerFacts, pid: 999 } }))).toBe('reused');
+  });
+  test('facts that could not be read are refused, never assumed', () => {
+    expect(judgePeer(with_({ peerFirst: undefined }))).toBe('unreadable');
+    expect(judgePeer(with_({ peerAgain: undefined }))).toBe('unreadable');
+    expect(judgePeer(with_({ parentNow: undefined }))).toBe('unreadable');
+  });
+  test('a parent that was never named is refused as early', () => {
+    expect(judgePeer(with_({ parent: undefined }))).toBe('early');
+  });
+});
