@@ -90,7 +90,7 @@ import {
 } from './write-all.ts';
 import { configWriteSetFile, type WriteSetJournal } from './write-set-journal.ts';
 import { type ConfigFileMove, configFileMoves, type StampedConfigFile } from './state-change.ts';
-import { ConfigPreparations, type PreparationRun } from './prepare.ts';
+import { announceEffectiveChanges, ConfigPreparations, type PreparationRun } from './prepare.ts';
 
 /** The most a configuration file may hold; a larger one is not read, and keeps its last good version. */
 export { CONFIG_FILE_MAX_BYTES };
@@ -691,15 +691,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
     const previous = settled;
     const wasLoaded = loaded;
-    const changes = new Map<ConfigFileDef<any>, unknown>();
-    for (const path of new Set([...previous.keys(), ...next.keys()])) {
-      const left = previous.get(path);
-      const right = next.get(path);
-      const def = (right ?? left)?.slot.declaration.def;
-      if (def?.shape === 'file' && left?.evaluated.inEffect?.etag !== right?.evaluated.inEffect?.etag)
-        changes.set(def, right?.evaluated.value);
-    }
-    const prepared = preparation?.change(changes);
+    const prepared = preparation?.change(previous, next);
     if (prepared !== undefined) await prepared;
     settled = next;
     loaded = true;
@@ -724,22 +716,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   };
 
   const announce = (before: ReadonlyMap<string, Settled>, after: ReadonlyMap<string, Settled>): void => {
-    const moved = new Set<ConfigDef>();
-    for (const path of new Set([...before.keys(), ...after.keys()])) {
-      const left = before.get(path);
-      const right = after.get(path);
-      if (left?.evaluated.inEffect?.etag !== right?.evaluated.inEffect?.etag)
-        moved.add((right ?? left)?.slot.declaration.def as ConfigDef);
-    }
-    for (const def of moved) {
-      for (const listener of listeners.get(def) ?? []) {
-        try {
-          listener();
-        } catch (error) {
-          log.warn(`a config listener failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
-    }
+    announceEffectiveChanges(before, after, listeners, log);
     announceMoves(before, after);
   };
 
