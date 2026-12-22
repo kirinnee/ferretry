@@ -58,20 +58,19 @@ local_cap=${FY_CI_LOCAL_CAP:-2}
 # tree whatever the scope, and none of them reads a test result. CI runs them as their own job (`Static Checks`,
 # `quick.sh --static`) BESIDE the unit tier instead of after it: on one runner they waited ~13 min for the tests and
 # then added ~105 s. Unscoped, on every event Quick runs. `quick.sh` alone (a local run) runs both halves in turn.
-# `guards` (config/static-tests.txt) runs AFTER the pool, alone: it opens the whole tree's TypeScript program, and
-# beside the typecheck gate's tsc it got tsc OOM-killed on the 8x16 (PR 1730 run 43860826531). Both always run;
-# the second does not wait for the first to pass.
-static_parts=(format gates build)
+# `typecheck` (the pre-commit typecheck hook: tsc, 11.7 GB with --checkers 2, 14.6 GB with its default 4), `build` and `guards` (config/static-tests.txt) run AFTER the pool, one at a time: guards opens the whole tree's
+# TypeScript program and build bundles the app, and beside the typecheck gate's tsc each got tsc OOM-killed on the
+# 8x16 (PR 1730 run 43860826531; trains 16 and 17, run 50938113692). All always run; none waits for another to pass.
+static_parts=(format gates)
+static_alone=(typecheck build guards)
 run_static() {
   local status=0
   ./scripts/ci/parallel.sh coverage/ci/quick/static "${limit}" ./scripts/ci/quick.sh --part -- "${static_parts[@]}" || status=1
-  # `typecheck` and then `guards`, each ALONE after the pool: tsc peaks at 10-11 GB cold and was OOM-killed (exit 137) beside the build twice.
-  ./scripts/ci/parallel.sh coverage/ci/quick/static/typecheck 1 ./scripts/ci/quick.sh --part -- typecheck || status=1
-  ./scripts/ci/parallel.sh coverage/ci/quick/static/guards 1 ./scripts/ci/quick.sh --part -- guards || status=1
+  ./scripts/ci/parallel.sh coverage/ci/quick/static/guards 1 ./scripts/ci/quick.sh --part -- "${static_alone[@]}" || status=1
   return "${status}"
 }
 if [[ ${1:-} == --static ]]; then
-  [[ ${dry_run} == 1 ]] && echo "DRY RUN static parts: ${static_parts[*]} typecheck guards" && exit 0
+  [[ ${dry_run} == 1 ]] && echo "DRY RUN static parts: ${static_parts[*]} ${static_alone[*]}" && exit 0
   run_static
   exit $?
 fi
@@ -138,7 +137,7 @@ if [[ ${dry_run} == 1 ]]; then
   echo "DRY RUN unit groups: ${groups[*]#unit-}"
   echo "DRY RUN unit test files: ${#planned[@]}"
   printf 'DRY RUN unit file %s\n' "${planned[@]}"
-  echo "DRY RUN always-run parts: ${static_parts[*]} guards $(jq -r '[.scripts[].name] | join(" ")' config/test-groups.json)"
+  echo "DRY RUN always-run parts: ${static_parts[*]} ${static_alone[*]} $(jq -r '[.scripts[].name] | join(" ")' config/test-groups.json)"
   echo "DRY RUN ${guarantee_note}"
   echo "DRY RUN ${ledger_note}"
   echo "DRY RUN check.ts guarantees ${guarantee_args[*]}"
