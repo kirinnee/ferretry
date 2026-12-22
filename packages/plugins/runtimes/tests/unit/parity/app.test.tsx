@@ -14,7 +14,7 @@
  */
 import { chooseStarting as choose, closeBox, labelOf, openBox, optionsOpen, shownBy } from '../support/select-box.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import app from '../../../app/index.ts';
@@ -47,6 +47,11 @@ import {
   TAB_PATH,
   text,
 } from '../app/features/fleet/components/view-support.tsx';
+
+// The Export & copy tab is a lazy chunk: draw waits a fixed number of turns for it, and a first load on a busy machine (or in
+// a process no other file warmed it in) can take longer than that. The chunk is loaded here, once, so no test waits on it.
+ensureDom();
+await import('../../../app/views/setup-transfer.tsx');
 
 /** Four runtimes, on a machine whose default is `claude-default`. */
 const LISTED: readonly RuntimeView[] = [
