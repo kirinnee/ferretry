@@ -255,8 +255,20 @@ it('puts no password in any URL: a stated GET, a method-less form nobody handles
       'target_changed',
     ]);
     expect(await page.locator('#next').inputValue()).toBe('');
+    // The browser answers form.method from a control named "method" (or with that id): the stated GET must still be seen.
+    for (const control of ['<input name="method" value="x">', '<input id="method" value="x">']) {
+      await page.locator('form').evaluate((node, html) => node.insertAdjacentHTML('beforeend', html), control);
+      const hidden = await change(page);
+      expect([`a stated GET behind ${control}`, hidden.result]).toEqual([
+        `a stated GET behind ${control}`,
+        'target_changed',
+      ]);
+      expect(await page.locator('#next').inputValue()).toBe('');
+      await page.locator('form [value="x"]').evaluate(node => node.remove());
+    }
     await page.locator('form').evaluate(node => node.removeAttribute('method'));
-    // A disabled fieldset disables its submit button for Enter too (the case a DOM fake cannot tell).
+    // A submit button disabled at the end of the typing (a fieldset disables it for Enter too, the case a DOM fake cannot tell):
+    // the text is typed, then nothing is sent.
     await page.locator('form').evaluate(node => {
       const set = document.createElement('fieldset');
       set.disabled = true;
@@ -265,10 +277,38 @@ it('puts no password in any URL: a stated GET, a method-less form nobody handles
       node.append(set);
     });
     const frozen = await change(page, '#next');
-    expect(['a submit button inside a disabled fieldset is refused', frozen.result]).toEqual([
-      'a submit button inside a disabled fieldset is refused',
-      'target_changed',
+    expect(['a submit button still disabled after the typing sends nothing', frozen.result]).toEqual([
+      'a submit button still disabled after the typing sends nothing',
+      'uncertain',
     ]);
+    expect(requests).toEqual([]);
+    // A Save button the page enables once the box is filled must work: the disabled check is the submit call's, not the typing's.
+    await page.evaluate(() => {
+      const set = document.querySelector<HTMLFieldSetElement>('#frozen')!;
+      const next = document.querySelector<HTMLInputElement>('#next')!;
+      next.value = '';
+      document.body.dataset.count = '0';
+      const enable = () => (set.disabled = next.value === '');
+      const handle = (event: Event) => {
+        event.preventDefault();
+        document.body.dataset.count = String(Number(document.body.dataset.count) + 1);
+      };
+      next.addEventListener('input', enable);
+      document.querySelector('form')!.addEventListener('submit', handle);
+      (window as unknown as { undo: () => void }).undo = () => {
+        next.removeEventListener('input', enable);
+        document.querySelector('form')!.removeEventListener('submit', handle);
+        next.value = '';
+        set.disabled = true;
+      };
+    });
+    const enabled = await change(page, '#next');
+    expect([
+      'Save enabled by the page once the box is filled',
+      enabled.result,
+      await page.locator('body').getAttribute('data-count'),
+    ]).toEqual(['Save enabled by the page once the box is filled', 'typed', '1']);
+    await page.evaluate(() => (window as unknown as { undo: () => void }).undo());
     await page.locator('#frozen').evaluate(set => set.replaceWith(...set.childNodes));
     const unhandled = await change(page);
     expect(['a method-less form nobody handles sends nothing', unhandled.result]).toEqual([

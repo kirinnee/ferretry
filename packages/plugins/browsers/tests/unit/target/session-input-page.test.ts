@@ -24,7 +24,14 @@ interface Page {
 
 async function submit(
   body: string,
-  options: { focus?: string; handler?: 'handle'; account?: string; field?: string } = {},
+  options: {
+    focus?: string;
+    handler?: 'handle';
+    account?: string;
+    field?: string;
+    shadow?: string;
+    insert?: string;
+  } = {},
 ): Promise<Page> {
   const window = new Window({ url: `${ORIGIN}/account` });
   const world = new FakeWorld();
@@ -44,6 +51,12 @@ async function submit(
     for (const element of window.document.querySelectorAll('*'))
       element.getBoundingClientRect = () => new window.DOMRect(0, 0, 10, 10);
     const form = window.document.querySelector('form')!;
+    // A browser answers a form's own property from a control of that name or id; own properties on the form stand in for that lookup.
+    if (options.shadow !== undefined)
+      Object.defineProperty(form, options.shadow, {
+        value: form.querySelector(`[name="${options.shadow}"]`),
+        configurable: true,
+      });
     const field = window.document.querySelector<HTMLElement>(options.field ?? '#next')!;
     (field as unknown as { focus(): void }).focus();
     if (options.focus !== undefined)
@@ -59,7 +72,7 @@ async function submit(
     window.addEventListener('submit', event => submitted.push(event));
     const send = session.send.bind(session);
     session.send = async (method, params = {}) => {
-      if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('session-bound submit')) {
+      if (method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).includes('session-bound ')) {
         const names = [
           'document',
           'location',
@@ -70,16 +83,44 @@ async function submit(
           'HTMLInputElement',
           'ShadowRoot',
           'Document',
+          'Element',
+          'Node',
         ] as const;
         const scope = names.map(name =>
           name === 'getComputedStyle' ? window.getComputedStyle.bind(window) : (window as never)[name],
         );
         const run = new Function(...names, `return (${String(params.functionDeclaration)})`)(...scope);
-        return { result: { value: run.call(field, window.document, ORIGIN) } };
+        // The insert call needs a text write the fake page does not have: this one only records that it was reached.
+        const proto = (window as never as { Document: { prototype: object } }).Document.prototype;
+        const saved = ['execCommand', 'queryCommandSupported'].map(
+          key => [key, Object.getOwnPropertyDescriptor(proto, key)] as const,
+        );
+        Object.defineProperty(proto, 'execCommand', { value: () => true, configurable: true, writable: true });
+        Object.defineProperty(proto, 'queryCommandSupported', {
+          value: () => true,
+          configurable: true,
+          writable: true,
+        });
+        try {
+          return {
+            result: {
+              value: run.call(
+                field,
+                window.document,
+                ORIGIN,
+                ...(options.insert === undefined ? [] : [options.insert]),
+              ),
+            },
+          };
+        } finally {
+          for (const [key, descriptor] of saved)
+            if (descriptor !== undefined) Object.defineProperty(proto, key, descriptor);
+            else Reflect.deleteProperty(proto, key);
+        }
       }
       return await send(method, params);
     };
-    const result = await bound?.perform(session, trusted, undefined);
+    const result = await bound?.perform(session, trusted, options.insert);
     return {
       result: String(result),
       seen,
@@ -149,4 +190,51 @@ it('a method-less form only submits through the page handler: nobody handled it 
   ]);
   const unhandled = await submit(markup);
   expect([unhandled.result, unhandled.methodAfter, unhandled.navigations]).toEqual(['uncertain', null, 0]);
+});
+
+const SHADOWABLE = [
+  'method',
+  'elements',
+  'action',
+  'target',
+  'requestSubmit',
+  'hasAttribute',
+  'getAttribute',
+  'setAttribute',
+  'removeAttribute',
+  'ownerDocument',
+  'isConnected',
+  'contains',
+  'submit',
+] as const;
+
+it('a control named like a form property hides nothing the submit relies on: a stated GET is refused and an unhandled method-less form sends nothing', async () => {
+  for (const name of SHADOWABLE) {
+    const control = `<input name="${name}" value="x">`;
+    const stated = await submit(form(`${control}<button id="go">Save</button>`, 'method="get"'), {
+      handler: 'handle',
+      shadow: name,
+    });
+    expect([name, 'stated GET', stated.result, stated.seen, stated.navigations]).toEqual([
+      name,
+      'stated GET',
+      'refused',
+      [],
+      0,
+    ]);
+    const unhandled = await submit(form(`${control}<button id="go">Save</button>`), { shadow: name });
+    expect([name, 'unhandled', unhandled.result, unhandled.methodAfter, unhandled.navigations]).toEqual([
+      name,
+      'unhandled',
+      'uncertain',
+      null,
+      0,
+    ]);
+  }
+});
+
+it('the disabled button is judged only in the submit call: the insert before it goes ahead (Save enabled once the boxes are filled)', async () => {
+  const markup = form('<button id="go" disabled>Save</button>', 'method="post"');
+  expect((await submit(markup, { insert: 'fixture-value', handler: 'handle' })).result).toBe('acted');
+  expect((await submit(markup, { handler: 'handle' })).result).toBe('refused');
 });
