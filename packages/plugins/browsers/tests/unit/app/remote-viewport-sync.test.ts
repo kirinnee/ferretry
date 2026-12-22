@@ -10,6 +10,7 @@ import {
   recordAsk,
   viewportKey,
   wantedViewport,
+  withTakeBack,
 } from '../../../app/lib/remote-viewport-sync.ts';
 
 const wanted = wantedViewport(628, 826, 2);
@@ -65,6 +66,10 @@ describe('which size this screen asks for', () => {
     expect(decideSize(facts({ sizing: held, claimedAt: 99_000, takeBacks: recent.map(at => at - 60_000) }))).toBe(
       'ask',
     );
+  });
+
+  it('counts only the take-backs of the last minute', () => {
+    expect(withTakeBack([1_000, 50_000, 119_000], 120_000)).toEqual([119_000, 120_000]);
   });
 
   it('remembers an ask took hold only when the report shows it, and counts a repeat', () => {

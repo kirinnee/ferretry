@@ -431,8 +431,8 @@ export const decodeRemoteBrowserFrame = (message: ArrayBuffer): RemoteBrowserFra
 };
 
 /** The largest layout asked of the browser: what a picture of it costs in bytes and frames a second grows with its pixels. */
-export const REMOTE_MAX_LAYOUT_WIDTH = 1920;
-export const REMOTE_MAX_LAYOUT_HEIGHT = 1200;
+const REMOTE_MAX_LAYOUT_WIDTH = 1920;
+const REMOTE_MAX_LAYOUT_HEIGHT = 1200;
 
 /**
  * Where a picture really is inside the box an `object-fit: contain` image fills: as large as the box allows in the picture's own shape —

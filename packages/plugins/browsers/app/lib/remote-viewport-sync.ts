@@ -49,7 +49,7 @@ export const MAX_ATTEMPTS = 3;
 export const CLAIM_WINDOW_MS = 20_000;
 /** How many times a minute a changed-by-someone-else size is taken back at most, claimed or not. */
 export const MAX_TAKE_BACKS = 3;
-export const TAKE_BACK_WINDOW_MS = 60_000;
+const TAKE_BACK_WINDOW_MS = 60_000;
 
 export const viewportKey = (viewport: ReportedViewport): string =>
   `${String(viewport.width)}x${String(viewport.height)}@${String(viewport.scale ?? 1)}`;
@@ -92,6 +92,12 @@ export const decideSize = ({ wanted, reported, sizing, now, claimedAt, takeBacks
 /** What this screen remembers once it has seen the daemon's report: an ask that shows there has taken hold. */
 export const observeReport = (sizing: PageSizing | undefined, reported: ReportedViewport): PageSizing | undefined =>
   sizing !== undefined && !sizing.held && viewportKey(reported) === sizing.asked ? { ...sizing, held: true } : sizing;
+
+/** The take-backs still counted after this one: those of the last minute, and now. */
+export const withTakeBack = (takeBacks: readonly number[], now: number): readonly number[] => [
+  ...takeBacks.filter(at => now - at < TAKE_BACK_WINDOW_MS),
+  now,
+];
 
 /** What this screen remembers once it has asked: a repeat of the same ask counts an attempt. */
 export const recordAsk = (sizing: PageSizing | undefined, wanted: WantedViewport, now: number): PageSizing => {
