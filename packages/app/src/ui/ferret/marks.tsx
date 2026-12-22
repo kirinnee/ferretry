@@ -8,9 +8,9 @@
  * 16 px ones are redrawn on their own grid (no mouth line or cheeks at 32; whole pixels at 16).
  */
 import type { ReactNode } from 'react';
-import { Mirror } from './parts.tsx';
+import * as H from './head-shapes.ts';
+import { Mirror } from './mirror.tsx';
 import { INK } from './palette.ts';
-import * as S from './shapes.ts';
 
 export type MarkSize = 16 | 32 | 64;
 
@@ -40,15 +40,15 @@ export function Head64Art({ x, y, scale }: { readonly x: number; readonly y: num
     <g transform={`translate(${x} ${y}) scale(${scale})`}>
       {twin(
         <>
-          <path d={S.EAR_FILL} fill={INK.fur} stroke={INK.navy} strokeWidth="20" strokeLinejoin="round" />
-          <path d={S.EAR_INNER} fill={INK.gold} />
+          <path d={H.EAR_FILL} fill={INK.fur} stroke={INK.navy} strokeWidth="20" strokeLinejoin="round" />
+          <path d={H.EAR_INNER} fill={INK.gold} />
         </>,
       )}
       <path d={HEAD_FLAT} fill={INK.fur} />
       <path d={JAW_FLAT} fill={INK.deep} />
       <path d={HEAD_LINE} fill="none" stroke={INK.navy} strokeWidth="20" strokeLinecap="round" />
-      <path d={S.FACE_SHADE} fill={INK.cream} />
-      <path d={S.MASK_BAND} fill={INK.mask} />
+      <path d={H.FACE_SHADE} fill={INK.cream} />
+      <path d={H.MASK_BAND} fill={INK.mask} />
       {twin(
         <>
           <ellipse cx="409" cy="304" rx="33" ry="39" fill={INK.ink} />
@@ -158,7 +158,7 @@ export function MonoMark() {
       />
       <path
         fillRule="evenodd"
-        d={`${S.MASK_BAND}M409 268C388 268 377 284 377 304C377 326 391 342 409 342C427 342 441 326 441 304C441 284 430 268 409 268ZM614 268C593 268 582 284 582 304C582 326 596 342 614 342C632 342 646 326 646 304C646 284 635 268 614 268Z`}
+        d={`${H.MASK_BAND}M409 268C388 268 377 284 377 304C377 326 391 342 409 342C427 342 441 326 441 304C441 284 430 268 409 268ZM614 268C593 268 582 284 582 304C582 326 596 342 614 342C632 342 646 326 646 304C646 284 635 268 614 268Z`}
       />
       <circle cx="414" cy="308" r="16" />
       <circle cx="609" cy="308" r="16" />

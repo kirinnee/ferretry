@@ -1,12 +1,14 @@
 /**
  * The parts of the painted ferret, each a small component that draws one named thing. They know nothing about poses
  * beyond which face to wear: the joints (`Joint`) carry the pivots, the poses live in `poses.ts` and the motion in
- * `ferret.css`. Every colour comes from `palette.ts` and every outline from `shapes.ts`.
+ * `ferret.css`. Every colour comes from `palette.ts` and every outline from `shapes.ts` and `head-shapes.ts`.
  *
  * A part that has a twin (ear, eye, paw, arm) is drawn once, on the left, and the right one is the same element
  * inside `Mirror`.
  */
 import type { ReactNode } from 'react';
+import * as H from './head-shapes.ts';
+import { Mirror } from './mirror.tsx';
 import { INK } from './palette.ts';
 import { PAPER_TILE, paperFibres } from './paper.ts';
 import { type Joint as JointName, PIVOT, type PoseSpec } from './poses.ts';
@@ -19,10 +21,6 @@ export interface Paint {
 }
 
 const url = (paint: Paint, name: string): string => `url(#${paint.id}-${name})`;
-
-export function Mirror({ children }: { readonly children: ReactNode }) {
-  return <g transform={S.MIRROR}>{children}</g>;
-}
 
 /** A pair: the left one as drawn, the right one mirrored. */
 function Twin({ children }: { readonly children: ReactNode }) {
@@ -136,14 +134,14 @@ function Paper({ paint, d }: { readonly paint: Paint; readonly d: string }) {
 function Ear({ paint, sheen }: { readonly paint: Paint; readonly sheen: string }) {
   return (
     <>
-      <path d={S.EAR_FILL} fill={url(paint, 'furH')} />
+      <path d={H.EAR_FILL} fill={url(paint, 'furH')} />
       <path d={S.EAR_RIM} fill={INK.rim} />
       <path d={sheen} fill={INK.sheen} />
-      <path d={S.EAR} fill="none" stroke={INK.navy} strokeWidth="6" />
-      <path d={S.EAR_INNER} fill={INK.amber} />
+      <path d={H.EAR} fill="none" stroke={INK.navy} strokeWidth="6" />
+      <path d={H.EAR_INNER} fill={INK.amber} />
       <path d={S.EAR_INNER_LIT} fill={INK.gold} />
       <path d={S.EAR_INNER_EDGE} fill={INK.navy} />
-      <Paper paint={paint} d={S.EAR_FILL} />
+      <Paper paint={paint} d={H.EAR_FILL} />
     </>
   );
 }
@@ -255,11 +253,11 @@ export function Head({ paint, pose }: { readonly paint: Paint; readonly pose: Po
       <Twin>
         <path d={S.JAW_MARK} fill={INK.navy} />
       </Twin>
-      <path d={S.FACE_SHADE} fill={INK.creamShade} />
+      <path d={H.FACE_SHADE} fill={INK.creamShade} />
       <path d={S.FACE_LIT} fill={INK.cream} />
       <path d={S.FACE_HIGHLIGHT} fill={INK.white} />
-      <path d={S.MASK_BAND} fill={INK.mask} />
-      <Paper paint={paint} d={S.FACE_SHADE} />
+      <path d={H.MASK_BAND} fill={INK.mask} />
+      <Paper paint={paint} d={H.FACE_SHADE} />
       {pose.brows ? (
         <>
           <Joint name="browL" pose={pose}>

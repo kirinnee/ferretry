@@ -29,7 +29,8 @@ import { useMotionAllowed } from '../use-motion-allowed.ts';
 import { BOX_VIEW, sizeStyle } from './box.ts';
 import './ferret.css';
 import { HeadMark, markSizeFor } from './marks.tsx';
-import { Arm, Defs, Head, Joint, ledgeClip, Mirror, type Paint, Paw, ThinkArm, Tail, Torso } from './parts.tsx';
+import { Mirror } from './mirror.tsx';
+import { Arm, Defs, Head, Joint, ledgeClip, type Paint, Paw, ThinkArm, Tail, Torso } from './parts.tsx';
 import { type PoseName, POSES } from './poses.ts';
 
 export interface FerretProps {
