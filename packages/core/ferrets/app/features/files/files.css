@@ -1076,6 +1076,13 @@ button.kt-fs-row:active {
   .kt-fs-merge .cm-mergeViewEditors {
     flex-direction: column;
   }
+
+  /* CodeMirror gives each side `flex: 1 1 0`: side by side that is half the row, stacked it is a height of NOTHING (the view showed
+     only its labels, and the editors measuring a zero-high box redrew without end). Each side takes the height of its own text. */
+  .kt-fs-merge .cm-mergeViewEditor {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
 }
 
 /* The plain-text fallbacks (the editor or the merge view could not be loaded): the same font and ground as the code. */
