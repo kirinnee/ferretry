@@ -9,7 +9,7 @@
  *   first lines (`session-owner`, `api-request-route`) are not carried, so the mark is looked for in the whole window, never
  *   on line 1.
  * - `/clear`: a new file in the same folder, with no such mark. What proves it is the ferret's own launch: the file's first
- *   dated record is not older than it.
+ *   dated record is not older than the moment Ferrets first heard from the launch that is running (`launchedAt`).
  *
  * Everything else is "no": a mark that names ANOTHER conversation (a third one), a record of another `sessionId`, a line that
  * does not parse, a file with nothing dated in it. A `/resume` onto an older conversation inside Claude matches neither and
@@ -53,7 +53,7 @@ function forkedFromOf(record: Record<string, unknown>): string | null | undefine
 
 /**
  * Judges the window of `reported`'s file. `bound` is the conversation Ferretry holds for the ferret, `launchedAt` the instant
- * of its current launch (absent: the `/clear` proof is not available), `cut` whether the window does not reach the end of
+ * of the launch that is running, as Ferrets first heard it (absent: the `/clear` proof is not available), `cut` whether the window does not reach the end of
  * the file.
  */
 export function judgeFollowed(input: {

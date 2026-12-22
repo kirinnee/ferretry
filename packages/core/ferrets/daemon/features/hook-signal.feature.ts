@@ -37,7 +37,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       return identity === undefined || identity === 'gone' ? undefined : identity.pid;
     },
     exclusive: async (ferret, work) => await service.exclusive(ferret, work),
-    rewrite: async record => await service.rewrite(record),
+    recordFollowed: async (ferret, from, to) => await service.recordFollowedConversation(ferret, from, to),
+    nowMs: () => kernel.clock.nowMs(),
     history: f.appendHistory,
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     warn: sentence => f.log.warn(sentence),

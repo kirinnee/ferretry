@@ -539,8 +539,8 @@ export interface Harness {
    * Additive (conversation-followed): whether the conversation a RUNNING ferret's own harness says it is in now
    * (`reported`, from its own hook) is PROVED to be the one this ferret goes on in, after the harness itself moved to
    * another conversation (Claude's "Copy and continue" copies the conversation under a new id; `/clear` starts a new one).
-   * `bound` is the conversation Ferrets holds for the ferret, `launchedAt` the instant of its current launch (absent: not
-   * known). `proved: true` ONLY on evidence the harness reads itself, in the ferret's own project folder; any doubt, error
+   * `bound` is the conversation Ferrets holds for the ferret, `launchedAt` the instant Ferrets first heard from the launch that
+   * is running (absent on a launch's first report: nothing can have begun after a moment that is now). `proved: true` ONLY on evidence the harness reads itself, in the ferret's own project folder; any doubt, error
    * or odd shape is `proved: false` with one plain `why`, and `missing: true` when the only thing wrong is that the
    * conversation's file is not there YET (the harness writes it a moment after it reports). Absent: nothing is followed.
    */

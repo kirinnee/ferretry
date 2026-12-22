@@ -407,6 +407,24 @@ export class ConversationLeaseStore {
   }
 
   /**
+   * Removes the lease `session` holds of ONE conversation in one pool (a ferret that went on in another conversation no longer
+   * writes the first). A lease another session took over, or none at all, stays as it is. Returns whether it was removed.
+   */
+  async releaseConversation(harness: HistoryHarness, conversation: ConversationId, session: string): Promise<boolean> {
+    try {
+      return await this.disk.exclusive(harness, async () => {
+        const lease = parsedLease(await this.disk.read(harness, conversation), conversation);
+        if (lease?.holder.session !== session) return false;
+        await this.disk.remove(harness, conversation);
+        return true;
+      });
+    } catch {
+      // The lock stayed busy or the removal failed: the lease stays, and a stop (or the sweep) frees it.
+      return false;
+    }
+  }
+
+  /**
    * Removes every lease `session` holds, in every pool. Returns the conversations it released.
    *
    * The pool's lock is held for ONE lease at a time, never for work that grows with the number of lease files: the

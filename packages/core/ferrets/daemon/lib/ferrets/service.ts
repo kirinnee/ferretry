@@ -41,6 +41,7 @@ import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
 import { claimConversationLease, conversationLeaseGuard } from './conversation-lease-guard.ts';
 import type { FerretLaunchLeases } from './launch-leases.ts';
+import { withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
@@ -937,9 +938,15 @@ export class FerretsService
     return await this.serial.run(ferret, work);
   }
 
-  /** Saves and publishes a record a caller changed on this ferret's queue (`exclusive`), as any state write does. */
-  async rewrite(record: FerretRecord): Promise<void> {
-    await this.write(record, record.state, 'state');
+  /**
+   * A running ferret's harness went on in another conversation (`followed-conversation.ts`), on this ferret's queue
+   * (`exclusive`): only `harnessConversation` and the transcript naming the old one change. `false`: it holds another one.
+   */
+  async recordFollowedConversation(ferret: FerretId, from: string, to: string): Promise<boolean> {
+    const record = this.registry.get(ferret);
+    if (record?.harnessConversation !== from) return false;
+    await this.write(withFollowedConversation(record, from, to), record.state, 'state');
+    return true;
   }
 
   /** The handle `ferret.json` keeps while the ferret runs; a stop clears it. */

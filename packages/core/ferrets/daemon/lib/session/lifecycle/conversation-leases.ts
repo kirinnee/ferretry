@@ -162,6 +162,15 @@ export class ConversationLeases implements SessionConversationLeases, FerretLaun
     if (outcome.kind === 'held') throw new ConversationLeaseHeldError(outcome.lease);
   }
 
+  /** {@link FerretLaunchLeases.releaseConversation}: the one lease of this session, in the pool its harness writes. */
+  async releaseConversation(ferret: FerretId, named: string): Promise<void> {
+    const id = tryParseSessionId(ferret);
+    const launch = id === undefined ? undefined : this.sessions.launchOf(id);
+    const conversation = ConversationIdSchema.safeParse(named).data;
+    if (id === undefined || launch === undefined || conversation === undefined) return;
+    await this.store.releaseConversation(launch.harness, conversation, id);
+  }
+
   async release(sessionId: string): Promise<void> {
     await this.store.releaseSession(sessionId);
   }

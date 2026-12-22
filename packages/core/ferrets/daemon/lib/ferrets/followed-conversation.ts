@@ -15,11 +15,14 @@
  *   names the conversation refuses it, and so does a live writer that holds its lease (`FerretLaunchLeases`).
  * - Then the writes, in this order, each of which leaves the whole in a state Ferretry already reads right:
  *   1. the lease of the new conversation (a lease file; a crash after it leaves a lease of a conversation the ferret may
- *      not use, freed when it stops);
+ *      not use, freed when it stops). It is claimed BEFORE anything is written and the old one is freed only at the end,
+ *      so the ferret is never without the lease of the conversation it writes;
  *   2. the RECORD (`harnessConversation`, and the transcript provenance when it names the old one): every later Restart,
  *      resume and revive uses the new id from here on;
  *   3. the harness's own home record (`Harness.followConversation`), which the reader opens, and the reader's memory;
- *   4. the old conversation's lease, when this ferret no longer writes it.
+ *   4. the new lease moves onto the pane's own pid, and the old conversation's lease, which this ferret no longer writes, is
+ *      freed (ONE conversation: `FerretLaunchLeases.releaseConversation`; a port without it keeps the old lease until the
+ *      ferret stops, which only delays someone else's claim on a conversation nobody writes).
  *   A crash before 2 leaves the OLD conversation everywhere. A crash between 2 and 3 leaves the NEW one in the record and the
  *   old one in the home: the next launch rewrites the home from the record, and the ferret's next report of the new id
  *   (the same id the record now holds) writes the home again, so there is no state that is stuck. Nothing is journalled
@@ -35,6 +38,8 @@ export const FOLLOW_RETRY_MS = [1_000, 2_000, 3_000, 4_000] as const;
 
 /** How many (ferret, id) refusals are remembered, so one is journalled once. */
 const MAX_JOURNALLED = 256;
+/** How many ferrets' first sightings are kept. */
+const MAX_SIGHTINGS = 512;
 
 export interface FollowedConversationDeps {
   readonly record: (ferret: FerretId) => FerretRecord | undefined;
@@ -46,8 +51,10 @@ export interface FollowedConversationDeps {
   readonly panePid: (record: FerretRecord) => Promise<number | undefined>;
   /** Work on the ferret's one mutation queue (`FerretsService.exclusive`). */
   readonly exclusive: <T>(ferret: FerretId, work: () => Promise<T>) => Promise<T>;
-  /** Saves and publishes a record changed under that queue. */
-  readonly rewrite: (record: FerretRecord) => Promise<void>;
+  /** `FerretsService.recordFollowedConversation`: writes the new id (and nothing else) into the record, under that queue; `false` when the record holds another id. */
+  readonly recordFollowed: (ferret: FerretId, from: string, to: string) => Promise<boolean>;
+  /** The daemon's own clock, in epoch milliseconds. */
+  readonly nowMs: () => number;
   readonly history: (ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
   /** The injected clock: a wait of this many milliseconds. */
   readonly sleep: (ms: number) => Promise<void>;
@@ -62,6 +69,11 @@ const LIVE: ReadonlySet<FerretState> = new Set<FerretState>(['starting', 'workin
 export class FollowedConversations {
   readonly #journalled = new Set<string>();
   readonly #running = new Set<string>();
+  /** The first moment a report of each ferret's CURRENT launch was seen (the launch is told apart by its pane and its launch count). */
+  readonly #sightings = new Map<
+    FerretId,
+    { readonly handle: string | undefined; readonly count: number; readonly atMs: number }
+  >();
 
   constructor(private readonly deps: FollowedConversationDeps) {}
 
@@ -90,12 +102,13 @@ export class FollowedConversations {
     const first = this.deps.record(ferret);
     if (first === undefined || !running(first)) return 'not-running';
     const bound = first.harnessConversation;
+    const sighted = this.#sight(first);
     const harness = this.deps.harness(first);
     if (bound === undefined || harness?.followedConversation === undefined || harness.followConversation === undefined)
       return 'unsupported';
     // The same id the record holds: nothing to prove, but a home a crash left behind is written again (idempotent).
     if (reported === bound) return await this.#heal(ferret, first, harness);
-    const proof = await this.#proof(ferret, reported, first, harness);
+    const proof = await this.#proof(ferret, reported, first, harness, sighted);
     if (proof !== undefined) {
       await this.#refuse(ferret, reported, proof);
       return 'not-followed';
@@ -109,6 +122,7 @@ export class FollowedConversations {
     reported: string,
     first: FerretRecord,
     harness: Pick<Harness, 'followedConversation'>,
+    launchedAt: string | undefined,
   ): Promise<string | undefined> {
     let why = 'no proof was given';
     for (let attempt = 0; attempt <= FOLLOW_RETRY_MS.length; attempt += 1) {
@@ -120,7 +134,7 @@ export class FollowedConversations {
           ferret,
           reported,
           bound: first.harnessConversation as string,
-          ...(launchedAt(first) === undefined ? {} : { launchedAt: launchedAt(first) as string }),
+          ...(launchedAt === undefined ? {} : { launchedAt }),
         })) ?? { proved: false, why: 'the harness gives no proof' };
       } catch {
         return 'the harness could not prove it';
@@ -132,6 +146,28 @@ export class FollowedConversations {
       await this.deps.sleep(wait);
     }
     return why;
+  }
+
+  /**
+   * The instant this launch was FIRST seen reporting, as an ISO time, or `undefined` when this very report is the first of
+   * the launch. That is the floor of the `/clear` proof (a new file must have begun after it), and it is the only launch
+   * time Ferrets can vouch for: `record.launches` keeps only launches that change the login or the conversation, so a
+   * Restart on the same login leaves the OLD launch's time there, and a file another session began in between would pass.
+   * A launch is told apart by its pane and its launch count; a daemon that restarted sees its ferrets afresh, which only ever
+   * makes the floor later and the proof stricter.
+   */
+  #sight(record: FerretRecord): string | undefined {
+    const count = record.launchCount ?? 0;
+    const seen = this.#sightings.get(record.id);
+    if (seen !== undefined && seen.handle === record.handle && seen.count === count)
+      return new Date(seen.atMs).toISOString();
+    this.#sightings.delete(record.id);
+    this.#sightings.set(record.id, { handle: record.handle, count, atMs: this.deps.nowMs() });
+    for (const oldest of this.#sightings.keys()) {
+      if (this.#sightings.size <= MAX_SIGHTINGS) break;
+      this.#sightings.delete(oldest);
+    }
+    return undefined;
   }
 
   async #heal(
@@ -177,7 +213,7 @@ export class FollowedConversations {
       }
     }
     // 2. The record: every later launch resumes the new conversation from here on.
-    await this.deps.rewrite(withConversation(record, bound, reported));
+    if (!(await this.deps.recordFollowed(ferret, bound, reported))) return 'superseded';
     // 3. The harness's own home record and the reader's memory.
     try {
       await harness.followConversation(ferret, reported);
@@ -189,29 +225,34 @@ export class FollowedConversations {
       );
       return 'followed';
     }
-    // 4. The old conversation's lease: this ferret no longer writes it. A lease is freed per ferret, so the new one is
-    // claimed again at once, on the pane's own pid.
-    if (leases !== undefined) await this.#handOver(leases, ferret, reported, record);
+    // 4. The lease of the conversation this ferret no longer writes.
+    if (leases !== undefined) await this.#handOver(leases, ferret, bound, reported, record);
     await this.deps
       .history(ferret, 'session.conversation_followed', { from: bound, to: reported })
       .catch(() => undefined);
     return 'followed';
   }
 
+  /**
+   * The new lease moves onto the pane's own pid (a terminal's claim reads the pid; without it the daemon's own claim stays,
+   * which the daemon reads as held for as long as the ferret runs) and the old one is freed. The ferret holds a lease of the
+   * conversation it writes at every moment: nothing here frees the new one. A failure is only said: the lease then waits for
+   * the ferret's stop, which frees every one it holds.
+   */
   async #handOver(
     leases: FerretLaunchLeases,
     ferret: FerretId,
-    conversation: string,
+    from: string,
+    to: string,
     record: FerretRecord,
   ): Promise<void> {
     try {
-      await leases.release(ferret);
-      await leases.claimConversation(ferret, conversation);
       const pid = await this.deps.panePid(record).catch(() => undefined);
-      if (pid !== undefined) await leases.moveConversationToPane(ferret, conversation, pid);
+      if (pid !== undefined) await leases.moveConversationToPane(ferret, to, pid);
+      await leases.releaseConversation?.(ferret, from);
     } catch (error) {
       this.deps.warn?.(
-        `${ferret} went on in ${conversation}, but its lease could not be moved: ${error instanceof Error ? error.message : String(error)}`,
+        `${ferret} went on in ${to}, but its leases could not be moved: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }
@@ -231,32 +272,6 @@ export class FollowedConversations {
 
 const running = (record: FerretRecord): boolean => LIVE.has(record.state) && record.handle !== undefined;
 
-/** The same pane and the same launch: a report from one that was replaced is nobody's to act on. */
+/** The same pane AND the same launch: a pane id can be handed out again, and every launch counts (`launchCount`). */
 const sameLaunch = (now: FerretRecord, then: FerretRecord): boolean =>
-  running(now) && now.handle === then.handle && launchedAt(now) === launchedAt(then);
-
-/** The instant of the ferret's newest launch the record kept. */
-function launchedAt(record: FerretRecord): string | undefined {
-  let newest: { readonly at: string; readonly ms: number } | undefined;
-  for (const launch of record.launches ?? []) {
-    const ms = Date.parse(launch.at);
-    if (Number.isFinite(ms) && (newest === undefined || ms > newest.ms)) newest = { at: launch.at, ms };
-  }
-  return newest?.at;
-}
-
-/** The record naming the new conversation, and its transcript provenance too when that named the old one. */
-function withConversation(record: FerretRecord, from: string, to: string): FerretRecord {
-  const transcript = record.transcript;
-  const moved =
-    transcript?.harnessSessionId === from
-      ? {
-          transcript: {
-            ...transcript,
-            harnessSessionId: to,
-            ...(transcript.file === undefined ? {} : { file: transcript.file.replaceAll(from, to) }),
-          },
-        }
-      : {};
-  return { ...record, harnessConversation: to, ...moved };
-}
+  running(now) && now.handle === then.handle && (now.launchCount ?? 0) === (then.launchCount ?? 0);

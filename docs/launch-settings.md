@@ -130,7 +130,8 @@ SAME project folder, every carried record marked `forkedFrom: {sessionId: <old i
 `/clear` (a new file, no mark). The ferret's own hooks now report the id Claude hands them (`SessionStart` for every source
 and `UserPromptSubmit`, below), and Ferrets follows it only on proof: the file is a plain file (never a link) in the same
 project folder, and either a carried record names the held conversation, or it has no mark at all and its first dated record
-is not older than the ferret's current launch. Only the front of the file is read, and any doubt, error or odd shape is "no".
+is not older than the moment Ferrets first heard from the launch that is running (the first report of a launch proves nothing
+of this kind, and a Restart on the same login starts a new floor, so a file another session began meanwhile is refused). Only the front of the file is read, and any doubt, error or odd shape is "no".
 Then, under the ferret's own queue and only while it runs on the pane that reported, no other ferret's record may name that
 conversation and its lease must be free or the ferret's own; Ferrets writes the record (`harnessConversation` and a transcript
 provenance that named the old one), then the home, and frees the old lease, so a Restart, a resume and a revive use the new
