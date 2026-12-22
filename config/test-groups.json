@@ -140,7 +140,8 @@
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-q.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-r.test.ts",
         "packages/core/ferrets/tests/integration/daemon/worktrees/trash-s.test.ts",
-        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-u.test.ts"
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-u.test.ts",
+        "packages/core/ferrets/tests/integration/daemon/worktrees/trash-w.test.ts"
       ]
     },
     {
