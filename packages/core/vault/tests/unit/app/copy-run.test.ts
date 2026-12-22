@@ -4,6 +4,7 @@
  * never part of what the page draws.
  */
 import { describe, expect, it } from 'bun:test';
+import type { SecretImportResult } from '../../../contract/index.ts';
 import { CopyRun, type RunPorts } from '../../../app/features/copy/copy-run.ts';
 import {
   bundleOf,
@@ -28,7 +29,12 @@ import {
 
 const ENDS = { picked: DESK, pickedName: 'Home Desk', here: HERE } as const;
 const ASK = { names: ['API_KEY'] };
-const RESULT = { importId: offerOf().importId, sourceDaemonId: HERE, imported: ['API_KEY'], kept: [] };
+const RESULT = {
+  importId: offerOf().importId,
+  sourceDaemonId: HERE,
+  imported: ['API_KEY'],
+  kept: [],
+} as unknown as SecretImportResult;
 const sealed = (patch: Record<string, unknown> = {}, bundle: Record<string, unknown> = {}) => ({
   bundle: bundleOf(bundle),
   names: ['API_KEY'],

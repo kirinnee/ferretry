@@ -140,15 +140,15 @@ export class CopyRun {
   checkExpiry(): boolean {
     const until = this.#openUntil();
     if (until === undefined || this.#ports.now() < until) return false;
-    if (this.#state.phase === 'ready' || this.#state.phase === 'sealed') this.#end({ phase: 'expired', at: until });
-    return this.#state.phase === 'expired';
+    if (this.#state.phase !== 'ready' && this.#state.phase !== 'sealed') return false;
+    this.#end({ phase: 'expired', at: until });
+    return true;
   }
 
   /** PRESS 1. */
   async send(): Promise<void> {
     if (this.#busy || (this.#state.phase !== 'ready' && this.#state.phase !== 'sealed')) return;
-    this.checkExpiry();
-    if (this.#state.phase === 'expired') return;
+    if (this.checkExpiry()) return;
     this.#busy = true;
     try {
       await this.#send();
@@ -192,6 +192,7 @@ export class CopyRun {
       if (mismatch !== undefined) return this.#end({ phase: 'stopped', says: mismatch });
       this.#bundle = response.bundle;
       this.#set({ phase: 'sealed', openUntil: until });
+      this.checkExpiry();
     } catch (error) {
       const failure = failureOf(error);
       if (failure.kind === 'cancelled')
