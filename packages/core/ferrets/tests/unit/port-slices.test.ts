@@ -12,6 +12,7 @@ import type { HarnessHistorySource } from '../../contract/history.ts';
 import type { FerretState, FerretSummary, HarnessKey, PackId } from '../../contract/ids.ts';
 import type { ConversationImport, HarnessFacts, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
 import type { LaunchOrigin } from '../../contract/launch-origin.ts';
+import type { RestartQueueEntry } from '../../contract/session-restart.ts';
 import type { LaunchRecord } from '../../contract/state/launch-record.state.ts';
 import type { RelocatedFile, RelocationSource } from '../../contract/ports/reads.port.ts';
 import type {
@@ -157,6 +158,7 @@ interface FerretsApiAtBase {
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
   archivedFerrets?(): readonly FerretId[] | undefined;
   foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
+  waitingRestarts?(): Promise<readonly RestartQueueEntry[]>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

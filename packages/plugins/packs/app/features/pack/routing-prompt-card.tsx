@@ -52,13 +52,22 @@ export interface RoutingPromptCardProps {
   readonly view: Pick<PackView, 'routing' | 'models' | 'available' | 'undo' | 'cleanUp'>;
   readonly state: Pick<MachinePack, 'savePrompt' | 'cleanUp' | 'readJob' | 'accept' | 'undo'>;
   readonly pollMs?: number;
+  /** The machine this card is on, so a run's ferret can be opened. */
+  readonly daemon?: string;
   /** The shell's clock and timers; tests pass a fake. */
   readonly timers?: ShellClock;
   /** A run and its rewrite the card starts on (harness, tests). */
   readonly initial?: { readonly job: PackCleanUpJob; readonly suggestion?: PackCleanUpSuggestion };
 }
 
-export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, timers, initial }: RoutingPromptCardProps) {
+export function RoutingPromptCard({
+  view,
+  state,
+  pollMs = CLEAN_UP_POLL_MS,
+  timers,
+  initial,
+  daemon,
+}: RoutingPromptCardProps) {
   const shellClock = useShellClock();
   const clock = timers ?? shellClock;
   const id = useId().replace(/:/gu, '');
@@ -397,7 +406,7 @@ export function RoutingPromptCard({ view, state, pollMs = CLEAN_UP_POLL_MS, time
           {outcome.message}
         </div>
       )}
-      {job === null ? null : <CleanUpJobCard job={job} nowMs={nowMs} readError={readError} />}
+      {job === null ? null : <CleanUpJobCard daemon={daemon} job={job} nowMs={nowMs} readError={readError} />}
       {suggestion === null ? null : (
         <CleanUpReview
           suggestion={suggestion}

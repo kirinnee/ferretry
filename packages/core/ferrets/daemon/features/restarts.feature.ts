@@ -75,7 +75,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     run: async () => await restartSubsystem.drain(),
   });
 
-  return { routes: restarts };
+  return { routes: restarts, port: { waitingRestarts: async () => await restartSubsystem.waiting() } };
 }
 
 export default { id: 'restarts', register } satisfies FerretsFeature;

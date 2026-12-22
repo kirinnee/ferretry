@@ -27,17 +27,9 @@ import {
   type ViewMode,
   visibleMembers,
 } from '../lib/pack-model.ts';
-import { chatTarget } from '../lib/chat-link.ts';
+import { useFerretLink } from '../lib/ferret-link.ts';
 import { oneAtATime } from '../lib/one-at-a-time.ts';
-import {
-  daemonOfClient,
-  Loading,
-  requestSidePanel,
-  useDocumentVisible,
-  useOptionalRouter,
-  useScreenHref,
-  useShellClock,
-} from '../ui.ts';
+import { daemonOfClient, Loading, requestSidePanel, useDocumentVisible, useShellClock } from '../ui.ts';
 
 /** How long after one read finishes the next starts, while the panel is on screen, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -74,21 +66,16 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     const [mode, setMode] = useState<ViewMode | undefined>(undefined);
     const [report, setReport] = useState<string | undefined>(undefined);
     const [unlinked, setUnlinked] = useState(false);
-    const screenHref = useScreenHref();
-    const router = useOptionalRouter();
     const daemon = daemonOfClient(client);
+    const link = useFerretLink(daemon);
     /** Opens a ferret's chat on THIS machine through the shell's own route table; says so when the shell has no such page. */
     const openChat = useCallback(
       (id: string): void => {
         // The chat of THIS ferret is on this very page (an expanded column covers it): ask the shell to take the column back to it.
         if (id === subject) requestSidePanel({ daemon, ferret: id, panelId: 'chat' });
-        const to = chatTarget(screenHref, daemon, id);
-        setUnlinked(to === undefined);
-        if (to === undefined) return;
-        if (router === null) window.location.assign(to);
-        else router.navigate(to);
+        setUnlinked(!link.open(id));
       },
-      [screenHref, daemon, router, subject],
+      [link, daemon, subject],
     );
 
     // Reads happen only while this panel is the one on screen and the page is visible, one request at a time, and the next one is

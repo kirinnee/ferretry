@@ -272,6 +272,7 @@ li[data-pack-attempt='refused'] .fy-pack-attempt-outcome {
    the transcript's and Info's do. */
 @media (pointer: coarse) {
   :root button.fy-helper-link,
+  :root a.fy-helper-link,
   :root button.fy-helper-finished-toggle,
   :root .fy-pack-fold summary {
     min-height: 0;
@@ -279,6 +280,7 @@ li[data-pack-attempt='refused'] .fy-pack-attempt-outcome {
     position: relative;
   }
   :root button.fy-helper-link::after,
+  :root a.fy-helper-link::after,
   :root button.fy-helper-finished-toggle::after,
   :root .fy-pack-fold summary::after {
     content: '';
