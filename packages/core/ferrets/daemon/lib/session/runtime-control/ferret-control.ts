@@ -7,19 +7,13 @@
  * what must be: the per-session serial queue (two drives into one modal is the failure it prevents), the durable effect
  * ledger and the plugin's own held catalog. A harness with no `runtimeSwitch` answers `unsupported`.
  *
- * A pinned pane handle is compared only for admission; no tmux address is used below. The service was written against a tmux session name; here the name
+ * NO PANE HANDLE AND NO TMUX ADDRESS appears below. The service was written against a tmux session name; here the name
  * is the ferret's own id and means nothing but "this ferret", and every act on the pane is the ferret's runner acting
  * through the harness seam (so Vault's input holds apply and a hold types nothing).
  *
  * WHO MAY SWITCH WHOSE: asking the seam for the ferret is the authorization. A person (no `caller`) reaches any ferret; a
  * ferret reaches itself and its helpers (its descendants), never its lead, and `FerretsService.harness` refuses anyone else with a 403 `forbidden`
  * before anything else is read. It is checked here, not in the route, so every transport gets the same rule.
- *
- * SPEND IS THE OWNER'S, AT THIS SAME BOUNDARY. Turning fast mode ON costs more, and the harness keeps it in the login's own
- * settings for every ferret that starts on that login after it. A ferret's ask for it (a call with a `caller`) is therefore
- * HELD here, whichever door it came through — the settings route, the `ferret_settings` tool or the Runtimes write route —
- * so no path has to remember to: nothing is typed, the owner is told, and the owner's own call (no ferret behind it) is the
- * confirmation. Codex fast changes in either direction are refused for ferret callers before a hold. Claude OFF and all owner calls remain direct.
  */
 import {
   PICKER_KEYS,
@@ -63,14 +57,10 @@ export interface FerretRuntimeControlDeps {
   readonly view: (id: SessionId) => Promise<FerretView | undefined>;
   readonly journal: (id: SessionId, event: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly quarantine: (id: SessionId, patch: RuntimeQuarantinePatch) => Promise<void>;
-  /** Writes the durable instant a Codex `/fast` toggle is about to be typed (`state.fastSwitchedAt`). */
-  readonly markFastSwitched: (id: SessionId, at: string) => Promise<void>;
   readonly effects: (id: SessionId) => SessionEffectLedger;
   /** Stops a ferret whose per-ferret key the caller ALREADY HOLDS (the control holds it while it drives). */
   readonly stopHeld: (ferret: FerretId) => Promise<void>;
   readonly serial: SerialExecutor;
-  /** Tells the owner a ferret asked to turn fast mode on (an agenda notice). NEVER throws: a notice that fails is the host's to log. */
-  readonly holdFastOn: (ferret: FerretId, caller: FerretId) => Promise<void>;
   /**
    * What the runtime THIS FERRET WAS STARTED ON serves, read from the ferret's own record by the host (never from a request),
    * or nothing when it has none recorded or cannot say. Values-free: models and their levels, no credential, no path.
@@ -84,10 +74,6 @@ export interface FerretRuntimeControlDeps {
 
 /** The title Claude puts over the confirmation it asks after a model switch it did not type itself. */
 const MODEL_CONFIRMATION = /Switch model\?/u;
-
-/** What a ferret is told when it asks for fast mode ON: not done, why, and who decides. */
-const fastOnHeld = (ferret: string, binary: string): string =>
-  `fast mode was not turned on: it costs more and later ferrets on the same login inherit it, so the owner decides (they have been told; they can run \`${binary} ferret fast on --ferret ${ferret}\`)`;
 
 /** A refusal the harness seam answered, as one sentence; the closed code only, never pane text. */
 function refusalSentence(failure: unknown): string {
@@ -237,18 +223,6 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     requestId: string,
   ): Promise<FerretView> {
     const { ferret, service } = await this.#open(caller, target);
-    await this.#checkFastOwner(caller, ferret, request);
-    if (caller !== undefined && request.action === 'fast' && request.fast) {
-      if (request.expectedHandle !== undefined)
-        return await this.deps.serial.run(ferret, async () => {
-          if (this.deps.currentHandleOf(ferret) !== request.expectedHandle)
-            throw new RuntimeControlError('refused', 'the ferret stopped before this change was applied');
-          await this.deps.holdFastOn(ferret, caller);
-          throw new RuntimeControlError('refused', fastOnHeld(ferret, this.deps.clientName));
-        });
-      await this.deps.holdFastOn(ferret, caller);
-      throw new RuntimeControlError('refused', fastOnHeld(ferret, this.deps.clientName));
-    }
     return await this.#refused(async () => await service.control(ferret, request, requestId));
   }
 
@@ -259,14 +233,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
    */
   async check(caller: FerretId | undefined, target: string, request: RuntimeControlRequest): Promise<void> {
     const { ferret, service } = await this.#open(caller, target);
-    await this.#checkFastOwner(caller, ferret, request);
     await this.#refused(async () => await service.check(ferret, request));
-  }
-
-  /** Codex's fast command toggles an unconfirmed tier: every ferret-facing door refuses it before effects. */
-  async #checkFastOwner(caller: FerretId | undefined, ferret: FerretId, request: RuntimeControlRequest): Promise<void> {
-    if (caller !== undefined && request.action === 'fast' && (await this.takesEffortWithModel(ferret)))
-      throw new RuntimeControlError('refused', 'fast mode is changed by the owner only');
   }
 
   /**
@@ -354,7 +321,6 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
         },
         journal: deps.journal,
         quarantine: deps.quarantine,
-        markFastSwitched: deps.markFastSwitched,
       },
       effects: deps.effects(id),
       pane: runtimePane,

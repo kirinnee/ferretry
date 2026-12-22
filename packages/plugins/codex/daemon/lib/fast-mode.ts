@@ -9,12 +9,9 @@
  * `/fast` moves between the default tier and the one named `priority`. That is parsed into the catalog by
  * `app-server.ts`, and this module only reads the catalog.
  *
- * IS IT ON, two different questions. TO SHOW (`fastInForce`): the harness's own report wins (`observedFast`), then what
- * the session was LAUNCHED with (`launchFast`), then what the model does by default. TO TOGGLE (`toggleTier`, the planner's
- * input): Codex's `/fast` FLIPS, so a toggle is decided only from a tier the harness reported AFTER the last toggle; a guess
- * (the launch tier, the model's default) can say "on" when the pane is off, and "off" would then turn the paid tier ON. The
- * daemon records when it last typed a toggle (`fastSwitchedAt`); a tier observed before that instant is stale, and nothing
- * observed is unknown, which the planner refuses.
+ * IS IT ON. The harness's own report wins (`observedFast`), then what the session was LAUNCHED with (`launchFast`),
+ * then what the model does by default. A Codex session that has taken no turn and whose home configuration names a
+ * service tier of its own is assumed to be on the model's default; that is a declared gap.
  */
 
 import type { StartDecideInput, StartRefusalCode } from '@ferretry/core-ferrets/contract';
@@ -40,10 +37,6 @@ export interface FastView {
   /** What the harness last reported running. */
   readonly observedModel?: string;
   readonly observedFast?: boolean;
-  /** When the harness's report (model, tier) was written: compared with `fastSwitchedAt`. */
-  readonly observedModelAt?: string;
-  /** When the daemon last typed a `/fast` toggle into the session. Absent when it never did. */
-  readonly fastSwitchedAt?: string;
   /** What the session was launched with. */
   readonly launchModel?: string;
   readonly launchFast?: boolean;
@@ -71,18 +64,6 @@ export function fastInForce(view: FastView, choice: RuntimeModelChoice | undefin
   if (known !== undefined) return known;
   if (choice === undefined) return undefined;
   return choice.fast === true ? choice.fastDefault === true : false;
-}
-
-/**
- * The tier a TOGGLE may be decided from, or nothing when none is trustworthy. Never switched: the harness's report, else the
- * launch's. Switched: only a report written AFTER the last switch (the instants are the same host's); a report as old as
- * the switch, or none, is unknown. The model's default is never a guess here.
- */
-export function toggleTier(view: FastView): boolean | undefined {
-  if (view.fastSwitchedAt === undefined) return view.observedFast ?? view.launchFast;
-  const observedAfter =
-    view.observedModelAt !== undefined && Date.parse(view.observedModelAt) > Date.parse(view.fastSwitchedAt);
-  return observedAfter ? view.observedFast : undefined;
 }
 
 /**
@@ -118,7 +99,7 @@ export function fastLaunchVerified(
 export function fastModeFacts(view: FastView, catalog: RuntimeModelCatalog): FastModeFacts {
   const model = modelInForce(view);
   const choice = catalogChoice(catalog, model);
-  const current = toggleTier(view);
+  const current = fastInForce(view, choice);
   return {
     ...(choice?.fast === undefined ? {} : { supported: choice.fast }),
     ...(choice?.label !== undefined || model !== undefined ? { model: choice?.label ?? (model as string) } : {}),

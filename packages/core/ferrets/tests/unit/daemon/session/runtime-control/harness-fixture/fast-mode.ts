@@ -61,21 +61,21 @@ function catalogChoice(catalog: RuntimeModelCatalog, model: string | undefined):
 const modelInForce = (view: SessionView): string | undefined => view.state.observedModel ?? view.config.model;
 
 /**
- * The tier a TOGGLE may be decided from (a mirror of the Codex plugin's `toggleTier`): the harness's report, else the launch's;
- * after a toggle only a report written AFTER it; never the model's default.
+ * Whether fast mode is on for a session right now, as best the documents say. Absent when the model is
+ * unknown to the catalog and nothing else says.
  */
-function toggleTier(view: SessionView): boolean | undefined {
-  const switched = view.state.fastSwitchedAt;
-  if (switched === undefined) return view.state.observedFast ?? view.config.launchFast;
-  const at = view.state.observedModelAt;
-  return at !== undefined && Date.parse(at) > Date.parse(switched) ? view.state.observedFast : undefined;
+function fastInForce(view: SessionView, choice: RuntimeModelChoice | undefined): boolean | undefined {
+  const known = view.state.observedFast ?? view.config.launchFast;
+  if (known !== undefined) return known;
+  if (choice === undefined) return undefined;
+  return choice.fast === true ? choice.fastDefault === true : false;
 }
 
 /** The facts the planner needs for a fast switch on this session. */
 export function fastModeFacts(view: SessionView, catalog: RuntimeModelCatalog): FastModeFacts {
   const model = modelInForce(view);
   const choice = catalogChoice(catalog, model);
-  const current = toggleTier(view);
+  const current = fastInForce(view, choice);
   return {
     ...(choice?.fast === undefined ? {} : { supported: choice.fast }),
     ...(choice?.label !== undefined || model !== undefined ? { model: choice?.label ?? (model as string) } : {}),

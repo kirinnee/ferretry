@@ -91,19 +91,16 @@ class Rig {
   readonly checked: RuntimeControlRequest[] = [];
   readonly journal: Array<{ ferret: FerretId; event: string; data: Readonly<Record<string, unknown>> }> = [];
   readonly warned: string[] = [];
-  readonly held: Array<{ ferret: FerretId; caller: FerretId | undefined }> = [];
   readonly clock = new FakeClock();
   ids = 0;
   /** The harness takes a model and its effort in one drive (Codex); false = one at a time (Claude). */
   combine = true;
   confirmOpen = false;
-  holdFails = false;
   sleepFails = false;
   /** Runs while a `check` / the id lookup / a control (after the pane took it) / a history row is awaited. */
   onCheck: (() => Promise<void>) | undefined;
   onUsed: (() => Promise<void>) | undefined;
   onControl: (() => Promise<void>) | undefined;
-  onHold: (() => Promise<void>) | undefined;
   journalRejects = new Set<string>();
   journalThrows = new Set<string>();
 
@@ -151,12 +148,6 @@ class Rig {
       },
       combinesEffort: async () => this.combine,
       modelConfirmOpen: async () => this.confirmOpen,
-      hold: async (ferret, caller) => {
-        await this.onHold?.();
-        if (this.holdFails) throw new Error('the owner could not be reached');
-        this.held.push({ ferret, caller });
-      },
-      clientName: 'fy',
       newRequestId: () => `generated-${++this.ids}`,
       sleep: async ms => {
         if (this.sleepFails) throw new Error('the clock broke');
@@ -177,27 +168,6 @@ const world = () => {
 };
 
 describe('redesign R1 regressions', () => {
-  test('the ferret settings tool returns the Codex owner-only refusal and applies none of a mixed request', async () => {
-    const { rig, service } = world();
-    const reply = await changeFromTool(service, SELF, { effort: 'low', fast: false });
-    expect(reply).toEqual({ text: 'fast mode is changed by the owner only', isError: true });
-    expect(rig.controlled).toEqual([]);
-    expect(rig.held).toEqual([]);
-    expect(rig.journal).toEqual([]);
-  });
-  test('Codex fast is owner-only at admission in either direction, with no side effects', async () => {
-    const { rig, service } = world();
-    for (const fast of [false, true]) {
-      expect(await heard(service.change(SELF, 'f1', { effort: 'low', fast }))).toMatchObject({
-        message: 'fast mode is changed by the owner only',
-      });
-    }
-    expect(rig.controlled).toEqual([]);
-    expect(rig.checked).toEqual([]);
-    expect(rig.held).toEqual([]);
-    expect(rig.journal).toEqual([]);
-  });
-
   for (const boundary of ['admission', 'waiting', 'step'] as const) {
     test(`a new incarnation during ${boundary} ends the old request even when the stop event was missed`, async () => {
       const { rig, service } = world();
@@ -254,14 +224,6 @@ describe('redesign R1 regressions', () => {
     expect(rig.journal.map(row => row.event)).toEqual(['control.settings_requested', 'control.settings_discarded']);
     expect(rig.controlled).toEqual([]);
   });
-
-  test('an unchanged Codex owner fast request says unchanged, never sent', async () => {
-    const rig = new Rig();
-    const service = new FerretSettingsService({ ...rig.ports(), control: async () => undefined });
-    const receipt = await service.change(undefined, 'f1', { fast: false });
-    expect(receipt.summary).toContain('unchanged');
-    expect(receipt.summary).not.toContain('was sent');
-  });
 });
 
 describe('FerretSettingsService.change: the request is applied by one worker', () => {
@@ -287,7 +249,7 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
 
   test('a request with no id is given one', async () => {
     rig.combine = false;
-    await service.change(SELF, 'f1', { fast: false });
+    await service.change(SELF, 'f1', { effort: 'low' });
     expect(rig.controlled[0]?.requestId).toBe('generated-1:0');
   });
 
@@ -364,9 +326,9 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
   test('a change the harness cannot express is refused even when the ferret is busy, and nothing waits', async () => {
     rig.combine = false;
     rig.state = 'working';
-    rig.refuse.set('fast', new RuntimeControlError('unsupported', 'Sonnet has no fast mode'));
-    const error = await heard(service.change(SELF, 'f1', { fast: false }, 'r1'));
-    expect(error).toMatchObject({ failure: 'unsupported', message: 'Sonnet has no fast mode' });
+    rig.refuse.set('model', new RuntimeControlError('unsupported', 'Sonnet is not served here'));
+    const error = await heard(service.change(SELF, 'f1', { model: 'nope' }, 'r1'));
+    expect(error).toMatchObject({ failure: 'unsupported', message: 'Sonnet is not served here' });
     await expect(service.change(SELF, 'f1', { effort: 'low' }, 'r2')).resolves.toMatchObject({ outcome: 'queued' });
   });
 
@@ -388,95 +350,6 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
     const error = await heard(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
     expect(error).toMatchObject({ failure: 'refused' });
     expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
-  });
-});
-
-describe('FerretSettingsService: spend is the owner’s', () => {
-  let rig: Rig;
-  let service: FerretSettingsService;
-  beforeEach(() => {
-    ({ rig, service } = world());
-    rig.combine = false;
-  });
-
-  test('a ferret turning fast mode ON is held for the owner, and nothing is typed', async () => {
-    const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
-    expect(receipt).toMatchObject({ outcome: 'held', change: {}, held: { fast: true } });
-    expect(receipt.summary).toContain('fast mode was not turned on');
-    expect(receipt.summary).toContain('`fy ferret fast on --ferret f1`');
-    expect(rig.held).toEqual([{ ferret: SELF, caller: SELF }]);
-    expect(rig.controlled).toEqual([]);
-    expect(rig.journal.map(row => [row.event, row.data.outcome, row.data.held])).toEqual([
-      ['control.settings_requested', 'held', { fast: true }],
-    ]);
-  });
-
-  test('it is held even when the ferret is busy, and never waits', async () => {
-    rig.state = 'working';
-    const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
-    expect(receipt.outcome).toBe('held');
-    service.wake(SELF);
-    await flush();
-    expect(rig.controlled).toEqual([]);
-  });
-
-  test('fast mode OFF is applied directly, and so is anything a person asks', async () => {
-    await service.change(SELF, 'f1', { fast: false }, 'r1');
-    await service.change(undefined, 'f1', { fast: true }, 'r2');
-    expect(rig.controlled.map(c => [c.caller, c.request])).toEqual([
-      [SELF, { action: 'fast', fast: false }],
-      [undefined, { action: 'fast', fast: true }],
-    ]);
-    expect(rig.held).toEqual([]);
-  });
-
-  test('a Codex fast step is SENT, and the receipt says Codex confirms it at its next turn', async () => {
-    rig.combine = true;
-    const receipt = await service.change(undefined, 'f1', { fast: false }, 'r1');
-    expect(receipt.summary).toBe(
-      'Applied to f1: fast off. Fast mode off was sent; Codex confirms it at its next turn.',
-    );
-  });
-
-  test('a Claude fast step names the state, so its receipt claims it', async () => {
-    rig.combine = false;
-    const receipt = await service.change(SELF, 'f1', { fast: false }, 'r1');
-    expect(receipt.summary).toBe('Applied to f1: fast off.');
-  });
-
-  test('a fast mode the harness cannot express is refused in its words before it is held', async () => {
-    rig.refuse.set('fast', new RuntimeControlError('unsupported', 'Sonnet 5.5 has no fast mode'));
-    const error = await heard(service.change(SELF, 'f1', { fast: true }, 'r1'));
-    expect(error).toMatchObject({ failure: 'unsupported' });
-    expect(rig.held).toEqual([]);
-  });
-
-  test('the rest of a change goes ahead and the receipt says what was held', async () => {
-    const receipt = await service.change(SELF, 'f1', { effort: 'low', fast: true }, 'r1');
-    expect(receipt).toMatchObject({ outcome: 'applied', change: { effort: 'low' }, held: { fast: true } });
-    expect(receipt.summary).toContain('Applied to f1: effort low. Also, fast mode was not turned on');
-  });
-
-  test('a waiting change with a held part says so in its queued receipt too', async () => {
-    rig.state = 'working';
-    const receipt = await service.change(SELF, 'f1', { effort: 'low', fast: true }, 'r1');
-    expect(receipt.outcome).toBe('queued');
-    expect(receipt.summary).toContain('Also, fast mode was not turned on');
-  });
-
-  test('a notice to the owner that could not be raised is warned, and the change stays held', async () => {
-    rig.holdFails = true;
-    const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
-    expect(receipt.outcome).toBe('held');
-    expect(receipt.summary).toContain('they could not be told, so ask them');
-    expect(rig.warned).toEqual(['the owner could not be told that fast mode was asked for']);
-  });
-
-  test('a model and fast mode together are refused up front with a sentence: nothing is checked, typed or held', async () => {
-    const error = await heard(service.change(SELF, 'f1', { model: 'haiku', fast: false }, 'r1'));
-    expect(error).toMatchObject({ failure: 'invalid' });
-    expect(rig.checked).toEqual([]);
-    expect(rig.controlled).toEqual([]);
   });
 });
 
@@ -580,18 +453,9 @@ describe('FerretSettingsService: the request id is the request’s, judged once 
     ({ rig, service } = world());
   });
 
-  test('a fast-on-only request with a spent id is refused: no owner notice, no history row', async () => {
-    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    rig.journal.length = 0;
-    const error = await heard(service.change(SELF, 'f1', { fast: true }, 'r1'));
-    expect(error).toMatchObject({ failure: 'invalid' });
-    expect(rig.held).toEqual([]);
-    expect(rig.journal).toEqual([]);
-  });
-
   test('a finished id reused with the same or a different payload is refused, and never answers with the old effect', async () => {
     await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    for (const change of [{ effort: 'low' }, { effort: 'high' }, { fast: false }] as const) {
+    for (const change of [{ effort: 'low' }, { effort: 'high' }, { model: 'haiku' }] as const) {
       const error = await heard(service.change(SELF, 'f1', change, 'r1'));
       expect(error).toMatchObject({ failure: 'invalid', message: 'request id r1 was already used; use a new id' });
     }
@@ -606,7 +470,7 @@ describe('FerretSettingsService: the request id is the request’s, judged once 
 
 /**
  * THE LIFECYCLE TABLE (docs/launch-settings.md): one test per row, each on a fake clock and a fake registry, each guarded
- * against a hang. Row 19 (a daemon restart forgets a waiting request) is a declared gap in the docs, not a test.
+ * against a hang. Row 17 (a daemon restart forgets a waiting request) is a declared gap in the docs, not a test.
  */
 describe('FerretSettingsService: the request lifecycle table, one test per row', () => {
   const rows: Array<{ row: number; name: string; run: () => Promise<void> }> = [
@@ -632,7 +496,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
     },
     {
       row: 2,
-      name: 'any non-DONE state + another request (same id, new id, a person, a fast-on): refused, the original untouched',
+      name: 'any non-DONE state + another request (same id, new id, a person): refused, the original untouched',
       run: async () => {
         const { rig, service } = world();
         rig.state = 'working';
@@ -642,7 +506,6 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
           [SELF, { model: 'haiku', effort: 'low' }, 'r1'],
           [SELF, { effort: 'high' }, 'r2'],
           [undefined, { effort: 'high' }, 'r3'],
-          [SELF, { fast: true }, 'r4'],
         ] as const) {
           const error = await heard(service.change(caller, 'f1', change, id));
           expect(error).toMatchObject({
@@ -654,18 +517,14 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
         service.wake(SELF);
         await flush();
         expect(rig.controlled.map(c => c.requestId)).toEqual(['r1:0']);
-        expect(rig.held).toEqual([]);
       },
     },
     {
       row: 3,
-      name: 'ADMITTING: a bundle refusal, a spent id, a check refusal, a throw → DONE(refused): rejects with the reason, slot free',
+      name: 'ADMITTING: a spent id, a check refusal, a throw → DONE(refused): rejects with the reason, slot free',
       run: async () => {
         const { rig, service } = world();
         await service.change(SELF, 'f1', { effort: 'low' }, 'spent');
-        expect(await heard(service.change(undefined, 'f1', { model: 'm', fast: true }, 'a'))).toMatchObject({
-          failure: 'invalid',
-        });
         expect(await heard(service.change(SELF, 'f1', { effort: 'low' }, 'spent'))).toMatchObject({
           failure: 'invalid',
         });
@@ -690,7 +549,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
     },
     {
       row: 4,
-      name: 'ADMITTING: a stop seen before the hold → DONE(stopped): rejects STOPPED; no hold, no notice (a flag or the level)',
+      name: 'ADMITTING: a stop seen before the first step → DONE(stopped): rejects STOPPED, nothing typed, no row (a flag or the level)',
       run: async () => {
         const { rig, service } = world();
         rig.combine = false;
@@ -700,7 +559,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
           gate.entered();
           await gate.open;
         };
-        const flagged = heard(service.change(SELF, 'f1', { fast: true }, 'r1'));
+        const flagged = heard(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
         await gate.reached;
         service.dropped(SELF);
         gate.release();
@@ -712,45 +571,17 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
           second.entered();
           await second.open;
         };
-        const levelled = heard(service.change(SELF, 'f1', { fast: true }, 'r2'));
+        const levelled = heard(service.change(SELF, 'f1', { effort: 'low' }, 'r2'));
         await second.reached;
         rig.state = 'stopped';
         second.release();
         expect(await levelled).toMatchObject({ message: expect.stringContaining('stopped') });
-        expect(rig.held).toEqual([]);
+        expect(rig.controlled).toEqual([]);
         expect(rig.journal).toEqual([]);
       },
     },
     {
       row: 5,
-      name: 'ADMITTING: held only (fast-on from a ferret, no steps) → hold → DONE(held): a held receipt and the owner notice',
-      run: async () => {
-        const { rig, service } = world();
-        rig.combine = false;
-        const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
-        expect(receipt.outcome).toBe('held');
-        expect(rig.held).toEqual([{ ferret: SELF, caller: SELF }]);
-        expect(rig.controlled).toEqual([]);
-      },
-    },
-    {
-      row: 6,
-      name: 'ADMITTING: a stop that lands during the hold’s own await → DONE(held): truthful, nothing typed, the notice stays',
-      run: async () => {
-        const { rig, service } = world();
-        rig.combine = false;
-        rig.onHold = async () => {
-          service.dropped(SELF);
-          rig.state = 'stopped';
-        };
-        const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
-        expect(receipt.outcome).toBe('held');
-        expect(rig.held).toEqual([{ ferret: SELF, caller: SELF }]);
-        expect(rig.controlled).toEqual([]);
-      },
-    },
-    {
-      row: 7,
       name: 'ADMITTING ok with steps → WAITING: the slot is the worker’s until it ends',
       run: async () => {
         const { rig, service } = world();
@@ -763,8 +594,8 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 8,
-      name: 'WAITING + stop → DONE(stopped): rejects STOPPED when untold, a settings_discarded row once told',
+      row: 6,
+      name: 'WAITING + stop → DONE(stopped): a settings_discarded row once told',
       run: async () => {
         // Told: a waiting request is dropped, and the history says it never applied, and why.
         const { rig, service } = world();
@@ -785,16 +616,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
           },
         ]);
         expect(rig.controlled).toEqual([]);
-        // Untold: the stop lands in the hold of a request that also has a step; the call hears STOPPED, nothing typed.
-        const other = world();
-        other.rig.combine = false;
-        other.rig.onHold = async () => {
-          other.service.dropped(SELF);
-        };
-        const error = await heard(other.service.change(SELF, 'f1', { effort: 'low', fast: true }, 'r2'));
-        expect(error).toMatchObject({ message: expect.stringContaining('stopped') });
-        expect(other.rig.controlled).toEqual([]);
-        // The slot is free either way.
+        // The slot is free again.
         rig.state = 'idle';
         await expect(service.change(SELF, 'f1', { effort: 'low' }, 'r3')).resolves.toMatchObject({
           outcome: 'applied',
@@ -802,7 +624,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 9,
+      row: 7,
       name: 'WAITING + registry not idle → waits for a wake or the 60 s backstop; the first time it tells queued',
       run: async () => {
         const { rig, service, clock } = world();
@@ -818,7 +640,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 10,
+      row: 8,
       name: 'WAITING + registry idle → APPLYING the next step, at once',
       run: async () => {
         const { rig, service } = world();
@@ -831,7 +653,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 11,
+      row: 9,
       name: 'APPLYING ok, more steps, no stop → the next step, in order',
       run: async () => {
         const { rig, service } = world();
@@ -842,7 +664,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 12,
+      row: 10,
       name: 'APPLYING ok, then a stop seen before the next step → DONE(stopped): the applied part is recorded, later steps never typed',
       run: async () => {
         const { rig, service } = world();
@@ -870,7 +692,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 13,
+      row: 11,
       name: 'APPLYING ok, the last step → DONE(applied): an applied receipt, or a settings_applied row once told',
       run: async () => {
         const { rig, service } = world();
@@ -890,7 +712,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 14,
+      row: 12,
       name: 'APPLYING + busy → WAITING with a 1 s → 30 s backoff (a wake resets it); the first time it tells queued',
       run: async () => {
         const { rig, service, clock } = world();
@@ -913,7 +735,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 15,
+      row: 13,
       name: 'APPLYING + any other refusal or throw → DONE(failed): the rest is not typed; a stop reports STOPPED instead',
       run: async () => {
         const { rig, service } = world();
@@ -954,7 +776,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 16,
+      row: 14,
       name: 'APPLYING a model + “Switch model?” still open → DONE(failed, CONFIRM_WAITING): the effort is not typed',
       run: async () => {
         const { rig, service } = world();
@@ -966,7 +788,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 17,
+      row: 15,
       name: 'any state + a wake while the worker is not waiting → sticky: the next wait returns at once (no lost edge)',
       run: async () => {
         const { rig, service, clock } = world();
@@ -989,7 +811,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       },
     },
     {
-      row: 18,
+      row: 16,
       name: 'the worker throws unexpectedly → its finally releases: an untold call rejects, a told one leaves a settings_failed row',
       run: async () => {
         const { rig, service } = world();
@@ -1043,7 +865,7 @@ describe('FerretSettingsService: round 10, the holes an edge-triggered queue lef
     expect(rig.events()).toEqual(['control.settings_applied']);
   });
 
-  test('r10 #2a: a stop that lands during admission ends the request: STOPPED, nothing held, nobody told', async () => {
+  test('r10 #2a: a stop that lands during admission ends the request: STOPPED, nothing typed, nobody told', async () => {
     const { rig, service } = world();
     rig.combine = false;
     const gate = latch();
@@ -1051,14 +873,14 @@ describe('FerretSettingsService: round 10, the holes an edge-triggered queue lef
       gate.entered();
       await gate.open;
     };
-    const call = heard(service.change(SELF, 'f1', { fast: true }, 'r1'));
+    const call = heard(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
     await gate.reached;
     service.dropped(SELF);
     gate.release();
     const outcome = await call;
     expect(outcome).toBeInstanceOf(RuntimeControlError);
     expect((outcome as Error).message).toContain('stopped');
-    expect(rig.held).toEqual([]);
+    expect(rig.controlled).toEqual([]);
   });
 
   test('r10 #2b: a stop while step 0 is being typed: step 0 completes, step 1 is never sent, the caller hears STOPPED', async () => {

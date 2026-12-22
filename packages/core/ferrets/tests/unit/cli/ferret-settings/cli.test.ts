@@ -5,7 +5,7 @@ import { FERRET_SETTINGS_ROUTE } from '../../../../cli/lib/ferret-settings/gatew
 import manifest from '../../../../manifest.ts';
 
 /**
- * `fy ferret model | effort | fast` as the shell runs them: a fake guarded client, what each verb asks the daemon, what it
+ * `fy ferret model | effort` as the shell runs them: a fake guarded client, what each verb asks the daemon, what it
  * prints and how it exits. The daemon's decisions are proved where it makes them; here a refusal is only worded.
  */
 
@@ -106,19 +106,5 @@ describe('fy ferret effort', () => {
     const result = await run('ferret effort <level>', ['high'], {});
     expect(result.calls[0]?.init?.body).toEqual({ effort: 'high' });
     expect(result.code).toBe(0);
-  });
-});
-
-describe('fy ferret fast', () => {
-  test('on and off send the switch', async () => {
-    expect((await run('ferret fast <state>', ['on'], {})).calls[0]?.init?.body).toEqual({ fast: true });
-    expect((await run('ferret fast <state>', ['OFF'], {})).calls[0]?.init?.body).toEqual({ fast: false });
-  });
-
-  test('anything else is a usage error and asks the daemon nothing', async () => {
-    const result = await run('ferret fast <state>', ['maybe'], {});
-    expect(result.code).toBe(2);
-    expect(result.err).toContain('"on" or "off"');
-    expect(result.calls).toEqual([]);
   });
 });

@@ -5,11 +5,10 @@ import { FERRET_SETTINGS_REQUEST_ID_HEADER } from '../../contract/ferret-setting
 import { RuntimeControlError } from '../../contract/index.ts';
 import { changeFromRoute, changeFromTool, FerretSettingsService } from '../lib/ferret-settings/index.ts';
 import { callerFerret, callerIsWarden } from './caller.ts';
-import { raiseFastHeld } from './fast-hold.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /**
- * A ferret changing its own model, effort and fast mode (`POST /v1/ferrets/:ferretId/settings`, `fy ferret model|effort|fast`
+ * A ferret changing its own model and effort (`POST /v1/ferrets/:ferretId/settings`, `fy ferret model|effort`
  * and the `ferret_settings` tool): ONE service (`lib/ferret-settings`) over the runtime control, three doors onto it.
  *
  * The service keeps a change that finds the pane busy (the ferret asked from inside its own turn) and applies it when the ferret
@@ -39,9 +38,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     used: async (caller, ferret, requestId) => await runtime().requestUsed(caller, ferret, requestId),
     combinesEffort: async ferret => await runtime().takesEffortWithModel(ferret),
     modelConfirmOpen: async (caller, ferret) => await runtime().modelConfirmOpen(caller, ferret),
-    // The owner is told through Asks: a notice about the ferret, kept current while it is open (a second ask is the same item).
-    hold: async (ferret, caller) => await raiseFastHeld(f, ferret, caller),
-    clientName: kernel.identity.binaries.client,
     journal: async (ferret, event, data) => await f.appendHistory(ferret, event, data),
     newRequestId: () => randomUUID(),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),

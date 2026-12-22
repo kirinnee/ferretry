@@ -11,7 +11,7 @@ export interface FerretSettingsOptions {
 }
 
 /**
- * `fy ferret model | effort | fast`: change what a ferret runs on, from inside it or for a helper.
+ * `fy ferret model | effort`: change what a ferret runs on, from inside it or for a helper.
  *
  * The daemon decides everything that matters — who may change whose ferret, whether the harness can express it, whether it
  * applies now or after the turn — and says so in the receipt's own sentence; this prints it. A refusal throws the
@@ -31,12 +31,6 @@ export class FerretSettingsController {
 
   async effort(level: string, options: FerretSettingsOptions): Promise<void> {
     await this.#change({ effort: level }, options);
-  }
-
-  async fast(state: string, options: FerretSettingsOptions): Promise<void> {
-    const word = state.trim().toLowerCase();
-    if (word !== 'on' && word !== 'off') throw new SessionCommandError(`fast takes "on" or "off", not "${state}"`);
-    await this.#change({ fast: word === 'on' }, options);
   }
 
   async #change(change: FerretSettingsChange, options: FerretSettingsOptions): Promise<void> {

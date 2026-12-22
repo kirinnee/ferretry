@@ -64,7 +64,6 @@ export class FakeSessionEffectLedger implements SessionEffectLedger {
 /** One journal or state write, in the order it happened. The ORDER is the assertion. */
 export type RepositoryCall =
   | { readonly kind: 'quarantine'; readonly patch: RuntimeQuarantinePatch }
-  | { readonly kind: 'fast_switched'; readonly at: string }
   | { readonly kind: 'journal'; readonly event: string; readonly data: Readonly<Record<string, unknown>> };
 
 export interface FakeRepositoryOptions {
@@ -107,10 +106,6 @@ export class FakeRuntimeRepository implements RuntimeRepository {
 
   async quarantine(_id: SessionId, patch: RuntimeQuarantinePatch): Promise<void> {
     this.calls.push({ kind: 'quarantine', patch });
-  }
-
-  async markFastSwitched(_id: SessionId, at: string): Promise<void> {
-    this.calls.push({ kind: 'fast_switched', at });
   }
 }
 

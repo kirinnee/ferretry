@@ -170,12 +170,7 @@ describe('Codex runtime switch, over a ferret pane', () => {
       const facts = build(new ScriptedPane([])).catalogs.fastModeFacts;
       const view = {
         config: { model: 'gpt-6', launchFast: false },
-        state: {
-          observedModel: 'gpt-6',
-          observedFast: true,
-          observedModelAt: '2026-12-21T10:00:00.000Z',
-          fastSwitchedAt: '2026-12-21T09:00:00.000Z',
-        },
+        state: { observedModel: 'gpt-6', observedFast: true },
       } as never;
       const catalog = {
         harness: 'codex',
@@ -183,25 +178,6 @@ describe('Codex runtime switch, over a ferret pane', () => {
         choices: [{ value: 'gpt-6', label: 'GPT 6', reasoningEfforts: [], fast: true }],
       } as never;
       should(facts?.(view, catalog)).eql({ supported: true, model: 'GPT 6', current: true });
-    });
-
-    it('carries the last toggle through: a tier observed before it is unknown to the planner', () => {
-      const facts = build(new ScriptedPane([])).catalogs.fastModeFacts;
-      const view = {
-        config: { model: 'gpt-6' },
-        state: {
-          observedModel: 'gpt-6',
-          observedFast: true,
-          observedModelAt: '2026-12-21T09:00:00.000Z',
-          fastSwitchedAt: '2026-12-21T10:00:00.000Z',
-        },
-      } as never;
-      const catalog = {
-        harness: 'codex',
-        source: 'codex-app-server',
-        choices: [{ value: 'gpt-6', label: 'GPT 6', reasoningEfforts: [], fast: true }],
-      } as never;
-      should(facts?.(view, catalog)).eql({ supported: true, model: 'GPT 6' });
     });
   });
 });

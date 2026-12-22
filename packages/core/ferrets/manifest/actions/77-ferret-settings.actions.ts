@@ -1,6 +1,6 @@
 /**
  * A ferret changing its own settings: `POST /v1/ferrets/:ferretId/settings`, the `ferret_settings` tool, and
- * `fy ferret model | effort | fast`. One change underneath (`daemon/lib/ferret-settings/`), three doors onto it.
+ * `fy ferret model | effort`. One change underneath (`daemon/lib/ferret-settings/`), three doors onto it.
  */
 import { audit } from '@ferretry/core-gate/contract';
 import { route, tool, verb } from '@ferretry/kernel/manifest';
@@ -25,7 +25,7 @@ export default fragment({
       capability: FLEET_CONFIGURE,
       noStore: true,
       audit: SETTINGS_CHANGED,
-      guard: { none: 'the ferret id, a model name, an effort level and a fast switch; no pane text' },
+      guard: { none: 'the ferret id, a model name and an effort level; no pane text' },
     }),
   ],
   agentTools: [
@@ -35,10 +35,10 @@ export default fragment({
       caller: 'any',
       capability: FLEET_CONFIGURE,
       audit: SETTINGS_CHANGED,
-      guard: { none: 'the ferret id, a model name, an effort level and a fast switch; no pane text' },
+      guard: { none: 'the ferret id, a model name and an effort level; no pane text' },
       input: FerretSettingsToolInputSchema,
       summary:
-        'Change your own model, thinking effort or fast mode (or a helper’s, with ferret). Mid-turn it is queued and applies when your terminal is ready for your next message (normally right after this turn). Codex fast mode is changed by the owner only. On Claude, turning fast mode on is held and the owner is told.',
+        'Change your own model or thinking effort (or a helper’s, with ferret). Mid-turn it is queued and applies when your terminal is ready for your next message (normally right after this turn).',
     }),
   ],
   cli: [
@@ -56,12 +56,6 @@ export default fragment({
       summary:
         'change how hard a ferret thinks (its reasoning effort); applies when its terminal is ready for your next message (normally right after this turn)',
       args: [{ name: 'level', help: 'a level the model takes, e.g. low, medium, high' }],
-      options: [FERRET_OPTION, JSON_OPTION],
-    }),
-    verb('ferret fast <state>', {
-      summary:
-        'turn a ferret’s fast mode on or off; applies when its terminal is ready for your next message (normally right after this turn)',
-      args: [{ name: 'state', help: 'on or off' }],
       options: [FERRET_OPTION, JSON_OPTION],
     }),
   ],

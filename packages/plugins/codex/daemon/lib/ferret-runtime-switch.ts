@@ -108,8 +108,6 @@ export function codexRuntimeSwitch(
           {
             ...(view.state.observedModel === undefined ? {} : { observedModel: view.state.observedModel }),
             ...(view.state.observedFast === undefined ? {} : { observedFast: view.state.observedFast }),
-            ...(view.state.observedModelAt === undefined ? {} : { observedModelAt: view.state.observedModelAt }),
-            ...(view.state.fastSwitchedAt === undefined ? {} : { fastSwitchedAt: view.state.fastSwitchedAt }),
             ...(view.config.model === undefined ? {} : { launchModel: view.config.model }),
             ...(view.config.launchFast === undefined ? {} : { launchFast: view.config.launchFast }),
           },

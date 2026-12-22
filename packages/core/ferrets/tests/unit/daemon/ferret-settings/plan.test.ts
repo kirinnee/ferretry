@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import type { FerretId } from '../../../../contract/index.ts';
 import {
-  bundleRefusal,
   changeOf,
   controlId,
   controlsOf,
   dependsOnModel,
-  heldNotice,
-  heldSpend,
   requestMark,
   wordsOf,
 } from '../../../../daemon/lib/ferret-settings/plan.ts';
@@ -17,10 +14,9 @@ const BY = { combine: true, caller: SELF } as const;
 const SPLIT = { combine: false, caller: SELF } as const;
 
 describe('controlsOf', () => {
-  it('a model with an effort is one picker drive where the harness takes both together; fast mode follows it', () => {
-    expect(controlsOf({ model: 'haiku', effort: 'low', fast: true }, 'r', BY)).toEqual([
+  it('a model with an effort is one picker drive where the harness takes both together', () => {
+    expect(controlsOf({ model: 'haiku', effort: 'low' }, 'r', BY)).toEqual([
       { request: { action: 'model', model: 'haiku', effort: 'low' }, requestId: 'r:0', caller: SELF },
-      { request: { action: 'fast', fast: true }, requestId: 'r:1', caller: SELF },
     ]);
   });
   it('where the harness takes them one at a time the model goes first, then the effort, as two controls', () => {
@@ -39,9 +35,9 @@ describe('controlsOf', () => {
       { request: { action: 'effort', effort: 'high' }, requestId: 'r:0', caller: SELF },
     ]);
   });
-  it('fast off is a control too, and a person is no caller', () => {
-    expect(controlsOf({ fast: false }, 'r', { combine: true, caller: undefined })).toEqual([
-      { request: { action: 'fast', fast: false }, requestId: 'r:0', caller: undefined },
+  it('a person is no caller', () => {
+    expect(controlsOf({ effort: 'low' }, 'r', { combine: true, caller: undefined })).toEqual([
+      { request: { action: 'effort', effort: 'low' }, requestId: 'r:0', caller: undefined },
     ]);
   });
 });
@@ -60,37 +56,9 @@ describe('control ids', () => {
 });
 
 describe('dependsOnModel', () => {
-  it('an effort and a fast switch are read against the model then in force; a model is not', () => {
-    const [model, effort, fast] = [
-      ...controlsOf({ model: 'haiku', effort: 'low' }, 'a', SPLIT),
-      ...controlsOf({ fast: false }, 'b', SPLIT),
-    ];
-    expect([model, effort, fast].map(control => dependsOnModel(control!))).toEqual([false, true, true]);
-  });
-});
-
-describe('bundleRefusal', () => {
-  it('a model and fast mode in one request are refused up front, saying what to do', () => {
-    expect(bundleRefusal({ model: 'haiku', fast: false })).toBe(
-      'change the model first, then fast mode in a second request: fast mode is checked against the model then in force',
-    );
-  });
-  it('anything else is fine', () => {
-    expect(bundleRefusal({ model: 'haiku', effort: 'low' })).toBeUndefined();
-    expect(bundleRefusal({ effort: 'low', fast: true })).toBeUndefined();
-    expect(bundleRefusal({ fast: true })).toBeUndefined();
-  });
-});
-
-describe('heldSpend', () => {
-  it('a ferret turning fast mode ON is held; the rest of its change goes ahead', () => {
-    expect(heldSpend({ effort: 'low', fast: true }, SELF)).toEqual({ change: { effort: 'low' }, held: { fast: true } });
-    expect(heldSpend({ fast: true }, SELF)).toEqual({ change: {}, held: { fast: true } });
-  });
-  it('fast mode OFF is never held, nor anything a person asks', () => {
-    expect(heldSpend({ fast: false }, SELF)).toEqual({ change: { fast: false } });
-    expect(heldSpend({ fast: true }, undefined)).toEqual({ change: { fast: true } });
-    expect(heldSpend({ model: 'haiku' }, SELF)).toEqual({ change: { model: 'haiku' } });
+  it('an effort is read against the model then in force; a model is not', () => {
+    const [model, effort] = controlsOf({ model: 'haiku', effort: 'low' }, 'a', SPLIT);
+    expect([model, effort].map(control => dependsOnModel(control!))).toEqual([false, true]);
   });
 });
 
@@ -99,9 +67,8 @@ describe('changeOf and wordsOf', () => {
     const controls = [
       ...controlsOf({ model: 'haiku', effort: 'low' }, 'a', BY),
       ...controlsOf({ effort: 'high' }, 'b', BY),
-      ...controlsOf({ fast: false }, 'c', BY),
     ];
-    expect(changeOf(controls)).toEqual({ model: 'haiku', effort: 'high', fast: false });
+    expect(changeOf(controls)).toEqual({ model: 'haiku', effort: 'high' });
   });
   it('reads a split model and effort back as one change', () => {
     expect(changeOf(controlsOf({ model: 'haiku', effort: 'low' }, 'a', SPLIT))).toEqual({
@@ -112,25 +79,8 @@ describe('changeOf and wordsOf', () => {
   it('a model without an effort carries none', () => {
     expect(changeOf(controlsOf({ model: 'haiku' }, 'a', BY))).toEqual({ model: 'haiku' });
   });
-  it('says every part, and fast as on or off', () => {
-    expect(wordsOf({ model: 'haiku', effort: 'low', fast: true })).toBe('model haiku, effort low, fast on');
-    expect(wordsOf({ fast: false })).toBe('fast off');
-  });
-});
-
-describe('heldNotice', () => {
-  it('tells the owner which ferret asked, what it would cost, and the one command that allows it', () => {
-    const notice = heldNotice('f3' as FerretId, SELF, 'fy');
-    expect(notice).toMatchObject({
-      title: 'f1 asked to turn fast mode on for f3',
-      about: { kind: 'ferret', ref: 'f3' },
-      raisedBy: 'daemon',
-    });
-    expect(notice.why).toContain('costs more');
-    expect(notice.why).toContain('later ferrets');
-    expect(notice.howToResolve).toBe('To allow it, run: fy ferret fast on --ferret f3');
-  });
-  it('names a ferret asking for itself once', () => {
-    expect(heldNotice(SELF, SELF, 'fy').title).toBe('f1 asked to turn its own fast mode on');
+  it('says every part', () => {
+    expect(wordsOf({ model: 'haiku', effort: 'low' })).toBe('model haiku, effort low');
+    expect(wordsOf({ effort: 'high' })).toBe('effort high');
   });
 });

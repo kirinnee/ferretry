@@ -170,7 +170,6 @@ describe('the per-ferret file definitions', () => {
         'observedModelEvidenceAt',
         'observedReasoningEffort',
         'observedFast',
-        'fastSwitchedAt',
         'activity',
         'lastToolStartedAt',
         'quota',

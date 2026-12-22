@@ -437,12 +437,6 @@ export const SessionStateSchema = z.object({
   observedReasoningEffort: z.string().optional(),
   /** Whether the harness last reported fast mode on; moves `observedModelAt` like a model switch. */
   observedFast: z.boolean().optional(),
-  /**
-   * When a Codex `/fast` TOGGLE was last typed into this ferret (the daemon's clock). Codex's `/fast` flips the tier and the
-   * control never sees the new one, so a toggle is only decided from a tier observed AFTER this instant. Written before the
-   * key, never cleared, only compared with `observedModelAt` (docs/fast-mode.md).
-   */
-  fastSwitchedAt: InstantSchema.optional(),
   activity: z.string().optional(),
   lastToolStartedAt: InstantSchema.optional(),
   quota: QuotaSchema.optional(),

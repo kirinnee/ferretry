@@ -14,14 +14,7 @@ import type { RuntimeModelCatalog } from '../../daemon/lib/models.ts';
 
 /** A session's records as the planner reads them: what the harness reported and what the launch asked for. */
 const VIEW = (
-  state: {
-    observedModel?: string;
-    observedFast?: boolean;
-    observedModelAt?: string;
-    fastSwitchedAt?: string;
-    launchModel?: string;
-    launchFast?: boolean;
-  } = {},
+  state: { observedModel?: string; observedFast?: boolean; launchModel?: string; launchFast?: boolean } = {},
 ) => state;
 
 const catalog: RuntimeModelCatalog = {
@@ -78,7 +71,7 @@ describe('whether fast mode is on right now', () => {
 describe('the facts a fast switch is planned from', () => {
   it('should carry support, the label, and the current state', () => {
     // Act
-    const facts = fastModeFacts(VIEW({ observedModel: 'gpt-6-sol', observedFast: true }), catalog);
+    const facts = fastModeFacts(VIEW({ observedModel: 'gpt-6-sol' }), catalog);
 
     // Assert
     should(facts).deepEqual({ supported: true, model: 'GPT-6-Sol', current: true });
@@ -86,10 +79,10 @@ describe('the facts a fast switch is planned from', () => {
 
   it('should say nothing about support the catalog did not state, but still name the model', () => {
     // Act
-    const facts = fastModeFacts(VIEW({ observedModel: 'unsaid', launchFast: undefined }), catalog);
+    const facts = fastModeFacts(VIEW({ observedModel: 'unsaid' }), catalog);
 
     // Assert
-    should(facts).deepEqual({ model: 'Unsaid' });
+    should(facts).deepEqual({ model: 'Unsaid', current: false });
   });
 
   it('should name an unknown model by its id and leave support and state unknown', () => {
@@ -168,66 +161,5 @@ describe('reading what the launch decided', () => {
     should(fastInForce(VIEW({}), catalogChoice(catalog, 'gpt-6-sol'))).equal(true);
     should(fastInForce(VIEW({ launchFast: false }), catalogChoice(catalog, 'gpt-6-sol'))).equal(false);
     should(fastInForce(VIEW({ launchFast: true }), catalogChoice(catalog, 'gpt-daybreak'))).equal(true);
-  });
-});
-
-/**
- * "OFF MUST NEVER TURN IT ON". Codex's `/fast` flips, so a toggle is only safe from a tier the harness reported AFTER the
- * last toggle. The planner reads `current`; an unknown `current` is refused, which is the safe direction.
- */
-describe('the tier a toggle is decided from (observed after the last toggle, never guessed)', () => {
-  const T0 = '2026-12-21T10:00:00.000Z';
-  const T1 = '2026-12-21T10:05:00.000Z';
-  const T2 = '2026-12-21T10:10:00.000Z';
-
-  it('should call the tier unknown when what was observed is older than the last toggle', () => {
-    // Arrange — fast was observed ON at 10:00, then `/fast` was typed at 10:05: the tier now may be either.
-    const view = { observedModel: 'gpt-6-astra', observedFast: true, observedModelAt: T0, fastSwitchedAt: T1 };
-
-    // Act
-    const facts = fastModeFacts(view, catalog);
-
-    // Assert
-    should(facts).deepEqual({ supported: true, model: 'GPT-6-Astra' });
-  });
-
-  it('should call the tier unknown when it was observed at the very instant of the last toggle', () => {
-    const view = { observedModel: 'gpt-6-astra', observedFast: true, observedModelAt: T1, fastSwitchedAt: T1 };
-    should(fastModeFacts(view, catalog)).deepEqual({ supported: true, model: 'GPT-6-Astra' });
-  });
-
-  it('should call the tier unknown after a toggle when nothing was ever observed', () => {
-    const view = { observedModel: 'gpt-6-astra', launchFast: true, fastSwitchedAt: T1 };
-    should(fastModeFacts(view, catalog)).deepEqual({ supported: true, model: 'GPT-6-Astra' });
-  });
-
-  it('should trust a tier observed after the last toggle', () => {
-    const view = { observedModel: 'gpt-6-astra', observedFast: false, observedModelAt: T2, fastSwitchedAt: T1 };
-    should(fastModeFacts(view, catalog)).deepEqual({ supported: true, model: 'GPT-6-Astra', current: false });
-  });
-
-  it('should trust the observed tier, else the launch tier, when it was never toggled', () => {
-    should(fastModeFacts({ observedModel: 'gpt-6-astra', observedFast: false, launchFast: true }, catalog)).deepEqual({
-      supported: true,
-      model: 'GPT-6-Astra',
-      current: false,
-    });
-    should(fastModeFacts({ observedModel: 'gpt-6-astra', launchFast: true }, catalog)).deepEqual({
-      supported: true,
-      model: 'GPT-6-Astra',
-      current: true,
-    });
-  });
-
-  it('should NOT guess the model default for a toggle: a fast-by-default model with no observation is unknown', () => {
-    // Arrange — gpt-6-sol runs fast by default, which is exactly the guess that can say "on" when the pane is off.
-    const facts = fastModeFacts({ observedModel: 'gpt-6-sol' }, catalog);
-
-    // Assert
-    should(facts).deepEqual({ supported: true, model: 'GPT-6-Sol' });
-  });
-
-  it('should keep the model default for DISPLAY: fastInForce is not the planner input', () => {
-    should(fastInForce({ observedModel: 'gpt-6-sol' }, catalogChoice(catalog, 'gpt-6-sol'))).equal(true);
   });
 });

@@ -93,11 +93,6 @@ export function runtimeQuarantineState(current: FrozenJsonValue, patch: RuntimeQ
   };
 }
 
-/** The state document with the instant a Codex `/fast` toggle was typed; the storage adapter calls this inside its atomic update. */
-export function fastSwitchedState(current: FrozenJsonValue, at: string): FrozenJsonValue {
-  return { ...(jsonObject(current) ?? {}), fastSwitchedAt: at };
-}
-
 export interface SessionRuntimeControlPorts {
   readonly repository: RuntimeRepository;
   /** Durable begun/settled ownership for every irreversible runtime-control request. */
@@ -349,13 +344,6 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
     return { wanted, plan };
   }
 
-  /** Writes the toggle marker; a marker that cannot be written types nothing and spends nothing. */
-  async #markToggle(id: SessionId): Promise<void> {
-    await this.ports.repository.markFastSwitched(id, this.ports.clock.now()).catch((error: unknown) => {
-      throw new SessionRuntimeError('failed', `fast mode was not switched: ${failureMessage(error)}`);
-    });
-  }
-
   async #apply(
     id: SessionId,
     request: RuntimeControlRequest,
@@ -392,11 +380,6 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
     // Everything above this line is decision and refusal, and none of it has touched the pane. The id
     // is spent HERE, on the last line before the first keystroke — a refused plan leaves the id unspent
     // so the caller may fix the request and reuse it, and a driven pane can never be driven again.
-    // A Codex fast TOGGLE flips a tier this service never sees afterwards, so WHEN it was typed is written first: a marker
-    // without a keystroke only makes the tier "unknown" (the safe direction), a keystroke without a marker could stack a second
-    // toggle on a stale tier. Order: marker, spend, key.
-    const toggle = plan.kind === 'inject' && wanted.fast !== undefined && runsCodex(current.config.harness);
-    if (toggle) await this.#markToggle(id);
     if ((await spend()) === 'settled') return { performed: false };
     if (plan.kind === 'inject') await this.#injectThenSettle(launch.tmuxSession, plan);
     else await this.#drivePicker(id, launch.tmuxSession, plan);
@@ -408,8 +391,6 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
       ...(wanted.fast === undefined ? {} : { requestedFast: wanted.fast }),
       // A bare picker open is the one arm where the daemon made no choice, so it claims none.
       ...(plan.kind === 'inject' && !plan.claimsOutcome ? { picker: true } : {}),
-      // A toggle was DELIVERED, never confirmed: Codex says the tier at its next turn.
-      ...(toggle ? { unconfirmed: true } : {}),
     });
     return { performed: true };
   }

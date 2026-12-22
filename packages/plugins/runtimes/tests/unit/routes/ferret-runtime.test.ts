@@ -20,24 +20,6 @@ const hosted = async (runtime?: Stub) =>
   });
 
 describe('per-ferret runtime route mounts', () => {
-  it('refuses a ferret Codex fast request with the shared control’s owner-only refusal', async () => {
-    const { host, as } = await hosted({
-      models: async () => ({}),
-      control: async caller => {
-        expect(caller).toBe('f1');
-        throw new RuntimeControlError('refused', 'fast mode is changed by the owner only');
-      },
-    });
-    as(ferretStanding('f1' as never));
-    for (const fast of [true, false]) {
-      const response = await host.request('POST', '/v1/ferrets/f1/runtime', {
-        body: { action: 'fast', fast },
-        headers: { 'x-fy-request-id': `r-${fast}` },
-      });
-      expect(response.status).toBe(409);
-      expect(response.json<{ error: string }>().error).toBe('fast mode is changed by the owner only');
-    }
-  });
   it('R-0171 serves the injected live model catalog through :id with no-store', async () => {
     const ids: string[] = [];
     const catalog = { harness: 'codex', source: 'codex-app-server', choices: [] };

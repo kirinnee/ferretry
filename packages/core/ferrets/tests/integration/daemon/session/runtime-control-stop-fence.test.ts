@@ -14,7 +14,6 @@ import { CodexRuntimeCatalogCache } from '../../../unit/daemon/session/runtime-c
 import { HarnessQuirkService } from '../../../unit/daemon/session/runtime-control/harness-fixture/service.ts';
 import { runtimeRequestFingerprint } from '../../../../daemon/lib/session/runtime-control/ledger.ts';
 import {
-  fastSwitchedState,
   runtimeQuarantineState,
   SessionRuntimeControlService,
   type SessionRuntimeControlPorts,
@@ -167,10 +166,6 @@ async function buildFixture(options: FixtureOptions = {}) {
       quarantine: async (id, patch) => {
         actions.push('quarantine');
         await storage.updateState(id, current => runtimeQuarantineState(current, patch));
-      },
-      markFastSwitched: async (id, at) => {
-        actions.push('fast_switched');
-        await storage.updateState(id, current => fastSwitchedState(current, at));
       },
     },
     effects,

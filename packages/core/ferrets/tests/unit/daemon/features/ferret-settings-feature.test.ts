@@ -75,7 +75,7 @@ test('the route and the tool are declared, audited and idempotent, and the tool 
   expect(route?.audit).toEqual({ record: 'fleet.configured:ferret-settings' } as never);
   expect(tool?.audit).toEqual({ record: 'fleet.configured:ferret-settings' } as never);
   expect(manifest.actions.cli.map(verb => verb.verb)).toEqual(
-    expect.arrayContaining(['ferret model <model>', 'ferret effort <level>', 'ferret fast <state>']),
+    expect.arrayContaining(['ferret model <model>', 'ferret effort <level>']),
   );
 });
 

@@ -17,8 +17,6 @@ These were measured on the pinned releases against fake backends, not read from 
 captures behind the unit fixtures are `tests/fixtures/transcript/claude-fast-mode.jsonl`,
 `codex-fast-mode.jsonl` and `tests/fixtures/codex/model-list-service-tiers.json`.
 
-Ferret callers cannot change Codex fast mode through any control door: they are refused with "fast mode is changed by the owner only", before any effect. Claude keeps direct off and owner-held on. **Declared gap: Codex owner fast switch can act on a stale tier: train 18.** A tierless model/effort record can refresh the general timestamp while preserving an older tier; the freshness rule below describes the current owner path and does not close that gap.
-
 ## What a surface can do
 
 - **Start**: `fast: true` launches fast, `fast: false` launches standard, omitted leaves the CLI's own
@@ -36,32 +34,12 @@ Ferret callers cannot change Codex fast mode through any control door: they are 
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Does this Codex model have a fast tier, and is it the default | the live account (`model/list` `serviceTiers` / `defaultServiceTier`), parsed into the catalog        |
 | Does this Claude model have fast mode                         | `claudeFastSupport` (`lib/session/harness/fast-mode.ts`) — a mirror of the CLI's name rule, kept once |
-| Is fast mode on now (to show)                                 | the CLI's report (`state.observedFast`), else `config.launchFast`, else the model's default           |
-| Is fast mode on now (to TOGGLE, Codex)                        | only a report written after the last toggle (`state.fastSwitchedAt`); never the model's default       |
+| Is fast mode on now                                           | the CLI's report (`state.observedFast`), else `config.launchFast`, else the model's default           |
 | What a launch asserts                                         | `buildLaunchArgv`                                                                                     |
 
 `observedFast` moves `observedModelAt`, the same freshness token a model switch uses, so a switch is
 confirmed by any new report — including a re-report of the same value — and the chip reads "switching…" then
 "unconfirmed" after 20 seconds exactly like the model chip.
-
-## Codex: a toggle is decided only from a tier observed after the last toggle
-
-Codex's `/fast` flips between two tiers and the daemon never sees the tier it ended on. Deciding a flip from a guess can turn the
-paid tier **on** when the ask was "off". So:
-
-1. The control writes `state.fastSwitchedAt` (the daemon's clock) inside the session's fence, **before** the id is spent and
-   **before** the key is typed. If that write fails, nothing is typed. A marker without a keystroke only makes the tier
-   "unknown", which is the safe direction. The field is never cleared, only compared.
-2. The planner's input (`fastModeFacts.current`) is `observedFast` **only if** `observedModelAt` is later than
-   `fastSwitchedAt`; otherwise it is unknown. A session never toggled uses `observedFast ?? launchFast`. **The model's default
-   is no longer a guess for a toggle** (it still shows in the chip).
-3. Unknown is refused (_whether fast mode is on is not known yet; send a message first, or switch it in the terminal_);
-   `current === wanted` types nothing and spends no id, which is what makes "off" idempotent.
-4. The control settles when the command is **delivered** (it must: the key was typed and a replay would toggle again) and does
-   not claim the tier: the journal row carries `unconfirmed: true` and a settings receipt says _fast mode off was sent; Codex
-   confirms it at its next turn_. Until general runtime evidence refreshes the timestamp, a second toggle is refused. Tierless evidence can incorrectly refresh it (the train 18 owner-path gap above).
-
-Ferret callers are refused for Codex fast changes in either direction; this owner-path freshness rule grants them no toggle.
 
 ## Why the launch carries the whole overlay (Claude)
 
@@ -74,8 +52,8 @@ agent without its permission mode. An owner's own `--settings` in `harnessFlags`
 ## Things that are easy to get wrong
 
 - **Codex `/fast on` is a message.** Typed at the prompt it is sent to the model and costs a turn. The only
-  safe keystrokes are the bare `/fast`, sent only when the state observed **after the last toggle** differs from the
-  one asked for; when the state is not known the switch is refused instead of guessed.
+  safe keystrokes are the bare `/fast`, sent only when the known state differs from the one asked for;
+  when the state is not known the switch is refused instead of guessed.
 - **Claude's bare `/fast`, or `/fast` with any other word, opens a picker** and waits for a person. Only
   `/fast on` and `/fast off` are ever typed.
 - **`/fast on` on a model with no fast mode changes the model** (Claude switches it to Opus). A switch is
@@ -90,11 +68,8 @@ agent without its permission mode. An owner's own `--settings` in `harnessFlags`
 ## Declared gaps
 
 - A Codex ferret that has taken no turn, whose login saved a service tier the model's default disagrees
-  with, **shows** the model's default until the CLI reports. A **toggle** is not decided from it: with no report and no
-  launch tier it is refused as "not known yet".
-- A person who types `/fast` straight into a Codex pane is invisible to the daemon until Codex records a tier.
-- `observedModelAt` (the transcript's timestamp) is compared with `fastSwitchedAt` (the daemon's clock). Both are on the same
-  host; a skew between them is not measured.
+  with, is assumed to be on the model's default until the CLI reports. A flip refused as "not known yet" is
+  the safe answer when even that is unavailable.
 - Moving a ferret to another login drops its launch state: the target is another login, often another
   harness, and its model may have no fast mode.
 - A forked ferret starts on its login's own fast setting; the fork binder builds its own launch.
@@ -103,5 +78,5 @@ agent without its permission mode. An owner's own `--settings` in `harnessFlags`
 - Claude's gate is the name rule above. A catalog entry's own `fast_mode` flag, which the CLI honours first
   when its server sends one, is not visible to the daemon; a wrong guess is answered by the CLI itself
   (`Fast mode unavailable: …`) and the switch stays unconfirmed.
-- `fy ferret fast on|off` and the `ferret_settings` tool switch it on a running ferret ([launch-settings.md](launch-settings.md#a-ferret-changes-its-own-settings)).
-  Claude ferret fast-on requests are held for the owner, because the CLI saves the switch for the whole login; Codex refuses ferret fast changes.
+- No `fy` command switches model or effort on a running ferret today, so there is no fast flag to add
+  there; the running switch is the `runtime` route above.

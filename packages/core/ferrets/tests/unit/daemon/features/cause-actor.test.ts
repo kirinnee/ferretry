@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
-import { callerIsWarden, causeActorOf } from '../../../../daemon/features/caller.ts';
+import { causeActorOf } from '../../../../daemon/features/caller.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
 
 /** A call as Gate stamped it: only the standing is read, never a request value. */
@@ -41,14 +41,5 @@ describe('who a stop on a call is by', () => {
   ])('should be the owner for %s', (_who, standing) => {
     // Arrange / Act / Assert
     expect(causeActorOf(call(standing))).toEqual({ kind: 'owner' });
-  });
-});
-
-describe('whether the Warden made a call', () => {
-  test('should be true for the Warden token only', () => {
-    expect(callerIsWarden(call({ credential: { kind: 'authenticated', tokenClass: 'warden' } }))).toBe(true);
-    expect(callerIsWarden(call({ credential: { kind: 'authenticated', tokenClass: 'admin' } }))).toBe(false);
-    expect(callerIsWarden(call({ credential: { kind: 'authenticated', tokenClass: 'ferret' } }))).toBe(false);
-    expect(callerIsWarden(call({ actor: 'admin-cli' }))).toBe(false);
   });
 });

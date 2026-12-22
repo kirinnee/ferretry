@@ -1,5 +1,5 @@
 /**
- * A ferret changing its own settings: the model, the effort and fast mode it runs on.
+ * A ferret changing its own settings: the model and the effort it runs on.
  *
  * THIS SERVICE ADDS ONE THING TO THE RUNTIME CONTROL: what to do when the ferret asking is in the middle of a turn. The
  * runtime control types `/model` into the ferret's pane and so refuses a busy one (`busy`) — right for a person at a
@@ -19,34 +19,21 @@
  * request is attempted within 30 s of the ferret being idle with its pane at the prompt, and within 60 s of a registry change
  * even if the event was missed.
  *
- * STOP. A stop is seen at every await boundary: before the hold, before each step. A keystroke already typed cannot be
+ * STOP. A stop is seen at every await boundary: before the first step and before each next one. A keystroke already typed cannot be
  * recalled, so it is recorded as applied and then the stop wins: later steps are never typed.
  *
- * ONE ID PER REQUEST. A request id is checked once, against the runtime effect ledger's own lookup, before anything is held,
- * noticed, checked or written: an id the ledger holds is spent and is refused.
+ * ONE ID PER REQUEST. A request id is checked once, against the runtime effect ledger's own lookup, before anything is
+ * checked or written: an id the ledger holds is spent and is refused.
  *
  * NO NEW AUTHORITY. Who may change whose ferret is the runtime control's own rule, asked when the change is made (`check`)
  * and again when each step is applied, as the caller that asked.
- *
- * SPEND IS THE OWNER'S. Codex fast changes are owner-only. On Claude a ferret may turn fast mode OFF; ON is HELD: nothing is typed, the owner is told, and the
- * owner's own `fy ferret fast on` is the confirmation. On Codex `/fast` flips, so a fast step is SENT, and Codex confirms it at
- * its next turn (the runtime control refuses a second toggle until it has).
  *
  * REFUSALS ARE THE HARNESS'S OWN WORDS. A change the harness cannot express is refused before it is written down, with the
  * catalog's reason. An effort that follows a model change is judged against the model it is for.
  */
 import { type FerretId, RuntimeControlError, type RuntimeControlRequest } from '../../../contract/index.ts';
 import type { FerretSettingsChange, FerretSettingsReceipt } from '../../../contract/ferret-settings.ts';
-import {
-  bundleRefusal,
-  changeOf,
-  controlsOf,
-  dependsOnModel,
-  heldSpend,
-  type PlannedControl,
-  requestMark,
-  wordsOf,
-} from './plan.ts';
+import { changeOf, controlsOf, dependsOnModel, type PlannedControl, requestMark, wordsOf } from './plan.ts';
 
 /** How long after a model switch the pane is given to put up a confirmation before it is looked at. */
 export const CONFIRM_LOOK_MS = 500;
@@ -79,8 +66,6 @@ export interface FerretSettingsPorts {
   readonly combinesEffort: (ferret: FerretId) => Promise<boolean>;
   /** Whether the ferret's pane is waiting at Claude's "Switch model?" confirmation: a person's to answer until PR 4014. */
   readonly modelConfirmOpen: (caller: FerretId | undefined, ferret: FerretId) => Promise<boolean>;
-  /** Tells the owner a ferret's ask was held (an agenda notice). Throws when it could not. */
-  readonly hold: (ferret: FerretId, caller: FerretId | undefined, what: { readonly fast: true }) => Promise<void>;
   readonly journal: (ferret: FerretId, event: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly newRequestId: () => string;
   readonly sleep: (ms: number) => Promise<void>;
@@ -88,8 +73,6 @@ export interface FerretSettingsPorts {
     message: string,
     fields: Readonly<Record<string, string | number | boolean | null | undefined>>,
   ) => void;
-  /** The binary's name, for the command the owner is told to run. */
-  readonly clientName: string;
 }
 
 const who = (caller: FerretId | undefined): string => caller ?? 'a person';
@@ -160,13 +143,9 @@ interface Run {
   controls: readonly PlannedControl[];
   /** The steps typed so far, in order. */
   readonly done: PlannedControl[];
-  /** A fast-on ask a ferret made, split off for the owner; and whether the owner could be told. */
-  held: FerretSettingsReceipt['held'];
-  ownerTold: boolean;
-  /** The harness takes a model and effort in one drive and toggles fast (Codex): a fast step is sent, confirmed at its next turn. */
-  codex: boolean;
+  /** The harness takes a model and its effort in one drive (Codex). */
+  combine: boolean;
   queuedRecorded: boolean;
-  fastUnchanged: boolean;
 }
 
 /** How a step ended: typed, the pane not at its prompt, or refused. */
@@ -180,7 +159,7 @@ export class FerretSettingsService {
 
   /**
    * One change, as `caller` (a ferret; nobody for a person), to `target`. Applied now when the ferret is idle at its prompt,
-   * kept until it is when it is not, held for the owner when it is a ferret turning fast mode on. Refused at once when the
+   * kept until it is when it is not. Refused at once when the
    * ferret already has a request or the request id (single-use per ferret) is one the ledger holds.
    */
   async change(
@@ -202,11 +181,8 @@ export class FerretSettingsService {
       req,
       controls: [],
       done: [],
-      held: undefined,
-      ownerTold: true,
-      codex: false,
+      combine: false,
       queuedRecorded: false,
-      fastUnchanged: false,
     };
     void this.#run(run, change, requestId ?? this.ports.newRequestId()).catch((error: unknown) => {
       // Not reachable by a refusal (those are told below); an unexpected throw must still release and answer.
@@ -244,8 +220,7 @@ export class FerretSettingsService {
   async #run(run: Run, change: FerretSettingsChange, requestId: string): Promise<void> {
     try {
       await this.#admit(run, change, requestId);
-      if (run.controls.length === 0) await this.#complete(run);
-      else await this.#drive(run);
+      await this.#drive(run);
     } catch (error) {
       await this.#end(run, { error }, run.done.length);
     } finally {
@@ -253,26 +228,18 @@ export class FerretSettingsService {
     }
   }
 
-  /** Bundle, id, validation, hold. Throws the refusal; a stop seen before the hold ends it with no hold and no notice. */
+  /** Id and validation. Throws the refusal; a stop seen before the first step ends the request. */
   async #admit(run: Run, change: FerretSettingsChange, requestId: string): Promise<void> {
     const { ferret, req } = run;
     const { caller } = req;
     const used = await this.ports.used(caller, ferret, requestMark(requestId));
     this.#assertLive(run);
     if (used) throw new RuntimeControlError('invalid', `request id ${requestId} was already used; use a new id`);
-    const { change: rest, held } = heldSpend(change, caller);
-    run.codex = await this.ports.combinesEffort(ferret);
+    run.combine = await this.ports.combinesEffort(ferret);
     this.#assertLive(run);
-    if (run.codex && caller !== undefined && change.fast !== undefined)
-      throw new RuntimeControlError('refused', 'fast mode is changed by the owner only');
-    const bundle = bundleRefusal(change);
-    if (bundle !== undefined) throw new RuntimeControlError('invalid', bundle);
-    run.controls = controlsOf(rest, requestId, { combine: run.codex, caller });
-    await this.#validate(run, held === undefined ? undefined : { action: 'fast', fast: true });
+    run.controls = controlsOf(change, requestId, { combine: run.combine, caller });
+    await this.#validate(run);
     this.#assertLive(run);
-    if (held === undefined) return;
-    run.held = held;
-    run.ownerTold = await this.#hold(ferret, caller);
   }
 
   /** WAITING and APPLYING: one level-read per wake, one step at a time, until the request is over. */
@@ -313,9 +280,6 @@ export class FerretSettingsService {
     const { ferret } = run;
     try {
       await this.ports.control(control.caller, ferret, control.request, control.requestId, run.incarnation);
-      // A no-op spends no runtime ledger id. A delivered toggle (including a replay) does: use the runtime's own fact.
-      if (run.codex && control.request.action === 'fast' && !this.#stopped(run))
-        run.fastUnchanged = !(await this.ports.used(control.caller, ferret, control.requestId));
       if (control.request.action === 'model' && !this.#stopped(run)) await this.#confirmation(run, control);
       return 'ok';
     } catch (error) {
@@ -340,15 +304,14 @@ export class FerretSettingsService {
     if (!this.#stopped(run)) run.req.tell({ receipt: this.#receipt(run, 'queued', waiting) });
   }
 
-  /** Every step was typed (or none was asked: a held fast-on): a call still waiting hears it, else the history does. */
+  /** Every step was typed: a call still waiting hears it, else the history does. */
   async #complete(run: Run): Promise<void> {
     const { req, ferret } = run;
     const change = changeOf(run.controls);
     if (req.told)
       return await this.#write(ferret, 'control.settings_applied', { queued: true, change, by: who(req.caller) });
-    const outcome = run.controls.length === 0 ? 'held' : 'applied';
-    await this.#requested(run, outcome, change);
-    req.tell({ receipt: this.#receipt(run, outcome, change) });
+    await this.#requested(run, 'applied', change);
+    req.tell({ receipt: this.#receipt(run, 'applied', change) });
   }
 
   /**
@@ -372,28 +335,18 @@ export class FerretSettingsService {
     }
   }
 
-  /** The receipt of a request: what is, or will be, applied, and the owner clause for a held fast-on. */
+  /** The receipt of a request: what is, or will be, applied. */
   #receipt(
     run: Run,
     outcome: FerretSettingsReceipt['outcome'],
     change: FerretSettingsReceipt['change'],
   ): FerretSettingsReceipt {
-    const { held, target } = run;
-    const clause = held === undefined ? '' : heldClause(target, this.ports.clientName, run.ownerTold);
-    const also = held === undefined ? '' : ` Also, ${clause}`;
-    let summary = `Nothing changed for ${target}: ${clause}`;
-    if (outcome === 'queued')
-      summary = `Queued for ${target}: ${wordsOf(change)}. It applies when the ferret is back at its prompt (normally right after this turn).${also}`;
-    if (outcome === 'applied') {
-      const sent =
-        run.codex && change.fast !== undefined
-          ? run.fastUnchanged
-            ? ` Fast mode ${change.fast ? 'on' : 'off'} is unchanged.`
-            : ` Fast mode ${change.fast ? 'on' : 'off'} was sent; Codex confirms it at its next turn.`
-          : '';
-      summary = `Applied to ${target}: ${wordsOf(change)}.${sent}${also}`;
-    }
-    return { ferret: run.ferret, outcome, change, ...(held === undefined ? {} : { held }), summary };
+    const { target } = run;
+    const summary =
+      outcome === 'queued'
+        ? `Queued for ${target}: ${wordsOf(change)}. It applies when the ferret is back at its prompt (normally right after this turn).`
+        : `Applied to ${target}: ${wordsOf(change)}.`;
+    return { ferret: run.ferret, outcome, change, summary };
   }
 
   /**
@@ -401,7 +354,7 @@ export class FerretSettingsService {
    * change is not read against the model in force: it is for the model it is switched to, and reach is asked through the
    * model step.
    */
-  async #validate(run: Run, heldFast: RuntimeControlRequest | undefined): Promise<void> {
+  async #validate(run: Run): Promise<void> {
     const {
       controls,
       ferret,
@@ -413,17 +366,6 @@ export class FerretSettingsService {
         await this.ports.check(caller, ferret, control.request);
         this.#assertLive(run);
       }
-    }
-    if (heldFast !== undefined) await this.ports.check(caller, ferret, heldFast);
-  }
-
-  async #hold(ferret: FerretId, caller: FerretId | undefined): Promise<boolean> {
-    try {
-      await this.ports.hold(ferret, caller, { fast: true });
-      return true;
-    } catch (error) {
-      this.ports.warn('the owner could not be told that fast mode was asked for', { ferret, reason: reasonOf(error) });
-      return false;
     }
   }
 
@@ -437,7 +379,6 @@ export class FerretSettingsService {
       by: who(run.req.caller),
       outcome,
       change,
-      ...(run.held === undefined ? {} : { held: run.held }),
     });
   }
 
@@ -449,12 +390,4 @@ export class FerretSettingsService {
         this.ports.warn('a ferret settings change could not be journalled', { ferret, event, reason: reasonOf(error) }),
       );
   }
-}
-
-/** The clause a receipt says about a ferret's fast-mode-on ask: not done, why, who decides, the command. */
-function heldClause(target: string, binary: string, told: boolean): string {
-  const command = `${binary} ferret fast on --ferret ${target}`;
-  return `fast mode was not turned on, because it costs more and later ferrets on the same login inherit it, so the owner decides (${
-    told ? 'they have been told; ' : 'they could not be told, so ask them; '
-  }they can run \`${command}\`).`;
 }

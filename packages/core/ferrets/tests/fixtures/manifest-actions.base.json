@@ -30,7 +30,7 @@
         "capability": "fleet"
       },
       "guard": {
-        "none": "the ferret id, a model name, an effort level and a fast switch; no pane text"
+        "none": "the ferret id, a model name and an effort level; no pane text"
       },
       "input": {
         "zod": {
@@ -47,9 +47,6 @@
               "minLength": 1,
               "maxLength": 60
             },
-            "fast": {
-              "type": "boolean"
-            },
             "ferret": {
               "type": "string",
               "minLength": 1,
@@ -61,7 +58,7 @@
       },
       "minimum": "operator",
       "name": "ferret_settings",
-      "summary": "Change your own model, thinking effort or fast mode (or a helper’s, with ferret). Mid-turn it is queued and applies when your terminal is ready for your next message (normally right after this turn). Codex fast mode is changed by the owner only. On Claude, turning fast mode on is held and the owner is told."
+      "summary": "Change your own model or thinking effort (or a helper’s, with ferret). Mid-turn it is queued and applies when your terminal is ready for your next message (normally right after this turn)."
     }
   ],
   "cli": [
@@ -1012,38 +1009,6 @@
     {
       "args": [
         {
-          "help": "session id",
-          "name": "id"
-        }
-      ],
-      "options": [
-        {
-          "flag": "--json",
-          "help": "print the session state as one line of JSON"
-        },
-        {
-          "flag": "--timeout <seconds>",
-          "help": "give up after this many seconds (exit 124)"
-        },
-        {
-          "flag": "--interval <seconds>",
-          "help": "how often to ask the daemon again (default: after 1 s, slowing to every 5 s while the session is still)"
-        },
-        {
-          "flag": "--until-marker <file>",
-          "help": "wait for this file rather than trusting a completion claim"
-        },
-        {
-          "flag": "--keep",
-          "help": "leave the session running after its result is collected (a settled wait stops it otherwise)"
-        }
-      ],
-      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
-      "verb": "wait <id>"
-    },
-    {
-      "args": [
-        {
           "help": "a model id its harness lists",
           "name": "model"
         }
@@ -1088,22 +1053,34 @@
     {
       "args": [
         {
-          "help": "on or off",
-          "name": "state"
+          "help": "session id",
+          "name": "id"
         }
       ],
       "options": [
         {
-          "flag": "--ferret <id>",
-          "help": "another ferret (a lead may change its helpers; a ferret never its lead); defaults to the ferret this runs inside"
+          "flag": "--json",
+          "help": "print the session state as one line of JSON"
         },
         {
-          "flag": "--json",
-          "help": "print the receipt as JSON"
+          "flag": "--timeout <seconds>",
+          "help": "give up after this many seconds (exit 124)"
+        },
+        {
+          "flag": "--interval <seconds>",
+          "help": "how often to ask the daemon again (default: after 1 s, slowing to every 5 s while the session is still)"
+        },
+        {
+          "flag": "--until-marker <file>",
+          "help": "wait for this file rather than trusting a completion claim"
+        },
+        {
+          "flag": "--keep",
+          "help": "leave the session running after its result is collected (a settled wait stops it otherwise)"
         }
       ],
-      "summary": "turn a ferret’s fast mode on or off; applies when its terminal is ready for your next message (normally right after this turn)",
-      "verb": "ferret fast <state>"
+      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
+      "verb": "wait <id>"
     },
     {
       "args": [
@@ -2023,7 +2000,7 @@
         "capability": "fleet"
       },
       "guard": {
-        "none": "the ferret id, a model name, an effort level and a fast switch; no pane text"
+        "none": "the ferret id, a model name and an effort level; no pane text"
       },
       "key": "POST /v1/ferrets/:ferretId/settings",
       "method": "POST",

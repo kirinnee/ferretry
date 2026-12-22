@@ -1,5 +1,5 @@
 /**
- * The two doors onto ONE change: the route (`fy ferret model|effort|fast`) and the tool (`ferret_settings`, for a ferret
+ * The two doors onto ONE change: the route (`fy ferret model|effort`) and the tool (`ferret_settings`, for a ferret
  * that finds it in its tool list). Both validate their input, call the same {@link SettingsChanger}, and answer the same
  * receipt; they differ only in how a refusal is worded to their caller (an HTTP status for the route, an error result for
  * the tool), so a ferret and a person reach one behaviour.

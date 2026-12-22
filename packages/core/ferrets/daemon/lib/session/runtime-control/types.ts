@@ -156,12 +156,6 @@ export interface RuntimeRepository {
   launch(id: SessionId): Promise<RuntimeLaunchTarget | undefined>;
   journal(id: SessionId, event: string, data: Readonly<Record<string, unknown>>): Promise<void>;
   quarantine(id: SessionId, patch: RuntimeQuarantinePatch): Promise<void>;
-  /**
-   * Records that a `/fast` TOGGLE is about to be typed, at `at` (the daemon's clock): the durable `fastSwitchedAt` a later
-   * toggle is judged against. Written inside the session's fence, before the id is spent and before the key; a failure stops
-   * the control with nothing typed.
-   */
-  markFastSwitched(id: SessionId, at: string): Promise<void>;
 }
 
 /** The pane a control types into, and the stop a failed drive falls back on. */

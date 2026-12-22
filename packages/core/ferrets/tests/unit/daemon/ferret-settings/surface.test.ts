@@ -68,7 +68,7 @@ describe('the route (the CLI path)', () => {
     for (const [failure, status, code] of table) {
       const changer = new Changer();
       changer.failure = new RuntimeControlError(failure, 'the harness words');
-      const refused = await changeFromRoute(changer, SELF, 'f1', { fast: true }, undefined).catch(
+      const refused = await changeFromRoute(changer, SELF, 'f1', { effort: 'low' }, undefined).catch(
         (error: unknown) => error,
       );
       expect(refused).toBeInstanceOf(ApiError);
@@ -83,7 +83,7 @@ describe('the route (the CLI path)', () => {
   it('lets a refusal that is not a runtime one go on as it came (the 403 for a ferret outside the lineage)', async () => {
     const changer = new Changer();
     changer.failure = new ApiError(403, 'a ferret acts only on itself and its helpers', 'forbidden');
-    const refused = await changeFromRoute(changer, 'f2' as FerretId, 'f1', { fast: true }, undefined).catch(
+    const refused = await changeFromRoute(changer, 'f2' as FerretId, 'f1', { effort: 'low' }, undefined).catch(
       (error: unknown) => error,
     );
     expect(refused).toMatchObject({ status: 403, code: 'forbidden' });
@@ -94,8 +94,8 @@ describe('the tool (the MCP path)', () => {
   it('is the route: the same service, the same arguments, the same receipt', async () => {
     const viaRoute = new Changer();
     const viaTool = new Changer();
-    const routeReceipt = await changeFromRoute(viaRoute, SELF, 'f1', { model: 'haiku', fast: false }, undefined);
-    const toolResult = await changeFromTool(viaTool, SELF, { model: 'haiku', fast: false });
+    const routeReceipt = await changeFromRoute(viaRoute, SELF, 'f1', { model: 'haiku', effort: 'low' }, undefined);
+    const toolResult = await changeFromTool(viaTool, SELF, { model: 'haiku', effort: 'low' });
     expect(viaTool.asked).toEqual([{ ...viaRoute.asked[0]!, target: SELF }]);
     expect(toolResult).toEqual({ text: routeReceipt.summary, data: routeReceipt });
   });
@@ -122,7 +122,7 @@ describe('the tool (the MCP path)', () => {
     const changer = new Changer();
     const empty = await changeFromTool(changer, SELF, {});
     expect(empty.isError).toBe(true);
-    expect(empty.text).toContain('name a model, an effort or fast mode');
+    expect(empty.text).toContain('name a model or an effort');
     const stray = await changeFromTool(changer, SELF, { model: 'x', surprise: 1 });
     expect(stray.isError).toBe(true);
     const nobody = await changeFromTool(changer, undefined, { model: 'x' });
@@ -130,13 +130,13 @@ describe('the tool (the MCP path)', () => {
     expect(nobody.text).toContain('inside a ferret');
     expect(changer.asked).toEqual([]);
 
-    changer.failure = new RuntimeControlError('unsupported', 'Haiku has no fast mode');
-    expect(await changeFromTool(changer, SELF, { fast: true })).toEqual({
-      text: 'Haiku has no fast mode',
+    changer.failure = new RuntimeControlError('unsupported', 'Haiku has no such effort');
+    expect(await changeFromTool(changer, SELF, { effort: 'low' })).toEqual({
+      text: 'Haiku has no such effort',
       isError: true,
     });
     changer.failure = new ApiError(403, 'a ferret acts only on itself and its helpers', 'forbidden');
-    expect(await changeFromTool(changer, SELF, { fast: true, ferret: 'f2' })).toEqual({
+    expect(await changeFromTool(changer, SELF, { effort: 'low', ferret: 'f2' })).toEqual({
       text: 'a ferret acts only on itself and its helpers',
       isError: true,
     });
@@ -144,13 +144,13 @@ describe('the tool (the MCP path)', () => {
 
   it('a person naming a ferret is served too (no caller, a target)', async () => {
     const changer = new Changer();
-    await changeFromTool(changer, undefined, { fast: true, ferret: 'f1' });
+    await changeFromTool(changer, undefined, { effort: 'low', ferret: 'f1' });
     expect(changer.asked[0]).toMatchObject({ caller: undefined, target: 'f1' });
   });
 
   it('lets a failure that is no refusal go on as it came', async () => {
     const changer = new Changer();
     changer.failure = new Error('disk gone');
-    await expect(changeFromTool(changer, SELF, { fast: true })).rejects.toThrow('disk gone');
+    await expect(changeFromTool(changer, SELF, { effort: 'low' })).rejects.toThrow('disk gone');
   });
 });

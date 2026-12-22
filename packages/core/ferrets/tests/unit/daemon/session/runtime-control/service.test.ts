@@ -5,7 +5,6 @@ import type { CodexPickerCleanup } from './harness-fixture/cleanup.ts';
 import { CODEX_PICKER_QUARANTINE_KIND } from './harness-fixture/quarantine.ts';
 import { HarnessQuirkService } from './harness-fixture/service.ts';
 import {
-  fastSwitchedState,
   runtimeQuarantineState,
   SessionRuntimeControlService,
   type SessionRuntimeControlPorts,
@@ -962,13 +961,10 @@ describe('switching fast mode', () => {
     should(await effects.inspect({ sessionId: 's1' as never, effectId: 'runtime:req-1' }, 'x')).equal('unclaimed');
   });
 
-  it('should flip a Codex session with a bare /fast only when the state differs, from what the harness reported', async () => {
-    // Arrange — the harness itself reported fast ON, so turning it OFF is a flip.
+  it('should flip a Codex session with a bare /fast only when the state differs, from what the catalog says', async () => {
+    // Arrange — gpt-6-sol runs fast by default, so turning it OFF is a flip.
     const repository = new FakeRuntimeRepository({
-      views: [
-        CODEX_VIEW({ observedModel: 'gpt-6-sol', observedFast: true }),
-        CODEX_VIEW({ observedModel: 'gpt-6-sol', observedFast: true }),
-      ],
+      views: [CODEX_VIEW({ observedModel: 'gpt-6-sol' }), CODEX_VIEW({ observedModel: 'gpt-6-sol' })],
     });
     const catalog = catalogCache(async () => [
       { value: 'gpt-6-sol', label: 'GPT-6-Sol', reasoningEfforts: [], fast: true, fastDefault: true },
@@ -1069,7 +1065,7 @@ describe('checking a control without touching the pane', () => {
     const { subject, injector, effects } = subjectWith({ repository, pane, accounts: opus() });
 
     // Act
-    await subject.check('s1', { action: 'fast', fast: true });
+    await subject.check('s1', EFFORT);
 
     // Assert
     should(injector.delivered).deepEqual([]);
@@ -1083,10 +1079,6 @@ describe('checking a control without touching the pane', () => {
     const { subject } = subjectWith({ repository, accounts: opus() });
 
     // Act / Assert
-    should(await refusal(subject.check('s1', { action: 'fast', fast: true }))).match({
-      failure: 'unsupported',
-      message: 'Sonnet 5.5 has no fast mode',
-    });
     should(await refusal(subject.check('s1', { action: 'model', model: 'sonnet' }))).match({
       failure: 'unsupported',
       message: /not available on wrapper claude-auto/u,
@@ -1119,143 +1111,5 @@ describe('checking a control without touching the pane', () => {
 
     // Act / Assert
     should(await refusal(subject.check('!nope', EFFORT))).match({ failure: 'invalid' });
-  });
-});
-
-/**
- * "OFF MUST NEVER TURN IT ON" (review round 10, #3). Codex's `/fast` FLIPS the tier and the control never sees the new one,
- * so a toggle is decided only from a tier the harness reported AFTER the last toggle. The durable marker that says when the
- * last toggle was typed (`fastSwitchedAt`) is written inside the session's fence, BEFORE the id is spent and BEFORE the key.
- */
-describe('toggling Codex fast mode only from a tier observed after the last toggle', () => {
-  const ASTRA = [{ value: 'gpt-6-astra', label: 'GPT-6-Astra', reasoningEfforts: [], fast: true }];
-  const OBSERVED_BEFORE_NOW = '2026-08-05T00:00:00.000Z';
-  const OBSERVED_AFTER_NOW = '2026-08-07T00:00:00.000Z';
-
-  /** A repository whose view carries the marker once it was written, and whose every write lands in one shared order. */
-  class MarkingRepository extends FakeRuntimeRepository {
-    switchedAt: string | undefined;
-    failMarker = false;
-    state: Record<string, unknown> = {
-      observedModel: 'gpt-6-astra',
-      observedFast: true,
-      observedModelAt: OBSERVED_BEFORE_NOW,
-    };
-
-    constructor(readonly order: string[]) {
-      super();
-    }
-
-    override async view(): Promise<SessionView | undefined> {
-      return CODEX_VIEW({
-        ...this.state,
-        ...(this.switchedAt === undefined ? {} : { fastSwitchedAt: this.switchedAt }),
-      });
-    }
-
-    override async markFastSwitched(_id: unknown, at: string): Promise<void> {
-      this.order.push('marker');
-      if (this.failMarker) throw new Error('the state document is not writable');
-      this.switchedAt = at;
-    }
-  }
-
-  const rig = () => {
-    const order: string[] = [];
-    const repository = new MarkingRepository(order);
-    const injector = new FakeRuntimeInjector('handled-local', () => order.push('inject'));
-    const { subject, effects } = subjectWith({
-      repository,
-      injector,
-      catalog: catalogCache(async () => ASTRA),
-    });
-    return { order, repository, injector, subject, effects };
-  };
-
-  it('should write the marker BEFORE the key is typed, then type exactly one /fast', async () => {
-    // Arrange — fast was observed ON after the last (never) toggle, so OFF is a flip.
-    const { subject, injector, order } = rig();
-
-    // Act
-    await subject.control('s1', { action: 'fast', fast: false }, 'req-1');
-
-    // Assert
-    should(order).deepEqual(['marker', 'inject']);
-    should(injector.delivered).deepEqual([['fy-s1', '/fast']]);
-  });
-
-  it('should write the marker before the id is spent', async () => {
-    // Arrange — the marker write fails, so the id must stay unspent as well as the pane untouched.
-    const { subject, repository, effects } = rig();
-    repository.failMarker = true;
-
-    // Act
-    await subject.control('s1', { action: 'fast', fast: false }, 'req-1').catch(() => undefined);
-
-    // Assert
-    should(await effects.inspect({ sessionId: 's1' as never, effectId: 'runtime:req-1' }, 'x')).equal('unclaimed');
-  });
-
-  it('should type nothing when the marker cannot be written', async () => {
-    // Arrange
-    const { subject, repository, injector } = rig();
-    repository.failMarker = true;
-
-    // Act
-    const failed = await refusal(subject.control('s1', { action: 'fast', fast: false }, 'req-1'));
-
-    // Assert
-    should(failed.failure).equal('failed');
-    should(injector.delivered).deepEqual([]);
-  });
-
-  it('should refuse an immediate second off: the tier was not observed after the toggle, so exactly one /fast is typed', async () => {
-    // Arrange
-    const { subject, injector } = rig();
-    await subject.control('s1', { action: 'fast', fast: false }, 'req-1');
-
-    // Act — the same stale observation (fast ON, seen before the toggle) would flip it back ON.
-    const refused = await refusal(subject.control('s1', { action: 'fast', fast: false }, 'req-2'));
-
-    // Assert
-    should(refused).match({ failure: 'unsupported', message: /not known yet/u });
-    should(injector.delivered).deepEqual([['fy-s1', '/fast']]);
-  });
-
-  it('should treat off as unchanged, typing nothing, once Codex reports the tier after the toggle', async () => {
-    // Arrange
-    const { subject, repository, injector } = rig();
-    await subject.control('s1', { action: 'fast', fast: false }, 'req-1');
-    repository.state = { observedModel: 'gpt-6-astra', observedFast: false, observedModelAt: OBSERVED_AFTER_NOW };
-
-    // Act
-    await subject.control('s1', { action: 'fast', fast: false }, 'req-2');
-
-    // Assert
-    should(injector.delivered).deepEqual([['fy-s1', '/fast']]);
-  });
-
-  it('should journal a Codex fast toggle as unconfirmed: delivered, never claimed', async () => {
-    // Arrange
-    const { subject, repository } = rig();
-
-    // Act
-    await subject.control('s1', { action: 'fast', fast: false }, 'req-1');
-
-    // Assert
-    should(repository.calls).match([
-      { kind: 'journal', event: 'control.runtime_model', data: { requestedFast: false, unconfirmed: true } },
-    ]);
-  });
-});
-
-describe('the toggle marker as a state document change', () => {
-  it('should add the instant and keep every other field, and write a document that was not an object as just the marker', () => {
-    should(fastSwitchedState({ id: 's1', status: 'running' }, NOW)).deepEqual({
-      id: 's1',
-      status: 'running',
-      fastSwitchedAt: NOW,
-    });
-    should(fastSwitchedState(null, NOW)).deepEqual({ fastSwitchedAt: NOW });
   });
 });
