@@ -36,10 +36,10 @@ beforeAll(async () => {
   origin = sceneHost.origin();
 }, 400_000);
 
-/** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). */
+/** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). The ferret list opens on the look a fresh browser gets (`?look=default`: Paint with Watercolour); the other scenes start on Studio. */
 const PAGES = [
   { name: 'chat', path: '/d/ws/ferrets/zoe/chat', ready: '[data-composer-send]' },
-  { name: 'ferrets', path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
+  { name: 'ferrets', path: '/d/ws/ferrets?look=default', ready: '[data-sbar-session]' },
   { name: 'agenda', path: '/d/ws/agenda', ready: '.fy-main' },
   { name: 'board', path: '/d/ws/board', ready: '.fy-main' },
   { name: 'projects', path: '/d/ws/projects', ready: '.fy-main' },

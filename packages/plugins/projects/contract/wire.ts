@@ -1,6 +1,7 @@
 import type { Brand } from '@ferretry/std';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { MAX_PROJECT_ALIASES, PROJECT_HANDLE_PATTERN } from './handle.ts';
 import {
   ExtraRepoSchema,
   MAX_EXTRA_REPOS,
@@ -18,6 +19,13 @@ export const ProjectIdSchema = z.uuid().transform(value => value as ProjectId);
 export const ProjectInfoSchema = z.strictObject({
   id: ProjectIdSchema,
   name: z.string().trim().min(1),
+  /**
+   * The handle the project is pointed at by (`+ferretry`), made by `projectHandleOf` and unique on the machine. The daemon owns
+   * it; a record written before handles reads as none and is given one at the next read or write, so a served list always has it.
+   */
+  handle: z.string().regex(PROJECT_HANDLE_PATTERN).optional(),
+  /** The handles a rename left behind (newest first, at most ten): an old message still links. Absent reads as none. */
+  aliases: z.array(z.string().regex(PROJECT_HANDLE_PATTERN)).max(MAX_PROJECT_ALIASES).optional(),
   /** Canonical, resolved workspace root. It can be a non-Git folder. */
   path: z.string().min(1),
   /** The deliberate action that created this record. Discoveries require confirmation. */
@@ -75,6 +83,9 @@ export const MAX_TOMBSTONES = 500;
 export const ProjectTombstoneSchema = z.strictObject({
   id: ProjectIdSchema,
   name: z.string().min(1),
+  /** The handle and aliases it had: kept so no later project is ever given one of them. Absent for a project deleted before handles. */
+  handle: z.string().regex(PROJECT_HANDLE_PATTERN).optional(),
+  aliases: z.array(z.string().regex(PROJECT_HANDLE_PATTERN)).max(MAX_PROJECT_ALIASES).optional(),
   /** The folder the project was registered at. */
   folder: z.string().min(1),
   /** The repository addresses it knew (`https://<host>/<owner>/<name>`, never with a credential). */
