@@ -52,8 +52,11 @@ export const FERRETRY_FOUR_NEEDS = `This app needs Ferretry 5.0. Ferretry 5.0 st
  */
 export const FERRETRY_FOUR_SENTENCE = `This machine runs Ferretry 4. ${FERRETRY_FOUR_NEEDS}`;
 
-/** What to do about a Ferretry 4 daemon. The Connect page already shows how to install; no address is named here. */
-export const FERRETRY_FOUR_DETAIL = `To use it in this app, install Ferretry 5.0 on that machine (the Connect page shows how). Or keep using the Ferretry 4 app or CLI for it.`;
+/**
+ * What to do about a Ferretry 4 daemon. The stop page's button opens the Connect page ("Your daemons" for a person who is
+ * already paired), whose closed section "Ferretry isn't on that computer yet" holds the install steps; no address is named here.
+ */
+export const FERRETRY_FOUR_DETAIL = `To use it in this app, install Ferretry 5.0 on that machine (the button below opens the steps: look for "Ferretry isn't on that computer yet"). Or keep using the Ferretry 4 app or CLI for it.`;
 
 /**
  * Said full-screen when the daemon ANSWERED the plugin list with a refusal (`401`/`403`): this device is not accepted
