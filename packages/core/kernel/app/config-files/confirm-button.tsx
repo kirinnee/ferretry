@@ -1,4 +1,5 @@
 import { Button } from '@ferretry/app/ui';
+import { useState } from 'react';
 
 /** What pressing Confirm on one held edit came to. */
 export type ConfirmState =
@@ -42,7 +43,16 @@ export function ConfirmButton({
   );
 }
 
-/** Discard for one held edit: drops it, the version in effect stays. It only tightens, so no passkey is asked for it. */
+/**
+ * What a discard drops besides the loosening the row names: the whole held version goes, so a person's own save (or a
+ * hand edit) that waits with it goes too.
+ */
+const DISCARD_ALSO_DROPS = 'This also drops everything else saved in this file since then.';
+
+/**
+ * Discard for one held edit: drops it, the version in effect stays. It only tightens, so no passkey is asked for it. The
+ * first press only asks: it says what else goes, and the second press discards the version this row shows (its etag).
+ */
 export function DiscardButton({
   state,
   onDiscard,
@@ -52,6 +62,30 @@ export function DiscardButton({
   readonly onDiscard: () => void;
   readonly name: string;
 }) {
+  const [asking, setAsking] = useState(false);
+  if (asking && state.status !== 'busy')
+    return (
+      <>
+        <span className="min-w-0 break-words text-cell leading-base text-fg" data-config-discard-ask={name}>
+          Discard puts back the version in effect (or removes the file, if no version of it was in effect).{' '}
+          {DISCARD_ALSO_DROPS}
+        </span>
+        <Button
+          type="button"
+          className="min-h-[44px]"
+          data-config-discard-yes={name}
+          onClick={() => {
+            setAsking(false);
+            onDiscard();
+          }}
+        >
+          Discard it
+        </Button>
+        <Button type="button" className="min-h-[44px]" data-config-discard-keep={name} onClick={() => setAsking(false)}>
+          Keep it
+        </Button>
+      </>
+    );
   return (
     <>
       <Button
@@ -59,7 +93,7 @@ export function DiscardButton({
         className="min-h-[44px]"
         data-config-discard={name}
         disabled={state.status === 'busy'}
-        onClick={onDiscard}
+        onClick={() => setAsking(true)}
       >
         {state.status === 'busy' ? 'Discarding…' : 'Discard'}
       </Button>
