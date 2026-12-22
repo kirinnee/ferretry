@@ -447,6 +447,32 @@ describe('HostProcessStarts', () => {
     should(ended).eql({ state: 'gone' });
   });
 
+  it('should probe a macOS ps: gone only for a silent exit 1; a message, a missing ps or a kill by a signal keep the lease', async () => {
+    // Arrange
+    const folder = await temp('fy-ps-');
+    const script = async (name: string, body: string): Promise<HostProcessStarts> => {
+      const path = join(folder, name);
+      await writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      return new HostProcessStarts('darwin', '/proc', path);
+    };
+
+    // Act / Assert
+    should(await (await script('silent', 'exit 1')).probe(4242)).eql({ state: 'gone' });
+    should(await (await script('message', 'echo "ps: malloc failed" >&2; exit 1')).probe(4242)).eql({
+      state: 'unknown',
+    });
+    should(await (await script('printed', 'echo something; exit 1')).probe(4242)).eql({ state: 'unknown' });
+    should(await (await script('killed', 'kill -9 $')).probe(4242)).eql({ state: 'unknown' });
+    should(await (await script('other', 'exit 2')).probe(4242)).eql({ state: 'unknown' });
+    should(await (await script('lstart', 'echo "Sat Sep  6 18:48:09 2026"')).probe(4242)).eql({
+      state: 'running',
+      start: Date.parse('2026-09-06T18:48:09Z') / 1000,
+    });
+    should(await new HostProcessStarts('darwin', '/proc', join(folder, 'missing-ps')).probe(4242)).eql({
+      state: 'unknown',
+    });
+  });
+
   it('should probe unknown, not gone, when the process table cannot be read or the pid is not a pid', async () => {
     // Arrange: a /proc root that is a file, so every stat read fails with something other than "no such process".
     const folder = await temp('fy-proc-');

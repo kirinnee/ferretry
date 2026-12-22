@@ -121,10 +121,12 @@ describe('processIncarnationFor probe', () => {
 
   it('should read ps on macOS: a start when it answers, gone when ps says nothing is there, unknown otherwise', async () => {
     // Arrange
-    const ps = (result: { exitCode: number; stdout: string } | Error): IncarnationSpawn => ({
+    const ps = (
+      result: { exitCode: number | null; stdout: string; stderr?: string; signal?: string | null } | Error,
+    ): IncarnationSpawn => ({
       run: (async () => {
         if (result instanceof Error) throw result;
-        return result;
+        return { stderr: '', signal: null, ...result };
       }) as never,
     });
     const host = { platform: 'darwin', procFile: never.run as never };
@@ -137,6 +139,26 @@ describe('processIncarnationFor probe', () => {
     should(await processIncarnationFor(host, ps({ exitCode: 1, stdout: '' })).probe(77)).eql({ state: 'gone' });
     should(await processIncarnationFor(host, ps({ exitCode: 2, stdout: '' })).probe(77)).eql({ state: 'unknown' });
     should(await processIncarnationFor(host, ps(new Error('no ps'))).probe(77)).eql({ state: 'unknown' });
+  });
+
+  it('should keep a lease when ps exits 1 with a message, is missing, is killed or times out: only a silent exit 1 is gone', async () => {
+    // Arrange
+    const ps = (result: object | Error): IncarnationSpawn => ({
+      run: (async () => {
+        if (result instanceof Error) throw result;
+        return { exitCode: 1, signal: null, stdout: '', stderr: '', ...result };
+      }) as never,
+    });
+    const host = { platform: 'darwin', procFile: never.run as never };
+    const probe = async (result: object | Error) => await processIncarnationFor(host, ps(result)).probe(77);
+
+    // Act / Assert
+    should(await probe({})).eql({ state: 'gone' });
+    should(await probe({ stderr: 'ps: malloc failed\n' })).eql({ state: 'unknown' });
+    should(await probe({ stdout: 'something' })).eql({ state: 'unknown' });
+    should(await probe(Object.assign(new Error('spawn ps ENOENT'), { code: 'ENOENT' }))).eql({ state: 'unknown' });
+    should(await probe({ exitCode: null, signal: 'SIGKILL' })).eql({ state: 'unknown' });
+    should(await probe({ exitCode: null, signal: 'SIGTERM' })).eql({ state: 'unknown' });
   });
 
   it('should confirm nothing on a platform it cannot prove processes on', async () => {

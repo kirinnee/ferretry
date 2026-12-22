@@ -108,7 +108,8 @@ export async function runLeaseSweepScenario(real: ConversationLeaseDisk, pool: s
 
   // Act
   const releasing = store.releaseSession('s-mine');
-  const sweeping = store.sweep(sweepStanding, { pause: async () => await Bun.sleep(0) });
+  // Longer than the lock poll (10 ms), as the real pause is: a pause shorter than the poll lets the sweep take the lock again before a waiting claimant looks.
+  const sweeping = store.sweep(sweepStanding, { pause: async () => await Bun.sleep(15) });
   await Bun.sleep(0);
   const claiming = store.claim({ harness: 'claude', conversation: fresh, holder: { pid: process.pid } }, standing);
   const [released, removed, outcome] = await Promise.all([releasing, sweeping, claiming]);
