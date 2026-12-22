@@ -194,6 +194,33 @@ const atRest = (answer: { lanes: { live: boolean; ferret: string; status: string
     ),
   });
 
+const sketch = (text: string): string => {
+  try {
+    const answer = JSON.parse(text) as {
+      lanes?: {
+        ferret: string;
+        status: string;
+        live: boolean;
+        from: number | null;
+        to: number | null;
+        usdMicros: number | null;
+      }[];
+      members?: { id: string; status: string }[];
+    };
+    return JSON.stringify(
+      answer.lanes?.map(lane => [lane.ferret, lane.status, lane.live, lane.from, lane.to, lane.usdMicros]) ??
+        answer.members?.map(m => [m.id, m.status]),
+    );
+  } catch {
+    return text.slice(0, 200);
+  }
+};
+/** Says which story and step two answers parted at, and how, instead of two whole documents. */
+const agree = (log: readonly string[], what: string, before: string, after: string): void => {
+  if (before !== after)
+    throw new Error(`${what} differ after ${log.join(' > ')}\nOLD ${sketch(before)}\nNEW ${sketch(after)}`);
+};
+
 const settled = async <T>(work: () => Promise<T>): Promise<string> =>
   await work().then(
     value => JSON.stringify(value),
@@ -225,11 +252,13 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
   add('lead', undefined);
   const tags = new Map<string, string>();
   const rest = new Map<string, string>();
+  const log: string[] = [`seed ${String(seed)}`];
   const steps = 8 + Math.floor(rand() * 14);
   for (let step = 0; step < steps; step += 1) {
     const id = pick(ids);
     const seed2 = Math.floor(rand() * 1e9);
     const op = Math.floor(rand() * 15);
+    log.push(`${String(op)}:${id}`);
     if (op <= 3) both(world => world.transcripts.get(id)?.pages.push(page(world, random(seed2), id)));
     else if (op === 4 && ids.length < 6) add(`h${String(ids.length)}`, pick(ids));
     else if (op === 5)
@@ -303,8 +332,8 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
           ask(impls[0]),
           ask(impls[1]),
         ]);
-        expect(after).toBe(before);
-        expect(againAfter).toBe(againBefore);
+        agree(log, `context ${scope}`, before, after);
+        agree(log, `context ${scope} twice`, againBefore, againAfter);
         digest(before);
         // A tag rides only a whole answer (the route attaches none to a partial one), so only a whole one is held to it.
         if (tag !== undefined && (JSON.parse(after) as { partial?: unknown }).partial === null) {
@@ -319,7 +348,7 @@ async function story(seed: number, digest: (line: string) => void): Promise<void
         const [before, after] = await Promise.all(
           impls.map(impl => settled(async () => await impl.pack.analyze('lead' as FerretId, reach, { breakdown }))),
         );
-        expect(after).toBe(before as string);
+        agree(log, `pack ${String(breakdown)}`, String(before), String(after));
         digest(String(before));
         if (
           tag !== undefined &&
