@@ -303,7 +303,7 @@ test('a proof that comes after everything settled still turns the unconfirmed ro
   const fate = () => w.rows.map(row => row.fate);
   try {
     await c.offer(w.id, w.row('A'));
-    w.port.settle(w.requests[0]!, { outcome: 'unknown', why: 'Invented lost answer.', key: 'invented-key' });
+    w.port.settle(w.requests[0]!, { result: 'unknown', reason: 'Invented lost answer.', key: 'invented-key' });
     await tick(w, 5);
     expect(fate()).toEqual(['unaccounted']);
     w.receipt({

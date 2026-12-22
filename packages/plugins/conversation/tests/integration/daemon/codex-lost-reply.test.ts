@@ -8,7 +8,6 @@ import type { TailRecord } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { sendRecordView } from '@ferretry/core-mailbox/contract';
 import type { CodexRequestResult } from '../../../../codex/contract/link.ts';
-import type { HarnessContext } from '../../../../codex/daemon/harness/parts/context.ts';
 import { injectPart } from '../../../../codex/daemon/harness/parts/inject.ts';
 import { emptyView, reduce } from '../../../../codex/daemon/lib/app-server/view.ts';
 import { createCodexTranslator } from '../../../../codex/tail/lib/translator.ts';
@@ -62,7 +61,7 @@ function codexServer(lost: 'thread/queue/add' | 'thread/queue/start') {
       clock: { after: () => () => {}, sleep: async () => {} },
       log: { warn: () => {} },
     },
-  } as unknown as HarnessContext);
+  } as unknown as Parameters<typeof injectPart>[0]);
   return {
     taken,
     calls,
