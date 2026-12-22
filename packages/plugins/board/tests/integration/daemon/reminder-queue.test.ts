@@ -106,7 +106,7 @@ describe('a task reminder is one key per recipient', () => {
     expect((await waiting()).map(entry => entry.text)).toEqual(['F8 text']);
   });
 
-  test('the same words again change nothing, and an edit that is refused sends a fresh reminder', async () => {
+  test('the same words again change nothing', async () => {
     const { conversation, messages, waiting } = world();
     await messages.remind('f1', 'same', 'F7', 'a');
     const edited: string[] = [];
@@ -115,13 +115,67 @@ describe('a task reminder is one key per recipient', () => {
       edited.push(args[1]);
       return await edit(...args);
     };
+
     await messages.remind('f1', 'same', 'F7', 'b');
+
     expect(edited).toEqual([]);
+    expect((await waiting()).map(entry => entry.text)).toEqual(['same']);
+  });
 
-    conversation.editQueued = async () => ({ ok: false, error: { code: 'not_waiting', message: 'typing' } });
-    await messages.remind('f1', 'changed', 'F7', 'c');
+  describe('the old reminder is delivered between the read and the edit: a missed reminder, never a second one', () => {
+    // The read saw the old reminder waiting; by the edit the queue has delivered it (the real queue refuses `not_waiting`
+    // while it is typed or delivered, `not_found` once it left the queue).
+    const raced = (code: 'not_waiting' | 'not_found') => {
+      const w = world();
+      const edits: string[] = [];
+      return {
+        ...w,
+        edits,
+        arm: async () => {
+          await w.messages.remind('f1', 'old words', 'F7', 'a');
+          w.conversation.editQueued = async (_ferret, id) => {
+            edits.push(id);
+            return { ok: false, error: { code, message: 'delivered meanwhile' } } as never;
+          };
+        },
+      };
+    };
 
-    expect((await waiting()).map(entry => entry.text)).toEqual(['same', 'changed']);
+    for (const code of ['not_waiting', 'not_found'] as const) {
+      test(`an edit refused as ${code} queues nothing new and says nothing`, async () => {
+        const { conversation, messages, warnings, edits, arm } = raced(code);
+        await arm();
+
+        await messages.remind('f1', 'new words', 'F7', 'b');
+
+        expect(edits).toHaveLength(1);
+        expect((await conversation.sends(F1)).sends.map(record => record.message)).toEqual(['old words']);
+        expect(warnings).toEqual([]);
+      });
+    }
+
+    test('an edit refused for any other reason queues nothing new either, and says so', async () => {
+      const { conversation, messages, warnings, arm } = raced('not_found');
+      await arm();
+      conversation.editQueued = async () => ({ ok: false, error: { code: 'unavailable', message: 'busy' } }) as never;
+
+      await messages.remind('f1', 'new words', 'F7', 'b');
+
+      expect((await conversation.sends(F1)).sends.map(record => record.message)).toEqual(['old words']);
+      expect(warnings.some(line => line.includes('not edited: busy'))).toBe(true);
+    });
+
+    test('the next reminder after the old one was delivered is an ordinary new message', async () => {
+      const { conversation, messages, arm } = raced('not_waiting');
+      await arm();
+      await messages.remind('f1', 'lost to the race', 'F7', 'b');
+      // The queue now shows no waiting reminder (it was delivered): the next sweep's reminder goes behind it.
+      conversation.queue = async () => ({ messages: [] });
+
+      await messages.remind('f1', 'next sweep', 'F7', 'c');
+
+      expect((await conversation.sends(F1)).sends.map(record => record.message)).toEqual(['old words', 'next sweep']);
+    });
   });
 
   test('a reminder that cannot be queued, or a queue that cannot be read, is said and never thrown from remind', async () => {

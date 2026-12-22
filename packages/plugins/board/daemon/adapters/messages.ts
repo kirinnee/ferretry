@@ -84,7 +84,9 @@ export class ConversationMessages implements FerretMessenger {
   /**
    * A task's reminder, keyed by the task: when one is still WAITING in the recipient's queue its text is replaced and nothing
    * new is queued, so a stuck ferret holds at most one. One already typed, being typed or delivered is never touched, and
-   * the new reminder goes behind it as an ordinary message. `fresh` makes the new send id unique.
+   * the new reminder goes behind it as an ordinary message. Replace is read-then-edit, not atomic: an old reminder delivered
+   * between the two makes the edit refuse, and that is a MISSED reminder, never a second (nothing new is queued then).
+   * `fresh` makes the new send id unique.
    */
   async remind(ferret: string, message: string, task: string, fresh: string): Promise<void> {
     const conversation = this.conversation();
@@ -98,7 +100,11 @@ export class ConversationMessages implements FerretMessenger {
       if (newest !== undefined) {
         if (newest.text === message) return;
         const edited = await conversation.editQueued(to.data, newest.id, { text: message });
-        if (edited.ok) return;
+        // The old one left the queue between the read and the edit (typed or delivered): it WAS the reminder, so a second
+        // would repeat it. A missed reminder is acceptable; the next sweep's goes behind it as an ordinary message.
+        if (!edited.ok && edited.error.code !== 'not_waiting' && edited.error.code !== 'not_found')
+          this.diagnostics.warn(`a board reminder for ${to.data} was not edited: ${edited.error.message}`);
+        return;
       }
       const sent = await conversation.send(
         to.data,

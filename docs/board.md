@@ -886,8 +886,10 @@ for a task whose earlier one is still **waiting** in the same ferret's queue rep
 stuck ferret holds at most one per task however many sweeps pass. The sweep records where each reminder went
 (`reminded` in `state/board/sweep.json`) and, once the task is merged, dropped, closed or no longer stale, **takes back**
 the one still waiting; a reminder already typed or delivered is never edited or cancelled, and no message without that
-id prefix is ever touched. A reminder that moves to another ferret takes the old one's back first. Declared gap: a
-reminder queued before this change carries no key, so it is not replaced.
+id prefix is ever touched. A reminder that moves to another ferret takes the old one's back first. Replace is read-then-edit,
+not atomic: when the old reminder is typed or delivered between the read and the edit, the edit is refused and nothing new
+is queued — a **missed** reminder, never a second one. Declared gap: a reminder queued before this change carries no key,
+so it is not replaced.
 
 ### Who a board alert is for
 
