@@ -10,10 +10,14 @@ import type { SessionGit } from './ports.ts';
  * - the file's OWN real name ends in `.md`, `.mdx` or `.markdown` (a name that is only an extension is not one);
  * - the file's own name is ignored, and NO folder above it is: a file inside an ignored folder (`build/NOTES.md`,
  *   `dist/README.md`) stays closed, because naming what is inside an ignored folder is the leak the gate exists for;
- * - and the folder is not one whose CONTENTS are ignored (`/secret/*`, which is how a folder is hidden while Git says the folder
- *   itself is not ignored): the same Git question also asks about a made-up name with no extension in the file's folder and in
- *   every folder above it, the root included, and if Git ignores that too, everything there is ignored and the file stays closed
- *   (`!keep` lines un-ignore single names and do not reach the made-up one);
+ * - and the folder is not one whose CONTENTS are ignored (`/secret/*`, `/secret/**`, a `*` line, a nested `.gitignore` holding `*`:
+ *   how a folder is hidden while Git says the folder itself is not ignored): the same Git question also asks about made-up names
+ *   (with and without an extension) in the file's folder and in every folder above it, and if Git ignores one, everything of that
+ *   shape there is ignored and the file stays closed (`!keep` lines un-ignore single names and do not reach the made-up ones);
+ * - the SESSION folder itself counts as a folder above the file (`.`): a session started inside an ignored folder has no folder
+ *   above its files in the file's path, yet every file in it is inside an ignored folder;
+ * - every question about a folder or a made-up name is asked as if nothing were tracked (`--no-index`): one tracked file under an
+ *   ignored folder (the `.gitkeep` habit) makes plain `check-ignore` answer "not ignored" for the folder, and must not open the rest;
  * - any doubt (Git could not answer, the name has a second spelling, a link on the way) is closed, as it is today.
  *
  * The denylist (`.env`, key files, `.git`, `node_modules`), the state-home fence, containment, the size limit, masking and
@@ -32,10 +36,11 @@ export function isMarkdownName(rel: string): boolean {
 }
 
 /**
- * The made-up name asked about in each folder (no extension, so no rule about Markdown or any one kind of file ignores it):
- * Git ignoring it means every name in that folder is ignored, not just this file's.
+ * The made-up names asked about in each folder, one with no extension and one with a non-Markdown one (so no rule about names with
+ * or without a dot ignores both by accident of the shape): Git ignoring either means every name of that shape in the folder is
+ * ignored, not just this file's. Neither is a real file's name.
  */
-export const IGNORE_PROBE_NAME = 'fy-ignore-probe';
+export const IGNORE_PROBE_NAMES: readonly string[] = ['fy-ignore-probe', 'fy-ignore-probe.fyprobe'];
 
 /** Every folder above a root-relative path, nearest the root first: `a/b/c.md` is `a` and `a/b`. */
 export function parentPaths(rel: string): readonly string[] {
@@ -46,20 +51,25 @@ export function parentPaths(rel: string): readonly string[] {
 }
 
 /**
- * Is this file's OWN name ignored while neither a folder above it nor everything in a folder above it is? ONE Git question about the
- * file, every folder above it, and a made-up name in its folder and in each folder above it (the root included); a throw (a timeout,
- * a corrupt index) is an answer too, and it is "no".
+ * Is this file's OWN name ignored while neither a folder above it (the session folder included) nor everything in one is? ONE Git
+ * question about the file, the session folder, every folder above the file, and made-up names in the session folder and in each of
+ * those folders; a throw (a timeout, a corrupt index) is an answer too, and it is "no".
+ *
+ * The file's own name is asked in the same call, without the index: it is only asked about once Git has said it is ignored (a
+ * tracked file is not), so the answer is the same with or without.
  *
  * Outside a repository Git ignores nothing, so nothing is "ignored" and the file is an ordinary one (never reaches here).
  */
 export async function ownNameIsTheIgnoredOne(git: SessionGit, cwd: GitWorkingDirectory, rel: string): Promise<boolean> {
   try {
     const parents = parentPaths(rel);
-    const probes = ['', ...parents].map(folder =>
-      folder === '' ? IGNORE_PROBE_NAME : `${folder}/${IGNORE_PROBE_NAME}`,
+    // `.` is the session folder itself.
+    const folders = ['.', ...parents];
+    const probes = ['', ...parents].flatMap(folder =>
+      IGNORE_PROBE_NAMES.map(name => (folder === '' ? name : `${folder}/${name}`)),
     );
-    const hits = await git.ignoredPaths(cwd, [rel, ...parents, ...probes]);
-    return hits.has(rel) && !parents.some(parent => hits.has(parent)) && !probes.some(probe => hits.has(probe));
+    const hits = await git.ignoredPaths(cwd, [rel, ...folders, ...probes], { noIndex: true });
+    return hits.has(rel) && !folders.some(folder => hits.has(folder)) && !probes.some(probe => hits.has(probe));
   } catch {
     return false;
   }

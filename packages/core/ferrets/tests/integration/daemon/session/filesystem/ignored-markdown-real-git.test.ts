@@ -184,3 +184,87 @@ describe('an ignored Markdown file, on a real git folder', () => {
     );
   });
 });
+
+/** A fresh repository holding `rules` as its `.gitignore` (none: no file) and every name in `files`, a Markdown text each. */
+async function repository(rules: string | null, files: readonly string[]): Promise<string> {
+  const { root } = await tempRepository('ignored-md-shape');
+  if (rules !== null) await writeFile(path.join(root, '.gitignore'), rules);
+  for (const file of files) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), TEXT);
+  }
+  return root;
+}
+const closedAt = async (root: string, rel: string): Promise<void> => {
+  const view = await filesystem.readFile(root, rel, { ...ASK, edit: true });
+  should(view.content).be.undefined();
+  should(view.ignored).be.true();
+};
+
+describe('every way to ignore a whole folder keeps its Markdown files closed (a real git folder each)', () => {
+  const shapes: readonly (readonly [string, string, readonly string[], string])[] = [
+    ['the folder itself (private/)', 'private/\n', ['private/a.md', 'private/sub/b.md'], 'private/a.md'],
+    ['its contents (/secret/*)', '/secret/*\n', ['secret/a.md', 'secret/sub/b.md'], 'secret/a.md'],
+    ['its contents, any depth (/secret/**)', '/secret/**\n', ['secret/a.md', 'secret/s/b.md'], 'secret/s/b.md'],
+    ['names with a dot in it (/secret/*.*)', '/secret/*.*\n', ['secret/a.md'], 'secret/a.md'],
+    ['a * line at the root', '*\n!.gitignore\n', ['a.md', 'd/b.md'], 'd/b.md'],
+    ['an allow-list (* then !*/ then !*.ts)', '*\n!*/\n!*.ts\n', ['a.md', 'd/b.md'], 'd/b.md'],
+    ['re-opened and closed again', '/secret/*\n!/secret/sub/\n/secret/sub/*\n', ['secret/sub/b.md'], 'secret/sub/b.md'],
+  ];
+  for (const [label, rules, files, target] of shapes)
+    it(`should stay closed: ${label}`, async () => {
+      await closedAt(await repository(rules, files), target);
+    });
+
+  it('should stay closed under a nested .gitignore holding *', async () => {
+    const root = await repository(null, ['cache/README.md', 'cache/s/x.md', 'cache/.gitignore']);
+    await writeFile(path.join(root, 'cache/.gitignore'), '*\n');
+
+    await closedAt(root, 'cache/README.md');
+    await closedAt(root, 'cache/s/x.md');
+  });
+
+  it('should stay closed under a rule in .git/info/exclude', async () => {
+    const root = await repository(null, ['p/a.md', 'q/a.md']);
+    await writeFile(path.join(root, '.git/info/exclude'), 'p/*\nq/\n');
+
+    await closedAt(root, 'p/a.md');
+    await closedAt(root, 'q/a.md');
+  });
+
+  it('should stay closed when ONE file is tracked under the ignored folder (the .gitkeep habit)', async () => {
+    const root = await repository('private/\n', ['private/a.md', 'private/sub/b.md', 'private/keep.txt']);
+    await setupGit(root, 'add', '-f', 'private/keep.txt');
+
+    await closedAt(root, 'private/a.md');
+    await closedAt(root, 'private/sub/b.md');
+  });
+
+  it('should stay closed when the SESSION folder is the ignored folder, or is inside it', async () => {
+    const root = await repository('private/\n', ['private/a.md', 'private/sub/b.md']);
+
+    await closedAt(path.join(root, 'private'), 'a.md');
+    await closedAt(path.join(root, 'private'), 'sub/b.md');
+    await closedAt(path.join(root, 'private/sub'), 'b.md');
+  });
+
+  it('should stay closed when the session folder is a folder whose contents are all ignored', async () => {
+    const root = await repository('/secret/*\n', ['secret/a.md']);
+
+    await closedAt(path.join(root, 'secret'), 'a.md');
+  });
+
+  it('should still show a tracked-free ignored name in a folder the rules leave alone (only its own name ignored)', async () => {
+    const asterisk = await repository('*.md\n', ['a.md', 'd/b.md']);
+    const named = await repository('d/*.md\n', ['d/b.md']);
+
+    for (const [root, rel] of [
+      [asterisk, 'd/b.md'],
+      [named, 'd/b.md'],
+    ] as const) {
+      const view = await filesystem.readFile(root, rel, { ...ASK, edit: true });
+      should(view.content).eql(TEXT);
+      should(view.ignored).be.true();
+    }
+  });
+});

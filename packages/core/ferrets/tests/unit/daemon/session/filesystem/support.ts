@@ -333,7 +333,7 @@ export interface SessionGitScript {
   /** May throw, which is how a repository Git cannot answer for is staged. */
   readonly listFiles?: (cwd: string, maxBytes: number) => SessionFileList;
   /** `call` counts from one, so a test can make a path become ignored between two verdicts. */
-  readonly ignoredPaths?: (cwd: string, rels: readonly string[], call: number) => ReadonlySet<string>;
+  readonly ignoredPaths?: (cwd: string, rels: readonly string[], call: number, noIndex: boolean) => ReadonlySet<string>;
   readonly isTracked?: (cwd: string, rel: string) => boolean | Promise<boolean>;
   readonly changes?: (cwd: string) => SessionChangesView;
   readonly ignoreRule?: (cwd: string, rels: readonly string[]) => string | undefined;
@@ -345,7 +345,8 @@ export interface SessionGitScript {
 const IN_REPO: SessionRepoInfo = { repo: true, root: FAKE_ROOT, prefix: '', hasHead: true };
 
 export class FakeSessionGit implements SessionGit {
-  readonly ignoreCalls: Array<{ readonly cwd: string; readonly rels: readonly string[] }> = [];
+  readonly ignoreCalls: Array<{ readonly cwd: string; readonly rels: readonly string[]; readonly noIndex?: boolean }> =
+    [];
   readonly diffCalls: Array<{
     readonly rel: string;
     readonly oldSide: DiffSide | undefined;
@@ -371,9 +372,13 @@ export class FakeSessionGit implements SessionGit {
     return this.script.listFiles?.(cwd, maxBytes) ?? { paths: [], truncated: false };
   }
 
-  async ignoredPaths(cwd: string, rels: readonly string[]): Promise<ReadonlySet<string>> {
-    this.ignoreCalls.push({ cwd, rels });
-    return this.script.ignoredPaths?.(cwd, rels, this.ignoreCalls.length) ?? new Set();
+  async ignoredPaths(
+    cwd: string,
+    rels: readonly string[],
+    options?: { readonly noIndex?: true },
+  ): Promise<ReadonlySet<string>> {
+    this.ignoreCalls.push({ cwd, rels, noIndex: options?.noIndex === true });
+    return this.script.ignoredPaths?.(cwd, rels, this.ignoreCalls.length, options?.noIndex === true) ?? new Set();
   }
 
   async ignoreRule(cwd: string, rels: readonly string[]): Promise<string | undefined> {

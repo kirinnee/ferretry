@@ -698,13 +698,16 @@ the rule is, in order:
    the name has no second spelling (a link on the way, a name the walk resolves elsewhere, is closed), and the file is regular, within the
    mebibyte, text.
 2. **"Its own name is ignored" and "a folder above it is ignored, or everything in it is" are told apart by Git's own answer**, never by reading
-   rules ourselves: one `git check-ignore` about the file, every folder above it (`a`, `a/b` for `a/b/c.md`), and a made-up name with no extension
-   (`fy-ignore-probe`) in the file's folder and in each folder above it, the root included. The file opens only when Git says the file is ignored, says
-   no folder above it is, and says the made-up name is ignored nowhere on the way. The made-up name is what catches the idiom `/secret/*` (and a `*` line): it
-   ignores everything in a folder and not the folder, which is how people hide one, so a file there stays closed ("a file inside an ignored folder
-   stays closed" holds for it too). A rule that ignores only Markdown or one pattern of names (`*.local.md`), and a `!keep` line that un-ignores one
-   name (that file is then an ordinary one), do not reach the made-up name, so such a file is shown. A Git failure (a timeout, a lock, a corrupt
-   index), or any doubt, is closed as it is today.
+   rules ourselves: one `git check-ignore` about the file; the session folder itself (`.`) and every folder above the file (`a`, `a/b` for `a/b/c.md`);
+   and two made-up names (`fy-ignore-probe`, `fy-ignore-probe.fyprobe`) in the session folder and in each of those folders. The file opens only
+   when Git says the file is ignored, says no folder is, and says neither made-up name is ignored anywhere on the way. The made-up names are what catch
+   the idioms that hide a folder while Git says the folder is not ignored (`/secret/*`, `/secret/**`, `/secret/*.*`, a `*` line or an allow-list
+   such as `*`, `!*/`, `!*.ts`, a nested `.gitignore` holding `*`, `.git/info/exclude`): "a file inside an ignored folder stays closed" holds for
+   all of them. Every question about a folder or a made-up name is asked **as if nothing were tracked** (`--no-index`): one tracked file under an
+   ignored folder (the `.gitkeep` habit) makes the plain answer for the folder "not ignored", and must not open the rest of it. The **session
+   folder** counts as a folder above the file, so a session started inside `private/` (or in `secret/`) opens nothing. A rule that ignores only
+   Markdown or one pattern of names (`*.md`, `*.local.md`, `d/*.md`), and a `!keep` line that un-ignores one name (that file is then an ordinary
+   one), do not reach the made-up names, so such a file is shown. A Git failure (a timeout, a lock, a corrupt index), or any doubt, is closed as it is today.
 3. **Both sides of the check, and a last look.** The verdict is asked before the walk and after it, as for every read, and once more with the
    bytes in hand. If `.gitignore` changes during the read and the answers differ, the read is refused (`ignored`, "Git changed its mind about this
    file while it was being read"); the next read gives the settled answer. A file Git does not ignore is an ordinary one and is served as such.

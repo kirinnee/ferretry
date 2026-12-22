@@ -4,7 +4,7 @@ import {
   AGENT_READ_FENCE,
   isMarkdownName,
   MAX_FILE_BYTES,
-  IGNORE_PROBE_NAME,
+  IGNORE_PROBE_NAMES,
   ownNameIsTheIgnoredOne,
   parentPaths,
   SessionFilesystem,
@@ -120,6 +120,28 @@ describe('an ignored Markdown file, asked for by a person', () => {
     should((await named.filesystem.readFile(CWD, 'docs/NOTES.md', ASK)).content).eql(TEXT);
   });
 
+  it('should keep it closed on three more shapes: a tracked file under the folder, the session folder itself, a rule on names with a dot', async () => {
+    const closed = async (ignoredPaths: SessionGitScript['ignoredPaths']): Promise<void> => {
+      const { filesystem } = viewer(docs, { ignoredPaths });
+      const view = await filesystem.readFile(CWD, 'docs/NOTES.md', ASK);
+      should(view.content).be.undefined();
+      should(view.ignored).be.true();
+    };
+    // One tracked file in an ignored folder: plain check-ignore says the folder is NOT ignored, --no-index says it is. The folder is asked the second way.
+    await closed(
+      (_cwd, rels, _call, noIndex) =>
+        new Set(rels.filter(rel => rel === 'docs/NOTES.md' || (noIndex && rel === 'docs'))),
+    );
+    // The session folder is itself the ignored one (or sits under it): no folder above the file in its own path says so.
+    await closed(
+      (_cwd, rels, _call, noIndex) => new Set(rels.filter(rel => rel === 'docs/NOTES.md' || (noIndex && rel === '.'))),
+    );
+    // `/secret/*.*`: names with a dot are ignored, the extensionless made-up name is not, the dotted one is.
+    await closed(
+      (_cwd, rels) => new Set(rels.filter(rel => rel === 'docs/NOTES.md' || rel === `docs/${IGNORE_PROBE_NAMES[1]}`)),
+    );
+  });
+
   it('should keep it closed when the made-up name is ignored in ANY folder above it, the root included', async () => {
     const deep = [
       ['a', directory([])],
@@ -129,7 +151,7 @@ describe('an ignored Markdown file, asked for by a person', () => {
     for (const folder of ['', 'a/', 'a/b/']) {
       const { filesystem } = viewer(deep, {
         ignoredPaths: (_cwd, rels) =>
-          new Set(rels.filter(rel => rel === 'a/b/N.md' || rel === `${folder}${IGNORE_PROBE_NAME}`)),
+          new Set(rels.filter(rel => rel === 'a/b/N.md' || rel === `${folder}${IGNORE_PROBE_NAMES[0]}`)),
       });
 
       const view = await filesystem.readFile(CWD, 'a/b/N.md', ASK);
@@ -265,7 +287,13 @@ describe('ownNameIsTheIgnoredOne', () => {
     const answer = await ownNameIsTheIgnoredOne(git, '/pinned' as never, 'a/b/c.md');
 
     should(answer).be.true();
-    const probe = IGNORE_PROBE_NAME;
-    should(git.ignoreCalls.map(call => call.rels)).eql([['a/b/c.md', 'a', 'a/b', probe, `a/${probe}`, `a/b/${probe}`]]);
+    const [bare, dotted] = IGNORE_PROBE_NAMES as [string, string];
+    should(git.ignoreCalls).eql([
+      {
+        cwd: '/pinned',
+        noIndex: true,
+        rels: ['a/b/c.md', '.', 'a', 'a/b', bare, dotted, `a/${bare}`, `a/${dotted}`, `a/b/${bare}`, `a/b/${dotted}`],
+      },
+    ]);
   });
 });
