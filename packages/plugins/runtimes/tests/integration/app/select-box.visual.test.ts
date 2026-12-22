@@ -7,8 +7,8 @@
  *   New ferret's runtime field   open -> type -> pick -> Start: the exact request the fake `/v1/ferrets` route receives
  *   Settings › Default runtime   open -> type -> pick -> Save: the exact change the fake proposals route receives
  *
- * at 1280 (a popover under the box) and at 390 with touch (a CENTRED dialog), light and dark. Both scenes hold 0 `select`
- * elements. Set `FY_RUNTIMES_SELECT_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
+ * at 390 with touch (a CENTRED dialog), light. The scene holds 0 `select`
+ * elements.
  */
 import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
