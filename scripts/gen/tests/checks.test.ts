@@ -17,7 +17,7 @@ import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
-import { looseningFindings, routeSecurityFindings } from '../../validate/route-security.ts';
+import { fieldsOfFormat, looseningFindings, routeSecurityFindings } from '../../validate/route-security.ts';
 import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
 import {
   check as guarantees,
@@ -1239,6 +1239,25 @@ describe('route-security', () => {
     expect(messages(looseningFindings(snapshot, now, 'origin/base', []))).toContain(
       'route GET /v1/a: loosened against origin/base: minimum operator → authenticated',
     );
+  });
+  test('a renamed path parameter is the same endpoint, so a loosening behind the rename is still found', () => {
+    const was = [{ table: 'route' as const, key: 'GET /v1/x/:id', minimum: 'operator', guard: 'secrets' }];
+    const now = [{ table: 'route' as const, key: 'GET /v1/x/:itemId', minimum: 'authenticated', guard: 'secrets' }];
+    expect(messages(looseningFindings(was, now, 'origin/base', []))).toContain(
+      'route GET /v1/x/:itemId: loosened against origin/base: minimum operator → authenticated',
+    );
+    expect(routeSecurityFindings(was, [{ ...now[0]!, minimum: 'operator' }], [])).toEqual([]);
+  });
+  test('a format-1 base is compared on the fields it carries; an unknown format refuses', () => {
+    const v1 = [{ table: 'route' as const, key: 'GET /v1/a', minimum: 'operator', noStore: true }];
+    const now = [{ ...v1[0]!, guard: 'none', demand: { capability: 'fleet', axis: 'use' } }];
+    expect(looseningFindings(v1, now, 'origin/base', [], fieldsOfFormat(undefined))).toEqual([]);
+    expect(
+      messages(
+        looseningFindings(v1, [{ ...now[0]!, noStore: undefined }], 'origin/base', [], fieldsOfFormat(undefined)),
+      ),
+    ).toContain('route GET /v1/a: loosened against origin/base: noStore true → ∅');
+    expect(() => fieldsOfFormat(3)).toThrow('format 3');
   });
   test('a tightening passes, consultsGrants added does not, and a LOOSENINGS line excuses exactly its field', () => {
     const tighter = [

@@ -38,7 +38,6 @@ const FERRET_READS = [
   'GET /v1/ferrets/:ferretId/handoffs/:name',
   'GET /v1/ferrets/:ferretId/transcript-images/:handle',
   'GET /v1/ferrets/:ferretId/attachments/:attachmentId',
-  'GET /v1/ferrets/:ferretId/result',
   'GET /v1/lessons/directory',
 ] as const;
 

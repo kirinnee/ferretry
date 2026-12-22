@@ -46,9 +46,9 @@ const canonical = (value: unknown): string =>
       : String(value);
 
 /** Every compared field that differs between the snapshot row and the current one. */
-export function fieldDiffs(was: DescriptorRow, now: DescriptorRow): FieldDiff[] {
+export function fieldDiffs(was: DescriptorRow, now: DescriptorRow, fields: readonly Field[] = FIELDS): FieldDiff[] {
   const out: FieldDiff[] = [];
-  for (const field of FIELDS)
+  for (const field of fields)
     if (canonical(was[field]) !== canonical(now[field]))
       out.push({ field, before: canonical(was[field]), after: canonical(now[field]) });
   return out;
@@ -115,7 +115,11 @@ export interface Loosening {
 
 export const LOOSENINGS: readonly Loosening[] = [];
 
-const keyOf = (row: DescriptorRow): string => `${row.table}\t${row.key}`;
+/**
+ * A row's identity: its table and key with every named path parameter reduced to `:_`, because the router matches
+ * parameters by POSITION. A renamed parameter is the same endpoint, so it is still compared with what it was.
+ */
+const keyOf = (row: DescriptorRow): string => `${row.table}\t${row.key.replace(/:[A-Za-z_][A-Za-z0-9_]*/gu, ':_')}`;
 
 /** The loosenings of `now` against `before`, for every row both hold; `against` names the baseline in the sentence. */
 export function looseningFindings(
@@ -123,13 +127,14 @@ export function looseningFindings(
   now: readonly DescriptorRow[],
   against: string,
   accepted: readonly Loosening[] = LOOSENINGS,
+  fields: readonly Field[] = FIELDS,
 ): Finding[] {
   const was = new Map(before.map(row => [keyOf(row), row] as const));
   const out: Finding[] = [];
   for (const row of now) {
     const old = was.get(keyOf(row));
     if (old === undefined) continue;
-    const loose = fieldDiffs(old, row).filter(
+    const loose = fieldDiffs(old, row, fields).filter(
       diff =>
         !isTightening(diff, old, row) &&
         !accepted.some(a => a.table === row.table && a.key === row.key && a.field === diff.field),
@@ -177,7 +182,7 @@ interface Snapshot {
 
 /**
  * The BASE's committed snapshot, so a change cannot loosen a route and rewrite the snapshot in the same diff: `ref`'s
- * file, or undefined when the base has none of this format yet (the change that introduces it). A base that was NAMED
+ * file, or undefined when the base has no snapshot (the change that introduces it). A base that was NAMED
  * (`--base`, CI's `FY_CHECK_BASE`) but is not in this clone throws, as `after-merge` does.
  */
 export function readBaseSnapshot(root: string, ref: string, named: boolean): Snapshot | undefined {
@@ -188,8 +193,17 @@ export function readBaseSnapshot(root: string, ref: string, named: boolean): Sna
   }
   const shown = spawnSync('git', ['show', `${ref}:${SNAPSHOT}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
   if (shown.status !== 0) return undefined;
-  const parsed = JSON.parse(shown.stdout) as Snapshot;
-  return parsed.format === SNAPSHOT_FORMAT ? parsed : undefined;
+  return JSON.parse(shown.stdout) as Snapshot;
+}
+
+/**
+ * The fields a snapshot of that format holds, so a base of an older format is compared on what both carry: format 1
+ * (no `format` key) has `COMPARED` only; `guard` and `demand` arrive with format 2. Any other format throws.
+ */
+export function fieldsOfFormat(format: number | undefined): readonly Field[] {
+  if (format === undefined) return COMPARED;
+  if (format === SNAPSHOT_FORMAT) return FIELDS;
+  throw new Error(`${SNAPSHOT} format ${format} is not one this check knows (1 or ${SNAPSHOT_FORMAT})`);
 }
 
 /** Whether a finding blocks `--write`: a loosening does, a new or removed route does not. */
@@ -221,7 +235,8 @@ export const check: Check = {
     const ref = ctx.base ?? 'origin/rebuild/5.0-after';
     try {
       const base = readBaseSnapshot(ctx.root, ref, ctx.base !== undefined);
-      if (base !== undefined) findings.push(...looseningFindings(base.rows, now, ref));
+      if (base !== undefined)
+        findings.push(...looseningFindings(base.rows, now, ref, LOOSENINGS, fieldsOfFormat(base.format)));
     } catch (error) {
       findings.push({ check: CHECK, where: SNAPSHOT, message: error instanceof Error ? error.message : String(error) });
     }

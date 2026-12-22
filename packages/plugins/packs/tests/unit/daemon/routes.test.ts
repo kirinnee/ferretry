@@ -191,7 +191,7 @@ describe('the routes that answer from the subsystem', () => {
   test('a ferret id in the path that is empty or cannot be decoded is 400 invalid_ferret_id', async () => {
     for (const id of ['', '%E0%A4%A'])
       expect(
-        await refused(routes['GET /v1/ferrets/:ferretId/result']({ params: new Map([['ferretId', id]]) } as never)),
+        await refused(routes['GET /v1/ferrets/:ferretId/pack']({ params: new Map([['ferretId', id]]) } as never)),
       ).toMatchObject({ status: 400, code: 'invalid_ferret_id' });
   });
 });
