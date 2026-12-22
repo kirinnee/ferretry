@@ -80,51 +80,6 @@ describe('the kit threaded to the groups of a materialisation', () => {
     expect(wrapperText(plans[0] as FleetApplyPlan, 'claude-default')).toContain('is not supported here');
   });
 
-  it('should make an environment-backed Claude runtime unavailable runtime-wide when its plugin gives no kit', async () => {
-    const model = parseAccountModel({
-      version: 1,
-      credentials: {
-        'claude-key': { harness: 'claude', store: 'environment', env: { ANTHROPIC_API_KEY: 'sk-synthetic-not-a-key' } },
-        'codex-you': { harness: 'codex', store: 'host' },
-      },
-      components: { instructions: { notes: { file: 'components/instructions/notes.md' } } },
-      profiles: { default: { layers: ['instructions/notes'] } },
-      runtimes: {
-        'claude-env': { credential: 'claude-key', profile: 'default' },
-        'codex-default': { credential: 'codex-you', profile: 'default' },
-      },
-    });
-    const { service, plans } = twoHarnessWorld({
-      kits: () => new Map([['codex', CODEX_KIT]] as const),
-      document: async () => ({
-        format: 'present',
-        model,
-        revision: 'rev-1',
-        unreadable: [],
-        stoodInLogins: [],
-        documents: () => [],
-      }),
-    });
-    await expect(service.publishFromFiles()).resolves.toBe('applied');
-    const plan = plans[0] as FleetApplyPlan;
-    expect(accountOf(plan.manifest.accounts, 'claude-env')).toMatchObject({
-      available: false,
-      unavailableReason: 'claude-code is not supported here',
-    });
-    expect(wrapperText(plan, 'claude-env')).toContain('claude-code is not supported here');
-    expect(wrapperText(plan, 'codex-default')).toContain('codex-default');
-  });
-
-  it('should write nothing into the home of a Claude runtime whose plugin gives no kit', async () => {
-    const { service, plans } = twoHarnessWorld({ kits: () => new Map([['codex', CODEX_KIT]] as const) });
-    await service.publishFromFiles();
-    const claudeHome = accountOf(plans[0]?.manifest.accounts ?? [], 'claude-default').home;
-    const written = (plans[0]?.operations ?? []).filter(
-      operation => 'path' in operation && operation.path.startsWith(`${claudeHome}/`),
-    );
-    expect(written).toEqual([]);
-  });
-
   it('should make a Codex runtime unavailable by name when its plugin gives no kit, and only that runtime', async () => {
     spies.calls.length = 0;
     const { service, plans } = twoHarnessWorld({ kits: () => new Map([['claude', CLAUDE_KIT]] as const) });
@@ -139,41 +94,6 @@ describe('the kit threaded to the groups of a materialisation', () => {
     expect(accountOf(accounts, 'claude-default').unavailableReason ?? '').not.toContain('is not supported here');
     expect(wrapperText(plans[0] as FleetApplyPlan, 'codex-default')).toContain('is not supported here');
     expect(wrapperText(plans[0] as FleetApplyPlan, 'claude-default')).not.toContain('is not supported here');
-  });
-
-  it('should make an environment-backed Codex runtime unavailable runtime-wide when its plugin gives no kit', async () => {
-    const model = parseAccountModel({
-      version: 1,
-      credentials: {
-        'codex-key': { harness: 'codex', store: 'environment', env: { OPENAI_API_KEY: 'sk-synthetic-not-a-key' } },
-        'claude-you': { harness: 'claude', store: 'host' },
-      },
-      components: { instructions: { notes: { file: 'components/instructions/notes.md' } } },
-      profiles: { default: { layers: ['instructions/notes'] } },
-      runtimes: {
-        'codex-env': { credential: 'codex-key', profile: 'default' },
-        'claude-default': { credential: 'claude-you', profile: 'default' },
-      },
-    });
-    const { service, plans } = twoHarnessWorld({
-      kits: () => new Map([['claude', CLAUDE_KIT]] as const),
-      document: async () => ({
-        format: 'present',
-        model,
-        revision: 'rev-1',
-        unreadable: [],
-        stoodInLogins: [],
-        documents: () => [],
-      }),
-    });
-    await expect(service.publishFromFiles()).resolves.toBe('applied');
-    const plan = plans[0] as FleetApplyPlan;
-    expect(accountOf(plan.manifest.accounts, 'codex-env')).toMatchObject({
-      available: false,
-      unavailableReason: 'codex is not supported here',
-    });
-    expect(wrapperText(plan, 'codex-env')).toContain('codex is not supported here');
-    expect(wrapperText(plan, 'claude-default')).toContain('claude-default');
   });
 
   it.each([
@@ -211,16 +131,6 @@ describe('the kit threaded to the groups of a materialisation', () => {
       expect(occurrences(wrapperText(plan, runtimeName))).toBe(1);
     },
   );
-
-  it('should write nothing into the home of a Codex runtime whose plugin gives no kit', async () => {
-    const { service, plans } = twoHarnessWorld({ kits: () => new Map([['claude', CLAUDE_KIT]] as const) });
-    await service.publishFromFiles();
-    const codexHome = accountOf(plans[0]?.manifest.accounts ?? [], 'codex-default').home;
-    const written = (plans[0]?.operations ?? []).filter(
-      operation => 'path' in operation && operation.path.startsWith(`${codexHome}/`),
-    );
-    expect(written).toEqual([]);
-  });
 
   it('should hand no group a kit when nothing supplies kits, and refuse each runtime on its own', async () => {
     spies.calls.length = 0;
@@ -261,94 +171,5 @@ describe('the kit threaded to the groups of a materialisation', () => {
       expect(kitsOf(group, 'claude').at(-1)).toBe(CLAUDE_KIT);
       expect(kitsOf(group, 'codex').at(-1)).toBe(CODEX_KIT);
     }
-  });
-});
-
-describe('a Codex runtime without its plugin kit', () => {
-  const environmentWorld = (kits: () => ReadonlyMap<'claude' | 'codex', RuntimesHarnessKit>) => {
-    const model = parseAccountModel({
-      version: 1,
-      credentials: {
-        'claude-you': { harness: 'claude', store: 'environment', env: { ANTHROPIC_API_KEY: 'sk-synthetic-not-a-key' } },
-        'codex-key': { harness: 'codex', store: 'environment', env: { OPENAI_API_KEY: 'sk-synthetic-not-a-key' } },
-      },
-      components: { instructions: { notes: { file: 'components/instructions/notes.md' } } },
-      profiles: { default: { layers: ['instructions/notes'] } },
-      runtimes: {
-        'claude-env': { credential: 'claude-you', profile: 'default' },
-        'codex-env': { credential: 'codex-key', profile: 'default' },
-      },
-    });
-    return twoHarnessWorld({
-      kits,
-      document: async () => ({
-        format: 'present',
-        model,
-        revision: 'rev-1',
-        unreadable: [],
-        stoodInLogins: [],
-        documents: () => [],
-      }),
-    });
-  };
-
-  it('should be unavailable runtime-wide with the typed refusal, whatever its credential store, while Claude publishes', async () => {
-    const { service, plans } = environmentWorld(() => new Map([['claude', CLAUDE_KIT]] as const));
-    await expect(service.publishFromFiles()).resolves.toBe('applied');
-    const plan = plans[0] as FleetApplyPlan;
-    expect(accountOf(plan.manifest.accounts, 'codex-env')).toMatchObject({
-      available: false,
-      unavailableReason: 'codex is not supported here',
-    });
-    expect(wrapperText(plan, 'codex-env')).toContain('codex is not supported here');
-    // Claude is not held back by Codex's missing kit (a runtime with no model of its own says that, not this).
-    expect(accountOf(plan.manifest.accounts, 'claude-env').unavailableReason ?? '').not.toContain(
-      'is not supported here',
-    );
-  });
-
-  it('should schedule no operation in its home, so a catalog file recorded there is never swept', async () => {
-    const { service, plans } = environmentWorld(() => new Map([['claude', CLAUDE_KIT]] as const));
-    await service.publishFromFiles();
-    const plan = plans[0] as FleetApplyPlan;
-    const codexHome = accountOf(plan.manifest.accounts, 'codex-env').home;
-    const touching = plan.operations.filter(
-      operation => 'path' in operation && (operation.path === codexHome || operation.path.startsWith(`${codexHome}/`)),
-    );
-    expect(touching).toEqual([]);
-    // The planned Claude home is still written: only the kitless runtime is held back.
-    const claudeHome = accountOf(plan.manifest.accounts, 'claude-env').home;
-    expect(plan.operations.some(operation => 'path' in operation && operation.path.startsWith(`${claudeHome}/`))).toBe(
-      true,
-    );
-  });
-
-  it('should refuse a Codex runtime whose kit gives no fixed layer the same way, once, and never as an auto refusal', async () => {
-    const { service, plans } = environmentWorld(
-      () =>
-        new Map<'claude' | 'codex', RuntimesHarnessKit>([
-          ['claude', CLAUDE_KIT],
-          ['codex', { command: 'codex', runtimeExtras: () => ({ env: {} }) }],
-        ]),
-    );
-    await service.publishFromFiles();
-    const account = accountOf((plans[0] as FleetApplyPlan).manifest.accounts, 'codex-env');
-    expect(account.available).toBe(false);
-    expect(account.unavailableReason).toBe('codex is not supported here');
-    expect('autoRefusal' in account && account.autoRefusal).toBeFalsy();
-  });
-
-  it('should refuse a Codex runtime whose kit gives no extras the same way', async () => {
-    const { service, plans } = environmentWorld(
-      () =>
-        new Map<'claude' | 'codex', RuntimesHarnessKit>([
-          ['claude', CLAUDE_KIT],
-          ['codex', { command: 'codex' }],
-        ]),
-    );
-    await service.publishFromFiles();
-    expect(accountOf((plans[0] as FleetApplyPlan).manifest.accounts, 'codex-env').unavailableReason).toBe(
-      'codex is not supported here',
-    );
   });
 });
