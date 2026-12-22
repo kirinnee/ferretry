@@ -11,6 +11,83 @@ export type CallMeterHow = 'seen' | 'shared' | 'none';
 /** Why there is no number: calls sent `together`, `other` work began beside it, still `running` after its call, or too `short`. Null: not measured at all. */
 export type CallMeterWhy = 'together' | 'other' | 'running' | 'short';
 
+/**
+ * THE CLOSED LIST of program words (docs/call-meter.md). A process's name is read once, inside `parseStat`, compared with this
+ * list and dropped: a name on no line is `other`, and a program can set any name, so a word says "a process that calls itself
+ * this", never what it is. `short` is no program: it stands for the programs under a process that were too short to be seen.
+ */
+export const CALL_WORDS = [
+  'other',
+  'short',
+  'nix',
+  'direnv',
+  'bash',
+  'sh',
+  'zsh',
+  'fish',
+  'dash',
+  'bun',
+  'node',
+  'next',
+  'deno',
+  'npm',
+  'pnpm',
+  'yarn',
+  'git',
+  'rg',
+  'fd',
+  'gh',
+  'docker',
+  'cargo',
+  'rustc',
+  'tsc',
+  'biome',
+  'knip',
+  'python',
+  'go',
+  'make',
+  'task',
+  'ssh',
+  'aws',
+  'curl',
+  'jq',
+  'sed',
+  'awk',
+  'grep',
+  'find',
+  'sleep',
+  'cat',
+  'tail',
+  'xargs',
+  'env',
+  'timeout',
+  'cc',
+  'ld',
+  'pre-commit',
+  'claude',
+  'codex',
+  'fy',
+  'fyd',
+] as const;
+export type CallWord = (typeof CALL_WORDS)[number];
+
+/** A process that calls itself one of these may have done its work on another computer or in a service this machine's ferrets cannot see: the page says "built elsewhere, not measured" beside such a command. */
+export const AWAY_WORDS: readonly CallWord[] = ['nix', 'docker', 'ssh', 'aws'];
+
+/**
+ * One stack of a command: the programs from its leader down (`direnv > bash > bun`; equal neighbours joined) and AT LEAST what
+ * they used. The sums over a command's stacks are never above its `cpuMs`; the rest of `cpuMs` is "not told apart".
+ */
+export interface CallTreeStack {
+  readonly words: readonly CallWord[];
+  /** AT LEAST this much CPU (in ms) went to a process seen at this stack. */
+  readonly cpuMs: number;
+  /** AT LEAST this long (in ms) a process at this stack was seen alive across two looks. */
+  readonly seenMs: number;
+  /** The resident memory of the largest single process seen at this stack, in bytes; null when none old enough was seen. */
+  readonly peakBytes: number | null;
+}
+
 export interface CallMeterRow {
   /** Where the call's record sits in its transcript file. */
   readonly offset: number;
@@ -25,6 +102,10 @@ export interface CallMeterRow {
   readonly seenMs: number | null;
   readonly how: CallMeterHow;
   readonly why: CallMeterWhy | null;
+  /** The stacks of the command, largest CPU first, at most 20; null when not measured. */
+  readonly tree: readonly CallTreeStack[] | null;
+  /** True when a program that may have worked elsewhere (`AWAY_WORDS`) ran in the command; null when not measured. */
+  readonly away: boolean | null;
 }
 
 export interface CallMeterApi {
@@ -40,5 +121,5 @@ export const CallMeterStore = defineState({
   name: 'call-meter',
   path: 'call-meter.sqlite',
   store: 'sqlite-cache',
-  format: 2,
+  format: 3,
 });

@@ -1,6 +1,6 @@
 /** The meter's rows on disk (docs/call-meter.md): numbers only, kept 30 days and 2,000,000 rows, oldest first in steps of 5,000. */
 import type { SqliteHandle } from '@ferretry/kernel/contract';
-import type { CallMeterRow } from '../../../contract/call-meter.ts';
+import { CALL_WORDS, type CallMeterRow, type CallTreeStack, type CallWord } from '../../../contract/call-meter.ts';
 import type { MeterRow } from './meter.ts';
 
 const KEEP = { days: 30, rows: 2_000_000, step: 5_000, answer: 20_000 } as const;
@@ -16,6 +16,30 @@ interface Stored {
   seen: number | null;
   how: number;
   why: number;
+  tree: string | null;
+  away: number | null;
+}
+
+const WORDS: ReadonlySet<string> = new Set(CALL_WORDS);
+
+/** A tree as text: stacks split by `;`, a stack as `direnv>bash>bun,<cpu ms>,<seen ms>,<peak bytes or ->`. Only closed words and numbers, so there is nothing to escape. */
+export function encodeTree(tree: readonly CallTreeStack[]): string {
+  return tree.map(s => [s.words.join('>'), s.cpuMs, s.seenMs, s.peakBytes ?? '-'].join(',')).join(';');
+}
+
+/** The tree of a stored text; a stack that does not read is left out, a word not on the list is `other` (never a guess at what it was). */
+export function decodeTree(text: string): CallTreeStack[] {
+  const out: CallTreeStack[] = [];
+  for (const part of text.split(';')) {
+    const [words, cpu, seen, peak] = part.split(',');
+    const [cpuMs, seenMs] = [Number(cpu), Number(seen)];
+    const peakBytes = peak === '-' ? null : Number(peak);
+    if (!words || !Number.isSafeInteger(cpuMs) || !Number.isSafeInteger(seenMs)) continue;
+    if (peakBytes !== null && !Number.isSafeInteger(peakBytes)) continue;
+    const list = words.split('>').map(w => (WORDS.has(w) ? (w as CallWord) : 'other'));
+    out.push({ words: list, cpuMs, seenMs, peakBytes });
+  }
+  return out;
 }
 
 export class RowsStore {
@@ -24,7 +48,7 @@ export class RowsStore {
     private readonly keep: { readonly days: number; readonly rows: number; readonly step: number } = KEEP,
   ) {
     db.run(
-      'CREATE TABLE IF NOT EXISTS calls (ferret TEXT NOT NULL, file TEXT NOT NULL, off INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER, cpu INTEGER, peak INTEGER, seen INTEGER, how INTEGER NOT NULL, why INTEGER NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS calls (ferret TEXT NOT NULL, file TEXT NOT NULL, off INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER, cpu INTEGER, peak INTEGER, seen INTEGER, how INTEGER NOT NULL, why INTEGER NOT NULL, tree TEXT, away INTEGER)',
     );
     // A call is one row: one heard again (a tail that started over) leaves the first.
     db.run('CREATE UNIQUE INDEX IF NOT EXISTS calls_one ON calls (ferret, file, off)');
@@ -36,10 +60,12 @@ export class RowsStore {
     this.db.transaction(() => {
       for (const r of rows) {
         const p = [r.ferret, r.file, r.offset, r.start, r.end, r.cpuMs, r.peakBytes, r.seenMs];
-        this.db.run('INSERT OR IGNORE INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+        this.db.run('INSERT OR IGNORE INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
           ...p,
           HOW.indexOf(r.how),
           WHY.indexOf(r.why),
+          r.tree === null ? null : encodeTree(r.tree),
+          r.away === null ? null : Number(r.away),
         ]);
       }
     });
@@ -47,7 +73,7 @@ export class RowsStore {
   }
   rows(ferret: string, file: string): CallMeterRow[] {
     const sql =
-      'SELECT off, start, end, cpu, peak, seen, how, why FROM calls WHERE ferret = ? AND file = ? ORDER BY off LIMIT ?';
+      'SELECT off, start, end, cpu, peak, seen, how, why, tree, away FROM calls WHERE ferret = ? AND file = ? ORDER BY off LIMIT ?';
     return this.db.query<Stored>(sql, [ferret, file, KEEP.answer]).map(r => ({
       offset: r.off,
       start: r.start,
@@ -57,6 +83,8 @@ export class RowsStore {
       seenMs: r.seen,
       how: HOW[r.how] ?? 'none',
       why: WHY[r.why] ?? null,
+      tree: r.tree === null ? null : decodeTree(r.tree),
+      away: r.away === null ? null : r.away === 1,
     }));
   }
   /** Drops a ferret's rows, one step; true while more remain. */
