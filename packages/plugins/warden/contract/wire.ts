@@ -454,6 +454,7 @@ export const WardenActionKindSchema = z.enum([
   'approve_command',
   'refuse_command',
   'interrupt',
+  'dismiss_dialog',
 ]);
 export const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
 export const WardenActionSchema = z.looseObject({
@@ -581,6 +582,7 @@ export const WardenJevCheckSchema = z.object({
     'approve_command',
     'refuse_command',
     'interrupt',
+    'dismiss_dialog',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
