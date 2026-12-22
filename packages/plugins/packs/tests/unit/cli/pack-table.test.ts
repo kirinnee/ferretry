@@ -146,8 +146,8 @@ describe('PackTableController', () => {
     const lines: string[] = [];
     const controller = new PackTableController(
       {
-        table: async id => {
-          asked.push(id);
+        table: async ({ params }) => {
+          asked.push(params.ferretId);
           return table([row({ id: 'a', name: 'ada' })]);
         },
       },

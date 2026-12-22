@@ -9,3 +9,4 @@ export * from './port.ts';
 export * from './table.ts';
 export * from './words.ts';
 export * from './wire.ts';
+export * from './endpoints.ts';
