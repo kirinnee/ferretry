@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { CallWord } from '../../../../contract/call-meter.ts';
+import { CALL_WORDS, type CallWord } from '../../../../contract/call-meter.ts';
+import { parseStat } from '../../../../daemon/lib/call-meter/proc.ts';
 import {
   type Heard,
   judge,
@@ -19,7 +20,16 @@ const rng = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+/** What a process of each word calls itself in `/proc`; `other` is a hostile name (brackets, spaces) that must never come out. */
+const NAMES: Readonly<Record<CallWord, string>> = Object.fromEntries(
+  CALL_WORDS.map(w => [w, w === 'other' ? 'secret) (tool' : w]),
+) as Record<CallWord, string>;
+/** Start ticks are the born time plus this, so a process born "before the look began" still has a start tick that is not negative. */
+const START_BASE = 100_000;
+
 interface SP {
+  /** What its name is in `/proc/<pid>/stat` (the meter reads it as a word and drops it). */
+  name: string;
   pid: number;
   ppid: number;
   sid: number;
@@ -58,9 +68,11 @@ class World {
       shared: 0,
       alive: true,
       word: 'bash',
+      name: '',
       ...o,
     };
     p.sid ||= p.pid;
+    if (p.name === '') p.name = NAMES[p.word];
     this.all.push(p);
     this.live.push(p);
     return p;
@@ -93,31 +105,43 @@ class World {
     for (const c of this.live.filter(q => q.ppid === p.pid)) this.kill(c);
     this.exit(p, false);
   }
-  look(): Look {
+  /**
+   * One look, through the real parser: each process is a `/proc/<pid>/stat` line read as text. `race`: a process with nothing under it
+   * that ends AFTER its parent's line was read and before its own: its parent's line is the old one, and its own is not there.
+   */
+  look(race?: SP): Look {
     const out = [this.get(99) as SP];
     for (const p of out) for (const c of this.live) if (c.ppid === p.pid && !out.includes(c)) out.push(c);
+    const lines = out.map(p => ({ p, text: statText(p), pages: p.pages + p.shared }));
+    if (race !== undefined) this.exit(race);
     return {
       at: this.t,
-      procs: out.map(
-        p =>
-          ({
+      procs: lines
+        .filter(line => line.p !== race)
+        .map(({ p, text, pages }): P => {
+          const stat = parseStat(text) as NonNullable<ReturnType<typeof parseStat>>;
+          return {
             pid: p.pid,
-            start: p.born,
+            start: stat.start,
             startMs: p.born,
-            ppid: p.ppid,
-            sid: p.sid,
-            cpu: p.ticks,
-            kids: p.kids,
-            pages: p.pages + p.shared,
-            word: p.word,
-          }) satisfies P,
-      ),
+            ppid: stat.ppid,
+            sid: stat.sid,
+            cpu: stat.cpu,
+            kids: stat.kids,
+            pages,
+            word: stat.word,
+          };
+        }),
     };
   }
   truth(owner: string): number {
     return this.all.filter(p => p.owner === owner).reduce((s, p) => s + p.ticks * 10, 0);
   }
 }
+
+/** `/proc/<pid>/stat` as the kernel writes it: the name in brackets, then the fields after the last bracket. */
+const statText = (p: SP): string =>
+  `${p.pid} (${p.name}) ${['S', p.ppid, p.sid, p.sid, 0, 0, 0, 0, 0, 0, 0, p.ticks, 0, p.kids, 0, 0, 0, 0, 0, p.born + START_BASE].join(' ')}`;
 
 type Mode =
   | 'normal'
@@ -380,7 +404,9 @@ function run(seed: number) {
         truth: w.truth(pl.id),
         memory: w.mem.get(pl.id) ?? 0,
         // No look ever saw the call's own command (refused, or over before the first look): the only leader nearby is somebody else's.
-        invisible: !w.all.some(p => p.owner === pl.id && p.ppid === 100 && leaders.has(`${p.pid}:${p.born}`)),
+        invisible: !w.all.some(
+          p => p.owner === pl.id && p.ppid === 100 && leaders.has(`${p.pid}:${p.born + START_BASE}`),
+        ),
       };
     });
 }
@@ -592,13 +618,28 @@ function treeRun(seed: number, lossy: boolean) {
     w.exit(p);
   };
   const every = 1 + Math.floor(rand() * 40);
-  const checks: { sum: number; truth: number; ticks: number; shown: number; at: number; selfOver: boolean }[] = [];
+  const checks: {
+    sum: number;
+    truth: number;
+    ticks: number;
+    shown: number;
+    at: number;
+    selfOver: boolean;
+    raced: boolean;
+    words: readonly string[];
+    leaked: boolean;
+  }[] = [];
   for (let i = 0; i < 1_500; i++) {
     w.step();
     if (i % every === 0 && rand() > 0.1) {
-      const look = w.look();
+      // sometimes a process with nothing under it ends between its parent's read and its own
+      const leaves = w.live.filter(
+        p => p.owner === 'cmd' && p !== head && w.get(p.ppid) !== undefined && !kidsOf(p).length,
+      );
+      const race = rand() < 0.2 && leaves.length > 0 ? pick(leaves) : undefined;
+      const look = w.look(race);
       track(leaders, look, 99);
-      const rec = leaders.get(`${head.pid}:${head.born}`);
+      const rec = leaders.get(`${head.pid}:${head.born + START_BASE}`);
       if (rec !== undefined)
         checks.push({
           sum: [...rec.stacks.values()].reduce((n, s) => n + s.ticks, 0),
@@ -606,6 +647,9 @@ function treeRun(seed: number, lossy: boolean) {
           ticks: rec.ticks,
           shown: treeOf(rec.stacks).reduce((n, s) => n + s.cpuMs, 0),
           selfOver: [...rec.stacks.values()].some(s => s.selfMs > s.aliveMs),
+          raced: race !== undefined,
+          words: [...rec.stacks.values()].flatMap(stack => stack.words),
+          leaked: JSON.stringify(treeOf(rec.stacks)).includes('secret'),
           at: look.at,
         });
     }
@@ -622,7 +666,11 @@ function treeRun(seed: number, lossy: boolean) {
       });
       due.set(child, i + 1 + Math.floor(rand() * (rand() < 0.5 ? 3 : 200)));
     }
-    if (rand() < 0.05) pick(mine).word = pick(words); // runs another program
+    if (rand() < 0.05) {
+      const p = pick(mine); // runs another program
+      p.word = pick(words);
+      p.name = NAMES[p.word];
+    }
     for (const [p, at] of due)
       if (at <= i) {
         due.delete(p);
@@ -640,8 +688,14 @@ describe('the tree of a command: no stack is above the truth, no tick is counted
         for (const c of treeRun(seed, lossy)) {
           looks++;
           // never above the truth of that command; with every child waited for, EXACTLY the truth at each look
-          if (lossy) expect({ seed, over: c.sum - c.truth <= 0 }).toEqual({ seed, over: true });
+          // A look in which a process ended between its parent's read and its own cannot see all of it: never above the truth; the
+          // next look is whole again, and with every child waited for the stacks hold EXACTLY the truth.
+          if (lossy || c.raced) expect({ seed, over: c.sum - c.truth <= 0 }).toEqual({ seed, over: true });
           else expect({ seed, sum: c.sum }).toEqual({ seed, sum: c.truth });
+          expect({ seed, high: c.ticks > c.truth }).toEqual({ seed, high: false }); // the command's own number too
+          // only words of the closed list leave the meter, and no name the machine gave a process does
+          expect(c.words.every(word => (CALL_WORDS as readonly string[]).includes(word))).toBe(true);
+          expect(c.leaked).toBe(false);
           expect(c.ticks).toBeGreaterThanOrEqual(c.sum);
           expect(c.shown).toBeLessThanOrEqual(c.ticks * 10);
           expect(c.selfOver).toBe(false); // a program's own time is part of the time it was alive
