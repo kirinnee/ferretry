@@ -5,8 +5,6 @@
  *   - `gapUnderTitle`   the distance from the page title (and its one line) to the FIRST thing drawn in the body;
  *   - `underFooter`     scrolls every scroller to its end, then lists every visible thing that sits under the sticky footer;
  *   - `footerButtons`   the footer's buttons in the order they are drawn, with their boxes;
- *   - `blockCentred`    where the block sits in its stage;
- *   - `actionsAttached` how close the actions sit to the body;
  *
  * They run inside the page (`page.evaluate`), so they take only strings and return plain data.
  */
@@ -137,63 +135,4 @@ export async function footerButtons(tab: Page, footer = '[data-step-footer]'): P
     });
     return buttons.sort((a, b) => a.x - b.x);
   }, footer);
-}
-
-export interface BlockCentre {
-  /** Free room above and below the block, inside the stage (the two spacers), in CSS px. */
-  readonly above: number;
-  readonly below: number;
-  /** `above / (above + below)`: 0.40 when the block sits at the optical centre. */
-  readonly share: number;
-  /** The block's centre less the frame's centre, sideways: 0 when centred. */
-  readonly offset: number;
-  /** True when the page scrolls (a block taller than the stage less its two 24px minimum spacers: it scrolls from the top). */
-  readonly overflows: boolean;
-}
-
-/** Onboarding O1 `blockCentred`: where the step page's block sits in its stage (design s02 §2.4). */
-export async function blockCentred(tab: Page): Promise<BlockCentre> {
-  return await tab.evaluate(() => {
-    const frame = (document.querySelector('[data-step-page]') as HTMLElement).getBoundingClientRect();
-    const stage = (document.querySelector('.fy-spf__stage') as HTMLElement).getBoundingClientRect();
-    const block = (document.querySelector('.fy-spf__page') as HTMLElement).getBoundingClientRect();
-    const above = block.top - stage.top;
-    const below = stage.bottom - block.bottom;
-    return {
-      above,
-      below,
-      share: above / (above + below),
-      offset: (block.left + block.right) / 2 - (frame.left + frame.right) / 2,
-      overflows: (() => {
-        const scroller = (document.querySelector('[data-scroller]') ?? document.documentElement) as HTMLElement;
-        return scroller.scrollHeight > scroller.clientHeight + 1;
-      })(),
-    };
-  });
-}
-
-export interface ActionsAttached {
-  /** The actions' top less the body's bottom: 32 on a page that fits. */
-  readonly gap: number;
-  readonly stuck: string | null;
-  readonly inViewport: boolean;
-  readonly overflows: boolean;
-}
-
-/** Onboarding O1 `actionsAttached`: the actions are the block's last child, 32px under the content, or stuck in view when the page overflows. */
-export async function actionsAttached(tab: Page): Promise<ActionsAttached> {
-  return await tab.evaluate(() => {
-    const body = (document.querySelector('.fy-spf__main') as HTMLElement).getBoundingClientRect();
-    const footer = document.querySelector('[data-step-footer]') as HTMLElement;
-    const actions = (footer.querySelector('.fy-spf__actions') as HTMLElement).getBoundingClientRect();
-    return {
-      gap: actions.top - body.bottom,
-      stuck: footer.getAttribute('data-stuck'),
-      inViewport: actions.bottom <= window.innerHeight + 0.5 && actions.top >= 0,
-      overflows: (() => {
-        const scroller = (document.querySelector('[data-scroller]') ?? document.documentElement) as HTMLElement;
-        return scroller.scrollHeight > scroller.clientHeight + 1;
-      })(),
-    };
-  });
 }
