@@ -38,6 +38,8 @@ export interface WardenHost {
   readonly launchListeners?: ((ferret: string, left: boolean) => void)[];
   /** Called by the daemon index when MCP says running ferrets cannot call a server (`mcp.ferrets-behind`); a feature adds its own. */
   readonly behindListeners?: ((event: import('./lib/mcp-behind.ts').BehindEvent) => Promise<void>)[];
+  /** Called by the daemon index when Usage stopped a login's ferrets at its hard spend limit (`usage.budget-reached`); a feature adds its own. */
+  readonly capListeners?: ((event: import('./lib/spend-cap-leads.ts').SpendCapEvent) => Promise<void>)[];
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;

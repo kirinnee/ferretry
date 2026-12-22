@@ -12,9 +12,10 @@ import type { PickerAccount } from '../../../lib/account-picker.ts';
 import { toggledMoveTarget, WARDEN_FORM_LIMITS, type WardenFormErrors } from '../warden-settings-model.ts';
 import { Check, Fields, loginLabel, NumberField, Rows, Section, Segmented, Switch } from './fields.tsx';
 
+// `budget_exceeded` is not offered: Usage never asks the Warden to move a ferret at a hard limit yet (it stops it), so the
+// setting would promise a move nothing makes. A file that names it still reads (see `NOT_ACTIVE_TRIGGERS` in the contract).
 const MOVE_TRIGGERS: readonly { readonly id: WardenAutoMoveTrigger; readonly label: string }[] = [
   { id: 'rate_limited', label: 'It hits a usage limit' },
-  { id: 'budget_exceeded', label: 'Its login passes its hard spend budget' },
 ];
 
 export function MoveToAnotherLogin({

@@ -400,6 +400,11 @@ interface ConfigBase<Shape> {
   readonly axis: CapabilityAxis;
   /** Method syntax on purpose: bivariant, so a typed `defineConfig` result is a `ConfigDef` (lead decision 4). */
   loosens(before: Shape | undefined, after: Shape | undefined): readonly string[];
+  /**
+   * What a file that checks says is "not active yet": a key it may still NAME (so no file is refused) that nothing acts on.
+   * `fy config check` shows each sentence as a warning on that file. Given the file as written, before defaults; never throws.
+   */
+  notes?(written: unknown): readonly string[];
   /** Person-only and passkey-checked (`plugins.yaml`, `gate.yaml`). */
   readonly personOnly?: true;
   /**
@@ -445,6 +450,7 @@ export function defineConfig<Shape>(spec: {
    * throws on it is held for the owner (`judgeLoosening`), so an older inline one fails closed.
    */
   loosens(before: Shape | undefined, after: Shape): readonly string[];
+  notes?(written: unknown): readonly string[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;
 }): ConfigFileDef<Shape>;
@@ -455,6 +461,7 @@ export function defineConfig<Shape>(spec: {
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
   loosens(before: Shape | undefined, after: Shape): readonly string[];
+  notes?(written: unknown): readonly string[];
   readonly personOnly?: true;
   readonly credentialRecords?: true;
 }): ConfigCollectionDef<Shape>;
