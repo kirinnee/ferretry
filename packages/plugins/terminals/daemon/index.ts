@@ -139,8 +139,7 @@ import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
 import { LimitsPlacement } from './adapters/cgroups/index.ts';
-import { CALL_METER_WORKER_URL } from './adapters/call-meter/client.ts';
-import { startCallMeter } from './adapters/call-meter/compose.ts';
+import { CALL_METER_WORKER_URL, startCallMeter } from './adapters/call-meter/client.ts';
 
 /** Today's idle timeout: a terminal nobody touched for an hour is closed. */
 const TERMINAL_IDLE_TIMEOUT_MS = 60 * 60_000;
@@ -1101,8 +1100,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     subscribers: {
       // A ferret that stopped or went away: its pane leaves terminals.json, its ring is compacted or (gone) dropped (CORE-1c).
       'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
-        if (change.gone === true) callMeter?.gone(change.ferret);
-        else if (change.state === 'stopped') callMeter?.stopped(change.ferret);
+        if (change.gone === true || change.state === 'stopped') callMeter?.ended(change.ferret, change.gone === true);
         try {
           await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);
         } catch (error) {

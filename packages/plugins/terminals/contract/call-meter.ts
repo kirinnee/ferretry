@@ -1,42 +1,44 @@
-/**
- * The call meter's port (docs/call-meter.md): the CPU and memory of every command, tool and MCP call a ferret made, as
- * NUMBERS. A row never carries a command line, a path, a process name, an environment or the call's text. Optional on
- * {@link TerminalsApi}: a reader (Usage) must work without it.
- */
+/** The call meter's port (docs/call-meter.md): CPU and memory of a ferret's shell commands as numbers that mean AT LEAST, never a text. Optional on {@link TerminalsApi}. */
 import { defineState } from '@ferretry/kernel/contract';
 
 /**
- * How a row was measured. `own`: the call's own processes (or the machine of one ferret while nothing else ran).
- * `shared`: calls overlapped and could not be told apart, so no number is given and none is guessed. `none`: nothing
- * was measured (no process to read, a late start, an unsupported platform): the numbers are null, never zero.
+ * `seen`: one command's own processes were looked at; the numbers are AT LEAST what they used (a look sees only what a
+ * process has used so far). `shared`: no number, since it cannot be told which command was whose (see `why`). `none`:
+ * no number, since nothing could be read or the command was too short.
  */
-export type CallMeterHow = 'own' | 'shared' | 'none';
+export type CallMeterHow = 'seen' | 'shared' | 'none';
+
+/** Why there is no number: calls sent `together`, `other` work began beside it, still `running` after its call, or too `short`. Null: not measured at all. */
+export type CallMeterWhy = 'together' | 'other' | 'running' | 'short';
 
 export interface CallMeterRow {
-  /** Where the call's record sits in its transcript file (the file is the `file` asked for). */
+  /** Where the call's record sits in its transcript file. */
   readonly offset: number;
-  /** Epoch ms the call began (the record's own time). */
+  /** Epoch ms the call began (the record's own time); `end` when it ended, null when no end was seen. */
   readonly start: number;
-  /** Epoch ms it ended; null when no end was seen. */
   readonly end: number | null;
-  /** CPU the call used, in ms; null when not measured. Zero is only ever a measured zero. */
+  /** AT LEAST this much CPU, in ms; null when not measured. Zero is only ever a measured zero. */
   readonly cpuMs: number | null;
-  /** The largest resident memory its own processes held at a look (about every 2 s), in bytes; null when not measured. */
+  /** AT LEAST this much resident memory at one look, in bytes; null when not measured. */
   readonly peakBytes: number | null;
+  /** How long from the command's start the looks saw it: the numbers hold for that stretch. Null when not measured. */
+  readonly seenMs: number | null;
   readonly how: CallMeterHow;
-  /** How many looks at its processes the call had; a reader weighs a number by it. */
-  readonly looks: number;
+  readonly why: CallMeterWhy | null;
 }
 
 export interface CallMeterApi {
-  /** The rows of the calls recorded in transcript file `file` of `ferret`, oldest offset first. Total: it never throws. */
+  /**
+   * The rows of the calls in transcript file `file` of `ferret`, oldest offset first. Total: it never throws. It does NOT
+   * check who asks: the caller must apply the ferret-access rule (`mayTouch`) before it answers anyone.
+   */
   rows(ferret: string, file: string): Promise<readonly CallMeterRow[]>;
 }
 
-/** The meter's own file: numbers only, a cache of the last 30 days (a damaged one is dropped, never trusted). */
+/** The meter's own file: numbers only, a cache of the last 30 days (a damaged one, or of another format, is dropped, never trusted). */
 export const CallMeterStore = defineState({
   name: 'call-meter',
   path: 'call-meter.sqlite',
   store: 'sqlite-cache',
-  format: 1,
+  format: 2,
 });

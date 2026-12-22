@@ -1,4 +1,4 @@
-/** The meter against the real kernel's /proc (Linux): a child that burns CPU, and one that holds memory. */
+/** The meter against the real kernel's /proc (Linux): a command that burns CPU, and one that holds memory. */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { procReads } from '../../../daemon/adapters/call-meter/proc-reads.ts';
@@ -9,41 +9,46 @@ const root = {
   pid: process.pid,
   start: Number(readFileSync('/proc/self/stat', 'utf8').split(') ').at(-1)?.split(' ')[19]),
 };
-const FILE = 'd'.repeat(16);
 
-/** `ready`: the child prints its own resident size once it holds what it will hold; that line comes back with the row. */
-async function call(script: string, ready = false) {
-  const meter = new Meter({ look: procReads(), cost: () => performance.now() });
+/** The child is a session leader like a shell tool's command; it prints what it really used when it is done, so a starved host cannot break the comparison. */
+async function call(script: string) {
+  const reads = procReads();
+  const meter = new Meter(reads);
   meter.setRoot('f', root);
-  const at = Date.now();
-  await meter.start('f', 'c', FILE, 1, at, at);
-  const child = Bun.spawn([process.execPath, '-e', script], { stdout: ready ? 'pipe' : 'ignore', stderr: 'ignore' });
-  const first = ready ? await child.stdout?.getReader().read() : undefined;
-  const said = first?.value === undefined ? '' : new TextDecoder().decode(first.value);
-  await Bun.sleep(2100); // the meter looks every 2 s
-  await meter.tick(Date.now(), false);
-  await child.exited;
-  await meter.end('f', 'c', Date.now(), Date.now());
+  const at = reads.clock();
+  await meter.start('f', 'c', 'd'.repeat(16), 1, at, false);
+  const child = Bun.spawn([process.execPath, '-e', script], { detached: true, stdout: 'pipe', stderr: 'ignore' });
+  const out = new Response(child.stdout).text();
+  while (child.exitCode === null) {
+    await Bun.sleep(250);
+    await meter.tick(false);
+  }
+  await meter.end('f', 'c', reads.clock());
+  await Bun.sleep(1200);
+  await meter.tick(false);
   const [row] = meter.drain();
   if (row === undefined) throw new Error('the meter wrote no row');
-  return { ...row, said: Number(said) };
+  return { row, said: Number((await out).trim()) };
 }
 
 describe.skipIf(!linux)('the call meter on a real machine', () => {
-  it('measures a child that burns about one second of CPU', async () => {
-    const row = await call('const t=Date.now();while(Date.now()-t<1000);');
-    expect(row.how).toBe('own');
-    expect(row.cpuMs).toBeGreaterThan(800);
-    expect(row.cpuMs).toBeLessThan(1500);
+  it('says at least what a command that burns CPU for its own 8 s used, and never more', async () => {
+    const { row, said } = await call(
+      'const u=()=>{const c=process.cpuUsage();return(c.user+c.system)/1000};while(u()<8000);console.log(u())',
+    );
+    expect(row).toMatchObject({ how: 'seen', why: null });
+    expect(row.cpuMs).toBeLessThanOrEqual(said + 50);
+    expect(row.cpuMs).toBeGreaterThan(said * 0.6);
   });
 
-  it('shows a child that holds 200 MB', async () => {
+  it('shows at least most of what a command that holds 200 MB held', async () => {
     // The child keeps touching its pages (a busy host reclaims idle ones) and the proof is against what it says it holds.
     const script =
-      'const a=new Uint8Array(200e6).fill(1);console.log(Number(require("fs").readFileSync("/proc/self/statm","utf8").split(" ")[1])*4096);const t=setInterval(()=>{for(let i=0;i<a.length;i+=4096)a[i]++},100);await Bun.sleep(3000);clearInterval(t);';
-    const row = await call(script, true);
-    expect(row.how).toBe('own');
-    expect(row.said).toBeGreaterThan(50e6);
-    expect(row.peakBytes).toBeGreaterThan(row.said * 0.7);
+      'const a=new Uint8Array(200e6).fill(1);const t=setInterval(()=>{for(let i=0;i<a.length;i+=4096)a[i]++},100);await Bun.sleep(6000);console.log(Number(require("fs").readFileSync("/proc/self/statm","utf8").split(" ")[1])*4096);clearInterval(t);';
+    const { row, said } = await call(script);
+    expect(row.how).toBe('seen');
+    expect(said).toBeGreaterThan(50e6);
+    expect(row.peakBytes).toBeGreaterThan(said * 0.7);
+    expect(row.peakBytes).toBeLessThan(said * 1.3);
   });
 });

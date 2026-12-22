@@ -17,11 +17,8 @@ if (isProbeStart()) {
     if ((event.data as { probe?: unknown }).probe === true) self.postMessage({ probe: true });
   };
 } else {
-  const look = procReads();
-  const handle = serveMeter(
-    { look, cost: () => performance.now() },
-    new RowsStore(workerState().sqlite(CallMeterStore)),
-    message => self.postMessage(message),
+  const handle = serveMeter(procReads(), new RowsStore(workerState().sqlite(CallMeterStore)), message =>
+    self.postMessage(message),
   );
   self.onmessage = event => handle(event.data as ToMeter);
 }
