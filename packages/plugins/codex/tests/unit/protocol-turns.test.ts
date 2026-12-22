@@ -167,7 +167,7 @@ describe('Codex protocol turns', () => {
     expect(w.calls.map(call => call.method)).toContain('thread/queue/list');
   });
 
-  test('a committed deletion with a lost reply reads absence before allowing typed fallback', async () => {
+  test('a deletion with a lost reply is unconfirmed even when the history shows no turn of ours: only a confirmed delete proves non-delivery', async () => {
     const w = world();
     w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
     w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/delete' });
@@ -175,7 +175,7 @@ describe('Codex protocol turns', () => {
     w.answer({ ok: true, result: { thread: { id: 'thread-main', turns: [] } } }, 'thread/read');
     expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({
       kind: 'unavailable',
-      reason: 'queue-not-started',
+      reason: 'unconfirmed',
     });
     expect(w.calls.slice(3)).toEqual([
       { method: 'thread/queue/list', params: { threadId: 'thread-main', limit: 100 } },
