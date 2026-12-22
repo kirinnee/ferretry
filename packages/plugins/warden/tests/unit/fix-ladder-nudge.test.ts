@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { nudgeStatusOf, runLadderNudge, settleNudges } from '../../daemon/lib/fix-ladder-nudge.ts';
 import { parseWardenRuntimeState, type WardenRuntimeState } from '../../daemon/lib/state.ts';
@@ -435,6 +436,33 @@ test('a pickup leaves the ferret ordinary recovery row exactly as it found it', 
   );
   expect(pass.receipt?.sendId).toBe('pickup-1');
   expect(w.state.recoveryNotes!.f).toEqual(ordinary);
+});
+
+test('a pickup refused at the call because the internet went is nothing sent: no act, no row, and the same id may be tried again', async () => {
+  const { w, ports, write } = world();
+  const online = ports.remedies.nudgeReceipt;
+  ports.remedies.nudgeReceipt = async () => {
+    throw new OfflineRefusedError();
+  };
+  const once = async () =>
+    await new WardenStuckLadder(ports).nudge(
+      'f',
+      w.state,
+      write,
+      'continue',
+      undefined,
+      'L1',
+      pickupOf(async () => true),
+    );
+  const before = structuredClone(w.state);
+  const refused = await once();
+  expect(refused.act).toBeUndefined();
+  expect(refused.receipt).toBeUndefined();
+  expect(w.state.recoveryNotes?.f).toBeUndefined();
+  expect(w.state.recoveryDelays ?? {}).toEqual(before.recoveryDelays ?? {});
+  ports.remedies.nudgeReceipt = online;
+  expect((await once()).receipt?.delivered).toBe(true);
+  expect(w.calls).toEqual(['pickup-1']);
 });
 
 test('an unknown pickup send keeps its stable id and is settled, never retyped under another', async () => {

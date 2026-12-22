@@ -273,7 +273,9 @@ async function runPickupNudge(
       receipt: { ...receipt, sendId: pickup.sendId, state: delivery },
       act: { ...base, outcome: 'done', detail: 'Picked up once after the outage.' },
     };
-  } catch {
+  } catch (error) {
+    // Refused at the call because the internet went: nothing was sent, so there is no act to report; the pick-up may try the same id again.
+    if (error instanceof OfflineRefusedError) return { state: await settled(intent).catch(() => intent) };
     // Unknown, not proof of non-delivery: the pick-up reconciles this exact id and never sends under another.
     return {
       state: await settled(intent).catch(() => intent),

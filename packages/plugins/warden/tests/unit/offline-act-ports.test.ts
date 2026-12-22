@@ -153,6 +153,8 @@ describe('no outward call is made outside the gate', () => {
       'wires the ladder to the gated remedies; the ladder itself reads the refusal (lib/stuck-ladder.ts)',
     'features/090-done-check.feature.ts':
       'wires the done check to the gated remedies; the done check itself reads the refusal',
+    'features/190-offline.feature.ts':
+      'its one send goes through the ladder, which reads the refusal (lib/fix-ladder-nudge.ts); a pick-up that threw keeps its id and is tried again',
     'lib/revive-service.ts':
       'the resume outcome carries offline:true, which the revive reads (no charge, no refusal, no telling)',
   };
