@@ -58,6 +58,7 @@ async function prepare(page: Page, controlled = false): Promise<void> {
     document.querySelector('form')!.addEventListener('submit', event => {
       event.preventDefault();
       document.body.dataset.submitted = 'yes';
+      document.body.dataset.submitter = (event as SubmitEvent).submitter?.id ?? '';
     });
   }, controlled);
 }
@@ -83,6 +84,7 @@ for (const scenario of [
   'plain',
   'controlled',
   'no-button',
+  'image-button',
   'no-form',
   'readonly',
   'child-document',
@@ -93,6 +95,10 @@ for (const scenario of [
     try {
       await prepare(page, scenario === 'controlled');
       if (scenario === 'no-button') await page.locator('button').evaluate(node => node.remove());
+      if (scenario === 'image-button')
+        await page.locator('button').evaluate(node => {
+          node.outerHTML = '<input type="image" id="image-submit">';
+        });
       if (scenario === 'no-form') await page.locator('form').evaluate(form => form.replaceWith(...form.childNodes));
       if (scenario === 'readonly') await page.locator('#next').evaluate(node => node.setAttribute('readonly', ''));
       if (scenario === 'child-document' || scenario === 'cross-origin-frame') {
@@ -127,7 +133,7 @@ for (const scenario of [
         [{ field: 'next', text: 'fixture-value' }],
         true,
       );
-      const accepted = ['plain', 'controlled', 'no-button'].includes(scenario);
+      const accepted = ['plain', 'controlled', 'no-button', 'image-button'].includes(scenario);
       const input = framed ? page.frameLocator('iframe').locator('#next') : page.locator('#next');
       expect(await input.inputValue()).toBe(accepted ? 'fixture-value' : '');
       expect(result).toBe(accepted ? 'typed' : 'target_changed');
@@ -135,6 +141,8 @@ for (const scenario of [
       expect(await page.locator('body').getAttribute('data-submitted')).toBe(accepted ? 'yes' : null);
       if (scenario === 'controlled')
         expect(await page.locator('body').getAttribute('data-state')).toBe('fixture-value');
+      if (scenario === 'image-button')
+        expect(await page.locator('body').getAttribute('data-submitter')).toBe('image-submit');
     } finally {
       await page.close();
     }

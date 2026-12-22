@@ -52,9 +52,9 @@ export class SessionInput {
         ${
           inserting
             ? "if (!Document.prototype.execCommand.call(doc, 'insertText', false, value)) return 'refused';"
-            : `const submitter = [...form.elements].find(element =>
-                (element instanceof HTMLButtonElement && element.type === 'submit') ||
-                (element instanceof HTMLInputElement && (element.type === 'submit' || element.type === 'image')));
+            : `const submitter = [...doc.querySelectorAll('button, input')].find(element => element.form === form &&
+                ((element instanceof HTMLButtonElement && element.type === 'submit') ||
+                (element instanceof HTMLInputElement && (element.type === 'submit' || element.type === 'image'))));
               HTMLFormElement.prototype.requestSubmit.call(form, submitter);`
         }
         return 'acted';
