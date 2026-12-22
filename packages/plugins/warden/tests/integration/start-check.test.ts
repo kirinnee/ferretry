@@ -42,6 +42,7 @@ function world(options: { held?: boolean } = {}) {
     conversation,
     asks,
     usage: () => undefined,
+    board: () => undefined,
     runtimes: () => fakeRuntimes(),
     terminals: () => fakeTerminals([], {}),
     monotonicMs: () => fake.kernel.clock.nowMs(),
