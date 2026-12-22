@@ -30,6 +30,7 @@ import { CallsView } from './calls-view.tsx';
 import { type Filters, startFilters, withKind } from './flame-model.ts';
 import { PackView } from './pack-view.tsx';
 import { countedMs, NOTHING_LEFT_OUT, notCountedLine } from './left-out.ts';
+import { SankeySection } from './sankey-section.tsx';
 import { timeHow } from './time-preferences.ts';
 import { allWaitsLeftOutLine, waitsLeftOutLine } from './waits-left-out.ts';
 import { DearestTurns, LongestWaits } from './time-lists.tsx';
@@ -98,15 +99,16 @@ export function TimePanel({
   const mode = timeHow.use();
   const setMode = timeHow.write;
   const [left, setLeft] = useState<Filters>(startFilters);
-  // A closed Timeline is not drawn and reads nothing: its finer read, and the exact sum, wait until it is open.
+  // A closed Timeline or Sankey is not drawn and reads nothing: its finer read, and the exact sum, wait until it is open.
   const timelineDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'timeline');
   const whereDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'where');
+  const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'sankey');
   const { read, reload } = useTimeAnalysis(
     client,
     ferret,
     shown && scope === 'self',
     pollMs,
-    mode === 'added' && timelineDrawn,
+    (mode === 'added' && timelineDrawn) || sankeyDrawn,
   );
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   const { zone } = useInsightsTimeZone();
@@ -394,6 +396,23 @@ export function TimePanel({
               />
             </div>
           </Fold>
+          {unit === 'time' ? (
+            <SankeySection
+              id="sankey"
+              inputs={
+                analysis.breakdown === undefined
+                  ? undefined
+                  : [{ ferret: undefined, name: 'This ferret', rows: analysis.breakdown }]
+              }
+              left={left}
+              scope="Covers the whole time, not the part you zoomed to."
+              summary={rows
+                .slice(0, 2)
+                .map(row => `${row.word} ${String(row.share)}%`)
+                .join(', ')}
+              title="Where the time flows"
+            />
+          ) : null}
           {unit === 'time' ? (
             <Fold
               className="mt-2 border-t border-border"
