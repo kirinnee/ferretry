@@ -75,6 +75,7 @@ describe('a change the store rules refuse', () => {
       accounts[`A${String(a)}`] = {
         key: keyOf(1000 + a),
         label: `a${String(a)}`,
+        kind: 'login',
         seals: {},
         createdAt: 't',
         updatedAt: 't',
@@ -119,6 +120,7 @@ describe('a change the store rules refuse', () => {
         KEEP: {
           key: keyOf(1),
           label: 'Keep',
+          kind: 'login',
           seals: {},
           factors: [1, 2, 3, 4, 5].map(n => factor(n, `keep ${String(n)}`)),
           createdAt: 't',
@@ -127,6 +129,7 @@ describe('a change the store rules refuse', () => {
         FROM: {
           key: keyOf(2),
           label: 'From',
+          kind: 'login',
           seals: {},
           // One label KEEP already has: that key is not moved (it holds no value).
           factors: [factor(6, 'KEEP 1'), ...[7, 8, 9, 10].map(n => factor(n, `from ${String(n)}`))],

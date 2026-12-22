@@ -222,8 +222,18 @@ describe('the one delivery and forwarder of this document', () => {
     const { attachWithdrawals, sharedDelivery, sharedForwarder } = await import('../../../../app/lib/withdrawals.ts');
     expect(sharedDelivery()).toBe(sharedDelivery());
     expect(sharedForwarder()).toBe(sharedForwarder());
-    expect(() => attachWithdrawals('alpha', { call: async () => ({}) } as never)).not.toThrow();
-    // No database in this document: the timers are never set, and a pass reads nobody.
-    await sharedForwarder().pass();
+    let detach: (() => void) | undefined;
+    expect(() => {
+      detach = attachWithdrawals('alpha', { call: async () => ({}) } as never);
+    }).not.toThrow();
+    try {
+      expect(sharedForwarder().attached()).toEqual(['alpha']);
+      // No database in this document: the timers are never set, and a pass reads nobody.
+      await sharedForwarder().pass();
+    } finally {
+      // The forwarder is the process's one: a machine left attached here would be read by every later file.
+      detach?.();
+    }
+    expect(sharedForwarder().attached()).toEqual([]);
   });
 });

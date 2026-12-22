@@ -1,3 +1,4 @@
+import { DAEMON_ORIGIN } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { err, ok } from '@ferretry/std';
 import {
@@ -19,6 +20,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
+import { owedAutoResume } from '../../../../daemon/adapters/session/auto-resume/registry-auto-resume-roster.ts';
 
 /**
  * C-45, the target's start of a ferret on a conversation that came from another machine (`StartRequest.relocated`): the
@@ -100,8 +102,17 @@ describe('starting on a conversation that was moved here', () => {
       cause: { kind: 'stopped' },
       harnessConversation: 'moved-1',
     });
-    expect(await service.heldLaunchRefusal(ferretId('f1'))).toContain('stopped on purpose');
-    expect(await service.launchHeld(ferretId('f1'))).toMatchObject({ ok: false, error: { code: 'refused' } });
+    expect(
+      await service.resume(ferretId('f1'), undefined, {
+        origin: DAEMON_ORIGIN,
+        actor: 'daemon',
+        automatic: true,
+        expect: owedAutoResume,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'refused' },
+    });
     expect(harness.resumed).toEqual([]);
     const resumed = await service.resume(ferretId('f1'), undefined, { origin: PERSON_ORIGIN });
     expect(resumed.ok).toBe(true);

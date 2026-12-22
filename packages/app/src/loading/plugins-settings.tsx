@@ -30,7 +30,7 @@ const STATE_WORDS: Readonly<
 };
 
 /** The one sentence under a row about where its client half runs from. */
-export function sourceLine(plugin: LoadedPlugin): string {
+function sourceLine(plugin: LoadedPlugin): string {
   const { resolution, described } = plugin;
   if (described !== undefined && 'failed' in described) return `Its screen could not start: ${described.failed}`;
   switch (resolution.kind) {

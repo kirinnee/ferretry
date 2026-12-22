@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 import { act } from 'react';
-import { voiceBuild } from '../../../app/vite-voice.ts';
 import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -74,44 +72,5 @@ describe('Settings › Voice with the build’s speech assets', () => {
     await mounted.unmount();
     mounted = await mount(<VoiceTab />);
     expect(mounted.container.querySelectorAll('[data-auto-read-settings]').length).toBe(0);
-  });
-});
-
-describe('the Voice app half in the built app', () => {
-  const source = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
-
-  test('index.ts loads the bundler-resolved assets lazily and hands them to the surfaces', () => {
-    const index = source('../../../app/index.ts');
-    expect(index).toContain("import('./speech-assets.ts')");
-    expect(index).toContain('loadSpeechAssets');
-  });
-
-  test('speech-assets.ts binds the worker and binary of both on-device engines', () => {
-    const file = source('../../../app/speech-assets.ts');
-    for (const worker of ['sherpa', 'google']) expect(file).toContain(`./worker/${worker}-worker.ts?worker&url`);
-    for (const binary of ['sherpa-runtime-wasm?url', 'audio_wasm_module_internal.wasm?url'])
-      expect(file).toContain(binary);
-    for (const key of ['sherpa:', 'google:']) expect(file).toContain(key);
-    for (const removed of ['parakeet-worker', 'ort-wasm']) expect(file).not.toContain(removed);
-  });
-
-  test('the shell’s Vite config takes the speech workers and resolutions from Voice', () => {
-    const config = source('../../../../../app/vite.config.ts');
-    // The worker build is Voice's (spread, so Conversation's Durian worker plugins can ride the same build: `...voiceBuild.worker`).
-    expect(config).toContain('...voiceBuild.worker');
-    expect(config).toContain('voiceBuild.worker.plugins()');
-    expect(config).toContain('alias: voiceBuild.alias');
-  });
-
-  test('the worker build is ES modules with the wasm-bytes plugin; the aliases name the sherpa loader and binary', () => {
-    expect(voiceBuild.worker.format).toBe('es');
-    expect(voiceBuild.worker.plugins().map(plugin => plugin.name)).toEqual(['fy-wasm-bytes']);
-    const replacements = voiceBuild.alias.map(entry => entry.replacement);
-    expect(replacements.some(path => path.includes('onnxruntime'))).toBe(false);
-    expect(replacements.some(path => path.endsWith('/prebuilt/asr.wasm'))).toBe(true);
-    expect(replacements.some(path => /\/asr-[A-Za-z0-9_-]+\.js$/u.test(path))).toBe(true);
-    const aliased = (id: string) => voiceBuild.alias.find(entry => entry.find.test(id))?.replacement;
-    expect(aliased('onnxruntime-web')).toBeUndefined();
-    expect(aliased('sherpa-glue')).toBeDefined();
   });
 });

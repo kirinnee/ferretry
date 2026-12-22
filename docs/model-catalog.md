@@ -169,6 +169,14 @@ Codex, run both:
 
 ## Changing the list
 
+The Anthropic catalog defaults to **Opus 5.6** (`claude-opus-5-6`), with 1M context, `medium`
+default effort and `low`, `medium`, `high`, `xhigh`, `max` efforts. Sonnet 5.6 is listed with the same
+context and efforts, but the Sonnet tier stays on 5.5. Opus 5.5 stays selectable, and Fable 5.2 is also listed.
+The [model overview](https://platform.claude.com/docs/en/models/overview) and
+[effort guide](https://platform.claude.com/docs/en/build-with-claude/effort) confirm these facts
+(checked December 21, 2026). Mantle keeps Opus 5.5 because its model list does not yet name a 5.6 id;
+each catalog's `unverified:` records platform-specific availability and price gaps.
+
 **For everyone:** edit `packages/plugins/logins/daemon/data/models/<id>.yaml`, check it against the provider's documentation,
 update `verified:` and `unverified:`, and merge. Every paired daemon follows it within hours, without a release (§ Live updates).
 
@@ -391,8 +399,8 @@ published API price. It is never a bill. A subscription login (a Claude or ChatG
 exactly that, and a negotiated discount, a batch discount or a free tier is not in it.
 
 ```yaml
-- id: claude-opus-5-5
-  label: Opus 5.5
+- id: claude-opus-5-6
+  label: Opus 5.6
   price:
     provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba
     input: 4 # USD per million tokens, to six decimals
@@ -404,6 +412,22 @@ exactly that, and a negotiated discount, a batch discount or a free tier is not 
     source: https://platform.claude.com/docs/en/about-claude/pricing # https, no credential, no fragment
     verified: '2026-10-20' # the day it was read there
 ```
+
+A maker that charges more for a very large request states it as `longContext` on the price (OpenAI's GPT-6 models: a request over
+272,000 input tokens, cached input included, is priced WHOLE — input, cache and output — at the higher rates):
+
+```yaml
+price:
+  provider: openai
+  input: 8
+  output: 40
+  cacheRead: 0.4
+  cacheWrite: 10
+  longContext: { above: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }
+```
+
+The live session cost (Usage, `GET /v1/usage/cost`) prices each call at its own tier. Insights prices a whole session, so it still uses the short
+rates and a long-context session is under-counted THERE (the catalog's `unverified:` says so). Not for Anthropic, whose cache writes are priced by lifetime.
 
 **Every shipped model is priced**, or its catalog's `unverified:` says why not (`gpt-oss` on Ollama runs
 locally and has no per-token price; MiniMax-M2.7 is not on MiniMax's pricing page) —
@@ -437,9 +461,9 @@ each of those spellings.
 
 ### One row per model: the short tier names
 
-A transcript may say `opus`, `sonnet` or `haiku` where another says `claude-opus-5-5`. Those three words
+A transcript may say `opus`, `sonnet` or `haiku` where another says `claude-opus-5-6`. Those three words
 are the Anthropic catalog's tier slots (`tiers`), so they are **aliases of the model that catalog pins**:
-`opus` prices and groups as `claude-opus-5-5`, and Analytics shows one row for it. Another catalog that
+`opus` prices and groups as `claude-opus-5-6`, and Analytics shows one row for it. Another catalog that
 lists a model literally called `opus` (Microsoft Foundry does) does not make a second identity — only the
 maker's own catalog decides what a tier name means (`anthropicTierAliases` in
 `packages/daemon/src/lib/models/pricing.ts`; tests in `tests/unit/models/pricing.test.ts`).

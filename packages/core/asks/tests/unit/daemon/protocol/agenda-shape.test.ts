@@ -1,14 +1,11 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AgendaTaskAnswer } from '../../../../contract/snapshot/agenda.ts';
-import { agendaTaskAnswers, agendaShape, isDefaultAnswerLabel } from '../../../../contract/snapshot/agenda-task.ts';
+import { agendaTaskAnswers, agendaShape } from '../../../../contract/snapshot/agenda-task.ts';
 import {
-  AGENDA_NEED_HEADING,
   AGENDA_SHAPE_ERRORS,
-  AGENDA_SHAPE_LEADS,
   AGENDA_SHAPE_LINE,
   agendaEditShapeProblems,
-  agendaShapeHelp,
   agendaShapeProblems,
 } from '../../../../contract/snapshot/agenda-shape.ts';
 
@@ -91,17 +88,6 @@ describe('agendaCardAnswers by shape', () => {
     ]);
     should(labels(agendaTaskAnswers(task({ kind: 'choice', ask: choice })))).eql(['left:EU', 'right:US']);
   });
-
-  it('should still read the words an older default answer was stored with as default words', () => {
-    should(isDefaultAnswerLabel('approve', 'Allow')).be.true();
-    should(isDefaultAnswerLabel('approve', 'Approve')).be.true();
-    should(isDefaultAnswerLabel('good', 'Looks good')).be.true();
-    should(isDefaultAnswerLabel('clarify', 'Needs changes')).be.true();
-    should(isDefaultAnswerLabel('done', 'Mark as done')).be.true();
-    should(isDefaultAnswerLabel('done', 'Got it')).be.true();
-    should(isDefaultAnswerLabel('approve', 'Always allow')).be.false();
-    should(isDefaultAnswerLabel('choose', 'Approve')).be.false();
-  });
 });
 
 describe('agendaShapeProblems', () => {
@@ -182,22 +168,5 @@ describe('the shipped shape wording', () => {
     ]) {
       should(AGENDA_SHAPE_LINE).containEql(rule);
     }
-  });
-
-  it('should give the help an example raise per kind, under the binary it is given', () => {
-    const help = agendaShapeHelp('zz');
-    for (const kind of ['choice', 'yesno', 'permission', 'review', 'reply', 'todo', 'info']) {
-      should(help).containEql(`e.g. zz agenda add -t "<topic>" --premise … --context … -k ${kind} `);
-    }
-    should(help).containEql('Options are ONLY for a choice; steps ONLY for a to-do.');
-  });
-
-  it('should tell the owner what to do on every shape, under one heading', () => {
-    should(AGENDA_NEED_HEADING).equal('What I need from you');
-    should(AGENDA_SHAPE_LEADS.reply).equal('Type your answer below.');
-    should(AGENDA_SHAPE_LEADS.answers).equal('Reply with your answers below, numbered. Skip any you like.');
-    should(AGENDA_SHAPE_LEADS.todo).containEql('Mark as done');
-    should(AGENDA_SHAPE_LEADS.info).containEql('Got it');
-    should(AGENDA_SHAPE_LEADS.approval).equal('Approve or deny.');
   });
 });

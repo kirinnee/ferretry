@@ -12,6 +12,9 @@ import type { PickerRow } from '../../../app/lib/voice-chat/reply-picker.ts';
 import { createSpeechSynthesisSpeaker } from '../../../app/lib/voice-chat/speech-synthesis.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * The page's half of V4, as `surfaces.tsx` joins it: the live lines of a streaming reply go to the machine's voice as the ferret
@@ -149,7 +152,7 @@ function rig(
 }
 
 const settle = async (ms = 600): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+  await clockWait(ms);
 };
 
 /** A turn the page sees from its start: working, lines closing one by one, then your-turn. */
@@ -248,7 +251,7 @@ describe('the person cutting the voice off (round 9)', () => {
     await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'working', at: 1_000 }));
     // The turn ends: nothing of the old reply is said live, and the end-of-turn reading reads none of it either.
     await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'your-turn', at: 9_000 }));
-    await interact(() => new Promise(resolve => setTimeout(resolve, 700)));
+    await clockWait(700);
     expect(r.said).toHaveLength(0);
     expect(r.synth.spoken).toHaveLength(0);
     // The next new block is spoken, once.

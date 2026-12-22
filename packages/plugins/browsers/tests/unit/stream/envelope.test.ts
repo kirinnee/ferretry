@@ -1,7 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { decodeRemoteBrowserFrame } from '../../../app/lib/remote-browser.ts';
 import {
   FRAME_ENVELOPE_HEADER_BYTES,
+  FRAME_ENVELOPE_SCALED_HEADER_BYTES,
+  FRAME_ENVELOPE_SCALED_VERSION,
   FRAME_ENVELOPE_VERSION,
   MAX_FRAME_BYTES,
   encodeFrameEnvelope,
@@ -17,23 +20,6 @@ function encoded(pageId: string, bytes: Uint8Array): Uint8Array {
 }
 
 describe('browser frame envelope', () => {
-  it('should round-trip a page id and its JPEG payload', () => {
-    // Arrange
-    const pixels = jpeg(0xff, 0xd8, 0xff, 0xd9);
-
-    // Act
-    const envelope = encoded('page-1', pixels);
-    const decoded = decodeFrameEnvelope(envelope);
-
-    // Assert
-    should(envelope.byteLength).equal(FRAME_ENVELOPE_HEADER_BYTES + 6 + pixels.byteLength);
-    should(String.fromCharCode(...envelope.subarray(0, 4))).equal('FYBF');
-    should(envelope[4]).equal(FRAME_ENVELOPE_VERSION);
-    should(decoded.ok).be.true();
-    should(decoded.ok && decoded.value.pageId).equal('page-1');
-    should(decoded.ok && [...decoded.value.jpegBytes]).deepEqual([...pixels]);
-  });
-
   it('should round-trip a multi-byte page id whose character count differs from its byte count', () => {
     // Arrange
     const pageId = 'ページ-😀';
@@ -116,5 +102,37 @@ describe('browser frame envelope', () => {
 
     // Assert
     should(decoded).deepEqual({ ok: false, message: 'pageId is too long' });
+  });
+});
+
+describe('browser frame envelope scale', () => {
+  const pixels = jpeg(0xff, 0xd8, 0xff, 0xd9);
+
+  it('should leave a frame at scale 1 byte for byte what it always was', () => {
+    // Arrange
+    const plain = encoded('page-1', pixels);
+
+    // Act
+    const same = encodeFrameEnvelope('page-1', pixels, 1);
+    const unknown = encodeFrameEnvelope('page-1', pixels, 9);
+
+    // Assert
+    should(same.ok && [...same.value]).deepEqual([...plain]);
+    should(unknown.ok && [...unknown.value]).deepEqual([...plain]);
+    should(plain[4]).equal(FRAME_ENVELOPE_VERSION);
+  });
+
+  it('should carry a sharper scale in a version-2 header that the app decodes', () => {
+    // Act
+    const result = encodeFrameEnvelope('page-1', pixels, 2.5);
+    if (!result.ok) throw new Error(result.message);
+    const decoded = decodeRemoteBrowserFrame(result.value.slice().buffer);
+
+    // Assert
+    should(result.value[4]).equal(FRAME_ENVELOPE_SCALED_VERSION);
+    should(result.value.byteLength).equal(FRAME_ENVELOPE_SCALED_HEADER_BYTES + 6 + pixels.byteLength);
+    should(decoded?.pageId).equal('page-1');
+    should(decoded?.scale).equal(2.5);
+    should([...new Uint8Array(decoded?.jpegBytes ?? new ArrayBuffer(0))]).deepEqual([...pixels]);
   });
 });

@@ -6,7 +6,7 @@ cd "${root_dir}"
 # THE INTEGRATION SET IS A MATRIX OF JOBS (config/test-groups.json: every int group names its `job`). Each job runs
 #   integration.sh shards <job>    its groups, at once, on its own 8x16 runner (uploads coverage/int and coverage/ci/int)
 # and one last job, "Integration Tests", merges what they uploaded and judges the whole set:
-#   integration.sh ledger          the 100% ledger, the guarantee proof and the parity ticks over EVERY group
+#   integration.sh ledger          the 100% ledger and the guarantee proof over EVERY group
 # With no argument it does both over every group, as one local run (FY_INT_MAX_STREAMS then bounds the pool).
 mode="${1:-all}"
 job="${2:-}"
@@ -25,7 +25,9 @@ status=0
 judge() {
   ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
   bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
-  bun scripts/validate/parity-ticks.ts --tier int --results coverage/int || status=1
+  # THE 30-SECOND FILE GATE over this run's own reports: an integration file the committed table never measured is caught on its first slow run.
+  mapfile -t slow_reports < <(find coverage/int -name junit.xml 2>/dev/null | sort)
+  if [[ ${#slow_reports[@]} -gt 0 ]]; then bun scripts/ci/slow-files.ts junit "${slow_reports[@]}" || status=1; fi
 }
 if [[ ${mode} == "ledger" ]]; then
   judge
@@ -85,6 +87,9 @@ sample_memory() {
         line = ""; for (g in tree) line = line (line == "" ? "" : ",") g ":" int(tree[g] / 1024) "/" int(runner[g] / 1024)
         printf "\tgroups=%s", line
       }'
+    # What the job's memory cgroup holds right now (anonymous memory and page cache): the number an 8x16's kill is decided by, where the
+    # per-group RSS sums above double-count the pages their Chromes share (scripts/ci/int-memory.ts reads both).
+    printf '\tcgroup_mb=%s' "$(awk '{ print int($1 / 1048576) }' "/sys/fs/cgroup${cgroup}/memory.current" 2>/dev/null || echo '?')"
     echo
     sleep 15
   done

@@ -97,13 +97,11 @@ describe('a ferret stuck behind its own unsent message (B144)', () => {
     now = NOW + 5 * MINUTE;
     await subject.service.run({ force: false });
 
-    // In its own field, never in `anomalies`, which an older app parses against a closed list of kinds.
-    should(first.anomalies).be.empty();
-    should(first.stuckInput?.map(anomaly => [anomaly.kind, anomaly.sessionId])).eql([['input_stuck', 'annabeth']]);
-    should(first.stuckInput?.[0]).not.have.property('sendId');
+    // Stuck flags share the anomaly list with every other current kind.
+    should(first.anomalies.map(anomaly => [anomaly.kind, anomaly.sessionId])).eql([['input_stuck', 'annabeth']]);
+    should(first.anomalies[0]).not.have.property('sendId');
     const status = await subject.service.status();
-    should(status.anomalies).be.empty();
-    should(status.stuckInput?.map(anomaly => anomaly.sessionId)).eql(['annabeth']);
+    should(status.anomalies.map(anomaly => anomaly.sessionId)).eql(['annabeth']);
     should(stuckInput.pressed).eql(['annabeth:send-63']);
     should(stuckInput.stalled).eql(['annabeth']);
     should(stuckInput.notices.get('annabeth')?.line).match(/send send-63 .* Enter was pressed and did not take/);
@@ -129,7 +127,7 @@ describe('a ferret stuck behind its own unsent message (B144)', () => {
 
     const run = await subject.service.run({ force: false });
 
-    should(run.stuckInput?.map(anomaly => [anomaly.kind, anomaly.sessionId])).eql([['input_stuck', 'annabeth']]);
+    should(run.anomalies.map(anomaly => [anomaly.kind, anomaly.sessionId])).eql([['input_stuck', 'annabeth']]);
     should(stuckInput.pressed).eql(['annabeth:send-63']);
     should(stuckInput.notices.has('annabeth')).be.true();
   });
@@ -240,7 +238,7 @@ describe('a ferret stuck behind its own unsent message (B144)', () => {
 
     const run = await subject.service.run({ force: false });
 
-    should(run.stuckInput?.map(anomaly => anomaly.kind)).eql(['input_stuck']);
+    should(run.anomalies.map(anomaly => anomaly.kind)).eql(['input_stuck']);
     should(stuckInput.pressed).be.empty();
     should(stuckInput.notices.size).equal(0);
   });
@@ -268,7 +266,7 @@ describe('&B153: a delivered pointer the harness took back into the box', () => 
     now = NOW + 5 * MINUTE;
     await subject.service.run({ force: false });
 
-    should(first.stuckInput?.map(anomaly => anomaly.sessionId)).eql(['annabeth']);
+    should(first.anomalies.map(anomaly => anomaly.sessionId)).eql(['annabeth']);
     should(stuckInput.boxRead).eql(['annabeth', 'annabeth']);
     // One press per episode; the same pointer back in the box a sweep later is escalated, not pressed again.
     should(stuckInput.pressed).eql(['annabeth:turn-007']);
@@ -290,9 +288,9 @@ describe('&B153: a delivered pointer the harness took back into the box', () => 
     });
 
     should(stuckInput.boxRead).be.empty();
-    should(first.stuckInput ?? []).be.empty();
+    should(first.anomalies.filter(anomaly => anomaly.kind === 'input_stuck')).be.empty();
     should(quiet.boxRead).eql(['annabeth']);
-    should(second.stuckInput ?? []).be.empty();
+    should(second.anomalies.filter(anomaly => anomaly.kind === 'input_stuck')).be.empty();
     should(quiet.pressed).be.empty();
   });
 });

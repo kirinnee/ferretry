@@ -5,61 +5,40 @@
  * The daemon words each state (no tunnel, missing scope, not an admin, failed); this only draws its sentence. A missing
  * scope also says where to go: connecting again is a wider consent and happens on the GitHub accounts screen.
  */
-import { useCallback, useEffect, useState } from 'react';
-import { WebhookOverviewSchema, type WebhookRepoStatus, WebhookRepoStatusSchema } from '../../../contract/index.ts';
+import { useAction, useRead } from '@ferretry/app';
+import { useState } from 'react';
+import type { WebhookRepoStatus } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
-import type { ListClient } from './api.ts';
+import { type PullsClient, pullsApi, reasonOf } from '../../lib/client.ts';
 
-const READ_ROUTE = 'GET /v1/pulls/webhook';
-const PUT_ROUTE = 'PUT /v1/pulls/webhook/:project/:repo';
-const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 const keyOf = (status: Pick<WebhookRepoStatus, 'owner' | 'repo'>): string => `${status.owner}/${status.repo}`;
 
 export const RECONNECT_WORDS =
   'Open Settings › GitHub accounts, connect this account again and tick “Also allow instant PR and CI updates”. That is a wider consent.';
 
-export function WebhookSwitches({ client, project }: { readonly client: ListClient; readonly project: string }) {
-  const [repos, setRepos] = useState<readonly WebhookRepoStatus[]>([]);
+export function WebhookSwitches({ client, project }: { readonly client: PullsClient; readonly project: string }) {
+  const api = pullsApi(client);
+  // Without this read the page is exactly what it was: polling still works, so nothing is drawn.
+  const overview = useRead(call => api.webhooks({ quiet: true, ...call }), [api]);
+  const repos = (overview.value?.repos ?? []).filter(repo => repo.project === project);
   const [answers, setAnswers] = useState<ReadonlyMap<string, WebhookRepoStatus>>(new Map());
-  const [busy, setBusy] = useState<string | undefined>();
-  const [problem, setProblem] = useState<string | undefined>();
-
-  const load = useCallback(async () => {
-    try {
-      const overview = WebhookOverviewSchema.parse(await client.call(READ_ROUTE, { quiet: true }));
-      setRepos(overview.repos.filter(repo => repo.project === project));
-    } catch {
-      // Without this read the page is exactly what it was: polling still works, so nothing is drawn.
-      setRepos([]);
-    }
-  }, [client, project]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const switching = useAction((repo: WebhookRepoStatus, enabled: boolean) =>
+    api.switchWebhook({
+      params: { project, repo: repoSegment({ owner: repo.owner, name: repo.repo }) },
+      body: { enabled },
+    }),
+  );
+  const busy = switching.pending === undefined ? undefined : keyOf(switching.pending[0]);
+  const problem = switching.error === undefined ? undefined : reasonOf(switching.error);
 
   if (repos.length === 0) return null;
 
   const turn = (repo: WebhookRepoStatus, enabled: boolean): void => {
-    setBusy(keyOf(repo));
-    setProblem(undefined);
-    client
-      .call(PUT_ROUTE, {
-        params: { project, repo: repoSegment({ owner: repo.owner, name: repo.repo }) },
-        body: { enabled },
-      })
-      .then(
-        answer => {
-          const status = WebhookRepoStatusSchema.parse(answer);
-          setAnswers(previous => new Map(previous).set(keyOf(repo), status));
-          setBusy(undefined);
-          void load();
-        },
-        (cause: unknown) => {
-          setBusy(undefined);
-          setProblem(reasonOf(cause));
-        },
-      );
+    void switching.run(repo, enabled).then(status => {
+      if (status === undefined) return;
+      setAnswers(previous => new Map(previous).set(keyOf(repo), status));
+      void overview.refresh();
+    });
   };
 
   return (

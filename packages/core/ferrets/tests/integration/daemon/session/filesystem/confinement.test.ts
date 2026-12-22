@@ -3,11 +3,8 @@ import { mkdir, rename, rm, stat, symlink, truncate, writeFile } from 'node:fs/p
 import path from 'node:path';
 import should from 'should';
 import { RunnerSessionGit } from '../../../../../daemon/adapters/session/filesystem/index.ts';
-import {
-  PosixSessionRootPinner,
-  ProcfsSessionRootPinner,
-  testDiffScratch,
-} from '../../../../support/daemon/session-filesystem/index.ts';
+import { PosixSessionRootPinner, ProcfsSessionRootPinner } from '@ferretry/kernel/testing';
+import { testDiffScratch } from '../../../../support/daemon/diff-scratch.ts';
 import {
   FsError,
   type PinnedRoot,
@@ -137,7 +134,7 @@ const suite = (label: string, pinner: SessionRootPinner) =>
         await mkdir(path.join(root, '.git'), { recursive: true });
 
         // Act
-        const error = await refusalFrom(async () => await pinner.pin(path.join(root, '.git')));
+        const error = await refusalFrom(async () => await filesystem.list(path.join(root, '.git'), ''));
 
         // Assert
         should(error.code).eql('denied');
@@ -150,7 +147,7 @@ const suite = (label: string, pinner: SessionRootPinner) =>
         await mkdir(path.join(root, '.env'), { recursive: true });
 
         // Act
-        const error = await refusalFrom(async () => await pinner.pin(path.join(root, '.env')));
+        const error = await refusalFrom(async () => await filesystem.list(path.join(root, '.env'), ''));
 
         // Assert
         should(error.code).eql('denied');
@@ -164,7 +161,7 @@ const suite = (label: string, pinner: SessionRootPinner) =>
         await symlink(path.join(root, '.git'), alias);
 
         // Act
-        const error = await refusalFrom(async () => await pinner.pin(alias));
+        const error = await refusalFrom(async () => await filesystem.list(alias, ''));
 
         // Assert
         should(error.code).eql('denied');

@@ -1,34 +1,25 @@
 import { type AuditActor, type AuditDraft, auditKind } from '@ferretry/core-gate/contract';
-import {
-  type CallContext,
-  decodeParameter,
-  headerValue,
-  jsonResponse,
-  type Log,
-  NoEffectError,
-  parseBody,
-  type RouteHandler,
-} from '@ferretry/kernel/contract';
+import { type CallContext, headerValue, jsonResponse, type Log, NoEffectError } from '@ferretry/kernel/contract';
+import { type EndpointHandler, type RawAnswer, rawAnswer } from '@ferretry/kernel/manifest';
 import { rawTextMayHold } from '@ferretry/std/credential-words';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
-import type { z } from 'zod';
 import {
   POST_CODES,
-  PostCommentRequestSchema,
-  PostedAnswerSchema,
-  PostLineRequestSchema,
-  PostReplyRequestSchema,
-  PosterAnswerSchema,
-  PostUnknownAnswerSchema,
   type PokeRequest,
+  type PostEndpoints,
+  PostedAnswerSchema,
   PULLS_AUDIT,
   PULLS_CODES,
   OWN_PULL_SENTENCE,
+  type PostAnswer,
+  type PostCommentRequest,
+  type PostLineRequest,
+  type PostReplyRequest,
+  type ResolveThreadRequest,
+  type SubmitReviewRequest,
   REVIEW_CODES,
-  ResolveThreadRequestSchema,
   SECRET_SHAPED_SENTENCE,
-  SubmitReviewRequestSchema,
 } from '../../../contract/index.ts';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
@@ -48,9 +39,6 @@ interface PostKind<R> {
   ) => Promise<{ readonly reason: string; readonly error: NoEffectError } | undefined>;
 }
 
-/** A body is at most 65,536 characters; JSON can spend up to six bytes on one of them (`\u0000`). */
-const BODY_LIMIT = { maxBytes: 512 * 1024 } as const;
-
 export interface PostServices {
   readonly github: Pick<GithubClient, 'write' | 'graphql' | 'get'>;
   readonly projects: Pick<ProjectsApi, 'find'>;
@@ -63,13 +51,18 @@ export interface PostServices {
   readonly poke: (request: PokeRequest) => void;
 }
 
+/** What a post handler is given: the call, its decoded path and its parsed body. */
+interface PostGiven<R> {
+  readonly call: CallContext;
+  readonly params: { readonly project: string; readonly repo: string; readonly number: string };
+  readonly body: R;
+}
+
 /** The three comment kinds: one `body`, and nothing else to check. */
 const bodyOnly = { textOf: (request: { readonly body: string }) => request.body };
 
 /** An outcome line is written again this many times before it is given up on (and said, loudly, in the log). */
 const OUTCOME_TRIES = 3;
-
-const param = (call: CallContext, name: string): string => decodeParameter(call.params.get(name) ?? '') ?? '';
 
 /** Who the log says posted: from the credential admission derived, never from the request. */
 export function actorOf(call: CallContext): AuditActor {
@@ -80,13 +73,16 @@ export function actorOf(call: CallContext): AuditActor {
   return credential.tokenClass === 'warden' ? { kind: 'warden' } : { kind: 'host' };
 }
 
-export async function addressOf(services: Pick<PostServices, 'projects' | 'accounts'>, call: CallContext) {
-  const named = parseRepoSegment(param(call, 'repo'));
+export async function addressOf(
+  services: Pick<PostServices, 'projects' | 'accounts'>,
+  params: { readonly project: string; readonly repo: string; readonly number: string },
+) {
+  const named = parseRepoSegment(params.repo);
   const repo = named === undefined ? undefined : ({ provider: 'github', ...named } as const);
-  const number = Number(param(call, 'number'));
+  const number = Number(params.number);
   if (repo === undefined || !Number.isSafeInteger(number) || number < 1 || number > 2_147_483_647)
     throw new NoEffectError(400, 'that is not a repository and pull request number', PULLS_CODES.refused);
-  const target = await resolveTarget(services, param(call, 'project'), repo);
+  const target = await resolveTarget(services, params.project, repo);
   if (!target.ok) throw new NoEffectError(target.status, target.message, target.code);
   return { target, repo, number } as const;
 }
@@ -100,21 +96,14 @@ export async function addressOf(services: Pick<PostServices, 'projects' | 'accou
  * - a body of at most 65,536 characters, refused before any request; a secret-shaped body needs a second tap;
  * - audited with names and ids only (never the body): the project, the repository, the number, the kind, the comment id.
  */
-export function postRoutes(services: PostServices) {
+export function postHandlers(services: PostServices) {
   const post =
-    <
-      S extends z.ZodType<{
-        postAnyway?: boolean | undefined;
-        account: { id: string; login: string };
-      }>,
-    >(
+    <R extends { postAnyway?: boolean | undefined; account: { id: string; login: string } }>(
       kind: PostJob['kind'],
-      schema: S,
-      how: PostKind<z.output<S>>,
-    ): RouteHandler =>
-    async call => {
-      const request = (await parseBody(call.request, schema, BODY_LIMIT)) as z.output<S>;
-      const { target, repo, number } = await addressOf(services, call);
+      how: PostKind<R>,
+    ) =>
+    async ({ call, params, body: request }: PostGiven<R>): Promise<PostAnswer | RawAnswer> => {
+      const { target, repo, number } = await addressOf(services, params);
       const record = services.record();
       // The id is the kernel's receipt key and has no other home: the audit line names it from the header (the route is
       // `idempotent`, so the kernel has refused a call without one before this runs).
@@ -178,7 +167,7 @@ export function postRoutes(services: PostServices) {
         throw new NoEffectError(409, SECRET_SHAPED_SENTENCE, POST_CODES.secretShaped);
       }
 
-      const job = { kind, request } as PostJob;
+      const job = { kind, request } as unknown as PostJob;
       // The intent is on the log BEFORE anything is sent; if it cannot be written nothing is sent (fail closed).
       try {
         await record({
@@ -213,19 +202,17 @@ export function postRoutes(services: PostServices) {
       if (settled.kind === 'done') {
         await audit('succeeded', { commentId: settled.value.id });
         // `replayed` is the kernel's to say: a repeat is answered from its receipt, with `x-fy-replayed`.
-        return jsonResponse(
-          PostedAnswerSchema.parse({
-            kind: 'posted',
-            id: settled.value.id,
-            ...(settled.value.url === undefined ? {} : { url: settled.value.url }),
-            replayed: false,
-          }),
-          201,
-        );
+        // Parsed: the address is GitHub's own text, and only an https://github.com one is ever passed on.
+        return PostedAnswerSchema.parse({
+          kind: 'posted',
+          id: settled.value.id,
+          ...(settled.value.url === undefined ? {} : { url: settled.value.url }),
+          replayed: false,
+        });
       }
       if (settled.kind === 'unknown') {
         await audit('failed', { unknown: true });
-        return jsonResponse(PostUnknownAnswerSchema.parse({ kind: 'unknown' }), 202);
+        return rawAnswer(jsonResponse({ kind: 'unknown' }, 202));
       }
       // A refusal that certainly sent nothing keeps no receipt: the person can fix the text or the account and try again.
       await audit('refused', { reason: settled.refusal.code });
@@ -239,11 +226,11 @@ export function postRoutes(services: PostServices) {
     };
 
   return {
-    'POST /v1/pulls/:project/:repo/:number/comment': post('comment', PostCommentRequestSchema, bodyOnly),
-    'POST /v1/pulls/:project/:repo/:number/reply': post('reply', PostReplyRequestSchema, bodyOnly),
-    'POST /v1/pulls/:project/:repo/:number/line-comment': post('line', PostLineRequestSchema, bodyOnly),
+    comment: post<PostCommentRequest>('comment', bodyOnly),
+    reply: post<PostReplyRequest>('reply', bodyOnly),
+    lineComment: post<PostLineRequest>('line', bodyOnly),
     // P5: a review with its saved-up line comments; GitHub refuses an author's own approval, and so do we, in words.
-    'POST /v1/pulls/:project/:repo/:number/review': post('review', SubmitReviewRequestSchema, {
+    review: post<SubmitReviewRequest>('review', {
       textOf: request => [request.body, ...request.comments.map(comment => comment.body)].join('\n'),
       check: async (request, target, repo, number) => {
         if (request.event === 'COMMENT') return undefined;
@@ -263,16 +250,14 @@ export function postRoutes(services: PostServices) {
       },
     }),
     // P5: a thread marked resolved, or opened again.
-    'POST /v1/pulls/:project/:repo/:number/resolve': post('resolve', ResolveThreadRequestSchema, {
-      textOf: () => '',
-    }),
+    resolve: post<ResolveThreadRequest>('resolve', { textOf: () => '' }),
     /** Which account a post goes out as: its GitHub login, so the button can say "Post as @login" before it is tapped. */
-    'GET /v1/pulls/:project/:repo/:number/poster': (async call => {
-      const { target } = await addressOf(services, call);
+    poster: (async ({ params }) => {
+      const { target } = await addressOf(services, params);
       const account = (await services.accounts.list()).find(candidate => candidate.id === target.account);
       if (account === undefined)
         throw new NoEffectError(409, 'the GitHub account linked to this project was removed', PULLS_CODES.noAccount);
-      return jsonResponse(PosterAnswerSchema.parse({ id: account.id, login: account.login }));
-    }) satisfies RouteHandler,
-  } satisfies Record<string, RouteHandler>;
+      return { id: account.id, login: account.login };
+    }) satisfies EndpointHandler<typeof PostEndpoints.poster>,
+  };
 }

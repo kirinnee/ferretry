@@ -44,11 +44,6 @@ export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'que
    */
   readonly replaceLiveTerminal?: boolean;
   /**
-   * The caller delivers the ferret's turn itself (the lifecycle's first turn): the relaunch invents none, writes no
-   * revive document and records no `session.resumed` (the lifecycle journals its own events).
-   */
-  readonly noTurn?: true;
-  /**
    * The runtime, login and harness the relaunch is on, written onto the ferret's record before it launches (the record is
    * their one owner), so the start gate and the launch both see the target and never the previous runtime.
    */

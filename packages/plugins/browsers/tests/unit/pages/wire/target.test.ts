@@ -1,27 +1,42 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import * as target from '../../../../contract/wire/target.ts';
-import {
-  assertCoversEverySchema,
-  assertRejects,
-  assertRoundTrips,
-  type SchemaCase,
-} from '../../../support/schema-cases.ts';
-
-const cases: SchemaCase[] = [
-  { name: 'ref', schema: target.BrowserRefSchema, value: 'e12' },
-  { name: 'coordinate', schema: target.BrowserCoordinateSchema, value: 120.5 },
-  { name: 'button', schema: target.BrowserMouseButtonSchema, value: 'middle' },
-  { name: 'modifier', schema: target.BrowserModifierSchema, value: 'ControlOrMeta' },
-  { name: 'read mode', schema: target.BrowserReadModeSchema, value: 'snapshot' },
-  { name: 'screenshot format', schema: target.BrowserScreenshotFormatSchema, value: 'jpeg' },
-  { name: 'challenge provider', schema: target.BrowserChallengeProviderSchema, value: 'cloudflare' },
-];
+import { assertRejects } from '../../../support/schema-cases.ts';
 
 describe('browser targets', () => {
-  it('should round-trip every public browser-target schema', () => {
-    assertRoundTrips(cases);
-    assertCoversEverySchema(target, cases);
+  it('should keep a scale to 1..3 in quarters, and lower it to the pixel cap in the one place that decides', () => {
+    // Arrange
+    const cap = target.BROWSER_MAX_RENDERED_PIXELS;
+    const pixelsAt = (width: number, height: number, scale: number): number => width * height * scale * scale;
+
+    // Act & Assert: absent, in range and out of range
+    should(target.cappedBrowserScale(390, 700, undefined)).equal(1);
+    should(target.cappedBrowserScale(390, 700, 2)).equal(2);
+    should(target.cappedBrowserScale(390, 700, 0.1)).equal(1);
+    should(target.cappedBrowserScale(390, 700, 99)).be.belowOrEqual(3);
+    // Over the cap the scale comes DOWN, in quarters, and the picture then fits; it is never refused and never below 1.
+    for (const [width, height, asked] of [
+      [1280, 800, 3],
+      [1920, 1200, 3],
+      [800, 600, 3],
+      [390, 844, 3],
+    ] as const) {
+      const scale = target.cappedBrowserScale(width, height, asked);
+      should(scale).be.within(1, asked);
+      should(scale % target.BROWSER_SCALE_STEP).equal(0);
+      if (scale > 1) should(pixelsAt(width, height, scale)).be.belowOrEqual(cap);
+    }
+    should(target.cappedBrowserScale(1920, 1200, 3)).equal(1);
+    // A scale that would make a fraction of a device pixel is lowered to one that makes whole ones, so a sharp picture fills exactly the box
+    // the page was given: 391 wide at 1.5 is 586.5 pixels, at 1.25 488.75, at 1 whole; 392 wide takes 1.5 (588), 390x701 takes 2.
+    should(target.cappedBrowserScale(391, 701, 1.5)).equal(1);
+    should(target.cappedBrowserScale(392, 700, 1.5)).equal(1.5);
+    should(target.cappedBrowserScale(391, 701, 2)).equal(2);
+    should(target.cappedBrowserScale(390, 700, 1.25)).equal(1);
+    should(target.cappedBrowserScale(392, 700, 1.25)).equal(1.25);
+    should(target.BrowserScaleSchema.safeParse(2.3).success).be.false();
+    should(target.BrowserScaleSchema.safeParse(3.25).success).be.false();
+    should(target.BrowserScaleSchema.safeParse(0.75).success).be.false();
   });
 
   it('should take a ref in either of the shapes a snapshot writes, and nothing else', () => {

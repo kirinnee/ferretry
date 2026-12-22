@@ -26,6 +26,7 @@ const listing = (over: { recipe?: string; base?: string; pin?: string | null; pr
     health: 'ready',
     accounts: [
       {
+        kind: 'login',
         id: 'GITHUB',
         label: 'GitHub',
         username: 'octo-fixture',

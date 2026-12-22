@@ -4,12 +4,16 @@ import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
+import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
 import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
+import { registryRunInstalledExemption } from './registry-run-installed-exemption.ts';
+import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
+import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
@@ -43,6 +47,13 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // FT-13: one linked native-key proof needs the actual Claude translator, never a guessed transcript key.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-mailbox' &&
+    inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
+    toPkg.name === '@ferretry/plugin-claude-code' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
   // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
   // Only this named integration test may reach these five tail composition entry points.
   ({ edge, from, toPkg }) =>
@@ -226,8 +237,6 @@ const ROWS: readonly Row[] = [
     edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
     [
       'tests/unit/golden/host-import.golden.test.ts',
-      'tests/unit/golden/setup-import.golden.test.ts',
-      'tests/unit/golden/consumers.golden.test.ts',
       'tests/unit/lib/import-kit-threading.test.ts',
       'tests/unit/daemon/host-harness-scan.test.ts',
       'tests/unit/daemon/host-harness-scan-projects.test.ts',
@@ -251,8 +260,8 @@ const ROWS: readonly Row[] = [
     ['@ferretry/plugin-claude-code', '@ferretry/plugin-codex'].includes(toPkg.name) &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/runtimes-kit/index.ts'),
 
-  // EIGHTH EXEMPTION: E-276 PR 12 moved three Codex-only modules into the Codex plugin, and the two frozen Runtimes goldens
-  // that exercise them still do. Only these two named golden tests may import only these named modules, by path; no glob.
+  // EIGHTH EXEMPTION: E-276 PR 12 moved Codex-only modules into the Codex plugin, and one frozen Runtimes golden
+  // still exercises two of them. Only that named golden test may import only these named modules, by path; no glob.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-runtimes' &&
@@ -264,7 +273,6 @@ const ROWS: readonly Row[] = [
           'daemon/lib/runtimes-kit/codex-runtime.ts',
           'daemon/lib/runtimes-kit/runtime-end-supervision.ts',
         ],
-        'tests/unit/golden/mcp.golden.test.ts': ['daemon/lib/runtimes-kit/model-catalog.ts'],
       } as Readonly<Record<string, readonly string[]>>
     )[inside(edge)]?.some(module => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, module)) ===
       true,
@@ -310,6 +318,10 @@ const ROWS: readonly Row[] = [
     /\/claude-code\/daemon\/adapters\/(claude-harness|tmux-pane)\.ts$/u.test(edge.specifier),
 
   // The exemptions named in their own files, each with its own reason.
+  ({ edge }) => registryRunInstalledExemption(edge), // Exact registry proof seam
+  ({ edge }) => registryRunPublishExemption(edge), // Exact registry proof seam
+  ({ edge }) => registryRunNpmExemption(edge), // Exact registry proof seam
+  ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),
   ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption

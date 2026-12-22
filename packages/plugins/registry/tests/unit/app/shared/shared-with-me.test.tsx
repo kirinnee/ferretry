@@ -249,6 +249,41 @@ describe('Access refused', () => {
     await view.unmount();
   });
 
+  it('says the publisher ended access for what a paired machine installed from it, and offers Remove', async () => {
+    const record = installRecord('skill', 'pdf-tools');
+    const calls: string[] = [];
+    const client = {
+      request: async (_path: string, _schema: unknown, init?: { method?: string }) => {
+        calls.push(init?.method ?? 'GET');
+        return {
+          installs: [{ ...record, provenance: { ...record.provenance, publisher: studioId, itemId: 'item_one' } }],
+        };
+      },
+    };
+    const fake = fakeMembers({ list: refusedList });
+    const view = await mount(
+      <SharedWithMe
+        members={fake.members}
+        machines={[{ connection: alpha, name: 'Studio laptop' }]}
+        installHost={{ createClient: async () => client as never }}
+        onHome={() => undefined}
+      />,
+    );
+    await settle();
+    const row = q('[data-ended-access-install="item_one"]');
+    expect(row?.textContent).toContain('pdf-tools: The publisher ended your access. No more updates.');
+    expect(q('[data-withdrawn-remove]')).not.toBeNull();
+    // It keeps working until the person removes it, and nothing was removed by showing the line.
+    expect(calls).not.toContain('DELETE');
+    await view.unmount();
+  });
+
+  it('shows no ended-access line when nothing was installed from that publisher', async () => {
+    const { view } = await open({ list: refusedList }, { machines: true });
+    expect(q('[data-ended-access-install]')).toBeNull();
+    await view.unmount();
+  });
+
   it('tries again with the kept key, and reads the list again when the publisher answers', async () => {
     let answered = false;
     const { view, calls } = await open({

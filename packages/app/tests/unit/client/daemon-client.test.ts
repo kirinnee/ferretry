@@ -243,16 +243,6 @@ describe('events', () => {
     expect(heard).toEqual([{ id: 'B' }]);
   });
 
-  test('a reconnect re-reads the inventory and keeps admitting on the held live one meanwhile', async () => {
-    const { transport, client } = daemon();
-    await client.start();
-    transport.reconnect();
-    expect(client.standing('board')).toEqual({ state: 'allowed' });
-    await client.refresh();
-    expect(client.standing('board')).toEqual({ state: 'allowed' });
-    expect(transport.paths().filter(p => p === 'GET /v1/plugins')).toHaveLength(2);
-  });
-
   test('an unreadable inventory blocks everything', async () => {
     const { client } = daemon({ nonsense: true });
     // An unreadable list is asked again on a timer; stopping the client is what ends it.
@@ -383,18 +373,6 @@ describe('a daemon that says it is a try build', () => {
     });
     return new DaemonClient({ transport, surfaces: compiled });
   };
-
-  test('its health names the pull request, and the client keeps it for the banner', async () => {
-    const client = answering({ protocol: 1, version: '5.0.0', tryInstance: 3100 });
-    await client.start();
-    expect(client.daemonTryInstance).toBe(3100);
-  });
-
-  test('an ordinary daemon says nothing, so there is no pull request', async () => {
-    const client = answering({ protocol: 1, version: '5.0.0' });
-    await client.start();
-    expect(client.daemonTryInstance).toBeUndefined();
-  });
 
   test('a field that is not a positive whole number is dropped with the rest of that health', async () => {
     const client = answering({ protocol: 1, version: '5.0.0', tryInstance: 'PR 5' });

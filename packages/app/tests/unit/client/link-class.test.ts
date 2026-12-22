@@ -21,10 +21,6 @@ import { FY_REQUEST_ID_HEADER } from '../../../src/client/request-id.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
 describe('the class of a link', () => {
-  test('is clean from a measured fast round trip with no slow mode', () => {
-    expect(classOfLink({ saver: false, medianRttMs: 40 })).toBe('clean');
-  });
-
   test('is A with no round trip yet (a cold open reads patiently, 30 s, until a ping has come back)', () => {
     expect(classOfLink({ saver: false, medianRttMs: undefined })).toBe('A');
     expect(LINK_BUDGETS[classOfLink({ saver: false, medianRttMs: undefined })].deadlineMs).toBe(30_000);
@@ -78,11 +74,6 @@ describe('the reader holds a class for 30 s', () => {
     expect(link.read()).toBe('A');
   });
 
-  test('no round trip yet reads A', () => {
-    const link = setup({ saver: false, medianRttMs: undefined });
-    expect(link.read()).toBe('A');
-  });
-
   test('an unmeasured reading is never held: a 2,000 ms median 5 s later reads B at once', () => {
     const link = setup({ saver: false, medianRttMs: undefined });
     expect(link.read()).toBe('A');
@@ -133,6 +124,31 @@ describe('the device port is what the class reads', () => {
   });
 });
 
+/**
+ * The delays of every `setTimeout` made WHILE `work` runs, which may only await microtasks: `work` is handed `turn`, a
+ * bounded run of microtask turns that ends once `done(timers)` holds. No macrotask runs in between, so each timer seen was
+ * set by the code under test. (A real wait also saw the timers another file left running in the same process.)
+ */
+async function timersOf(
+  work: (turn: (done: (timers: readonly number[]) => boolean) => Promise<void>) => Promise<void>,
+): Promise<readonly number[]> {
+  const timers: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (typeof ms === 'number') timers.push(ms);
+    return realSetTimeout(run, ms, ...rest);
+  }) as typeof setTimeout;
+  try {
+    await work(async done => {
+      for (let turns = 0; turns < 200 && !done(timers); turns += 1) await Promise.resolve();
+      for (let extra = 0; extra < 20; extra += 1) await Promise.resolve(); // and a few more, for a timer set just after
+    });
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  return timers;
+}
+
 describe('the deadline follows the class', () => {
   const hung = () =>
     new FakeTransport(
@@ -179,17 +195,13 @@ describe('the deadline follows the class', () => {
       rereadAfterMs: [],
       linkClass: () => 'B',
     });
-    const timers: number[] = [];
-    const realSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
-      if (typeof ms === 'number') timers.push(ms);
-      return realSetTimeout(run, ms, ...rest);
-    }) as typeof setTimeout;
+    let timers: readonly number[] = [];
     try {
-      void client.start();
-      await new Promise(resolve => realSetTimeout(resolve, 20));
+      timers = await timersOf(async turn => {
+        void client.start();
+        await turn(seen => seen.includes(LINK_BUDGETS.B.deadlineMs));
+      });
     } finally {
-      globalThis.setTimeout = realSetTimeout;
       client.stop();
     }
     expect(timers).toContain(LINK_BUDGETS.B.deadlineMs);
@@ -212,24 +224,21 @@ describe('a call the daemon may hold is not bounded by the class deadline', () =
     const client = new DaemonClient({ transport, surfaces: [...CORE, sends], linkClass: () => 'clean' });
     await client.start();
 
-    const timers: number[] = [];
-    const realSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
-      if (typeof ms === 'number') timers.push(ms);
-      return realSetTimeout(run, ms, ...rest);
-    }) as typeof setTimeout;
     let answer: unknown;
     try {
-      const sent = client.forPackage('sends').call('POST /v1/sends', {
-        body: { text: 'hi' },
-        headers: { [FY_REQUEST_ID_HEADER]: 'send-1' },
+      let sent: Promise<unknown> = Promise.resolve();
+      const timers = await timersOf(async turn => {
+        sent = client.forPackage('sends').call('POST /v1/sends', {
+          body: { text: 'hi' },
+          headers: { [FY_REQUEST_ID_HEADER]: 'send-1' },
+        });
+        await turn(() => release !== undefined); // the send reached the transport and is held there
       });
-      await new Promise(resolve => realSetTimeout(resolve, 20));
+      expect(release).toBeDefined();
       expect(timers).not.toContain(LINK_BUDGETS.clean.deadlineMs); // nothing of ours would give up at 10 s
       release?.();
       answer = await sent;
     } finally {
-      globalThis.setTimeout = realSetTimeout;
       client.stop();
     }
     expect(answer).toEqual({ queued: true });

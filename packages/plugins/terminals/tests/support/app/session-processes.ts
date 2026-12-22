@@ -1,11 +1,7 @@
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 /** One ferret's processes as the daemon lists them: every kind, a child, an ended failure and unreadable output. */
 
-import type {
-  SessionProcess,
-  SessionProcessList,
-  SessionProcessOutput,
-} from '../../../app/lib/protocol/session-processes.ts';
+import type { SessionProcess, SessionProcessList, SessionProcessOutput } from '../../../contract/index.ts';
 
 export const PROCESSES_NOW = Date.parse('2026-10-29T12:00:00.000Z');
 

@@ -8,7 +8,7 @@ import {
   uploadSizeProblem,
 } from './files-policy.ts';
 import { BrowserToolError } from './service.ts';
-import type { AgentUploadFile } from './wire.ts';
+import type { AgentUploadFile } from '../../contract/wire/tool-call.ts';
 
 /**
  * What the file tools may reach (S51: the same guard as every agent file tool) — today's `AgentFiles`, over the

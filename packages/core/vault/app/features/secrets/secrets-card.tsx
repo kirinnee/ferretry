@@ -1,10 +1,9 @@
+import { OwnerReveal } from '@ferretry/app/ui';
 /**
  * Managing this daemon's secrets from a browser.
  *
- * WRITE-ONLY. A person can create a secret, replace one, and delete one. They cannot read one back, and neither can
- * this browser: the daemon serves no route that returns a value, so there is nothing here to hide behind a "reveal"
- * affordance. The mask is not a UI decision that could be undone by a button — it is the only thing that exists. A
- * listed secret shows its name, that it exists, and when it last changed (S4).
+ * Rows show names and instants only. The governed owner may reveal one scoped value with a fresh passkey,
+ * through its own no-store route and 30-second sheet. Ordinary reads and all ferret reads remain masked.
  *
  * THE VALUE IS HELD ONLY IN THE UNCONTROLLED FIELD, read through a ref when Save is pressed. It is never a `value` prop:
  * React copies a controlled value into the input's `value` attribute, where outerHTML and DOM snapshots show it. React
@@ -38,10 +37,12 @@ import {
   SECRET_LIMIT,
   SECRET_MASK,
   SECRET_PROMISE,
+  SECRET_REVEAL_NOTE,
 } from './secrets-api.ts';
 
 export interface SecretsCardProps {
   readonly list: SecretList;
+  readonly onReveal?: (secret: SecretSummary) => Promise<string>;
   readonly busy?: string | null;
   readonly error?: string | null;
   readonly onPut: (name: string, value: string) => void | Promise<void>;
@@ -106,6 +107,7 @@ export function SecretsCard({
   onKeep,
   onEveryTerminal,
   onLimits,
+  onReveal,
 }: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
@@ -173,10 +175,17 @@ export function SecretsCard({
       <div className="flex flex-wrap items-center gap-2">
         {/* The tab's title ("Secrets") is the Settings shell's one heading for this panel; the card draws none of its own. */}
         <KeyRound size={16} className="text-accent" aria-hidden="true" />
-        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">write-only</span>
+        <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">
+          list shows no values
+        </span>
       </div>
 
       <p className="m-0 text-cell leading-base text-muted">{SECRET_PROMISE}</p>
+      {onReveal === undefined ? null : (
+        <p className="m-0 text-cell leading-base text-muted" data-testid="secrets-reveal-note">
+          {SECRET_REVEAL_NOTE}
+        </p>
+      )}
       <p className="m-0 text-meta leading-base text-faint">{SECRET_LIMIT}</p>
 
       {list.marksProblem !== undefined && (
@@ -218,7 +227,7 @@ export function SecretsCard({
               {/* Not a placeholder for a value this browser holds — it holds none. */}
               <span
                 data-secret-mask=""
-                title="the value is never shown"
+                title="the list never shows the value"
                 className="mono text-ui tracking-widest text-faint"
               >
                 {SECRET_MASK}
@@ -232,7 +241,15 @@ export function SecretsCard({
                   {(limitsOf(secret)?.held ?? []).length > 0 && ' (a widening waits for the owner)'}
                 </span>
               )}
-              <span className="ml-auto flex flex-wrap gap-2">
+              <span className="ml-auto flex max-w-full flex-wrap gap-2">
+                {onReveal === undefined ? null : (
+                  <OwnerReveal
+                    key={rowKey(secret)}
+                    title={secret.name}
+                    context={secret.scope === undefined ? 'Machine' : `${secret.scope} ${secret.scopeId}`}
+                    reveal={() => onReveal(secret)}
+                  />
+                )}
                 {onLimits !== undefined && (
                   <button
                     type="button"

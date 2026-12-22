@@ -26,7 +26,6 @@ import {
   FerretStateFile,
   FerretSummaryFiles,
   FERRET_SESSIONS_FOLDER,
-  HandoverFiles,
   LimitsConfigFile,
   MoveInflightFiles,
   WorktreesFile,
@@ -35,7 +34,6 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { AUTO_RESUME_JOB } from '../../../daemon/modules/auto-resume.ts';
 import manifest from '../../../manifest.ts';
 import { as, fakeLogins, fakeRuntimeStartAnswer, host, portConsumer, record } from '../daemon/ferrets/route-fixture.ts';
-import { handoverReceiptFor } from '../../support/daemon/parity-fj-docs.ts';
 import { memoryStorage, RecordingLog, sessionState } from '../../support/daemon/storage.ts';
 import {
   effectFileName,
@@ -45,7 +43,6 @@ import { FileSessionEnvironmentStore } from '../../../daemon/adapters/session/li
 import { OwnFolder } from '../../../daemon/adapters/session/sessions-root.ts';
 import { FileResumeTurnStore } from '../../../daemon/adapters/session/resume/file-resume-turn-store.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
-import { FileHandoverReceiptStore } from '../../../daemon/adapters/moves/handover/file-handover-receipt-store.ts';
 import { StateMoveReportStore } from '../../../daemon/adapters/moves/state-move-report.ts';
 import { StateManagedWorktreeRegistry } from '../../../daemon/adapters/worktrees/index.ts';
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
@@ -500,33 +497,7 @@ describe('session folder enumeration parity (F-0300)', () => {
   });
 });
 
-describe('typed state files parity (F rows: handover, forks, transfer plan, move report, worktrees)', () => {
-  const SOURCE = 'source-1';
-  const REQUEST = 'req-1';
-  const handoverReceipt = handoverReceiptFor;
-
-  test('F-0302 F-0366 the handover receipt of a predecessor is state/ferrets/{source}/handover.json, a format-1 document', async () => {
-    const folder = new MemoryStateFolder();
-    const store = new FileHandoverReceiptStore(folder.port([HandoverFiles]));
-    await store.write(handoverReceipt(SOURCE, REQUEST));
-    expect(HandoverFiles.path).toBe('*/handover.json');
-    expect([...folder.files.keys()]).toEqual([`${SOURCE}/handover.json`]);
-    const stored = JSON.parse(folder.raw(HandoverFiles, SOURCE) ?? '{}') as Record<string, unknown>;
-    expect(Object.keys(stored)[0]).toBe('format');
-    expect(stored).toMatchObject({ format: 1, sourceSessionId: SOURCE, requestId: REQUEST, phase: 'requested' });
-    expect(await store.read(SOURCE)).toEqual(handoverReceipt(SOURCE, REQUEST));
-    expect(manifest.data.state.map(file => file.path)).toContain('*/handover.json');
-  });
-
-  test('F-0301 the open handovers are found by listing every ferret folder that holds a handover.json, a folder without one is not listed', async () => {
-    const folder = new MemoryStateFolder();
-    const store = new FileHandoverReceiptStore(folder.port([HandoverFiles]));
-    await store.write(handoverReceipt('source-a', 'req-a'));
-    await store.write(handoverReceipt('source-b', 'req-b'));
-    folder.files.set('source-c/state.json', JSON.stringify({ format: 1 }));
-    expect([...(await store.pendingSourceSessionIds())].sort()).toEqual(['source-a', 'source-b']);
-  });
-
+describe('typed state files parity (F rows: forks, transfer plan, move report, worktrees)', () => {
   test('F-0328 the move report (v4 migration-inflight.md) is state/ferrets/{ferret}/move-inflight.md, written in two halves and held 0600', async () => {
     const folder = new MemoryStateFolder();
     const store = new StateMoveReportStore(folder.port([MoveInflightFiles]));

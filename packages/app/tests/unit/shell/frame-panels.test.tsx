@@ -448,7 +448,7 @@ describe('a provider that misbehaves', () => {
 });
 
 describe('the nav on the "All daemons" route', () => {
-  test('shell S4: with the top nav, Agenda is ONE click from the home route (a link, with its count over every machine)', async () => {
+  test('shell S4: with list navigation, Agenda is ONE click from the home route (a link, with its count over every machine)', async () => {
     counts.set('d1', 2);
     counts.set('d2', 3);
     const app = await bootApp({
@@ -456,7 +456,7 @@ describe('the nav on the "All daemons" route', () => {
       machines: ['d1', 'd2'],
       path: '/',
       arrived: true,
-      storage: deviceLayout({ side: 'top', style: 'list', items: ['inbox'] }),
+      storage: deviceLayout({ side: 'left', style: 'list', items: ['inbox'] }),
     });
     view = app.view;
     await settle();
@@ -528,7 +528,7 @@ describe('the Needs-you nav panel (device-level)', () => {
     });
   }
 
-  test('shell S4: nav panels are absent on the phone bar, and on a top bar', async () => {
+  test('shell S4: nav panels are absent on the phone bar and in a dock', async () => {
     const phone = await bootApp({
       surfaces: [inbox],
       machines: ['d1'],
@@ -539,13 +539,13 @@ describe('the Needs-you nav panel (device-level)', () => {
     view = phone.view;
     expect(panels('inbox.needs-you')).toBe(0);
     await view.unmount();
-    const top = await bootApp({
+    const dock = await bootApp({
       surfaces: [inbox],
       machines: ['d1'],
       path: '/d/d1/inbox',
-      storage: deviceLayout({ side: 'top', style: 'bar', items: ['inbox'] }),
+      storage: deviceLayout({ side: 'left', style: 'dock', items: ['inbox'] }),
     });
-    view = top.view;
+    view = dock.view;
     expect(panels('inbox.needs-you')).toBe(0);
   });
 

@@ -1,6 +1,6 @@
 /** The words the Processes tab uses for what the daemon calls a kind and a state. */
 
-import type { SessionProcessKind, SessionProcessState } from '../../lib/protocol/session-processes.ts';
+import type { SessionProcessKind, SessionProcessState } from '../../../contract/index.ts';
 
 export const KIND_LABEL: Readonly<Record<SessionProcessKind, string>> = {
   command: 'command',

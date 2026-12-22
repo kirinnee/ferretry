@@ -34,6 +34,19 @@ function rateFor(
 }
 
 /**
+ * The rates a request of this size is charged: a catalog price that states a long-context tier prices the WHOLE request at it
+ * once the request's input (new, cache read and cache write together) is above the tier's size; every other request, and every
+ * model with no tier, pays the one price.
+ */
+function ratesForSize(
+  rate: AnalyticsPricingRate,
+  inputTokens: number,
+): { readonly rates: AnalyticsPricingRate['rates'] } {
+  const tier = rate.source.kind === 'model_catalog' ? rate.source.longContext : undefined;
+  return tier !== undefined && inputTokens > tier.aboveInputTokens ? { rates: tier.rates } : rate;
+}
+
+/**
  * What one request cost at the catalog's list prices, in whole USD micros, or the sentence saying why it has no price.
  * Written for the meaning every harness now reports (`input` is uncached): each part is multiplied by its own rate, so
  * the cache never counts twice. The rates are per million tokens.
@@ -44,7 +57,7 @@ export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRa
   if (identity === null) return { why: 'the transcript names no model for this call' };
   const rate = rateFor(identity.modelId, call.at, catalog);
   if (rate === undefined) return { why: `no price for ${identity.modelId} in the rate catalog at that time` };
-  const { rates } = rate;
+  const { rates } = ratesForSize(rate, call.input + call.cacheRead + call.cacheWrite);
   let numerator =
     BigInt(call.input) * BigInt(rates.input) +
     BigInt(call.cacheRead) * BigInt(rates.cachedInput) +

@@ -39,7 +39,6 @@ const world = (environment: Record<string, string> = { FY_SESSION_ID: 'f1' }) =>
   const transport = new RoutedTransport({
     'GET /v1/ferrets/f1/agenda': { status: 200, body: EMPTY },
     'POST /v1/ferrets/f1/agenda': { status: 200, body: EMPTY },
-    'POST /v1/ferrets/f1/agenda/replies': { status: 200, body: EMPTY },
     'GET /v1/agenda/open': { status: 200, body: { sessions: [] } },
   });
   const made = fakeWorld({

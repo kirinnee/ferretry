@@ -91,7 +91,6 @@ export class RelocationFence {
     const writes = new Set([
       'start',
       'resume',
-      'launchHeld',
       'stop',
       'stopHeld',
       'rename',

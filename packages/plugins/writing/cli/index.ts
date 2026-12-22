@@ -1,6 +1,5 @@
-import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
-import type { z } from 'zod';
-import { WritingDocumentSchema, WritingSavedSchema, WritingWriteSchema } from '../contract/index.ts';
+import { endpointsClient, implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { type WritingDocument, WritingEndpoints } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 
 const flag = (invocation: VerbInvocation, name: string): boolean => invocation.options[name] === true;
@@ -13,15 +12,15 @@ const flag = (invocation: VerbInvocation, name: string): boolean => invocation.o
  */
 export default implementCli(manifest, {
   build({ client, io, readText }) {
-    const read = async () => WritingDocumentSchema.parse(await client.call('GET /v1/writing'));
+    const api = endpointsClient(WritingEndpoints, client);
     /** The save's answer, and whether the saved words are now the prompt in effect (false: held, the old one stands). */
     const write = async (text: string) => {
-      const { etag } = await read();
-      const body = WritingWriteSchema.parse({ text, etag });
-      const { inEffect, ...document } = WritingSavedSchema.parse(await client.call('PUT /v1/writing', { body }));
+      const { etag } = await api.read();
+      const body = WritingEndpoints.write.request.parse({ text, etag });
+      const { inEffect, ...document } = await api.write({ body });
       return { document, inEffect };
     };
-    const show = (invocation: VerbInvocation, document: z.infer<typeof WritingDocumentSchema>, said: string) => {
+    const show = (invocation: VerbInvocation, document: WritingDocument, said: string) => {
       io.out(flag(invocation, 'json') ? `${JSON.stringify(document)}\n` : said);
       // A held edit is written but not followed: say it on stderr in every output mode.
       if (document.held.length > 0)
@@ -41,7 +40,7 @@ export default implementCli(manifest, {
     return {
       verbs: {
         writing: run(async invocation => {
-          const document = await read();
+          const document = await api.read();
           const problems = document.problems.map(problem => `Problem: ${problem}\n`).join('');
           if (problems !== '') io.err(`${problems}The last good version is in use.\n`);
           show(invocation, document, `${document.text}\n`);
