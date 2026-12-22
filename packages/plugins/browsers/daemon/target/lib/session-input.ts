@@ -38,13 +38,20 @@ export class SessionInput {
       /* session-bound ${inserting ? 'insert' : 'submit'} */
       let began = false;
       try {
+        // A form's own controls hide its properties and methods (a control named "method" answers form.method), in this world too:
+        // everything read off the form comes from the prototypes, captured once here.
+        const formProto = HTMLFormElement.prototype, elementProto = Element.prototype, nodeProto = Node.prototype;
+        const getter = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).get;
+        const methodOf = getter(formProto, 'method'), connectedOf = getter(nodeProto, 'isConnected'), documentOf = getter(nodeProto, 'ownerDocument');
+        const hasAttribute = elementProto.hasAttribute, setAttribute = elementProto.setAttribute, removeAttribute = elementProto.removeAttribute;
+        const requestSubmit = formProto.requestSubmit;
         const doc = this.ownerDocument;
         if (doc !== approvedDocument || doc !== document || !this.isConnected || location.origin !== origin) return 'refused';
         let active = doc.activeElement;
         while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
         if (active !== this) return 'refused';
         const form = this.form;
-        if (!(form instanceof HTMLFormElement) || !form.isConnected || form.ownerDocument !== doc || typeof HTMLFormElement.prototype.requestSubmit !== 'function') return 'refused';
+        if (!(form instanceof HTMLFormElement) || !connectedOf.call(form) || documentOf.call(form) !== doc || typeof requestSubmit !== 'function') return 'refused';
         ${inserting ? "if (typeof Document.prototype.execCommand !== 'function' || !Document.prototype.queryCommandSupported.call(doc, 'insertText')) return 'refused';" : ''}
         // The browser's own Enter rule: the form's first submit button in tree order, from the field's own root.
         const root = this.getRootNode();
@@ -52,10 +59,11 @@ export class SessionInput {
         const submitter = [...scope.querySelectorAll('button, input')].find(element => element.form === form &&
           ((element instanceof HTMLButtonElement && element.type === 'submit') ||
           (element instanceof HTMLInputElement && (element.type === 'submit' || element.type === 'image'))));
-        // No button, or a disabled one (its own or a fieldset's): Enter does nothing, so nothing may submit.
-        if (!submitter || submitter.matches(':disabled')) return 'refused';
+        // No button: Enter does nothing, so nothing may submit. A disabled one (its own or a fieldset's) is judged only in the submit call:
+        // a Save the page enables once the boxes are filled is disabled while the first character is typed.
+        if (!submitter${inserting ? '' : " || submitter.matches(':disabled')"}) return 'refused';
         // A GET the page asked for in words (a form with no method at all may be a script-handled page form) would put the old and the new password in the URL.
-        const stated = submitter.hasAttribute('formmethod') ? submitter.formMethod : form.hasAttribute('method') ? form.method : 'unstated';
+        const stated = submitter.hasAttribute('formmethod') ? submitter.formMethod : hasAttribute.call(form, 'method') ? methodOf.call(form) : 'unstated';
         if (String(stated).toLowerCase() === 'get') return 'refused';
         const unstated = stated === 'unstated';
         const accounts = (${loginEvidenceSource([this.expected.sessionAccount])})().accounts;
@@ -73,16 +81,16 @@ export class SessionInput {
                 event.preventDefault();
                 stopped = true;
               };
-              if (unstated) {
-                window.addEventListener('submit', guard, false);
-                form.setAttribute('method', 'post');
-              }
               try {
-                HTMLFormElement.prototype.requestSubmit.call(form, submitter);
+                if (unstated) {
+                  window.addEventListener('submit', guard, false);
+                  setAttribute.call(form, 'method', 'post');
+                }
+                requestSubmit.call(form, submitter);
               } finally {
                 if (unstated) {
                   window.removeEventListener('submit', guard, false);
-                  form.removeAttribute('method');
+                  removeAttribute.call(form, 'method');
                 }
               }
               if (stopped) return 'uncertain';`
