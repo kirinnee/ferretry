@@ -364,8 +364,10 @@ export function RemoteBrowserPane({
   // EVERY REPORT THE DAEMON MAKES is judged against the box, not only a change of box: the page may have been sized by someone else,
   // or this screen's ask may have been lost. An ask that shows in the report has taken hold; a size that took hold and then changed
   // under this screen is taken back only while the person is acting here (`decideSize`), so two screens never fight in a loop.
-  const reportedPage = status?.state === 'running' ? status.activePageId : undefined;
-  const reportedViewport = status?.state === 'running' ? status.viewport : undefined;
+  // A running browser with no page open has no page to size.
+  const reportedPage =
+    status !== null && status.state === 'running' && 'activePageId' in status ? status.activePageId : undefined;
+  const reportedViewport = reportedPage === undefined ? undefined : status?.viewport;
   useEffect(() => {
     if (reportedPage === undefined || reportedViewport === undefined) {
       reportedRef.current = null;
