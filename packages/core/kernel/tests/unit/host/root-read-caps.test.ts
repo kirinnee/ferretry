@@ -108,6 +108,11 @@ describe('a read deadline of 0 is decided, not raced', () => {
     expect(started).toBe(false);
   });
 
+  test('a read still going at a real deadline is refused timed_out (the timer itself)', async () => {
+    const refusal = await failureOf(() => withinDeadline({ timeout: 1 as never }, () => new Promise<never>(() => {})));
+    expect(refusal?.refusal).toBe('timed_out');
+  });
+
   test('a deadline above 0 still lets a read that finishes in time answer', async () => {
     expect(await withinDeadline({ timeout: 60_000 as never }, async () => 'done')).toBe('done');
   });
