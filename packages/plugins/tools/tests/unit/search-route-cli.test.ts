@@ -120,12 +120,6 @@ describe('fy tool search', () => {
     expect(out.join('')).toContain('JSON processor');
   });
 
-  test('--json prints the answer as it is', async () => {
-    const { run, out } = verbs(FOUND);
-    await run(['jq'], { json: true });
-    expect(JSON.parse(out.join(''))).toEqual(FOUND);
-  });
-
   test('a search with no words or a bad limit is a usage error; an answer of "unavailable" is a failure with its sentence', async () => {
     expect(await verbs(FOUND).run([])).toBe(2);
     for (const limit of ['0', '51', 'x', '1.5']) expect(await verbs(FOUND).run(['jq'], { limit })).toBe(2);

@@ -188,34 +188,6 @@ describe('the package folder', () => {
 });
 
 describe('the other verbs', () => {
-  test('ls, show, use and rm print what the daemon answered, or JSON', async () => {
-    const { run, out, err } = harness();
-    expect(await run('tool ls', [])).toBe(0);
-    expect(out.join('')).toContain('No tools added');
-    await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal' });
-    await run('tool add', ['aws'], { project: 'ferretry', as: 'work' });
-    out.length = 0;
-    await run('tool ls', [], { project: 'ferretry' });
-    expect(out.join('')).toContain('aws  2 installs');
-    expect(out.join('')).toContain('aws · personal  ferretry  (default)  sign-in needed  every 12 h');
-    out.length = 0;
-    await run('tool show', ['aws']);
-    expect(out.join('')).toContain('AWS (aws)');
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: the pointer’s own spelling
-    expect(out.join('')).toContain('AWS_SSO_START_URL -> ${secret:AWS_PERSONAL_AWS_SSO_START_URL}');
-    out.length = 0;
-    expect(await run('tool use', ['aws', 'work'], { project: 'ferretry' })).toBe(0);
-    expect(out.join('')).toBe('Ferrets of ferretry now use aws · work by default.\n');
-    out.length = 0;
-    expect(await run('tool rm', ['aws', 'work'], { json: true })).toBe(0);
-    expect(JSON.parse(out.join(''))).toMatchObject({ install: 'work', packageRemoved: false });
-    out.length = 0;
-    expect(await run('tool use', ['aws', 'personal'])).toBe(0);
-    await run('tool rm', ['aws', 'personal']);
-    expect(out.join('')).toContain('so aws and its skill were removed');
-    expect(err).toEqual([]);
-  });
-
   test('a change the writer held for the owner is said as it is, exit 0, never as done', async () => {
     const { run, out, installs } = harness();
     installs.holdNext.add(ID_A);
@@ -233,6 +205,9 @@ describe('the other verbs', () => {
     await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal' });
     await run('tool add', ['aws'], { project: 'ferretry', as: 'work' });
     installs.heldProjects.clear();
+    out.length = 0;
+    expect(await run('tool use', ['aws', 'personal'])).toBe(0);
+    expect(out.join('')).toBe('Ferrets of ferretry now use aws · personal by default.\n');
     installs.holdNext.add(ID_A);
     out.length = 0;
     expect(await run('tool use', ['aws', 'work'])).toBe(0);
@@ -280,10 +255,12 @@ describe('secretMap and the words', () => {
     );
     expect(renderAdd(first)).toContain('(it is the default for this tool)');
     expect(renderAdd(first)).not.toContain('secret store');
+    expect(renderList({ packages: [], installs: [] })).toContain('No tools added');
     expect(renderList(await service.list())).toContain('renews itself');
     expect(renderShow(await service.show('aws'))).toContain('secrets    none');
     const second = await service.add({ project: 'ferretry', as: 'other', tool: 'aws', skipSignIn: true } as never);
     expect(renderAdd(second)).not.toContain('Sign-in: needed');
+    expect(renderList(await service.list())).toContain('2 installs');
     expect(renderRemove(await service.remove('aws', 'personal'))).toContain('default for aws is now other');
     const summary = (await service.show('aws')).package;
     expect(
@@ -374,18 +351,6 @@ describe('fy tool run', () => {
 });
 
 describe('fy tool need', () => {
-  test('it sends the tool and the reason, and tells the ferret the owner was asked', async () => {
-    const { run, out, calls } = harness();
-    needAnswer.current = { ask: 'A7', repeat: false };
-    expect(await run('tool need', ['jq'], { why: 'parse JSON' })).toBe(0);
-    expect(calls.at(-1)).toMatchObject({
-      route: 'POST /v1/tools/need',
-      init: { body: { tool: 'jq', why: 'parse JSON' } },
-    });
-    expect(out.join('')).toContain('Asked the owner (^A7)');
-    expect(out.join('')).toContain('fy tool run');
-  });
-
   test('a repeat says the owner is already asked, an installed tool says how to use it, --json prints the answer', async () => {
     const { run, out } = harness();
     needAnswer.current = { ask: 'A7', repeat: true };

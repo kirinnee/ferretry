@@ -13,6 +13,7 @@ import type { ToolSearchAnswer, ToolSearchQuery } from './search.ts';
 import type { ToolListAnswer, ToolSignInRow } from './wire.ts';
 
 export * from './install.ts';
+export * from './endpoints.ts';
 export * from './package.ts';
 export * from './run.ts';
 export * from './search.ts';
