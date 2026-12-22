@@ -204,7 +204,7 @@ export interface ProjectPin {
 /**
  * The folder of a ferret's home that holds a TRUSTED repository's own `.claude/skills`, `agents` and `commands`, copied there at
  * every launch and handed to Claude as a plugin (`--plugin-dir`). A folder that is not there is a repository that loads none of them.
- * MEASURED (Claude Code 2.1.327, `tests/unit/harness/project-pin-real.test.ts`): with the pin, Claude loads none of the three; as a
+ * MEASURED (Claude Code 2.1.327, `tests/integration/project-pin-real.test.ts`): with the pin, Claude loads none of the three; as a
  * plugin folder all three reach the model (named `repo:<name>`) and no live project hook runs.
  */
 export const REPO_CONTENT_FOLDER = 'repo-content';

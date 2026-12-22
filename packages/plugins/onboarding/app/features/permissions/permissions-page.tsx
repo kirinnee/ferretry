@@ -216,18 +216,31 @@ export function PermissionsPage({
   /** What Next does with the pick: written, read again, said. It reads the latest state through the ref, so one registration serves a whole pick. */
   const latest = useRef({ shown, harnesses, files });
   latest.current = { shown, harnesses, files };
+  // One object per visit to this page: when the page goes away (Decide later, Back, Go on) it turns `over` and nothing NEW is sent behind
+  // the person's back; what is already out may end. A page that comes back is a new visit with its own object, so an old save stays stopped.
+  const visit = useRef({ over: false });
+  useEffect(() => {
+    const mine = { over: false };
+    visit.current = mine;
+    return () => {
+      mine.over = true;
+    };
+  }, []);
   const attemptNow = useCallback(async (): Promise<void> => {
     const { shown: pick, harnesses: tools, files: api } = latest.current;
     if (pick === null) return;
+    const mine = visit.current;
     setChecking(true);
     try {
       const before = await readAll(tools, api);
       const refused: Record<string, { readonly words: string; readonly again: boolean; readonly unanswered: boolean }> =
         {};
       for (const tool of tools) {
+        if (mine.over) return;
         const read = before[tool.key] as Read;
         if (read.file === null || planFor(read.standing, heldWith.current[tool.key], pick) !== 'write') continue;
         try {
+          if (mine.over) return;
           const outcome = await api.write(tool.file, withMode(read.file.text, pick), read.file.etag);
           if (outcome === 'held') heldWith.current[tool.key] = pick;
         } catch (cause) {

@@ -54,7 +54,7 @@ export interface WaysOut {
 export const DecideLaterContext = createContext<WaysOut | null>(null);
 
 /** How long a page may hold Next (reading, saving, waiting for facts) before it offers "Decide later" on its own. */
-export const STUCK_AFTER_MS = 10_000;
+const STUCK_AFTER_MS = 10_000;
 /** A new read has this long before a failure count may offer the button (a double tap on Try again). */
 const FRESH_MS = 1_000;
 

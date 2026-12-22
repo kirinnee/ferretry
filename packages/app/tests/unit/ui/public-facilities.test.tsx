@@ -1,3 +1,5 @@
+// The one case that needs a fresh interpreter (importing the public testing entry registers no DOM) is
+// tests/integration/public-testing-entry.test.ts: a unit test starts no process.
 import { expect, test } from 'bun:test';
 import {
   Button,
@@ -7,21 +9,6 @@ import {
   RECONNECTING_GRACE_MS,
 } from '../../../src/index.ts';
 import { CopyButton, Button as UiButton } from '../../../src/ui/index.ts';
-
-test('connect-only users of the public testing entry keep their environment without a DOM', () => {
-  const entry = new URL('../../../src/testing/index.ts', import.meta.url).href;
-  const checked = Bun.spawnSync([
-    'bun',
-    '-e',
-    `
-    const before = typeof globalThis.document;
-    const { fakeDeviceClaims } = await import(${JSON.stringify(entry)});
-    if (typeof globalThis.document !== before) throw new Error('the connect fake registered a DOM');
-    if (fakeDeviceClaims().asked.length !== 0) throw new Error('the connect fake changed');
-  `,
-  ]);
-  expect(checked.exitCode).toBe(0);
-});
 import { fakeDeviceClaims, interact, mount, must, render, run } from '../../../src/testing/index.ts';
 
 test('public shell facilities keep provenance unknown until attested and expose the shared primitives', () => {

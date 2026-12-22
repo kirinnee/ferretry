@@ -73,7 +73,7 @@ const endedFor = async (client: PluginClient): Promise<void> => {
   while (out.size > 0) await Promise.allSettled([...out]);
 };
 
-export const filesOf = (client: PluginClient): PermissionsFiles => ({
+const filesOf = (client: PluginClient): PermissionsFiles => ({
   ended: () => endedFor(client),
   read: async (file): Promise<ReadFile> => {
     const got = FileSchema.parse(await client.call(READ, { quiet: true, query: { path: file } }));

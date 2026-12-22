@@ -2640,6 +2640,115 @@ describe('Permissions through the real flow: time and the last answer', () => {
   const decideLater = (): HTMLButtonElement | null =>
     view?.container.querySelector<HTMLButtonElement>('[data-permissions-decide-later]') ?? null;
 
+  /** One tool whose reads and writes take as long as the test says (by the number of the call), with a log of what was sent. */
+  const timed = async (options: { read?: (n: number) => number; write?: (n: number) => number }) => {
+    const log: string[] = [];
+    const file = { mode: 'skip', etag: 1 };
+    let reads = 0;
+    let writes = 0;
+    const chaos = async (route: string, request: unknown): Promise<unknown> => {
+      if (route === 'GET /v1/onboarding') return [CL];
+      if (route === 'GET /v1/config/file') {
+        reads += 1;
+        const mine = reads;
+        log.push(`read${mine}`);
+        await new Promise(resolve => setTimeout(resolve, options.read?.(mine) ?? 0));
+        return {
+          text: `permissionMode: ${file.mode}\n`,
+          etag: `e${file.etag}`,
+          absolutePath: '/fy/config/harness-claude-code.yaml',
+        };
+      }
+      writes += 1;
+      const mine = writes;
+      log.push(`write${mine}`);
+      const body = (request as { body: { text: string } }).body;
+      await new Promise(resolve => setTimeout(resolve, options.write?.(mine) ?? 0));
+      file.mode = body.text.includes('permissionMode: auto') ? 'auto' : 'skip';
+      file.etag += 1;
+      return { outcome: 'applied' };
+    };
+    const base = fakeDaemon(A, 'Studio');
+    const steps = base.steps.map(step => ({ ...step, state: 'done' as const }));
+    const permissions = {
+      plugin: 'onboarding',
+      id: 'permissions',
+      title: 'permissions',
+      order: 6,
+      side: 'daemon' as const,
+      group: 'This machine',
+      stepHost: true as const,
+      state: 'pending' as const,
+    };
+    const run = setup({
+      machines: [{ ...base, steps: [...steps, permissions], harnesses: [CL] } as unknown as Machine],
+      configFiles: {},
+      chaos,
+    });
+    view = await mount(run.tree);
+    await later(500);
+    return { run, file, log };
+  };
+
+  it('W1: Decide later while Next is still reading sends nothing after it: no write is started behind the person', async () => {
+    // reads 1 (the page) is quick; read 2 (Next\'s own, before it writes) takes 25 s
+    const { run, file, log } = await timed({ read: n => (n === 2 ? 25_000 : 0) });
+    await pick('auto');
+    await next();
+    await later(10_500);
+    expect(decideLater()).not.toBeNull();
+    await press('[data-permissions-decide-later]');
+    await later(300);
+    expect(states(run)).toEqual(['later']);
+    await later(30_000); // the read lands; the save must not go on to write
+    expect(log.filter(entry => entry.startsWith('write'))).toEqual([]);
+    expect(file.mode).toBe('skip');
+  });
+
+  it('W2: Back after that, a new visit that picks the safe answer: the old save stays stopped and loosens nothing', async () => {
+    const { run, file, log } = await timed({ read: n => (n === 2 ? 25_000 : 0) });
+    await pick('auto');
+    await next();
+    await later(10_500);
+    await press('[data-permissions-decide-later]');
+    await later(300);
+    await press('[data-step-back]');
+    await later(700);
+    await pick('skip');
+    await next();
+    await later(30_000);
+    expect(log.filter(entry => entry.startsWith('write'))).toEqual([]);
+    expect(file.mode).toBe('skip');
+    expect(states(run).at(-1)).toBe('done');
+  });
+
+  it('W3: a write already out when the person leaves may end, and no second one is sent', async () => {
+    const { run, file, log } = await timed({ write: n => (n === 1 ? 12_000 : 0) });
+    await pick('auto');
+    await next();
+    await later(10_500);
+    await press('[data-permissions-decide-later]');
+    await later(300);
+    await later(30_000);
+    expect(log.filter(entry => entry.startsWith('write'))).toEqual(['write1']);
+    expect(file.mode).toBe('auto');
+    expect(states(run)[0]).toBe('later');
+  });
+
+  it('a write has no timer: one that takes 60 s keeps Saving, never says it did not answer, and ends done when it lands', async () => {
+    const { run, file } = await timed({ write: n => (n === 1 ? 60_000 : 0) });
+    await pick('auto');
+    await next();
+    await later(55_000);
+    expect(view?.container.querySelector('[data-permissions-checking]')).not.toBeNull();
+    expect(view?.container.textContent).not.toContain('did not answer');
+    expect(view?.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(true);
+    await later(6_000);
+    expect(file.mode).toBe('auto');
+    await later(500);
+    expect(states(run)).toEqual(['done']);
+  });
+
   it('a write has no timer: one that takes 12 s keeps Next and the choice off, never says it did not answer, and ends done when it lands', async () => {
     const { run, world } = await beginSlow(12_000);
     await pick('auto');
@@ -2976,18 +3085,23 @@ describe('Permissions: a random walk keeps four rules', () => {
     etag: number;
     /** The file was changed by someone else since it was last read (nothing here could have seen it): not judged until read. */
     outside: boolean;
+    /** The step in which a page that is there to hear it last read the file since it changed outside (null: not yet). */
+    seenStep: number | null;
   }
 
   const walk = async (seed: number, steps: number, agents = true): Promise<string[]> => {
     const rnd = generator(seed);
     const world: Record<string, WorldFile> = {
-      [PATH['claude-code']]: { mode: 'skip', pending: false, etag: 1, outside: false },
-      [PATH.codex]: { mode: 'skip', pending: false, etag: 1, outside: false },
+      [PATH['claude-code']]: { mode: 'skip', pending: false, etag: 1, outside: false, seenStep: null },
+      [PATH.codex]: { mode: 'skip', pending: false, etag: 1, outside: false, seenStep: null },
     };
     const found: string[] = [];
     const say = (text: string): number => found.push(`seed ${seed}: ${text}`);
     /** The pick that was ticked at the last press of Next (d, b). */
-    const press = { pick: null as 'auto' | 'skip' | null };
+    const press = { pick: null as 'auto' | 'skip' | null, visit: -1 };
+    /** Counts the visits to pages: it goes up whenever the page on screen changes (a page that is left and comes back is a new visit). */
+    let visits = 0;
+    let lastKey: string | null | undefined;
     /** The tools ticked on the agents page now (both by default). */
     let ticked = new Set<string>(KEYS);
     const slow = (min = 100, span = 3900): Promise<void> =>
@@ -2995,6 +3109,16 @@ describe('Permissions: a random walk keeps four rules', () => {
     const fail = (status: number, code: string, message: string): Error =>
       Object.assign(new Error(message), { status, code });
     const fileAt = (path: string): WorldFile => world[path] as WorldFile;
+    let step = 0;
+    /** Changed outside and not yet heard by a page that stayed to process it (a read that lands in the very step the page was left is not heard). */
+    const unseen = (file: WorldFile): boolean =>
+      file.outside &&
+      !(
+        file.seenStep !== null &&
+        (file.seenStep < step ||
+          pageKey() === 'onboarding.permissions' ||
+          view?.container.querySelector('[data-flow-end]') != null)
+      );
     /** Writes that will answer (one that never answers is not counted: it never lands). */
     let inflight = 0;
     /** What the last recorded done was for. */
@@ -3036,8 +3160,6 @@ describe('Permissions: a random walk keeps four rules', () => {
         if (roll > 0.97) await slow(25_000, 15_000);
         // The read says what the file is at the moment it answers.
         // (a read whose page has gone is seen by nobody: only a page that is there to hear it counts as having seen the file)
-        if (pageKey() === 'onboarding.permissions' || view?.container.querySelector('[data-flow-end]') != null)
-          file.outside = false;
         const body = {
           text: `permissionMode: ${file.mode}\n`,
           etag: `e${file.etag}`,
@@ -3054,6 +3176,8 @@ describe('Permissions: a random walk keeps four rules', () => {
       if (on !== null && on !== mode) say(`wrote ${mode} to ${body.path} while ${on} is ticked on the page`);
       if (press.pick === null || mode !== press.pick)
         say(`wrote ${mode} to ${body.path} but the pick at Next was ${press.pick}`);
+      // e) no write is SENT once the visit to the page that pressed Next is over (Decide later, Back, Go on)
+      if (press.visit !== visits) say(`wrote to ${body.path} after the visit that pressed Next was over`);
       const tool = KEYS.find(key => PATH[key] === body.path);
       if (tool === undefined || !ticked.has(tool)) say(`wrote to ${body.path} but that tool is not ticked`);
       if (roll < 0.07) throw fail(500, 'internal', 'The daemon answered 500.');
@@ -3101,6 +3225,18 @@ describe('Permissions: a random walk keeps four rules', () => {
       chaos,
     });
     view = await mount(run.tree);
+    new MutationObserver(() => {
+      const key = pageKey();
+      if (key !== lastKey) {
+        lastKey = key;
+        visits += 1;
+      }
+    }).observe(view.container, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+      attributeFilter: ['data-flow-page'],
+    });
     await later(500);
 
     const q = <T extends Element>(selector: string): T | null => view?.container.querySelector<T>(selector) ?? null;
@@ -3146,6 +3282,7 @@ describe('Permissions: a random walk keeps four rules', () => {
     let wasOn = true;
 
     for (let n = 0; n < steps; n += 1) {
+      step = n;
       readTicked();
       const action = actions[Math.floor(rnd() * actions.length)] as (typeof actions)[number];
       // A file really changes under the machine's feet (only where no page of ours speaks about it: the agents page).
@@ -3154,6 +3291,7 @@ describe('Permissions: a random walk keeps four rules', () => {
         file.mode = file.mode === 'auto' ? 'skip' : 'auto';
         file.etag += 1;
         file.outside = true;
+        file.seenStep = null;
       }
       if (action === 'pick-auto' || action === 'pick-skip') {
         const input = q<HTMLInputElement>(`[data-permissions-defaults] input[value="${action.slice(5)}"]`);
@@ -3163,6 +3301,7 @@ describe('Permissions: a random walk keeps four rules', () => {
         if (enabled(button)) {
           if (pageKey() === 'onboarding.permissions') {
             press.pick = checkedPick();
+            press.visit = visits;
             nextPressed = true;
           }
           await press_(button as HTMLButtonElement);
@@ -3195,6 +3334,10 @@ describe('Permissions: a random walk keeps four rules', () => {
       const waited = action === 'wait' || rnd() < 0.25 ? 10_000 : rnd() < 0.15 ? 45_000 : 30 + Math.floor(rnd() * 600);
       await later(waited);
 
+      // A page that has processed its reads (the choice or the failure is drawn, not the wait) has heard of a change made outside.
+      if (q('[data-permissions-defaults]') !== null || q('[data-permissions-retry]') !== null)
+        for (const key of KEYS)
+          if (fileAt(PATH[key]).outside && fileAt(PATH[key]).seenStep === null) fileAt(PATH[key]).seenStep = n;
       // a) a way on within 10 s of fake time
       // (the hold starts a moment after the press: the page mounts, reads, and the cover keeps its minimum; one more second is allowed)
       if (waited >= 10_000 && !wayOn()) await later(1_500);
@@ -3219,7 +3362,7 @@ describe('Permissions: a random walk keeps four rules', () => {
         for (const key of KEYS.filter(each => ticked.has(each))) {
           const file = fileAt(PATH[key]);
           // (a file changed outside after its last read is not judged: nothing here could have seen it)
-          if (!file.outside && (file.pending || file.mode !== press.pick))
+          if (!unseen(file) && (file.pending || file.mode !== press.pick))
             say(
               `step ${n}: recorded done but ${PATH[key]} is ${file.mode}${file.pending ? ' (waiting)' : ''}, last pick ${press.pick}`,
             );
@@ -3229,7 +3372,7 @@ describe('Permissions: a random walk keeps four rules', () => {
       if (now.at(-1) === 'done' && inflight === 0 && pageKey() !== 'onboarding.permissions')
         for (const key of KEYS.filter(each => doneTools.has(each))) {
           const file = fileAt(PATH[key]);
-          if (!file.outside && (file.pending || file.mode !== doneFor))
+          if (!unseen(file) && (file.pending || file.mode !== doneFor))
             say(
               `step ${n}: the record says done for ${doneFor} but ${PATH[key]} is ${file.mode}${file.pending ? ' (waiting)' : ''}`,
             );
@@ -3242,7 +3385,7 @@ describe('Permissions: a random walk keeps four rules', () => {
       if (q('[data-permissions-checking]') !== null && q('[data-permissions-tool]') !== null)
         say(`step ${n}: tool lines drawn while checking`);
       const wrong = (text: string, file: WorldFile): boolean =>
-        !file.outside &&
+        !unseen(file) &&
         inflight === 0 &&
         ((text.includes('within limits') && (file.mode !== 'auto' || file.pending)) ||
           (text.includes('acts without asking') && (file.mode !== 'skip' || file.pending)));
