@@ -103,3 +103,25 @@ it('keeps unrelated, hidden and editable statements outside conflicting session 
   ])
     should(accounts(`${session('octo')}${extra}`)).eql([0]);
 });
+
+for (const [kind, references] of [
+  ['valid', 'session-title'],
+  ['partly valid', 'missing session-title'],
+  ['all missing', 'missing another-missing'],
+  ['empty', ''],
+] as const)
+  for (const labelled of [false, true]) {
+    const naming = `aria-labelledby="${references}" ${labelled ? 'aria-label="Session"' : ''}`;
+    const title = '<h2 id="session-title">Session</h2>';
+    const resolved = kind === 'valid' || kind === 'partly valid' || labelled;
+    it(`reads ${kind} labelledby references ${labelled ? 'with' : 'without'} aria-label fallback`, () => {
+      should(accounts(`${title}<nav ${naming}><p>Signed in as octo</p><a href="/logout">Sign out</a></nav>`)).eql(
+        resolved ? [0] : [],
+      );
+    });
+    it(`refuses a conflicting identity with ${kind} labelledby references ${labelled ? 'with' : 'without'} aria-label`, () => {
+      should(accounts(`${session('octo')}${title}<section ${naming}><p>Signed in as other-person</p></section>`)).eql(
+        [],
+      );
+    });
+  }
