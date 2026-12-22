@@ -136,7 +136,6 @@
         "packages/core/ferrets/tests/integration/daemon/ferret-auth/ferret-auth.test.ts",
         "packages/core/ferrets/tests/integration/daemon/session/auto-resume/mount.test.ts",
         "packages/core/ferrets/tests/integration/daemon/safe-trash.test.ts",
-        "packages/core/ferrets/tests/integration/daemon/session-journal-position.test.ts",
         "packages/core/ferrets/tests/integration/daemon/session-journal-stream.test.ts",
         "packages/core/ferrets/tests/integration/daemon/ferrets/routes.test.ts",
         "packages/core/ferrets/tests/integration/daemon/boot-budget.test.ts",
