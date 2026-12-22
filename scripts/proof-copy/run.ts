@@ -971,6 +971,8 @@ async function main(): Promise<void> {
       await row.click().catch(() => undefined);
       await sleep(3000);
     }
+    await ph.page.getByText('Ask first', { exact: true }).first().scrollIntoViewIfNeeded().catch(() => undefined);
+    await sleep(1000);
     const text = flat(
       await ph.page
         .locator('main, body')
