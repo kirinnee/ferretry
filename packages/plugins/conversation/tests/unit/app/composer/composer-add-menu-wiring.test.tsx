@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { LocationShareContext } from '@ferretry/app';
@@ -88,6 +89,8 @@ const countMounts = (): { readonly count: () => number; readonly stop: () => voi
   return { count: () => added, stop: () => observer.disconnect() };
 };
 
+const clock = pageClock();
+
 describe('the composer plus menu on a tap', () => {
   test('one tap opens exactly one menu, once, and it stays through resize, scroll and focus changes', async () => {
     const view = await mountComposer(true);
@@ -110,7 +113,7 @@ describe('the composer plus menu on a tap', () => {
       document.dispatchEvent(new Event('scroll'));
       window.dispatchEvent(new Event('resize'));
     });
-    await interact(async () => new Promise(resolve => setTimeout(resolve, 60)));
+    await clock.wait(60);
     expect(menus()).toHaveLength(1);
     expect(menus()[0]).toBe(opened[0] as Element);
     expect(watch.count()).toBe(1);

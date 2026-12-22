@@ -16,7 +16,7 @@ import { type Call, scripted } from './support/client.ts';
 const OPEN = { capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }] };
 const settle = async (): Promise<void> => {
   for (let elapsed = 0; elapsed < 300; elapsed += 10)
-    await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 const SPEC = { presets: REAL_PROVIDER_PRESET_CATALOG.presets };

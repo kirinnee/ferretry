@@ -14,9 +14,6 @@
  * and account-materialise-no-codex-words-stores.
  */
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { RuntimesHarnessKit } from '../../../contract/index.ts';
 import { EMPTY_RUNTIME_IDS } from '../../../daemon/lib/account/ids.ts';
 import { materialiseFleet } from '../../../daemon/lib/account/materialise.ts';
@@ -159,24 +156,17 @@ describe.each(ROWS)('%s kit with %s', (harness, _part, kit) => {
 
           // The auto-unsupported world differs only in the reason's competitor, so the launch is run once, in the first.
           if (autoUnsupported) continue;
-          for (const mode of ['interactive', 'auto']) {
-            it(`should exit 1 with the refusal when ${name} is started ${mode}`, () => {
-              const directory = mkdtempSync(join(tmpdir(), 'fy-missing-kit-'));
-              try {
-                const wrapper = join(directory, 'wrapper');
-                writeFileSync(wrapper, wrapperOf(result, name));
-                const run = Bun.spawnSync(['sh', wrapper], {
-                  env: { PATH: '/usr/bin:/bin', HOME: directory, FY_SESSION_MODE: mode },
-                });
-                const said = run.stderr.toString() + run.stdout.toString();
-                expect(run.exitCode).toBe(1);
-                expect(said).toContain(`${name} cannot start: ${REFUSAL[harness]}`);
-                expect(said).not.toContain('login');
-              } finally {
-                rmSync(directory, { recursive: true, force: true });
-              }
-            });
-          }
+          // That the script really exits 1 in sh, in both launch modes, is tests/integration/wrapper-refusal.test.ts.
+          it(`should write the wrapper of ${name} as the refusal and an exit 1 and nothing else`, () => {
+            const script = wrapperOf(result, name);
+            const body = script.split('\n').filter(line => line !== '' && !line.startsWith('#'));
+            expect(body).toHaveLength(2);
+            expect(body[0]).toStartWith('echo ');
+            expect(body[0]).toContain(`${name} cannot start: ${REFUSAL[harness]}`);
+            expect(body[0]).toEndWith('>&2');
+            expect(body[1]).toBe('exit 1');
+            expect(script).not.toContain('login');
+          });
         }
 
         it(`should still publish ${other(harness)}, every runtime written as it is with both kits`, () => {

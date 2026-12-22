@@ -227,7 +227,8 @@ export const CASES: readonly ProofCase[] = [
     group: 'limits',
     title: 'MCP token expires',
     test: 'a token expires mid-session. Calls keep working.',
-    status: 'scenario',
+    status: 'pending',
+    slice: 'integration tier: tests/integration/mcp-token-expiry-real.test.ts (a real wrapper child and real servers)',
   },
   {
     id: 'limits-12',

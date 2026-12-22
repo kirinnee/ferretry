@@ -31,6 +31,7 @@ import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { testHost } from '../../../testing/host.ts';
 import { silentLog } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const parents: string[] = [];
 const hosts: RunningHost[] = [];
@@ -68,6 +69,7 @@ describe('K1 the sessions root: base, mode, owner', () => {
     const ports = new Map<string, RootsPort>();
     const adapters: HostOptions['adapters'] = {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
+      workers: noWorkers,
       clock,
       homeLock: async () => ({ release: async () => {} }),
       state: stateOpener(home, createMemoryHostFs(), clock, silentLog),

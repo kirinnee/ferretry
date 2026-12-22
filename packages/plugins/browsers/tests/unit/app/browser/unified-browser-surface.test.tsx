@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { BrowserAction, BrowserStatus } from '../../../../contract/wire/browser.ts';
 import { paneState } from '../../../support/app/browser-pane-state.ts';
 import { type ComponentType, useCallback, useEffect, useState } from 'react';
@@ -25,16 +25,21 @@ import { daemonConnection, grantOf } from '../../../support/app/client.ts';
 import { daemonSessionScope } from '../../../support/app/scope.ts';
 import { interact, mount, must, pressKey } from '@ferretry/app/testing';
 import { render, run } from '@ferretry/app/testing';
-import { settleUntil } from '@ferretry/app/testing';
+import { installManualClock, type ManualClock, settleUntil } from '@ferretry/app/testing';
 import { withDocument } from '../../../support/app/dom.ts';
 
 await withDocument();
 
-/** The cue settles on a real timer, so each turn of the wait lets real time pass. */
+/** The cue settles on the page's timers, which a test that waits for it puts on the manual clock: each turn moves it 25 ms. */
+let clock: ManualClock | null = null;
+afterEach(() => {
+  clock?.restore();
+  clock = null;
+});
 const inTime = (callback: () => Promise<void>): Promise<void> =>
   interact(async () => {
     await callback();
-    await new Promise<void>(resolve => setTimeout(resolve, 25));
+    clock?.advance(25);
   });
 
 const daemonA = daemonConnection({ daemonId: 'daemon-a', grant: 'a' });
@@ -542,6 +547,7 @@ describe('the unified browser surface', () => {
   });
 
   it('reports the real engine’s own work and page title without claiming either', async () => {
+    clock = installManualClock();
     rememberBrowserEngine(scopeA, 'remote');
     const { remote, dependencies } = engines();
     const view = await mount(surface({ dependencies }));
@@ -1154,6 +1160,7 @@ describe('the unified browser surface', () => {
   });
 
   it('settles against a pane that republishes an equivalent view forever', async () => {
+    clock = installManualClock();
     rememberBrowserEngine(scopeA, 'remote');
     const running = runningStatus();
     const churning = churningRemoteEngine(running);

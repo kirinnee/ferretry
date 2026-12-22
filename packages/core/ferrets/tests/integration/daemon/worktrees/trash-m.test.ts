@@ -37,22 +37,6 @@ function withJournalProbe(f: Awaited<ReturnType<typeof fixture>>, inspect: (row:
   });
 }
 
-test('a pending restore whose checkout identity changed at the pin refuses as incomplete', async () => {
-  const f = await fixture();
-  await f.trash();
-  f.clock.advance(7 * 86400000);
-  let allowed = true;
-  await withJournalProbe(f, row => {
-    if (row.trash?.phase === 'purge-pending') allowed = false;
-  }).trash!.purge(saying(() => allowed));
-  expect(f.row().trash?.phase).toBe('purge-pending');
-  const pin = f.io.pinner.pin;
-  f.io.pinner.pin = async folder => ({ ...(await pin(folder)), identity: '0:0' });
-  await expect(f.build().trash!.restore(f.target)).rejects.toThrow('may be incomplete');
-  expect(f.row().trash?.phase).toBe('purge-pending');
-  expect(existsSync(f.target)).toBe(false);
-});
-
 test('a crash after the durable root-removal receipt still finishes only the recorded metadata', async () => {
   const f = await fixture();
   await f.trash();

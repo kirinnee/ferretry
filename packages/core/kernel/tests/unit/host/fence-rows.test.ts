@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
 import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err, ok } from '@ferretry/std';
@@ -44,6 +43,29 @@ const workFolders = (folder: string): WorkFolders => ({
   folderOf: () => folder as FencedPath,
   check: (_ferret, path) => (path.startsWith(folder) ? ok(path as FencedPath) : err('outside')),
 });
+
+/**
+ * A disk where `pipe` is a named pipe: its identity answers kind 'other', and opening it fails the test (a read of a real
+ * pipe blocks). The real `mkfifo` is in the integration tier (host/fence.test.ts S46), because Node has no call to make one.
+ */
+function pipeAt(base: HostFs, name: string): HostFs {
+  const piped = (path: string): boolean => path.endsWith(`/${name}`);
+  return {
+    ...base,
+    lstat: async path => {
+      const found = await base.lstat(path);
+      return found !== undefined && piped(path) ? { ...found, kind: 'other' } : found;
+    },
+    identity: async path => {
+      const found = await base.identity(path);
+      return found !== undefined && piped(path) ? { ...found, kind: 'other' } : found;
+    },
+    openRead: async path => {
+      if (piped(path)) throw new Error('a pipe was opened');
+      return await base.openRead(path);
+    },
+  };
+}
 
 function rootOf(
   home: string,
@@ -187,8 +209,8 @@ describe('the fence (§7.7, §9.3), unit tier', () => {
 
   test('S46 a read takes only a regular file, never blocks on a pipe, and reads no more than its limit', async () => {
     const { home, work } = await layout();
-    execFileSync('mkfifo', [`${work}/pipe`]);
-    const root = rootOf(home, 'work', { ferret: 'F1' as FerretId }, { work });
+    await writeFile(`${work}/pipe`, '');
+    const root = rootOf(home, 'work', { ferret: 'F1' as FerretId }, { work, fs: pipeAt(fs, 'pipe') });
     expect(await attempt(root, 'pipe')).toBe('refused:device_file');
     await writeFile(`${work}/big.txt`, 'x'.repeat(200 * 1024));
     const big = root.resolve('big.txt');

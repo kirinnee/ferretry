@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { installManualClock } from '@ferretry/app/testing';
+import { advanceBy } from '../../support/app/clock-until.ts';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import {
   REPLY_AUDIO_SAMPLES,
@@ -404,6 +406,7 @@ describe('what barge-in hears of the microphone', () => {
 
 describe('the silent microphone', () => {
   test('sends a unit of zeros every 40 ms and stops when told', async () => {
+    const clock = installManualClock();
     const units: MicUnit[] = [];
     // The one packet is silence encoded once, by whatever encoder the class has.
     const mic = silentMic(async () => ({
@@ -416,7 +419,7 @@ describe('the silent microphone', () => {
       'clean',
       () => undefined,
     );
-    await Bun.sleep(130);
+    await advanceBy(clock, 130);
     mic.stop();
     mic.stop();
     const count = units.length;
@@ -426,7 +429,8 @@ describe('the silent microphone', () => {
         each => each.samples.length === 640 && each.samples.every(sample => sample === 0) && each.packet[0] === 7,
       ),
     ).toBe(true);
-    await Bun.sleep(100);
+    await advanceBy(clock, 100);
+    clock.restore();
     expect(units).toHaveLength(count);
   });
 });

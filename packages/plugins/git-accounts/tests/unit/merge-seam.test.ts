@@ -229,11 +229,50 @@ describe('the account seam refuses every merge-shaped write but the one merge', 
     expect(() => checkGhArgs(args)).toThrow();
   });
 
+  test.each([
+    [['api', 'user/keys'], /account keys are managed by the person/u],
+    [['api', '-X', 'DELETE', '/user/gpg_keys/7'], /account keys are managed by the person/u],
+    [['api', 'https://api.github.com/user/ssh_signing_keys'], /account keys are managed by the person/u],
+    [['api', 'user%2Fkeys'], /an encoded API resource/u],
+    [['api', 'graphql', '-f', 'query=mutation { addStar(input: {}) { clientMutationId } }'], /raw GraphQL mutations/u],
+  ] as const)('gh api %j never runs with the account token', (args, why) => {
+    expect(() => checkGhArgs([...args])).toThrow(why);
+  });
+
   test('gh api allows the one merge resource, reads of the others and a repository named merge', () => {
     expect(() => checkGhArgs(['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge', '-f', 'sha=abc'])).not.toThrow();
     expect(() => checkGhArgs(['api', 'repos/acme/app/pulls/12/merge-async'])).not.toThrow();
     expect(() =>
       checkGhArgs(['api', '-X', 'PATCH', 'repos/acme/merge-tool/issues/3', '-f', 'state=closed']),
     ).not.toThrow();
+  });
+});
+
+describe('removing an account whose signing key was still being registered', () => {
+  test('names the key to look for on GitHub, and forgets the account and its token', async () => {
+    const forgot: string[] = [];
+    const { http, sent } = adapter();
+    const fingerprint = 'A'.repeat(40);
+    const signing = { title: 'laptop', registrationPending: true, openpgpFingerprint: fingerprint };
+    const service = new GitAccountsService(
+      {
+        find: async () => ({ id: 'github-1', provider: 'github', login: 'octo', keys: { signing } }),
+        token: async () => TOKEN,
+        forget: async (id: string) => void forgot.push(id),
+      } as never,
+      http,
+      {} as never,
+      {} as never,
+      () => undefined,
+      async () => [],
+      (async () => {
+        throw new Error('no gh here');
+      }) as never,
+      (_id, work) => work(),
+    );
+    const removed = await service.remove('github-1' as never);
+    expect(removed).toMatchObject({ removed: true, gpgUploadsToCheck: [fingerprint], keysLeftOnProvider: [] });
+    expect(forgot).toEqual(['github-1']);
+    expect(sent).toEqual([]); // it has no id on GitHub to delete by
   });
 });

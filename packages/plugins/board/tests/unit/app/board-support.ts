@@ -260,7 +260,7 @@ export const deferred = <T>(): {
 };
 
 export const flush = async (): Promise<void> => {
-  for (let turn = 0; turn < 5; turn += 1) await new Promise(done => setTimeout(done, 0));
+  for (let turn = 0; turn < 5; turn += 1) await new Promise(done => setImmediate(done));
 };
 
 /** The merged board of one machine, for tests that draw tasks and need real `BoardModel` tasks. */

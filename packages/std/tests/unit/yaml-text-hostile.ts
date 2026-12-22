@@ -86,7 +86,7 @@ export const hostileReads = (scale: number): readonly HostileRead[] => {
     {
       label: 'an alias to a string as every key',
       text: fill('a: &a k\n', index => `? *a\n: ${index}\n`),
-      refused: undefined,
+      refused: 'written twice',
     },
     {
       label: 'a long string aliased on every line',

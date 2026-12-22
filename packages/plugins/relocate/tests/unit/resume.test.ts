@@ -6,9 +6,12 @@ import {
   RELOCATE_TRANSFER_MAX_MS,
 } from '../../contract/index.ts';
 import { RelocateRefused } from '../../daemon/lib/relocation.ts';
-import { git, makeRepository } from '../support/real-git.ts';
+
 import { hostile } from '../support/hostile.ts';
 import { targetWorld } from '../support/target.ts';
+import { FIRST_COMMIT, makeMemoryRepository, runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 const refusal = async (work: Promise<unknown> | (() => unknown)): Promise<RelocateRefused> => {
   try {
@@ -22,9 +25,9 @@ const refusal = async (work: Promise<unknown> | (() => unknown)): Promise<Reloca
 
 /** A target holding a sealed bundle of several chunks that nobody has begun to carry. */
 async function sealedBundle() {
-  const fixture = makeRepository();
+  const fixture = makeMemoryRepository();
   const t = await targetWorld({}, fixture.remote);
-  const head = git(t.repo, 'rev-parse', 'HEAD').trim();
+  const head = FIRST_COMMIT;
   const made = await hostile(t, { head, chunkBytes: 64, upload: false });
   expect(made.chunks.length).toBeGreaterThan(3);
   const begin = () => t.importer.begin(made.offerId, { header: made.header, sourceDaemonId: made.sourceDaemonId });
@@ -173,9 +176,9 @@ describe('a chunk is checked against the offer as it arrives', () => {
   });
 
   test('a signed header that claims more chunks than a move can have is refused when the transfer begins', async () => {
-    const fixture = makeRepository();
+    const fixture = makeMemoryRepository();
     const t = await targetWorld({}, fixture.remote);
-    const head = git(t.repo, 'rev-parse', 'HEAD').trim();
+    const head = FIRST_COMMIT;
     // one byte per chunk: the (genuinely signed) bundle has far more chunks than the cap allows
     const made = await hostile(t, { head, chunkBytes: 1, upload: false });
     expect(made.chunks.length).toBeGreaterThan(Math.ceil(RELOCATE_MAX_BUNDLE_BYTES / RELOCATE_CHUNK_BYTES) + 1);
@@ -224,9 +227,9 @@ describe('a chunk is checked against the offer as it arrives', () => {
 
 describe('a transfer belongs to the device that opened it', () => {
   test('another device can neither begin, feed, read, cancel nor spend it', async () => {
-    const fixture = makeRepository();
+    const fixture = makeMemoryRepository();
     const t = await targetWorld({}, fixture.remote);
-    const head = git(t.repo, 'rev-parse', 'HEAD').trim();
+    const head = FIRST_COMMIT;
     const offerOwner = 'device:phone-a';
     const intruder = 'device:phone-b';
     const made = await hostile(t, { head, chunkBytes: 64, upload: false });

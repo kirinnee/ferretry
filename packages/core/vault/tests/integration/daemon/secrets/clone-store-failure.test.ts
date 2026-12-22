@@ -5,6 +5,7 @@ import { WebCryptoCloneCrypto, type DaemonIdentity } from '@ferretry/std/sealing
 import should from 'should';
 import {
   CloneableSecretNameSchema,
+  CopyIncompleteFactsSchema,
   VaultFile,
   VaultKeyFile,
   type CloneSealer,
@@ -61,6 +62,8 @@ interface Disk {
   readonly memory: state.MemoryHostFs;
   /** The next write fails; `unreadable` also makes every read fail from then on (the read-back). */
   failWrite(when: 'before' | 'after', unreadable?: boolean): void;
+  /** Every read fails from now on. */
+  failReads(): void;
 }
 
 function disk(): Disk {
@@ -92,6 +95,9 @@ function disk(): Disk {
   return {
     fs,
     memory,
+    failReads: () => {
+      reads = true;
+    },
     failWrite: (when, readsFail = false) => {
       write = when;
       unreadable = readsFail;
@@ -102,6 +108,8 @@ function disk(): Disk {
 /** The target's Accounts, as the Vault sees it: it files through the same disk, so a failing disk fails it too. */
 class DiskAccounts implements SecretCloneAccounts {
   filed: string[] = [];
+  /** Runs once the accounts are filed, before the Vault is asked to file the secrets. */
+  afterFile: (() => void) | undefined;
   constructor(
     private readonly fs: state.HostFs,
     private readonly writesDisk: boolean,
@@ -112,6 +120,7 @@ class DiskAccounts implements SecretCloneAccounts {
   async file(_opened: Uint8Array, ask: { ids: readonly string[]; seeds: boolean }) {
     if (this.writesDisk) await this.fs.writeAtomic(`${HOME}/state/accounts/accounts.json`, '{}', 0o600);
     this.filed.push(...ask.ids);
+    this.afterFile?.();
     return { imported: [...ask.ids], skipped: [] };
   }
 }
@@ -322,5 +331,103 @@ describe('a copy whose secrets write fails on a real disk after the accounts wer
       incomplete: true,
     });
     holdsNoPathOrValue(error.message, w.records);
+  });
+});
+
+/** An accounts-only copy: no secret is named, so the offer and the bundle hold none. */
+async function accountsOnlyBundle(w: World) {
+  const offer = await w.target.imports.open({ sourceDaemonId: sourceIdentity.daemonId as DaemonId, names: [] });
+  const { bundle } = await w.source.exports.seal(offer.importId, { offer, names: [], accounts: ASK });
+  return { offer, bundle };
+}
+
+describe('an accounts-only copy whose vault cannot be read right after the accounts were filed', () => {
+  it('does not talk about secrets it never carried: no empty list, no advice to copy secrets', async () => {
+    const w = await world();
+    const { offer, bundle } = await accountsOnlyBundle(w);
+    w.accounts.afterFile = () => w.disk.failReads();
+
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+
+    should((error as SecretCloneError).refusal).equal('copy_incomplete');
+    should(error.message).containEql('These accounts were filed on this machine: GITHUB, GOOGLE');
+    should(error.message).not.containEql('Secrets that could not be confirmed');
+    should(error.message).not.containEql('secrets only');
+    should(error.message).not.containEql('Secrets held');
+    should(error.message).not.containEql('Secrets not held');
+    should(error.message).not.containEql('Every secret is held');
+    should(error.message).containEql('Do not copy the accounts again');
+    holdsNoPathOrValue(w.records);
+  });
+});
+
+const factsOf = (error: Error) => CopyIncompleteFactsSchema.parse((error as SecretCloneError).facts);
+
+describe('a copy that stops part-way carries its facts beside the sentence', () => {
+  it('names what was filed, what is held and what is not, as fields a screen can draw', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error)).deepEqual({
+      accounts: { filed: ['GITHUB', 'GOOGLE'], notConfirmed: [], skipped: [] },
+      secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
+    });
+  });
+
+  it('says a secret IS held when the error arrived after the new file was in place', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('after');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error).secrets).deepEqual({ held: ['API_KEY'], notHeld: [], notConfirmed: [] });
+  });
+
+  it('names the secrets as not confirmed when they cannot be read back either', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before', true);
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error).secrets).deepEqual({ held: [], notHeld: [], notConfirmed: ['API_KEY'] });
+  });
+
+  it('names the accounts as not confirmed, and the secrets as not filed, when the accounts write ended in an error', async () => {
+    const w = await world({ accountsWriteDisk: true });
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    should(factsOf(error)).deepEqual({
+      accounts: { filed: [], notConfirmed: ['GITHUB', 'GOOGLE'], skipped: [] },
+      secrets: { held: [], notHeld: ['API_KEY'], notConfirmed: [] },
+    });
+  });
+
+  it('holds no disk error text, no path and no value', async () => {
+    const w = await world();
+    const { offer, bundle } = await bundleOf(w);
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    holdsNoPathOrValue(JSON.stringify((error as SecretCloneError).facts));
+  });
+});
+
+describe('the facts are never cut: a copy at its largest names every secret', () => {
+  it('carries every name of the largest copy this machine takes (255: it already holds one of 256), unshortened', async () => {
+    const w = await world();
+    const every = Array.from({ length: 254 }, (_, index) => `BULK_SECRET_${String(index).padStart(3, '0')}`);
+    for (const name of every) await w.source.directory.put(name as never, VALUE);
+    const all = ['API_KEY', ...every];
+    const offer = await w.target.imports.open({
+      sourceDaemonId: sourceIdentity.daemonId as DaemonId,
+      names: named(...all),
+    });
+    const { bundle } = await w.source.exports.seal(offer.importId, { offer, names: named(...all), accounts: ASK });
+    w.disk.failWrite('before');
+    const error = await failure(w.target.imports.complete(offer.importId, bundle));
+    const facts = factsOf(error);
+    should(facts.secrets.notHeld).have.length(255);
+    should(new Set(facts.secrets.notHeld).size).equal(255);
+    // The sentence names the same 255: neither is shortened.
+    should(error.message).containEql(`Secrets not held: ${all.join(', ')}.`);
   });
 });

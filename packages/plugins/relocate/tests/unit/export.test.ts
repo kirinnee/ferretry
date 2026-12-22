@@ -3,6 +3,9 @@ import { MOVES, STAYS } from '../../contract/index.ts';
 import { CONVERSATION, FERRET, HISTORY, NEVER_LISTED, SESSION_FILES } from '../support/fake-ferrets.ts';
 import { openBundle } from '../support/open-bundle.ts';
 import { world } from '../support/world.ts';
+import { runOnMemoryGit } from '../support/memory-git.ts';
+
+runOnMemoryGit();
 
 /** Exports once and opens the bundle with the target's own one-time key, as the target would. */
 async function exported(options: Parameters<typeof world>[0] = {}) {
