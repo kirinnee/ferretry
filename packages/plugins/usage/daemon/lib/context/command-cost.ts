@@ -362,10 +362,22 @@ export function resultSeen(
     }
   }
   if (call?.group !== undefined) {
-    g ??= call.group;
     state.awaiting[call.group] = Math.max(0, (state.awaiting[call.group] as number) - 1);
-    if (mine.length > 0 && !event.isError) openRun(state, call.group, call.at ?? null, mine, mineFailed);
-    else endRun(state, call.group, call.at ?? null, cut ? null : end, event.isError || mineFailed);
+    // A session already open that comes back in a call which polled nothing (write_stdin with the session in a variable) is the
+    // same command going on. Only `session:` handles: a `cell:` number starts again after a restart and is a new command.
+    const again = call.polls === undefined ? mine.filter(h => h.startsWith('session:') && openAt(state, h) >= 0) : [];
+    const known = again.length === 0 ? undefined : runOf(state, again[0] as string);
+    const rest = again.length === 0 ? mine : mine.filter(h => !again.includes(h));
+    if (known !== undefined && rest.length === 0 && !event.isError) {
+      // It is no run (take back the one counted at its start): its output is the output of the command it carried on.
+      statsOf(state, call.group).runs -= 1;
+      g = known.g;
+      if (mineFailed) known.failed = true;
+    } else {
+      g ??= call.group;
+      if (rest.length > 0 && !event.isError) openRun(state, call.group, call.at ?? null, rest, mineFailed);
+      else endRun(state, call.group, call.at ?? null, cut ? null : end, event.isError || mineFailed);
+    }
   }
   if (g !== undefined) state.fresh[g] = (state.fresh[g] as number) + tokens;
 }
