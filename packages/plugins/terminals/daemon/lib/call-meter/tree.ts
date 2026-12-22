@@ -92,7 +92,8 @@ function stackOf(rec: Leader, words: readonly CallWord[]): Stack {
  * every process in it, in ticks), which the caller keeps as the leader's CPU beside the sum the stacks hold.
  */
 export function foldTree(rec: Leader, top: P, look: Look, kids: ReadonlyMap<number, readonly P[]>): number {
-  const book = (rec.book ??= newBook());
+  rec.book ??= newBook();
+  const book = rec.book;
   const nodes: { p: P; words: readonly CallWord[]; young: boolean; word: CallWord }[] = [];
   const queue: { p: P; words: readonly CallWord[]; word: CallWord }[] = [{ p: top, words: [], word: 'other' }];
   while (queue.length > 0) {
