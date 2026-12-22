@@ -11,7 +11,14 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 setDefaultTimeout(120_000);
@@ -76,10 +83,24 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 1400, phone: true },
   { name: '1280', width: 1_280, height: 1000, phone: false },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x scheme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value === 'dark' ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
 for (const look of LOOKS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const scheme of valuesFor(viewport))
       describe(`sign-in tree: ${look.name} ${viewport.name} ${scheme}`, () => {
         it('draws the tree root first, with status and elsewhere, and fits', async () => {
           const context = await browser.newContext({
@@ -121,7 +142,7 @@ for (const look of LOOKS)
             );
             expect(await page.locator('[data-sign-in-tree="deep"] [data-sign-in-node]').count()).toBe(9);
             expect(await page.locator('[data-identity-accounts="agent"]').textContent()).toContain('None noticed yet');
-            await page.waitForTimeout(300);
+            await settled(page);
             if (shotsDir !== '')
               await page.screenshot({
                 path: join(shotsDir, `${look.name}-${viewport.name}-${scheme}.png`),

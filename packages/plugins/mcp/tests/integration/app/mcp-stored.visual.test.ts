@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -57,6 +57,20 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 900, phone: true },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['studio-light', 'studio-dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
 /** What every picture must hold: the theme's page, nothing off the side, full-size controls. */
 const checkScreen = async (tab: Page): Promise<void> => {
@@ -82,8 +96,8 @@ const checkScreen = async (tab: Page): Promise<void> => {
 };
 
 describe('Settings › MCP servers: stored, not on', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`always loads a server's tools where the harness can, and names the one that cannot (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -109,7 +123,7 @@ describe('Settings › MCP servers: stored, not on', () => {
             (await pin.evaluate(node => node.parentElement?.getBoundingClientRect().height)) ?? 0,
           ).toBeGreaterThanOrEqual(44);
           await rows.first().scrollIntoViewIfNeeded();
-          await tab.waitForTimeout(300);
+          await settled(tab);
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-5-always-off.png`) });
 
@@ -120,7 +134,7 @@ describe('Settings › MCP servers: stored, not on', () => {
               false,
           );
           expect(await pin.isChecked()).toBe(true);
-          await tab.waitForTimeout(300);
+          await settled(tab);
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-6-always-on.png`) });
@@ -129,8 +143,8 @@ describe('Settings › MCP servers: stored, not on', () => {
         }
       });
 
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`shows it, asks who, and says when (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -150,7 +164,7 @@ describe('Settings › MCP servers: stored, not on', () => {
         try {
           await tab.goto(`${origin}/?theme=${theme}`);
           await tab.locator('[data-mcp-stored-row="issue-tracker"]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(400);
+          await settled(tab);
           await shot('1-stored');
 
           await tab.locator('[data-mcp-turn-on="issue-tracker"]').click();
@@ -160,7 +174,7 @@ describe('Settings › MCP servers: stored, not on', () => {
           await row.getByText('work', { exact: true }).click();
           expect(await row.getByRole('radio', { name: 'Some profiles' }).getAttribute('aria-checked')).toBe('true');
           // The switch fades to its new side: the picture is of where it lands.
-          await tab.waitForTimeout(400);
+          await settled(tab);
           await shot('2-who');
 
           await row.getByText('Every ferret').click();
@@ -173,7 +187,7 @@ describe('Settings › MCP servers: stored, not on', () => {
 
           await tab.goto(`${origin}/?theme=${theme}&stored=issue-tracker`);
           await tab.locator('[data-mcp-stored-row="issue-tracker"][data-linked]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(400);
+          await settled(tab);
           expect(await tab.locator('[data-mcp-stored] code').count()).toBe(0);
           await shot('4-linked');
         } finally {

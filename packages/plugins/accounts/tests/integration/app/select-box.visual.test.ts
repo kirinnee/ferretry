@@ -263,7 +263,7 @@ for (const variant of VARIANTS)
         await tab.waitForSelector('[role=listbox]', { state: 'detached' });
         expect(await tab.textContent(FORM_VIA)).toContain('GitHub (work)');
         await hit(tab, variant, `${FORM} [data-accounts-method-save]`);
-        await tab.waitForTimeout(200);
+        await settled(tab);
         expect(signInWrites, 'one save, with the picked account id').toEqual([
           { id: 'SIGNIN_1', body: { method: { kind: 'sso', name: 'Google', via: 'ACCOUNT_3' } } },
         ]);

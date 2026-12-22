@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -251,7 +251,7 @@ describe('r11 O11: the first-run Layout page', () => {
         );
         expect(dockRunning, 'the dock moves when Words is picked').toBeGreaterThan(0);
         const dockMs = await demoSettles(tab);
-        await tab.waitForTimeout(700); // longer than any of the demo's own animations: a repeat would show here
+        await settled(tab); // longer than any of the demo's own animations: a repeat would show here
         const dockEvents = await tab.evaluate(() => window.__demoEvents);
         expect(
           dockEvents.filter(event => event.startsWith('animationstart:fy-lstep-rise')),
@@ -284,7 +284,7 @@ describe('r11 O11: the first-run Layout page', () => {
         );
         expect(rowsRunning, 'the rows move when Compact is picked').toBeGreaterThan(0);
         const rowsMs = await demoSettles(tab);
-        await tab.waitForTimeout(700);
+        await settled(tab);
         const rowEvents = await tab.evaluate(() => window.__demoEvents);
         const rowCount = await tab.locator('[data-step-demo] .fy-lstep-demo__row').count();
         expect(
@@ -312,7 +312,7 @@ describe('r11 O11: the first-run Layout page', () => {
         expect(await tab.evaluate(() => window.__writes), 'a click writes nothing').toEqual([]);
         await tab.locator('[data-step-next]').click();
         await tab.waitForFunction(() => window.__writes.length >= 2);
-        await tab.waitForTimeout(150);
+        await settled(tab);
         expect(await tab.evaluate(() => window.__writes), 'Next writes each changed answer once').toEqual([
           'nav.labels=words',
           'density=compact',
@@ -334,7 +334,7 @@ describe('r11 O11: the first-run Layout page', () => {
       await tab.locator('[data-choice="words"]').click();
       await tab.locator('[data-choice="icons"]').click();
       await tab.locator('[data-step-next]').click();
-      await tab.waitForTimeout(200);
+      await settled(tab);
       expect(await tab.evaluate(() => window.__writes)).toEqual([]);
     } finally {
       await close();

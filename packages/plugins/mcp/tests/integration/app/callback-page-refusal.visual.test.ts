@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -54,37 +54,43 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 900, phone: true },
 ] as const;
 
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
+  ),
+);
+
 describe('MCP callback page: the provider refused the app address and no sheet answers', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`says to use the paste method on the page itself (${viewport.name}, ${scheme})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: viewport.phone ? 2 : 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          colorScheme: scheme,
-        });
-        const tab = await context.newPage();
-        try {
-          await tab.goto(
-            `${server?.url.origin ?? ''}/oauth/mcp-callback/1595b87d44f2e151?error=unauthorized_client&error_description=${SECRET}&state=${SECRET}`,
-          );
-          await tab.waitForFunction(expected => document.getElementById('message')?.textContent === expected, SAYS, {
-            timeout: 12_000,
-          });
-          const body = await tab.locator('body').innerText();
-          expect(body).not.toContain(SECRET);
-          expect(tab.url()).not.toContain(SECRET);
-          expect(await tab.locator('#copy').isVisible()).toBe(false);
-          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          if (shotsDir !== '')
-            await tab.screenshot({
-              path: join(shotsDir, `${viewport.name}-${scheme}-callback-page.png`),
-              fullPage: true,
-            });
-        } finally {
-          await context.close();
-        }
+  for (const { viewport, scheme } of CELLS)
+    it(`says to use the paste method on the page itself (${viewport.name}, ${scheme})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: viewport.phone ? 2 : 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        colorScheme: scheme,
       });
+      const tab = await context.newPage();
+      try {
+        await tab.goto(
+          `${server?.url.origin ?? ''}/oauth/mcp-callback/1595b87d44f2e151?error=unauthorized_client&error_description=${SECRET}&state=${SECRET}`,
+        );
+        await tab.waitForFunction(expected => document.getElementById('message')?.textContent === expected, SAYS, {
+          timeout: 12_000,
+        });
+        const body = await tab.locator('body').innerText();
+        expect(body).not.toContain(SECRET);
+        expect(tab.url()).not.toContain(SECRET);
+        expect(await tab.locator('#copy').isVisible()).toBe(false);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '')
+          await tab.screenshot({
+            path: join(shotsDir, `${viewport.name}-${scheme}-callback-page.png`),
+            fullPage: true,
+          });
+      } finally {
+        await context.close();
+      }
+    });
 });

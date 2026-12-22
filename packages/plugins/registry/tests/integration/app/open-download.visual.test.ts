@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 let directory = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -40,89 +40,90 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { recursive: true, force: true });
 });
 
-for (const width of [390, 1280])
-  for (const mode of ['light', 'dark'] as const)
-    for (const scene of [
-      'unpaired',
-      'ready',
-      'review',
-      'gone',
-      'two-machines',
-      'skill-review',
-      'no-permission',
-      'rate-limited',
-      'review-button',
-    ]) {
-      test(`open download ${scene} (${width}, ${mode})`, async () => {
-        const origin = server?.url.origin;
-        if (origin === undefined) throw Error('no scene server');
-        const context = await browser.newContext({
-          viewport: { width, height: width === 390 ? 844 : 900 },
-          colorScheme: mode,
-          timezoneId: 'America/Los_Angeles',
-          reducedMotion: 'reduce',
-          hasTouch: width === 390,
-          isMobile: width === 390,
-        });
-        try {
-          await context.route('**/*', route =>
-            new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-          );
-          const page = await context.newPage();
-          const errors: string[] = [];
-          page.on('pageerror', error => errors.push(error.message));
-          await page.goto(`${origin}/?case=${scene}&mode=${mode}`);
-          if (scene === 'skill-review') {
-            await page.getByRole('combobox', { name: 'Install into', exact: true }).click();
-            await page.getByRole('option', { name: 'A project', exact: true }).click();
-            await page.getByRole('combobox', { name: 'Project', exact: true }).click();
-            await page.getByRole('option', { name: 'Design', exact: true }).click();
-            await page.getByRole('combobox', { name: 'For which agent', exact: true }).click();
-            await page.getByRole('option', { name: 'Claude', exact: true }).click();
-            await page.locator('[data-public-review]').click();
-          }
-          if (['review', 'skill-review', 'review-button'].includes(scene))
-            await page.waitForSelector('[data-registry-confirm]');
-          else if (scene === 'gone')
-            await page.getByRole('heading', { name: 'This link no longer works', exact: true }).waitFor();
-          else await page.getByText('Opens once.', { exact: false }).waitFor();
-          if (['ready', 'two-machines', 'no-permission', 'rate-limited'].includes(scene)) {
-            await page.getByRole('button', { name: 'Choose a machine', exact: true }).click();
-            if (scene === 'two-machines')
-              await page.getByRole('button', { name: 'Studio desktop', exact: true }).waitFor();
-            else if (scene === 'no-permission')
-              await page
-                .getByText(
-                  'This device may not install here. The link has not been used. Open it on a device that may.',
-                  { exact: true },
-                )
-                .waitFor();
-            else {
-              await page.getByRole('button', { name: 'Open copy', exact: true }).waitFor();
-              if (scene === 'rate-limited') {
-                await page.getByRole('button', { name: 'Open copy', exact: true }).click();
-                await page.getByText('The link has not been used. Try again in 17 seconds.', { exact: true }).waitFor();
-              }
+const GRID = [390, 1280].flatMap(width => (['light', 'dark'] as const).map(mode => ({ width, mode })));
+// Every scene runs; the width x scheme grid is sampled (phone-light, desktop-dark) unless FY_VISUAL_GRID=full.
+const CELLS = cells(GRID);
+for (const { width, mode } of CELLS)
+  for (const scene of [
+    'unpaired',
+    'ready',
+    'review',
+    'gone',
+    'two-machines',
+    'skill-review',
+    'no-permission',
+    'rate-limited',
+    'review-button',
+  ]) {
+    test(`open download ${scene} (${width}, ${mode})`, async () => {
+      const origin = server?.url.origin;
+      if (origin === undefined) throw Error('no scene server');
+      const context = await browser.newContext({
+        viewport: { width, height: width === 390 ? 844 : 900 },
+        colorScheme: mode,
+        timezoneId: 'America/Los_Angeles',
+        reducedMotion: 'reduce',
+        hasTouch: width === 390,
+        isMobile: width === 390,
+      });
+      try {
+        await context.route('**/*', route =>
+          new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+        );
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.goto(`${origin}/?case=${scene}&mode=${mode}`);
+        if (scene === 'skill-review') {
+          await page.getByRole('combobox', { name: 'Install into', exact: true }).click();
+          await page.getByRole('option', { name: 'A project', exact: true }).click();
+          await page.getByRole('combobox', { name: 'Project', exact: true }).click();
+          await page.getByRole('option', { name: 'Design', exact: true }).click();
+          await page.getByRole('combobox', { name: 'For which agent', exact: true }).click();
+          await page.getByRole('option', { name: 'Claude', exact: true }).click();
+          await page.locator('[data-public-review]').click();
+        }
+        if (['review', 'skill-review', 'review-button'].includes(scene))
+          await page.waitForSelector('[data-registry-confirm]');
+        else if (scene === 'gone')
+          await page.getByRole('heading', { name: 'This link no longer works', exact: true }).waitFor();
+        else await page.getByText('Opens once.', { exact: false }).waitFor();
+        if (['ready', 'two-machines', 'no-permission', 'rate-limited'].includes(scene)) {
+          await page.getByRole('button', { name: 'Choose a machine', exact: true }).click();
+          if (scene === 'two-machines')
+            await page.getByRole('button', { name: 'Studio desktop', exact: true }).waitFor();
+          else if (scene === 'no-permission')
+            await page
+              .getByText(
+                'This device may not install here. The link has not been used. Open it on a device that may.',
+                { exact: true },
+              )
+              .waitFor();
+          else {
+            await page.getByRole('button', { name: 'Open copy', exact: true }).waitFor();
+            if (scene === 'rate-limited') {
+              await page.getByRole('button', { name: 'Open copy', exact: true }).click();
+              await page.getByText('The link has not been used. Try again in 17 seconds.', { exact: true }).waitFor();
             }
           }
-          if (scene === 'review-button') await page.locator('[data-registry-install]').scrollIntoViewIfNeeded();
-          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-          expect(await page.locator('body').textContent()).not.toContain('A'.repeat(43));
-          expect(await page.locator('body').textContent()).not.toContain('fy_daemon_');
-          if (scene === 'review' || scene === 'review-button') {
-            expect(await page.locator('body').textContent()).toContain('First time you install from this signer.');
-            expect(await page.locator('body').textContent()).toContain('Review ends at');
-            expect(await page.locator('body').textContent()).toContain('switched off');
-          }
-          for (const button of await page.locator('button:visible').all()) {
-            const box = await button.boundingBox();
-            expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-          }
-          expect(errors).toEqual([]);
-          if (shots !== '')
-            await page.screenshot({ path: join(shots, `${scene}-${width}-${mode}.png`), fullPage: true });
-        } finally {
-          await context.close();
         }
-      });
-    }
+        if (scene === 'review-button') await page.locator('[data-registry-install]').scrollIntoViewIfNeeded();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        expect(await page.locator('body').textContent()).not.toContain('A'.repeat(43));
+        expect(await page.locator('body').textContent()).not.toContain('fy_daemon_');
+        if (scene === 'review' || scene === 'review-button') {
+          expect(await page.locator('body').textContent()).toContain('First time you install from this signer.');
+          expect(await page.locator('body').textContent()).toContain('Review ends at');
+          expect(await page.locator('body').textContent()).toContain('switched off');
+        }
+        for (const button of await page.locator('button:visible').all()) {
+          const box = await button.boundingBox();
+          expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+        }
+        expect(errors).toEqual([]);
+        if (shots !== '') await page.screenshot({ path: join(shots, `${scene}-${width}-${mode}.png`), fullPage: true });
+      } finally {
+        await context.close();
+      }
+    });
+  }

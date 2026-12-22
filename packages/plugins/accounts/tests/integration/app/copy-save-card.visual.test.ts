@@ -16,7 +16,14 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
@@ -64,6 +71,20 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
   { name: '1280', width: 1_280, height: 800, phone: false },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x scheme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value === 'dark' ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 /** Each state: whether the picker, the new-name box and the replace line show. */
 const STATES = [
   { name: 'suggested', picker: true, name_box: false, replaces: false },
@@ -72,8 +93,8 @@ const STATES = [
   { name: 'bare', picker: false, name_box: false, replaces: false },
 ] as const;
 
-for (const viewport of VIEWPORTS) {
-  for (const scheme of ['light', 'dark'] as const) {
+for (const viewport of VIEWPORTS_RUN) {
+  for (const scheme of valuesFor(viewport)) {
     describe(`copy-save card: ${viewport.name} ${scheme}`, () => {
       for (const state of STATES) {
         it(state.name, async () => {
@@ -94,7 +115,7 @@ for (const viewport of VIEWPORTS) {
             await page.goto(`${origin}/?theme=studio-${scheme}&state=${state.name}`);
             await page.waitForSelector('[data-copy-save-field]');
             await page.evaluate(async () => await document.fonts.ready);
-            await page.waitForTimeout(300);
+            await settled(page);
             if (shotsDir !== '')
               await page.screenshot({
                 path: join(shotsDir, `${viewport.name}-${scheme}-${state.name}.png`),

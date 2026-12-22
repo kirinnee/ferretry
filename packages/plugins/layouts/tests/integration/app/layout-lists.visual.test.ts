@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Locator } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(30_000);
 
@@ -106,7 +106,7 @@ describe('the layout lists', () => {
         for (let step = 1; step <= 6; step += 1) await tab.mouse.move(x, y + step * 18);
         expect(await list.locator('li[data-state="held"]').count(), 'one row is held').toBe(1);
         // The rows that made way slide for 150 ms: the frame is taken once they have arrived.
-        await tab.waitForTimeout(350);
+        await settled(tab);
         if (shotsDir !== '') {
           // The held chip follows the pointer below the list, so the frame is the list and the room under it.
           const frame = await list.boundingBox();
@@ -125,7 +125,7 @@ describe('the layout lists', () => {
         expect(after).not.toEqual(before);
         expect([...after].sort()).toEqual([...before].sort());
         expect(await list.locator('li[data-state="held"]').count()).toBe(0);
-        await tab.waitForTimeout(350);
+        await settled(tab);
         if (shotsDir !== '') await list.screenshot({ path: join(shotsDir, `${variant.name}-dropped.png`) });
         await tab.setViewportSize({ width: variant.width, height: 6_000 });
         await tab.evaluate(() => window.scrollTo(0, 0));
@@ -133,7 +133,7 @@ describe('the layout lists', () => {
         // Device first: the rows above are this device's own; "Use on all my devices" is an explicit button under them.
         await tab.locator('[data-layout-scope="device"]').waitFor();
         await tab.getByRole('button', { name: 'Use on all my devices' }).waitFor();
-        await tab.waitForTimeout(350);
+        await settled(tab);
         expect(await tab.locator('[role="radiogroup"][aria-label="Navigation"]').count(), 'one set of rows').toBe(1);
         if (shotsDir !== '')
           await tab.screenshot({ path: join(shotsDir, `${variant.name}-device.png`), fullPage: true });

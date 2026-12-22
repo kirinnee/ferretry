@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
@@ -64,6 +64,20 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 const THEMES = ['light', 'dark'] as const;
 
 const openScene = async (
@@ -121,7 +135,7 @@ const callsOf = async (tab: Page): Promise<readonly Call[]> =>
 
 const snap = async (tab: Page, name: string): Promise<void> => {
   if (shotsDir === '') return;
-  await tab.waitForTimeout(450);
+  await settled(tab);
   await tab.screenshot({ animations: 'disabled', path: join(shotsDir, `${name}.png`) });
 };
 
@@ -129,8 +143,8 @@ const SECURITY = `cat_${'d'.repeat(22)}`;
 const SKILL_SOURCE = { kind: 'skill', skill: '/home/k/.claude/skills/pdf-tools/SKILL.md' };
 
 describe('the registries pick from lists with the app’s select box', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`add to a registry: open, type, pick, Preview, Add sends the exact requests (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await openScene('add', viewport, theme);
         try {
@@ -185,8 +199,8 @@ describe('the registries pick from lists with the app’s select box', () => {
         }
       });
 
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`the invite's expiry: seven options, no scroll bar, search only on a phone; Confirm mints with the pick (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await openScene('share', viewport, theme);
         try {

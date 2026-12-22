@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -85,7 +85,7 @@ describe('the layout page groups', () => {
       try {
         await tab.goto(`${server?.url.origin}/?theme=studio-${variant.scheme}`);
         await tab.locator('[data-layout-settings]').waitFor();
-        await tab.waitForTimeout(400);
+        await settled(tab);
         const gaps = await tab.evaluate(() => {
           const groups = [...document.querySelectorAll('.fy-lr-group')].map(group => group.getBoundingClientRect());
           return groups.slice(1).map((box, index) => Math.round(box.top - (groups[index]?.bottom ?? 0)));
@@ -119,7 +119,7 @@ describe('the layout page groups', () => {
         const box = tab.locator('[role="combobox"][aria-label="Layout"]');
         await box.scrollIntoViewIfNeeded();
         await box.click();
-        await tab.waitForTimeout(600);
+        await settled(tab);
         const open = await tab.evaluate(() => {
           const panel = document.querySelector('[role="dialog"], [data-select-popover]') as HTMLElement | null;
           const list = panel?.getBoundingClientRect();

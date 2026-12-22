@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -177,27 +177,29 @@ const SCENES: readonly Scene[] = [
   },
 ];
 
+const GRID = [390, 1280].flatMap(width => (['light', 'dark'] as const).map(mode => ({ width, mode })));
+// Every scene runs; the width x scheme grid is sampled (phone-light, desktop-dark) unless FY_VISUAL_GRID=full.
+const CELLS = cells(GRID);
 describe('pulled items in a browser', () => {
   for (const one of SCENES)
-    for (const width of [390, 1280])
-      for (const mode of ['light', 'dark'] as const)
-        it(`${one.name}: ${width}px ${mode}`, async () => {
-          const context = await browser.newContext({
-            viewport: { width, height: 900 },
-            timezoneId: 'America/Los_Angeles',
-            locale: 'en-US',
-            colorScheme: mode,
-            reducedMotion: 'reduce',
-          });
-          try {
-            const tab = await context.newPage();
-            await tab.goto(`${server?.url.origin}/?scene=${one.scene}&mode=${mode}`);
-            await one.run(tab);
-            if (shots !== '')
-              await tab.screenshot({ path: join(shots, `${one.name}-${width}-${mode}.png`), fullPage: true });
-            expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-          } finally {
-            await context.close();
-          }
-        }, 60_000);
+    for (const { width, mode } of CELLS)
+      it(`${one.name}: ${width}px ${mode}`, async () => {
+        const context = await browser.newContext({
+          viewport: { width, height: 900 },
+          timezoneId: 'America/Los_Angeles',
+          locale: 'en-US',
+          colorScheme: mode,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const tab = await context.newPage();
+          await tab.goto(`${server?.url.origin}/?scene=${one.scene}&mode=${mode}`);
+          await one.run(tab);
+          if (shots !== '')
+            await tab.screenshot({ path: join(shots, `${one.name}-${width}-${mode}.png`), fullPage: true });
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        } finally {
+          await context.close();
+        }
+      }, 60_000);
 });

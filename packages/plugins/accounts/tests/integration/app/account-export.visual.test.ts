@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -58,9 +64,23 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x scheme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value === 'dark' ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
-for (const viewport of VIEWPORTS)
-  for (const scheme of ['light', 'dark'] as const)
+for (const viewport of VIEWPORTS_RUN)
+  for (const scheme of valuesFor(viewport))
     describe(`account export: ${viewport.name} ${scheme}`, () => {
       it('confirms, reveals and hides within the screen at both sizes', async () => {
         const context = await browser.newContext({

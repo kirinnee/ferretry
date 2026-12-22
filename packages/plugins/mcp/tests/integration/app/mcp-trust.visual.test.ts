@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -57,10 +57,24 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 900, phone: false },
   { name: '390', width: 390, height: 900, phone: true },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['studio-light', 'studio-dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
 describe('Repository trust (REG-W1c)', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       for (const view of ['ask', 'ask-org', 'settings'] as const)
         it(`${view === 'ask' ? 'the ask names the three scopes' : view === 'ask-org' ? 'an organization-covered repository offers this repository only, and a file-running server says it is good only here' : 'the list shows each approval’s scope'} (${viewport.name}, ${theme})`, async () => {
           const context = await browser.newContext({
@@ -112,7 +126,7 @@ describe('Repository trust (REG-W1c)', () => {
               expect(await tab.locator('[data-mcp-trust-state]').innerText()).toContain('Waiting for your confirm');
               expect(await tab.locator('[data-mcp-trust-place-only]').innerText()).toContain('serve-local');
             }
-            await tab.waitForTimeout(300);
+            await settled(tab);
             expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
             if (viewport.phone)
               for (const height of await tab

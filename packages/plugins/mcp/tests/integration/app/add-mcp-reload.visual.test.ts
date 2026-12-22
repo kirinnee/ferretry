@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_ADD_MCP_RELOAD_SHOTS_DIR ?? '';
@@ -141,7 +141,7 @@ describe('Add MCP server: the login preview speaks in names (L231a)', () => {
         await tab.getByRole('textbox', { name: 'Name' }).fill('sentry');
         await tab.getByRole('textbox', { name: 'Command' }).fill('npx -y @example/mcp-server');
         await tab.waitForSelector('[data-add-mcp-preview="login"]');
-        await tab.waitForTimeout(300);
+        await settled(tab);
         const preview = (await tab.locator('[data-add-mcp-preview="login"]').innerText()).replaceAll('\n', ' ');
         expect(preview).toContain('Your Claude setup');
         expect(preview).toContain('Claude · signed in on this machine');

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 setDefaultTimeout(60_000);
@@ -59,10 +59,24 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
 describe('the Logins list: a long login name never runs under the switch', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of valuesFor(viewport)) {
       it(`keeps the name clear of the switch and Open (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -78,7 +92,7 @@ describe('the Logins list: a long login name never runs under the switch', () =>
         try {
           await tab.goto(`${origin}/?theme=${theme}&long=1`);
           await tab.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
-          await tab.waitForTimeout(200);
+          await settled(tab);
           expect(await tab.locator('[data-login-card-wrap]').count()).toBe(5);
           // The name's text, measured line by line, never meets the card's controls (switch, On and Open).
           const overlaps = await tab.evaluate(() =>
@@ -112,12 +126,29 @@ describe('the Logins list: a long login name never runs under the switch', () =>
   }
 });
 
+const RENEWAL_VIEWPORTS = [
+  { name: '1280', width: 1_280, height: 900, phone: false },
+  { name: '390', width: 390, height: 844, phone: true },
+] as const;
+const RENEWAL_SAMPLED = cells(
+  RENEWAL_VIEWPORTS.flatMap(viewport =>
+    THEMES.map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const RENEWAL_VIEWPORTS_RUN = RENEWAL_VIEWPORTS.filter(viewport =>
+  RENEWAL_SAMPLED.some(cell => cell.viewport === viewport),
+);
+const renewalThemesFor = (viewport: (typeof RENEWAL_VIEWPORTS)[number]) =>
+  RENEWAL_SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
+
 describe('the refresher’s renewal line on a card', () => {
-  for (const viewport of [
-    { name: '1280', width: 1_280, height: 900, phone: false },
-    { name: '390', width: 390, height: 844, phone: true },
-  ] as const) {
-    for (const theme of THEMES) {
+  for (const viewport of RENEWAL_VIEWPORTS_RUN) {
+    for (const theme of renewalThemesFor(viewport)) {
       it(`shows the next renewal and the last result inside its card, nothing clipped or overflowing (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -160,8 +191,8 @@ describe('the refresher’s renewal line on a card', () => {
 });
 
 describe('L277: a login name reads in the body font and breaks only at a word break', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of valuesFor(viewport)) {
       it(`names are not monospace and no line breaks inside a word (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -177,7 +208,7 @@ describe('L277: a login name reads in the body font and breaks only at a word br
         try {
           await tab.goto(`${origin}/?theme=${theme}&long=1`);
           await tab.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
-          await tab.waitForTimeout(200);
+          await settled(tab);
           const facts = await tab.evaluate(() => {
             const body = getComputedStyle(document.body).fontFamily;
             return Array.from(document.querySelectorAll('[data-login-card-wrap]')).map(card => {
@@ -222,8 +253,8 @@ describe('L277: a login name reads in the body font and breaks only at a word br
 });
 
 describe('the Logins list: each card has its switch and its Remove', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of valuesFor(viewport)) {
       it(`shows them, inside the card and clear of the text (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -239,7 +270,7 @@ describe('the Logins list: each card has its switch and its Remove', () => {
         try {
           await tab.goto(`${origin}/?theme=${theme}`);
           await tab.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
-          await tab.waitForTimeout(200);
+          await settled(tab);
           const cards = await tab.locator('[data-login-card-wrap]').count();
           expect(cards).toBe(3);
           expect(await tab.locator('[data-login-switch]').count()).toBe(3);
@@ -264,7 +295,7 @@ describe('the Logins list: each card has its switch and its Remove', () => {
 
           await tab.locator('[data-login-card-remove="claude-personal"]').click();
           await tab.locator('[data-login-remove]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(200);
+          await settled(tab);
           expect(await tab.locator('[data-login-remove]').textContent()).toContain('saved sign-in stays');
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-remove.png`) });
         } finally {
@@ -276,8 +307,8 @@ describe('the Logins list: each card has its switch and its Remove', () => {
 });
 
 describe('the Logins list names every login in words, never by its stored id (Q8a)', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of valuesFor(viewport)) {
       it(`shows plain names and keeps ids off the cards (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -293,7 +324,7 @@ describe('the Logins list names every login in words, never by its stored id (Q8
         try {
           await tab.goto(`${origin}/?theme=${theme}&names=1`);
           await tab.locator('[data-login-card-wrap]').first().waitFor({ state: 'visible' });
-          await tab.waitForTimeout(200);
+          await settled(tab);
           const cards = await tab.locator('[data-login-card-wrap]').allInnerTexts();
           expect(cards).toHaveLength(3);
           expect(cards[0]).toContain('Claude · Anthropic API key (qa-fake-key)');
@@ -309,7 +340,7 @@ describe('the Logins list names every login in words, never by its stored id (Q8
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-names-list.png`) });
           await tab.locator('[data-login-row="claude-qa-fake-key"]').click();
           await tab.locator('[data-login-page]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(200);
+          await settled(tab);
           expect(await tab.locator('[data-login-page] h3').textContent()).toBe(
             'Claude · Anthropic API key (qa-fake-key)',
           );

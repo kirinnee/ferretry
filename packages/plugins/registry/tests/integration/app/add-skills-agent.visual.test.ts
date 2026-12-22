@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_G1_SHOTS_DIR ?? '';
@@ -63,61 +63,65 @@ const CASES = ['claude-only', 'both', 'unknown'] as const;
 
 const call = (tab: Page, name: '__open' | '__next'): Promise<unknown> => tab.evaluate(`window.${name}()`);
 
+/** The roundest rounding first: the default run samples phone-light and desktop-dark (FY_VISUAL_GRID=full: every cell). */
+const GRID = SIZES.flatMap(size =>
+  (['light', 'dark'] as const).flatMap(mode =>
+    (['highest', 'default'] as const).map(rounding => ({ ...size, mode, rounding, style: ROUNDING[rounding] })),
+  ),
+);
+const CELLS = cells(GRID, { sample: ['rounding', 'style'] });
+
 describe('the agent an Add skills install is for', () => {
   for (const kind of CASES)
-    for (const { name, width, height, scale } of SIZES)
-      for (const mode of ['light', 'dark'] as const)
-        for (const [rounding, style] of Object.entries(ROUNDING))
-          it(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
-            const context = await browser.newContext({
-              viewport: { width, height },
-              colorScheme: mode,
-              deviceScaleFactor: scale,
-              reducedMotion: 'reduce',
-            });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const tab = await context.newPage();
-              await tab.goto(`${origin}/?style=${style}&mode=${mode}&case=${kind}`);
-              await tab.waitForSelector('[data-add-skills-row]', { timeout: 15_000 });
-              const shot = async (suffix: string): Promise<void> => {
-                if (shotsDir !== '')
-                  await tab.screenshot({
-                    path: join(shotsDir, `add-skills-${kind}-${name}-${mode}-${rounding}${suffix}.png`),
-                  });
-              };
-              const scope = (await tab.locator('[data-add-skills-scope]').textContent()) ?? '';
-              if (kind === 'unknown') {
-                expect(scope).toBe('fake-third is not a harness a registry can install into yet.');
-                expect(await tab.locator('[data-add-skills-install]').first().isDisabled()).toBe(true);
-                await shot('');
-              } else {
-                expect(scope).toContain('Installs into this project');
-                await shot('');
-                await call(tab, '__open');
-                await tab.waitForSelector('[data-shared-install-button]');
-                await call(tab, '__next');
-                await tab.waitForSelector('[data-registry-harness] [role="combobox"]');
-                const shown = (
-                  (await tab.locator('[data-registry-harness] [role="combobox"]').textContent()) ?? ''
-                ).trim();
-                expect(shown).toBe(kind === 'claude-only' ? 'Claude' : 'Choose…');
-                await tab.locator('[data-registry-harness] [role="combobox"]').click();
-                const options = await tab.locator('[role="option"] [data-label]').allTextContents();
-                expect(options.filter(option => option !== 'Choose…')).toEqual(
-                  kind === 'claude-only' ? ['Claude'] : ['Claude', 'Codex'],
-                );
-                // The open list fades in; the shot waits for it to finish.
-                await tab.waitForTimeout(400);
-                await shot('-agent');
-              }
-              // Nothing runs off the page sideways.
-              expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            } finally {
-              await context.close();
-            }
-          }, 60_000);
+    for (const { name, width, height, scale, mode, rounding, style } of CELLS)
+      it(`${kind} (${name}, ${mode}, ${rounding} rounding)`, async () => {
+        const context = await browser.newContext({
+          viewport: { width, height },
+          colorScheme: mode,
+          deviceScaleFactor: scale,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const tab = await context.newPage();
+          await tab.goto(`${origin}/?style=${style}&mode=${mode}&case=${kind}`);
+          await tab.waitForSelector('[data-add-skills-row]', { timeout: 15_000 });
+          const shot = async (suffix: string): Promise<void> => {
+            if (shotsDir !== '')
+              await tab.screenshot({
+                path: join(shotsDir, `add-skills-${kind}-${name}-${mode}-${rounding}${suffix}.png`),
+              });
+          };
+          const scope = (await tab.locator('[data-add-skills-scope]').textContent()) ?? '';
+          if (kind === 'unknown') {
+            expect(scope).toBe('fake-third is not a harness a registry can install into yet.');
+            expect(await tab.locator('[data-add-skills-install]').first().isDisabled()).toBe(true);
+            await shot('');
+          } else {
+            expect(scope).toContain('Installs into this project');
+            await shot('');
+            await call(tab, '__open');
+            await tab.waitForSelector('[data-shared-install-button]');
+            await call(tab, '__next');
+            await tab.waitForSelector('[data-registry-harness] [role="combobox"]');
+            const shown = ((await tab.locator('[data-registry-harness] [role="combobox"]').textContent()) ?? '').trim();
+            expect(shown).toBe(kind === 'claude-only' ? 'Claude' : 'Choose…');
+            await tab.locator('[data-registry-harness] [role="combobox"]').click();
+            const options = await tab.locator('[role="option"] [data-label]').allTextContents();
+            expect(options.filter(option => option !== 'Choose…')).toEqual(
+              kind === 'claude-only' ? ['Claude'] : ['Claude', 'Codex'],
+            );
+            // The open list fades in; the shot waits for it to finish.
+            await settled(tab);
+            await shot('-agent');
+          }
+          // Nothing runs off the page sideways.
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        } finally {
+          await context.close();
+        }
+      }, 60_000);
 });

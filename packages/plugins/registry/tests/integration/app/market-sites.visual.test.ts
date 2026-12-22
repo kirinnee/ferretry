@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const shots = process.env.FY_TEST_MARKET_SITES_SHOTS_DIR ?? '';
 let browser: Browser;
@@ -84,111 +84,109 @@ async function capture(tab: Page, name: string): Promise<void> {
   if (shots !== '') await tab.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
 }
 
+const GRID = [390, 1280].flatMap(width => (['light', 'dark'] as const).map(mode => ({ width, mode })));
+// Every scene runs; the width x scheme grid is sampled (phone-light, desktop-dark) unless FY_VISUAL_GRID=full.
+const CELLS = cells(GRID);
 describe('marketplace site app', () => {
-  for (const width of [390, 1280])
-    for (const mode of ['light', 'dark'] as const)
-      it(`adds and removes, reviews full files, saves or copies (${width}, ${mode})`, async () => {
-        const context = await browser.newContext({
-          viewport: { width, height: width === 390 ? 844 : 900 },
-          colorScheme: mode,
-          isMobile: width === 390,
-          hasTouch: width === 390,
+  for (const { width, mode } of CELLS)
+    it(`adds and removes, reviews full files, saves or copies (${width}, ${mode})`, async () => {
+      const context = await browser.newContext({
+        viewport: { width, height: width === 390 ? 844 : 900 },
+        colorScheme: mode,
+        isMobile: width === 390,
+        hasTouch: width === 390,
+      });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        const name = `${width}-${mode}`;
+        await tab.goto(`${origin}/?mode=${mode}`);
+        await tab.waitForSelector('[data-site-row]');
+        await capture(tab, `${name}-added-sites`);
+        await tab.locator('[data-site-address]').fill('https://refused.example.org');
+        await tab.locator('[data-site-add]').click();
+        await tab.getByRole('alert').waitFor();
+        expect(await tab.locator('[data-site-add]').isDisabled()).toBe(true);
+        await capture(tab, `${name}-add-refused`);
+        await tab.locator('[data-site-address]').fill('https://new.example.org');
+        await tab.locator('[data-site-add]').click();
+        await tab.locator('[data-will-install]').waitFor();
+        await capture(tab, `${name}-will-install`);
+        await tab.locator('[data-site-confirm]').click();
+        await tab.getByText('new.example.org', { exact: true }).waitFor();
+        await tab.locator('[data-site-remove]').first().click();
+        await capture(tab, `${name}-remove`);
+        await tab.locator('[data-site-remove-confirm]').click();
+        await tab.waitForFunction(() => document.querySelectorAll('[data-site-row]').length === 2);
+        await tab.goto(`${origin}/?mode=${mode}&screen=make`);
+        await tab.locator('[data-registry-open]').click();
+        await tab.locator('[data-make-site]').click();
+        await capture(tab, `${name}-namespace`);
+        await tab.locator('[data-site-namespace]').fill('io.modelcontextprotocol.tools');
+        await tab.locator('[data-site-review]').click();
+        expect(await tab.getByRole('alert').textContent()).toContain(
+          'io.modelcontextprotocol is the official registry’s',
+        );
+        await tab.locator('[data-site-namespace]').fill('io.github.kirin');
+        await tab.locator('[data-site-review]').click();
+        await tab.waitForSelector('[data-site-preview]');
+        expect(await tab.locator('[data-site-file]').count()).toBe(4);
+        expect(await tab.locator('[data-site-file]').last().getAttribute('data-site-file')).toBe('.ferretry-site.json');
+        await capture(tab, `${name}-review`);
+        await tab.evaluate(() => {
+          (window as unknown as { __conflict: boolean }).__conflict = true;
         });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          const name = `${width}-${mode}`;
-          await tab.goto(`${origin}/?mode=${mode}`);
-          await tab.waitForSelector('[data-site-row]');
-          await capture(tab, `${name}-added-sites`);
-          await tab.locator('[data-site-address]').fill('https://refused.example.org');
-          await tab.locator('[data-site-add]').click();
-          await tab.getByRole('alert').waitFor();
-          expect(await tab.locator('[data-site-add]').isDisabled()).toBe(true);
-          await capture(tab, `${name}-add-refused`);
-          await tab.locator('[data-site-address]').fill('https://new.example.org');
-          await tab.locator('[data-site-add]').click();
-          await tab.locator('[data-will-install]').waitFor();
-          await capture(tab, `${name}-will-install`);
-          await tab.locator('[data-site-confirm]').click();
-          await tab.getByText('new.example.org', { exact: true }).waitFor();
-          await tab.locator('[data-site-remove]').first().click();
-          await capture(tab, `${name}-remove`);
-          await tab.locator('[data-site-remove-confirm]').click();
-          await tab.waitForFunction(() => document.querySelectorAll('[data-site-row]').length === 2);
-          await tab.goto(`${origin}/?mode=${mode}&screen=make`);
-          await tab.locator('[data-registry-open]').click();
-          await tab.locator('[data-make-site]').click();
-          await capture(tab, `${name}-namespace`);
-          await tab.locator('[data-site-namespace]').fill('io.modelcontextprotocol.tools');
-          await tab.locator('[data-site-review]').click();
-          expect(await tab.getByRole('alert').textContent()).toContain(
-            'io.modelcontextprotocol is the official registry’s',
-          );
-          await tab.locator('[data-site-namespace]').fill('io.github.kirin');
-          await tab.locator('[data-site-review]').click();
-          await tab.waitForSelector('[data-site-preview]');
-          expect(await tab.locator('[data-site-file]').count()).toBe(4);
-          expect(await tab.locator('[data-site-file]').last().getAttribute('data-site-file')).toBe(
-            '.ferretry-site.json',
-          );
-          await capture(tab, `${name}-review`);
-          await tab.evaluate(() => {
-            (window as unknown as { __conflict: boolean }).__conflict = true;
-          });
-          await tab.locator('[data-site-save]').click();
-          await tab.getByRole('alert').waitFor();
-          expect(await tab.locator('[aria-label="Files in the way"]').textContent()).toContain('my-notes.md');
-          await capture(tab, `${name}-folder-refused`);
-          await tab.evaluate(() => {
-            (window as unknown as { __conflict: boolean }).__conflict = false;
-          });
-          await tab.locator('[data-site-save]').click();
-          await tab.getByText('Saved 4 files in market-site', { exact: true }).waitFor();
-          expect(await tab.locator('[data-site-done]').textContent()).toBe('Done');
-          expect(await tab.locator('[data-site-save]').textContent()).toBe('Save again…');
-          expect(
-            await tab.evaluate(() => (window as unknown as { __folderWrites: unknown[] }).__folderWrites.length),
-          ).toBe(4);
-          expect(
-            await tab.evaluate(
-              () =>
-                (window as unknown as { __siteCalls: { path: string }[] }).__siteCalls.filter(
-                  call => call.path === '/v1/registry-site/preview',
-                ).length,
-            ),
-          ).toBe(1);
-          await capture(tab, `${name}-saved`);
-          await tab.goto(`${origin}/?mode=${mode}&screen=make&picker=none`);
-          await tab.locator('[data-registry-open]').click();
-          await tab.locator('[data-make-site]').click();
-          await tab.locator('[data-site-namespace]').fill('io.github.kirin');
-          await tab.locator('[data-site-review]').click();
-          await tab.locator('[data-site-copy]').scrollIntoViewIfNeeded();
-          expect(await tab.locator('[data-site-save]').count()).toBe(0);
-          expect(await tab.locator('a[download]').count()).toBe(0);
-          await tab.locator('[data-site-copy]').click();
-          await tab
-            .getByText('Command copied. Replace <folder> with an empty folder’s path.', { exact: true })
-            .waitFor();
-          expect(await tab.evaluate(() => (window as unknown as { __copied: string[] }).__copied[0])).toContain(
-            'fy registry site',
-          );
-          await capture(tab, `${name}-copy-command`);
-          await tab.goto(`${origin}/?mode=${mode}&screen=find`);
-          await tab.getByText('Weather from a public marketplace site.', { exact: true }).waitFor();
-          await tab.waitForFunction(() => document.querySelector('.opacity-60') === null);
-          expect(await tab.locator('body').textContent()).toContain('market.example.org');
-          await capture(tab, `${name}-find`);
-          await tab.goto(`${origin}/?mode=${mode}&screen=public`);
-          await tab.getByText('market.example.org', { exact: false }).first().waitFor();
-          expect(await tab.getByRole('dialog').textContent()).toContain('Nobody signed this.');
-          await capture(tab, `${name}-public-review`);
-        } finally {
-          await context.close();
-        }
-      }, 90_000);
+        await tab.locator('[data-site-save]').click();
+        await tab.getByRole('alert').waitFor();
+        expect(await tab.locator('[aria-label="Files in the way"]').textContent()).toContain('my-notes.md');
+        await capture(tab, `${name}-folder-refused`);
+        await tab.evaluate(() => {
+          (window as unknown as { __conflict: boolean }).__conflict = false;
+        });
+        await tab.locator('[data-site-save]').click();
+        await tab.getByText('Saved 4 files in market-site', { exact: true }).waitFor();
+        expect(await tab.locator('[data-site-done]').textContent()).toBe('Done');
+        expect(await tab.locator('[data-site-save]').textContent()).toBe('Save again…');
+        expect(
+          await tab.evaluate(() => (window as unknown as { __folderWrites: unknown[] }).__folderWrites.length),
+        ).toBe(4);
+        expect(
+          await tab.evaluate(
+            () =>
+              (window as unknown as { __siteCalls: { path: string }[] }).__siteCalls.filter(
+                call => call.path === '/v1/registry-site/preview',
+              ).length,
+          ),
+        ).toBe(1);
+        await capture(tab, `${name}-saved`);
+        await tab.goto(`${origin}/?mode=${mode}&screen=make&picker=none`);
+        await tab.locator('[data-registry-open]').click();
+        await tab.locator('[data-make-site]').click();
+        await tab.locator('[data-site-namespace]').fill('io.github.kirin');
+        await tab.locator('[data-site-review]').click();
+        await tab.locator('[data-site-copy]').scrollIntoViewIfNeeded();
+        expect(await tab.locator('[data-site-save]').count()).toBe(0);
+        expect(await tab.locator('a[download]').count()).toBe(0);
+        await tab.locator('[data-site-copy]').click();
+        await tab.getByText('Command copied. Replace <folder> with an empty folder’s path.', { exact: true }).waitFor();
+        expect(await tab.evaluate(() => (window as unknown as { __copied: string[] }).__copied[0])).toContain(
+          'fy registry site',
+        );
+        await capture(tab, `${name}-copy-command`);
+        await tab.goto(`${origin}/?mode=${mode}&screen=find`);
+        await tab.getByText('Weather from a public marketplace site.', { exact: true }).waitFor();
+        await tab.waitForFunction(() => document.querySelector('.opacity-60') === null);
+        expect(await tab.locator('body').textContent()).toContain('market.example.org');
+        await capture(tab, `${name}-find`);
+        await tab.goto(`${origin}/?mode=${mode}&screen=public`);
+        await tab.getByText('market.example.org', { exact: false }).first().waitFor();
+        expect(await tab.getByRole('dialog').textContent()).toContain('Nobody signed this.');
+        await capture(tab, `${name}-public-review`);
+      } finally {
+        await context.close();
+      }
+    }, 90_000);
 });

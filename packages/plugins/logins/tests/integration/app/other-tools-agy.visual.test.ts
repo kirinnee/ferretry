@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 setDefaultTimeout(90_000);
@@ -64,41 +64,52 @@ const CASES = [
   { name: 'signed-in', shows: '[data-antigravity-words]' },
 ] as const;
 
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const CELLS = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(theme => ({
+      viewport,
+      theme,
+      width: viewport.width,
+      scheme: theme === 'studio-dark' ? 'dark' : 'light',
+    })),
+  ),
+);
+
 describe('Add a login: the Antigravity tile with its sign-in panel, in a browser', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of THEMES)
-      for (const item of CASES)
-        it(`${item.name} (${viewport.name}, ${theme})`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          try {
-            await tab.goto(`${origin}/?theme=${theme}&case=${item.name}`);
-            // Antigravity is first-class: it is drawn on the page itself, with the "Other tools and API keys" fold left shut.
-            expect(await tab.locator('[data-add-login-more]').getAttribute('open'), 'the fold is shut').toBeNull();
-            const inside = tab.locator(`[data-other-tool="antigravity"] [data-other-tool-sign-in] ${item.shows}`);
-            await inside.first().waitFor({ state: 'visible' });
-            const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-            expect(overflow, 'nothing scrolls sideways').toBeLessThanOrEqual(0);
-            if (item.name === 'signed-in')
-              expect(await tab.locator('[data-antigravity-sign-in="signed-in"]').count()).toBe(1);
-            if (shotsDir !== '')
-              await tab.screenshot({
-                fullPage: true,
-                path: join(shotsDir, `${viewport.name}-${theme}-${item.name}.png`),
-              });
-          } finally {
-            await context.close();
-          }
+  for (const { viewport, theme } of CELLS)
+    for (const item of CASES)
+      it(`${item.name} (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
         });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&case=${item.name}`);
+          // Antigravity is first-class: it is drawn on the page itself, with the "Other tools and API keys" fold left shut.
+          expect(await tab.locator('[data-add-login-more]').getAttribute('open'), 'the fold is shut').toBeNull();
+          const inside = tab.locator(`[data-other-tool="antigravity"] [data-other-tool-sign-in] ${item.shows}`);
+          await inside.first().waitFor({ state: 'visible' });
+          const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+          expect(overflow, 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          if (item.name === 'signed-in')
+            expect(await tab.locator('[data-antigravity-sign-in="signed-in"]').count()).toBe(1);
+          if (shotsDir !== '')
+            await tab.screenshot({
+              fullPage: true,
+              path: join(shotsDir, `${viewport.name}-${theme}-${item.name}.png`),
+            });
+        } finally {
+          await context.close();
+        }
+      });
 
   it('draws no panel when none is placed (the runtime link stays)', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });

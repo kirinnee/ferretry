@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 setDefaultTimeout(60_000);
@@ -65,10 +65,24 @@ const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 const THEMES = ['studio-light', 'studio-dark'] as const;
 
-for (const viewport of VIEWPORTS)
-  for (const theme of THEMES)
+for (const viewport of VIEWPORTS_RUN)
+  for (const theme of valuesFor(viewport))
     describe(`the Codex link sign-in (${viewport.name}, ${theme})`, () => {
       it('is a one-line link, one masked line to paste in, answers on the column, and fits above the footer', async () => {
         const context = await browser.newContext({
@@ -86,7 +100,7 @@ for (const viewport of VIEWPORTS)
         try {
           await tab.goto(`${origin}/?theme=${theme}&case=codex-link&hold=1200`);
           await tab.locator('[data-codex-login-callback]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(500);
+          await settled(tab);
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-codex-sign-in.png`) });
           const facts = await tab.evaluate(() => {

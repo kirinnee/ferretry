@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import { databaseName } from '@ferretry/app';
 import { RegistryInstallPreviewRequestSchema, registryItemReview } from '../../../contract/wire/index.ts';
 import {
@@ -14,6 +14,9 @@ import {
 import { signRegistryManifest } from '../../support/registry-crypto.ts';
 import { crypto, newIdentity, skillItem, mcpItem, signedFile } from '../../unit/app/support/registry-files.ts';
 import { installPreview } from '../../unit/app/support/registry-views.ts';
+
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four (width x scheme). */
+const CELLS = cells([390, 1280].flatMap(width => (['light', 'dark'] as const).map(mode => ({ width, mode }))));
 
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -93,73 +96,72 @@ afterAll(async () => {
 
 describe('signed saved registry copies in a browser', () => {
   for (const surface of ['subscriptions', 'skills'])
-    for (const width of [390, 1280])
-      for (const mode of ['light', 'dark'] as const) {
-        it(`${surface}: ${width}px ${mode}, offline and still verifiable by the installing machine`, async () => {
-          const context = await browser.newContext({
-            viewport: { width, height: 900 },
-            timezoneId: 'America/Los_Angeles',
-            locale: 'en-US',
-            colorScheme: mode,
-            reducedMotion: 'reduce',
-          });
-          try {
-            const tab = await context.newPage();
-            await tab.goto(`${server?.url.origin}/?surface=${surface}&mode=${mode}`);
-            await tab.waitForSelector('[data-saved-copy]');
-            expect(await tab.locator('[data-saved-copy-status]').textContent()).toContain(
-              'kirin-box last answered 3 hours ago',
-            );
-            if (surface === 'subscriptions') {
-              expect(await tab.locator('[data-saved-copy-details] time').count()).toBe(2);
-              expect(await tab.getByText('Needs kirin-box', { exact: true }).count()).toBe(1);
-            } else {
-              expect(await tab.locator('[data-add-skills-updated]').textContent()).toBe('Saved copies');
-              expect(await tab.locator('[data-saved-copy-details]').count()).toBe(0);
-              expect(await tab.locator('[data-saved-copy-remove]').count()).toBe(0);
-            }
-            if (shots !== '')
-              await tab.screenshot({
-                path: join(shots, `saved-copies-${surface}-${width}-${mode}.png`),
-                fullPage: true,
-              });
-            expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-            // Reload into the same browser database without fetching anything from the publisher.
-            await tab.goto(`${server?.url.origin}/?surface=${surface}&mode=${mode}&warm=0`);
-            await tab.waitForSelector('[data-saved-copy]');
-            await tab
-              .locator(surface === 'subscriptions' ? '[data-shared-item-install]' : '[data-add-skills-install]')
-              .first()
-              .click();
-            await tab.locator('[data-shared-install-button]').click();
-            const scope = tab.locator('[data-registry-scope] [role="combobox"]');
-            await scope.waitFor();
-            if ((await scope.textContent())?.includes('Choose')) {
-              await scope.click();
-              await tab.getByRole('option', { name: 'A project', exact: true }).click();
-            }
-            // The scene provides one project and a Claude runtime; the regular install-from-file picker does the rest.
-            const selects = tab.locator('[data-registry-project] [role="combobox"]');
-            if ((await selects.count()) > 0) {
-              await selects.click();
-              await tab.getByRole('option').filter({ hasText: 'app' }).first().click();
-            }
-            const harness = tab.locator('[data-registry-harness] [role="combobox"]');
-            if ((await harness.count()) > 0 && (await harness.textContent())?.includes('Choose')) {
-              await harness.click();
-              await tab.getByRole('option').filter({ hasText: 'Claude' }).click();
-            }
-            const preview = tab.locator('[data-registry-preview]');
-            await preview.waitFor();
-            const before = verifiedPreviews;
-            await preview.click();
-            await tab.waitForSelector('[data-registry-confirm]');
-            expect(verifiedPreviews).toBe(before + 1);
-          } finally {
-            await context.close();
+    for (const { width, mode } of CELLS) {
+      it(`${surface}: ${width}px ${mode}, offline and still verifiable by the installing machine`, async () => {
+        const context = await browser.newContext({
+          viewport: { width, height: 900 },
+          timezoneId: 'America/Los_Angeles',
+          locale: 'en-US',
+          colorScheme: mode,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const tab = await context.newPage();
+          await tab.goto(`${server?.url.origin}/?surface=${surface}&mode=${mode}`);
+          await tab.waitForSelector('[data-saved-copy]');
+          expect(await tab.locator('[data-saved-copy-status]').textContent()).toContain(
+            'kirin-box last answered 3 hours ago',
+          );
+          if (surface === 'subscriptions') {
+            expect(await tab.locator('[data-saved-copy-details] time').count()).toBe(2);
+            expect(await tab.getByText('Needs kirin-box', { exact: true }).count()).toBe(1);
+          } else {
+            expect(await tab.locator('[data-add-skills-updated]').textContent()).toBe('Saved copies');
+            expect(await tab.locator('[data-saved-copy-details]').count()).toBe(0);
+            expect(await tab.locator('[data-saved-copy-remove]').count()).toBe(0);
           }
-        }, 60_000);
-      }
+          if (shots !== '')
+            await tab.screenshot({
+              path: join(shots, `saved-copies-${surface}-${width}-${mode}.png`),
+              fullPage: true,
+            });
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+          // Reload into the same browser database without fetching anything from the publisher.
+          await tab.goto(`${server?.url.origin}/?surface=${surface}&mode=${mode}&warm=0`);
+          await tab.waitForSelector('[data-saved-copy]');
+          await tab
+            .locator(surface === 'subscriptions' ? '[data-shared-item-install]' : '[data-add-skills-install]')
+            .first()
+            .click();
+          await tab.locator('[data-shared-install-button]').click();
+          const scope = tab.locator('[data-registry-scope] [role="combobox"]');
+          await scope.waitFor();
+          if ((await scope.textContent())?.includes('Choose')) {
+            await scope.click();
+            await tab.getByRole('option', { name: 'A project', exact: true }).click();
+          }
+          // The scene provides one project and a Claude runtime; the regular install-from-file picker does the rest.
+          const selects = tab.locator('[data-registry-project] [role="combobox"]');
+          if ((await selects.count()) > 0) {
+            await selects.click();
+            await tab.getByRole('option').filter({ hasText: 'app' }).first().click();
+          }
+          const harness = tab.locator('[data-registry-harness] [role="combobox"]');
+          if ((await harness.count()) > 0 && (await harness.textContent())?.includes('Choose')) {
+            await harness.click();
+            await tab.getByRole('option').filter({ hasText: 'Claude' }).click();
+          }
+          const preview = tab.locator('[data-registry-preview]');
+          await preview.waitFor();
+          const before = verifiedPreviews;
+          await preview.click();
+          await tab.waitForSelector('[data-registry-confirm]');
+          expect(verifiedPreviews).toBe(before + 1);
+        } finally {
+          await context.close();
+        }
+      }, 60_000);
+    }
 
   it('two tabs keep the newer signed watermark, and verified refusal removes the saved bodies', async () => {
     const context = await browser.newContext();

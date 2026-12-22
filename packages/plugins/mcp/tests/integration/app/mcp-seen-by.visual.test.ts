@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -57,10 +57,24 @@ const VIEWPORTS = [
   { name: '1440', width: 1_440, height: 900, phone: false },
   { name: '390', width: 390, height: 900, phone: true },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['studio-light', 'studio-dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
 describe('Settings › MCP servers: "Seen by" names runtimes in words (Q8a)', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of ['studio-light', 'studio-dark'] as const) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of valuesFor(viewport)) {
       it(`says the login, not the stored name (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -76,7 +90,7 @@ describe('Settings › MCP servers: "Seen by" names runtimes in words (Q8a)', ()
         try {
           await tab.goto(`${origin}/?theme=${theme}`);
           await tab.locator('[data-mcp-details="notion"]').waitFor({ state: 'visible' });
-          await tab.waitForTimeout(400);
+          await settled(tab);
           const notion = (await tab.locator('[data-mcp-details="notion"]').innerText()).replaceAll('\n', ' ');
           expect(notion).toContain('Claude · signed in on this machine (approved)');
           expect(await tab.locator('[data-settings="mcp"]').innerText()).not.toContain('claude-work');
@@ -112,7 +126,7 @@ const withScene = async (
   try {
     await tab.goto(`${origin}/?theme=${theme}&data=${data}`);
     await tab.locator('[data-scene-ready]').waitFor({ state: 'visible' });
-    await tab.waitForTimeout(400);
+    await settled(tab);
     await check(tab);
     expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-${name}.png`) });
@@ -122,8 +136,8 @@ const withScene = async (
 };
 
 describe('Settings › MCP servers: the Needs attention chip with nothing to attend to (E204)', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`says no server needs attention, not that there is no server (${viewport.name}, ${theme})`, async () => {
         await withScene(viewport, theme, 'healthy', 'needs-attention-empty', async tab => {
           await tab.getByRole('button', { name: /Needs attention/u }).click();
@@ -135,8 +149,8 @@ describe('Settings › MCP servers: the Needs attention chip with nothing to att
 });
 
 describe('Settings › MCP servers: two built-in servers named ferretry (L278)', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`names the harness on each row (${viewport.name}, ${theme})`, async () => {
         await withScene(viewport, theme, 'builtins', 'builtins', async tab => {
           const titles = await tab.locator('[data-mcp-row] [data-mcp-title]').allInnerTexts();
@@ -149,8 +163,8 @@ describe('Settings › MCP servers: two built-in servers named ferretry (L278)',
 });
 
 describe('Settings › MCP servers: two runtimes on one profile (L231b)', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`tells them apart by account, never a stored id (${viewport.name}, ${theme})`, async () => {
         await withScene(viewport, theme, 'twins', 'seen-by-twins', async tab => {
           await tab.locator('[data-mcp-details="notion"]').waitFor({ state: 'visible' });
@@ -169,20 +183,28 @@ const PARKED_VIEWPORTS = [
 ] as const;
 
 describe('Settings › MCP servers: a parked wrapper (REG-W2)', () => {
-  for (const viewport of PARKED_VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
-      it(`reads "Wrapper stopped" with its reason and Sign in again, inside the screen (${viewport.name}, ${theme})`, async () => {
-        await withScene(viewport, theme, 'parked', 'wrapper-stopped', async tab => {
-          const row = tab.locator('[data-mcp-row]').first();
-          const text = (await row.innerText()).replaceAll('\n', ' ');
-          expect(text).toContain('Wrapper stopped');
-          expect(text).toContain('stopped 3 times in 10 minutes');
-          expect(
-            await tab
-              .locator('[data-settings="mcp"]')
-              .getByRole('button', { name: /Sign in again/u })
-              .count(),
-          ).toBeGreaterThan(0);
-        });
+  for (const { viewport, theme } of cells(
+    PARKED_VIEWPORTS.flatMap(viewport =>
+      (['studio-light', 'studio-dark'] as const).map(theme => ({
+        viewport,
+        theme,
+        width: viewport.width,
+        scheme: theme.endsWith('dark') ? 'dark' : 'light',
+      })),
+    ),
+  ))
+    it(`reads "Wrapper stopped" with its reason and Sign in again, inside the screen (${viewport.name}, ${theme})`, async () => {
+      await withScene(viewport, theme, 'parked', 'wrapper-stopped', async tab => {
+        const row = tab.locator('[data-mcp-row]').first();
+        const text = (await row.innerText()).replaceAll('\n', ' ');
+        expect(text).toContain('Wrapper stopped');
+        expect(text).toContain('stopped 3 times in 10 minutes');
+        expect(
+          await tab
+            .locator('[data-settings="mcp"]')
+            .getByRole('button', { name: /Sign in again/u })
+            .count(),
+        ).toBeGreaterThan(0);
       });
+    });
 });

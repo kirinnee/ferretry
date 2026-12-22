@@ -14,7 +14,14 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 import type { AccountList, IdentityLinksView } from '../../../contract/routes/index.ts';
 import { graphWorld, OTHER_PASSWORD, PASSWORD } from '../../support/daemon/graph-world.ts';
 
@@ -82,72 +89,76 @@ const HIGHEST_ROUNDING = [
   '--radius-tab',
   '--radius-input',
 ];
+/** The roundest look first: the default run samples phone-light and desktop-dark (FY_VISUAL_GRID=full: every cell). */
 const LOOKS = [
-  { name: 'studio', style: 'studio', palette: 'studio', highest: false },
   { name: 'studio-highest', style: 'studio', palette: 'studio', highest: true },
   { name: 'genz', style: 'genz', palette: 'vaporwave', highest: false },
+  { name: 'studio', style: 'studio', palette: 'studio', highest: false },
 ] as const;
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
   { name: '1440', width: 1_440, height: 900, phone: false },
 ] as const;
 
-for (const look of LOOKS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`lives in on an account page: ${look.name} ${viewport.name} ${scheme}`, () => {
-        for (const state of ['lives', 'forgotten'] as const)
-          it(state, async () => {
-            const context = await browser.newContext({
-              viewport: { width: viewport.width, height: viewport.height },
-              deviceScaleFactor: viewport.phone ? 2 : 1,
-              hasTouch: viewport.phone,
-              isMobile: viewport.phone,
-              colorScheme: scheme,
-              reducedMotion: 'reduce',
+const GRID = LOOKS.flatMap(look =>
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ look, viewport, scheme, width: viewport.width })),
+  ),
+);
+
+for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
+  describe(`lives in on an account page: ${look.name} ${viewport.name} ${scheme}`, () => {
+    for (const state of ['lives', 'forgotten'] as const)
+      it(state, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const page = await context.newPage();
+          await page.goto(`${origin}/?theme=${look.palette}-${scheme}&account=GITHUB`);
+          await page.evaluate(
+            ({ style, highest, tokens }) => {
+              document.documentElement.setAttribute('data-style', style);
+              if (highest)
+                for (const token of tokens) document.documentElement.style.setProperty(token, 'var(--radius-round)');
+            },
+            { style: look.style, highest: look.highest, tokens: HIGHEST_ROUNDING },
+          );
+          await page.waitForSelector('[data-accounts-lives-in-link]');
+          await page.evaluate(async () => await document.fonts.ready);
+          const line = (await page.locator('[data-accounts-lives-in-line]').textContent()) ?? '';
+          expect(line).toContain('Lives in: work (via Google alice), seen ');
+          if (state === 'forgotten') {
+            await page.click('[data-accounts-lives-in-forget]');
+            await page.waitForSelector('[data-accounts-lives-in-outcome="forgotten"]');
+            expect(await page.locator('[data-accounts-lives-in-link]').count()).toBe(0);
+          }
+          await settled(page);
+          if (shotsDir !== '')
+            await page.screenshot({
+              path: join(shotsDir, `${look.name}-${viewport.name}-${scheme}-${state}.png`),
+              fullPage: true,
             });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const page = await context.newPage();
-              await page.goto(`${origin}/?theme=${look.palette}-${scheme}&account=GITHUB`);
-              await page.evaluate(
-                ({ style, highest, tokens }) => {
-                  document.documentElement.setAttribute('data-style', style);
-                  if (highest)
-                    for (const token of tokens)
-                      document.documentElement.style.setProperty(token, 'var(--radius-round)');
-                },
-                { style: look.style, highest: look.highest, tokens: HIGHEST_ROUNDING },
-              );
-              await page.waitForSelector('[data-accounts-lives-in-link]');
-              await page.evaluate(async () => await document.fonts.ready);
-              const line = (await page.locator('[data-accounts-lives-in-line]').textContent()) ?? '';
-              expect(line).toContain('Lives in: work (via Google alice), seen ');
-              if (state === 'forgotten') {
-                await page.click('[data-accounts-lives-in-forget]');
-                await page.waitForSelector('[data-accounts-lives-in-outcome="forgotten"]');
-                expect(await page.locator('[data-accounts-lives-in-link]').count()).toBe(0);
-              }
-              await page.waitForTimeout(300);
-              if (shotsDir !== '')
-                await page.screenshot({
-                  path: join(shotsDir, `${look.name}-${viewport.name}-${scheme}-${state}.png`),
-                  fullPage: true,
-                });
-              const misses = await roundSafeMisses(page);
-              expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-              const overflow = await page.evaluate(
-                () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              );
-              expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
-            } finally {
-              await context.close();
-            }
-          });
+          const misses = await roundSafeMisses(page);
+          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
+        } finally {
+          await context.close();
+        }
       });
+  });
 
 /**
  * A FORGOTTEN link names its site in the row and on "Link again". Two sites whose long names differ only in the last word
@@ -173,7 +184,7 @@ describe('lives in on an account page: forgotten links with long site names at 3
       await page.goto(`${origin}/?theme=studio-light&account=GITHUB&long=1`);
       await page.waitForSelector('[data-accounts-lives-in-forgotten]');
       await page.evaluate(async () => await document.fonts.ready);
-      await page.waitForTimeout(300);
+      await settled(page);
       if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, 'long-forgotten-320.png'), fullPage: true });
       const seen = await page.evaluate(() => {
         const width = document.documentElement.clientWidth;

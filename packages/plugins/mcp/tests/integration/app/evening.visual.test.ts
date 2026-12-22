@@ -3,7 +3,10 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs all four (width x scheme). */
+const CELLS = cells([390, 1280].flatMap(width => (['light', 'dark'] as const).map(mode => ({ width, mode }))));
 
 let browser: Browser;
 let directory = '';
@@ -46,41 +49,40 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { recursive: true, force: true });
 });
 
-for (const width of [390, 1280])
-  for (const mode of ['light', 'dark'] as const) {
-    test(`evening ask and linked Sign-ins list fit ${width}px ${mode}`, async () => {
-      const context = await browser.newContext({
-        viewport: { width, height: 900 },
-        colorScheme: mode,
-        timezoneId: 'America/Los_Angeles',
-        isMobile: width === 390,
-        hasTouch: width === 390,
-      });
-      const origin = server!.url.origin;
-      await context.route('**/*', route =>
-        new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+for (const { width, mode } of CELLS) {
+  test(`evening ask and linked Sign-ins list fit ${width}px ${mode}`, async () => {
+    const context = await browser.newContext({
+      viewport: { width, height: 900 },
+      colorScheme: mode,
+      timezoneId: 'America/Los_Angeles',
+      isMobile: width === 390,
+      hasTouch: width === 390,
+    });
+    const origin = server!.url.origin;
+    await context.route('**/*', route =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
+    const tab = await context.newPage();
+    try {
+      await tab.goto(`${origin}/?theme=studio-${mode}`);
+      await tab.getByRole('region', { name: 'Sign in before bed' }).waitFor();
+      expect(await tab.getByRole('link', { name: 'Sign in', exact: true }).count()).toBe(3);
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (shots !== '') await tab.screenshot({ path: join(shots, `${width}-${mode}-ask.png`), fullPage: true });
+      const link = tab.getByRole('link', { name: 'Sign in', exact: true }).first();
+      const href = await link.getAttribute('href');
+      expect(href).toContain('/settings/mcp/sign-ins#sign-in-aws');
+      // Keep the chosen theme for the fixture after the real link's navigation.
+      await tab.goto(`${origin}${href!.replace('#', `?theme=studio-${mode}#`)}`);
+      await tab.locator('[data-sign-ins-list]').waitFor();
+      expect(await tab.locator('[data-sign-in-start]').count()).toBe(3);
+      expect(await tab.locator('[data-sign-in-row="aws · work"]').getAttribute('id')).toBe(
+        'sign-in-aws%20%C2%B7%20work',
       );
-      const tab = await context.newPage();
-      try {
-        await tab.goto(`${origin}/?theme=studio-${mode}`);
-        await tab.getByRole('region', { name: 'Sign in before bed' }).waitFor();
-        expect(await tab.getByRole('link', { name: 'Sign in', exact: true }).count()).toBe(3);
-        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        if (shots !== '') await tab.screenshot({ path: join(shots, `${width}-${mode}-ask.png`), fullPage: true });
-        const link = tab.getByRole('link', { name: 'Sign in', exact: true }).first();
-        const href = await link.getAttribute('href');
-        expect(href).toContain('/settings/mcp/sign-ins#sign-in-aws');
-        // Keep the chosen theme for the fixture after the real link's navigation.
-        await tab.goto(`${origin}${href!.replace('#', `?theme=studio-${mode}#`)}`);
-        await tab.locator('[data-sign-ins-list]').waitFor();
-        expect(await tab.locator('[data-sign-in-start]').count()).toBe(3);
-        expect(await tab.locator('[data-sign-in-row="aws · work"]').getAttribute('id')).toBe(
-          'sign-in-aws%20%C2%B7%20work',
-        );
-        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-        if (shots !== '') await tab.screenshot({ path: join(shots, `${width}-${mode}-list.png`), fullPage: true });
-      } finally {
-        await context.close();
-      }
-    }, 60_000);
-  }
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (shots !== '') await tab.screenshot({ path: join(shots, `${width}-${mode}-list.png`), fullPage: true });
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+}

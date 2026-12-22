@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 setDefaultTimeout(60_000);
@@ -69,9 +69,23 @@ const VIEWPORTS = [
   { name: '412', width: 412, height: 800, box: 380, phone: true },
   { name: '884', width: 884, height: 800, box: 852, phone: false },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['studio-light', 'studio-dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
-for (const viewport of VIEWPORTS)
-  for (const theme of ['studio-light', 'studio-dark'] as const)
+for (const viewport of VIEWPORTS_RUN)
+  for (const theme of valuesFor(viewport))
     describe(`the logins strip at ${viewport.name} (${theme})`, () => {
       it('is one row of chips, each inside the box, with the rest behind +N', async () => {
         const context = await browser.newContext({
@@ -85,7 +99,7 @@ for (const viewport of VIEWPORTS)
           const tab = await context.newPage();
           await tab.goto(`${server?.url.origin}/?theme=${theme}&w=${viewport.box}`);
           await tab.waitForSelector('[data-quota-readout] .fy-login-chip');
-          await tab.waitForTimeout(300);
+          await settled(tab);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}.png`) });
           const reading = await tab.evaluate(() => {
             const box = (document.querySelector('[data-strip-box]') as HTMLElement).getBoundingClientRect();

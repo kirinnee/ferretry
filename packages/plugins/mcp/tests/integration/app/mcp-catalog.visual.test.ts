@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -57,10 +57,24 @@ const VIEWPORTS = [
   { name: '1280', width: 1_280, height: 900, phone: false },
   { name: '390', width: 390, height: 900, phone: true },
 ] as const;
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    (['studio-light', 'studio-dark'] as const).map(value => ({
+      viewport,
+      value,
+      width: viewport.width,
+      scheme: value.endsWith('dark') ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const valuesFor = (viewport: (typeof VIEWPORTS)[number]) =>
+  SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.value);
 
 describe('A ferret’s MCP servers panel: the merged catalog’s rows (REG-W1)', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
+  for (const viewport of VIEWPORTS_RUN)
+    for (const theme of valuesFor(viewport))
       it(`shows each row’s origin, its switches and why a hidden one is off (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
@@ -86,7 +100,7 @@ describe('A ferret’s MCP servers panel: the merged catalog’s rows (REG-W1)',
                 `no grafana row; page says: ${(await tab.locator('body').innerHTML()).slice(0, 900)} | ${seen.join(' | ').slice(0, 2500)}`,
               );
             });
-          await tab.waitForTimeout(400);
+          await settled(tab);
           expect(await tab.locator('[data-mcp-row="grafana"] [data-mcp-scope-chip]').innerText()).toBe('repo: infra');
           expect(await tab.locator('[data-mcp-row="old-grafana"]').innerText()).toContain('hidden by repo: infra');
           expect(await tab.locator('[data-mcp-row="aws"] [data-mcp-switch="project"]').innerText()).toBe(
