@@ -14,6 +14,7 @@ import { signInApprovalCard } from '../../../app/surfaces.tsx';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { SignInGrantCardSchema } from '../../../contract/routes/index.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
+import { ACCOUNT_REQUEST_KINDS } from '../../support/app/request-kinds.ts';
 import { DAEMON, installShellAsk, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 import { mount, must } from '../../support/app/dom.ts';
 
@@ -143,7 +144,7 @@ describe('the grant card’s list', () => {
     try {
       await settle();
       const kinds = seen.at(-1) ?? [];
-      expect(kinds).toHaveLength(4);
+      expect(kinds).toHaveLength(ACCOUNT_REQUEST_KINDS.length);
       expect((await kinds[1]?.list())?.map(each => each.ask)).toEqual(['A7']);
     } finally {
       await mounted.unmount();

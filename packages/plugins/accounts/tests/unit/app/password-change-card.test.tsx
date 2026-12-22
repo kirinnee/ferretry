@@ -12,6 +12,7 @@ import { passwordChangeKind } from '../../../app/features/sign-in-approval/passw
 import { changeOutcome, changeFacts, changeLead, CHANGE_STEPS } from '../../../app/lib/password-change-card.ts';
 import { PasswordChangeCardSchema } from '../../../contract/routes/index.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
+import { ACCOUNT_REQUEST_KINDS } from '../../support/app/request-kinds.ts';
 import { DAEMON, installShellAsk, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 import { mount, must } from '../../support/app/dom.ts';
 
@@ -124,7 +125,7 @@ describe('the password change kind', () => {
     );
     try {
       await settle();
-      expect(seen.at(-1) ?? []).toHaveLength(4);
+      expect(seen.at(-1) ?? []).toHaveLength(ACCOUNT_REQUEST_KINDS.length);
     } finally {
       await mounted.unmount();
     }
