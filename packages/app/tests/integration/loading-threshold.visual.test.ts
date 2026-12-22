@@ -123,7 +123,7 @@ const SCENES = ['page', 'held', 'bar', 'cache', 'spinner'] as const;
 describe('a wait that answers inside 300 ms paints no loader', () => {
   for (const scene of SCENES) {
     for (const motion of [undefined, 'reduced'] as const) {
-      it(`${scene}${motion === undefined ? '' : ' (reduced motion)'}: 250 ms → never visible`, async () => {
+      it.serial(`${scene}${motion === undefined ? '' : ' (reduced motion)'}: 250 ms → never visible`, async () => {
         const seen = await run(scene, 250, { motion });
         expect(seen.frames).toBeGreaterThan(20);
         expect(seen.firstVisible).toBeNull();
@@ -137,30 +137,36 @@ describe('a wait that outlasts 300 ms shows from about 300 ms', () => {
   for (const scene of ['held', 'bar'] as const) {
     for (const ms of [350, 600] as const) {
       for (const motion of [undefined, 'reduced'] as const) {
-        it(`${scene}${motion === undefined ? '' : ' (reduced motion)'}: ${ms} ms read → visible from ~300 ms, held ≥ 300 ms`, async () => {
-          const seen = await run(scene, ms, { motion, theme: 'studio-dark' });
-          expect(seen.firstVisible).not.toBeNull();
-          expect(seen.firstVisible as number).toBeGreaterThanOrEqual(295);
-          expect(seen.firstVisible as number).toBeLessThanOrEqual(420);
-          expect((seen.lastVisible as number) - (seen.firstVisible as number)).toBeGreaterThanOrEqual(300);
-        });
+        it.serial(
+          `${scene}${motion === undefined ? '' : ' (reduced motion)'}: ${ms} ms read → visible from ~300 ms, held ≥ 300 ms`,
+          async () => {
+            const seen = await run(scene, ms, { motion, theme: 'studio-dark' });
+            expect(seen.firstVisible).not.toBeNull();
+            expect(seen.firstVisible as number).toBeGreaterThanOrEqual(295);
+            expect(seen.firstVisible as number).toBeLessThanOrEqual(420);
+            expect((seen.lastVisible as number) - (seen.firstVisible as number)).toBeGreaterThanOrEqual(300);
+          },
+        );
       }
     }
   }
   // A loader its owner mounts off its read leaves WITH the read: nothing is kept (or copied) over what replaced it.
   for (const scene of ['page', 'cache', 'spinner', 'sheet'] as const) {
-    it(`${scene}: a 600 ms read → visible from ~300 ms, gone when the read answers, no copy left behind`, async () => {
-      const seen = await run(scene, 600, { theme: 'studio-dark' });
-      expect(seen.firstVisible as number).toBeGreaterThanOrEqual(295);
-      expect(seen.firstVisible as number).toBeLessThanOrEqual(420);
-      expect(seen.lastVisible as number).toBeLessThanOrEqual(700);
-      expect(seen.ghosts).toBe(0);
-    });
+    it.serial(
+      `${scene}: a 600 ms read → visible from ~300 ms, gone when the read answers, no copy left behind`,
+      async () => {
+        const seen = await run(scene, 600, { theme: 'studio-dark' });
+        expect(seen.firstVisible as number).toBeGreaterThanOrEqual(295);
+        expect(seen.firstVisible as number).toBeLessThanOrEqual(420);
+        expect(seen.lastVisible as number).toBeLessThanOrEqual(700);
+        expect(seen.ghosts).toBe(0);
+      },
+    );
   }
 });
 
 describe('one indicator at a time (L203)', () => {
-  it('the top bar leaves the moment a page loader starts: no frame paints both', async () => {
+  it.serial('the top bar leaves the moment a page loader starts: no frame paints both', async () => {
     const seen = await run('barpage', 1_500, { theme: 'studio-dark' });
     expect(seen.firstVisible, 'the bar was shown first').not.toBeNull();
     expect(seen.both).toBe(0);
@@ -174,7 +180,7 @@ describe.skipIf(shotsDir === '')('the loader before and after the threshold (kep
   ] as const) {
     for (const mode of ['light', 'dark'] as const) {
       for (const scene of ['page', 'cache', 'spinner', 'sheet'] as const) {
-        it(`${width}-${mode}-${scene}`, async () => {
+        it.serial(`${width}-${mode}-${scene}`, async () => {
           const context = await browser.newContext({
             viewport: { width, height },
             colorScheme: mode,

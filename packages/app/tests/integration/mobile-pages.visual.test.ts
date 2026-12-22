@@ -15,10 +15,10 @@
  *
  * Set `FY_MOBILE_SHOTS_DIR` to keep `<width>-<theme>-<page>.png` (2x).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import { cells, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
@@ -37,10 +37,6 @@ beforeAll(async () => {
   origin = sceneHost.origin();
   if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 400_000);
-
-afterAll(async () => {
-  for (const live of lives.values()) await live.context.close();
-});
 
 /** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). */
 const PAGES = [
@@ -64,12 +60,8 @@ const SIDEWAYS = WIDTHS.flatMap(width => THEMES.map(scheme => ({ width, scheme }
 );
 const LIGHT_ROWS = WIDTHS.map(width => ({ width, scheme: 'light' as const }));
 
-/** One context and page per width x theme for the whole file: a case loads its route on it (a real load of that page), it does not open a new context. */
-const lives = new Map<string, { context: BrowserContext; tab: Page; problems: string[] }>();
-const live = async (width: number, theme: 'light' | 'dark') => {
-  const key = `${width}-${theme}`;
-  const kept = lives.get(key);
-  if (kept !== undefined) return kept;
+/** Every case opens its own context and page, so cases may overlap (`bun test --concurrent`): nothing here is shared between them. */
+const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
   const context = await browser.newContext({
     viewport: { width, height: 844 },
     deviceScaleFactor: 2,
@@ -81,14 +73,6 @@ const live = async (width: number, theme: 'light' | 'dark') => {
   tab.setDefaultTimeout(20_000);
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
-  const made = { context, tab, problems };
-  lives.set(key, made);
-  return made;
-};
-
-const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
-  const { tab, problems } = await live(width, theme);
-  problems.length = 0;
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);
   try {
@@ -98,7 +82,7 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   }
   // Lazily loaded views and the first reads settle.
   await settled(tab);
-  return { tab, problems, close: async () => undefined };
+  return { tab, problems, close: async () => await context.close() };
 };
 
 const shot = async (tab: Page, width: number, theme: string, name: string): Promise<void> => {

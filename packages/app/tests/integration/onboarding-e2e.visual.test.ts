@@ -1436,18 +1436,21 @@ describe('the gaps the gate found, now closed', () => {
   // the target the gate runs at), with idle frames: the two regressions the gate documents must still be red, the real code green.
   describe('at a simulated load-60 / 32-core host the load-aware budget still catches its regressions', () => {
     const SIMULATED_SLOWDOWN = 60 / 32;
-    it('a loader removed early (126.5 ms on screen, never fully opaque) is red; the real hold (460 / 300 ms) is green', () => {
-      expect(
-        holdShortfalls({ ms: 126.5, fullMs: 0, gapMs: IDLE_FRAME_MS }),
-        'the premature removal measured at the gate',
-      ).toHaveLength(2);
-      // the same blink with the late frames a loaded host shows (6x idle) is still red, and so is the load-60 minima 85 / -75
-      expect(holdShortfalls({ ms: 126.5, fullMs: 0, gapMs: IDLE_FRAME_MS * 6 })).toHaveLength(2);
-      expect(holdShortfalls({ ms: 85, fullMs: -75, gapMs: IDLE_FRAME_MS * 6 })).toHaveLength(2);
-      expect(holdShortfalls({ ms: 460, fullMs: 300, gapMs: IDLE_FRAME_MS })).toEqual([]);
-      expect(holdShortfalls({ ms: 380, fullMs: 250, gapMs: IDLE_FRAME_MS * 6 })).toEqual([]);
-    });
-    it('a missed preload (416 ms from Next to ready) is red; a preloaded move (140 ms) is green', () => {
+    it.serial(
+      'a loader removed early (126.5 ms on screen, never fully opaque) is red; the real hold (460 / 300 ms) is green',
+      () => {
+        expect(
+          holdShortfalls({ ms: 126.5, fullMs: 0, gapMs: IDLE_FRAME_MS }),
+          'the premature removal measured at the gate',
+        ).toHaveLength(2);
+        // the same blink with the late frames a loaded host shows (6x idle) is still red, and so is the load-60 minima 85 / -75
+        expect(holdShortfalls({ ms: 126.5, fullMs: 0, gapMs: IDLE_FRAME_MS * 6 })).toHaveLength(2);
+        expect(holdShortfalls({ ms: 85, fullMs: -75, gapMs: IDLE_FRAME_MS * 6 })).toHaveLength(2);
+        expect(holdShortfalls({ ms: 460, fullMs: 300, gapMs: IDLE_FRAME_MS })).toEqual([]);
+        expect(holdShortfalls({ ms: 380, fullMs: 250, gapMs: IDLE_FRAME_MS * 6 })).toEqual([]);
+      },
+    );
+    it.serial('a missed preload (416 ms from Next to ready) is red; a preloaded move (140 ms) is green', () => {
       expect(416, 'the Lessons move on base').toBeGreaterThanOrEqual(moveReadyLimit(IDLE_FRAME_MS, SIMULATED_SLOWDOWN));
       expect(140).toBeLessThan(moveReadyLimit(IDLE_FRAME_MS, SIMULATED_SLOWDOWN));
       // the limit never reaches the 300 ms hold, whatever the load
@@ -1458,44 +1461,50 @@ describe('the gaps the gate found, now closed', () => {
   });
   // The same journey with every machine answer 100 ms late: a page whose reads add up past 300 ms puts up the cover's loader, and
   // that loader must then stay for its minimum (a cover that blinked for 50-183 ms eight times on base).
-  it('a journey whose answers are 100 ms late never blinks a cover: each loader that came up stayed for its minimum', () => {
-    const slow = seen.covers.filter(cover => cover.latency === 100);
-    console.info(
-      `G6 covers at 100 ms answers (on screen / fully shown): ${slow.map(cover => `${cover.ms}/${cover.fullMs} ms`).join(', ') || 'none'}`,
-    );
-    // The picker is now the first page and the name page is drawn in advance while it is on screen, so a journey of 100 ms
-    // answers may put up no cover at all (nothing blinked). It must still have WALKED the journey that slowly.
-    expect(
-      moves.filter(move => move.latency === 100).length,
-      'the slow journey walked pages (otherwise this proves nothing)',
-    ).toBeGreaterThan(0);
-    for (const cover of seen.covers)
-      expect(holdShortfalls(cover), `a cover's loader (frames up to ${cover.gapMs} ms apart)`).toEqual([]);
-  });
+  it.serial(
+    'a journey whose answers are 100 ms late never blinks a cover: each loader that came up stayed for its minimum',
+    () => {
+      const slow = seen.covers.filter(cover => cover.latency === 100);
+      console.info(
+        `G6 covers at 100 ms answers (on screen / fully shown): ${slow.map(cover => `${cover.ms}/${cover.fullMs} ms`).join(', ') || 'none'}`,
+      );
+      // The picker is now the first page and the name page is drawn in advance while it is on screen, so a journey of 100 ms
+      // answers may put up no cover at all (nothing blinked). It must still have WALKED the journey that slowly.
+      expect(
+        moves.filter(move => move.latency === 100).length,
+        'the slow journey walked pages (otherwise this proves nothing)',
+      ).toBeGreaterThan(0);
+      for (const cover of seen.covers)
+        expect(holdShortfalls(cover), `a cover's loader (frames up to ${cover.gapMs} ms apart)`).toEqual([]);
+    },
+  );
   // r11-1c C3 (owner line 4, the gate's one literal miss): the Next button's own busy spinner is a loader for a short step, so it waits
   // the same 300 ms as a page loader and, once shown, stays for its minimum. Base drew it at once: 15-38 ms at 1 ms answers.
-  it('the Next button spinner never flashes: none for answers under the delay, and once shown it stays for its minimum', () => {
-    const runs = (latency: number) => seen.nextSpinners.filter(spinner => spinner.latency === latency);
-    for (const latency of [0, 1, 100])
-      console.info(
-        `C3 Next spinner at ${latency} ms answers (on screen / fully shown): ${
-          runs(latency)
-            .map(spinner => `${spinner.ms}/${spinner.fullMs} ms`)
-            .join(', ') || 'never drawn'
-        }`,
-      );
-    for (const latency of [0, 1])
-      expect(runs(latency), `answers ${latency} ms late: the Next spinner is never visible`).toEqual([]);
-    for (const spinner of seen.nextSpinners)
-      expect(
-        holdShortfalls(spinner),
-        `the Next spinner (answers ${spinner.latency} ms late, frames up to ${spinner.gapMs} ms apart)`,
-      ).toEqual([]);
-  });
-  it('no page threw', () => {
+  it.serial(
+    'the Next button spinner never flashes: none for answers under the delay, and once shown it stays for its minimum',
+    () => {
+      const runs = (latency: number) => seen.nextSpinners.filter(spinner => spinner.latency === latency);
+      for (const latency of [0, 1, 100])
+        console.info(
+          `C3 Next spinner at ${latency} ms answers (on screen / fully shown): ${
+            runs(latency)
+              .map(spinner => `${spinner.ms}/${spinner.fullMs} ms`)
+              .join(', ') || 'never drawn'
+          }`,
+        );
+      for (const latency of [0, 1])
+        expect(runs(latency), `answers ${latency} ms late: the Next spinner is never visible`).toEqual([]);
+      for (const spinner of seen.nextSpinners)
+        expect(
+          holdShortfalls(spinner),
+          `the Next spinner (answers ${spinner.latency} ms late, frames up to ${spinner.gapMs} ms apart)`,
+        ).toEqual([]);
+    },
+  );
+  it.serial('no page threw', () => {
     expect(seen.pageErrors).toEqual([]);
   });
-  it('only the expected routes went unanswered (a gap in the fake, not in the product)', () => {
+  it.serial('only the expected routes went unanswered (a gap in the fake, not in the product)', () => {
     expect([...new Set(seen.unanswered)].sort()).toEqual([
       'GET /v1/agenda/asks',
       'GET /v1/input-requests',
@@ -1506,19 +1515,19 @@ describe('the gaps the gate found, now closed', () => {
     ]);
   });
   // Only a desktop height shows it (a phone's footer is sticky), so it is asserted only when a desktop variant ran.
-  (VARIANTS.some(variant => variant.width >= 600) ? it : it.skip)(
+  (VARIANTS.some(variant => variant.width >= 600) ? it.serial : it.skip)(
     'every page keeps its Back/Next footer on the first screen (no scrolling to reach Next)',
     () => {
       expect(seen.footerOffScreen).toEqual([]);
     },
   );
-  it('the pairing page reached from the first run has no sidebar or app chrome', () => {
+  it.serial('the pairing page reached from the first run has no sidebar or app chrome', () => {
     expect(seen.pairPageChrome).toBe(0);
   });
-  it('the passkey offer after pairing has no sidebar or app chrome', () => {
+  it.serial('the passkey offer after pairing has no sidebar or app chrome', () => {
     expect(seen.pairConnectedChrome).toBe(0);
   });
-  it('the fixed fake code is the only code used', () => {
+  it.serial('the fixed fake code is the only code used', () => {
     expect(FAKE_CODE).toBe('ABCD-EFGH');
   });
 });

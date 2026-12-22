@@ -825,9 +825,10 @@ for (const { viewport, mode } of cells(ROWS))
       await session.close();
     });
 
+    // One live page per cell, many cases on it: they must not overlap each other under `bun test --concurrent`, so each is `it.serial`.
     for (const style of STYLES)
       for (const palette of palettesOf(style, viewport.phone))
-        it(`${style.id} x ${palette.id}`, async () => {
+        it.serial(`${style.id} x ${palette.id}`, async () => {
           const measured = await settle(session.tab, style.id, palette.id, mode);
           measuredCombos += 1;
           if (shotsDir !== '')
@@ -1254,7 +1255,7 @@ describe('the probes read the real page', () => {
 });
 
 describe('the known-misses ledger', () => {
-  it('pins exactly the misses that exist (a pin whose miss is gone must be deleted)', () => {
+  it.serial('pins exactly the misses that exist (a pin whose miss is gone must be deleted)', () => {
     // A filtered run (-t) measures only some combinations, so a pin can look unused; only a full run can say.
     if (measuredCombos < EXPECTED_COMBOS || contractMeasured < STYLES.length * VIEWPORTS.length * MODES.length) return;
     expect(stalePins(pins, observed)).toEqual([]);
