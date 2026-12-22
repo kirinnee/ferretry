@@ -62,6 +62,84 @@ async function prepare(page: Page, controlled = false): Promise<void> {
   }, controlled);
 }
 
+function subjectOf(page: Page, cdp: InputCdpSession): InputSubject {
+  return {
+    pageId: 'change',
+    page: {
+      locator: selector => inputLocatorOf(page.locator(selector)),
+      isClosed: () => page.isClosed(),
+      url: () => page.url(),
+      title: () => page.title(),
+      mainFrame: () => page.mainFrame(),
+      frames: () => page.frames(),
+    },
+    cdp: { page: async () => cdp, frame: async frame => (await page.context().newCDPSession(frame as never)) as never },
+    sessions: new InputFrameSessions(),
+    wait: async ms => await Bun.sleep(ms),
+  };
+}
+
+for (const scenario of [
+  'plain',
+  'controlled',
+  'no-button',
+  'no-form',
+  'readonly',
+  'child-document',
+  'cross-origin-frame',
+] as const)
+  it(`session-bound runtime handles ${scenario} without falling back to native input`, async () => {
+    const page = await browser.newPage();
+    try {
+      await prepare(page, scenario === 'controlled');
+      if (scenario === 'no-button') await page.locator('button').evaluate(node => node.remove());
+      if (scenario === 'no-form') await page.locator('form').evaluate(form => form.replaceWith(...form.childNodes));
+      if (scenario === 'readonly') await page.locator('#next').evaluate(node => node.setAttribute('readonly', ''));
+      if (scenario === 'child-document' || scenario === 'cross-origin-frame') {
+        await page.locator('form').evaluate(form => form.remove());
+        await page.locator('body').evaluate(
+          (body, crossOriginUrl) => {
+            const frame = document.createElement('iframe');
+            if (crossOriginUrl) frame.src = crossOriginUrl;
+            else frame.srcdoc = '<form><input id="next" type="password"><button>Save</button></form>';
+            body.append(frame);
+          },
+          scenario === 'cross-origin-frame' ? `http://localhost:${String(site.port)}` : '',
+        );
+        await page.frameLocator('iframe').locator('#next').waitFor();
+      }
+      const raw = await page.context().newCDPSession(page);
+      let nativeActions = 0;
+      const cdp: InputCdpSession = {
+        send: async (method, params) => {
+          if (method.startsWith('Input.')) nativeActions += 1;
+          return await raw.send(method as never, params as never);
+        },
+      };
+      const subject = subjectOf(page, cdp);
+      const framed = scenario === 'child-document' || scenario === 'cross-origin-frame';
+      const selector = framed ? 'iframe >> internal:control=enter-frame >> #next' : '#next';
+      const seen = await observeInputFields(subject, [{ id: 'next', target: { kind: 'selector', selector } }]);
+      if (!seen.ok) throw new Error('fixture field not observed');
+      const result = await typeInputFields(
+        subject,
+        { ...seen.facts, sessionAccount: 'octo' },
+        [{ field: 'next', text: 'fixture-value' }],
+        true,
+      );
+      const accepted = ['plain', 'controlled', 'no-button'].includes(scenario);
+      const input = framed ? page.frameLocator('iframe').locator('#next') : page.locator('#next');
+      expect(await input.inputValue()).toBe(accepted ? 'fixture-value' : '');
+      expect(result).toBe(accepted ? 'typed' : 'target_changed');
+      expect(nativeActions).toBe(0);
+      expect(await page.locator('body').getAttribute('data-submitted')).toBe(accepted ? 'yes' : null);
+      if (scenario === 'controlled')
+        expect(await page.locator('body').getAttribute('data-state')).toBe('fixture-value');
+    } finally {
+      await page.close();
+    }
+  });
+
 for (const controlled of [false, true])
   it(`isolated-world capability: ${controlled ? 'controlled' : 'plain'} input accepts insertText and requestSubmit`, async () => {
     const page = await browser.newPage();
@@ -124,25 +202,7 @@ for (const action of ['insert', 'submit'] as const)
             return await raw.send(method as never, params as never);
           },
         };
-        const subject: InputSubject = {
-          pageId: 'change',
-          page: {
-            locator: selector => inputLocatorOf(page.locator(selector)),
-            isClosed: () => page.isClosed(),
-            url: () => page.url(),
-            title: () => page.title(),
-            mainFrame: () => page.mainFrame(),
-            frames: () => page.frames(),
-          },
-          cdp: {
-            page: async () => cdp,
-            frame: async () => {
-              throw new Error('no child frames');
-            },
-          },
-          sessions: new InputFrameSessions(),
-          wait: async ms => await Bun.sleep(ms),
-        };
+        const subject = subjectOf(page, cdp);
         const seen = await observeInputFields(subject, [
           { id: 'next', target: { kind: 'selector', selector: '#next' } },
         ]);
