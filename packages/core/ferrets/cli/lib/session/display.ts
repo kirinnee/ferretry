@@ -1,5 +1,5 @@
 import type { CauseActor, CauseRecord } from '../../../contract/causes.ts';
-import type { FerretLiveRead, FerretSummary } from '../../../contract/index.ts';
+import { endedWhy as sharedEndedWhy, type FerretLiveRead, type FerretSummary } from '../../../contract/index.ts';
 import type { ICellColour } from './ports.ts';
 
 /** The one state a ferret leaves only by a resume; `ps` hides it unless asked for everything. */
@@ -69,27 +69,9 @@ function causeLines(causes: readonly CauseRecord[] | undefined): string[] {
   ];
 }
 
-/** The short reason a stopped ferret's end was nobody's choice, or `undefined` (a live ferret, a stop, a finish). */
-function endedWhy(view: FerretSummary): string | undefined {
-  const cause = view.cause;
-  if (view.state !== 'stopped' || cause === undefined) return undefined;
-  switch (cause.kind) {
-    case 'tmux_crashed':
-      return 'its terminal server crashed';
-    case 'terminal_gone':
-      return cause.explained ?? 'its terminal ended and how it ended was not recorded';
-    case 'signal':
-      return `the agent was killed by signal ${cause.signal}`;
-    case 'agent_crashed':
-      return `the agent exited with code ${cause.exitCode}`;
-    case 'clean_exit':
-      return 'the agent exited on its own (exit code 0)';
-    case 'login_ended':
-      return 'its login ended, so the agent could not go on';
-    default:
-      return undefined;
-  }
-}
+/** The short reason a stopped ferret's end was nobody's choice (the contract's one sentence), or `undefined` (a live ferret, a stop, a finish). */
+const endedWhy = (view: FerretSummary): string | undefined =>
+  view.state === 'stopped' ? sharedEndedWhy(view.cause) : undefined;
 
 /**
  * The `ps` STATE cell: the state, and in a few words what sets it apart: an idle ferret that declared a wait is

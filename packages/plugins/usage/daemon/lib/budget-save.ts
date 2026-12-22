@@ -80,12 +80,7 @@ async function apply(config: BudgetSaveConfig, body: BudgetSave): Promise<ApiRes
     'login' in body
       ? { patch: { budgets: { [body.login]: body.budget ?? undefined } }, within: ['budgets'] }
       : { patch: { timeZone: body.timeZone } };
-  const outcome = await config.writeAsOwner(
-    USAGE_CONFIG,
-    undefined,
-    change,
-    body.etag === undefined ? {} : { ifMatch: body.etag },
-  );
+  const outcome = await config.writeAsOwner(USAGE_CONFIG, undefined, change, { ifMatch: body.etag });
   if (outcome.kind === 'conflict')
     throw new ApiError(
       409,
