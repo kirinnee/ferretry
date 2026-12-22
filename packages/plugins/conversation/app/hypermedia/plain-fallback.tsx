@@ -14,15 +14,21 @@ export const PENDING_READING_ATTRIBUTE = 'data-fy-hm-pending';
 /** What the note says. One string, so the worker and the belt say the same thing. */
 export const PLAIN_TEXT_NOTE = 'shown as plain text';
 
+/** What the note says for a FILE over the author's cap: the one line that says why it is not formatted. */
+export const TOO_LARGE_NOTE = 'Too large to format. Shown as text.';
+
 export function PlainFallback({
   text,
   noted,
   reason = '',
+  words = PLAIN_TEXT_NOTE,
 }: {
   readonly text: string;
   readonly noted: boolean;
   /** Why it was not read (`durian-reader.ts`): a data attribute, for a test and for a reader of the page's source. */
   readonly reason?: string;
+  /** The note's words: the default, or {@link TOO_LARGE_NOTE}. */
+  readonly words?: string;
 }) {
   return (
     <>
@@ -32,7 +38,7 @@ export function PlainFallback({
           data-fy-plain-note={reason}
           style={{ fontSize: '0.75rem', opacity: 0.7, margin: 0 }}
         >
-          {PLAIN_TEXT_NOTE}
+          {words}
         </p>
       ) : null}
       <pre className="fy-hm-plain" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>

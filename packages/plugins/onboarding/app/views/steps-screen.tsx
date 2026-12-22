@@ -89,6 +89,8 @@ export interface SummaryStep {
   readonly phase?: 'daemon' | 'client';
   /** `false`: the step is never asked; its own default answered it (`OnboardingDecl.asked`), so it is listed as set for the person, with a Change link. */
   readonly asked?: false;
+  /** This run answered the step (any answer): what an earlier run did is not this. */
+  readonly ranHere?: true;
 }
 
 /** Where a machine's setup is: the flow, which resumes at the first page still to answer. */

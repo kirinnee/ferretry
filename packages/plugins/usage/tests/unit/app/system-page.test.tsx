@@ -233,7 +233,7 @@ describe('usage#0 System page', () => {
         at,
       ),
     ).toEqual({
-      says: '2 ferrets had a process stopped, newest 17:58',
+      says: '2 processes stopped for too much memory, newest 17:58',
     });
   });
 
@@ -243,7 +243,7 @@ describe('usage#0 System page', () => {
     );
     expect(text(old.view.container)).toContain('The last look at memory was at 5:12 PM. That is too old to show.');
     const loading = await open(() => systemView({ ferrets: { known: false, why: 'loading' } }));
-    expect(text(loading.view.container)).toContain('Ferretry is still loading its list of ferrets.');
+    expect(text(loading.view.container)).toContain('Ferretry does not have its full list of ferrets.');
     expect(ferretsUnknown('unavailable')).toBe('Not known: Ferretry could not read it.');
   });
 

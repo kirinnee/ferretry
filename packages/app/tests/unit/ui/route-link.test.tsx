@@ -63,14 +63,14 @@ describe('RouteLink', () => {
     expect(order).toEqual(['navigate', 'click']);
   });
 
-  it('is inert but still a link when the host supplies no navigation effect', async () => {
+  it('leaves the click alone when the host supplies no navigation effect (the shell’s link handler takes it)', async () => {
     const { container } = await mount(<RouteLink to="/d/alpha">Sessions</RouteLink>);
-    let defaultAllowed = true;
+    let defaultAllowed = false;
 
     await interact(() => {
       defaultAllowed = click(container.querySelector('a') as HTMLAnchorElement);
     });
 
-    expect(defaultAllowed).toBe(false);
+    expect(defaultAllowed).toBe(true);
   });
 });

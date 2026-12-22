@@ -73,6 +73,7 @@ export function unavailableSetupDeps(catalog: FleetCatalogServiceDeps): FleetSet
         throw new Error(UNAVAILABLE);
       },
       install: unavailable,
+      exclusive: unavailable,
     },
     secrets: { names: unavailable, held: unavailable, put: unavailable },
     readFolder: unavailable,

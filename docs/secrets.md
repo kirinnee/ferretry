@@ -1191,8 +1191,9 @@ per-document plan (one refused document writes nothing of the set).
   look-alike of a pointer, a blank and a token shape, a pointer in a URL's user part, a value starting `.`, a pointer never
   closed, past W's 4096-character window, one item holding blanks) are held by the net, not by the cutter
   (`kernel-cutter-f1-f7-pin.test.ts`). **Every value Runtimes shows is netted**, place by place (one rule for a value of any shape beside its name,
-  `valueWithheld` / `valueSaid` in `command-line.ts`, judging the PARSED value under the name the document holds it by, the last
-  path segment, never the quoted display key):
+  `hiddenValue` in `@ferretry/std/credential-words` (`valueSaid` in `command-line.ts` says it in a sentence), judging the PARSED value
+  under the name the document holds it by, the last path segment, never the quoted display key; each surface names its reading of
+  the key-like runs (`hide`, `show`, `settings`, `words`), decided in that one place):
   - **Arguments and launch flags**, in the detail, the Resolved view and the runtime list's overridden flags: each list is
     cut, then judged by W's flag rule AND its raw-secret rule (a token shape in a word withholds the list); a refused word
     withholds the whole list in words.

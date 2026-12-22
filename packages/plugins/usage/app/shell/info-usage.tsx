@@ -354,7 +354,7 @@ export function FerretUsageInfoPanel({
 
   return (
     <section aria-label="Usage" className="grid min-w-0 gap-sm px-panel py-3" data-info-usage={read.kind}>
-      {read.kind === 'loading' ? <Loading kind="bar" label="Reading…" /> : null}
+      {read.kind === 'loading' ? <Loading kind="panel" label="Reading the usage…" /> : null}
       {read.kind === 'failed' ? <Muted>Couldn’t read: {read.reason}</Muted> : null}
       {read.kind === 'ready' && row === null && liveTurns === 0 ? <Muted>No turns recorded yet</Muted> : null}
       <Row label="Context" {...(contextHint === null ? {} : { hint: contextHint })}>
