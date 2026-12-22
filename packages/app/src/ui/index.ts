@@ -7,6 +7,7 @@
 export * from './primitives.tsx';
 export * from './bottom-sheet.tsx';
 export * from './brand-mark.tsx';
+export * from './ferret/ferret.tsx';
 export * from './cache-updating.tsx';
 export * from './chunk-error-boundary.tsx';
 export * from './command-bar.tsx';

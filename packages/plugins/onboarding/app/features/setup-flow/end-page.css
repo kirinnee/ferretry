@@ -17,8 +17,8 @@
   gap: 24px;
 }
 
-/* The ferret's place: the demo column. It keeps its own proportions (240 x 190): at most 340px wide, and on a phone the
-   column is 140px tall, so the drawing is that tall. */
+/* The ferret's place: the demo column. The ferret is taller than wide (600 x 880): 124px tall here, 96px on a phone, and 24rem on a
+   wide screen (the stage is 28rem tall with its padding), so the box is the one it always had. */
 .fy-end__mascot {
   align-items: center;
   display: flex;
@@ -26,9 +26,10 @@
   padding: 8px;
   width: 100%;
 }
-.fy-end__mascot .fy-ferret {
-  max-height: 124px;
+.fy-end__mascot .fy-mascot {
+  height: 124px;
   max-width: 340px;
+  width: auto;
 }
 /* From 1280px the right gutter is a tall stage for the ferret (it sticks to the top as the lists scroll), not a strip. */
 @container (min-width: 1280px) {
@@ -38,8 +39,8 @@
   .fy-end__mascot {
     padding: 32px;
   }
-  .fy-end__mascot .fy-ferret {
-    max-height: none;
+  .fy-end__mascot .fy-mascot {
+    height: 24rem;
   }
 }
 
@@ -218,7 +219,7 @@
 }
 /* A phone: the decorative ferret is a shorter strip. */
 @container (max-width: 599.98px) {
-  .fy-end__mascot .fy-ferret {
-    max-height: 96px;
+  .fy-end__mascot .fy-mascot {
+    height: 96px;
   }
 }
