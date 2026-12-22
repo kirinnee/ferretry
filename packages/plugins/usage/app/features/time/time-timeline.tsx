@@ -82,7 +82,7 @@ export function TimeTimeline({
           rest.
         </p>
       ) : null}
-      {!isTime && analysis.turnsTotal > analysis.turns.length ? (
+      {!isTime && analysis.cut.includes('turns') ? (
         <p className="tm-cap">
           Showing the newest {analysis.turns.length} of {analysis.turnsTotal} turns; the bars start where they begin.
         </p>

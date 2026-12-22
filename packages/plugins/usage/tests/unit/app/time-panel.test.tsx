@@ -131,23 +131,30 @@ describe('usage#0 Time page (ferret.side)', () => {
     await view.unmount();
   });
 
-  it('does not say the end is missing when only the turn list was cut (the daemon calls that partial too)', async () => {
+  it('says a cut price at the cost only and a cut turn list at the list, never that the time is missing', async () => {
     const base = timeAnalysis();
-    const { view } = await open(() => ({
+    const costCut = await open(() => ({
       ...base,
       status: 'partial',
-      turnsTotal: 300,
-      note: 'Only the newest 4 of 300 turns are listed; the totals count all of them.',
+      cut: ['cost'],
+      note: 'The cost covers only part of the transcript.',
     }));
-    expect(text(view.container)).toContain('Only the newest 4 of 300 turns are listed');
-    expect(text(view.container)).not.toContain('were read. The rest is not counted yet');
-    expect(view.container.querySelector('[data-timeline-range]')?.textContent).toContain('All of it');
-    await view.unmount();
+    expect(text(costCut.view.container)).not.toContain('were read. The rest is not counted yet');
+    expect(costCut.view.container.querySelector('[data-timeline-range]')?.textContent).toContain('All of it');
+    await click(costCut.view.container, '[data-segment="cost"]');
+    expect(text(costCut.view.container)).toContain('This price covers only part of the ferret');
+    await costCut.view.unmount();
+
+    const turnsCut = await open(() => ({ ...base, status: 'partial', cut: ['turns'], turnsTotal: 300 }));
+    expect(text(turnsCut.view.container)).not.toContain('were read. The rest is not counted yet');
+    await click(turnsCut.view.container, '[data-segment="cost"]');
+    expect(text(turnsCut.view.container)).toContain('From the newest 4 turns.');
+    await turnsCut.view.unmount();
   });
 
   it('says the dearest turns come from the newest ones when the daemon cut the list', async () => {
     const base = timeAnalysis();
-    const { view } = await open(() => ({ ...base, turnsTotal: 300 }));
+    const { view } = await open(() => ({ ...base, cut: ['turns'], turnsTotal: 300 }));
     await click(view.container, '[data-segment="cost"]');
     expect(text(view.container)).toContain('From the newest 4 turns.');
     await view.unmount();
@@ -160,7 +167,7 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(text(reading.container)).toContain('Reading the transcript…');
     await reading.unmount();
 
-    const partial = await open(() => timeAnalysis({ status: 'partial', note: 'stopped after 20 s' }));
+    const partial = await open(() => timeAnalysis({ status: 'partial', cut: ['time'], note: 'stopped after 20 s' }));
     expect(text(partial.view.container)).toContain('Only the first 2 h 5 min were read. The rest is not counted yet.');
     expect(text(partial.view.container)).toContain('stopped after 20 s');
     expect(text(partial.view.container)).toContain('went on builds');

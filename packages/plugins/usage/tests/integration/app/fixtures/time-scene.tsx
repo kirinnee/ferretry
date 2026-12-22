@@ -64,6 +64,7 @@ const answer = () => {
   if (scene === 'partial')
     return timeAnalysis({
       status: 'partial',
+      cut: ['time'],
       note: 'Stopped after 20 s; the next read continues from where this one stopped.',
     });
   if (scene === 'empty')

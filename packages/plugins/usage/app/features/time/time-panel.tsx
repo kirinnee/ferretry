@@ -21,7 +21,6 @@ import {
   costRows,
   dearestTurns,
   durationHeadline,
-  endUnread,
   spanKey,
   timeRows,
   type TimeUnit,
@@ -162,11 +161,10 @@ export function TimePanel({
         </p>
       ) : (
         <>
-          {analysis.status === 'partial' ? (
+          {/* Only a timeline whose end was not read says so here; a cut price speaks at the cost, a cut turn list at the list. */}
+          {analysis.cut.includes('time') ? (
             <p className="tm-warn" data-time-state="">
-              {endUnread(analysis)
-                ? `Only the first ${formatDuration(analysis.wallMs)} were read. The rest is not counted yet.`
-                : null}
+              Only the first {formatDuration(analysis.wallMs)} were read. The rest is not counted yet.
               {analysis.note === undefined ? null : <span className="tm-block">{analysis.note}</span>}
             </p>
           ) : null}
@@ -174,6 +172,11 @@ export function TimePanel({
             {headline.say}
           </p>
           {headline.sub === '' ? null : <p className="tm-sub">{headline.sub}</p>}
+          {unit === 'cost' && analysis.cut.includes('cost') && analysis.cost.usdMicros > 0 ? (
+            <p className="tm-warn" data-time-state="">
+              {analysis.cost.why ?? 'This price covers only part of the ferret, so the real cost is higher.'}
+            </p>
+          ) : null}
           <Section title="Where it went">
             <WhereItWent
               chosen={chosen}
@@ -189,7 +192,7 @@ export function TimePanel({
                 analysis={analysis}
                 dimGroup={chosen}
                 onWindow={onWindow}
-                partial={endUnread(analysis)}
+                partial={analysis.cut.includes('time')}
                 picture={picture ?? analysis}
                 reveal={reveal}
                 unit={unit}
@@ -204,7 +207,7 @@ export function TimePanel({
             ) : (
               <>
                 <DearestTurns clock={offset => clockAt(offset)} onShow={showTurn} turns={dearestTurns(analysis, 10)} />
-                {analysis.turnsTotal > analysis.turns.length ? (
+                {analysis.cut.includes('turns') ? (
                   <p className="tm-cap">From the newest {analysis.turns.length} turns.</p>
                 ) : null}
               </>
