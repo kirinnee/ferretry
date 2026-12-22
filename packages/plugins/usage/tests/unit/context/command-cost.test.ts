@@ -159,6 +159,21 @@ describe('time', () => {
     expect(row(cost, 'build').outputTokens.tokens).toBe(10 + 1_000);
   });
 
+  test('what a poll returns AFTER the command ended is still its output (the usual order of a background test run)', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      shell(1, 'b', 'test', 'Bash', 0),
+      finished(2, 'b', { background: 'h1' }),
+      ended(10, 'h1', false, true),
+      { ...call(11, 'p', 'TaskOutput', undefined, 0), polls: 'h1' } as ContextEvent,
+      result(12, 'p', 4_000),
+      usage(13, { messageId: 'a' }),
+    ]);
+    // one run, 9 s from the call to the first (queued) end; the poll is no second run and adds no time
+    expect(row(cost, 'test')).toMatchObject({ runs: 1, totalMs: 9_000, outputTokens: { tokens: 10 + 1_000 } });
+    expect(cost.rows.map(r => r.group)).toEqual(['test']);
+  });
+
   test('an end nobody saw is endUnknown and in no total; a failed result is failed', () => {
     const cost = costOf([
       shell(1, 'lost', 'sleep'),
@@ -241,6 +256,18 @@ describe('requests', () => {
     expect(cost.otherInputUsdMicros).toBeGreaterThanOrEqual(0);
   });
 
+  test('a forgotten share that is dearer than what the request now costs is scaled down, never more than the input', () => {
+    const events = [
+      ...body({ input: 1_000, cacheRead: 0, cacheWrite: 0 }),
+      ...Array.from({ length: 17 }, (_, at) => usage(10 + at, { messageId: `x${String(at)}`, input: 1, cacheRead: 0 })),
+      usage(3, { messageId: 'm', input: 10, cacheRead: 0, cacheWrite: 0 }),
+    ];
+    const cost = costOf(events);
+    expect(cost.inputUsdMicros).toBe(10 * 3 + 17 * 3);
+    expect(exactly(cost)).toBe(cost.inputUsdMicros);
+    expect(cost.otherInputUsdMicros).toBe(0);
+  });
+
   test('a request with no price gives its groups no dollars and says so; the floor is partial', () => {
     const cost = costOf(body({ model: 'mystery-x' }));
     expect(row(cost, 'test')).toMatchObject({ usdFirst: null, usdCarried: null, unpricedRequests: 1 });
@@ -273,11 +300,44 @@ describe('bounds', () => {
     }
     const state = fold(events);
     expect(state.commands.open.length).toBe(64);
-    expect(state.commands.recent.length).toBe(64);
+    expect(state.commands.recent.length).toBe(16);
+    expect(state.commands.ended.length).toBe(0);
     const cost = commandCostOf(snapshotFold(state));
     expect(row(cost, 'build')).toMatchObject({ runs: 100, endUnknown: 100 });
     expect(cost.partial?.why).toContain('not followed to their end');
-    expect(JSON.stringify(state.commands).length).toBeLessThan(100_000);
+    expect(JSON.stringify(state.commands).length).toBeLessThan(40_000);
+  });
+});
+
+describe('what cannot be followed', () => {
+  test('calls whose results never come fill the pending table: each forgotten one is an unknown end, and the answer is a floor', () => {
+    // the first call in the table only polls: it is no run, and being forgotten costs no run its end
+    const events: ContextEvent[] = [
+      message(0, 'user', 40),
+      { ...call(1, 'poll', 'TaskOutput', undefined, 0), polls: 'h1' } as ContextEvent,
+    ];
+    for (let at = 0; at < 300; at += 1) events.push(shell(1 + at, `c${String(at)}`, 'git', 'Bash', 0));
+    const cost = costOf(events);
+    expect(row(cost, 'git')).toMatchObject({ runs: 300, endUnknown: 300, totalMs: 0 });
+    expect(cost.partial?.why).toContain('not followed to their end');
+  });
+
+  test('a call named like an object’s own member cannot be matched to its result: a run, its end unknown', () => {
+    const cost = costOf([shell(1, 'constructor', 'git'), result(2, 'constructor', 40)]);
+    expect(row(cost, 'git')).toMatchObject({ runs: 1, endUnknown: 1, totalMs: 0 });
+  });
+
+  test('a request reported again with a broken record counts for nothing from then on', () => {
+    const cost = costOf([
+      message(0, 'user', 40),
+      shell(1, 'c', 'test', 'Bash', 0),
+      result(2, 'c', 2_000),
+      usage(3, { messageId: 'm', input: 1_000, cacheRead: 0, cacheWrite: 0 }),
+      usage(3, { messageId: 'm', input: undefined }),
+    ]);
+    expect(cost.inputUsdMicros).toBe(0);
+    expect(row(cost, 'test')).toMatchObject({ usdFirst: 0, usdCarried: 0, outputTokens: { tokens: 0 } });
+    expect(cost.partial).not.toBeNull();
   });
 });
 
