@@ -100,6 +100,7 @@ import { openIconWatch } from './adapters/favicon-watch.ts';
 import { FaviconCache, type FaviconReading, iconOfPage } from './favicon.ts';
 import { PageChangeAnnouncer } from './page-change.ts';
 import { TARGET_POLL_MS, TargetWatch } from './target-watch.ts';
+import { inspectedAround } from './capture/around.ts';
 import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
 import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
@@ -210,7 +211,7 @@ const capture = new BrowserCapture(
     await own.route('**/*', route => route.abort());
     return await own.newPage();
   },
-  work => within(2000, work),
+  (work, milliseconds = 2000) => within(milliseconds, work),
   () => Date.now(),
   async milliseconds => await new Promise(resolve => setTimeout(resolve, milliseconds)),
   page => viewports.get(pageId(page))?.scale ?? 1,
@@ -1445,9 +1446,8 @@ async function answer(request: Request): Promise<void> {
       !internal &&
       !dialog &&
       ['read', 'evaluate', 'screenshot', 'pdf', 'download', 'location', 'lifecycle'].includes(request.method);
-    if (content && page) await capture.inspect([page]);
-    const result = await run(request);
-    if (content && page) await capture.inspect([page]);
+    const work = async () => await run(request);
+    const result = content && page ? await inspectedAround(capture, page, request.method, work) : await work();
     // Observations and sealed-copy values stay on their daemon-private seams; masking would falsify Vault facts.
     send({ id: request.id, ok: true, result: !internal && page ? capture.masks(page).data(result) : result });
     if (request.method === 'close') process.exit(0);
