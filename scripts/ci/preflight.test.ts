@@ -392,9 +392,18 @@ test('makeKeeper counts logs only, not the junit files beside them', () => {
   }
 });
 
-test('a child started with childEnv() never sees a variable deleted from the environment (Bun would hand it the original otherwise)', () => {
-  process.env.FY_PREFLIGHT_KEEP_TEST = '/tmp/nowhere';
-  delete process.env.FY_PREFLIGHT_KEEP_TEST;
-  const run = Bun.spawnSync(['sh', '-c', 'echo "${FY_PREFLIGHT_KEEP_TEST:-unset}"'], { env: childEnv() });
-  expect(run.stdout.toString().trim()).toBe('unset');
+test('a grandchild started with childEnv() never sees a variable that the child deleted from its environment', () => {
+  // The variable must be in the environment the child STARTED with (that is where Bun's fault is): so the child is started with it set.
+  const preflight = new URL('./preflight.ts', import.meta.url).pathname;
+  const script = [
+    `import { childEnv } from ${JSON.stringify(preflight)};`,
+    'delete process.env.FY_PREFLIGHT_KEEP_TEST;',
+    "const run = Bun.spawnSync(['sh', '-c', 'echo \"${FY_PREFLIGHT_KEEP_TEST:-unset}\"'], { env: childEnv() });",
+    'console.log(run.stdout.toString().trim());',
+  ].join('\n');
+  const child = Bun.spawnSync([process.execPath, '-e', script], {
+    env: { ...process.env, FY_PREFLIGHT_KEEP_TEST: '/tmp/nowhere' },
+  });
+  expect(child.stderr.toString()).toBe('');
+  expect(child.stdout.toString().trim()).toBe('unset');
 });
