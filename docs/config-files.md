@@ -138,9 +138,25 @@ that is not there). Three rules, in order:
    patch replaces a key. The schema, the loosening hold and the judge see the merged versions. The two versions
    are two writes (the version in effect is recorded as accepted, then the held text is written), so a crash
    between them keeps the held edit held and never puts it into effect.
-   Every PATCH of a file with an edit held for the owner — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
+   Every PATCH of a file something waits in — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
    effect alone, and the held edit, changed, stays held.
+
+   **A patch of a file that does NOT CHECK on disk is made to both versions too.**
+   Something may have written a loosening straight onto the disk with a mistake beside it. Nothing is listed as held then,
+   and a patch that replaces the mistake would put that loosening into effect.
+   - The patch is in effect at once. A narrowed grant never waits for somebody else's typo.
+   - If the patch repairs the file, what else loosens in it is held from then on, and named.
+   - If the file still does not check, its text carries the patch too, so a later repair does not undo it. A text that is no
+     mapping at all (not YAML) is left byte for byte.
+   - A patch that would itself have to wait cannot wait in such a file: it is refused with the file's own problem.
+   - A new file that was never in effect: a patch that repairs it is no yes to what it loosens, whoever makes it.
+   - A set (`writeAll`) that still loosens over such a file is refused (`already_held`), and so is a patch in a set over a
+     text that is not YAML (`yaml`): fix the file first.
+
+   **An edit changes the key it names and no other, YAML aliases included.** `&a` and `*a` make two keys one value, so
+   turning one off would turn the other off with it. Where that would happen the edit writes those aliases out in full;
+   every other alias stays. A key written as an alias that repeats a key is refused, like any key written twice.
 
    **A WHOLE text saved over a file with a change waiting in it is held whole, whoever saves.**
    Waiting means one of three things: an edit held for the owner, a held removal,
@@ -156,6 +172,8 @@ that is not there). Three rules, in order:
    - A whole text that no longer loosens takes effect as before. That is how a person drops a waiting change.
    - Only `POST /v1/config/confirm`, by the exact etag that was reviewed, puts the waiting text into effect. A save gives it a new etag, so an older confirm releases nothing.
    - A removal never puts a waiting edit into effect (the file goes back to its defaults).
+   - A held REMOVAL is confirmed or discarded by an etag of its own, made of the text it would end and the sentences shown.
+     So a yes to one removal never confirms a later one that ends more. The disk etag, for `ifMatch`, stays `absent`.
    - The raw editor and `fy config write` follow the same rule: saving the held text again no longer confirms it.
    - A person who repairs their own broken file and loosens in it confirms once more.
 
@@ -168,7 +186,8 @@ that is not there). Three rules, in order:
    and every item verb (`mcp add|edit|rm`, and the same for the other item kinds).
 
    **Declared gaps of this rule** (named, not fixed here; the next change):
-   - A PATCH over a file that does not check yet, and a set (`writeAll`) over one, can still put a waiting line into effect.
+   - A grant or security save over a waiting change is answered as saved, without a word that something else waits; it is listed in Settings › Files and by `fy config confirm`.
+   - Over a file with a problem, `fy login budget`, `fy daemon simple` and `fy plugin on|off` (and the app's plugin switch) may still say "already" when the file's text says so.
    - The held answer does not yet name the key paths that differ (`pending.keys`).
    - Packs, Proxies, browser identities, the raw editor and the item forms say "saved, but not in effect" without saying that the person's own change waits too.
    - After a reload, Agent permissions and What agents may control show the WAITING state without a word that it is waiting.
