@@ -216,9 +216,18 @@ describe('the plain docker client behind the Nix wrapper (location only: never r
     const calls: unknown[][] = [];
     const ports = programPorts({
       paths: {
-        which: async (...args: unknown[]) => void calls.push(['which', ...args]) ?? '/usr/bin/docker',
-        stateHomeHolding: async (...args: unknown[]) => void calls.push(['holding', ...args]) ?? undefined,
-        bindProgram: async (...args: unknown[]) => void calls.push(['bind', ...args]) ?? undefined,
+        which: async (...args: unknown[]) => {
+          calls.push(['which', ...args]);
+          return '/usr/bin/docker';
+        },
+        stateHomeHolding: async (...args: unknown[]) => {
+          calls.push(['holding', ...args]);
+          return undefined;
+        },
+        bindProgram: async (...args: unknown[]) => {
+          calls.push(['bind', ...args]);
+          return undefined;
+        },
       },
       hostFacts: { launchGuard: () => ({ searchPath: '/usr/bin:/opt/bin' }) },
     } as never);

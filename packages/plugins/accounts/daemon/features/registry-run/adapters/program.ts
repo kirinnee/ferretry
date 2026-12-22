@@ -33,7 +33,7 @@ const plainClientRefusal = (client: string): string =>
 const NIX_WRAPPER = /^\/nix\/store\/([0-9a-df-np-sv-z]{32}-[A-Za-z0-9+._?=-]+)\/bin\/docker$/u;
 
 /** The daemon's search path with every state-home folder left out. */
-async function searchFolders(ports: ProgramPorts): Promise<string[]> {
+async function foldersToLook(ports: ProgramPorts): Promise<string[]> {
   const folders: string[] = [];
   for (const folder of (ports.daemonPath() ?? '').split(':')) {
     if (!folder.startsWith('/') || folders.includes(folder)) continue;
@@ -55,7 +55,7 @@ export type DockerLookup = RegistryProgram | { readonly refusal: string } | unde
  */
 export async function locateDocker(ports: ProgramPorts): Promise<DockerLookup> {
   try {
-    const found = await ports.which('docker', { directories: await searchFolders(ports) });
+    const found = await ports.which('docker', { directories: await foldersToLook(ports) });
     if (found === undefined || !found.startsWith('/') || (await ports.stateHomeHolding(found)) !== undefined)
       return undefined;
     // A native executable (no npm entry point): its canonical file, bound by identity, outside the state home.
@@ -101,7 +101,7 @@ export async function locateProgram(name: string, ports: ProgramPorts): Promise<
       const lookup = await locateDocker(ports);
       return lookup === undefined || 'refusal' in lookup ? undefined : lookup;
     }
-    const folders = await searchFolders(ports);
+    const folders = await foldersToLook(ports);
     const found = await ports.which(name, { directories: folders });
     if (found === undefined || !found.startsWith('/') || (await ports.stateHomeHolding(found)) !== undefined)
       return undefined;
