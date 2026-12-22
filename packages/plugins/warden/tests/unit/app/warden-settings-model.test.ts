@@ -363,13 +363,13 @@ describe('moving a ferret that hit a limit', () => {
     // Assert
     expect(asked).toContain('No AI runs and nothing is spent.');
     expect(asked).toEndWith(
-      ' When its login hits a usage limit or its login passes its hard spend budget or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are never stopped by the Warden: it asks the ferret and waits 10 min, then tells you.',
+      ' When its login hits a usage limit or its login passes its hard spend budget or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are not stopped by the Warden yet: it names them and waits until they have ended.',
     );
     expect(forced).toContain('the first ready one of claude-b → glm-a');
     expect(forced).toContain('at most 2 times an hour');
-    expect(forced).toContain('The Warden stops its own background jobs first if it must.');
+    expect(forced).toContain('are not stopped by the Warden yet');
+    expect(forced).not.toContain('stops its own');
     expect(autoMoveSummary(moving({ maxMovesPerHour: 9, waitMinutes: 0 }))).toContain('(fix) times an hour');
-    expect(autoMoveSummary(moving({ waitMinutes: 0 }))).toContain('waits (fix), then tells you');
   });
 
   it('should check its numbers whenever it is on, even with both layers off, and the wait only while it waits', () => {
