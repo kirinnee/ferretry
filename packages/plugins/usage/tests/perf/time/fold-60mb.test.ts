@@ -10,7 +10,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import conversation from '@ferretry/plugin-conversation/daemon';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
-import { instantFromEpochMs } from '@ferretry/std';
+import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { gapsOf } from '@ferretry/std/testing/gaps';
 import usage from '../../../daemon/index.ts';
 import type { TimeAnalysis } from '../../../contract/index.ts';
@@ -18,7 +18,7 @@ import type { TimeAnalysis } from '../../../contract/index.ts';
 /** Folds a made-up 60 MB Claude transcript (20,000 calls, every kind of wait) and says how long and how much memory it took. */
 const MiB = 1024 * 1024;
 const START = Date.UTC(2026, 11, 20, 9);
-const stamp = (seconds: number): string => instantFromEpochMs(START + seconds * 1_000);
+const stamp = (seconds: number): Instant => instantFromEpochMs(START + seconds * 1_000);
 const COMMANDS = ['bun test x', 'git status', 'cd a && tsc --noEmit', 'sleep 30', 'gh run watch 1', 'ls -la'];
 
 const cycle = (n: number): string => {

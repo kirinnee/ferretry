@@ -74,8 +74,6 @@ describe('who wrote a user message', () => {
   });
 });
 
-const correlate = (value: string): string =>
-  BigInt(`0x${createHmac('sha256', 'invented-test-key').update(value).digest('hex')}`).toString();
 const stamp = (n: number): string => new Date(Date.UTC(2026, 1, 1) + n * 1_000).toISOString();
 const encode = (lines: readonly string[]): Uint8Array => new TextEncoder().encode(`${lines.join('\n')}\n`);
 

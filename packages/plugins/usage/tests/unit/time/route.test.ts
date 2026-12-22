@@ -41,13 +41,14 @@ describe('GET /v1/ferrets/:ferretId/time', () => {
 
   test('refuses a window nobody can use, in a sentence', async () => {
     const { handler } = handlerOf();
-    for (const query of [
+    const queries: Record<string, string>[] = [
       { from: '-1' },
       { from: '1.5' },
       { to: 'soon' },
       { from: '9', to: '9' },
       { from: '10', to: '5' },
-    ])
+    ];
+    for (const query of queries)
       await expect(handler(callOf(query, 'lead'))).rejects.toMatchObject({ status: 400, code: 'invalid_query' });
     await expect(handler(callOf({}, ''))).rejects.toMatchObject({ status: 400, code: 'invalid_ferret_id' });
   });
