@@ -527,7 +527,7 @@ function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'f
       cause.unproven === true
         ? `${ferret.name} looked done (${cause.fact}) and has ended; its work is saved. Warden was about to stop it, and cannot tell whether it did.`
         : `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
-    why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
+    why: 'It sat idle at its prompt, and did not answer "Are you done?" in time (5 minutes for a reviewer, 10 for any other ferret). Its session and work folder are untouched.',
     options: [
       { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
       { label: 'Nothing else is needed if its work is done', commands: [] },

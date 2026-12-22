@@ -13,7 +13,7 @@ env:
     value: ''
     description: the resource name only, not a URL
   ANTHROPIC_DEFAULT_OPUS_MODEL:
-    value: claude-opus-5-5
+    value: claude-opus-5-6
     description: your Opus deployment name
   ANTHROPIC_DEFAULT_SONNET_MODEL:
     value: claude-sonnet-5-5

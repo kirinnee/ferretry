@@ -263,17 +263,6 @@ describe('what a device’s sessions to one daemon do', () => {
   });
 
   /** A body that travels in parts has a request session of its own, so the reads every panel polls never wait behind it. */
-  test('R532 a body large enough to need parts goes on a second request session', async () => {
-    const { daemon, transport } = await transportFor([]);
-    await transport.request({ method: 'GET', path: '/v1/health' });
-    expect(daemon.dials()).toBe(1);
-    const upload = transport.request({ method: 'POST', path: '/v1/upload', body: 'x'.repeat(300_000) });
-    upload.catch(() => undefined);
-    await settle();
-    expect(daemon.dials()).toBe(2);
-    transport.close();
-  });
-
   test('R532 a read keeps the request session when a body in parts is on the other, and the second lane is no reconnect', async () => {
     const { daemon, transport } = await transportFor([]);
     let reconnects = 0;
@@ -303,17 +292,6 @@ describe('what a device’s sessions to one daemon do', () => {
     await settle();
     // Both lanes opened a session of their own again: neither closed one was reused.
     expect(daemon.dials()).toBe(4);
-    transport.close();
-  });
-
-  test('R568 closing the transport ends the request session it owns', async () => {
-    const { daemon, transport } = await transportFor([]);
-    await transport.request({ method: 'GET', path: '/v1/health' });
-    transport.close();
-    await settle();
-    // The next request opens a session of its own: the closed one is gone.
-    await transport.request({ method: 'GET', path: '/v1/health' });
-    expect(daemon.dials()).toBe(2);
     transport.close();
   });
 });

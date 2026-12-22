@@ -51,11 +51,7 @@ const PLUGIN = 'packages/plugins/fixture/daemon/lib/scan.ts';
 const WALK = `import { readdir } from 'node:fs/promises';\nexport const all = async (dir: string) => await readdir(dir);\n`;
 
 describe('the unbounded-read gate', () => {
-  test('is clean on this repository', () => {
-    const result = spawnSync('bash', [join(root, GATE)], { cwd: root, encoding: 'utf8' });
-    expect(result.stderr).toBe('');
-    expect(result.status).toBe(0);
-  });
+  // "Clean on this repository" is the `a-no-unbounded` pre-commit hook (this same gate script) on the whole tree in Static.
 
   test('a line in the wrong package ledger is refused, with the sentence saying where it goes', () => {
     const line = `1 ${PLUGIN}::walk  # today: fixture\n`;

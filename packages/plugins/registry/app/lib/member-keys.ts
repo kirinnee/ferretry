@@ -58,6 +58,43 @@ export interface MemberSubscription {
   readonly boxPrivateKey: CryptoKey;
 }
 
+/** A followed public registry. It holds an address and a pin, never a browser credential. */
+export interface GuestSubscription {
+  readonly kind: 'guest';
+  readonly daemonId: string;
+  readonly daemonUrl: string;
+  readonly registryId: string;
+  readonly ownLabel: string;
+  readonly followedAt: string;
+}
+
+export interface GuestSubscriptionStore {
+  listGuests(): Promise<readonly GuestSubscription[]>;
+  saveGuest(subscription: GuestSubscription): Promise<void>;
+  forgetGuest(daemonId: string, registryId: string): Promise<void>;
+}
+
+const guestKey = (daemonId: string, registryId: string): string => `guest:${daemonId}:${registryId}`;
+
+const readGuestSubscription = (value: unknown): GuestSubscription | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  if (
+    record.kind !== 'guest' ||
+    ![record.daemonId, record.daemonUrl, record.registryId, record.ownLabel, record.followedAt].every(isText)
+  )
+    return undefined;
+  // Explicit fields keep credentials out even if an older or damaged record contains extra values.
+  return {
+    kind: 'guest',
+    daemonId: record.daemonId as string,
+    daemonUrl: record.daemonUrl as string,
+    registryId: record.registryId as string,
+    ownLabel: record.ownLabel as string,
+    followedAt: record.followedAt as string,
+  };
+};
+
 /** The two key pairs a join needs, before anything has been sent. Held in memory until `joined`. */
 export interface MintedMemberKeys {
   readonly signingKey: CryptoKey;
@@ -177,8 +214,23 @@ export const readSubscription = (value: unknown): MemberSubscription | undefined
 };
 
 /** Member subscriptions in IndexedDB, opened per call like the device key store. */
-export class IndexedDbMemberKeyStore implements MemberKeyStore {
+export class IndexedDbMemberKeyStore implements MemberKeyStore, GuestSubscriptionStore {
   constructor(private readonly factory: MemberKeyDatabaseFactory | undefined = globalThis.indexedDB) {}
+
+  async listGuests(): Promise<readonly GuestSubscription[]> {
+    const values = await this.#run('readonly', store => store.getAll());
+    return values.map(readGuestSubscription).filter((one): one is GuestSubscription => one !== undefined);
+  }
+
+  async saveGuest(subscription: GuestSubscription): Promise<void> {
+    const clean = readGuestSubscription(subscription);
+    if (clean === undefined) throw new Error('This public registry could not be followed.');
+    await this.#run('readwrite', store => store.put(clean, guestKey(clean.daemonId, clean.registryId)));
+  }
+
+  async forgetGuest(daemonId: string, registryId: string): Promise<void> {
+    await this.#run('readwrite', store => store.delete(guestKey(daemonId, registryId)));
+  }
 
   async list(): Promise<readonly MemberSubscription[]> {
     const values = await this.#run('readonly', store => store.getAll());

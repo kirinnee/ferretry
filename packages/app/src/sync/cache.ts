@@ -58,7 +58,7 @@ export const olderThan = (a: SyncVersion, b: SyncVersion): boolean =>
  * Whether `incoming` may replace the row `held` stands for: it is the same or a later version. The compare is INSIDE
  * the cache's transaction. An older reset contradicts the held copy, so the transaction deletes it instead.
  */
-export function supersedes(incoming: { version: SyncVersion }, held: SyncVersion | undefined): boolean {
+function supersedes(incoming: { version: SyncVersion }, held: SyncVersion | undefined): boolean {
   return held === undefined || !olderThan(incoming.version, held);
 }
 

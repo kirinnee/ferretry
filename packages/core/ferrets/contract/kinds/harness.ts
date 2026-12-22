@@ -16,6 +16,7 @@ import type {
   StartRefusal,
 } from './runner.ts';
 import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
+import type { ChannelKind } from '../tail/send.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -603,6 +604,8 @@ export interface Harness {
    * client id, so a queued message can be proved when its own UserMessage appears in the rollout. Never types.
    */
   sendProtocol?(ferret: FerretId, text: string): Promise<HarnessProtocolSendResult>;
+  /** The running launch's channel, for Mailbox admission only. Reads no current configuration and dispatches nothing. */
+  deliveryChannel?(ferret: FerretId): Promise<ChannelKind | undefined>;
   /**
    * Additive (U3, today's `RuntimeSupervisedLauncher` explanation): the sentence a person can act on for a start whose
    * first turn could not be typed or whose pane died while starting, read off what the pane last showed

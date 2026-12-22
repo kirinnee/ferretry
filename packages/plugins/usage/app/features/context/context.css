@@ -508,6 +508,13 @@
   stroke-width: 1;
   stroke-dasharray: 2 2;
 }
+/* A compaction's name keeps a halo in the page colour, so a curve or a neighbouring line that still passes behind it does not cut the text. */
+.ctx-chart [data-compaction-label] {
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 .ctx-chart .miss {
   fill: var(--bg);
   stroke-width: 1.6;

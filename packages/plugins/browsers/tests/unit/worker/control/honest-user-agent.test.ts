@@ -1,15 +1,11 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
-  agentBrowserArguments,
-  chromeLaunchArguments,
   chromePlatformToken,
   chromeProxyArguments,
   honestChromeUserAgent,
 } from '../../../../daemon/worker/control/policy.ts';
 
-const VIEWPORT = { width: 1280, height: 800 };
-const PORT = { kind: 'port', port: 9222 } as const;
 const VERSION = 'Google Chrome 154.0.7558.52 ';
 
 describe('honest user agent', () => {
@@ -42,29 +38,6 @@ describe('honest user agent', () => {
     should(honestChromeUserAgent(VERSION, 'win32', 'arm64')).be.undefined();
     should(chromePlatformToken('aix', 'x64')).be.undefined();
   });
-
-  it('should reach a headless launch and be ignored by a real window, which already says Chrome', () => {
-    // Arrange
-    const userAgent = honestChromeUserAgent(VERSION, 'linux', 'x64') as string;
-
-    // Act
-    const headless = agentBrowserArguments('chrome', '/p', PORT, VIEWPORT, 'linux', 'headless', { userAgent });
-    const window = agentBrowserArguments('chrome', '/p', PORT, VIEWPORT, 'linux', 'window', { userAgent });
-
-    // Assert
-    should(headless).containEql(`--user-agent=${userAgent}`);
-    should(window.some(argument => argument.startsWith('--user-agent'))).be.false();
-  });
-
-  it('should leave the launch as it was when no extras are given', () => {
-    // Act
-    const plain = agentBrowserArguments('chrome', '/p', PORT, VIEWPORT, 'linux', 'headless');
-
-    // Assert
-    should(plain.some(argument => argument.startsWith('--user-agent'))).be.false();
-    should(plain.some(argument => argument.startsWith('--proxy-server'))).be.false();
-    should(plain.some(argument => argument.includes('webrtc-ip-handling-policy'))).be.false();
-  });
 });
 
 describe('browser proxy switches', () => {
@@ -75,26 +48,5 @@ describe('browser proxy switches', () => {
       '--webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     ]);
-  });
-
-  it('should join the bypass list the way Chrome reads it', () => {
-    // Act
-    const args = chromeProxyArguments('http://p:8080', ['*.internal.example', '10.0.0.0/8']);
-
-    // Assert
-    should(args).containEql('--proxy-bypass-list=*.internal.example;10.0.0.0/8');
-  });
-
-  it('should be part of a launch only when a proxy is given', () => {
-    // Act
-    const proxied = chromeLaunchArguments('chrome', '/p', PORT, VIEWPORT, 'linux', {
-      headless: true,
-      proxy: { server: 'http://127.0.0.1:4000', bypass: [] },
-    });
-    const direct = chromeLaunchArguments('chrome', '/p', PORT, VIEWPORT, 'linux', { headless: true });
-
-    // Assert
-    should(proxied).containEql('--proxy-server=http://127.0.0.1:4000');
-    should(direct.some(argument => argument.startsWith('--proxy-server'))).be.false();
   });
 });

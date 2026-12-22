@@ -204,3 +204,20 @@ describe('BlockQrEncoder', () => {
     expect(large[0]).toBe('█'.repeat(modules * 2));
   });
 });
+
+test('public on/off and link use the public owner routes', async () => {
+  const { run, sent, out } = harness({
+    'GET /v1/registries': registryList(),
+    'PUT /v1/registries/:id/visibility': registry({ visibility: 'public' }),
+    'GET /v1/registries/:id/public-link': { link: 'https://app.example/registry#v1', notice: 'Relay notice.' },
+  });
+  // Publishing needs a passkey a terminal cannot give: "on" is refused with where to go, and sends nothing.
+  expect(await run('registry public', [REGISTRY_ID, 'on'])).toBe(1);
+  expect(await run('registry public', [REGISTRY_ID, 'off'])).toBe(0);
+  expect(await run('registry link', [REGISTRY_ID])).toBe(0);
+  expect(sent.filter(call => call.route === 'PUT /v1/registries/:id/visibility').map(call => call.init)).toEqual([
+    { params: { id: REGISTRY_ID }, body: { visibility: 'members' } },
+  ]);
+  expect(out.join('')).toContain('Public sharing stopped');
+  expect(out.join('')).toContain('https://app.example/registry#v1');
+});

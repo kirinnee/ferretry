@@ -3,6 +3,7 @@ export * from './registry-install.ts';
 export * from './install-harness.ts';
 export * from './registry-link.ts';
 export * from './registry-member.ts';
+export * from './registry-public.ts';
 export * from './member-passkeys.ts';
 export * from './registry.ts';
 export * from './shared-registry-diff.ts';
