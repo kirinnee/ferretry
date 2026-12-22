@@ -40,13 +40,13 @@ const vault = (answer: () => Response = () => Response.json({ data: [{ id: 'a' }
   return { keys, records, urls };
 };
 
-/** True once the running test is over: a wait for a condition ends there (with the test, never with a count of rounds). */
-let over = false;
+/** One token per test: a wait ends with the test that began it (never with a count of rounds, never by the next test's reset). */
+let token = { over: false };
 beforeEach(() => {
-  over = false;
+  token = { over: false };
 });
 afterEach(() => {
-  over = true;
+  token.over = true;
 });
 
 /**
@@ -54,7 +54,8 @@ afterEach(() => {
  * fixed number of rounds is a guess a busy server loses; the wait is for what the screen must show.
  */
 const until = async (done: () => boolean): Promise<void> => {
-  while (!over && !done()) await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 1)));
+  const mine = token;
+  while (!mine.over && !done()) await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 1)));
 };
 
 const card = (renderer: ReactTestRenderer, provider: string): ReactTestInstance =>
@@ -67,7 +68,8 @@ const text = (node: ReactTestInstance | ReactTestRenderer): string => textOf('ro
 
 /** The same, for a real DOM. */
 const untilDom = async (done: () => boolean): Promise<void> => {
-  while (!over && !done()) await interact(async () => await new Promise(resolve => setTimeout(resolve, 1)));
+  const mine = token;
+  while (!mine.over && !done()) await interact(async () => await new Promise(resolve => setTimeout(resolve, 1)));
 };
 const domCard = (container: HTMLElement, provider: string): HTMLElement =>
   must(container.querySelector<HTMLElement>(`li[data-device-key="${provider}"]`), `the ${provider} card`);
