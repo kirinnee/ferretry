@@ -2,10 +2,12 @@ import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright-core';
+import { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
+import { waitFor } from '../../support/wait-for.ts';
 
 /**
  * REPRO (security review of PR 2738): the FROZEN (masked-screenshot) live-view path can send a native picture of a
@@ -24,6 +26,8 @@ const field = (type: string) =>
 const pages: Record<string, string> = {
   '/secret': `<body style="margin:0;background:#fff">${field('password')}<script>f.value=${JSON.stringify(SECRET)}</script></body>`,
   // Green and clean; at FLIP_MS the field becomes a filled password field and the body turns white, in ONE task.
+  // Clean and static: the deterministic test below flips it itself, at the exact moment the screenshot is requested.
+  '/plain': `<body style="margin:0;background:#00aa00">${field('text')}</body>`,
   '/flip': `<body style="margin:0;background:#00aa00">${field('text')}<script>setTimeout(()=>{f.value=${JSON.stringify(SECRET)};f.type='password';document.body.style.background='#fff'},700)</script></body>`,
 };
 let root = '';
@@ -34,7 +38,7 @@ let client: BrowserWorkerClient;
 let site: ReturnType<typeof Bun.serve>;
 
 /** A white corner = rendered after the flip; its field must then be painted black. */
-async function unmaskedAfterFlip(b64: string): Promise<boolean> {
+async function readFlip(b64: string): Promise<{ white: boolean; black: boolean }> {
   const [corner, a, b] = await decoder.evaluate(async b64 => {
     const img = new Image();
     img.src = `data:image/jpeg;base64,${b64}`;
@@ -50,10 +54,15 @@ async function unmaskedAfterFlip(b64: string): Promise<boolean> {
       [...x.getImageData(250, 75, 1, 1).data],
     ];
   }, b64);
-  const white = corner.slice(0, 3).every(v => v > 225);
-  const black = [a, b].every(p => p.slice(0, 3).every(v => v < 30));
-  return white && !black;
+  return {
+    white: corner.slice(0, 3).every(v => v > 225),
+    black: [a, b].every(p => p.slice(0, 3).every(v => v < 30)),
+  };
 }
+const unmaskedAfterFlip = async (b64: string) => {
+  const { white, black } = await readFlip(b64);
+  return white && !black;
+};
 async function open(path: string): Promise<string> {
   const id = (await client.newPage({ url: `http://127.0.0.1:${site.port}${path}` })).actedPageId;
   await context
@@ -95,9 +104,12 @@ beforeAll(async () => {
   });
   // Make the context "sensitive" so every later live frame takes the frozen branch.
   const id = await open('/secret');
-  const noop = () => undefined;
+  let frames0 = 0;
+  const noop = () => {
+    frames0++;
+  };
   await client.startScreencast(id, { width: 800, height: 600 }, noop);
-  await Bun.sleep(800);
+  await waitFor(() => frames0 > 0, 'a first live frame of the secret page');
   await client.stopScreencast(id, noop);
   await client.closePage(id);
 }, 60_000);
@@ -109,11 +121,63 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
+/**
+ * The DETERMINISTIC form of the same promise (blocking, no timer, no luck): a real Chrome, the real `BrowserCapture`, and a
+ * CDP session that turns the field into a filled password field at the exact moment the frozen frame asks for its screenshot,
+ * i.e. after the scan measured no mask and before the picture. The frame must be withheld, never returned with a bare field.
+ * Goes red when the re-measure after the screenshot in `BrowserCapture.frame` is removed.
+ */
+it('a frozen frame is withheld when the field becomes a password exactly between the scan and the screenshot', async () => {
+  // Its own context in the decoding browser: the worker's Chrome and its pages are not touched.
+  const own = await decodingBrowser.newContext();
+  const secret = await own.newPage();
+  await secret.goto(`http://127.0.0.1:${site.port}/secret`);
+  const plain = await own.newPage();
+  await plain.goto(`http://127.0.0.1:${site.port}/plain`);
+  let flipAt: 'screenshot' | undefined;
+  const sessions = new Map<Page, CDPSession>();
+  const capture = new BrowserCapture(
+    async page => {
+      let session = sessions.get(page);
+      if (!session) {
+        const real = await own.newCDPSession(page);
+        const send = real.send.bind(real) as (method: string, params?: object) => Promise<unknown>;
+        session = Object.assign(real, {
+          send: async (method: string, params?: object) => {
+            if (method === 'Page.captureScreenshot' && page === plain && flipAt === 'screenshot') {
+              flipAt = undefined;
+              await send('Runtime.evaluate', {
+                expression: `f.value=${JSON.stringify(SECRET)};f.type='password'`,
+              });
+            }
+            return await send(method, params);
+          },
+        }) as CDPSession;
+        sessions.set(page, session);
+      }
+      return session;
+    },
+    () => decodingBrowser.newPage(),
+    work => work,
+    () => Date.now(),
+  );
+  try {
+    await capture.inspect([secret, plain]); // the context now holds a sensitive field: every frame is frozen
+    flipAt = 'screenshot';
+    await expect(capture.frame(plain, 'native-frame')).rejects.toThrow(/changed during capture/u);
+    expect(flipAt).toBeUndefined(); // the flip really ran between the scan and the picture
+  } finally {
+    await own.close();
+  }
+}, 30_000);
+
+// Blocking: a few random rounds (the deterministic test above is the proof). FY_TEST_FULL=1: the full 50 (nightly).
+const ROUNDS = process.env.FY_TEST_FULL === '1' ? 50 : 3;
 for (const trigger of ['resize', 'join'] as const) {
-  it(`a field that becomes a password during ${trigger} is never streamed unmasked (50 rounds)`, async () => {
+  it(`a field that becomes a password during ${trigger} is never streamed unmasked (${ROUNDS} rounds)`, async () => {
     let leaks = 0;
     let observed = 0;
-    for (let round = 0; round < 50 && leaks === 0; round++) {
+    for (let round = 0; round < ROUNDS && leaks === 0; round++) {
       const id = await open('/flip');
       const frames: string[] = [];
       const viewer = (v: { dataBase64: string }) => frames.push(v.dataBase64);
@@ -124,7 +188,22 @@ for (const trigger of ['resize', 'join'] as const) {
       const second = (v: { dataBase64: string }) => frames.push(v.dataBase64);
       if (trigger === 'join') await client.startScreencast(id, { width: 800, height: 600 }, second);
       else await client.resize(id, { width: 790 - (round % 5), height: 590 });
-      await Bun.sleep(2500);
+      // Wait for what must be judged: a frame drawn after the flip (white page), then until the cast goes quiet.
+      await waitFor(async () => {
+        for (const f of frames) if ((await readFlip(f)).white) return true;
+        return false;
+      }, 'a frame drawn after the flip');
+      let seen = -1;
+      await waitFor(
+        async () => {
+          const stable = seen === frames.length;
+          seen = frames.length;
+          if (!stable) await Bun.sleep(200);
+          return stable;
+        },
+        'the cast to go quiet',
+        { every: 0 },
+      );
       await client.stopScreencast(id, second);
       for (const f of frames) if (await unmaskedAfterFlip(f)) leaks++;
       await client.stopScreencast(id, viewer);
@@ -135,6 +214,6 @@ for (const trigger of ['resize', 'join'] as const) {
       if (observed % 10 === 0 || leaks > 0) console.info(`${trigger}: ${observed} rounds, ${leaks} unsafe frames`);
     }
     expect(leaks).toBe(0);
-    expect(observed).toBe(50);
+    expect(observed).toBe(ROUNDS);
   }, 300_000);
 }
