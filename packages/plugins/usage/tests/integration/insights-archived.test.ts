@@ -1,0 +1,123 @@
+import { randomUUID } from 'node:crypto';
+import { describe, expect, test } from 'bun:test';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import ferrets from '@ferretry/core-ferrets/daemon';
+import { FakeHarness, FakeRunner } from '@ferretry/core-ferrets/contract/testing';
+import {
+  ArchiveKeeps,
+  type ArchiveKeepSource,
+  Harnesses,
+  Runners,
+  type FerretId,
+} from '@ferretry/core-ferrets/contract';
+import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { type TestHost, testHost } from '@ferretry/kernel/testing';
+import { instantFromEpochMs } from '@ferretry/std';
+import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import usage from '../../daemon/index.ts';
+
+// docs/session-archive.md ("Analytics"): an autonomous ferret leaves the live list 72 h after it ended, and the rows
+// Insights ingested when it ended must stay. Over the REAL Ferrets (its archive path and lineage index) and the real
+// Usage wiring in one host; only the harness and the terminal runner are stood in.
+
+const HOUR_MS = 3_600_000;
+const plugin = (id: string, hook: typeof Harnesses | typeof Runners, key: string, value: unknown) =>
+  implementDaemon(
+    definePlugin({
+      id,
+      title: id,
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook, key }] },
+    }),
+    { build: () => ({ hooks: { [`${hook === Harnesses ? 'harnesses' : 'runners'}:${key}`]: value } }) },
+  );
+
+/** Board and Agenda each say what keeps a ferret live; the archive waits for both. Neither holds anything here. */
+const keeper = (id: 'board' | 'agenda', item: ArchiveKeepSource) =>
+  implementDaemon(
+    definePlugin({
+      id,
+      title: id,
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: ArchiveKeeps }] },
+    }),
+    { build: () => ({ hooks: { 'session.archive-keeps': () => [{ id, item }] } }) },
+  );
+
+const world = async () =>
+  await testHost({
+    everyDirectory: true,
+    plugins: [
+      ferrets,
+      usage,
+      plugin('claude-code', Harnesses, 'claude-code', new FakeHarness()),
+      plugin('terminals', Runners, 'tmux', new FakeRunner()),
+      keeper('board', { kind: 'board', cards: async () => [] }),
+      keeper('agenda', { kind: 'agenda', hasOpenItem: async () => false }),
+    ],
+    gate: new StandInAdmission(() => ownerStanding()),
+    fakes: {
+      gate: new FakeGate(),
+      vault: new FakeVault(),
+      asks: new StubAsksV2(),
+      conversation: fakeConversation(),
+      logins: fakeLogins([sampleLogin('work')]),
+    },
+  });
+
+const settle = async (h: TestHost): Promise<void> => {
+  for (let turn = 0; turn < 40; turn += 1) {
+    await h.clock.advance(0);
+    await Bun.sleep(0);
+  }
+  await h.settle();
+};
+
+const endedFerret = async (h: TestHost, name: string): Promise<FerretId> => {
+  const started = await h.request('POST', '/v1/ferrets', {
+    body: { name, folder: `/work/${name}` },
+    headers: { 'x-fy-request-id': randomUUID() },
+  });
+  const id = started.json<{ id: FerretId }>().id;
+  await h.request('POST', `/v1/ferrets/${id}/stop`, { body: {} });
+  await settle(h);
+  return id;
+};
+
+/** What the kernel's retention runner does: archive what ended before the cutoff. */
+const archiveOlderThan = async (h: TestHost, hours: number): Promise<void> => {
+  const cutoff = instantFromEpochMs(h.clock.nowMs() - hours * HOUR_MS);
+  for (const due of await h.retention.due('ferret', 'archive', cutoff, 100))
+    await h.retention.archive('ferret', due.id);
+  await settle(h);
+};
+
+const rows = async (h: TestHost, id: string): Promise<boolean> => {
+  await h.runJob('usage-ingest');
+  const answer = await h.request('GET', '/v1/usage/insights', { query: { q: 'count by (status)', session: id } });
+  return JSON.stringify(answer.json()).includes('stopped');
+};
+
+describe('Insights keep an archived ferret', () => {
+  test('the row ingested when it ended is still there after the 72 h archive and a sweep', async () => {
+    const h = await world();
+    const id = await endedFerret(h, 'aniya');
+    expect(await rows(h, id)).toBe(true);
+
+    await h.clock.advance(73 * HOUR_MS);
+    await archiveOlderThan(h, 72);
+    expect((await h.request('GET', '/v1/archived-sessions')).json<{ count: number }>().count).toBe(1);
+
+    expect(await rows(h, id)).toBe(true);
+    await h.stop();
+  });
+});
