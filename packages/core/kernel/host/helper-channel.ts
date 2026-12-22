@@ -317,7 +317,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         connection.timer = setTimeout(() => {
           connection.stop('expired');
           end(connection);
-        }, host.connectionMs ?? CONNECTION_MS);
+        }, 30_000);
         connections.add(connection);
         const work = run(connection).then(
           refusal => ({ refusal }),
