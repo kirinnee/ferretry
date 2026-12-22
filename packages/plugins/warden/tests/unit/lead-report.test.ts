@@ -399,6 +399,25 @@ describe('what a lead is told when the stop check could not end a survivor', () 
     should(report.why).containEql('no third time');
     should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
   });
+
+  it('should say a ferret marked stopped was still running, and offer the stop while it still is', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'survived', reason: 'its pane is still open', ended: false },
+    });
+    should(report.happened).equal('wren was marked stopped, but it was still running: its pane is still open.');
+    should(report.why).containEql('never signals a process itself');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+
+  it('should offer nothing when the survivor has ended since', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'survived', reason: 'its pane is still open', ended: true },
+    });
+    should(report.why).containEql('has ended since');
+    should(report.options).eql([]);
+  });
 });
 
 describe('the done check tells the lead', () => {
