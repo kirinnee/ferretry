@@ -27,6 +27,6 @@ export function ferretMemoryView(input: {
   // The watcher looks every 30 seconds: a look older than two minutes (as old as the disk reading may be) says nothing about now.
   if (input.kept !== undefined && input.nowMs - Date.parse(input.kept.at) <= LOOK_FRESH_MS)
     return { known: true, ...input.kept };
-  if (input.kept !== undefined) return { known: false, why: 'no-look' };
+  if (input.kept !== undefined) return { known: false, why: 'no-look', lastLookAt: input.kept.at };
   return { known: false, why: input.watchedMs < LOOK_WAIT_MS ? 'not-yet' : 'no-look' };
 }

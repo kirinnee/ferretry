@@ -22,6 +22,7 @@ describe('when the memory of each ferret is known', () => {
     should(ferretMemoryView({ ...linux, nowMs: Date.parse(kept.at) + 120_001 })).deepEqual({
       known: false,
       why: 'no-look',
+      lastLookAt: kept.at,
     });
   });
 

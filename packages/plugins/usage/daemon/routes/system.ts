@@ -55,6 +55,7 @@ export function systemHandler(deps: SystemDeps): RouteHandler {
       memory,
       restarts,
       ferrets,
+      rosterLoading: complete === false,
       history: deps.history.rows(),
     });
     return jsonResponse(SystemViewSchema.parse(view));

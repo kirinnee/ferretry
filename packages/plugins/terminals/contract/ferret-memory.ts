@@ -31,4 +31,9 @@ export type FerretMemoryView =
        */
       readonly stopped: readonly { readonly ferret: string; readonly at: string }[];
     }
-  | { readonly known: false; readonly why: FerretMemoryUnknown };
+  | {
+      readonly known: false;
+      readonly why: FerretMemoryUnknown;
+      /** For `no-look` after an older look: when the watcher last looked (ISO). */
+      readonly lastLookAt?: string;
+    };

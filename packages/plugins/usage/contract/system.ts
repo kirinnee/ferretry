@@ -92,7 +92,9 @@ export const SystemViewSchema = z.strictObject({
     }),
     z.strictObject({
       known: z.literal(false),
-      why: z.enum(['limits-off', 'macos', 'no-cgroups', 'not-yet', 'no-look', 'unavailable']),
+      why: z.enum(['limits-off', 'macos', 'no-cgroups', 'not-yet', 'no-look', 'loading', 'unavailable']),
+      /** For `no-look`: when the watcher last looked (too old to show). */
+      lastLookAt: InstantSchema.optional(),
     }),
   ]),
   /**

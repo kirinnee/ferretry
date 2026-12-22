@@ -183,6 +183,16 @@ describe('what is not known is null', () => {
     should(view.headline.kind).equal('partly-unknown');
   });
 
+  it('should say a list still loading, and the last look when it is too old, each in its own reason', () => {
+    should(build({ ferrets: undefined, rosterLoading: true }).ferrets).deepEqual({ known: false, why: 'loading' });
+    should(build({ ferrets: undefined }).ferrets).deepEqual({ known: false, why: 'unavailable' });
+    should(build({ memory: { known: false, why: 'no-look', lastLookAt: AT } }).ferrets).deepEqual({
+      known: false,
+      why: 'no-look',
+      lastLookAt: AT,
+    });
+  });
+
   it('should never list an ended ferret as running now, and say nothing is running when so', () => {
     const ended = list.map(ferret => ({ ...ferret, running: ferret.id === 'a' }));
     const view = build({ ferrets: ended });

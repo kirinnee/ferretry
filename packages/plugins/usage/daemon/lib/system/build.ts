@@ -17,6 +17,8 @@ export interface SystemSources {
   readonly restarts: readonly RestartQueueEntry[] | undefined;
   /** Every ferret Ferrets holds in memory, with whether it is running; `undefined` when Ferrets could not say. */
   readonly ferrets: readonly { readonly id: string; readonly name: string; readonly running: boolean }[] | undefined;
+  /** The list is `undefined` because Ferrets is still loading its records (not because a read failed). */
+  readonly rosterLoading?: boolean;
   readonly history: readonly SystemView['history'][number][];
 }
 
@@ -28,12 +30,18 @@ type Rows = Extract<SystemView['ferrets'], { known: true }>['rows'];
 /** The running ferrets of the list, each with what the watcher kept of it: memory `null` where it has no value. Largest first. */
 function ferretsOf(sources: SystemSources): SystemView['ferrets'] {
   const { memory } = sources;
-  if (sources.ferrets === undefined) return { known: false, why: 'unavailable' };
+  if (sources.ferrets === undefined)
+    return { known: false, why: sources.rosterLoading === true ? 'loading' : 'unavailable' };
   const running = sources.ferrets.filter(ferret => ferret.running);
   // With nothing running there is nothing to measure: that is a known answer, whatever the watcher can do on this machine.
   if (running.length === 0) return { known: true, fleetSlowed: false, rows: [] };
   if (memory === undefined) return { known: false, why: 'unavailable' };
-  if (!memory.known) return { known: false, why: memory.why };
+  if (!memory.known)
+    return {
+      known: false,
+      why: memory.why,
+      ...(memory.lastLookAt === undefined ? {} : { lastLookAt: memory.lastLookAt as SystemView['at'] }),
+    };
   const kept = new Map(memory.rows.map(row => [row.ferret, row]));
   const rows: Rows = running
     .map(ferret => {
@@ -107,7 +115,6 @@ export function buildSystem(sources: SystemSources): SystemView {
   const keepingUp = hold === null || strain === undefined || decision?.pressureMissing === true ? null : !active.delay;
   const unreadFerrets = ferrets.known ? ferrets.rows.filter(row => row.memoryBytes === null) : [];
   const unread = [
-    ...(load === null ? ['the load'] : []),
     ...(memoryFree === null ? ['free memory'] : []),
     ...(disk === undefined ? ['free disk space'] : []),
     ...(ferrets.known ? [] : ['each ferret’s memory']),
@@ -119,7 +126,6 @@ export function buildSystem(sources: SystemSources): SystemView {
             : `${String(unreadFerrets.length)} ferrets’ memory`,
         ]),
     ...(restarts === null ? ['which ferrets wait to restart'] : []),
-    ...(keepingUp === null ? ['whether Ferretry keeps up'] : []),
   ];
 
   return {

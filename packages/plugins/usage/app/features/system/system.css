@@ -162,6 +162,8 @@
 }
 .sy-sec > summary::before {
   content: '▸';
+  font-size: var(--text-lg);
+  line-height: 1;
   color: var(--muted);
   transition: transform 120ms;
 }
@@ -174,6 +176,21 @@
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--chrome-fg);
+}
+/* A phone reads the title on its own line and what it says under it. */
+@container (max-width: 559px) {
+  .sy-sec > summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+  .sy-sec > summary .sy-sum-line {
+    grid-column: 2;
+  }
+  .sy-sec > summary .sy-sum-problem {
+    grid-column: 2;
+    margin-left: 0;
+  }
 }
 .sy-sum-problem {
   margin-left: var(--gap-sm);

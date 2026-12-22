@@ -32,7 +32,7 @@ const ferret = (id: string, name: string, gb: number | null, slowed = false) => 
   slowed,
 });
 
-/** Six ferrets using about 35 GB of the 43 GB the machine has in use; 21 GB is free. */
+/** Six ferrets using about 38 GB of the 43 GB the machine has in use; 21 GB is free. Every reading was read: it is truly all fine. */
 export const systemView = (over: Partial<SystemView> = {}): SystemView => {
   const view = {
     v: 1,
@@ -53,7 +53,7 @@ export const systemView = (over: Partial<SystemView> = {}): SystemView => {
         ferret('f3', 'milo', 7.1),
         ferret('f4', 'iris', 5.9),
         ferret('f5', 'wells', 4.0),
-        ferret('f6', 'juno', null),
+        ferret('f6', 'juno', 3.1),
       ],
     },
     waiting: { restarts: [], stopped: [] },

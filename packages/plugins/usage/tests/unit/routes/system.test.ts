@@ -65,7 +65,10 @@ test('the route awaits no disk: it reads the kernel’s last disk reading and an
 });
 
 test('a roster that is not complete (records still loading) is "not known", never a short list of ferrets', async () => {
-  for (const rosterComplete of [async () => false, undefined]) {
+  for (const [rosterComplete, why] of [
+    [async () => false, 'loading'],
+    [undefined, 'unavailable'],
+  ] as const) {
     const response = await systemHandler(
       deps({
         ferrets: {
@@ -76,6 +79,6 @@ test('a roster that is not complete (records still loading) is "not known", neve
       }),
     )(call({ tokenClass: 'owner' }));
     const view = JSON.parse(String(response.body)) as { ferrets: unknown };
-    expect(view.ferrets).toEqual({ known: false, why: 'unavailable' });
+    expect(view.ferrets).toEqual({ known: false, why });
   }
 });

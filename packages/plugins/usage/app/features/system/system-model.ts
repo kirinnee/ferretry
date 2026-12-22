@@ -84,7 +84,10 @@ export function tilesOf(view: SystemView): readonly Tile[] {
 }
 
 /** Why the per-ferret memory is not shown, in a sentence that starts "Not known". */
-export function ferretsUnknown(why: Extract<SystemView['ferrets'], { known: false }>['why']): string {
+export function ferretsUnknown(
+  why: Extract<SystemView['ferrets'], { known: false }>['why'],
+  lastLook?: string,
+): string {
   switch (why) {
     case 'limits-off':
       return 'Not known: ferret limits are off.';
@@ -95,9 +98,13 @@ export function ferretsUnknown(why: Extract<SystemView['ferrets'], { known: fals
     case 'not-yet':
       return 'Not read yet: the first look comes within a minute.';
     case 'no-look':
-      return 'Not known: the memory watcher has made no look.';
+      return lastLook === undefined
+        ? 'Not known: the memory watcher has made no look.'
+        : `The last look at memory was at ${lastLook}. That is too old to show.`;
+    case 'loading':
+      return 'Ferretry is still loading its list of ferrets.';
     case 'unavailable':
-      return 'Not known: the terminals did not answer.';
+      return 'Not known: Ferretry could not read it.';
   }
 }
 
@@ -118,27 +125,52 @@ export const HOLD_WHY: Readonly<Record<NonNullable<SystemView['hold']>['reason']
   disk: 'the disk is nearly full',
 };
 
-/** The closed line of "Each ferret now": how many, which holds the most memory, and who is slowed (a problem, in words). */
+/** The closed line of "Each ferret now": how many, which holds the most memory, how many are not known, and who is slowed. */
 export function ferretsLine(view: SystemView): SectionLine {
   const { ferrets } = view;
   if (!ferrets.known) return { says: 'not known' };
   if (ferrets.rows.length === 0) return { says: 'no ferret is running' };
+  const total = ferrets.rows.length;
+  const unread = ferrets.rows.filter(row => row.memoryBytes === null).length;
   const top = ferrets.rows.find(row => row.memoryBytes !== null);
-  const says = `${String(ferrets.rows.length)}${top === undefined || top.memoryBytes === null ? '' : `, most memory ${top.name} ${bytesText(top.memoryBytes)}`}`;
+  const says =
+    top === undefined || top.memoryBytes === null
+      ? `${String(total)}, memory not known`
+      : `${String(total)}, most memory ${top.name} ${bytesText(top.memoryBytes)}${unread === 0 ? '' : `, ${String(unread)} not known`}`;
   const slowed = ferrets.rows.filter(row => row.slowed).map(row => row.name);
   if (ferrets.fleetSlowed) return { says, problem: 'all slowed' };
   if (slowed.length === 0) return { says };
   return { says, problem: slowed.length <= 2 ? `${slowed.join(' and ')} slowed` : `${String(slowed.length)} slowed` };
 }
 
-/** What waits, counted: held starts, restarts waiting and ferrets stopped for memory; `null` unknown parts are said, never counted as 0. */
-export function waitingCount(view: SystemView): { readonly count: number; readonly unknown: boolean } {
+/**
+ * The closed line of "What is waiting": each kind named, never "waiting" for all of them. Only what is a problem NOW (starts held,
+ * background work paused) is a `problem`; a restart waiting or a process stopped earlier is said in the normal colour, with its time.
+ */
+export function waitingLine(view: SystemView, at: (iso: string) => string): SectionLine {
   const { hold, waiting } = view;
-  const held = hold !== null && (hold.holdStarts || hold.shedOptional) ? 1 : 0;
-  return {
-    count: held + (waiting.restarts?.length ?? 0) + (waiting.stopped?.length ?? 0),
-    unknown: hold === null || waiting.restarts === null || waiting.stopped === null,
-  };
+  const restarts = waiting.restarts ?? [];
+  const stopped = waiting.stopped ?? [];
+  const parts = [
+    ...(restarts.length === 0
+      ? []
+      : [`${String(restarts.length)} ${restarts.length === 1 ? 'waits' : 'wait'} to restart`]),
+    ...(stopped.length === 0
+      ? []
+      : [
+          stopped.length === 1
+            ? `${stopped[0]?.name} had a process stopped, ${at(stopped[0]?.at ?? '')}`
+            : `${String(stopped.length)} ferrets had a process stopped, newest ${at(stopped[0]?.at ?? '')}`,
+        ]),
+    ...(hold === null || waiting.restarts === null || waiting.stopped === null ? ['not all known'] : []),
+  ];
+  const problem =
+    hold !== null && hold.holdStarts
+      ? 'Starts held'
+      : hold !== null && hold.shedOptional
+        ? 'Background work paused'
+        : undefined;
+  return { says: parts.join(', '), ...(problem === undefined ? {} : { problem }) };
 }
 
 /** The closed line of "Last hour": the range of the load over it, or why there is none. */

@@ -28,7 +28,7 @@ import {
   hourLine,
   RESTART_WHY,
   tilesOf,
-  waitingCount,
+  waitingLine,
 } from './system-model.ts';
 import { ClosedSection, PlainSection } from './system-section.tsx';
 import { useSystem } from './use-system.ts';
@@ -103,16 +103,8 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
   const nothing =
     unknown.length === 0 && !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
   if (nothing) return <PlainSection says="Nothing is waiting." title="What is waiting" />;
-  const { count, unknown: someUnknown } = waitingCount(view);
   return (
-    <ClosedSection
-      id="waiting"
-      line={{
-        says: someUnknown ? `${String(count)}, and some of it is not known` : String(count),
-        ...(count > 0 ? { problem: 'waiting' } : {}),
-      }}
-      title="What is waiting"
-    >
+    <ClosedSection id="waiting" line={waitingLine(view, at)} title="What is waiting">
       <ul className="sy-list" data-system-waiting="">
         {held && hold !== null ? (
           <li>
@@ -211,7 +203,12 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
       <ClosedSection id="ferrets" line={ferretsLine(view)} title="Each ferret now">
         {!view.ferrets.known ? (
           <p className="tm-cap" data-system-ferrets-unknown="">
-            {ferretsUnknown(view.ferrets.why)}
+            {ferretsUnknown(
+              view.ferrets.why,
+              view.ferrets.lastLookAt === undefined
+                ? undefined
+                : clockText(Date.parse(view.ferrets.lastLookAt), zone, { seconds: false, day: false }),
+            )}
           </p>
         ) : view.ferrets.rows.length === 0 ? (
           <p className="tm-cap">No ferret is running.</p>

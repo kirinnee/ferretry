@@ -44,7 +44,7 @@ export function ClosedSection({
     >
       <summary>
         <span className="sy-sum-title">{title}</span>
-        <span className="sy-sum-line">: {line.says}</span>
+        <span className="sy-sum-line">{line.says}</span>
         {line.problem === undefined ? null : (
           <span className="sy-sum-problem" data-problem="">
             {line.problem}

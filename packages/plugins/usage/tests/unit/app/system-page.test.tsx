@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import { SystemPage } from '../../../app/features/system/system-page.tsx';
-import { ferretsUnknown, tilesOf } from '../../../app/features/system/system-model.ts';
+import { ferretsLine, ferretsUnknown, tilesOf, waitingLine } from '../../../app/features/system/system-model.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { fakeClient, refusingClient } from './support/client.ts';
 import { pageClock } from './support/page-clock.ts';
@@ -31,7 +31,8 @@ describe('usage#0 System page', () => {
     ]);
     const rows = [...view.container.querySelectorAll('[data-system-ferrets] tbody tr')].map(row => row.textContent);
     expect(rows.map(row => row?.slice(0, 4))).toEqual(['nora', 'tess', 'milo', 'iris', 'well', 'juno']);
-    expect(rows[5]).toContain('Not known');
+    expect(rows[5]).toContain('3.1 GB');
+    expect(rows.every(row => !row?.includes('Not known'))).toBe(true);
     expect(shown).toContain('Memory is read every 30 seconds.');
     expect(shown).toContain('Memory includes files kept in memory for the ferret.');
     expect(shown).toContain('Nothing is waiting.');
@@ -164,13 +165,20 @@ describe('usage#0 System page', () => {
     const sections = [...view.container.querySelectorAll('details[data-section]')] as HTMLDetailsElement[];
     expect(sections.map(each => each.getAttribute('data-section'))).toEqual(['ferrets', 'waiting', 'hour']);
     expect(sections.every(each => !each.open)).toBe(true);
-    const lines = sections.map(each => each.querySelector('summary')?.textContent ?? '');
-    expect(lines[0]).toContain('Each ferret now: 5, most memory nora 11 GB');
-    expect(lines[0]).toContain('nora slowed');
-    expect(lines[1]).toContain('What is waiting: 3');
-    expect(lines[1]).toContain('waiting');
-    expect(lines[2]).toContain('Last hour: load');
-    expect(lines[2]).toMatch(/\d+% to \d+%/);
+    const part = (index: number, selector: string): string =>
+      sections[index]?.querySelector(`summary ${selector}`)?.textContent ?? '';
+    expect(sections.map((_, index) => part(index, '.sy-sum-title'))).toEqual([
+      'Each ferret now',
+      'What is waiting',
+      'Last hour',
+    ]);
+    // No colon: on a phone the title is one line and what it says is under it.
+    expect(part(0, '.sy-sum-line')).toBe('5, most memory nora 11 GB');
+    expect(part(0, '.sy-sum-problem')).toBe('nora slowed');
+    expect(part(1, '.sy-sum-line')).toBe('1 waits to restart, juno had a process stopped, Tue 22 Dec, 5:58 PM');
+    // Starts held is a problem now; a restart waiting and a process stopped earlier are not coloured.
+    expect(part(1, '.sy-sum-problem')).toBe('Starts held');
+    expect(part(2, '.sy-sum-line')).toMatch(/^load \d+% to \d+%$/);
     expect(view.container.querySelectorAll('summary [data-problem]').length).toBe(2);
     // The headline and the four tiles are never behind a summary.
     expect(view.container.querySelector('[data-system-headline]')?.closest('details')).toBeNull();
@@ -182,8 +190,79 @@ describe('usage#0 System page', () => {
     expect(quiet.view.container.querySelector('details[data-section="waiting"]')).toBeNull();
     expect(text(quiet.view.container)).toContain('Nothing is waiting.');
     const unknown = await open(() => systemView({ hold: null, waiting: { restarts: [], stopped: null } }));
-    expect(unknown.view.container.querySelector('details[data-section="waiting"] summary')?.textContent).toContain(
-      'not known',
+    expect(unknown.view.container.querySelector('details[data-section="waiting"] .sy-sum-line')?.textContent).toBe(
+      'not all known',
+    );
+    expect(unknown.view.container.querySelector('details[data-section="waiting"] .sy-sum-problem')).toBeNull();
+  });
+
+  it('says how many ferrets have no memory reading, and names a kind of waiting, never "waiting" for all', () => {
+    const rows = (...gb: (number | null)[]) =>
+      gb.map((value, index) => ({
+        id: `f${String(index)}`,
+        name: `ferret${String(index)}`,
+        memoryBytes: value === null ? null : Math.round(value * 1024 ** 3),
+        capBytes: 12 * 1024 ** 3,
+        slowed: false,
+      }));
+    const known = (list: ReturnType<typeof rows>) =>
+      systemView({ ferrets: { known: true, readAt: '2026-12-22T18:41:52.000Z', fleetSlowed: false, rows: list } });
+    expect(ferretsLine(known(rows(4, null))).says).toBe('2, most memory ferret0 4.0 GB, 1 not known');
+    expect(ferretsLine(known(rows(null, null))).says).toBe('2, memory not known');
+    const at = (iso: string) => iso;
+    const slowOnly = systemView({ hold: { holdStarts: false, shedOptional: true, reason: 'delay' } });
+    expect(waitingLine(slowOnly, at)).toEqual({ says: '', problem: 'Background work paused' });
+    expect(waitingLine(strainedView(), at).problem).toBe('Starts held');
+    expect(
+      waitingLine(
+        systemView({
+          waiting: {
+            restarts: [],
+            stopped: [
+              { id: 'a', name: 'a', at: 'T1' },
+              { id: 'b', name: 'b', at: 'T2' },
+            ],
+          },
+        }),
+        at,
+      ),
+    ).toEqual({
+      says: '2 ferrets had a process stopped, newest T1',
+    });
+  });
+
+  it('says an old look, a list still loading and a list that could not be read, each in its own words', async () => {
+    const old = await open(() =>
+      systemView({ ferrets: { known: false, why: 'no-look', lastLookAt: '2026-12-22T17:12:00.000Z' } }),
+    );
+    expect(text(old.view.container)).toContain('The last look at memory was at 5:12 PM. That is too old to show.');
+    const loading = await open(() => systemView({ ferrets: { known: false, why: 'loading' } }));
+    expect(text(loading.view.container)).toContain('Ferretry is still loading its list of ferrets.');
+    expect(ferretsUnknown('unavailable')).toBe('Not known: Ferretry could not read it.');
+  });
+
+  it('shows an unread ferret as "Not known" in its row and says so in the closed line and the headline', async () => {
+    const view = systemView({
+      headline: {
+        kind: 'partly-unknown',
+        tone: 'unknown',
+        text: 'Nothing is wrong in what could be read. Not known: juno’s memory.',
+      },
+      ferrets: {
+        known: true,
+        readAt: '2026-12-22T18:41:52.000Z',
+        fleetSlowed: false,
+        rows: [
+          { id: 'f1', name: 'nora', memoryBytes: 9 * 1024 ** 3, capBytes: 12 * 1024 ** 3, slowed: false },
+          { id: 'f6', name: 'juno', memoryBytes: null, capBytes: 12 * 1024 ** 3, slowed: false },
+        ],
+      },
+    });
+    const { view: page } = await open(() => view);
+    expect(text(page.container)).not.toContain('All fine');
+    expect(page.container.querySelector('[data-system-ferrets] tbody')?.textContent).toContain('Not known');
+    expect(page.container.querySelector('details[data-section="ferrets"] .sy-sum-line')?.textContent).toBe(
+      '2, most memory nora 9.0 GB, 1 not known',
     );
   });
 
