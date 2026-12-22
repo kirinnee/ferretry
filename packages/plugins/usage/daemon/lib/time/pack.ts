@@ -250,7 +250,7 @@ export class TimePackAnalyzer {
     const reads = new Map<string, LaneRead>();
     // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
     const readOne = async (member: FerretSummary): Promise<void> => {
-      reads.set(member.id, await this.#read(member, stamp, budget, now));
+      reads.set(member.id, await this.#read(member, stamp, budget, now, breakdown));
     };
     await readOne(summary);
     const rest = members.filter(member => member.id !== summary.id);
@@ -302,10 +302,16 @@ export class TimePackAnalyzer {
   }
 
   /** One ferret: its finished lane from memory when nothing of it can have changed, else the shared read. */
-  async #read(member: FerretSummary, catalog: string, budget: Budget, now: number): Promise<LaneRead> {
+  async #read(
+    member: FerretSummary,
+    catalog: string,
+    budget: Budget,
+    now: number,
+    breakdown: boolean,
+  ): Promise<LaneRead> {
     const { analyzer } = this.deps;
     const stopped = member.state === 'stopped';
-    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${catalog}`;
+    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${catalog}|${breakdown ? 'b' : ''}`;
     const kept = stopped ? this.#cache.get(member.id, key) : undefined;
     // A kept lane is used only while its file still ends where it did (a probe folds nothing): one that grew after the stop is read again.
     if (kept !== undefined) {
@@ -338,7 +344,8 @@ export class TimePackAnalyzer {
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
           .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind)),
-        breakdown: breakdownRows(fold.breakdown, TIME_PACK_LIMITS.breakdownNamed),
+        // The cells are cut only for an answer that sends them (the lane kept for it says so in its key).
+        breakdown: breakdown ? breakdownRows(fold.breakdown, TIME_PACK_LIMITS.breakdownNamed) : [],
         usdMicros: price.usdMicros,
         costWhy: price.why,
         file: fold.file,
@@ -371,7 +378,7 @@ function laneOf(
   const spans =
     lane === undefined
       ? []
-      : foldLane(lane.spans, pieces).map(span => ({
+      : (lane.spans.length <= pieces ? lane.spans : foldLane(lane.spans, pieces)).map(span => ({
           kind: span.kind as TimeKind,
           waiting: span.waiting,
           from: span.from - base,
