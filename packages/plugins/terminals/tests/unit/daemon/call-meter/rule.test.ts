@@ -625,9 +625,12 @@ function treeRun(seed: number, lossy: boolean, exec: boolean) {
   const leaders = new Map<string, Leader>();
   const kidsOf = (p: SP): SP[] => w.live.filter(q => q.ppid === p.pid);
   const finish = (p: SP): void => {
-    if (lossy && rand() < 0.15) return w.kill(p); // nobody waits for it or what is under it
-    if (lossy && rand() < 0.1) return w.exit(p); // its children are left behind, outside the tree
-    for (const c of kidsOf(p)) finish(c);
+    if (lossy && rand() < 0.15) {
+      w.kill(p); // nobody waits for it or what is under it
+      return;
+    }
+    const orphans = lossy && rand() < 0.1; // its children are left behind, outside the tree
+    if (!orphans) for (const c of kidsOf(p)) finish(c);
     w.exit(p);
   };
   const every = 1 + Math.floor(rand() * 40);
