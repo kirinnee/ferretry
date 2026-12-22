@@ -35,7 +35,6 @@ import {
 } from '../../lib/budget-model.ts';
 import { configErrorCode, confirmHeld, readConfigFile, reasonOf } from '../../lib/config-files-client.ts';
 import { readLoginBudget, readMachineTimeZone } from '../../lib/usage-file.ts';
-import type { UsageClient } from '../../shell.ts';
 import { BudgetMeter } from './budget-meter.tsx';
 
 /** The one file the budgets and their time zone live in (`config/usage.yaml`). */

@@ -83,7 +83,7 @@ interface Options {
   /** The version in effect, read every time (a test changes it between reads); `standing` is its first value. */
   readonly standingNow?: () => readonly BudgetStanding[];
   /** The file state the disk read answers, read every time. */
-  readonly fileNow?: () => { readonly text: string; readonly state?: string };
+  readonly fileNow?: () => { readonly text?: string; readonly state?: string };
 }
 
 /** The frames the kernel would send: `emit` calls every listener of `kernel.config-changed`. */
