@@ -13,10 +13,28 @@ const HOOK = 'conversation.reference-proof.browser';
 const hooks = (app as unknown as { readonly shell: { readonly hooks: AppHookProviders } }).shell.hooks;
 const PAGE = 'p-1a2b3c4d5e6f';
 
+const page = (id: string, name?: string) => ({
+  id,
+  url: 'https://example.test/',
+  title: 'Example',
+  ...(name === undefined ? {} : { name }),
+});
+
 const status = (sessionId: string, state: string, pages: readonly { id: string; name?: string }[]) => ({
   sessionId,
   state,
-  pages,
+  // A running browser with a page reads as that page's snapshot; every other state is the bare list.
+  pages: pages.map(each => page(each.id, each.name)),
+  ...(state === 'running' && pages[0] !== undefined
+    ? {
+        url: 'https://example.test/',
+        title: 'Example',
+        activePageId: pages[0].id,
+        pageState: 'ready',
+        canGoBack: false,
+        canGoForward: false,
+      }
+    : {}),
   viewport: { width: 320, height: 240 },
   viewers: 0,
   persistentProfile: true,

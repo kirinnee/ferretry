@@ -63,26 +63,26 @@ rule exists so a model cannot fabricate a destination by writing one.
 
 ## 2. The direct authored forms
 
-| Form                      | Means                   | Example                        | Notes                                                                      |
-| ------------------------- | ----------------------- | ------------------------------ | -------------------------------------------------------------------------- |
-| `:name`                   | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                           |
-| `@path`                   | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                |
-| `@path:line`              | A file at one line      | `@src/api.ts:120`              | 1-based                                                                    |
-| `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                          |
-| `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                      |
-| `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; session-scoped                             |
-| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it  |
-| `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                        |
-| `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                    |
-| `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                   |
-| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; not proved yet |
+| Form                      | Means                   | Example                        | Notes                                                                               |
+| ------------------------- | ----------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
+| `:name`                   | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                                    |
+| `@path`                   | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                         |
+| `@path:line`              | A file at one line      | `@src/api.ts:120`              | 1-based                                                                             |
+| `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                                   |
+| `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                               |
+| `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine) |
+| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it           |
+| `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                 |
+| `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                             |
+| `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                            |
+| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; not proved yet          |
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
 into "the canonical form" behind your back.
 
-Terminals and browser pages are **surfaces**, and they are SESSION-scoped, as agenda ids are and
-task ids are not — a task id is minted machine-wide and is unique on this machine's board. The
+Terminals and browser pages are **surfaces**, and they are SESSION-scoped, unlike task ids and ask ids:
+a task id is minted machine-wide and is unique on this machine's board, and so is an ask's id. The
 twelve hex characters that name a shell in one session name nothing at all in another, so a proved
 surface carries both the daemon and the session it was proved against.
 A surface reference is never an index — "the second terminal" shifts when a neighbour closes, and a
@@ -145,7 +145,7 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
   is supplied by nobody until the Loops plugin lands, so every surface renders the token as plain text. A proved loop has no
   opener yet either (§8 step 4): the Loops screens add `onLoopOpen`.
 - **No picker.** `~` is not in `DIRECT_REFERENCE_SIGILS` yet; the composer offers it when the Loops screens exist.
-- `^A` keeps its meaning (an agenda item, session-scoped here). Its machine-wide move belongs to the asks work, not to this kind.
+- `^A` is an agenda item, **machine-wide** like `&task`: an ask's id is minted by one counter on its machine (`core/asks/contract/v2/ids.ts`), so `^A702` in a sub-ferret's chat names the lead's ask whoever raised it. Never another MACHINE's.
 
 ### What is NOT a reference
 
@@ -177,16 +177,16 @@ never rewritten.
 
 ## 4. What each click opens
 
-| Reference    | Click opens                                                                           |
-| ------------ | ------------------------------------------------------------------------------------- |
-| `:agent`     | That agent's session, **on the daemon the reference was proved against**              |
-| `@file`      | A file tab in the session workspace, scrolled to the referenced line or range         |
-| `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too |
-| `^attention` | That item's view over this conversation (a full page on a phone), whatever its state  |
-| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one              |
-| `/skill`     | The Skills tab of this session's "This folder" context                                |
-| `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                |
-| `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view            |
+| Reference    | Click opens                                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `:agent`     | That agent's session, **on the daemon the reference was proved against**                                          |
+| `@file`      | A file tab in the session workspace, scrolled to the referenced line or range                                     |
+| `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too                             |
+| `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
+| `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |
+| `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
+| `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                                            |
+| `%browser:`  | That page's workspace tab, opened if it is not open, with the page in view                                        |
 
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).
@@ -194,7 +194,7 @@ agenda (renamed in a later release).
 Every id the proof accepts opens the SAME view — the one the agenda line, Info's agenda list, the Inbox and a
 task's "Agenda asks" open. An open item is answered there; a parked one (snoozed, or replied to) says so and offers
 "Back to my list"; a resolved one is read-only. Agenda mode does not gate it. A proved `^A3` is therefore never a dead
-click, and no click switches a tab or a menu instead of opening the item (#B76).
+click, and no click switches a tab or a menu instead of opening the item (#B76). The click is an in-app navigation, never a page load: Back returns to the chat where it was, and a running voice call goes on. The page is by ask id; its ferret segment only names the conversation drawn under it: the ferret that raised the ask, else the chat the token was clicked in.
 
 A modifier-click or middle-click is never intercepted: it is the reader asking their browser for a
 new tab.
@@ -290,16 +290,16 @@ that goes nowhere costs the reader a tap and their trust.
 
 What "proved" means per kind:
 
-| Kind         | Proof                                                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `agent`      | A session in **this daemon's** fleet slice holds that callsign                                                            |
-| `file`       | The session filesystem answers with a canonical, readable path                                                            |
-| `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below) |
-| `attention`  | The id is in this session's agenda ledger, open or resolved                                                               |
-| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                       |
-| `skill`      | The name is in this session's skills catalog                                                                              |
-| `surface`    | The session's owner is holding that terminal or page right now                                                            |
-| `attachment` | Not proved yet: no resolver reads a session's stored files, so the token stays prose (see §2)                             |
+| Kind         | Proof                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent`      | A session in **this daemon's** fleet slice holds that callsign                                                                                          |
+| `file`       | The session filesystem answers with a canonical, readable path                                                                                          |
+| `task`       | Any task on this machine's board, whatever its project, or the old id of one of this session's imported tasks (see below)                               |
+| `attention`  | The ask exists on THIS machine and the caller may read it (one read of that ask by id), open or resolved, whoever raised it                             |
+| `loop`       | The Loops plugin knows the id (no resolver exists yet, so a `~L` token stays prose)                                                                     |
+| `skill`      | The name is in THIS ferret's own skills catalog (never another ferret's)                                                                                |
+| `surface`    | THIS ferret's terminal listing (Terminals) or browser status (Browsers) holds that shell or page right now; a settled list that lacks it proves it gone |
+| `attachment` | Not proved yet: no resolver reads a session's stored files, so the token stays prose (see §2)                                                           |
 
 **A `&task` click opens the task, not a sheet.** The task detail is the Board's own route, so the link
 survives a reload, Back leaves it, and the id is no longer dropped on the way (the Tasks sheet opened
@@ -364,13 +364,28 @@ While it is `starting` or in `error` its list proves nothing either way. A prove
 as prose, because silently reprinting the token would leave the reader and the agent believing they
 still share a shell. No listing at all still proves nothing, and stays prose.
 
+**How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
+name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.skill` (Skills), `.terminal`
+(Terminals), `.browser` (Browsers) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
+and for a proof that reads one thing per key, want) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
+proofs a machine provides in `useReferenceProofs` and spreads them into its one surface, so both readers, and code spans, prove
+alike. A kind nobody provides stays prose. Two cost rules hold, and each has a test that counts:
+
+- **A read starts only for a text that holds its kind.** A reader asks for the reads its text needs (`useReferenceAnswers`), the
+  kinds in it are watched once however many texts hold them, and the last to leave gives the read back. A chat with no `&F12`,
+  `^A3`, `/skill`, `%terminal:` or `%browser:` in it asks its daemon nothing for them.
+- **A message draws again only when an answer it uses changed.** The surface keeps one identity, and each reader subscribes to the
+  answers of its own tokens (a key made of them), so one card moving draws the messages that name it and no other.
+
+Every click proves again first (an owner's `open` asks its daemon once more where the thing can move without telling anyone: a
+skill, a shell, a page), and a thing that went away opens nothing. The skills catalog has no change event, so a skill added or
+removed after the read is seen at the next read, which is the click.
+
 Everything is keyed by `(daemonId, …)`. A resolved agent reference carries the daemon it was proved
 against and navigates to `/d/:daemon/session/:id`, so a reference in one daemon's transcript can
 never open a same-named session on another. A resolved task reference carries the machine whose
-board proved it, because a task id is unique there and nowhere else. Agenda ids still collide per
-session, so an `^attention` reference stays session-scoped and resolves against the transcript's
-own session — on the Board and on a task an ask is always shown with its task chip and its ferret,
-so it is never ambiguous there.
+board proved it, because a task id is unique there and nowhere else. So is an ask's id, so an
+`^attention` reference is proved by, and opens on, the machine of the conversation it is in, and is never another machine's item.
 
 **A `task` or `board` hypermedia block is a pointer under the same gate.** Its payload is nothing but `&F12` tokens, read by the same
 token reader; what it draws (title, lane, progress, PRs) is whatever the board answered, and a task the daemon did not
@@ -429,7 +444,8 @@ The grammar is meant to be extended in one place, not forked. To add a kind:
    list them for you.
 4. Add its opener to the per-session surface, which both readers draw from (the chat's is
    `packages/plugins/conversation/app/chat/reference-surface.ts`). A kind with no opener stays prose,
-   which is the correct intermediate state to ship.
+   which is the correct intermediate state to ship. A kind an owner proves adds a `conversation.reference-proof.<kind>` hook (one name, one provider) and one mapping in
+   `reference-proof-props.ts`.
 
 `%browser:` went through exactly that intermediate state: it parsed and encoded for months while
 nothing could prove it. The surface resolver now reads the session's browser status as well as its

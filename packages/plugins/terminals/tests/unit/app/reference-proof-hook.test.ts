@@ -23,6 +23,7 @@ const view = (sessionId: string, terminals: readonly { id: string; name?: string
     cols: 80,
     rows: 24,
     viewers: 0,
+    idleDeadline: '2026-07-31T10:16:00.000Z',
     createdAt: '2026-07-31T10:00:00.000Z',
     lastActivityAt: '2026-07-31T10:01:00.000Z',
   })),

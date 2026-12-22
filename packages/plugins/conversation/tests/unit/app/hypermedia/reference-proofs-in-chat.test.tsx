@@ -78,7 +78,7 @@ const chat = () => {
   return { surface, navigated, task, ask, skill, terminal, browser };
 };
 
-const withSurface = (surface: ReferenceSurface, ...messages: readonly ReactNode[]): ReactNode =>
+const withSurface = (surface: ReferenceSurface, messages: ReactNode): ReactNode =>
   inShell(<ReferenceSurfaceProvider surface={surface}>{messages}</ReferenceSurfaceProvider>);
 
 const linked = (root: ParentNode): string[] =>
@@ -88,7 +88,7 @@ describe('a chat message and the owners’ proofs', () => {
   it('links what each owner proves and leaves the rest as text, a closed shell struck through', async () => {
     const world = chat();
     const text = 'see &F12 and &F99, ^A3, /deploy, %terminal:live, %terminal:gone, %browser:app, %browser:nope';
-    const view = await mount(withSurface(world.surface, <HypermediaProse key="m" text={text} />) as never);
+    const view = await mount(withSurface(world.surface, <HypermediaProse text={text} />) as never);
     await interact(() => Promise.resolve());
     expect(linked(view.container)).toEqual(['&F12', '^A3', '/deploy', '%terminal:live', '%browser:app']);
     expect(view.container.querySelector('del, s')?.textContent).toContain('%terminal:gone');
@@ -153,8 +153,10 @@ describe('a chat message and the owners’ proofs', () => {
     const view = await mount(
       withSurface(
         world.surface,
-        <HypermediaProse key="a" text="see &F12" />,
-        <HypermediaProse key="b" text="and &F12 again" />,
+        <>
+          <HypermediaProse text="see &F12" />
+          <HypermediaProse text="and &F12 again" />
+        </>,
       ) as never,
     );
     await interact(() => Promise.resolve());
@@ -175,7 +177,7 @@ describe('a chat message and the owners’ proofs', () => {
         </Profiler>
       );
     });
-    const view = await mount(withSurface(world.surface, ...messages) as never);
+    const view = await mount(withSurface(world.surface, messages) as never);
     await interact(() => Promise.resolve());
     expect(linked(view.container)).toEqual(['^A4', '^A3']);
     const before = new Map(draws);
