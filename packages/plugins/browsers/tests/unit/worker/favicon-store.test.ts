@@ -215,4 +215,12 @@ describe('the icon Chrome already keeps in its own profile', () => {
     );
     expect(both.favicon).not.toBe(used.favicon);
   });
+
+  it('uses Chrome’s own scaled picture for an icon that was too large to read as fetched, and keeps the refusal when it has none', async () => {
+    const { store } = world(favicons([{ url: 'https://site.test/big.ico', bitmaps: [SMALL, BIG] }]));
+    const tooLarge: SeenIcon = { bytes: new Uint8Array(0), tooLarge: true, mime: 'image/x-icon' };
+    const source = withChromeStore({ read: async () => tooLarge }, store);
+    expect((await source.read('https://site.test/big.ico', 'L1'))?.bytes).toEqual(Uint8Array.from(BIG));
+    expect(await source.read('https://site.test/other.ico', 'L1')).toBe(tooLarge);
+  });
 });

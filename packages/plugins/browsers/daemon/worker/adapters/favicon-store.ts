@@ -174,9 +174,17 @@ export class ChromeIconStore {
   }
 }
 
-/** What Chrome fetched (`seen`) and, for an icon it did not fetch this time, what its own store keeps. Fetched wins. */
+/**
+ * What Chrome fetched (`seen`) and, for an icon it did not fetch this time, what its own store keeps. A fetched picture wins. A fetch that was
+ * too large to read (python.org's `favicon.ico`) is the one exception: Chrome keeps a 16 and a 32 px picture of it, and that one is used when
+ * the store has it (Chrome writes it about 10 s later; the page is looked at again then), else the refusal stands.
+ */
 export function withChromeStore(seen: IconSource, store: ChromeIconStore): IconSource {
   return {
-    read: async (href, loaderId) => (await seen.read(href, loaderId)) ?? (await store.read(href)),
+    read: async (href, loaderId) => {
+      const fetched = await seen.read(href, loaderId);
+      if (fetched !== undefined && !fetched.tooLarge) return fetched;
+      return (await store.read(href)) ?? fetched;
+    },
   };
 }
