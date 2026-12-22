@@ -1039,6 +1039,8 @@ describe('ROUND 3', () => {
       const fd = Number(program.slice(program.lastIndexOf('/') + 1));
       await expect(r.channel.close()).rejects.toThrow();
       expect(() => fstatSync(fd)).toThrow();
+      // Told once, here: the test's own cleanup must not ask the same closed channel again.
+      channels.splice(channels.indexOf(r.channel), 1);
     } finally {
       chmodSync(r.folder.path, 0o700);
       process.off('unhandledRejection', note);
