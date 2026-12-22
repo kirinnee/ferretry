@@ -788,3 +788,19 @@ it.each(['unknown', 'refused'] as const)(
     expect(row.result.note).toBe(detail);
   },
 );
+
+describe('triggerRows: a dialog Warden dismissed on its own', () => {
+  it('should show one answered row, labelled Dismissed screen, naming the screen as the flag', () => {
+    // Arrange / Act
+    const row = only({
+      actions: [
+        wardenAction({ at: at(5), action: 'dismiss_dialog', detail: 'Dismissed a claude dialog screen (rule x).' }),
+      ],
+    });
+
+    // Assert
+    expect(row.result.key).toBe('answered');
+    expect(row.result.label).toBe('Dismissed screen');
+    expect(row.flag.label).toBe('harness screen');
+  });
+});

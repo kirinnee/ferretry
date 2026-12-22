@@ -152,6 +152,8 @@ function world(options: {
           (await findAll(asks, { state: ['open'] })).map(async ask => String((await asks.show(ask.id))?.raiseKey)),
         )
       ).filter(key => key.includes('warden-dialog')),
+    /** The Activity rows the Warden kept: what the app's Activity list reads. */
+    actions: async () => (await subsystem.status()).actions,
     stop: () => (disarm as undefined | (() => void))?.(),
   };
 }
@@ -167,6 +169,35 @@ describe('an interactive ferret, through the real Warden', () => {
     // Assert: the cursor starts on row 1, the rule's row is 3
     should(w.pane.pressed).eql(['Down', 'Down', 'Enter']);
     should(await w.notices()).eql([]);
+    w.stop();
+  });
+
+  it('should write ONE Activity row for a screen it dismissed on its own, however long the look goes on', async () => {
+    // Arrange
+    const w = world({ mode: 'auto', screen: SETTINGS });
+
+    // Act
+    await w.look(4);
+    const rows = (await w.actions()).filter(row => row.action === 'dismiss_dialog');
+
+    // Assert: one row, by the rules (no model), naming the rule and never the pane
+    should(w.pane.pressed).eql(['Down', 'Down', 'Enter']);
+    should(rows).have.length(1);
+    should(rows[0]?.outcome).equal('done');
+    should(rows[0]?.by).equal('warden');
+    should(rows[0]?.detail).equal('Dismissed a claude settings-error screen (rule claude-settings-error).');
+    w.stop();
+  });
+
+  it('should write no Activity row while a person holds the screen', async () => {
+    // Arrange
+    const w = world({ mode: 'interactive', screen: SETTINGS, person: 'console' });
+
+    // Act
+    await w.look(4);
+
+    // Assert
+    should(await w.actions()).eql([]);
     w.stop();
   });
 

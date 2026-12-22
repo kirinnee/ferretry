@@ -28,7 +28,14 @@ type Reading =
 const mayChange = (authority: ChangeAuthority | null): boolean => authority !== null && authority.kind !== 'refused';
 
 /** Settings › machine › Proxy (docs/proxies.md): where ferret traffic goes, and the pool it can go through. */
-export function ProxyTab({ client }: { readonly client: CallClient }) {
+export function ProxyTab({
+  client,
+  confirmPollMs,
+}: {
+  readonly client: CallClient;
+  /** How often a held add looks for the owner's confirmation; a test makes it short. */
+  readonly confirmPollMs?: number;
+}) {
   const [reading, setReading] = useState<Reading>({ kind: 'reading' });
   const authority = useChangeAuthority(client);
   const load = useCallback((): (() => void) => {
@@ -48,7 +55,7 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
     async (change: ProxiesChange): Promise<Outcome> => {
       if (reading.kind !== 'shown')
         return { kind: 'refused', sentence: 'This machine’s proxy settings are not loaded.' };
-      let written: 'applied' | 'pending';
+      let written: Awaited<ReturnType<typeof writeProxies>>;
       try {
         written = await writeProxies(client, reading.document, change);
       } catch (caught) {
@@ -57,7 +64,7 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
         return { kind: 'refused', sentence: reasonOf(caught) };
       }
       load();
-      return written === 'pending' ? { kind: 'pending' } : { kind: 'saved' };
+      return { kind: written.outcome === 'pending' ? 'pending' : 'saved', revision: written.etag };
     },
     [client, reading, load],
   );
@@ -91,7 +98,14 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
         save={machine => save({ machine })}
       />
       <ProxyWorkerApprovals client={client} document={document} mayChange={mayChange(authority)} reload={load} />
-      <ProxyPoolSection client={client} document={document} mayChange={mayChange(authority)} save={save} />
+      <ProxyPoolSection
+        client={client}
+        document={document}
+        mayChange={mayChange(authority)}
+        save={save}
+        reload={load}
+        {...(confirmPollMs === undefined ? {} : { confirmPollMs })}
+      />
     </div>
   );
 }

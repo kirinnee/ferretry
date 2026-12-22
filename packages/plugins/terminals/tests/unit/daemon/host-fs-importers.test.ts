@@ -32,6 +32,8 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/cgroups/disk-scheduler.ts',
         'daemon/adapters/cgroups/fleet-memory.ts',
         'daemon/adapters/cgroups/host-facts.ts',
+        // Lists the runtime folder of ferret-slice drop-ins and reads one slice's own `cgroup.events`; removal is systemctl's.
+        'daemon/adapters/cgroups/leftover-slices.ts',
         'daemon/adapters/cgroups/proc-placements.ts',
         'daemon/adapters/cgroups/service-weights.ts',
         // Reads current/generations/identity/pid/start/exit metadata (at most 256 bytes) and pinned out.jsonl windows

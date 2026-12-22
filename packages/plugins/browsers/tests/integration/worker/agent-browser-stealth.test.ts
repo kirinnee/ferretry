@@ -27,7 +27,7 @@ const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
 const xvfb = Bun.which('Xvfb');
 const WORKERS = REAL_WORKER();
 
-const PAGE = `<html><head><title>Who</title></head><body>
+const page = (header: string) => `<html><head><title>Who</title></head><body>
 <p id="seen"></p>
 <input id="code" name="otp" type="text" maxlength="6" autocomplete="one-time-code" aria-label="Verification code">
 <script>
@@ -43,6 +43,7 @@ const PAGE = `<html><head><title>Who</title></head><body>
       userAgent: navigator.userAgent,
       language: navigator.language,
       languages: navigator.languages,
+      header: ${JSON.stringify(header)},
       zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
   }, 800);
@@ -90,6 +91,8 @@ interface Seen {
   readonly userAgent: string;
   readonly language: string;
   readonly languages: readonly string[];
+  /** The Accept-Language the page itself was asked for with. */
+  readonly header: string;
   readonly zone: string;
 }
 
@@ -112,7 +115,8 @@ describe.if(process.platform === 'linux')('a stealth identity’s browser, in a 
     site = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
-      fetch: () => new Response(PAGE, { headers: { 'content-type': 'text/html' } }),
+      fetch: request =>
+        new Response(page(request.headers.get('accept-language') ?? ''), { headers: { 'content-type': 'text/html' } }),
     });
     base = `http://127.0.0.1:${String(site.port)}`;
     display = new XvfbDisplay({
@@ -146,7 +150,9 @@ describe.if(process.platform === 'linux')('a stealth identity’s browser, in a 
     should(hidden.webdriver).be.false();
     should(hidden.zone).equal('Europe/Berlin');
     should(hidden.language).equal('de-DE');
+    // What a page reads and what the request said must agree.
     should(hidden.languages).eql(['de-DE', 'de']);
+    should(hidden.header).equal('de-DE,de;q=0.9');
     // The machine's own zone and language stay with a launch that was given none.
     should(stock.zone).not.equal('Europe/Berlin');
     // The page console cannot be captured without the domain a page detects: said first, so a silent log is not read as a quiet page.
