@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { TimeBreakdownRow } from '../../../contract/index.ts';
-import { type Filters, startFilters, withKind } from '../../../app/features/time/flame-model.ts';
+import { type Filters, startFilters, withCommand, withKind } from '../../../app/features/time/flame-model.ts';
 import {
   buildSankey,
   atLeast,
@@ -51,6 +51,9 @@ const one = (rows: readonly TimeBreakdownRow[], left = all) =>
 /** The column with this real number (a graph draws only the columns that have something in them). */
 const col = (graph: SankeyGraph, column: number) => graph.columns.find(each => each[0]?.column === column) ?? [];
 /** What a column says: its drawn nodes, never the invisible places that keep room for a flow with no type. */
+/** Every name of a column, the ones folded into "N more" too. */
+const everyName = (graph: SankeyGraph, column: number): string[] =>
+  col(graph, column).flatMap(node => node.members?.map(member => member.name) ?? [node.name]);
 const names = (graph: SankeyGraph, column: number): string[] =>
   col(graph, column)
     .filter(node => node.through !== true)
@@ -101,8 +104,8 @@ describe('the sankey graph', () => {
 
   it('puts programs and tools always in the last column, types of command in the third', () => {
     const graph = one(ROWS, all);
-    expect(names(graph, 2).sort()).toEqual(['Commands', 'Tests', 'Type check']);
-    expect(names(graph, 3).sort()).toEqual(['Other names', 'Read', 'bun', 'gh', 'git', 'tsc']);
+    expect(everyName(graph, 2).sort()).toEqual(['Commands', 'Tests', 'Type check']);
+    expect(everyName(graph, 3).sort()).toEqual(['Other names', 'Read', 'bun', 'gh', 'git', 'tsc']);
     // a flow with no type to say (gh under Waiting for CI, git, Read) passes the third column in an invisible place of its own
     const through = col(graph, 2).filter(node => node.through === true);
     expect(through.map(node => node.ms).sort((a, b) => a - b)).toEqual([10, 30, 50, 400]);
@@ -194,11 +197,11 @@ describe('the sankey graph', () => {
   });
 
   it('names the nodes with words people use, and keeps a flow that ends early', () => {
-    const graph = one(ROWS, all, new Set([0, 1, 2, 3]));
-    expect(names(graph, 2)).toContain('Tests');
-    expect(names(graph, 2)).toContain('Commands');
-    expect(names(graph, 3)).toContain('Other names');
-    expect(names(graph, 3)).toEqual(expect.arrayContaining(['bun', 'tsc', 'gh']));
+    const graph = one(ROWS, all);
+    expect(everyName(graph, 2)).toContain('Tests');
+    expect(everyName(graph, 2)).toContain('Commands');
+    expect(everyName(graph, 3)).toContain('Other names');
+    expect(everyName(graph, 3)).toEqual(expect.arrayContaining(['bun', 'tsc', 'gh']));
     const model = col(graph, 1).find(node => node.kind === 'model');
     expect(model?.out).toBe(0);
     expect(model?.ms).toBe(300);
@@ -429,7 +432,7 @@ describe('the sankey graph', () => {
     );
     const input: SankeyInput[] = [{ ferret: undefined, name: 'x', rows }];
     const closed = buildSankeyTree(input, all);
-    expect(closed.some(each => each.more !== undefined)).toBe(false);
+    expect(closed.some(each => each.more !== undefined && each.column === 3)).toBe(true);
     const next = revealMore(input, all, 3, new Set(), new Set());
     expect([...next.open]).toEqual(['/k:command']);
     const shown = buildSankeyTree(input, all, next.open, next.toggled);

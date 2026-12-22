@@ -225,7 +225,6 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
   let total = 0;
   const outFloors = new Set<string>();
   let idleCounted = false;
-  const drawnFerrets = new Set<string>();
   for (const input of inputs) {
     const ferret = { id: `f:${input.ferret ?? 'self'}`, name: input.name };
     names.set(ferret.id, input.name);
@@ -243,7 +242,6 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
       }
       if (row.ms <= 0) continue;
       total += row.ms;
-      drawnFerrets.add(ferret.id);
       if (row.kind === 'idle' || row.kind === 'none') idleCounted = true;
       const path = stepsOf(row, ferret, single, floorKeys);
       const finish = path.at(-1);
@@ -408,7 +406,8 @@ export function buildSankey(inputs: readonly SankeyInput[], left: Filters): Sank
     total,
     leftOut: leftOutOf(out, outFloors),
     idleCounted,
-    ferrets: Math.max(drawnFerrets.size, 1),
+    // a ferret of which nothing was read (no cell at all) is not one of those side by side
+    ferrets: Math.max(inputs.filter(input => input.rows.length > 0).length, 1),
   };
 }
 

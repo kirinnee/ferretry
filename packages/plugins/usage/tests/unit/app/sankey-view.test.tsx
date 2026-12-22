@@ -449,7 +449,12 @@ describe('the sankey view', () => {
         ];
         for (const text of svg.querySelectorAll('text')) {
           const x = Number(text.getAttribute('x'));
-          const y = Number(text.getAttribute('y'));
+          // the groups of the picture are moved down by the room kept for the words over it
+          const shift = Number(
+            /translate\(0 (\d+(?:\.\d+)?)\)/.exec(text.closest('g[transform]')?.getAttribute('transform') ?? '')?.[1] ??
+              0,
+          );
+          const y = Number(text.getAttribute('y')) + shift;
           expect(x).toBeGreaterThanOrEqual(0);
           expect(x).toBeLessThanOrEqual(boxW);
           // the middle of a line of text is inside the box: its top is a little above it
