@@ -79,7 +79,9 @@ export const savedBesideWaitingWords = (sentences: readonly string[]): string =>
 
 /** What a field save took out of a waiting change because it named the same field: the person's newer word won. Never a value. */
 export const replacedWaitingWords = (sentences: readonly string[]): string =>
-  sentences.length === 0 ? '' : `Your change replaced a waiting one: ${plainList(sentences)}.`;
+  sentences.length === 0
+    ? ''
+    : `Taken out of what was waiting, it never took effect: ${sentences.map(sentence => `"${terminalLine(sentence)}"`).join('; ')}.`;
 
 /** A terminal's version of {@link savedBesideWaitingWords}: in effect, WHAT still waits, and only then the command that lists it. */
 export const savedBesideWaitingInTerminal = (input: {

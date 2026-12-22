@@ -247,7 +247,11 @@ function AgentControlSection({
         if (!live) return;
         const inEffect = savedRef.current;
         setWaiting({
-          kinds: file.onDisk === null ? [] : AGENT_CONTROL_KINDS.filter(kind => file.onDisk?.[kind] !== inEffect[kind]),
+          // Only a file that really WAITS has a waiting value: one with a problem elsewhere holds text nothing can confirm.
+          kinds:
+            file.onDisk === null || !file.waiting
+              ? []
+              : AGENT_CONTROL_KINDS.filter(kind => file.onDisk?.[kind] !== inEffect[kind]),
           any: file.waiting,
         });
       },
@@ -328,8 +332,10 @@ function AgentControlSection({
                 // Both: the row's own hint may be a safety sentence, and it must not vanish just when something waits.
                 hint: (
                   <>
-                    {AGENT_CONTROL_WORDS[kind].hint === undefined ? null : `${AGENT_CONTROL_WORDS[kind].hint}. `}
-                    <span data-agent-control-waiting-value="">{waitingValueWords(!saved[kind])}</span>
+                    {AGENT_CONTROL_WORDS[kind].hint}
+                    <span className="block text-warn" data-agent-control-waiting-value="">
+                      {waitingValueWords(!saved[kind])}
+                    </span>
                   </>
                 ),
               }

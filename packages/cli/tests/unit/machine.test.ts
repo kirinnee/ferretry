@@ -493,7 +493,11 @@ describe('fy machine set (V-0316)', () => {
       setAgentControl: async () => savedAnswer({ replaced: ['agents may now control Ferretry settings'] }),
     });
     await setAgentControl(deps, ['settings', 'off'], false);
-    should(text().indexOf('Your change replaced a waiting one: agents may now control Ferretry settings.')).equal(0);
+    should(
+      text().indexOf(
+        'Taken out of what was waiting, it never took effect: "agents may now control Ferretry settings".',
+      ),
+    ).equal(0);
     should(text()).containEql('no longer use settings');
   });
 

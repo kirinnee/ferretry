@@ -396,6 +396,58 @@ describe('the Agents tab', () => {
     expect(row).toContain('Waiting for you: on');
   });
 
+  it('4) a file with a PROBLEM elsewhere (files: true still readable on disk) says nothing waits: no mark, no Keep it off', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\nnope: 1\n' })(call) as object),
+          state: 'invalid',
+        }),
+      },
+    });
+    const row = must(view.container.querySelector('[data-setting-row="Ferretry settings"]'), 'row').textContent ?? '';
+    expect(row).not.toContain('Waiting for you');
+    expect(view.container.querySelector('[data-agent-control-keep-off]')).toBeNull();
+    expect(view.container.querySelector('[data-agent-control-waiting-value]')).toBeNull();
+  });
+
+  it('3) the waiting mark is its own line in the warning ink, apart from the row’s hint', async () => {
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: 'pending',
+        }),
+      },
+    });
+    const mark = must(view.container.querySelector<HTMLElement>('[data-agent-control-waiting-value]'), 'mark');
+    expect(mark.textContent).toBe('Waiting for you: on');
+    expect(mark.className).toContain('block');
+    expect(mark.className).toContain('text-warn');
+  });
+
+  it('1) after "Keep it off" the daemon holds nothing for the switch: the row has no waiting mark and no button any more', async () => {
+    let kept = false;
+    const view = await open({
+      routes: {
+        [FILE]: (call: Call) => ({
+          ...(harnessFiles({ [LIMITS]: kept ? '' : 'agentControl:\n  ferretrySettings: true\n' })(call) as object),
+          state: kept ? 'ok' : 'pending',
+        }),
+        [SAVE]: () => {
+          kept = true;
+          return saved({ replaced: ['agents may now control Ferretry settings'] });
+        },
+      },
+    });
+    await click(view.container, '[data-agent-control-keep-off="ferretrySettings"]');
+    expect(view.container.querySelector('[data-agent-control-keep-off]')).toBeNull();
+    expect(view.container.querySelector('[data-agent-control-waiting-value]')).toBeNull();
+    expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
+      'never took effect',
+    );
+  });
+
   it('C) the SECOND call fails: the page shows what really is in effect, says which switch was not saved, and keeps that one to save again', async () => {
     let turn = 0;
     const view = await open({
@@ -446,7 +498,7 @@ describe('the Agents tab', () => {
     await click(view.container, '[data-agent-control-keep-off="ferretrySettings"]');
     expect(saves(calls)).toEqual([{ ferretrySettings: false }]);
     expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
-      'Your change replaced a waiting one: agents may now control Ferretry settings.',
+      'Taken out of what was waiting, it never took effect: "agents may now control Ferretry settings".',
     );
   });
 
@@ -466,7 +518,7 @@ describe('the Agents tab', () => {
     await click(view.container, '[data-change-submit]');
     expect(saves(calls)).toEqual([{ terminals: false }, { pageScripts: true }]);
     expect(must(view.container.querySelector('[data-agent-control-replaced]'), 'replaced').textContent).toContain(
-      'Your change replaced a waiting one: agents may now control Ferretry settings.',
+      'Taken out of what was waiting, it never took effect: "agents may now control Ferretry settings".',
     );
   });
 
