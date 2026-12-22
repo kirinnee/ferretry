@@ -108,15 +108,9 @@ describe('the SIGTERM', () => {
 
 describe('elsewhere (macOS) the ABSOLUTE system ps is run through the real spawn', () => {
   const real = ['/bin/ps', '/usr/bin/ps'];
-  // This listing is the WHOLE host's. On a busy test server other lanes' command lines pass the spawn's 1 MiB output cap, and a listing
-  // over the cap is refused (`list` answers undefined). That is not what is tested here, so this one real run gets room.
-  const roomy: typeof spawn = {
-    ...spawn,
-    run: async (program, args, options) => await spawn.run(program, args, { ...options, maxBytes: 64 * 1024 * 1024 }),
-  };
 
   test('lists the table and reads one pid back from the real ps', async () => {
-    const table = psAgentProcesses(roomy, { platform: 'darwin', systemPs: real });
+    const table = psAgentProcesses(spawn, { platform: 'darwin', systemPs: real });
     const mine = child('sleep', '301');
     const listed = await table.list();
     expect(listed?.some(entry => entry.pid === mine.pid && entry.args === 'sleep 301')).toBe(true);
@@ -136,6 +130,16 @@ describe('elsewhere (macOS) the ABSOLUTE system ps is run through the real spawn
     expect(await table.list()).toEqual([{ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/github-1.sock' }]);
     expect(await table.read(77)).toEqual({ pid: 77, uid: 501, args: 'ssh-agent -D -a /x/github-1.sock' });
     expect(await table.read(78)).toBeUndefined();
+  });
+
+  test('a busy host whose command lines pass 1 MiB is still listed whole, down to its last process', async () => {
+    const busy = script(
+      scratch(),
+      'busy',
+      "#!/bin/sh\nhead -c 1200000 /dev/zero | tr '\\0' x | sed 's/^/ 76 501 /'\nprintf '\\n 77 501 ssh-agent -D -a /x/github-1.sock\\n'\n",
+    );
+    const listed = await psAgentProcesses(spawn, { platform: 'darwin', systemPs: [busy] }).list();
+    expect(listed?.map(entry => entry.pid)).toEqual([76, 77]);
   });
 
   test('a ps that fails, or cannot even start, answers undefined', async () => {

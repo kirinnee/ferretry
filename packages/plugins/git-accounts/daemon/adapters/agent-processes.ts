@@ -16,6 +16,11 @@ import { milliseconds } from '@ferretry/std';
 import type { AgentProcess, AgentProcessTable } from '../features/ssh-keys/sweep.ts';
 
 const PS_TIMEOUT_MS = 10_000;
+/**
+ * The whole host's command lines: a busy machine passes the spawn's 1 MiB default, and a listing over the cap is refused, so the sweep
+ * would leave an old agent holding its key. The same room the other two readers of the full table take.
+ */
+const PS_MAX_BYTES = 8 * 1024 * 1024;
 /** `<pid> <uid> <command line>`: the three columns asked for, no header. */
 const LINE = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/u;
 /** `Uid:\t<real>\t<effective>\t<saved>\t<fs>` of `/proc/<pid>/status`. */
@@ -86,7 +91,11 @@ export function psAgentProcesses(spawn: Pick<SpawnPort, 'run'>, options: AgentPr
     const program = await locateSystemPs(options.systemPs ?? SYSTEM_PS);
     if (program === undefined) return undefined;
     try {
-      const result = await spawn.run(program, args, { sealed: true, timeout: milliseconds(PS_TIMEOUT_MS) });
+      const result = await spawn.run(program, args, {
+        sealed: true,
+        timeout: milliseconds(PS_TIMEOUT_MS),
+        maxBytes: PS_MAX_BYTES,
+      });
       return result.exitCode === 0 ? result.stdout : undefined;
     } catch {
       return undefined;
