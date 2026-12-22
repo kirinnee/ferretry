@@ -13,6 +13,7 @@
  * and hooks collections take their whole text from `--file`. Pure of I/O beyond the client and terminal it is handed.
  */
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
+import { terminalLine } from '../contract/terminal-line.ts';
 import type { CliContext, VerbHandler, VerbInvocation } from './implement.ts';
 import type { Manifest, VerbOptionDecl } from './types.ts';
 
@@ -167,7 +168,9 @@ export function configItemVerbs(spec: ConfigItemSpec): ConfigItemVerbs {
     await client.call<FileView>('GET /v1/config/file', { query: { path: pathOf(name) } });
 
   const said = (put: PutResult, applied: string, held: (changes: string) => string): string =>
-    put.outcome === 'pending' ? held((put.pending?.changes ?? []).join('; ')) : applied;
+    put.outcome === 'pending' ? held((put.pending?.changes ?? []).map(terminalLine).join('; ')) : applied;
+  /** A save that waits for the owner is not in effect: the exit code says so. */
+  const codeOf = (put: PutResult): number => (put.outcome === 'pending' ? FAILED : OK);
 
   /** Writes `text` over what was read; says the located problems when the daemon refuses it. */
   const write = async (name: string, text: string, etag: string, applied: string): Promise<number> => {
@@ -178,10 +181,10 @@ export function configItemVerbs(spec: ConfigItemSpec): ConfigItemVerbs {
           put,
           applied,
           changes =>
-            `${applied.replace(/\.$/u, '')}, but it waits for your confirmation: ${changes}.\n  confirm: ${bin} config confirm ${pathOf(name)}`,
+            `${applied.replace(/\.$/u, '')}, but it is not in effect yet: ${changes}.\n  See what waits: ${bin} config confirm`,
         ),
       );
-      return OK;
+      return codeOf(put);
     } catch (error) {
       const lines = refusedIssues(error);
       if (lines === undefined) throw error;
@@ -354,10 +357,10 @@ export function configItemVerbs(spec: ConfigItemSpec): ConfigItemVerbs {
             put,
             `Removed ${spec.noun} ${name}.`,
             changes =>
-              `Removing ${spec.noun} ${name} waits for your confirmation: ${changes}.\n  confirm: ${bin} config confirm ${pathOf(name)}`,
+              `Removing ${spec.noun} ${name} is not in effect yet: ${changes}.\n  See what waits: ${bin} config confirm`,
           ),
         );
-        return OK;
+        return codeOf(put);
       } catch (error) {
         const lines = refusedIssues(error);
         if (lines === undefined) throw error;

@@ -5,12 +5,12 @@
  * OFF loosens, so the daemon holds the edit for the owner's confirmation. The daemon picks its plugins at boot, so a
  * write is followed by `fy daemon restart` (ferrets keep running) unless `--no-restart`.
  */
-import { simpleModeOf, simpleModePlan, switchedSimpleText } from '@ferretry/kernel/contract';
+import { simpleModeOf, simpleModePlan, switchedSimpleText, waitingInTerminal } from '@ferretry/kernel/contract';
 import { daemonUrlPinned } from '../address.ts';
 import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
 import { EXIT, ShellError } from '../errors.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
-import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
+import { KERNEL, PutSchema, readFile, waitingSentences, writtenSentence } from './config.ts';
 
 const PLUGINS_FILE = 'plugins.yaml';
 
@@ -45,6 +45,13 @@ export const daemonSimple: ShellVerb = async ctx => {
   if (given === undefined) {
     const on = simpleModeOf(file.text) === true;
     const behind = on ? await othersRunning(ctx) : false;
+    // A pending file's text is the WAITING one, not what is in effect: say that instead of what the text reads.
+    if (file.state === 'pending') {
+      io.out(
+        `simple mode  waiting: ${waitingInTerminal({ file: PLUGINS_FILE, binary, sentences: await waitingSentences(ctx, PLUGINS_FILE) })}\n`,
+      );
+      return EXIT.ok;
+    }
     io.out(
       `simple mode  ${on ? 'on' : 'off'}${behind ? ' (written; the daemon has not restarted yet)' : ''}\n${on ? 'Only the core and the chat set run.' : 'Every plugin you have on runs.'}\n`,
     );
@@ -70,10 +77,18 @@ export const daemonSimple: ShellVerb = async ctx => {
     );
     if (written.outcome === 'pending') {
       io.out(
-        `${writtenSentence(written, PLUGINS_FILE, binary)}\n  Once you confirm it, simple mode is ${given} on the next daemon restart: \`${binary} daemon restart\`\n`,
+        `${writtenSentence(written, PLUGINS_FILE, binary, file.state === 'pending')}\n  Once you confirm it, simple mode is ${given} on the next daemon restart: \`${binary} daemon restart\`\n`,
       );
-      return EXIT.ok;
+      // Not in effect: the exit code says so, and the daemon is not restarted for it.
+      return EXIT.failure;
     }
+  } else if (file.state === 'pending') {
+    // The file already says so because that change WAITS for the owner: nothing is in effect, so say it, and never
+    // restart the daemon for a change that has not been confirmed.
+    io.out(
+      `Simple mode ${given} is not in effect: ${waitingInTerminal({ file: PLUGINS_FILE, binary, sentences: await waitingSentences(ctx, PLUGINS_FILE) })}\n`,
+    );
+    return EXIT.failure;
   } else if (given === 'off' || !(await othersRunning(ctx))) {
     io.out(`Simple mode is already ${given}.\n`);
     return EXIT.ok;
