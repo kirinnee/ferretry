@@ -188,9 +188,9 @@ describe('a device’s permissions and unlock are changed one at a time, from wh
     const second = unlock.change(TARGET, { form: 'phone' }, remote(OTHER), { deviceId: OTHER });
     gate.release();
     const [one, two] = await settle(first, second);
-    should(one.status).equal('fulfilled');
+    should(one?.status).equal('fulfilled');
     // In turn the second one takes the unlock OFF for another device with no passkey: refused, as it is when it starts alone.
-    should(two.status).equal('rejected');
+    should(two?.status).equal('rejected');
     should((two as PromiseRejectedResult).reason).have.property('failure', 'forbidden');
     should([pairing.deviceForm(TARGET), pairing.deviceUnlock(TARGET)]).deepEqual(['laptop', true]);
     const onDisk = await fileRecord(TARGET);

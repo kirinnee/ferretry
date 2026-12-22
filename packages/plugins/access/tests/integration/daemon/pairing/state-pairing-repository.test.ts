@@ -295,6 +295,21 @@ describe('StatePairingRepository device keys', () => {
     should(reopened.devices[0]?.grants).deepEqual(FULL_DEVICE_GRANTS);
   });
 
+  it('should write nothing when a change answers that nothing changes, and answer the record as it was', async () => {
+    // Arrange
+    const { repository, document } = fixture();
+    const state = await repository.open(identity());
+    await repository.add(record(state.daemonId, 'fy_device_id_aaaaaaaaaaaaaaaaaaaaaa'));
+    const before = document();
+
+    // Act
+    const answer = await repository.change('fy_device_id_aaaaaaaaaaaaaaaaaaaaaa', () => undefined);
+
+    // Assert
+    should(answer?.after).equal(answer?.before);
+    should(document()).equal(before);
+  });
+
   it('should keep one device’s form and unlock choice durably, and write nothing for a device it does not hold', async () => {
     // Arrange
     const { repository, document, reopen } = fixture();

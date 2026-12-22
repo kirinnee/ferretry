@@ -529,6 +529,25 @@ describe('the device-grant service on its own', () => {
     });
   });
 
+  it('a governed caller that carries device grants but is not a device holds nothing to give', async () => {
+    // Arrange
+    const grants = grantSubsystem();
+    await grants.refresh();
+    const devices = new Map([[targetId, LIMITED_DEVICE_GRANTS]]);
+    const service = deviceGrantsOver(grants, devices);
+
+    // Act + Assert
+    await should(
+      service.change(
+        targetId,
+        { terminal: { use: true } },
+        presentation({ actor: 'ferret:F1', freshStepUp: true }),
+        () => true,
+      ),
+    ).be.rejectedWith({ failure: 'forbidden' });
+    should(devices.get(targetId)).deepEqual(LIMITED_DEVICE_GRANTS);
+  });
+
   it('G140 should give nothing to widen to a governed caller that is not a device, and refuse its change', async () => {
     // A remote warden, or a remote admin token: governed, with no device record to hold anything.
     // Arrange

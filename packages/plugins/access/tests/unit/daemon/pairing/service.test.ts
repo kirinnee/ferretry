@@ -205,13 +205,16 @@ class RecordingDevices implements PairingDeviceStore {
 
   async change(
     id: string,
-    make: (current: PairingDeviceRecord) => PairingDeviceRecord | undefined,
+    make: (
+      current: PairingDeviceRecord,
+      of: (id: string) => PairingDeviceRecord | undefined,
+    ) => PairingDeviceRecord | undefined,
   ): Promise<{ readonly before: PairingDeviceRecord; readonly after: PairingDeviceRecord } | undefined> {
     if (this.failure !== undefined) throw this.failure;
     await this.grantWrite;
     const before = this.records.find(record => record.id === id);
     if (before === undefined) return undefined;
-    const after = make(before);
+    const after = make(before, other => this.records.find(record => record.id === other));
     if (after === undefined) return { before, after: before };
     this.records = this.records.map(record => (record.id === id ? after : record));
     return { before, after };
