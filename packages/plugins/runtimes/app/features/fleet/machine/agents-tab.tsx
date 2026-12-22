@@ -345,9 +345,11 @@ function AgentControlSection({
           }}
         >
           {waiting.kinds.includes(kind) && !saved[kind] ? (
-            <Button type="button" data-agent-control-keep-off={kind} disabled={busy} onClick={() => keepOff(kind)}>
-              Keep it off
-            </Button>
+            <div className="px-panel pb-3">
+              <Button type="button" data-agent-control-keep-off={kind} disabled={busy} onClick={() => keepOff(kind)}>
+                Keep it off
+              </Button>
+            </div>
           ) : null}
         </SwitchRow>
       ))}
