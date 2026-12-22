@@ -189,6 +189,11 @@ describe('the command of a Codex script that is no plain JSON string', () => {
     expect(run('cmd: "bun test"')).toBe('bun test');
   });
 
+  test('a call or a literal that is never closed has no kind', () => {
+    expect(shellCommandOf('exec', 'await tools.exec_command({ cmd: "bun test"')).toBeUndefined();
+    expect(shellCommandOf('exec', 'const cmd = "bun test\nawait tools.exec_command({ cmd });')).toBeUndefined();
+  });
+
   test('the arguments of a call end at its closing bracket, not at the next call', () => {
     expect(shellCommandOf('exec', "tools.exec_command(opts); const o = { cmd: 'bun test' };")).toBeUndefined();
     expect(shellCommandOf('exec', 'tools.exec_command({ workdir: "/w", cmd: "bun test" });')).toBe('bun test');

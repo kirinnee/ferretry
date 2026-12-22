@@ -991,6 +991,9 @@ async function writeChecked(
     const created = await work.create(temp, data, mode).catch(() => refuse('changed'));
     if (created.kind !== 'file' || created.links !== 1) refuse('changed');
     try {
+      // The caller's last look (`RootWriteOptions.beforeReplace`): the new file is synced, the rename is next, and a throw
+      // drops the new file like a failed rename does.
+      if (options.replaceExisting === true) await options.beforeReplace?.();
       await work.replace(temp, leaf);
     } catch (error) {
       await work.drop(temp).catch(() => undefined);

@@ -11849,6 +11849,22 @@
     },
     {
       "table": "route",
+      "key": "PUT /v1/ferrets/:ferretId/fs/file",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "filesystem",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "filesystem",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "PUT /v1/git-accounts/:id/backup/:owner",
       "minimum": "operator",
       "caller": "person",

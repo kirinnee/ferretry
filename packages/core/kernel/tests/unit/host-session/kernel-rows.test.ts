@@ -776,7 +776,9 @@ describe('pairing, the whole protocol, and the written contract', () => {
         deviceKey: 'k',
         proof: 'p',
       });
-      await client.pump();
+      // Wait on the RESULT (the refusal ends the session), not on a count of quiet rounds: the daemon seals its answer on a worker thread, which
+      // on a loaded box outlasts `pump()`'s quiet spell (pairing-slow-daemon.test.ts makes that slowness deterministic).
+      await client.pumpUntil(() => client.end !== undefined);
       expect(client.last('pair-refused')).toMatchObject({ reason: 'pairing_refused' });
       expect(client.end?.code).toBe(4440);
     }

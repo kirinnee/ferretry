@@ -22,6 +22,7 @@ import {
   ProfileSecrets,
   SealedDocumentsPort,
   SecretResolverPort,
+  SecretCloneParts,
   SecretScopes,
   SecretsChanged,
   VaultConfigFile,
@@ -357,6 +358,7 @@ export default definePlugin({
       { hook: RedactionSources },
       { hook: ProfileSecrets },
       { hook: SecretScopes },
+      { hook: SecretCloneParts },
     ],
   },
 });
