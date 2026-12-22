@@ -223,7 +223,7 @@ function world(
     return answer;
   };
   const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
   let disarm = subsystem.arm();
   return {

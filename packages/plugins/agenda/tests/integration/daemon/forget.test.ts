@@ -103,7 +103,7 @@ describe('an archived ferret', () => {
       const ferret = `f${n}`;
       await seeds(ferret, [`A${n}`]);
       await forget.ferret(ferret);
-      if (n % (ROUNDS / 6) === 0) largest = Math.max(largest, ...Object.values(await sizes()));
+      if (n % Math.floor(ROUNDS / 6) === 0) largest = Math.max(largest, ...Object.values(await sizes()));
     }
     const final = await sizes();
     // Each file is `{"ok":true,"value":{"format":1,"<key>":{}}}`: tens of bytes, not the 4 MiB 30,000 rows would take.
