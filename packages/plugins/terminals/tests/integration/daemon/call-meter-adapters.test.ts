@@ -351,7 +351,7 @@ describe('what the daemon hands the worker', () => {
     expect(warned.filter(w => w.includes('turned away'))).toHaveLength(1);
     const asked = client.rows('f', FILE);
     fake.answer?.({ t: 'rows', req: 0, rows: [{ offset: 1 } as never] });
-    expect(await asked).toEqual([{ offset: 1 }]);
+    expect(await asked).toEqual([{ offset: 1 } as never]);
     const slow = client.rows('f', FILE);
     fake.waits
       .filter(([ms]) => ms === 5_000)
