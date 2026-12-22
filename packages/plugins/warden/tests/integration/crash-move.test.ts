@@ -67,7 +67,8 @@ async function world(options: Options) {
     kind: 'read',
     causes: [{ at: at(-240_000), act: 'start', actor: { kind: 'owner' }, bootId: 'current-boot' }],
   });
-  if (options.screen === 'unreadable') ferrets.prompt = async () => undefined;
+  // The real Ferrets answer for a known ferret whose screen cannot be read (a dead ferret has none): never nothing.
+  if (options.screen === 'unreadable') ferrets.prompt = async () => ({ unreadable: true as const });
   // The death is the third in a row on this login: two earlier revives, each within the quiet stretch.
   await fake.kernel.state.write(WARDEN_STATE, {
     format: 1,
