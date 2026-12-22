@@ -592,7 +592,10 @@ export function pageRoutes(
   };
   // Every failure leaves by one exit, translated and masked (see {@link guarded}).
   const masked = Object.fromEntries(
-    Object.entries(handlers).map(([name, handler]) => [name, guarded(kernel.redaction, handler)]),
+    Object.entries(handlers).map(([name, handler]) => [
+      name,
+      guarded(kernel.redaction, handler as (given: unknown) => Promise<unknown>),
+    ]),
   ) as typeof handlers;
   return serveEndpoints(rows, masked);
 }

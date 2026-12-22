@@ -131,9 +131,9 @@ export async function refusing<T>(work: () => Promise<T>): Promise<T> {
 
 /** The surface control routes and the person's tool route (today's `agent-tools.ts` browser surface routes). */
 export function controlRoutes(tools: BrowserTools) {
-  const { controlView, control, tools: call } = BrowsersEndpoints;
+  const { controlView, control, tools: toolCall } = BrowsersEndpoints;
   return serveEndpoints(
-    { controlView, control, tools: call },
+    { controlView, control, tools: toolCall },
     {
       // A person sees every record; a ferret only its own ferret's, and in it only its own pages (others' are left out).
       controlView: async ({ call, params }) => {
