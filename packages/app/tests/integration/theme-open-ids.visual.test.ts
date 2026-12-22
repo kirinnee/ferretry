@@ -28,7 +28,7 @@ import {
   THEME_PACKS_TS,
   themePackFiles,
 } from '../../../../scripts/gen/lib/theme-packs.ts';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { fullGrid, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
 
@@ -318,7 +318,10 @@ const OLD_IDS: readonly (readonly [Record<string, unknown>, string, string])[] =
   [{ family: 'ma' }, 'genz', 'vaporwave'],
 ];
 
-for (const mode of ['light', 'dark'] as const) {
+/** The renamed-id table does not depend on the scheme (both reads take the scheme from the record): a default run reads it in dark, FY_VISUAL_GRID=full in both. */
+const OLD_ID_MODES = fullGrid() ? (['light', 'dark'] as const) : (['dark'] as const);
+
+for (const mode of OLD_ID_MODES) {
   describe(`an old id keeps its mapped look, first frame and React, 390px, ${mode}`, () => {
     for (const [value, style, palette] of OLD_IDS) {
       it(`${JSON.stringify(value)} paints ${style} / ${palette}`, async () => {

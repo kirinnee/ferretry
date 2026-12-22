@@ -13,7 +13,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
@@ -107,7 +107,7 @@ const sideways = (tab: Page): Promise<number> =>
   tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 describe('P3 visible parts', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     for (const scene of ['settings', 'settings-one', 'overlays', 'layout', 'fallback']) {
       it(`${variant.name} ${scene}: nothing scrolls sideways`, async () => {
         const { tab, close } = await open(variant, scene);

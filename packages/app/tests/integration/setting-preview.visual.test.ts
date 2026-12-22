@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -183,7 +183,7 @@ const opacityOf = async (tab: Page, layer: 'before' | 'after'): Promise<number> 
     .evaluate(node => Number(getComputedStyle(node).opacity));
 
 describe('SettingPreview', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: it is 160 x 100, rests, plays before then after once on a change, and the frames are shot`, async () => {
       const { tab, problems, close } = await open(variant);
       try {

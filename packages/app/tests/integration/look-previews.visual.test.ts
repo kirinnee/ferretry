@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, settled, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -219,7 +219,7 @@ const weakestEdge = async (tab: Page, row: string): Promise<number> => {
 };
 
 describe('the Colour mode frame has an edge (L280b, L296b)', () => {
-  for (const variant of VARIANTS)
+  for (const variant of cells(VARIANTS))
     for (const choice of ['Auto', 'Light', 'Dark'] as const)
       it(`${variant.name}: ${choice}: the whole outline shows against the page`, async () => {
         const { tab, close } = await open(variant);
@@ -238,7 +238,7 @@ describe('the Colour mode frame has an edge (L280b, L296b)', () => {
 });
 
 describe('the Look previews', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: each of the three rows carries a 160 x 100 frame that plays, and the page does not widen`, async () => {
       const { tab, problems, close } = await open(variant);
       try {

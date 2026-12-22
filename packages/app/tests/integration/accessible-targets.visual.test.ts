@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -94,68 +94,68 @@ const ROUNDINGS = [
 ] as const;
 
 for (const rounding of ROUNDINGS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      it(`accessible ${rounding.name} ${viewport.name} ${scheme}: every shared control is at least ${TARGET} x ${TARGET}`, async () => {
-        const context = await browser.newContext({
-          viewport: { width: viewport.width, height: viewport.height },
-          deviceScaleFactor: 1,
-          hasTouch: viewport.phone,
-          isMobile: viewport.phone,
-          colorScheme: scheme,
-          reducedMotion: 'reduce',
-        });
-        try {
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          await tab.goto(`${origin}/?style=accessible&palette=contrast&mode=${scheme}`);
-          await tab.addStyleTag({
-            content: '*,*::before,*::after{transition:none!important;animation:none!important}',
-          });
-          if (rounding.css !== '') await tab.addStyleTag({ content: rounding.css });
-          await tab.waitForSelector('.fy-dialog__close');
-          await tab.waitForSelector('.dh-doc .term .ctl button, .dh-doc .term .ctl [role="button"]');
-          await tab.evaluate(async () => await document.fonts.ready);
-          if (shotsDir !== '') {
-            const name = `${rounding.name}-${viewport.name}-${scheme}`;
-            await tab.screenshot({ path: join(shotsDir, `${name}-dialog.png`), fullPage: true });
-            // The page without the dialog's scrim over it, so the controls under it are seen as they are drawn.
-            await tab.evaluate(() => {
-              for (const child of document.body.children)
-                if (child.id !== 'root') (child as HTMLElement).style.display = 'none';
-            });
-            await tab.screenshot({ path: join(shotsDir, `${name}-page.png`), fullPage: true });
-            await tab.evaluate(() => {
-              for (const child of document.body.children)
-                if (child.id !== 'root') (child as HTMLElement).style.display = '';
-            });
-          }
-          const boxes = await tab.evaluate((): Box[] => {
-            const read = (name: string, element: Element): Box => {
-              const rect = element.getBoundingClientRect();
-              return { name, width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10 };
-            };
-            const out: Box[] = [];
-            for (const element of document.querySelectorAll('[data-target]'))
-              out.push(read(element.getAttribute('data-target') ?? '', element));
-            for (const element of document.querySelectorAll('.fy-dialog__close'))
-              out.push(read('dialog-close', element));
-            for (const element of document.querySelectorAll(
-              '.dh-doc .term .ctl button, .dh-doc .term .ctl [role="button"]',
-            ))
-              out.push(read('terminal-replay', element));
-            return out;
-          });
-          for (const [name, count] of Object.entries({ ...EXPECTED, 'dialog-close': 1, 'terminal-replay': 1 }))
-            expect(boxes.filter(box => box.name === name).length, `${name} is on the page`).toBeGreaterThanOrEqual(
-              count,
-            );
-          const small = boxes.filter(box => box.width < TARGET || box.height < TARGET);
-          expect(small, small.map(box => `${box.name} is ${box.width} x ${box.height}`).join('\n')).toEqual([]);
-        } finally {
-          await context.close();
-        }
+  for (const { viewport, scheme } of cells(
+    VIEWPORTS.flatMap(viewport =>
+      (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
+    ),
+  ))
+    it(`accessible ${rounding.name} ${viewport.name} ${scheme}: every shared control is at least ${TARGET} x ${TARGET}`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: 1,
+        hasTouch: viewport.phone,
+        isMobile: viewport.phone,
+        colorScheme: scheme,
+        reducedMotion: 'reduce',
       });
+      try {
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?style=accessible&palette=contrast&mode=${scheme}`);
+        await tab.addStyleTag({
+          content: '*,*::before,*::after{transition:none!important;animation:none!important}',
+        });
+        if (rounding.css !== '') await tab.addStyleTag({ content: rounding.css });
+        await tab.waitForSelector('.fy-dialog__close');
+        await tab.waitForSelector('.dh-doc .term .ctl button, .dh-doc .term .ctl [role="button"]');
+        await tab.evaluate(async () => await document.fonts.ready);
+        if (shotsDir !== '') {
+          const name = `${rounding.name}-${viewport.name}-${scheme}`;
+          await tab.screenshot({ path: join(shotsDir, `${name}-dialog.png`), fullPage: true });
+          // The page without the dialog's scrim over it, so the controls under it are seen as they are drawn.
+          await tab.evaluate(() => {
+            for (const child of document.body.children)
+              if (child.id !== 'root') (child as HTMLElement).style.display = 'none';
+          });
+          await tab.screenshot({ path: join(shotsDir, `${name}-page.png`), fullPage: true });
+          await tab.evaluate(() => {
+            for (const child of document.body.children)
+              if (child.id !== 'root') (child as HTMLElement).style.display = '';
+          });
+        }
+        const boxes = await tab.evaluate((): Box[] => {
+          const read = (name: string, element: Element): Box => {
+            const rect = element.getBoundingClientRect();
+            return { name, width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10 };
+          };
+          const out: Box[] = [];
+          for (const element of document.querySelectorAll('[data-target]'))
+            out.push(read(element.getAttribute('data-target') ?? '', element));
+          for (const element of document.querySelectorAll('.fy-dialog__close')) out.push(read('dialog-close', element));
+          for (const element of document.querySelectorAll(
+            '.dh-doc .term .ctl button, .dh-doc .term .ctl [role="button"]',
+          ))
+            out.push(read('terminal-replay', element));
+          return out;
+        });
+        for (const [name, count] of Object.entries({ ...EXPECTED, 'dialog-close': 1, 'terminal-replay': 1 }))
+          expect(boxes.filter(box => box.name === name).length, `${name} is on the page`).toBeGreaterThanOrEqual(count);
+        const small = boxes.filter(box => box.width < TARGET || box.height < TARGET);
+        expect(small, small.map(box => `${box.name} is ${box.width} x ${box.height}`).join('\n')).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });

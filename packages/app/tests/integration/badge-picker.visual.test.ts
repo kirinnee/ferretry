@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { STYLES } from '../../src/theme/catalog.ts';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 
@@ -153,7 +153,7 @@ describe('a long badge label', () => {
 });
 
 describe('the Gen Z sticker', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`should tilt inside its own line box without overdrawing the next line (${variant.name})`, async () => {
       const { tab, close } = await open(variant, 'genz');
       try {
@@ -177,7 +177,7 @@ describe('the Gen Z sticker', () => {
 });
 
 describe('the Look picker minis', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`should draw a signature of its own in every style (${variant.name})`, async () => {
       const { tab, problems, close } = await open(variant, 'studio');
       try {

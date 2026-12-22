@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -107,7 +107,7 @@ const shotOf = async (tab: Page, variant: (typeof VARIANTS)[number], name: strin
 };
 
 describe('Settings › This device', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: Cached data is a row of the page, with a Clear button`, async () => {
       const { tab, close } = await open(variant, '/settings', '[data-setting-row="Cached data"]');
       try {

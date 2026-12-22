@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(30_000);
 
@@ -87,50 +87,53 @@ const open = async (viewport: (typeof VIEWPORTS)[number], scheme: 'light' | 'dar
 const CHROME = '.fy-drawer, [data-slot="drawer"], .fy-nav, .fy-side, [data-slot="phone-title"], [data-drawer-toggle]';
 
 describe('chrome-less screens', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const) {
-      it(`flow: the page stands alone and uses the width (${viewport.name}, ${scheme})`, async () => {
-        const { tab, close } = await open(viewport, scheme, 'flow', '/flow');
-        try {
-          expect(await tab.locator(CHROME).count(), 'no chrome').toBe(0);
-          // e-cmdb: the drawer shortcut does nothing here and never writes the remembered rail setting.
-          await tab.keyboard.press('Control+b');
-          await tab.keyboard.press('Meta+b');
-          await tab.evaluate(
-            () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-          );
-          expect(await tab.locator(`${CHROME}, .fy-drawer-scrim`).count(), 'no drawer after Ctrl/Cmd+B').toBe(0);
-          expect(
-            await tab.evaluate(() => Object.keys(localStorage).filter(key => key.includes('drawer'))),
-            'the remembered rail setting was not written',
-          ).toEqual([]);
-          const box = await tab.locator('.fy-main').boundingBox();
-          expect(box?.x, 'the page starts at the left edge').toBe(0);
-          expect(Math.round(box?.width ?? 0), 'the page uses the full width').toBe(viewport.width);
-          const overflow = await tab.evaluate(
-            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          );
-          expect(overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-flow.png`) });
-        } finally {
-          await close();
-        }
-      });
+  for (const { viewport, scheme } of cells(
+    VIEWPORTS.flatMap(viewport =>
+      (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, width: viewport.width })),
+    ),
+  )) {
+    it(`flow: the page stands alone and uses the width (${viewport.name}, ${scheme})`, async () => {
+      const { tab, close } = await open(viewport, scheme, 'flow', '/flow');
+      try {
+        expect(await tab.locator(CHROME).count(), 'no chrome').toBe(0);
+        // e-cmdb: the drawer shortcut does nothing here and never writes the remembered rail setting.
+        await tab.keyboard.press('Control+b');
+        await tab.keyboard.press('Meta+b');
+        await tab.evaluate(
+          () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
+        expect(await tab.locator(`${CHROME}, .fy-drawer-scrim`).count(), 'no drawer after Ctrl/Cmd+B').toBe(0);
+        expect(
+          await tab.evaluate(() => Object.keys(localStorage).filter(key => key.includes('drawer'))),
+          'the remembered rail setting was not written',
+        ).toEqual([]);
+        const box = await tab.locator('.fy-main').boundingBox();
+        expect(box?.x, 'the page starts at the left edge').toBe(0);
+        expect(Math.round(box?.width ?? 0), 'the page uses the full width').toBe(viewport.width);
+        const overflow = await tab.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-flow.png`) });
+      } finally {
+        await close();
+      }
+    });
 
-      it(`plain: the same page keeps the shell around it (${viewport.name}, ${scheme})`, async () => {
-        const { tab, close } = await open(viewport, scheme, 'plain', '/plain');
-        try {
-          expect(await tab.locator(CHROME).count(), 'chrome is there').toBeGreaterThan(0);
-          if (!viewport.phone) {
-            const rail = async () => await tab.locator('.fy-drawer--rail').count();
-            const before = await rail();
-            await tab.keyboard.press('Control+b');
-            expect(await rail(), 'Ctrl+B still toggles the rail on an ordinary screen').toBe(before === 0 ? 1 : 0);
-          }
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-plain.png`) });
-        } finally {
-          await close();
+    it(`plain: the same page keeps the shell around it (${viewport.name}, ${scheme})`, async () => {
+      const { tab, close } = await open(viewport, scheme, 'plain', '/plain');
+      try {
+        expect(await tab.locator(CHROME).count(), 'chrome is there').toBeGreaterThan(0);
+        if (!viewport.phone) {
+          const rail = async () => await tab.locator('.fy-drawer--rail').count();
+          const before = await rail();
+          await tab.keyboard.press('Control+b');
+          expect(await rail(), 'Ctrl+B still toggles the rail on an ordinary screen').toBe(before === 0 ? 1 : 0);
         }
-      });
-    }
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-plain.png`) });
+      } finally {
+        await close();
+      }
+    });
+  }
 });

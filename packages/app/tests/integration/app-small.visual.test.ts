@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { cells, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 import { PALETTES as PALETTE_ENTRIES } from '../../src/theme/catalog.ts';
 
 const PALETTE_COUNT = PALETTE_ENTRIES.length;
@@ -101,7 +101,7 @@ const shotOf = async (tab: Page, variant: (typeof VARIANTS)[number], name: strin
 };
 
 describe('Settings › Look and feel', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: words for Mode and Text size, a palette chip row with live swatches, and a Motion control`, async () => {
       const { tab, close } = await open(variant, '/d/ws/settings/appearance', '[data-palette-chips]');
       try {
@@ -146,7 +146,7 @@ describe('Settings › Look and feel', () => {
 });
 
 describe('the command bar', () => {
-  for (const variant of VARIANTS) {
+  for (const variant of cells(VARIANTS)) {
     it(`${variant.name}: opens on a short list of places, not a blank panel`, async () => {
       const { tab, close } = await open(variant, '/d/ws/settings/appearance', '[data-palette-chips]');
       try {
