@@ -991,6 +991,293 @@ describe('RemoteBrowserPane viewport', () => {
     ]);
   });
 
+  /**
+   * A daemon that keeps a size PER PAGE, as the real one does, and that anyone can set: this screen, another screen, the ferret.
+   * Every read is a fresh object, as a real poll is.
+   */
+  class SizedDaemon implements RemoteBrowserTransport {
+    readonly sizes = new Map<string, { width: number; height: number; scale?: number }>([
+      ['page-a', { width: 1280, height: 800 }],
+      ['page-b', { width: 1280, height: 800 }],
+    ]);
+    active = 'page-a';
+    startedAt = '2026-12-22T10:00:00.000Z';
+    /** Refuse the next resize, as a browser that was busy would. */
+    refuseResizes = 0;
+    readonly resizes: { page: string; width: number; height: number }[] = [];
+
+    private status(): BrowserStatus {
+      return {
+        ...runningStatus(),
+        activePageId: this.active,
+        startedAt: this.startedAt,
+        viewport: { ...(this.sizes.get(this.active) as { width: number; height: number }) },
+      } as unknown as BrowserStatus; // `startedAt` is a branded instant on the wire
+    }
+    readStatus = async (): Promise<BrowserStatus> => this.status();
+    runAction = async (_daemon: DaemonConnection, _scope: DaemonSessionScope, action: BrowserAction) => {
+      if (action.action === 'resize') {
+        if (this.refuseResizes > 0) {
+          this.refuseResizes -= 1;
+          throw new Error('the browser could not do that');
+        }
+        const { width, height, scale } = action;
+        this.sizes.set(this.active, { width, height, ...(scale === undefined ? {} : { scale }) });
+        this.resizes.push({ page: this.active, width, height });
+      }
+      return { status: this.status() };
+    };
+    /** The browser is stopped and started again: new pages, and the same ids come round again at the default size. */
+    restart(): void {
+      this.startedAt = '2026-12-22T11:00:00.000Z';
+      for (const page of this.sizes.keys()) this.sizes.set(page, { width: 1280, height: 800 });
+    }
+    /** Someone else (another screen, the ferret) lays the page on screen out at this size. */
+    elsewhere(width: number, height: number): void {
+      this.sizes.set(this.active, { width, height });
+    }
+  }
+
+  const mountSized = async (extra: Record<string, unknown> = {}, nodes: typeof nodeMock = nodeMock) => {
+    const daemon = new SizedDaemon();
+    const poll = pollSeam();
+    const observer = sizeObserver();
+    const debounce = delaySeam();
+    let clock = 1_000;
+    const props = {
+      daemon: daemonA,
+      scope: scopeA,
+      transport: daemon,
+      schedule: poll.schedule,
+      observeSize: observer.observeSize,
+      delay: debounce.delay,
+      now: () => clock,
+      ...extra,
+    };
+    const renderer = await mountPane(<RemoteBrowserPane {...props} />, nodes);
+    /** The box is judged; its ask, if any, runs after the debounce. */
+    const settle = async (): Promise<void> => {
+      await runAsync(async () => {
+        if (debounce.live().length > 0) debounce.fire();
+      });
+    };
+    const pollOnce = async (): Promise<void> => {
+      await runAsync(async () => poll.tick());
+      await settle();
+    };
+    return {
+      daemon,
+      observer,
+      debounce,
+      renderer,
+      props,
+      settle,
+      pollOnce,
+      later: (ms: number) => {
+        clock += ms;
+      },
+    };
+  };
+
+  describe('the page always has the size of the screen in use', () => {
+    it('sizes a tab opened at another size (a page this screen never sized), not only the page it sized first', async () => {
+      const pane = await mountSized();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 900, height: 700 });
+
+      // The ferret opens a tab; it is laid out at the default and now on screen.
+      pane.daemon.active = 'page-b';
+      await pane.pollOnce();
+      expect(pane.daemon.sizes.get('page-b')).toEqual({ width: 900, height: 700 });
+    });
+
+    it('asks again for a size that never took hold, after a wait, and gives up after three tries', async () => {
+      const pane = await mountSized();
+      pane.daemon.refuseResizes = 10;
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      // Still on its way: nothing more is sent at the next poll.
+      await pane.pollOnce();
+      expect(pane.daemon.refuseResizes).toBe(9);
+
+      pane.later(5_000);
+      await pane.pollOnce();
+      pane.later(5_000);
+      await pane.pollOnce();
+      pane.later(5_000);
+      await pane.pollOnce();
+      // Three asks in all, never a fourth.
+      expect(pane.daemon.refuseResizes).toBe(7);
+      pane.daemon.refuseResizes = 0;
+      pane.later(5_000);
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toEqual([]);
+    });
+
+    it('leaves a page another screen sized to the screen being used, and takes it back when this one is used again', async () => {
+      const pane = await mountSized();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // A phone makes the page its own size; this screen has not been touched for a minute.
+      pane.later(60_000);
+      pane.daemon.elsewhere(390, 844);
+      await pane.pollOnce();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 390, height: 844 });
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // The person comes back to this pane: it is theirs again.
+      await runAsync(async () => pane.renderer.update(<RemoteBrowserPane {...pane.props} isActive={false} />));
+      await runAsync(async () => pane.renderer.update(<RemoteBrowserPane {...pane.props} />));
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 900, height: 700 });
+    });
+
+    it('takes a size another screen set back only after an act that comes AFTER the change', async () => {
+      const pane = await mountSized();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // Ten seconds on, inside the 20 s since this pane opened, a phone sizes the page; nobody touches this screen after that.
+      pane.later(10_000);
+      pane.daemon.elsewhere(390, 844);
+      await pane.pollOnce();
+      pane.later(5_000);
+      await pane.pollOnce();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 390, height: 844 });
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // An act that comes after the change takes it back.
+      await runAsync(async () => pane.renderer.update(<RemoteBrowserPane {...pane.props} isActive={false} />));
+      await runAsync(async () => pane.renderer.update(<RemoteBrowserPane {...pane.props} />));
+      await pane.settle();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 900, height: 700 });
+    });
+
+    it('counts a page found at the size it wants as held, so a size the ferret sets later is left alone', async () => {
+      const pane = await mountSized();
+      pane.daemon.sizes.set('page-a', { width: 900, height: 700 });
+      await pane.pollOnce();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      expect(pane.daemon.resizes).toEqual([]);
+
+      pane.later(10_000);
+      pane.daemon.elsewhere(390, 844);
+      await pane.pollOnce();
+      pane.later(5_000);
+      await pane.pollOnce();
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 390, height: 844 });
+      expect(pane.daemon.resizes).toEqual([]);
+    });
+
+    it('forgets what it asked of the pages when the browser is started again, as the page ids come round again', async () => {
+      const pane = await mountSized();
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      pane.later(30_000);
+      pane.daemon.restart();
+      await pane.pollOnce();
+      expect(pane.daemon.resizes).toHaveLength(2);
+      expect(pane.daemon.sizes.get('page-a')).toEqual({ width: 900, height: 700 });
+    });
+  });
+
+  describe('a press and a new layout', () => {
+    const pointer = (over: Record<string, unknown> = {}) => ({
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: 24,
+      clientY: 32,
+      button: 0,
+      buttons: 1,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      preventDefault: () => undefined,
+      currentTarget: {
+        setPointerCapture: () => undefined,
+        hasPointerCapture: () => false,
+        releasePointerCapture: () => undefined,
+      },
+      ...over,
+    });
+    const box = { left: 0, top: 0, width: 640, height: 480 };
+    /** A picture of 640x480 on screen, so a layout of another shape is a layout whose picture is not here yet. */
+    const pictureNodes: typeof nodeMock = {
+      createNodeMock: (element: { type: unknown }) =>
+        element.type === 'img'
+          ? { naturalWidth: 640, naturalHeight: 480, getBoundingClientRect: () => box }
+          : element.type === 'div'
+            ? {
+                nodeName: 'DIV',
+                clientLeft: 0,
+                clientTop: 0,
+                scrollLeft: 0,
+                scrollTop: 0,
+                getBoundingClientRect: () => box,
+              }
+            : nodeMock.createNodeMock(element),
+    };
+    const mountLive = async (nodes: typeof nodeMock = nodeMock) => {
+      const stream = sockets();
+      const pane = await mountSized(
+        { socketFactory: stream.factory, createObjectUrl: () => 'blob:frame', revokeObjectUrl: () => undefined },
+        nodes,
+      );
+      const socket = stream.opened[0] as FakeSocket;
+      run(() => {
+        socket.readyState = 1;
+        socket.emit('open', new Event('open'));
+        socket.emit('message', new MessageEvent('message', { data: frame('page-a') }));
+      });
+      painted(pane.renderer);
+      const surface = () => pane.renderer.root.findByProps({ className: 'fy-remote-browser-input' });
+      const presses = () => socket.inputs().filter(input => input.kind === 'mouse' && input.type === 'mousePressed');
+      return { pane, surface, presses };
+    };
+
+    it('lays the page out anew only after a held pointer is let go', async () => {
+      const { pane, surface } = await mountLive();
+      run(() => surface().props.onPointerDown(pointer()));
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      // The drag goes on in the layout it began in; the ask waits.
+      expect(pane.daemon.resizes).toEqual([]);
+      expect(pane.debounce.live()).toHaveLength(1);
+
+      run(() => surface().props.onPointerUp(pointer({ buttons: 0 })));
+      await pane.settle();
+      expect(pane.daemon.resizes).toHaveLength(1);
+    });
+
+    it('drops a press made over the old picture while the new layout is on its way, and the next one after it is here', async () => {
+      const { pane, surface, presses } = await mountLive(pictureNodes);
+      run(() => pane.observer.resize({ width: 900, height: 700 }));
+      await pane.settle();
+      expect(pane.daemon.resizes).toHaveLength(1);
+
+      // Over the 4:3 picture of the old layout, a press would land somewhere else in the 900x700 one.
+      run(() => surface().props.onPointerDown(pointer()));
+      run(() => surface().props.onPointerUp(pointer({ buttons: 0 })));
+      expect(presses()).toHaveLength(0);
+
+      pane.later(2_500);
+      run(() => surface().props.onPointerDown(pointer({ pointerId: 2 })));
+      expect(presses()).toHaveLength(1);
+    });
+  });
+
   it('observes nothing until the pane has a real screen element', async () => {
     const transport = new FakeTransport(runningStatus());
     const observer = sizeObserver();
