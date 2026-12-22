@@ -125,4 +125,33 @@ describe('Discard beside Confirm in Settings › Files', () => {
     await settle();
     await view.unmount();
   });
+  it('closes the question when the version it asked about moves, so "Discard it" never sends one nobody saw', async () => {
+    const voice = { path: 'voice.yaml', etag: 'v1', changes: ['raises the dictation limit'] };
+    let waiting: readonly object[] = [held, voice];
+    const { client, calls } = recordingClient(route => {
+      if (route === 'GET /v1/config/status') return status(waiting);
+      if (route === 'POST /v1/config/discard') {
+        // While warden.yaml's question is open, its waiting version moves (e1 -> e2) and voice.yaml is dropped.
+        waiting = [{ ...held, etag: 'e2', changes: ['raises the daily spend cap', 'lets the Warden act alone'] }];
+        return { path: 'voice.yaml', discarded: true };
+      }
+      return {};
+    });
+    const view = await mount(createElement(ConfigFilesSurface, { client }));
+    await settle();
+    const press = (selector: string) =>
+      interact(() => must(view.container.querySelector<HTMLButtonElement>(selector), selector).click());
+    await press('[data-config-discard="warden.yaml"]');
+    expect(view.container.querySelector('[data-config-discard-ask="warden.yaml"]')).not.toBeNull();
+    await press('[data-config-discard="voice.yaml"]');
+    await press('[data-config-discard-yes="voice.yaml"]');
+    await settle();
+    // warden.yaml now shows e2, and its question is closed: the person must ask again about what they now see.
+    expect(view.container.querySelector('[data-config-discard-ask="warden.yaml"]')).toBeNull();
+    expect(view.container.querySelector('[data-config-discard="warden.yaml"]')).not.toBeNull();
+    expect(calls.filter(call => call.route === 'POST /v1/config/discard').map(call => call.init?.body)).toEqual([
+      { path: 'voice.yaml', etag: 'v1' },
+    ]);
+    await view.unmount();
+  });
 });
