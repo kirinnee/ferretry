@@ -5,7 +5,6 @@ import { WebCryptoCloneCrypto, type DaemonIdentity } from '@ferretry/std/sealing
 import should from 'should';
 import {
   CloneableSecretNameSchema,
-  CloneAccountsRefused,
   VaultFile,
   VaultKeyFile,
   type CloneSealer,
