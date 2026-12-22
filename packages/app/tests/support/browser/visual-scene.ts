@@ -215,29 +215,92 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
   };
 }
 
+export interface SettledOptions {
+  /** The page IS the loading state under test (a test that judges a spinner on purpose): do not wait for loading marks to go. */
+  readonly loading?: boolean;
+  /** The safety net, in ms: a page that never settles throws naming what was still moving. Default 10 s. */
+  readonly within?: number;
+}
+
 /**
- * Waits until the page has stopped changing by itself: fonts ready, every FINITE animation and transition run to its end (it is
- * finished, not waited for, so a 30 s fade costs nothing), then two animation frames. An infinite animation (a spinner) is left
- * running and never waited for. Replaces the 1,500 ms sleeps.
+ * Waits until the page has stopped changing by itself, and THROWS (naming what moved) when it never does, so a screen still
+ * loading is never judged as if it had drawn. In order:
+ *  1. no loading mark is left: `[data-loading]` (the app's page, background and bar loaders, visible or still gated by their delay)
+ *     and `[aria-busy="true"]` (skipped by `{ loading: true }`);
+ *  2. the DOM has had no change for 100 ms (an endless spinner's own churn does not count);
+ *  3. fonts ready, every FINITE animation and transition run to its end (it is finished, not waited for, so a 30 s fade costs
+ *     nothing), then two animation frames. An infinite animation is left running and never waited for.
+ * Replaces the 1,500 ms sleeps, which also let data arrive.
  */
-export async function settled(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    for (let pass = 0; pass < 5; pass += 1) {
-      const finite = document.getAnimations().filter(animation => {
-        const end = animation.effect?.getComputedTiming().endTime;
-        return typeof end === 'number' && Number.isFinite(end) && animation.playState !== 'finished';
-      });
-      if (finite.length === 0) break;
-      for (const animation of finite) {
-        try {
-          animation.finish();
-        } catch {
-          // an animation that was cancelled meanwhile has nothing left to finish
+export async function settled(page: Page, options: SettledOptions = {}): Promise<void> {
+  await page.evaluate(
+    async ({ loading, within }) => {
+      const deadline = performance.now() + within;
+      const frame = () => new Promise<void>(done => requestAnimationFrame(() => done()));
+      const name = (element: Element): string =>
+        `${element.tagName.toLowerCase()}${element.className && typeof element.className === 'string' ? `.${element.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''}${
+          (element.textContent ?? '').trim()
+            ? ` "${(element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`
+            : ''
+        }`;
+      /** Elements an endless animation moves, and the loaders: their own churn is not content arriving. */
+      const noise = (): Element[] => [
+        ...document.querySelectorAll('[data-loading], [role=progressbar]'),
+        ...document
+          .getAnimations()
+          .filter(animation => animation.effect?.getComputedTiming().endTime === Number.POSITIVE_INFINITY)
+          .flatMap(animation => {
+            const target = (animation.effect as KeyframeEffect | null)?.target;
+            return target === null || target === undefined ? [] : [target];
+          }),
+      ];
+      let lastChange = performance.now();
+      let lastTarget = 'nothing';
+      const watcher = new MutationObserver(records => {
+        const quiet = noise();
+        for (const record of records) {
+          const target = record.target instanceof Element ? record.target : record.target.parentElement;
+          if (target !== null && quiet.some(item => item === target || item.contains(target))) continue;
+          lastChange = performance.now();
+          lastTarget = target === null ? 'the document' : name(target);
         }
+      });
+      watcher.observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
+      try {
+        for (;;) {
+          const marks = loading ? [] : [...document.querySelectorAll('[data-loading], [aria-busy="true"]')];
+          const still = performance.now() - lastChange < 100;
+          if (marks.length === 0 && !still) break;
+          if (performance.now() > deadline)
+            throw new Error(
+              marks.length > 0
+                ? `the page was still loading after ${String(within)} ms: ${marks.slice(0, 4).map(name).join(' | ')}`
+                : `the page was still changing after ${String(within)} ms (last: ${lastTarget})`,
+            );
+          await frame();
+        }
+      } finally {
+        watcher.disconnect();
       }
-      await new Promise<void>(done => requestAnimationFrame(() => done()));
-    }
-    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-  });
+      await document.fonts.ready;
+      for (let pass = 0; pass < 5; pass += 1) {
+        const finite = document.getAnimations().filter(animation => {
+          const end = animation.effect?.getComputedTiming().endTime;
+          return typeof end === 'number' && Number.isFinite(end) && animation.playState !== 'finished';
+        });
+        if (finite.length === 0) break;
+        for (const animation of finite) {
+          try {
+            animation.finish();
+          } catch {
+            // an animation that was cancelled meanwhile has nothing left to finish
+          }
+        }
+        await frame();
+      }
+      await frame();
+      await frame();
+    },
+    { loading: options.loading === true, within: options.within ?? 10_000 },
+  );
 }
