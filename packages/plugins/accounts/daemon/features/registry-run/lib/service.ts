@@ -1,5 +1,6 @@
 import { publishableArchive } from './archive.ts';
 import type { SecretUseBoundary, SecretUseCommand, SecretUseResult } from '@ferretry/core-vault/contract';
+import type { BoundProgram, HelperChannel, HelperChannelSpec, HelperRefusal } from '@ferretry/kernel/contract';
 import { type AccountId, type AccountList, type SignInSummary, placeKeys } from '../../../../contract/routes/index.ts';
 import {
   DEFAULT_REGISTRY,
@@ -10,7 +11,8 @@ import {
 import type { AccountSwitch } from '../../../../contract/wire.ts';
 import type { SignInChoicePort } from '../../../lib/sign-in-context.ts';
 import { pickSignIn } from '../../../lib/sign-in-tool/pick.ts';
-import type { RegistryAuthority } from './authority.ts';
+import type { RegistryAuthority, RegistryLease } from './authority.ts';
+import { dockerConfigText, dockerCredential, dockerServerKey } from './docker-files.ts';
 import { npmrcText, npmTokenVariable } from './files.ts';
 import { refusedArgument } from './guard.ts';
 
@@ -24,9 +26,24 @@ export interface RunFolder {
   readonly path: string;
   makeDirectory(rel: string, mode?: number): Promise<void>;
   writeFile(rel: string, data: string | Uint8Array, mode?: number): Promise<void>;
+  symlink(rel: string, target: string): Promise<void>;
   close(): Promise<void>;
 }
+export interface DockerDeps {
+  /** `DOCKER_HOST`: the one local Engine socket this build runs against. */
+  readonly engine: string;
+  /** The product client binary name: the helper is `docker-credential-<client>` and `credHelpers` names `<client>`. */
+  readonly client: string;
+  /** The product client, bound by the kernel; it is the helper program the peer must be running. */
+  readonly helper: () => Promise<BoundProgram | undefined>;
+  /** The account's plain username, which docker sends with the token. */
+  readonly username: (account: AccountId) => Promise<string>;
+  readonly channel: (folder: RunFolder, spec: HelperChannelSpec) => Promise<HelperChannel>;
+}
+
 export interface RegistryRunDeps {
+  /** Docker runs through a peer-attested helper channel; absent, every docker run is refused and nothing starts. */
+  readonly docker?: DockerDeps;
   readonly accounts: { listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>> };
   readonly choice: SignInChoicePort;
   readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
@@ -48,6 +65,10 @@ export interface RegistryRunDeps {
     readonly tool: RegistryTool;
     readonly registry: string;
     readonly outcome: 'succeeded' | 'failed';
+    /** Docker only: how many times the helper was given the credential (a count, never a value). */
+    readonly deliveries?: number;
+    /** Docker only: the reason CODES of connections the channel refused, comma-joined. */
+    readonly helperRefusals?: string;
   }) => Promise<void>;
 }
 const refused = (why: string): RegistryRunResult => ({ status: 'refused', why });
@@ -57,21 +78,25 @@ export class RegistryRunService {
   constructor(private readonly deps: RegistryRunDeps) {}
 
   async run(ferret: string, request: RegistryRunRequest): Promise<RegistryRunResult> {
-    if (request.tool === 'docker')
+    const registry = request.registry ?? DEFAULT_REGISTRY[request.tool];
+    if (request.tool === 'docker' && this.deps.docker === undefined)
       return refused(
-        'Docker account runs are not supported yet: there is no authenticated credential-helper channel. Use your own signed-in Docker client in an owner terminal. npm account runs are available.',
+        'Docker account runs are not available on this daemon: there is no authenticated credential-helper channel. Use your own signed-in Docker client in an owner terminal.',
       );
-    const bad = refusedArgument(request.tool, request.args);
+    const bad = refusedArgument(request.tool, request.args, registry);
     if (bad !== undefined)
       return refused(
-        `${bad} is not supported in the authenticated npm step. Use whoami, ping, or publish /absolute/prepared.tgz with --tag, --access, --json or --dry-run. Run npm pack and lifecycle hooks beforehand without the account token.`,
+        request.tool === 'docker'
+          ? `${bad} is not supported in the authenticated docker step. Use push <image> or pull <image> (--quiet; pull also --platform os/arch) for an image on ${registry}.`
+          : `${bad} is not supported in the authenticated npm step. Use whoami, ping, or publish /absolute/prepared.tgz with --tag, --access, --json or --dry-run. Run npm pack and lifecycle hooks beforehand without the account token.`,
       );
-    const registry = request.registry ?? DEFAULT_REGISTRY.npm;
     const picked = await this.#pick(ferret, registry);
     if (!('signIn' in picked)) return picked;
     const { signIn, label } = picked;
     const authorization = await this.deps.authority.acquire(ferret, signIn, label, registry);
     if (!('lease' in authorization)) return authorization;
+    if (request.tool === 'docker')
+      return await this.#runDocker(ferret, request, registry, signIn, label, authorization.lease);
     const program = await this.deps.program('npm');
     if (program === undefined) return refused('npm was not found in a trusted place on this machine, so nothing ran.');
     const folder = await this.deps.folder();
@@ -161,6 +186,120 @@ export class RegistryRunService {
           tool: request.tool,
           registry,
           outcome: succeeded ? 'succeeded' : 'failed',
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * `docker push|pull`: the token never enters docker's environment. Docker is started with a config that names ONE helper
+   * for ONE registry, and the daemon answers that helper over a peer-attested channel (kernel `helperChannel`: this user's,
+   * a child of THIS docker, running the bound client, no loader variable, asking `get` for this registry, under the
+   * delivery cap). The approval is checked again at the start of each delivery; revoking or stopping the ferret wins.
+   */
+  async #runDocker(
+    ferret: string,
+    request: RegistryRunRequest,
+    registry: string,
+    signIn: SignInSummary,
+    label: string,
+    lease: RegistryLease,
+  ): Promise<RegistryRunResult> {
+    const docker = this.deps.docker as DockerDeps;
+    const program = await this.deps.program('docker');
+    if (program === undefined)
+      return refused('docker was not found in a trusted place on this machine, so nothing ran.');
+    const helper = await docker.helper();
+    if (helper === undefined)
+      return refused('The product client was not found in a trusted place on this machine, so nothing ran.');
+    const folder = await this.deps.folder();
+    const refusals: HelperRefusal[] = [];
+    let deliveries = 0;
+    let succeeded = false;
+    let channel: HelperChannel | undefined;
+    try {
+      for (const directory of ['home', 'bin', 'docker-config']) await folder.makeDirectory(directory, 0o700);
+      await folder.symlink(`bin/docker-credential-${docker.client}`, helper.program);
+      await folder.writeFile('docker-config/config.json', dockerConfigText(registry, docker.client), 0o600);
+      if (lease.registry !== registry || !(await lease.check()))
+        return refused('The registry approval changed or ended, so nothing ran.');
+      const token = await this.deps.token(signIn.account).catch(() => undefined);
+      const username = await docker.username(signIn.account).catch(() => undefined);
+      if (token === undefined || token === '' || token.includes('${secret'))
+        return refused(`${label} has no usable registry token saved. Ask the owner to add one.`);
+      if (username === undefined || username === '')
+        return refused(`${label} has no username saved, and Docker sends one with the token. Ask the owner to add it.`);
+      const timeoutMs = request.timeoutMs ?? 120_000;
+      const opened = await docker.channel(folder, {
+        helper,
+        server: dockerServerKey(registry),
+        maxDeliveries: 4,
+        deadlineMs: timeoutMs + 5_000,
+        refused: reason => void refusals.push(reason),
+      });
+      channel = opened;
+      opened.serve(async () => {
+        // The approval is read again right before each delivery; a revoke or a ferret stop is "not found" to docker.
+        if (lease.registry !== registry || !(await lease.check()) || !lease.holds()) return undefined;
+        deliveries += 1;
+        return new TextEncoder().encode(dockerCredential(registry, username, token));
+      });
+      const boundary: SecretUseBoundary = {
+        program: program.path,
+        // The token is in no variable: docker gets it from the helper, and its output is masked all the same.
+        secretVariables: [],
+        masks: [token],
+        started: child => opened.parent(child),
+        verify: async () =>
+          lease.registry === registry &&
+          (await program.verify()) &&
+          (await helper.verify()) &&
+          (await lease.check()) &&
+          lease.holds(),
+        holds: () => lease.registry === registry && lease.claim(),
+      };
+      const outcome = await this.deps.use(
+        ferret,
+        {
+          command: [program.path, ...program.args, ...request.args],
+          cwd: folder.path,
+          secrets: [],
+          env: {
+            PATH: `${folder.path}/bin`,
+            HOME: `${folder.path}/home`,
+            DOCKER_CONFIG: `${folder.path}/docker-config`,
+            DOCKER_HOST: docker.engine,
+            FY_HELPER_SOCKET: opened.path,
+          },
+          timeoutMs,
+        },
+        boundary,
+      );
+      if (outcome === undefined) return refused('The Vault could not authorize this registry use, so nothing ran.');
+      succeeded = outcome.outcome === 'exited' && outcome.exitCode === 0;
+      return {
+        status: 'ran',
+        outcome: outcome.outcome,
+        ...(outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode }),
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        truncated: outcome.truncated,
+        account: label,
+      };
+    } catch {
+      return refused('The registry use could not be completed. No credential or internal error is returned.');
+    } finally {
+      await channel?.close().catch(() => undefined);
+      await folder.close().catch(() => undefined);
+      await this.deps
+        .audit({
+          ferret,
+          account: signIn.account,
+          tool: request.tool,
+          registry,
+          outcome: succeeded ? 'succeeded' : 'failed',
+          deliveries,
+          ...(refusals.length === 0 ? {} : { helperRefusals: refusals.join(',') }),
         })
         .catch(() => undefined);
     }

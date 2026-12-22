@@ -1,6 +1,6 @@
 import { readArchive } from './adapters/archive.ts';
 import { npmTransportGuard } from './adapters/transport.ts';
-import type { FerretId, PathsPort } from '@ferretry/kernel/contract';
+import type { FerretId, PathsPort, ScratchDirectory } from '@ferretry/kernel/contract';
 import type { AccountList } from '../../../contract/routes/index.ts';
 import type { AccountsContext, AccountsCore } from '../../accounts.ts';
 import { stampedProjectOfFerret } from '../../adapters/pending-reads.ts';
@@ -11,6 +11,9 @@ import { locateProgram } from './adapters/program.ts';
 import { RegistryAuthority } from './lib/authority.ts';
 import { RegistryRunService } from './lib/service.ts';
 import { registryRunRoutes } from './routes.ts';
+
+/** `DOCKER_HOST` for every docker run: the local Engine socket only. */
+const DOCKER_ENGINE = 'unix:///var/run/docker.sock';
 
 /** Compose the npm policy over Vault's one use executor. Docker stays refused until its helper channel is attested. */
 export function buildRegistryRun(
@@ -49,6 +52,24 @@ export function buildRegistryRun(
     archive: async absolute => await readArchive(kernel.roots, absolute),
     transport: npmTransportGuard,
     folder: async () => await kernel.scratch.open(),
+    docker: {
+      // The one Engine this build runs against (decision D3): the local socket, never a TCP, SSH or context address.
+      engine: DOCKER_ENGINE,
+      client: kernel.identity.binaries.client,
+      helper: async () => {
+        const client = await ports.which(kernel.identity.binaries.client, {
+          directories: (ports.daemonPath() ?? '').split(':').filter(folder => folder.startsWith('/')),
+        });
+        if (client === undefined || !client.startsWith('/') || (await ports.stateHomeHolding(client)) !== undefined)
+          return undefined;
+        return await ports.bindProgram(client);
+      },
+      username: async account => {
+        if (core.vault === undefined) throw new Error('no vault');
+        return await core.vault.fill(account, 'username', kernel.clock.nowMs());
+      },
+      channel: async (folder, spec) => await kernel.helperChannel.open(folder as ScratchDirectory, spec),
+    },
     use: async (ferret, command, boundary) => {
       const result = await ctx.needs.vault.run(command, ferret as FerretId, boundary);
       return result.ok ? result.value : undefined;
@@ -65,6 +86,8 @@ export function buildRegistryRun(
           account: entry.account,
           tool: entry.tool,
           registry: entry.registry,
+          ...(entry.deliveries === undefined ? {} : { deliveries: entry.deliveries }),
+          ...(entry.helperRefusals === undefined ? {} : { helperRefusals: entry.helperRefusals }),
         },
       });
     },

@@ -1434,8 +1434,10 @@ export default definePlugin({
     // `downloads`: the SSH key agents' sockets, public keys and one pinned `known_hosts` per server. `agent-homes`: the exact scope of the `ssh` shim. `imports`: the fenced read-only root tarballs are snapshotted through for the npm phase.
     roots: ['downloads', 'agent-homes', 'imports'],
     setMode: true,
-    // `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin), `ssh-keygen -y` (a pasted key's public half, on stdin), `ssh-keyscan` (the host keys a server shows, for the owner to confirm); `ps` lists processes once at boot (macOS). `npm` and `node`: only the constrained npm phase runs.
-    spawn: ['ssh-agent', 'ssh-add', 'ssh-keygen', 'ssh-keyscan', 'ps', 'npm', 'node'],
+    // `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin), `ssh-keygen -y` (a pasted key's public half, on stdin), `ssh-keyscan` (the host keys a server shows, for the owner to confirm); `ps` lists processes once at boot (macOS). `npm` and `node`: only the constrained npm phase runs; : only the constrained push and pull.
+    spawn: ['ssh-agent', 'ssh-add', 'ssh-keygen', 'ssh-keyscan', 'ps', 'npm', 'node', 'docker'],
+    // docker's registry login is answered over a peer-attested socket the kernel checks (docs/secrets.md): Accounts alone may hold this.
+    helperChannel: true,
     // The real programs are found outside the state home (never a shim of a ferret's).
     hostFacts: true,
     which: true,

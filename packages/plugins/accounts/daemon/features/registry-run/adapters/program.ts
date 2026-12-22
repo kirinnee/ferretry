@@ -21,6 +21,17 @@ export async function locateProgram(name: string, ports: ProgramPorts): Promise<
     const found = await ports.which(name, { directories: folders });
     if (found === undefined || !found.startsWith('/') || (await ports.stateHomeHolding(found)) !== undefined)
       return undefined;
+    if (name === 'docker') {
+      // A native executable (no npm entry point): its canonical file, bound by identity, outside the state home.
+      const native = await ports.bindProgram(found);
+      if (native === undefined || (await ports.stateHomeHolding(native.program)) !== undefined) return undefined;
+      return {
+        path: native.program,
+        args: native.args ?? [],
+        searchPath: '',
+        verify: async () => await native.verify(),
+      };
+    }
     const bound = await ports.bindProgram(found, { npmScript: true });
     if (
       bound === undefined ||

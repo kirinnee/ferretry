@@ -46,6 +46,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
   const calls: SecretUseCommand[] = [];
   const files: Record<string, string | Uint8Array> = {};
   const modes: Record<string, number | undefined> = {};
+  const links: Record<string, string> = {};
   const audits: unknown[] = [];
   let reads = 0,
     closed = 0,
@@ -58,6 +59,9 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
     writeFile: async (rel, data, mode) => {
       files[rel] = data;
       modes[rel] = mode;
+    },
+    symlink: async (rel, target) => {
+      links[rel] = target;
     },
     close: async () => {
       closed += 1;
@@ -100,6 +104,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
     calls,
     files,
     modes,
+    links,
     audits,
     reads: () => reads,
     closed: () => closed,
@@ -209,7 +214,7 @@ describe('constrained npm account use', () => {
     expect(JSON.stringify([w.files, answer, w.audits, w.calls[0]?.command])).not.toContain(TOKEN);
     expect(w.closed()).toBe(1);
   });
-  test('refuses every Docker request before choosing an account or opening its token', async () => {
+  test('a daemon without the helper channel refuses every Docker request before choosing an account or opening its token', async () => {
     const w = world({
       accounts: {
         listing: async () => {
