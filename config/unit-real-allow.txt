@@ -87,8 +87,6 @@ wait	packages/plugins/browsers/tests/unit/tools/pairing-screen-evidence.test.ts
 wait	packages/plugins/browsers/tests/unit/tools/pairing-screen.test.ts
 server	packages/plugins/browsers/tests/unit/worker/host.test.ts
 wait	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
-server,wait	packages/plugins/claude-code/tests/unit/harness/signal-hook.test.ts
-wait	packages/plugins/claude-code/tests/unit/harness/token-fd-tmux.test.ts
 wait	packages/plugins/connections/tests/unit/app/carrier-drops-card.test.ts
 wait	packages/plugins/connections/tests/unit/app/carrier-router-guess-retry.test.ts
 wait	packages/plugins/connections/tests/unit/app/carrier-router-refusal-retry.test.ts
