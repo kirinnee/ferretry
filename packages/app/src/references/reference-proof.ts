@@ -17,7 +17,9 @@
  *   - `task` ....... machine-wide: `GET /v1/board/ids`, kept live by `board.changed`. href = the task's board page.
  *   - `attention` .. per ferret: the ferret's agenda ledger. No route: `open` shows the item over the conversation.
  *   - `skill` ...... per ferret: the ferret's skills catalog. No route: `open` shows the Skills tab.
- *   - `surface` .... per ferret: the live terminals and pages; `closed` is the tombstone. `open` opens the tab.
+ *   - `terminal` ... per ferret: the live terminals (Terminals); `closed` is the tombstone. `open` opens the tab.
+ *   - `browser` .... per ferret: the live pages (Browsers); the same shape. A kind has ONE owner: `%terminal:` and `%browser:`
+ *     are two kinds because Terminals and Browsers are two plugins, and a name with two providers is nobody.
  *
  * FAIL CLOSED. No provider (not installed, paused on that machine, two plugins giving the name, nothing read yet) leaves the
  * kind without a resolver and the token plain text. `prove` answering `undefined` is "cannot say", never "no".
@@ -28,7 +30,7 @@ import { useAppHook } from '../shell/app-hooks.ts';
 import type { ReferenceSurface } from './reference-surface.tsx';
 
 /** The kinds a proof may be offered for. The reference grammar owns what each token looks like. */
-export const REFERENCE_PROOF_KINDS = ['project', 'task', 'attention', 'skill', 'surface'] as const;
+export const REFERENCE_PROOF_KINDS = ['project', 'task', 'attention', 'skill', 'terminal', 'browser'] as const;
 export type ReferenceProofKind = (typeof REFERENCE_PROOF_KINDS)[number];
 
 /** The app-hook name of a kind's proof (Conversation offers it; the owner of the kind provides it). */
@@ -41,7 +43,7 @@ export interface ReferenceProofScope {
 
 /**
  * What a provider knows about one reference: `open` it is there, `archived` it is there and says so (still a link),
- * `closed` it was there and is gone (a surface only: a struck-through tombstone, never a link).
+ * `closed` it was there and is gone (a terminal or page only: a struck-through tombstone, never a link).
  */
 export interface ReferenceProofAnswer {
   /** The CANONICAL key (a project's current handle, a task's id): the key as typed may be an old alias or another case. */
@@ -55,7 +57,11 @@ export interface ReferenceProof {
   readonly scope: 'machine' | 'ferret';
   /** Calls `listener` whenever an answer may have changed. Returns how to stop. */
   readonly subscribe: (listener: () => void) => () => void;
-  /** Starts the provider's read for this scope and keeps it live until released; a machine whose texts never show the kind is never asked. */
+  /**
+   * Starts the provider's read for this scope and keeps it live until released. A reader that CAN show the kind starts it while it is
+   * mounted (the chat does, for every open chat, whether or not a text holds the token): the provider makes it ONE shared read per
+   * machine however many readers watch, so a machine nobody has open is never asked.
+   */
   readonly watch: (scope: ReferenceProofScope) => () => void;
   /** What is known NOW, from what `watch` read, for the key AS TYPED. `undefined` is "cannot prove". */
   readonly prove: (key: string, scope: ReferenceProofScope) => ReferenceProofAnswer | undefined;
@@ -85,7 +91,10 @@ export interface ReferenceProofView {
   readonly open: (key: string, opener?: HTMLElement | null) => void;
 }
 
-/** A counter that moves whenever the proof says an answer may have changed: what `useSyncExternalStore` compares. */
+/**
+ * A counter that moves whenever the proof says an answer may have changed: what `useSyncExternalStore` compares. It moves once
+ * on subscribing too: a change between the first render and the moment React subscribes would otherwise be missed until the next one.
+ */
 const versionOf = (
   proof: ReferenceProof | undefined,
 ): { subscribe: (cb: () => void) => () => void; read: () => number } => {
@@ -93,10 +102,13 @@ const versionOf = (
   return {
     subscribe: listener => {
       if (proof === undefined) return () => undefined;
-      return proof.subscribe(() => {
+      const stop = proof.subscribe(() => {
         version += 1;
         listener();
       });
+      version += 1;
+      listener();
+      return stop;
     },
     read: () => version,
   };
