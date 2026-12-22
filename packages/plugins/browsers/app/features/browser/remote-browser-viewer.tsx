@@ -562,6 +562,7 @@ export function RemoteBrowserViewer({
       if (typeof event.data === 'string') {
         const pageId = stoppedRemotePicture(event.data);
         if (pageId === undefined) return;
+        if (earlyFrameRef.current?.pageId === pageId) earlyFrameRef.current = null;
         if (pageId === activePageRef.current) {
           // A picture still being decoded is older than this word and would take it back. What is held down is let go of while input still
           // counts as painted; from here nothing is painted, so nothing is sent to a page nobody can see.
@@ -594,6 +595,7 @@ export function RemoteBrowserViewer({
       if (superseded()) return;
       // A picture that was still being decoded when the stream ended must not mark it live again, or clear the reason it ended.
       lane.drop();
+      earlyFrameRef.current = null;
       confirmationRef.current = false;
       setConfirming(false);
       setDisplayState('disconnected');
