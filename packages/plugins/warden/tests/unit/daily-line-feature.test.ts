@@ -22,6 +22,7 @@ async function world() {
       { at: '2026-12-19T10:00:00.000Z', sessionId: 's', action: 'nudge', outcome: 'done', by: 'warden', detail: 'x' },
     ],
   }));
+  const rows: unknown[] = [];
   const reads = { started: 0, failing: false, held: undefined as Promise<void> | undefined };
   const context = {
     kernel: {
@@ -45,12 +46,13 @@ async function world() {
     },
     nowMs: () => NOW,
     agenda: { raiseOnce: async (ref: string) => void raised.push(ref) },
+    host: { logins: () => ({ list: async () => ({ logins: rows }) }) },
     late: {},
   } as unknown as WardenContext;
   const contribution = feature.register(context);
   const stop = { value: false };
   contribution.arm!(() => stop.value);
-  return { raised, reads, stop, tick: () => tick!() };
+  return { raised, reads, rows, stop, tick: () => tick!() };
 }
 
 describe('the daily line feature', () => {
@@ -107,5 +109,18 @@ describe('the daily line feature', () => {
     w.tick();
     await flush();
     should(w.reads.started).equal(started);
+  });
+});
+
+describe('the daily line feature, weekly readings', () => {
+  it('should name a login above 80 % read through the host Logins, and survive a host with no Logins', async () => {
+    const w = await world();
+    w.rows.push({
+      id: 'codex-1',
+      usage: { at: new Date(NOW - 60_000).toISOString(), fiveHour: {}, weekly: { usedPercent: 91 } },
+    });
+    w.tick();
+    await flush();
+    should(w.raised).eql(['warden:daily-line:2026-12-19']);
   });
 });

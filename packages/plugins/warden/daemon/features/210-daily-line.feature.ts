@@ -1,5 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import { StateOutageStore, StateWardenStateStore } from '../adapters/index.ts';
+import { weeklyReadings } from '../lib/daily-line.ts';
+import type { FleetCredentialView } from '../lib/foreign-pack.ts';
 import { DailyLineService } from '../lib/daily-line-service.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
 import type { WardenContext } from './shared.ts';
@@ -8,7 +10,7 @@ import type { WardenFeature } from './types.ts';
 /** How often the day is checked: the line is said by the first check after the local day rolled over. */
 const DAILY_LINE_CHECK_MINUTES = 10;
 
-function register({ kernel, nowMs, agenda }: Pick<WardenContext, 'kernel' | 'nowMs' | 'agenda'>) {
+function register({ kernel, nowMs, agenda, host }: Pick<WardenContext, 'kernel' | 'nowMs' | 'agenda' | 'host'>) {
   const state = new StateWardenStateStore(kernel.state);
   const outages = new StateOutageStore(kernel.state);
   let isStopped: () => boolean = () => true;
@@ -17,6 +19,9 @@ function register({ kernel, nowMs, agenda }: Pick<WardenContext, 'kernel' | 'now
     nowMs,
     actions: async () => parseWardenRuntimeState(await state.read()).actions ?? [],
     outages: async () => await outages.read(),
+    // A Logins that is off or cannot answer names no login (the service treats a failed read as none).
+    weekly: async () =>
+      weeklyReadings(((await host.logins?.()?.list())?.logins ?? []) as readonly FleetCredentialView[]),
     notices: agenda,
     armed: () => !isStopped(),
   });

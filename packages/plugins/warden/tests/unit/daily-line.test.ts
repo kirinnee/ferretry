@@ -1,6 +1,14 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { dailyLine, dailyLineRef, dayStartMs, localDay, previousDay, shortSpan } from '../../daemon/lib/daily-line.ts';
+import {
+  dailyLine,
+  dailyLineRef,
+  dayStartMs,
+  localDay,
+  previousDay,
+  shortSpan,
+  weeklyReadings,
+} from '../../daemon/lib/daily-line.ts';
 import { OUTAGES_KEPT } from '../../daemon/lib/outage.ts';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
 
@@ -170,5 +178,77 @@ describe('the daily line', () => {
 
   it('should name each day by its own key', () => {
     should(dailyLineRef('2026-12-19')).equal('warden:daily-line:2026-12-19');
+  });
+});
+
+describe('the logins above 80 % of the week (limits, case 7)', () => {
+  const day = { day: '2026-12-19', start: START, end: END, nowMs: NOW, actions: [], outages: [] };
+  const read = (login: string, usedPercent: number | undefined, ageMs = 15 * 60_000) => ({
+    login,
+    usedPercent,
+    readAtMs: NOW - ageMs,
+  });
+
+  it('should name a login above 80 % with a fresh reading, the fullest first, and make a line from that alone', () => {
+    const line = dailyLine({ ...day, weekly: [read('claude-2', 86.9), read('codex-1', 91), read('claude-3', 40)] });
+    should(line?.why).equal('Above 80 % of the week used: codex-1 91 %, claude-2 86.9 %.');
+  });
+
+  it('should say a share just above 80 as it is, not as 80', () => {
+    const line = dailyLine({ ...day, weekly: [read('a', 80.4), read('b', 86.97), read('c', 91)] });
+    should(line?.why).equal('Above 80 % of the week used: c 91 %, b 86.9 %, a 80.4 %.');
+    should(dailyLine({ ...day, weekly: [read('d', 80.05)] })?.why).equal(
+      'Above 80 % of the week used: d just over 80 %.',
+    );
+  });
+
+  it('should not name a login whose week has already reset, however high the old reading was', () => {
+    const weekly = [
+      { login: 'a', usedPercent: 94, readAtMs: NOW - 60_000, resetsAtMs: NOW - 1 },
+      { login: 'b', usedPercent: 94, readAtMs: NOW - 60_000, resetsAtMs: NOW },
+      { login: 'c', usedPercent: 94, readAtMs: NOW - 60_000, resetsAtMs: NOW + 1 },
+    ];
+    should(dailyLine({ ...day, weekly })?.why).equal('Above 80 % of the week used: c 94 %.');
+  });
+
+  it('should say nothing for exactly 80 %, an unknown number, a missing, old or future reading', () => {
+    const weekly = [
+      read('a', 80),
+      read('b', undefined),
+      { login: 'c', usedPercent: 95, readAtMs: undefined },
+      read('d', 95, 2 * 3_600_000 + 1),
+      read('e', 95, -1),
+      { login: 'f', usedPercent: Number.NaN, readAtMs: NOW },
+      { login: 'g', usedPercent: 95, readAtMs: Number.NaN },
+    ];
+    should(dailyLine({ ...day, weekly })).be.undefined();
+  });
+
+  it('should still say a reading of exactly two hours old, name a login once, and add to the other sentences', () => {
+    const line = dailyLine({
+      ...day,
+      weekly: [read('a', 90, 2 * 3_600_000), read('a', 95)],
+      actions: [action('nudge', '2026-12-19T10:00:00.000Z')],
+    });
+    should(line?.why).equal('Warden nudged 1. Above 80 % of the week used: a 95 %.');
+  });
+
+  it('should read the weekly share and its stamp from a login row, the weekly window first, then the provider stamp', () => {
+    const at = new Date(NOW - 60_000).toISOString();
+    should(
+      weeklyReadings([
+        {
+          id: 'x',
+          status: { word: 'ready' },
+          usage: { at, fiveHour: {}, weekly: { usedPercent: 91, resetsAt: new Date(NOW + 60_000).toISOString() } },
+        },
+        { id: 'y', status: {}, usage: { fiveHour: {}, weekly: { usedPercent: 50 }, provider: { at } } },
+        { id: 'z', status: {}, usage: { at: 'nonsense', fiveHour: {}, weekly: {} } },
+      ] as never),
+    ).eql([
+      { login: 'x', usedPercent: 91, readAtMs: NOW - 60_000, resetsAtMs: NOW + 60_000 },
+      { login: 'y', usedPercent: 50, readAtMs: NOW - 60_000 },
+      { login: 'z', usedPercent: undefined, readAtMs: undefined },
+    ]);
   });
 });

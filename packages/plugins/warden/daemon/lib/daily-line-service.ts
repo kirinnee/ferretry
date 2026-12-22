@@ -1,5 +1,5 @@
 import type { Outage } from '../../contract/outages.ts';
-import { dailyLine, dailyLineRef, previousDay } from './daily-line.ts';
+import { dailyLine, dailyLineRef, previousDay, type WeeklyReading } from './daily-line.ts';
 import type { MachineKeyedPort } from './machine-notices.ts';
 import type { WardenAction } from './protocol.ts';
 
@@ -7,6 +7,8 @@ export interface DailyLinePorts {
   nowMs(): number;
   actions(): Promise<readonly WardenAction[]>;
   outages(): Promise<readonly Outage[]>;
+  /** Every login's weekly reading now (an unreadable Logins is `[]`: nothing is named, and the line is still said). */
+  weekly(): Promise<readonly WeeklyReading[]>;
   notices: MachineKeyedPort;
   /** Whether the feature is still armed: asked right before the one write, so nothing new is written once disarming starts. */
   armed(): boolean;
@@ -22,15 +24,17 @@ export class DailyLineService {
   constructor(private readonly ports: DailyLinePorts) {}
 
   async say(): Promise<'said' | 'nothing'> {
+    // The day is fixed BEFORE the reads, and checked again after them: a look that spans midnight read the actions of a day
+    // that had not ended and says nothing (the next look says it), because the day's key is kept for life.
+    const day = previousDay(this.ports.nowMs());
+    const actions = await this.ports.actions();
+    const outages = await this.ports.outages();
+    const weekly = await this.ports.weekly().catch(() => []);
+    // The clock for the readings is read AFTER the reads: a reading is as old as it is when it is said, not when the look began.
     const now = this.ports.nowMs();
-    const day = previousDay(now);
-    const line = dailyLine({
-      ...day,
-      actions: await this.ports.actions(),
-      outages: await this.ports.outages(),
-      nowMs: now,
-    });
-    if (line === undefined || previousDay(this.ports.nowMs()).day !== day.day || !this.ports.armed()) return 'nothing';
+    if (previousDay(now).day !== day.day) return 'nothing';
+    const line = dailyLine({ ...day, actions, outages, weekly, nowMs: now });
+    if (line === undefined || !this.ports.armed()) return 'nothing';
     await this.ports.notices.raiseOnce(dailyLineRef(day.day), line);
     return 'said';
   }
