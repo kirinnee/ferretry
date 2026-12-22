@@ -6350,6 +6350,11 @@ int	12.9	packages/core/ferrets/tests/integration/daemon/worktrees/trash-h.test.t
 int	9.7	packages/core/ferrets/tests/integration/daemon/worktrees/trash-i.test.ts
 int	12.8	packages/core/ferrets/tests/integration/daemon/worktrees/trash-j.test.ts
 int	14.7	packages/core/ferrets/tests/integration/daemon/worktrees/trash-k.test.ts
+int	22.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-l.test.ts
+int	24.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-m.test.ts
+int	24.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-n.test.ts
+int	22.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-o.test.ts
+int	22.0	packages/core/ferrets/tests/integration/daemon/worktrees/trash-p.test.ts
 int	0.5	packages/core/ferrets/tests/integration/pinned-archive-real.test.ts
 int	0.0	packages/core/ferrets/tests/integration/purge-real-roots.test.ts
 int	0.2	packages/core/ferrets/tests/integration/relocation-session-listing.test.ts
