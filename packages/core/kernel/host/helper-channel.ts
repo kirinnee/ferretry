@@ -316,7 +316,6 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         // The limit ENDS the connection: its descriptor closes and its slot is free whatever a read or the caller is waiting on.
         connection.timer = setTimeout(() => {
           connection.stop('expired');
-          end(connection);
         }, host.connectionMs ?? CONNECTION_MS);
         connections.add(connection);
         const work = run(connection).then(
@@ -327,7 +326,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         if (connection.why === 'expired') refuse('timeout');
         else if (connection.why === 'closed') refuse('closed');
         else if (typeof outcome === 'object' && outcome.refusal !== undefined) refuse(outcome.refusal);
-        end(connection);
+        if (connection.why !== 'expired') end(connection);
       };
 
       const tryAccept = (): PeerConnection | undefined => {
