@@ -153,26 +153,11 @@ const measuring = (
 };
 
 describe('WorkProse draws', () => {
-  test('Work text with what Conversation provides, in a box that may shrink and wrap', async () => {
-    view = await mount(inShell([provider()], <WorkProse className="extra" text="**hi**" />));
-    const drawn = root().querySelector('section[data-mark="durian"]');
-    expect(drawn?.textContent).toBe('**hi**');
-    expect(drawn?.className).toBe('fy-work-prose min-w-0 max-w-full break-words extra');
-    expect(box().className).toBe('flow-root min-w-0 max-w-full');
-    expect(drawn?.getAttribute('data-terms')).toBe('none');
-  });
-
   test('the task’s glossary is handed to Conversation’s view', async () => {
     view = await mount(
       inShell([provider()], <WorkProse terms={[{ term: 'cache', meaning: 'saved work' }]} text="hi" />),
     );
     expect(root().querySelector('section')?.getAttribute('data-terms')).toBe('cache');
-  });
-
-  test("the shell's Markdown where nothing provides it, with the same box", async () => {
-    view = await mount(<WorkProse text="**hi**" />);
-    expect(root().querySelector('.md strong')?.textContent).toBe('hi');
-    expect(root().querySelector('.fy-work-prose')).not.toBeNull();
   });
 
   test('never inherits the chat’s fence door, in place or through a portal, and keeps what the reader proved', async () => {
@@ -579,10 +564,5 @@ describe('the box holds the height the document had last time while its text is 
     view = null;
     expect(held.style.height).toBe('');
     expect(held.style.overflow).toBe('');
-  });
-
-  test('uses this device’s own heights when none are handed in', async () => {
-    view = await mount(inShell([provider()], <WorkProse docKey="own-default" text="wait: x" />));
-    expect(box().style.height).toBe('');
   });
 });

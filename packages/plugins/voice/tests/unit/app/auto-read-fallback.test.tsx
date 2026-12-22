@@ -13,6 +13,9 @@ import type { PickerRow } from '../../../app/lib/voice-chat/reply-picker.ts';
 import { createSpeechSynthesisSpeaker } from '../../../app/lib/voice-chat/speech-synthesis.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * A line the machine voice failed to make is read by the end-of-turn reading instead. When a SECOND line then fails before the
@@ -138,7 +141,7 @@ function rig(options: { attachMachine?: boolean; sink?: 'takes' | 'refuses' | 'n
 }
 
 const settle = async (ms = 600): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+  await clockWait(ms);
 };
 
 /** A turn the page sees from its start: working, lines closing one by one, then your-turn. */

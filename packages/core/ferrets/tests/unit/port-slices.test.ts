@@ -143,6 +143,7 @@ interface FerretsApiAtBase {
   launchRecord?(ferret: FerretId): Promise<LaunchRecord | undefined>;
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly tailSend?: TailApi['tailSend'];
   readonly tailPage?: TailApi['tailPage'];
   readonly tailAfter?: TailApi['tailAfter'];
   readonly tailAround?: TailApi['tailAround'];

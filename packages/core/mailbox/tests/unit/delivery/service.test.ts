@@ -408,6 +408,119 @@ function request(overrides: Partial<Parameters<SessionSendService['send']>[0]> =
   return { id: ID, sendId: 'send-1', message: 'ship it', ...overrides };
 }
 
+describe('port failures after acceptance and while choosing attribution', () => {
+  it('keeps a delivered send when both the outbox write and its failure audit fail', async () => {
+    const w = parts(target(), [pane({ promptReady: true })], {
+      [PEER]: target({ id: PEER, teammate: 'Invented Sender' }),
+    });
+    w.channel.outboundFailure = new Error('invented outbox write failure');
+    const journal = w.repository.journal.bind(w.repository);
+    w.repository.journal = async (id, event, data) => {
+      if (event === 'control.outbox_write_failed') throw new Error('invented audit write failure');
+      await journal(id, event, data);
+    };
+    should((await w.service.send(request({ senderReference: PEER }))).disposition).equal('delivered');
+    should(w.terminal.typed).have.length(1);
+    should(w.ledger.only().fate).equal('accepted');
+  });
+
+  it('does not lose the original transport error when recording that retry also fails', async () => {
+    const w = parts();
+    await w.service.send(request());
+    const physicalFailure = new Error('invented transport lost its answer after Enter');
+    w.terminal.deliverFailure = physicalFailure;
+    const journal = w.repository.journal.bind(w.repository);
+    w.repository.journal = async (id, event, data) => {
+      if (event === 'control.send_retried') throw new Error('invented retry audit failure');
+      await journal(id, event, data);
+    };
+    const answer = await w.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+    should(answer).equal(physicalFailure);
+    should(w.terminal.typed).have.length(2);
+    should(w.ledger.only()).match({ fate: 'accepted', attempt: 2 });
+    should(w.tracked).eql([ID, ID]);
+  });
+
+  it('a failed sender lookup drops attribution without dropping or duplicating the message', async () => {
+    const w = parts();
+    w.repository.resolveSender = async () => {
+      throw new Error('invented sender read failure');
+    };
+    should((await w.service.send(request({ senderReference: PEER }))).disposition).equal('delivered');
+    should(w.terminal.typed).eql(['ship it']);
+    should(w.ledger.only().from).be.undefined();
+    should(w.channel.outbound).be.empty();
+  });
+
+  it('a combined send keeps both original members when sender and preamble reads fail', async () => {
+    const other = parseSessionId('invented-other-sender');
+    const w = parts();
+    w.repository.resolveSender = async () => {
+      throw new Error('invented sender read failure');
+    };
+    const read = w.repository.read.bind(w.repository);
+    let first = true;
+    w.repository.read = async () => {
+      if (!first) return await read();
+      first = false;
+      throw new Error('invented preamble read failure');
+    };
+    const answer = await w.service.send(
+      request({
+        senderReference: PEER,
+        parts: [
+          { queueId: 'invented-first', senderReference: PEER, text: 'Invented first words.', replyExpected: false },
+          { queueId: 'invented-second', senderReference: other, text: 'Invented second words.', replyExpected: false },
+        ],
+      }),
+    );
+    should(answer.disposition).equal('delivered');
+    should(w.terminal.typed).have.length(1);
+    should(w.ledger.only().message).containEql('Invented first words.');
+    should(w.ledger.only().message).containEql('Invented second words.');
+    should(w.ledger.only().batch).eql([
+      { queueId: 'invented-first', from: PEER },
+      { queueId: 'invented-second', from: other },
+    ]);
+  });
+
+  it('a failed optional startup probe is followed by a fresh locked read before one held send is released', async () => {
+    const w = parts();
+    w.ledger.records.set('invented-held', {
+      sendId: 'invented-held',
+      acceptedAt: NOW,
+      acceptedTurn: 3,
+      path: 'revive-queue',
+      message: 'Invented held words.',
+      held: true,
+      fate: 'accepted',
+    });
+    const observe = w.terminal.observe.bind(w.terminal);
+    let first = true;
+    w.terminal.observe = async () => {
+      if (!first) return await observe();
+      first = false;
+      throw new Error('invented startup probe failure');
+    };
+    should(await w.service.releaseHeld(ID)).equal(1);
+    should(w.terminal.typed).eql(['Invented held words.']);
+    should(w.ledger.only().held).equal(false);
+  });
+
+  it('a failed composer clear never reports that a cancelled message was cleared', async () => {
+    const w = parts();
+    await w.service.send(request());
+    const row = w.ledger.only();
+    w.terminal.held.set(row.matchText ?? row.message, 'composer');
+    w.terminal.clearComposer = async () => {
+      throw new Error('invented clear answer lost');
+    };
+    should(await w.service.cancel(ID, row.sendId)).match({ fate: 'cancelled', cancelEffect: 'left_in_composer' });
+    should(w.terminal.typed).have.length(1);
+    should(w.terminal.calls).not.containEql('submitComposer');
+  });
+});
+
 describe('send to an idle prompt', () => {
   it('refuses every retry or Enter for a passive receipt even if its fate is stranded', async () => {
     const w = parts();

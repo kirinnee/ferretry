@@ -9,7 +9,7 @@
  *  - NO CYCLE: a token both sides name is never set to itself (`--surface: var(--surface)` is invalid CSS).
  *  - `look.ts` reads the style's shape and header keywords once per change of the root's theme attributes.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -94,8 +94,17 @@ describe('look.ts', () => {
   const saved = ['data-style', 'data-palette', 'data-mode', 'data-theme'].map(
     name => [name, root.getAttribute(name)] as const,
   );
+  // `readLook` keeps its last answer under the root's axes, in module state every file of one process shares: a look another file
+  // read under the same axes would be answered here as it was then. A sentinel axis value no test uses makes the next read real,
+  // before this file reads and after it, so it neither sees nor leaves a stale look.
+  const forgetLook = (): void => {
+    root.setAttribute('data-style', 'zz-forget-the-last-look');
+    readLook();
+  };
+  beforeEach(forgetLook);
   afterEach(() => {
     root.style.removeProperty('--hm-shape');
+    forgetLook();
     root.style.removeProperty('--hm-header');
     for (const [name, value] of saved) {
       if (value === null) root.removeAttribute(name);

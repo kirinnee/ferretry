@@ -103,6 +103,20 @@ describe('nothing secret is stored in the index, whichever way the conversation 
     expect(JSON.stringify(row)).not.toContain('DEPLOY_KEY');
   });
 
+  // Rescued from the deleted conversation-titles browser test: a vault value over several lines, or in unicode, was the one
+  // case the unit tests above did not hold.
+  test('a vault value spread over several lines, and one in unicode, are in no stored cell', async () => {
+    const MULTILINE = 'line one of the secret\nline two of the secret';
+    const UNICODE = 'パスワード秘密123';
+    const { index, owner, stored } = setup({ scrubbing: vault({ CERT: MULTILINE, JP: UNICODE }) });
+    owner.set(pathOf(A), talk(`Fix the deploy script.\n${MULTILINE}\n${UNICODE}`));
+    await index.refresh();
+    for (const secret of [MULTILINE, 'line one of the secret', 'line two of the secret', UNICODE, 'パスワード']) {
+      expect(stored()).not.toContain(secret);
+    }
+    expect(JSON.stringify(index.query().conversations[0]?.row)).not.toMatch(/CERT|JP/u);
+  });
+
   test('the first message of a LATER read, folded in as a delta, is scrubbed too', async () => {
     const { index, owner, stored } = setup();
     owner.set(pathOf(A), talk('please fix the login page'));
