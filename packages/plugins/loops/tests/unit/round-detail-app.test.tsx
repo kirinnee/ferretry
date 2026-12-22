@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted, RouterProvider } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -218,32 +218,42 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.textContent).toContain('7 in a row');
   });
 
-  test('the mounted panel reads the SAME task again as time passes (a quiet watch check shows), and stops when it is unmounted', async () => {
-    let reads = 0;
-    let detail: RoundDetail = empty();
-    const Panel = createRoundsPanel(
-      fakeClient(() => {
-        reads++;
-        return detail;
-      }),
-      5,
-    );
-    const until = async (done: () => boolean) => {
-      for (let waited = 0; !done() && waited < 2000; waited += 10)
-        await interact(() => new Promise(r => setTimeout(r, 10)));
-    };
-    mounted = await mount(<Panel subject="F12" />);
-    await until(() => reads >= 2);
-    expect(reads).toBeGreaterThanOrEqual(2);
-    expect(mounted.container.textContent).toBe('');
-    detail = { ...detail, watch: { ...WATCH, stats: { ...WATCH.stats, checks: 7, quietRun: 7 } } };
-    await until(() => (mounted?.container.textContent ?? '').includes('7 in a row'));
-    expect(mounted.container.textContent).toContain('7 in a row');
-    await mounted.unmount();
-    mounted = null;
-    const stopped = reads;
-    await new Promise(r => setTimeout(r, 60));
-    expect(reads).toBe(stopped);
+  test('the mounted panel reads the same task again every 15 s (a quiet watch check shows), and stops when unmounted', async () => {
+    // Only the panel's own 15 s timer is held; every other timer is the real one.
+    const { setTimeout: later, clearTimeout: forget } = globalThis;
+    const armed = new Map<unknown, () => void>();
+    const timers = [
+      spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+        if (ms !== 15_000) return later(run, ms);
+        const handle = {};
+        armed.set(handle, run);
+        return handle;
+      }) as never),
+      spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: unknown) => {
+        if (!armed.delete(handle)) forget(handle as never);
+      }) as never),
+    ];
+    try {
+      let detail: RoundDetail = empty();
+      const Panel = createRoundsPanel(fakeClient(() => detail));
+      mounted = await mount(<Panel subject="F12" />);
+      await interact(flush);
+      expect([mounted.container.textContent, armed.size]).toEqual(['', 1]);
+      detail = { ...detail, watch: { ...WATCH, stats: { ...WATCH.stats, checks: 7, quietRun: 7 } } };
+      await interact(async () => {
+        const due = [...armed.values()];
+        armed.clear();
+        for (const run of due) run();
+        await flush();
+      });
+      expect(mounted.container.textContent).toContain('7 in a row');
+      expect(armed.size).toBe(1);
+      await mounted.unmount();
+      mounted = null;
+      expect(armed.size).toBe(0);
+    } finally {
+      for (const timer of timers) timer.mockRestore();
+    }
   });
 
   test('no subject starts no read, an unavailable read shows an error, and so does an answer that is not a detail', async () => {

@@ -590,14 +590,11 @@ export function pageRoutes(
     act: async ({ call, params, body }) =>
       await browserAction(kernel, browser, ferretGuard, protection, gate, call, ferretIdOf(params.ferretId), body),
   };
-  // Every failure leaves by one exit, translated and masked (see {@link guarded}).
-  const masked = Object.fromEntries(
-    Object.entries(handlers).map(([name, handler]) => [
-      name,
-      guarded(kernel.redaction, handler as (given: unknown) => Promise<unknown>),
-    ]),
-  ) as typeof handlers;
-  return serveEndpoints(rows, masked);
+  // Every failure leaves by one exit, translated and masked (see {@link guarded}), a refused body's sentence included.
+  const served = serveEndpoints(rows, handlers);
+  return Object.fromEntries(
+    Object.entries(served).map(([key, handler]) => [key, guarded(kernel.redaction, handler)]),
+  ) as typeof served;
 }
 
 /** `GET /v1/ferrets/:ferretId/browser/stream`: proves the session, then hands the socket to the viewer stream. */

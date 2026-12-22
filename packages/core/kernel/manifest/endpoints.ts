@@ -46,7 +46,8 @@ export type ServedEndpoints<Table extends EndpointTable> = {
 /**
  * The route handlers of a table: each reads at most its row's `maxBytes`, parses the body against the row's schema and
  * decodes the path before the plugin's own code runs. Either refusal is a 4xx that did nothing, so an `idempotent` route
- * lets the same request id be sent again.
+ * lets the same request id be sent again. What the handler answers is checked against the row's schema too, so a field the
+ * contract does not name (a secret, say) never leaves the daemon.
  *
  * `restate` turns the plugin's own error into the refusal a client reads (an `ApiError` to throw instead); anything it
  * hands back unchanged is thrown as it was. It is told the route, for a log line.
@@ -70,7 +71,7 @@ export function serveEndpoints<const Table extends EndpointTable>(
       const answer = await handle({ call, params, body }).catch((error: unknown) => {
         throw restate(error, row.key);
       });
-      return isRaw(answer) ? answer[RAW] : jsonResponse(answer, row.status);
+      return isRaw(answer) ? answer[RAW] : jsonResponse(row.response.parse(answer), row.status);
     };
   }
   return served as ServedEndpoints<Table>;

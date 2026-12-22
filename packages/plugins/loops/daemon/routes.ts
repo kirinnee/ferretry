@@ -14,7 +14,6 @@ import {
   LoopsEndpoints,
   type Page,
   parseLoopRef,
-  RoundDetailSchema,
   RoundQuerySchema,
   type RunRow,
 } from '../contract/index.ts';
@@ -149,7 +148,7 @@ export function loopRoutes(deps: LoopRouteDeps) {
         await roundRuns.start(loopCaller(call), requestId(call), params.task, body),
       stopRounds: async ({ call, params, body }) => await roundRuns.stop(loopCaller(call), params.task, body),
       roundRun: async ({ params }) => await roundRuns.show(params.task),
-      roundDetail: async ({ params }) => RoundDetailSchema.parse(await deps.detail.show(params.task)),
+      roundDetail: async ({ params }) => await deps.detail.show(params.task),
 
       watch: async ({ params }) => await watches.show(cardOf(params.task)),
       startWatch: async ({ call, params, body }) =>

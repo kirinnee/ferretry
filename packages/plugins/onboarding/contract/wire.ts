@@ -34,7 +34,8 @@ export const StepViewSchema = z.strictObject({
   plugin: StepPluginSchema,
   id: StepIdSchema,
   title: z.string().min(1),
-  order: z.number().int(),
+  /** As a manifest declares it: any number, so a step can be placed between two others. */
+  order: z.number(),
   side: StepSideSchema.optional(),
   /** The progress bar's segment title; absent means the plugin's own title. */
   group: z.string().min(1).optional(),

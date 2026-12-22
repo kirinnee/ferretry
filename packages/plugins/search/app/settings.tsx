@@ -21,7 +21,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, useMemo, useRef, useState } from 'react';
 import {
   SEARCH_PROVIDER_IDS,
   SEARCH_PROVIDERS,
@@ -209,8 +209,10 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   const failure = read.error === undefined ? null : reason(read.error);
   const [picked, setPicked] = useState<SearchProviderId | null>(null);
   const [capDraft, setCapDraft] = useState<string | null>(null);
-  const action = useAction(async (_kind: string, work: () => Promise<string | null>) => {
-    const note = await work();
+  /** The work of the press being started: handed over here because the hook keeps its arguments in state, and a key's work holds the key. */
+  const starting = useRef<(() => Promise<string | null>) | undefined>(undefined);
+  const action = useAction(async (_kind: string) => {
+    const note = (await starting.current?.()) ?? null;
     await read.refresh();
     return note;
   });
@@ -233,7 +235,12 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   const addTyped = addKey.length >= MIN_KEY_LENGTH;
   const info = picked === null ? null : SEARCH_PROVIDERS[picked];
 
-  const act = (kind: string, work: () => Promise<string | null>) => action.run(kind, work);
+  const act = (kind: string, work: () => Promise<string | null>) => {
+    starting.current = work;
+    const pressed = action.run(kind);
+    starting.current = undefined;
+    return pressed;
+  };
 
   /** The whole ordered list, as one setup: the order is what the daemon tries. */
   const putList = async (ids: readonly SearchProviderId[]): Promise<string | null> =>

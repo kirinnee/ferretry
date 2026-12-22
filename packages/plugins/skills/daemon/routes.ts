@@ -26,7 +26,7 @@ export function inventoryRoutes(skills: SkillsApi) {
         throw new ApiError(404, `no ferret ${ferret}`, 'not-found');
       const content = await skills.file(path, ferret);
       if (content === undefined) throw new ApiError(404, 'no listed skill has that path', 'not-found');
-      return SkillsEndpoints.file.response.parse({ path, content });
+      return { path, content };
     },
   });
 }

@@ -115,7 +115,7 @@ import {
   terminalRouteHandlers,
   terminalStreamAccept,
 } from './lib/runtime/mounts/terminals.ts';
-import { restate, TerminalMountError } from './lib/runtime/mounts/refusals.ts';
+import { TerminalMountError } from './lib/runtime/mounts/refusals.ts';
 import { rowsOf } from './lib/runtime/mounts/rows.ts';
 import { decideTerminalOpener } from './lib/terminal/ownership.ts';
 import { ClosedNotices } from './lib/terminal/closed-notice.ts';
@@ -998,37 +998,33 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
             return answer.value.text;
           },
         }),
-      ...serveEndpoints(
-        rowsOf(TerminalsEndpoints, 'controlView', 'control', 'tools'),
-        {
-          controlView: async ({ params }) => await tools.controlView(params.ferretId as FerretId),
-          control: async ({ call, params, body }) =>
-            await tools.control(params.ferretId as FerretId, body, controllerOf(call)),
-          tools: async ({ call, params, body }) => {
-            const { tool: named, ...input } = body;
-            const parsed = parseToolCall(named.replace('.', '_'), input);
-            if (typeof parsed === 'string') throw new ApiError(400, parsed, 'invalid_request');
-            const decision = decideTerminalOpener(openerCredential(call), undefined);
-            const caller: AgentToolCaller = {
-              kind: 'person',
-              sessionId: params.ferretId as FerretId,
-              ...(decision.outcome === 'attributed' ? { openedBy: decision.openedBy } : {}),
-            };
-            // The same answer a ferret's MCP call gets: the rendered text, and the report as `data` (`matched` included).
-            // A refusal (an unknown terminal, a tool only an agent may use) is answered in its own words with a status a
-            // client can branch on (v4's status for its code), as the MCP path answers it `isError`; it is never a bare 500.
-            try {
-              const result = await tools.call(caller, parsed);
-              return { text: renderToolResult(result), data: JSON.parse(JSON.stringify(result)) as unknown };
-            } catch (error) {
-              if (isAgentToolError(error))
-                throw new ApiError(TOOL_REFUSAL_STATUS[error.code], error.message, error.code);
-              throw error;
-            }
-          },
+      // No shared restate here: a tmux failure carries tmux's own words (its private socket path too), so it stays a plain 500.
+      ...serveEndpoints(rowsOf(TerminalsEndpoints, 'controlView', 'control', 'tools'), {
+        controlView: async ({ params }) => await tools.controlView(params.ferretId as FerretId),
+        control: async ({ call, params, body }) =>
+          await tools.control(params.ferretId as FerretId, body, controllerOf(call)),
+        tools: async ({ call, params, body }) => {
+          const { tool: named, ...input } = body;
+          const parsed = parseToolCall(named.replace('.', '_'), input);
+          if (typeof parsed === 'string') throw new ApiError(400, parsed, 'invalid_request');
+          const decision = decideTerminalOpener(openerCredential(call), undefined);
+          const caller: AgentToolCaller = {
+            kind: 'person',
+            sessionId: params.ferretId as FerretId,
+            ...(decision.outcome === 'attributed' ? { openedBy: decision.openedBy } : {}),
+          };
+          // The same answer a ferret's MCP call gets: the rendered text, and the report as `data` (`matched` included).
+          // A refusal (an unknown terminal, a tool only an agent may use) is answered in its own words with a status a
+          // client can branch on (v4's status for its code), as the MCP path answers it `isError`; it is never a bare 500.
+          try {
+            const result = await tools.call(caller, parsed);
+            return { text: renderToolResult(result), data: JSON.parse(JSON.stringify(result)) as unknown };
+          } catch (error) {
+            if (isAgentToolError(error)) throw new ApiError(TOOL_REFUSAL_STATUS[error.code], error.message, error.code);
+            throw error;
+          }
         },
-        restate,
-      ),
+      }),
     },
     sockets: { 'GET /v1/ferrets/:ferretId/terminals/:terminalId/stream': terminalStreamAccept(subsystem) },
     tools: {

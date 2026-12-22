@@ -56,6 +56,17 @@ describe('serveEndpoints', () => {
     expect((await served['GET /v1/notes'](call({}))).status).toBe(200);
   });
 
+  test('answers only what the row’s schema names: an extra field is dropped, or refused when the schema is strict', async () => {
+    const leaky = { id: '1', text: 'one', token: 'FAKE' };
+    const table = endpoints({
+      open: NotesApi.list,
+      strict: endpoint('GET /v1/notes/one', { response: z.strictObject(Note.shape) }),
+    });
+    const handlers = serveEndpoints(table, { open: async () => [leaky], strict: async () => leaky });
+    expect((await handlers['GET /v1/notes'](call({}))).body).toBe('[{"id":"1","text":"one"}]');
+    await expect(handlers['GET /v1/notes/one'](call({}))).rejects.toThrow(z.ZodError);
+  });
+
   test('a handler’s own answer leaves as it was built', async () => {
     const answer = await write(call(at, '{"text":"raw"}'));
     expect([answer.status, answer.body]).toEqual([403, '{"code":"confirm"}']);

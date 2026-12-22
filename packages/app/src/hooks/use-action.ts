@@ -17,7 +17,8 @@ export interface Action<Args extends readonly unknown[], Answer> {
 
 /**
  * RUNS ONE PRESS AT A TIME: busy while it runs, its failure kept to show, and nothing drawn once the screen has closed.
- * `act` may be a new function on every render; the newest one runs.
+ * `act` may be a new function on every render; the newest one runs. The arguments stay in React state while it runs, so a
+ * secret is never one of them (nor a function that holds it): read the secret field inside `act`.
  *
  * ```ts
  * const save = useAction((text: string) => api.write({ body: { text } }));

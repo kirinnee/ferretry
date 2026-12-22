@@ -117,6 +117,12 @@ describe('reading the stepper facts', () => {
     expect(await batch(clientOf(view(true)).client)).toMatchObject({ setup: true });
   });
 
+  it('a step placed between two others (order 1.5) does not hide that setup is complete', async () => {
+    const steps = [{ plugin: 'claude-code', id: 'ready', title: 'A step', order: 1.5, state: 'done' }];
+    const answers = { ...FRESH, 'GET /v1/onboarding': { steps, complete: true, setUp: true } };
+    expect(await batch(clientOf(answers).client)).toMatchObject({ setup: true });
+  });
+
   it('O9-6 a finished setup an upgrade gave a pending Ready step stays set up: Home shows no "Continue setup"', async () => {
     const upgraded = {
       ...SET_UP,

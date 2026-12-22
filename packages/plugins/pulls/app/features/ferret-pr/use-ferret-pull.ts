@@ -3,7 +3,7 @@
  * project's PRs changed (`pulls.changed`), and a slow beat while the tab is visible. Only the newest read counts. A read
  * that fails keeps the last good answer: a flaky connection never blanks a red CI.
  */
-import { useRead } from '@ferretry/app';
+import { useRead, whileVisible } from '@ferretry/app';
 import { useEffect, useRef, useState } from 'react';
 import { type FerretPull, PullsChanged } from '../../../contract/index.ts';
 import { type PullsClient, pullsApi } from '../../lib/client.ts';
@@ -17,7 +17,7 @@ export function useFerretPull(client: PullsClient, ferret: string | undefined): 
     async call =>
       ferret === undefined ? undefined : await api.forFerret({ params: { ferret }, quiet: true, ...call }),
     [api, ferret],
-    { every: BEAT_MS },
+    { every: BEAT_MS, onReturn: true },
   );
   // An answer that could not look anything up (`unknown`) never replaces one that did.
   const [answer, setAnswer] = useState<FerretPull | undefined>(undefined);
@@ -27,12 +27,11 @@ export function useFerretPull(client: PullsClient, ferret: string | undefined): 
     if (value.outcome !== 'unknown') setAnswer(value);
     project.current = value.outcome === 'unavailable' ? undefined : value.project;
   }, [value]);
-  useEffect(
-    () =>
-      client.subscribe?.(PullsChanged, change => {
-        if (project.current === undefined || change.project === project.current) void refresh();
-      }),
-    [client, refresh],
-  );
+  useEffect(() => {
+    const changed = whileVisible(() => void refresh());
+    return client.subscribe?.(PullsChanged, change => {
+      if (project.current === undefined || change.project === project.current) changed();
+    });
+  }, [client, refresh]);
   return answer;
 }

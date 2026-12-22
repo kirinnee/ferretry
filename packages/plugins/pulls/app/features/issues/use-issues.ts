@@ -18,6 +18,7 @@ export function useIssues(client: PullsClient, project: string): IssuesReading {
   const api = pullsApi(client);
   const { value, error } = useRead(call => api.issues({ params: { project }, quiet: true, ...call }), [api, project], {
     every: ISSUES_REFRESH_MS,
+    onReturn: true,
   });
   if (value !== undefined)
     return error === undefined

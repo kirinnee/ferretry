@@ -49,6 +49,8 @@ export function useRead<Value>(
   options: {
     /** Milliseconds between reads while the tab is shown, or what the answer on screen makes them; absent, it reads once. */
     readonly every?: number | ((value: Value | undefined) => number | undefined) | undefined;
+    /** With `every`: also read at once each time the tab is shown again, for an answer a slow poll leaves minutes old. */
+    readonly onReturn?: boolean;
   } = {},
 ): Read<Value> {
   const latest = useRef(read);
@@ -111,11 +113,12 @@ export function useRead<Value>(
 
   const shown = held.subject === subject ? held : undefined;
   const every = typeof options.every === 'function' ? options.every(shown?.value) : options.every;
+  const { onReturn } = options;
   useEffect(() => {
     if (every === undefined) return;
     const read = () => (subject.reading === undefined ? ask({ quiet: true }) : undefined);
-    return startFeedAwarePoll({ read, everyMs: every, liveEveryMs: every, immediate: false });
-  }, [subject, ask, every]);
+    return startFeedAwarePoll({ read, everyMs: every, liveEveryMs: every, immediate: false, onReturn });
+  }, [subject, ask, every, onReturn]);
 
   return { value: shown?.value, error: shown?.error, reload, refresh, set };
 }

@@ -225,14 +225,14 @@ export function RoundDetailSections({
 /** Read again every 15 s: Loops publishes only watch-start, not every store change, so polling is what shows a quiet watch check. */
 const DETAIL_EVERY_MS = 15_000;
 
-export const createRoundsPanel = (client: Pick<PluginClient, 'call'>, everyMs = DETAIL_EVERY_MS) => {
+export const createRoundsPanel = (client: Pick<PluginClient, 'call'>) => {
   const api = endpointsClient(LoopsEndpoints, client);
   return function RoundsPanel({ subject }: PanelProps): ReactNode {
     const now = useNow();
     const detail = useRead(
       async call => (subject === undefined ? undefined : await api.roundDetail({ params: { task: subject }, ...call })),
       [api, subject],
-      { every: everyMs },
+      { every: DETAIL_EVERY_MS },
     );
     if (detail.error !== undefined)
       return <p role="alert">Review rounds and watch could not be read: {String(detail.error)}</p>;

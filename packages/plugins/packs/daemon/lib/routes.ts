@@ -91,9 +91,9 @@ export function packRoutes(subsystem: PackSubsystem, redaction: Redaction, log: 
           subsystem.routing.file.undoable(),
           subsystem.routing.cleanUp.status(),
         ]);
-        return PacksEndpoints.view.response.parse({ ...base, ...(undo === undefined ? {} : { undo }), cleanUp });
+        return { ...base, ...(undo === undefined ? {} : { undo }), cleanUp };
       },
-      inventory: async () => PacksEndpoints.inventory.response.parse(await subsystem.service.inventory()),
+      inventory: async () => await subsystem.service.inventory(),
       cleanUp: async ({ call, body }) => {
         personOnly(call, 'start a routing prompt clean-up');
         const started = await subsystem.routing.cleanUp.start(body);
@@ -103,24 +103,24 @@ export function packRoutes(subsystem: PackSubsystem, redaction: Redaction, log: 
       },
       accept: async ({ call, body }) => {
         personOnly(call, 'accept a cleaned-up routing prompt');
-        return PacksEndpoints.accept.response.parse(await subsystem.routing.file.accept(body));
+        return await subsystem.routing.file.accept(body);
       },
       undo: async ({ call }) => {
         personOnly(call, 'undo an accepted routing prompt');
-        return PacksEndpoints.undo.response.parse(await subsystem.routing.file.undo());
+        return await subsystem.routing.file.undo();
       },
-      recommend: async ({ body }) => PacksEndpoints.recommend.response.parse(await subsystem.service.recommend(body)),
+      recommend: async ({ body }) => await subsystem.service.recommend(body),
       result: async ({ params: { ferretId } }) => {
         // The subsystem masks the summary inside its one Redaction.read and withholds it when masking fails.
         const found = await subsystem.result(ferretId);
         if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
-        return PacksEndpoints.result.response.parse(found);
+        return found;
       },
       table: async ({ call, params: { ferretId } }) => {
         // Mask excerpts WHOLE before cutting, so a secret straddling the cut remains hidden.
         const found = await subsystem.table(ferretId, ferretOf(call));
         if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
-        return PacksEndpoints.table.response.parse(found);
+        return found;
       },
       events: async ({ call, params: { ferretId } }) => {
         const found = await subsystem.events(
@@ -129,7 +129,7 @@ export function packRoutes(subsystem: PackSubsystem, redaction: Redaction, log: 
           eventLimit(call.request.query.get('limit')?.[0]),
         );
         if (found === undefined) throw new ApiError(404, `no ferret ${ferretId}`, 'not-found');
-        return PacksEndpoints.events.response.parse(found);
+        return found;
       },
       setSwitch: async ({ params: { ferretId }, body }) => {
         const done = await subsystem.setSwitch(ferretId, body.enabled);
