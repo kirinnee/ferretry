@@ -71,3 +71,12 @@ for (const reply of ['acted', 'refused', 'uncertain', 'malformed', 'transport-er
         reply === 'acted' || reply === 'refused' ? reply : 'uncertain',
       );
     });
+
+it('keeps the approved account in the facts the worker remembers a typed value from, so masking still runs before the write', async () => {
+  const { BrowserInputFactsSchema } = await import('../../../daemon/target/lib/contracts.ts');
+  const w = await prepared();
+  const parsed = BrowserInputFactsSchema.safeParse(w.expected);
+  expect(parsed.success).toBe(true);
+  expect(parsed.success && parsed.data.sessionAccount).toBe('octo');
+  expect(parsed.success && parsed.data.kind).toBe('page');
+});

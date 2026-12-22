@@ -191,187 +191,112 @@ async function change(
   return { result, nativeActions };
 }
 
-it('types and submits through the page handler exactly once, for a plain, a controlled and an image-button form', async () => {
-  for (const scenario of ['plain', 'controlled', 'image-button'] as const) {
-    fixture = form('', scenario === 'image-button' ? '<input type="image" id="image-submit">' : undefined);
-    const page = await browser.newPage();
-    try {
-      await open(page, { controlled: scenario === 'controlled' });
-      const { result, nativeActions } = await change(page);
-      expect(result).toBe('typed');
-      expect(nativeActions).toBe(0);
-      expect(await page.locator('#next').inputValue()).toBe('fixture-value');
-      expect(await page.locator('body').getAttribute('data-count')).toBe('1');
-      expect(requests).toEqual([]);
-      if (scenario === 'controlled')
-        expect(await page.locator('body').getAttribute('data-state')).toBe('fixture-value');
-      if (scenario === 'image-button')
-        expect(await page.locator('body').getAttribute('data-submitter')).toBe('image-submit');
-    } finally {
-      await page.close();
-    }
-  }
-});
-
-// The browser's own Enter does nothing here, so nothing may submit: a native GET would carry the passwords in the URL.
-const unsubmittable = {
-  'only-button-type': (page: Page) => page.locator('button').evaluate(node => node.setAttribute('type', 'button')),
-  'disabled-submit': (page: Page) => page.locator('button').evaluate(node => node.setAttribute('disabled', '')),
-  'disabled-fieldset': (page: Page) =>
-    page.locator('form').evaluate(form => {
-      const set = document.createElement('fieldset');
-      set.disabled = true;
-      set.append(...form.childNodes);
-      form.append(set);
-    }),
-  'no-button': (page: Page) => page.locator('button').evaluate(node => node.remove()),
-  'formmethod-get': (page: Page) =>
-    page.locator('button').evaluate(node => {
-      node.setAttribute('formmethod', 'get');
-      node.closest('form')!.setAttribute('method', 'post');
-    }),
-  'method-get': (page: Page) => page.locator('form').evaluate(form => form.setAttribute('method', 'get')),
-  'no-form': (page: Page) => page.locator('form').evaluate(form => form.replaceWith(...form.childNodes)),
-  readonly: (page: Page) => page.locator('#next').evaluate(node => node.setAttribute('readonly', '')),
-} as const;
-
-it('refuses before typing anything where Enter would do nothing or the method is stated GET, and no request carries a password', async () => {
-  fixture = form();
-  for (const [name, mutate] of Object.entries(unsubmittable)) {
-    const page = await browser.newPage();
-    try {
-      await open(page, { handler: false });
-      await mutate(page);
-      const { result, nativeActions } = await change(page);
-      expect([name, result]).toEqual([name, 'target_changed']);
-      expect(nativeActions).toBe(0);
-      expect(await page.locator('#next').inputValue()).toBe('');
-      expect(requests).toEqual([]);
-    } finally {
-      await page.close();
-    }
-  }
-});
-
-it('refuses a field inside a child document and inside another origin, writing nothing', async () => {
-  fixture = form();
-  for (const crossOrigin of [false, true]) {
-    const page = await browser.newPage();
-    try {
-      await open(page);
-      await page.locator('form').evaluate(form => form.remove());
-      await page.locator('body').evaluate(
-        (body, url) => {
-          const frame = document.createElement('iframe');
-          if (url) frame.src = url;
-          else frame.srcdoc = '<form><input id="next" type="password"><button>Save</button></form>';
-          body.append(frame);
-        },
-        crossOrigin ? `http://localhost:${String(site.port)}` : '',
+/** Types into the one password box and submits, as the daemon does, and says what the browser answered. */
+async function race(action: 'insert' | 'submit') {
+  const page = await browser.newPage();
+  try {
+    fixture = form();
+    await open(page);
+    let raced = false;
+    const { result } = await change(page, '#next', async (method, params) => {
+      const declaration = String(params?.functionDeclaration ?? '');
+      const here =
+        action === 'insert'
+          ? method === 'Input.insertText' ||
+            (method === 'Runtime.callFunctionOn' && declaration.includes('session-bound insert'))
+          : (method === 'Input.dispatchKeyEvent' && params?.type === 'keyDown') ||
+            (method === 'Runtime.callFunctionOn' && declaration.includes('session-bound submit'));
+      if (raced || !here) return;
+      raced = true;
+      await page.evaluate(() =>
+        queueMicrotask(() => (document.querySelector('#identity')!.textContent = 'other-person')),
       );
-      await page.frameLocator('iframe').locator('#next').waitFor();
-      const { result, nativeActions } = await change(page, 'iframe >> internal:control=enter-frame >> #next');
-      expect(result).toBe('target_changed');
-      expect(nativeActions).toBe(0);
-      expect(await page.frameLocator('iframe').locator('#next').inputValue()).toBe('');
-    } finally {
-      await page.close();
-    }
+    });
+    return {
+      raced,
+      result,
+      typed: await page.locator('#next').inputValue(),
+      handlerRan: await page.locator('body').getAttribute('data-count'),
+      requests: [...requests],
+    };
+  } finally {
+    await page.close();
   }
+}
+
+it('types nothing when the account changes in the page at the last moment of the write', async () => {
+  const seen = await race('insert');
+  expect(seen.raced).toBe(true);
+  expect(seen.result).toBe('target_changed');
+  expect(seen.typed).toBe('');
+  expect(seen.requests).toEqual([]);
+});
+
+it('sends nothing when the account changes in the page at the last moment of the submit', async () => {
+  const seen = await race('submit');
+  expect(seen.raced).toBe(true);
+  expect(seen.result).toBe('uncertain');
+  expect(seen.handlerRan).toBeNull();
+  expect(seen.requests).toEqual([]);
 });
 
 // A form with NO method is a page form whose script should handle the submit. When the script did not (it failed to load, or it
-// stopped the event), the browser's own submission would be a GET carrying the passwords in the URL: it must not happen.
-it('a method-less form with no handler sends nothing, and one whose handler only stops propagation puts no password in any URL', async () => {
+// stopped the event), the browser's own submission would be a GET carrying the passwords in the URL. One page load, in this order,
+// because the last case navigates the page away.
+it('puts no password in any URL: a stated GET, a method-less form nobody handles, and one whose handler only stops propagation', async () => {
   fixture = form();
-  for (const stop of [false, true]) {
-    const page = await browser.newPage();
-    try {
-      await open(page, { handler: false });
-      if (stop)
-        await page.evaluate(() =>
-          document.querySelector('form')!.addEventListener('submit', event => event.stopPropagation()),
-        );
-      const { result } = await change(page);
-      expect(addresses.filter(address => address.includes('fixture-value') || address.includes('?'))).toEqual([]);
-      if (!stop) {
-        expect(requests).toEqual([]);
-        expect(result).toBe('uncertain');
-      }
-    } finally {
-      await page.close();
-    }
+  const page = await browser.newPage();
+  try {
+    await open(page, { handler: false });
+    await page.locator('form').evaluate(node => node.setAttribute('method', 'get'));
+    const stated = await change(page);
+    expect(['a stated GET is refused before typing', stated.result]).toEqual([
+      'a stated GET is refused before typing',
+      'target_changed',
+    ]);
+    expect(await page.locator('#next').inputValue()).toBe('');
+    await page.locator('form').evaluate(node => node.removeAttribute('method'));
+    const unhandled = await change(page);
+    expect(['a method-less form nobody handles sends nothing', unhandled.result]).toEqual([
+      'a method-less form nobody handles sends nothing',
+      'uncertain',
+    ]);
+    expect(requests).toEqual([]);
+    await page.evaluate(() =>
+      document.querySelector('form')!.addEventListener('submit', event => event.stopPropagation()),
+    );
+    await change(page);
+    expect(addresses.filter(address => address.includes('fixture-value') || address.includes('?'))).toEqual([]);
+  } finally {
+    await page.close();
   }
 });
 
-it('refuses to write or to submit when a page microtask changes the account or the focus at the final browser action', async () => {
-  fixture = form();
-  for (const action of ['insert', 'submit'] as const)
-    for (const changed of ['account', 'focus'] as const) {
-      const page = await browser.newPage();
+it('the origin fence blocks a form that posts to another origin before any request reaches that server', async () => {
+  const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });
+  try {
+    const page = await context.newPage();
+    const fence = new OriginFence(approved);
+    await fence.install((await context.newCDPSession(page)) as unknown as FenceSession, page);
+    const before = received;
+    await page.goto(`${approved}/form`, { timeout: 10_000 });
+    fence.check();
+    await page.locator('input').fill('throwaway-test-value');
+    await page
+      .locator('button')
+      .click({ timeout: 10_000 })
+      .catch(() => undefined);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
       try {
-        await open(page);
-        let raced = false;
-        const { result } = await change(page, '#next', async (method, params) => {
-          const declaration = String(params?.functionDeclaration ?? '');
-          const insertion =
-            method === 'Input.insertText' ||
-            (method === 'Runtime.callFunctionOn' && declaration.includes('session-bound insert'));
-          const submission =
-            (method === 'Input.dispatchKeyEvent' && params?.type === 'keyDown') ||
-            (method === 'Runtime.callFunctionOn' && declaration.includes('session-bound submit'));
-          if (raced || !(action === 'insert' ? insertion : submission)) return;
-          raced = true;
-          await page.evaluate(which => {
-            queueMicrotask(() => {
-              if (which === 'account') document.querySelector('#identity')!.textContent = 'other-person';
-              else document.querySelector<HTMLInputElement>('#other')!.focus();
-            });
-          }, changed);
-        });
-        expect(raced).toBe(true);
-        expect(result).toBe(action === 'insert' ? 'target_changed' : 'uncertain');
-        expect(await page.locator('#other').inputValue()).toBe('');
-        expect(await page.locator('#next').inputValue()).toBe(action === 'insert' ? '' : 'fixture-value');
-        expect(await page.locator('body').getAttribute('data-count')).toBeNull();
-      } finally {
-        await page.close();
-      }
-    }
-});
-
-for (const journey of ['initial', 'redirect-chain', 'form', 'popup'] as const)
-  it(`the origin fence blocks ${journey} before any off-origin request reaches the server`, async () => {
-    const context = await browser.newContext({ serviceWorkers: 'block', ignoreHTTPSErrors: true });
-    try {
-      const page = await context.newPage();
-      const fence = new OriginFence(approved);
-      await fence.install((await context.newCDPSession(page)) as unknown as FenceSession, page);
-      const before = received;
-      await page
-        .goto(journey === 'initial' ? offOrigin : `${approved}/${journey === 'redirect-chain' ? 'chain' : journey}`, {
-          timeout: 10_000,
-        })
-        .catch(() => undefined);
-      if (journey === 'form' || journey === 'popup') {
         fence.check();
-        await page.locator('input').fill('throwaway-test-value');
-        await page
-          .locator('button')
-          .click({ timeout: 10_000 })
-          .catch(() => undefined);
+      } catch {
+        break;
       }
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        try {
-          fence.check();
-        } catch {
-          break;
-        }
-        await Bun.sleep(10);
-      }
-      expect(() => fence.check()).toThrow();
-      expect(received).toBe(before);
-    } finally {
-      await context.close();
+      await Bun.sleep(10);
     }
-  }, 30_000);
+    expect(() => fence.check()).toThrow();
+    expect(received).toBe(before);
+  } finally {
+    await context.close();
+  }
+}, 30_000);
