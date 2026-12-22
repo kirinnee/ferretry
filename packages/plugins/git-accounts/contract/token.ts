@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import { GITHUB_SCOPES } from './config.ts';
-import { GitAccountIdSchema, GitLoginSchema } from './wire.ts';
+import { GitAccountIdSchema, GitLoginSchema, unnamedFields } from './wire.ts';
 
 /**
  * The scopes the new-token link ticks. `admin:*` for the two key scopes because GitHub only lets a token DELETE a key it
@@ -87,12 +87,15 @@ export const missingScopesWords = (missing: readonly string[]): string =>
  * schema in the plugin that names one, and it is a REQUEST (no answer carries it). `replace` says the person chose to
  * replace an account that is already connected.
  */
-export const GitTokenRequestSchema = z.strictObject({
-  token: z.string().min(1).max(512),
-  replace: z.boolean().default(false),
-  /** The one login this connect is for (a project step needs one account). A token for someone else is refused and nothing is stored. */
-  expectedLogin: GitLoginSchema.optional(),
-});
+export const GitTokenRequestSchema = z.strictObject(
+  {
+    token: z.string().min(1).max(512),
+    replace: z.boolean().default(false),
+    /** The one login this connect is for (a project step needs one account). A token for someone else is refused and nothing is stored. */
+    expectedLogin: GitLoginSchema.optional(),
+  },
+  unnamedFields,
+);
 export type GitTokenRequest = z.infer<typeof GitTokenRequestSchema>;
 
 /** What a token connect answers: who was connected, with which scopes, and whether it replaced an account. */

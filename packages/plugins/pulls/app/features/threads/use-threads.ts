@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReviewThreadsAnswer } from '../../../contract/index.ts';
-import { fetchThreads, type PullsClient } from './api.ts';
+import { type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
 
 export type ThreadsState =
   | { readonly status: 'loading' }
@@ -47,22 +47,24 @@ export function useThreads(client: PullsClient, target: ThreadsTarget): ThreadsS
           ? { ...before, state: { ...before.state, refreshing: true } }
           : before,
     );
-    fetchThreads(client, project, owner, name, number).then(
-      answer => live && setHeld({ client, pr, state: { status: 'ready', answer, refreshing: false } }),
-      (cause: unknown) =>
-        live &&
-        setHeld(before => ({
-          client,
-          pr,
-          state: {
-            status: 'failed',
-            message: cause instanceof Error ? cause.message : 'The threads could not be read',
-            ...(before.state.status === 'loading' || before.state.answer === undefined
-              ? {}
-              : { answer: before.state.answer }),
-          },
-        })),
-    );
+    pullsApi(client)
+      .threads({ params: pullParams({ project, owner, name, number }) })
+      .then(
+        answer => live && setHeld({ client, pr, state: { status: 'ready', answer, refreshing: false } }),
+        (cause: unknown) =>
+          live &&
+          setHeld(before => ({
+            client,
+            pr,
+            state: {
+              status: 'failed',
+              message: cause instanceof Error ? cause.message : 'The threads could not be read',
+              ...(before.state.status === 'loading' || before.state.answer === undefined
+                ? {}
+                : { answer: before.state.answer }),
+            },
+          })),
+      );
     return () => {
       live = false;
     };

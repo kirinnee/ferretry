@@ -33,6 +33,9 @@ const client = {
   call: async (route: string, options?: { query?: { path: string }; body?: { path: string; text: string } }) => {
     if (route === 'GET /v1/onboarding')
       return {
+        steps: [],
+        complete: false,
+        setUp: false,
         harnesses: [
           { key: 'claude-code', label: 'Claude Code' },
           { key: 'codex', label: 'Codex' },

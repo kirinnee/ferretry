@@ -194,7 +194,11 @@ export class Tabs {
       await this.readGate;
       return { ...this.acted(`read-${options?.mode ?? 'text'}`, pageId), text: 'hello' };
     },
-    screenshot: async pageId => ({ ...this.acted('screenshot', pageId), screenshotBase64: this.screenshotBase64 }),
+    screenshot: async pageId => ({
+      ...this.acted('screenshot', pageId),
+      screenshotBase64: this.screenshotBase64,
+      screenshotFormat: 'png' as const,
+    }),
     upload: async pageId => this.acted('upload', pageId),
     download: async pageId => ({
       ...this.acted('download', pageId),

@@ -55,11 +55,11 @@ describe('board manifest', () => {
       ['POST /v1/board/tasks/:taskId/supersede', 'task.acted'],
     ]);
   });
-  test('the progress tool is task_progress, and card_progress is its old name', () => {
+  test('the progress tool is task_progress', () => {
     const tools = new Map(manifest.actions.agentTools.map(tool => [tool.name, tool] as const));
     expect(tools.get('task_progress')?.summary).toBe('Rewrite one task’s progress (now, doneSoFar, next).');
-    expect(tools.get('card_progress')?.summary).toBe('old name of task_progress');
-    expect(tools.get('card_progress')?.audit).toEqual(tools.get('task_progress')?.audit);
+    expect([...tools.keys()]).toEqual(['task_progress']);
+    expect(tools.get('task_progress')?.audit as unknown).toEqual({ record: 'task.acted' });
   });
   test('the app has the task screen, and the card screen stays for the links made before the rename', () => {
     expect(manifest.ui.screens.map(screen => [screen.id, screen.path])).toEqual([

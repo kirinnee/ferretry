@@ -98,7 +98,7 @@ describe('GitHub device flow', () => {
     ];
     const { host, sealed, request, responses, wait } = await boot(github);
 
-    const started = await request('POST', '/v1/git-accounts/github/device');
+    const started = await request('POST', '/v1/git-accounts/github/device', {});
     expect(started.status).toBe(200);
     const flow = started.json<{ flowId: string; userCode: string; verificationUri: string; interval: number }>();
     expect([flow.userCode, flow.verificationUri, flow.interval]).toEqual([
@@ -172,7 +172,7 @@ describe('GitHub device flow', () => {
       const github = new FakeGithub();
       github.tokenAnswers = [answer];
       const { request, wait } = await boot(github);
-      const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+      const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
       await wait(5);
       expect((await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`)).json()).toEqual({ status });
       expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
@@ -183,7 +183,7 @@ describe('GitHub device flow', () => {
     const github = new FakeGithub();
     github.deviceExpiresIn = 60;
     const { request, wait } = await boot(github);
-    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await wait(61);
     expect((await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`)).json()).toEqual({
       status: 'expired',
@@ -194,7 +194,7 @@ describe('GitHub device flow', () => {
   test('no client id set: connecting says so and how to fix it, and calls nothing', async () => {
     const github = new FakeGithub();
     const { request } = await boot(github, { clientId: '' });
-    const response = await request('POST', '/v1/git-accounts/github/device');
+    const response = await request('POST', '/v1/git-accounts/github/device', {});
     expect([response.status, response.json<{ code: string }>().code]).toEqual([409, 'client_id_unset']);
     expect(response.json<{ error: string }>().error).toContain('config/git-accounts.yaml');
     expect(github.seen).toEqual([]);
@@ -204,18 +204,22 @@ describe('GitHub device flow', () => {
     const github = new FakeGithub();
     github.verificationUri = 'https://evil.example/login/device';
     const { request } = await boot(github);
-    expect((await request('POST', '/v1/git-accounts/github/device')).status).toBe(502);
+    expect((await request('POST', '/v1/git-accounts/github/device', {})).status).toBe(502);
   });
 
   test('a provider that is not in the list has no sign-in: 404 on start and on poll, and nothing is asked of any host', async () => {
     const github = new FakeGithub();
     const { request } = await boot(github);
-    for (const provider of ['gitlab', 'GitHub', 'gha_1', 'x%2Fy']) {
-      const started = await request('POST', `/v1/git-accounts/${provider}/device`);
+    for (const provider of ['gitlab', 'GitHub', 'gha_1']) {
+      const started = await request('POST', `/v1/git-accounts/${provider}/device`, {});
       expect(started.status).toBe(404);
       expect(started.json<{ code?: string }>().code).toBe('unknown_provider');
       expect((await request('GET', `/v1/git-accounts/${provider}/device/aaaaaaaaaaaaaaaaaaaaaaaa`)).status).toBe(404);
     }
+    // A name that is not even a path segment is refused by the kernel before the plugin judges it.
+    const slashed = await request('POST', '/v1/git-accounts/x%2Fy/device', {});
+    expect([slashed.status, slashed.json<{ code?: string }>().code]).toEqual([400, 'invalid_provider']);
+    expect((await request('GET', '/v1/git-accounts/x%2Fy/device/aaaaaaaaaaaaaaaaaaaaaaaa')).status).toBe(400);
   });
 
   test('an unknown or malformed flow id is a 404; more than eight open flows are refused', async () => {
@@ -223,8 +227,9 @@ describe('GitHub device flow', () => {
     const { request } = await boot(github);
     expect((await request('GET', '/v1/git-accounts/github/device/nope')).status).toBe(404);
     expect((await request('GET', '/v1/git-accounts/github/device/aaaaaaaaaaaaaaaaaaaaaaaa')).status).toBe(404);
-    for (let n = 0; n < 8; n += 1) expect((await request('POST', '/v1/git-accounts/github/device')).status).toBe(200);
-    expect((await request('POST', '/v1/git-accounts/github/device')).status).toBe(429);
+    for (let n = 0; n < 8; n += 1)
+      expect((await request('POST', '/v1/git-accounts/github/device', {})).status).toBe(200);
+    expect((await request('POST', '/v1/git-accounts/github/device', {})).status).toBe(429);
   });
 
   test('if GitHub will not say who signed in, nothing is saved', async () => {
@@ -232,7 +237,7 @@ describe('GitHub device flow', () => {
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     github.userStatus = 401;
     const { host, sealed, request, responses, wait } = await boot(github);
-    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await wait(5);
     const response = await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     expect(response.status).toBe(502);
@@ -246,7 +251,7 @@ describe('GitHub device flow', () => {
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const { host, request, wait } = await boot(github);
     const connect = async () => {
-      const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+      const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
       await wait(5);
       await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     };
@@ -267,7 +272,7 @@ describe('listing, removing and the port', () => {
   async function connected(github = new FakeGithub(), spawn?: (call: SpawnCall) => SpawnResult) {
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github, spawn === undefined ? {} : { spawn });
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.wait(5);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     return { ...world, github };
@@ -362,7 +367,7 @@ describe('listing, removing and the port', () => {
       ],
     });
     sealedRef = world.sealed;
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.wait(5);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     const removed = (await world.request('DELETE', '/v1/git-accounts/github-4242')).json<{
@@ -379,7 +384,7 @@ describe('listing, removing and the port', () => {
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const huge = Array.from({ length: 150 }, (_, i) => `webhook github.com/${'o'.repeat(300)}/${i}/settings/hooks`);
     const world = await boot(github, { extra: [retirerPlugin(async () => huge)] });
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.wait(5);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     const answer = await world.request('DELETE', '/v1/git-accounts/github-4242');
@@ -401,7 +406,7 @@ describe('listing, removing and the port', () => {
         }),
       ],
     });
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.wait(5);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     const removed = await world.request('DELETE', '/v1/git-accounts/github-4242');
@@ -412,7 +417,7 @@ describe('listing, removing and the port', () => {
   test('removing what is not there, or with a malformed id, is a 404', async () => {
     const { request } = await connected();
     expect((await request('DELETE', '/v1/git-accounts/github-1')).status).toBe(404);
-    expect((await request('DELETE', '/v1/git-accounts/..%2f..')).status).toBe(404);
+    expect((await request('DELETE', '/v1/git-accounts/..%2f..')).status).toBe(400);
   });
 
   test('the port forwards api calls with the token, and never returns it', async () => {
@@ -612,7 +617,7 @@ describe('who may do what (existing capabilities, no new one)', () => {
       secrets: { use: true, configure: false },
     } as never);
     const { request } = await boot(github, { standing: () => noConfigure });
-    expect((await request('POST', '/v1/git-accounts/github/device')).status).toBe(403);
+    expect((await request('POST', '/v1/git-accounts/github/device', {})).status).toBe(403);
     expect((await request('DELETE', '/v1/git-accounts/github-1')).status).toBe(403);
     expect(github.seen).toEqual([]);
   });
@@ -631,7 +636,7 @@ describe('gh runs as an account, narrowed (review HIGH 1)', () => {
         return spawn(call);
       },
     });
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.wait(5);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     return { ...world, calls, port: world.host.provided(GitAccountsPort) };
@@ -963,7 +968,7 @@ describe('a provider that reflects the bearer (review MED 2)', () => {
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     github.reflect = true;
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.wait(5);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     return { ...world, port: world.host.provided(GitAccountsPort) };
@@ -1146,7 +1151,7 @@ describe('git-account.added is recorded once per connect, by account (review MED
     const github = new FakeGithub();
     github.tokenAnswers = [{ error: 'authorization_pending' }, { access_token: FAKE_TOKEN, scope: 'read:user' }];
     const { gate, request, wait } = await boot(github);
-    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     const path = `/v1/git-accounts/github/device/${flow.flowId}`;
     await wait(5);
     await request('GET', path);
@@ -1165,7 +1170,7 @@ describe('git-account.added is recorded once per connect, by account (review MED
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     github.userStatus = 401;
     const { gate, request, wait } = await boot(github);
-    const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await wait(5);
     expect((await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`)).status).toBe(502);
     expect(gate.audits).toEqual([]);
@@ -1176,7 +1181,7 @@ describe('the failure branches of the flow and the service', () => {
   async function connected(github = new FakeGithub()) {
     github.tokenAnswers = [{ access_token: FAKE_TOKEN, scope: 'read:user' }];
     const world = await boot(github);
-    const flow = (await world.request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+    const flow = (await world.request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
     await world.wait(5);
     await world.request('GET', `/v1/git-accounts/github/device/${flow.flowId}`);
     return { ...world, github };
@@ -1186,7 +1191,7 @@ describe('the failure branches of the flow and the service', () => {
     const github = new FakeGithub();
     github.deviceFails = true;
     const { request } = await boot(github);
-    expect((await request('POST', '/v1/git-accounts/github/device')).status).toBe(502);
+    expect((await request('POST', '/v1/git-accounts/github/device', {})).status).toBe(502);
   });
 
   test('a poll answer that is not an answer, and an error nobody knows, are a 502 and file nothing', async () => {
@@ -1194,7 +1199,7 @@ describe('the failure branches of the flow and the service', () => {
       const github = new FakeGithub();
       github.tokenAnswers = [answer as never];
       const { request, wait } = await boot(github);
-      const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+      const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
       await wait(5);
       expect((await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`)).status).toBe(502);
       expect((await request('GET', '/v1/git-accounts')).json()).toEqual([]);
@@ -1206,7 +1211,7 @@ describe('the failure branches of the flow and the service', () => {
       const github = new FakeGithub();
       github.tokenAnswers = [answer as never];
       const { request, wait } = await boot(github);
-      const flow = (await request('POST', '/v1/git-accounts/github/device')).json<{ flowId: string }>();
+      const flow = (await request('POST', '/v1/git-accounts/github/device', {})).json<{ flowId: string }>();
       await wait(5);
       expect((await request('GET', `/v1/git-accounts/github/device/${flow.flowId}`)).status).toBe(502);
       expect(github.tokenPolls).toBe(1);

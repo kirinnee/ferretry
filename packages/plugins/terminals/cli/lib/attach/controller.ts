@@ -1,9 +1,7 @@
-import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import type { EndpointsClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import { EXIT_USAGE } from '../args.ts';
-import { AttachTargetSchema } from '../protocol/attach-target.ts';
+import type { TerminalsEndpoints } from '../../../contract/index.ts';
 import type { ITerminalAttacher } from './ports.ts';
-
-const ATTACH_ROUTE = 'GET /v1/ferrets/:ferretId/attach';
 
 /**
  * `fy attach <ferret>`: attach to the terminal a ferret runs in (today's `ReadsController.attach`). Only after both
@@ -11,7 +9,7 @@ const ATTACH_ROUTE = 'GET /v1/ferrets/:ferretId/attach';
  */
 export class AttachController {
   constructor(
-    private readonly client: Pick<PluginClient, 'call'>,
+    private readonly api: Pick<EndpointsClient<typeof TerminalsEndpoints>, 'attach'>,
     private readonly attacher: ITerminalAttacher,
     private readonly io: TerminalIo,
   ) {}
@@ -23,8 +21,7 @@ export class AttachController {
       return EXIT_USAGE;
     }
     try {
-      const target = AttachTargetSchema.parse(await this.client.call(ATTACH_ROUTE, { params: { ferretId: ferret } }));
-      return await this.attacher.attach(target);
+      return await this.attacher.attach(await this.api.attach({ params: { ferretId: ferret } }));
     } catch (error) {
       this.io.err(`${error instanceof Error ? error.message : String(error)}\n`);
       return 1;

@@ -125,6 +125,42 @@ commander and parses them with a schema before doing anything else. That is the 
 [Three-Layer Architecture](../three-layer-architecture/index.md) — `bin/` wires, the controller
 parses, `src/lib/` only ever sees values that are already correct.
 
+### One row per route
+
+A plugin's route has one row in its contract: the key, the body, how many bytes of body are read, and
+the answer. The daemon parses with it, and the app and the CLI call with it, so a schema is never
+named a second time.
+
+```typescript
+// contract/endpoints.ts
+export const NotesEndpoints = endpoints({
+  list: endpoint('GET /v1/notes', { response: NoteSchema.array() }),
+  write: endpoint('PUT /v1/notes/:id', {
+    request: NoteWriteSchema,
+    maxBytes: 64 * 1024, // required beside a body
+    response: NoteSchema,
+  }),
+});
+
+// daemon: the body is parsed and the path decoded before this runs
+routes: serveEndpoints(NotesEndpoints, {
+  list: async () => await notes.list(),
+  write: async ({ params, body }) => await notes.write(params.id, body),
+});
+
+// app and CLI: typed, and the answer is checked
+const api = endpointsClient(NotesEndpoints, client);
+await api.write({ params: { id }, body: { text } });
+```
+
+- **Who may call it stays in the manifest** (`minimum`, `caller`, `capability`, `audit`, `guard`): one
+  table a security review reads. The app also loads every manifest on first open, so a schema there
+  would be downloaded by every page. The route key is therefore written in both, and a row whose key
+  is not in the manifest does not compile.
+- **No wrapper around one call**: no gateway, port or `api.ts` function that only forwards.
+- A route that streams or answers bytes is a plain handler beside the table.
+- `packages/plugins/lessons` is the worked example.
+
 ### What to parse at the boundary
 
 - **Presence** — required fields
@@ -283,6 +319,7 @@ crash.
 - [ ] Required fields, formats, ranges, and structure covered by the schema
 - [ ] Strings from argv/env coerced inside the schema
 - [ ] Types inferred from the schema, never written twice
+- [ ] A new route has one row in `contract/endpoints.ts`; the daemon, app and CLI all use it
 
 **Domain invariants:**
 

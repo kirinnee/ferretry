@@ -1,10 +1,5 @@
-import {
-  ApiError,
-  type CallContext,
-  decodeParameter,
-  jsonResponse,
-  type RouteHandler,
-} from '@ferretry/kernel/contract';
+import { ApiError, type CallContext } from '@ferretry/kernel/contract';
+import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import {
   CONTENT_SIDES,
   type ContentSide,
@@ -13,7 +8,7 @@ import {
   MAX_PULL_FILES,
   PULLS_CODES,
   type PullContentAnswer,
-  PullContentAnswerSchema,
+  type PullEndpoints,
 } from '../../../contract/index.ts';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
@@ -25,7 +20,6 @@ const SHA = /^[0-9a-f]{40,64}$/u;
 const PER_PAGE = 100;
 const MAX_PAGES = MAX_PULL_FILES / PER_PAGE;
 
-const param = (call: CallContext, name: string): string => decodeParameter(call.params.get(name) ?? '') ?? '';
 const query = (call: CallContext, name: string): string => {
   const first = call.request.query.get(name)?.[0];
   return typeof first === 'string' ? first : '';
@@ -82,13 +76,13 @@ async function commitOf(
  * the head commit, because a file the PR did not change is opened from the tree. A conditional read: an unchanged file
  * answers from the cache (`304`) and costs no rate limit.
  */
-export const contentRoute =
-  (services: PullsServices): RouteHandler =>
-  async call => {
+export const contentHandler =
+  (services: PullsServices): EndpointHandler<typeof PullEndpoints.content> =>
+  async ({ call, params }) => {
     onlyParameters(call.request, ['side', 'path']);
-    const named = parseRepoSegment(param(call, 'repo'));
+    const named = parseRepoSegment(params.repo);
     const repo = named === undefined ? undefined : ({ provider: 'github', ...named } as const);
-    const number = Number(param(call, 'number'));
+    const number = Number(params.number);
     const side = query(call, 'side');
     const path = query(call, 'path');
     if (repo === undefined || !Number.isSafeInteger(number) || number < 1)
@@ -96,7 +90,7 @@ export const contentRoute =
     if (!(CONTENT_SIDES as readonly string[]).includes(side))
       throw new ApiError(400, 'side is base or head', PULLS_CODES.refused);
     if (!isReadablePath(path)) throw new ApiError(400, 'that is not a Markdown file path', PULLS_CODES.refused);
-    const target = await resolveTarget(services, param(call, 'project'), repo);
+    const target = await resolveTarget(services, params.project, repo);
     if (!target.ok) throw new ApiError(target.status, target.message, target.code);
     const scope = { project: target.project, account: target.account };
     const root = `/repos/${repo.owner}/${repo.name}`;
@@ -118,9 +112,8 @@ export const contentRoute =
     const encoded = path.split('/').map(encodeURIComponent).join('/');
     const read = await services.github.get({ ...scope, path: `${root}/contents/${encoded}?ref=${commit}` });
     if (!read.ok) {
-      if (read.error.code === PULLS_CODES.notFound)
-        return jsonResponse(PullContentAnswerSchema.parse({ kind: 'absent' }));
+      if (read.error.code === PULLS_CODES.notFound) return { kind: 'absent' };
       return failWith(read.error);
     }
-    return jsonResponse(PullContentAnswerSchema.parse(shapeContent(read.value.body)));
+    return shapeContent(read.value.body);
   };

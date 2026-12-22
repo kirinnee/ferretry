@@ -8,17 +8,15 @@
  *
  * Every answer is parsed with the contract's schema before use, exactly as `web-terminals.ts` parses it.
  */
-import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { z } from 'zod';
-import { TerminalChanged, TerminalIdSchema } from '../../contract/index.ts';
+import type { EndpointsClient, PluginClient } from '@ferretry/kernel/manifest';
+import { TerminalChanged, TerminalIdSchema, type TerminalsEndpoints } from '../../contract/index.ts';
 import type { TerminalDeckDependencies, TerminalDeckHost } from '../components/session-terminal-deck.tsx';
-import type { TerminalSlotsClient } from '../features/settings/terminal-slots-api.ts';
 import {
   closeSessionTerminal,
   createSessionTerminal,
   listSessionTerminals,
   renameSessionTerminal,
-  TERMINAL_ROUTES,
+  TERMINAL_STREAM_ROUTE,
   type TerminalStream,
   type TerminalStreamHandlers,
 } from './web-terminals.ts';
@@ -80,7 +78,7 @@ function openPluginStream(
 ): TerminalStream {
   if (client.socket === undefined) throw new Error('this client cannot open a terminal stream');
   const socket = client.socket(
-    TERMINAL_ROUTES.stream,
+    TERMINAL_STREAM_ROUTE,
     { ferretId, terminalId },
     {
       onOpen: () => handlers.onOpen(),
@@ -97,23 +95,5 @@ function openPluginStream(
   };
 }
 
-const ROUTE_OF: Readonly<Record<string, string>> = {
-  '/v1/terminals': TERMINAL_ROUTES.holders,
-  '/v1/terminals/close-finished': TERMINAL_ROUTES.closeFinished,
-  '/v1/cgroups/config': 'GET /v1/cgroups/config',
-};
-
-/** The Settings › Terminals client (`readTerminalHolders`, `closeFinishedTerminals`) over the shell client. */
-export const pluginTerminalSlotsClient = (client: PluginClient): TerminalSlotsClient => ({
-  request: async <T>(
-    path: string,
-    schema: z.ZodType<T>,
-    init?: { readonly method?: string; readonly pressed?: boolean },
-  ): Promise<T> => {
-    const route = ROUTE_OF[path];
-    if (route === undefined || (init?.method ?? 'GET') !== route.split(' ')[0])
-      throw new Error(`Terminals does not call ${init?.method ?? 'GET'} ${path}`);
-    // A read the owner pressed for (a retry after a cancelled passkey prompt) is theirs, so it may ask again.
-    return schema.parse(await (init?.pressed === true ? client.call(route, { quiet: false }) : client.call(route)));
-  },
-});
+/** The Terminals routes as calls: the Settings tabs read them, and the deck's helpers call them over the same client. */
+export type TerminalsApi = EndpointsClient<typeof TerminalsEndpoints>;

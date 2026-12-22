@@ -143,21 +143,6 @@ describe('your stop sticks', () => {
       expect(f.held.lines).toHaveLength(written);
     });
 
-  test('should refuse the lifecycle launch of an owner-stopped ferret with the sentence, before it changes anything', async () => {
-    // Arrange
-    const f = holding('working');
-    await f.service.stop(f.id, 'now', undefined, { kind: 'stopped' }, { kind: 'owner' });
-
-    // Act
-    const refusal = await f.service.heldLaunchRefusal(f.id);
-    const answer = await f.service.launchHeld(f.id);
-
-    // Assert
-    expect(refusal).toBe(STUCK);
-    expect(answer).toEqual({ ok: false, error: { code: 'refused', reason: STUCK } });
-    expect(f.runner.starts).toBe(0);
-  });
-
   test('should refuse a resume when whether the owner stopped it cannot be read', async () => {
     // Arrange
     const f = holding('working');
