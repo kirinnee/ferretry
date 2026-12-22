@@ -16,11 +16,11 @@ export const bootAgendaDaemon = async (): Promise<RealDaemon> =>
     { workOn: true },
   );
 
-interface Item {
+export interface Item {
   readonly id: string;
   readonly subject?: string;
 }
-interface Board {
+export interface Board {
   readonly items: readonly Item[];
   readonly resolved?: readonly Item[];
 }

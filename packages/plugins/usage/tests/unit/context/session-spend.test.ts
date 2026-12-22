@@ -68,7 +68,7 @@ class World {
     nowMs: () => this.now,
     yieldToLoop: async () => {
       this.log.push('yield');
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setImmediate(resolve));
     },
     pageBytes: 4 * MiB,
   });
@@ -86,13 +86,27 @@ class World {
     nowMs: () => this.now,
     yieldToLoop: async () => {
       this.log.push('yield');
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setImmediate(resolve));
     },
   });
 
+  /**
+   * Waits until the reader is idle. The reader gives way once per session it reads, and a hop on a timer costs a whole
+   * millisecond whatever the machine does (4.5 s of hops for 2,001 sessions on a loaded one, past Bun's 5 s limit for a test), so
+   * the hops here are `setImmediate`. It never gives up quietly: a reader still busy after far more rounds than any read needs
+   * is stuck, and says so.
+   */
   async settle(): Promise<void> {
-    for (let rounds = 0; rounds < 4_000 && this.reader.busy; rounds += 1)
-      await new Promise(resolve => setTimeout(resolve, 0));
+    const ceiling = 50_000;
+    let rounds = 0;
+    while (this.reader.busy) {
+      if (rounds >= ceiling)
+        throw new Error(
+          `the background reader was still busy after ${String(rounds)} rounds (${String(this.log.filter(line => line.startsWith('read:')).length)} reads, ${String(this.log.filter(line => line === 'yield').length)} yields): it is stuck, not slow`,
+        );
+      await new Promise(resolve => setImmediate(resolve));
+      rounds += 1;
+    }
   }
   spendOf(session: string): SessionSpend {
     return this.reader.spend([session]).get(session) as SessionSpend;
