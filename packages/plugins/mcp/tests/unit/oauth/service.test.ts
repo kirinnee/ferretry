@@ -5,9 +5,10 @@ import {
   MAX_REGISTRATIONS_PER_COMPONENT,
   MCP_OAUTH_FLOW_TTL_MS,
   McpOAuthRefusal,
+  McpOAuthService,
   type McpOAuthRefusalCode,
 } from '../../../daemon/lib/oauth/service.ts';
-import { leaks, PWA_REDIRECT, world } from './support.ts';
+import { leaks, PWA_REDIRECT, world, testCrypto } from './support.ts';
 
 const SERVER = 'http://127.0.0.1:4100/mcp';
 const NAMES = mcpOAuthSecretNames('linear', SERVER);
@@ -1212,6 +1213,39 @@ describe('McpOAuthService — review hardening', () => {
     // Assert
     should(second.redirectUri).equal(first.redirectUri);
     should(w.provider.registrations).have.length(1);
+  });
+
+  it("a loopback redirect never reuses another issuer's held port, even when the first random draw collides", async () => {
+    const w = world();
+    const first = await w.service.start('linear', {});
+    const held = w.state.document.registrations.linear?.[0];
+    if (held === undefined) throw new Error('expected the provider registration');
+    w.state.document = {
+      ...w.state.document,
+      registrations: { foreign: [{ ...held, issuer: 'https://other.example.test' }] },
+    };
+    const offset = Number(new URL(first.redirectUri).port) - 49152;
+    let draws = 0;
+    const service = new McpOAuthService({
+      servers: { list: async () => w.servers },
+      http: w.http,
+      state: w.state,
+      secrets: w.secrets,
+      values: w.secrets,
+      internal: w.internal,
+      clock: w.clock,
+      crypto: {
+        ...testCrypto,
+        randomBytes: length => {
+          if (length !== 2) return testCrypto.randomBytes(length);
+          const n = (offset + draws++) % 16384;
+          return new Uint8Array([n >> 8, n & 255]);
+        },
+      },
+    });
+    const next = await service.start('linear', {});
+    should(next.redirectUri).not.equal(first.redirectUri);
+    should(draws).equal(2);
   });
 
   it('L5: names the host the sign-in page is actually on', async () => {
