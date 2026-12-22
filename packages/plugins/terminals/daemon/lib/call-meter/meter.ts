@@ -199,6 +199,8 @@ export class Meter {
       seenMs: seen ? v.seenMs : null,
       how: v.how,
       why: seen ? null : (WHY[v.reason] as CallMeterWhy | null),
+      tree: seen ? v.tree : null,
+      away: seen ? v.away : null,
     };
     if (this.waiting.length >= LIMITS.waitingRows) this.dropped++;
     else this.waiting.push(row);

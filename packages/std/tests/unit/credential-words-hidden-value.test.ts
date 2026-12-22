@@ -163,3 +163,28 @@ describe('a reference named like a token', () => {
     expect(hiddenValue('X', '$HOME')).toBe(false);
   });
 });
+
+describe('the configuration read reading', () => {
+  const KEBAB = 'review-loop-manager-for-large-pull-requests';
+  const STORE = '/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-claude-code-2.1.0/bin/claude';
+  it('hides a dashed name and a store path under the default reading', () => {
+    expect(hiddenValue('note', KEBAB)).toBe(true);
+    expect(hiddenValue('note', STORE)).toBe(true);
+  });
+  it('leaves a bare hash, a dashed name of words and a store path readable', () => {
+    for (const value of [HASH40, HASH64, KEBAB, STORE, `see commit ${HASH40} for details`])
+      expect([value, hiddenValue('note', value, 'config')]).toEqual([value, false]);
+  });
+  it('still hides a UUID, an id that holds one and a key-like run', () => {
+    for (const value of [
+      UUID,
+      'fy_daemon_0b6c1a529f0e4d7a8c3b5e2f',
+      KEYLIKE,
+      `/nix/store/0b6c1a529f0e4d7a8c3b5e2f1a9d7c40-${KEYLIKE}`,
+    ])
+      expect([value, hiddenValue('note', value, 'config')]).toEqual([value, true]);
+  });
+  it('leaves out only the readable runs of a text', () => {
+    expect(unnamedRanges(`use ${KEBAB} with ${KEYLIKE}`, 'config')).toHaveLength(1);
+  });
+});

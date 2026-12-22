@@ -3,6 +3,7 @@ import { unnamedSecretRanges } from './unnamed.ts';
 import { namesCredential, pointsElsewhere, secretNamed, urlPasswordCuts } from './words.ts';
 import { pemBodyRanges } from './pem.ts';
 import { knownShapeRanges } from './write-rule.ts';
+import { namesSealedField, sealedFieldSecret } from './hidden-value.ts';
 
 /** A stretch of a text, in UTF-16 units, end exclusive. */
 export interface TextRange {
@@ -154,7 +155,13 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
   for (let match = assignment.exec(text); match !== null; match = assignment.exec(text)) {
     const key = match[1] ?? '';
     const tail = key.split('.').at(-1) ?? key;
-    if (!namesCredential(tail) && !secretNamed(tail) && !namesPassword(tail)) continue;
+    const credentialNamed = namesCredential(tail) || secretNamed(tail) || namesPassword(tail);
+    // A key that is ONLY a sealed field's (`iv`, `ciphertext`) hides what the one predicate hides and nothing else, and not
+    // an unquoted identifier of camel-case words: `iv: Uint8Array;` and `iv: initializationVector,` are code, not a value.
+    // A QUOTED one is a literal (`iv: "initializationVector"`) and an identifier with a digit inside it
+    // (`Base64StringSchema`) is not told from a value: both are hidden.
+    const sealedOnly = !credentialNamed && namesSealedField(tail);
+    if (!credentialNamed && !sealedOnly) continue;
     // `${secret:NAME}` is a pointer to the store, not a key named `secret` holding `NAME`.
     if (text.charAt(match.index - 1) === '{' && text.charAt(match.index - 2) === '$') continue;
     const at = match.index + match[0].length;
@@ -176,9 +183,15 @@ export function assignedCredentialRanges(text: string): readonly TextRange[] {
       while (end > at && closer(text.charCodeAt(end - 1))) end--;
     }
     const value = text.slice(start, end);
-    if (!literalSecret(value, start !== at)) continue;
+    if (
+      !(sealedOnly
+        ? sealedFieldSecret(tail, value) && (start !== at || !isExpression(value))
+        : literalSecret(value, start !== at))
+    )
+      continue;
     ranges.push({ start, end });
-    assignment.lastIndex = Math.max(end, match.index + 1);
+    // A sealed field's value is no key: a chained `iv = databasePassword = "…"` still reads its own assignment after it.
+    assignment.lastIndex = sealedOnly ? at : Math.max(end, match.index + 1);
   }
   /(?:)/u.exec('');
   return ranges;

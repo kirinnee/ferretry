@@ -40,6 +40,7 @@ import { NewFerretButton } from '../new-ferret/new-machine-menu.tsx';
 import { ListOptions } from '../restart-outdated/restart-outdated-menu.tsx';
 import { restartFerrets } from '../restart-outdated/restart-outdated-api.ts';
 import { RestartOutdatedResult, useRestartOutdated } from '../restart-outdated/restart-outdated.tsx';
+import { ferretTitles } from '../../lib/ferret-title.ts';
 import { FerretRow } from './ferret-row.tsx';
 import {
   emptyMessage,
@@ -166,7 +167,7 @@ export function FerretListBody({
       return next;
     });
   const node =
-    (groupPath?: string) =>
+    (groupPath?: string, startedBy?: string) =>
     ({ ferret, children }: FerretNode): ReactNode => {
       const waiting: FerretNeedsYou | undefined = needing.get(ferret.id);
       const branch =
@@ -186,13 +187,14 @@ export function FerretListBody({
           ferret={ferret}
           key={ferret.id}
           {...(groupPath === undefined ? {} : { groupPath })}
+          {...(startedBy === undefined ? {} : { helperOf: startedBy })}
           onPin={pin(ferret)}
           overlayKey={client}
           {...(branch === undefined ? {} : { branch })}
           {...(waiting === undefined ? {} : { needsYou: waiting })}
           {...navigation}
         >
-          {children.length === 0 ? undefined : children.map(node(groupPath))}
+          {children.length === 0 ? undefined : children.map(node(groupPath, ferretTitles(ferret).title))}
         </FerretRow>
       );
     };
