@@ -112,30 +112,39 @@ async function writeTranscript(path: string, mib: number): Promise<number> {
 }
 
 /** The most frequent frames of a sampling profile: the function a sample stopped in (self) and every function on its stack (total). */
-function topFrames(traces: unknown): { self: [string, number][]; total: [string, number][]; samples: number } {
-  const list = (Array.isArray(traces) ? traces : [traces]).map(trace =>
-    String(typeof trace === 'string' ? trace : JSON.stringify(trace)),
-  );
+function topFrames(raw: unknown): {
+  self: [string, number][];
+  total: [string, number][];
+  samples: number;
+  shape: string;
+} {
+  const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const record = parsed as { traces?: unknown[]; stackTraces?: unknown[] };
+  const traces = (Array.isArray(parsed) ? parsed : (record.traces ?? record.stackTraces ?? [])) as {
+    frames?: unknown[];
+    stackFrames?: unknown[];
+  }[];
   const self = new Map<string, number>();
   const total = new Map<string, number>();
-  for (const trace of list) {
-    const frames = trace
-      .split(/\n|\|/u)
-      .map(line =>
-        line
-          .trim()
-          .replace(/^at\s+/u, '')
-          .replace(/^.*\/(packages|node_modules)\//u, '$1/')
-          .slice(0, 120),
-      )
-      .filter(line => line !== '');
+  const label = (frame: unknown): string => {
+    const f = frame as { name?: string; function?: string; url?: string; sourceURL?: string; line?: number };
+    const where = String(f.url ?? f.sourceURL ?? '').replace(/^.*\/(packages|node_modules)\//u, '$1/');
+    return `${String(f.name ?? f.function ?? '(anonymous)')} ${where}:${String(f.line ?? '')}`.slice(0, 140);
+  };
+  for (const trace of traces) {
+    const frames = (trace.frames ?? trace.stackFrames ?? []).map(label);
     const [first] = frames;
     if (first !== undefined) self.set(first, (self.get(first) ?? 0) + 1);
     for (const frame of new Set(frames)) total.set(frame, (total.get(frame) ?? 0) + 1);
   }
   const top = (map: Map<string, number>): [string, number][] =>
     [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25);
-  return { self: top(self), total: top(total), samples: list.length };
+  return {
+    self: top(self),
+    total: top(total),
+    samples: traces.length,
+    shape: typeof raw === 'string' ? raw.slice(0, 400) : Object.keys(record).join(','),
+  };
 }
 
 const cpuMs = (before: NodeJS.CpuUsage): number => {
