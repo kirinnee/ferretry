@@ -5,60 +5,37 @@
  * the default look and the two roundest, in every end state (`fixtures/machine-stop-scene.tsx`).
  * Set `FY_ROUND_SAFE_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<state>.png`.
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '../support/browser/index.ts';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { cells, describeRoundMisses, roundSafeMisses, settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
-const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_ROUND_SAFE_SHOTS_DIR ?? '';
+const scene = visualScene({ entry: 'fixtures/machine-stop-scene.tsx', from: import.meta.dir, shots: 'ROUND_SAFE' });
 
-let browser: Browser;
-let directory = '';
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-round-safe-stop-'));
-  const child = Bun.spawn(
-    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/machine-stop-scene.tsx'],
-    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (code !== 0) throw new Error(`the scene did not build (${code}):\n${stderr}\n${stdout}`);
-  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
-  const css = await readFile(manifest.css, 'utf8');
-  const js = await readFile(manifest.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch: request =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-        : new Response(page, { headers: { 'content-type': 'text/html' } }),
-  });
-  browser = await sharedChromium();
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
-}, 180_000);
-
-afterAll(async () => {
-  server?.stop(true);
-  if (directory !== '') await rm(directory, { force: true, recursive: true });
-});
-
-const LOOKS = ['studio', 'genz', 'neumorphism'] as const;
+// The sample takes the first phone-light and the first desktop-dark row: the two roundest looks lead, one each.
+const LOOKS = ['genz', 'neumorphism', 'studio'] as const;
 const VIEWPORTS = [
-  { name: '1440', width: 1_440, height: 900, phone: false },
-  { name: '390', width: 390, height: 844, phone: true },
+  { name: '390', width: 390, height: 844 },
+  { name: '1440', width: 1_440, height: 900 },
 ] as const;
+const MATRIX = LOOKS.flatMap(style =>
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({
+      ...viewport,
+      style,
+      scheme,
+      name: `${style} ${viewport.name} ${scheme}`,
+    })),
+  ),
+);
+const ordered = [
+  MATRIX.find(row => row.style === 'genz' && row.width === 390 && row.scheme === 'light'),
+  MATRIX.find(row => row.style === 'neumorphism' && row.width === 1_440 && row.scheme === 'dark'),
+  ...MATRIX,
+].filter(
+  (row, at, all): row is (typeof MATRIX)[number] =>
+    row !== undefined && all.findIndex(other => other?.name === row.name) === at,
+);
 const STATES = [
   'refused',
   'replaced',
@@ -72,41 +49,18 @@ const STATES = [
   'not-paired-other',
 ] as const;
 
-for (const style of LOOKS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`machine-stop ${style} ${viewport.name} ${scheme}`, () => {
-        for (const state of STATES)
-          it(`${state}: no content leaves the inner rounded rectangle of its box`, async () => {
-            const context = await browser.newContext({
-              viewport: { width: viewport.width, height: viewport.height },
-              colorScheme: scheme,
-              deviceScaleFactor: viewport.phone ? 2 : 1,
-              hasTouch: viewport.phone,
-              isMobile: viewport.phone,
-              reducedMotion: 'reduce',
-            });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const tab = await context.newPage();
-              await tab.goto(`${origin}/d/ws?theme=studio-${scheme}&style=${style}&state=${state}`);
-              await tab.waitForSelector('[data-machine-stop]', { timeout: 15_000 });
-              await tab.evaluate(async () => await document.fonts.ready);
-              await tab.evaluate(
-                () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-              );
-              if (shotsDir !== '')
-                await tab.screenshot({
-                  path: join(shotsDir, `${style}-${viewport.name}-${scheme}-${state}.png`),
-                  fullPage: true,
-                });
-              const misses = await roundSafeMisses(tab);
-              expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-            } finally {
-              await context.close();
-            }
-          });
+for (const cell of cells(ordered, { sample: ['style'] }))
+  describe(`machine-stop ${cell.name}`, () => {
+    // One page for the cell: the state is read when the scene loads, so each state loads on it (the context is not rebuilt).
+    const live = scene.page(cell, { context: { reducedMotion: 'reduce' } });
+    for (const state of STATES)
+      it.serial(`${state}: no content leaves the inner rounded rectangle of its box`, async () => {
+        const { page, run } = await live.get();
+        await run.goto(`/d/ws?theme=studio-${cell.scheme}&style=${cell.style}&state=${state}`);
+        await page.waitForSelector('[data-machine-stop]', { timeout: 15_000 });
+        await settled(page);
+        await run.shot(page, `${cell.style}-${cell.name.split(' ')[1]}-${cell.scheme}-${state}`, { fullPage: true });
+        const misses = await roundSafeMisses(page);
+        expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
       });
+  });

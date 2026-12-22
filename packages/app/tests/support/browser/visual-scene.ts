@@ -78,7 +78,7 @@ const contextFor = (cell: CellLike, extra: BrowserContextOptions | undefined): B
   const width = cellWidth(cell) ?? 1_280;
   const phone = isPhoneCell(cell);
   const dark = (cell.scheme ?? cell.mode) === 'dark';
-  const height = (cell as { readonly height?: number }).height ?? (phone ? 844 : 800);
+  const height = cell.height ?? (phone ? 844 : 800);
   return {
     viewport: { width, height },
     colorScheme: dark ? 'dark' : 'light',
@@ -122,7 +122,10 @@ export function visualScene(options: VisualSceneOptions): VisualScene {
       fetch: request => {
         const path = new URL(request.url).pathname;
         if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
-        if (path === '/') return new Response(page, { headers: { 'content-type': 'text/html' } });
+        // The scene is the page for every route a scene opens (`/d/ws/settings/…`); a path with a file extension is an asset, and a
+        // missing one stays a 404 so it shows.
+        if (!(path.split('/').at(-1) ?? '').includes('.'))
+          return new Response(page, { headers: { 'content-type': 'text/html' } });
         return new Response('not here', { status: 404 });
       },
     });

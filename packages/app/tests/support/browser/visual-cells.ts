@@ -13,6 +13,7 @@
 /** A row of a visual matrix: anything that says how wide it is and which scheme it draws. */
 export interface CellLike {
   readonly width?: number;
+  readonly height?: number;
   readonly viewport?: number | string | { readonly width: number };
   readonly phone?: boolean;
   readonly scheme?: string;

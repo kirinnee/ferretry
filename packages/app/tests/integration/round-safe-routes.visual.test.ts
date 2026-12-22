@@ -109,7 +109,7 @@ for (const viewport of VIEWPORTS) {
     for (const cell of here) {
       describe(`round-safe routes: ${cell.name}`, () => {
         for (const route of ROUTE_LIST) {
-          it(route.name, async () => {
+          it.serial(route.name, async () => {
             const { page, run } = await live.get();
             await page.emulateMedia({ colorScheme: cell.scheme, reducedMotion: 'reduce' });
             const joiner = route.path.includes('?') ? '&' : '?';

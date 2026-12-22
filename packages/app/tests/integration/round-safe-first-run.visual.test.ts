@@ -75,8 +75,11 @@ describe('first run is round-safe', () => {
         let count = 0;
         /** The step bar's own count on the last flow page it was drawn on ("Step n of N"): what the flow says its length is. */
         let bar: { n: number; of: number } | undefined;
+        const walkStarted = performance.now();
         const check = async (name: string): Promise<void> => {
+          const arrived = performance.now();
           await settled(tab);
+          const settledAt = performance.now();
           count += 1;
           const label = `${String(count).padStart(2, '0')}-${name}`;
           visited.push(name);
@@ -84,7 +87,13 @@ describe('first run is round-safe', () => {
           const counted = /Step (\d+) of (\d+)/u.exec(words);
           if (counted !== null) bar = { n: Number(counted[1]), of: Number(counted[2]) };
           await run.shot(tab, `${look.style}-${viewport.name}-${scheme}-${label}`, { fullPage: true });
+          const judging = performance.now();
           const misses = await roundSafeMisses(tab);
+          // FY_ROUND_SAFE_TRACE=1 says where a walk spends its seconds (the step before this page, settling, judging).
+          if (process.env.FY_ROUND_SAFE_TRACE === '1')
+            console.log(
+              `TRACE ${cell.name} ${name}: at ${(arrived - walkStarted).toFixed(0)} ms, settled ${(settledAt - arrived).toFixed(0)} ms, judged ${(performance.now() - judging).toFixed(0)} ms (${String(misses.length)} misses)`,
+            );
           if (misses.length > 0) failures.push(`${label}:\n${describeRoundMisses(misses)}`);
         };
         try {

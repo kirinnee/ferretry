@@ -108,6 +108,15 @@ describe('visualScene', () => {
     });
   });
 
+  it('draws the scene on a deep route (scenes open /d/ws/settings/...) and answers 404 for a missing asset', async () => {
+    await scene.open({ width: 1_280, scheme: 'light' }, async (page, run) => {
+      await run.goto('/d/ws/settings/plugin/tab');
+      await page.waitForSelector('[data-probe]');
+      expect((await fetch(`${run.origin}/nope.png`)).status).toBe(404);
+      expect((await fetch(`${run.origin}/d/ws/settings/plugin/tab`)).status).toBe(200);
+    });
+  });
+
   it('closes the context even when the body throws, and names the page errors it saw', async () => {
     const browser = await sharedChromium();
     const before = browser.contexts().length;
