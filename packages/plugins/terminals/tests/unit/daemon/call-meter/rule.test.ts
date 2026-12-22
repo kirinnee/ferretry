@@ -616,7 +616,11 @@ function treeRun(seed: number, lossy: boolean, exec: boolean) {
   const head = w.add({ ppid: 100, owner: 'cmd', rate: 0.03, word: 'direnv', born: -1_000 });
   const looked = new Set<SP>();
   const had = new Map<SP, Set<CallWord>>([[head, new Set<CallWord>(['direnv'])]]);
-  const depth = (p: SP): number => (p.ppid === head.pid ? 1 : 1 + depth(w.get(p.ppid) ?? head));
+  const depth = (p: SP): number => {
+    if (p.ppid === head.pid) return 1;
+    const parent = w.get(p.ppid);
+    return parent === undefined || parent === head ? 9 : 1 + depth(parent); // an orphan counts as deep: nothing is put under it
+  };
   const due = new Map<SP, number>();
   const leaders = new Map<string, Leader>();
   const kidsOf = (p: SP): SP[] => w.live.filter(q => q.ppid === p.pid);
