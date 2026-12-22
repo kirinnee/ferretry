@@ -208,11 +208,6 @@
           "hidden": true
         },
         {
-          "flag": "--card <id>",
-          "help": "the former name of --task",
-          "hidden": true
-        },
-        {
           "flag": "-a, --agent <agent>",
           "help": "the runtime to run it on, such as claude-default (--runtime also works); leave it out to use this machine’s default runtime for new agents"
         },
@@ -361,11 +356,6 @@
         {
           "flag": "-a, --agent <agent>",
           "help": "the same as --runtime",
-          "hidden": true
-        },
-        {
-          "flag": "--card <id>",
-          "help": "the former name of --task",
           "hidden": true
         },
         {

@@ -1,7 +1,7 @@
 /**
  * The browser entry for the honest copy of a HELD send: the REAL `Transcript` over the REAL `placeLedgerRows`, with
- * FIXED fake data and a fixed clock (2026-11-12T09:00Z), so a capture is the same every run. Three sends, one of each
- * kind a person can meet: an ordinary held row, a held row the update marked, and a plain sending one for company.
+ * FIXED fake data and a fixed clock (2026-11-12T09:00Z), so a capture is the same every run. An ordinary held row
+ * and a plain sending one for company.
  * The held rows' explanation is opened (as a tap on the clock mark opens it), because for the ordinary one it is
  * the only place the sentence is drawn.
  *
@@ -42,13 +42,6 @@ const base = {
 
 const RECORDS: readonly LedgerSendRecord[] = [
   { ...base, sendId: 'held-ordinary', acceptedAt: iso(NOW - 20 * MINUTE), message: 'Ship the retry fix and re-run CI' },
-  {
-    ...base,
-    sendId: 'held-marked',
-    acceptedAt: iso(NOW - 15 * MINUTE),
-    message: 'Then tell me when it is green',
-    unaccountedReason: 'update_unconfirmed',
-  },
   {
     sendId: 'sending',
     path: 'direct',

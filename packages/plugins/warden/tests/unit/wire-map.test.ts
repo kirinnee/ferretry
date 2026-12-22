@@ -42,7 +42,7 @@ describe('the words on the wire', () => {
     should(flag).eql({ kind: 'unattended_question', ferret: 'f1', state: 'idle', name: 'rae', detail: 'x' });
   });
 
-  it('should send the task an orphaned flag is about under `task`, and still read the key it had before', () => {
+  it('should send the task an orphaned flag is about under `task` and reject the former key', () => {
     // Arrange
     const anomaly = {
       kind: 'orphaned_card',
@@ -59,7 +59,8 @@ describe('the words on the wire', () => {
     // Assert
     should(flag.task).eql({ id: 'F1' });
     should(flag).not.have.property('card');
-    should(WardenFlagSchema.safeParse(oldSpelling).success).equal(true);
+    should(WardenFlagSchema.safeParse(oldSpelling).success).equal(false);
+    should(WardenFlagSchema.safeParse(flag).success).equal(true);
   });
 
   it('should carry the blessing under the ferret', () => {

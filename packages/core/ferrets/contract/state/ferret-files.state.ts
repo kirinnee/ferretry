@@ -117,7 +117,7 @@ export const FerretDetailsSchema = z.strictObject({
   notice: z.string().min(1).max(4096).optional(),
   options: StartOptionsSchema.omit({ title: true, initialAttachments: true }).optional(),
   title: FerretTitleSchema.optional(),
-  /** Who chose `title` (`FerretTitleSourceSchema`); absent on a file written before the field: the owner's. */
+  /** Who chose `title` (`FerretTitleSourceSchema`); present exactly when `title` is. */
   titleSource: FerretTitleSourceSchema.optional(),
 });
 export type FerretDetails = z.infer<typeof FerretDetailsSchema>;

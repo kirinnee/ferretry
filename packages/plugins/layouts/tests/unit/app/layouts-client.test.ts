@@ -46,7 +46,7 @@ describe('the Layout tab’s client', () => {
   test('every write is one declared route with the body its verb takes', async () => {
     const plugin = fakePlugin({});
     const client = layoutsClient(plugin.client);
-    await client.set('nav.side', 'right');
+    await client.set('nav.side', 'bottom');
     await client.setMany([
       { path: 'nav.items', value: 'agenda,ferrets' },
       { path: 'nav.hidden', value: '' },
@@ -57,7 +57,7 @@ describe('the Layout tab’s client', () => {
     await client.save('mine');
     await client.remove('mine');
     expect(plugin.calls).toEqual([
-      { route: 'PATCH /v1/layouts/current', init: { body: { changes: [{ path: 'nav.side', value: 'right' }] } } },
+      { route: 'PATCH /v1/layouts/current', init: { body: { changes: [{ path: 'nav.side', value: 'bottom' }] } } },
       {
         route: 'PATCH /v1/layouts/current',
         init: {

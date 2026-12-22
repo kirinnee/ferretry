@@ -77,8 +77,6 @@ export const PackRowSchema = z.strictObject({
   ferretState: FerretStateSchema,
   /** The task it works on (`&F767`) and that task's lane, as its task line says. */
   task: PackRowTaskSchema.optional(),
-  /** What `task` was called in a table written before the rename (`oldSpelling`); a reader takes both, the daemon writes `task`. */
-  card: PackRowTaskSchema.optional(),
   /** The task's PR — the open one when there are several, else the newest — as the board's PR cache last read it. */
   pr: z
     .strictObject({
@@ -122,9 +120,6 @@ export type PackRow = z.infer<typeof PackRowSchema>;
 /** The asked ferret as the tree's root: a row at depth 0, read like the rest but not one of `rows`. */
 export const PackSelfRowSchema = PackRowSchema.extend({ depth: NonNegativeIntegerSchema });
 export type PackSelfRow = z.infer<typeof PackSelfRowSchema>;
-
-/** The task a row names, whichever key the table carried it under (`task`, or the `card` it was called before). */
-export const taskOfRow = (row: PackRow): PackRow['task'] => row.task ?? row.card;
 
 export const PackTableSchema = z.strictObject({
   root: z.strictObject({ id: z.string().min(1), name: z.string().min(1) }),

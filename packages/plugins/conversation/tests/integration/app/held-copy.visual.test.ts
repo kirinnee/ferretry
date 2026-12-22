@@ -2,7 +2,7 @@
  * THE HONEST COPY OF A HELD SEND, in a real browser. An ordinary held row (one the update carried over) used to say
  * "kept safely; it will be delivered when this session is revived", which 5.0 does not do. The scene
  * (`fixtures/held-copy-scene.tsx`) draws FIXED fake data at a fixed clock (2026-11-12T09:00Z, UTC, en-GB): an
- * ordinary held row, a held row the update marked, and a plain sending one.
+ * ordinary held row and a plain sending one.
  *
  * It checks the sentence is on screen once the row's explanation is opened, that the text is readable (contrast from
  * the COMPUTED colours, at least 4.5:1), and that nothing overflows the viewport.
@@ -140,12 +140,9 @@ describe('the held sends’ copy, at a fixed clock', () => {
           expect(text).toContain('If it is missing from the chat, send it again yourself.');
           expect(text).not.toContain('kept safely');
           expect(text).not.toContain('revived');
-          // The ordinary row's opened explanation is the sentence itself; the marked row keeps its own visible note.
+          // The held row's opened explanation is the sentence itself.
           expect(await tab.locator('[data-send-reason]').first().innerText()).toContain(ORDINARY);
-          expect(await tab.locator('[data-migration-note]').count()).toBe(1);
-          expect(await tab.locator('[data-migration-note]').innerText()).toContain('(sent before the update)');
-          for (const selector of ['[data-send-reason]', '[data-migration-note]'])
-            expect(await contrastOf(tab, selector)).toBeGreaterThanOrEqual(4.5);
+          expect(await contrastOf(tab, '[data-send-reason]')).toBeGreaterThanOrEqual(4.5);
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `held-copy-${viewport.name}-${mode}.png`) });
         } finally {

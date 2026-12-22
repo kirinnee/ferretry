@@ -26,12 +26,12 @@ describe('layouts service', () => {
 
   test('fy layout set writes only the changed keys to config/layout.yaml and serves the result', async () => {
     const { service, tree } = make();
-    const result = await service.set([{ path: 'nav.side', value: 'right' }]);
-    expect(result.ok && result.value.nav.side).toBe('right');
+    const result = await service.set([{ path: 'nav.side', value: 'bottom' }]);
+    expect(result.ok && result.value.nav.side).toBe('bottom');
     expect(tree.calls).toEqual([
-      { op: 'write', where: 'layout.yaml', edit: { patch: { overrides: { nav: { side: 'right' } } } } },
+      { op: 'write', where: 'layout.yaml', edit: { patch: { overrides: { nav: { side: 'bottom' } } } } },
     ]);
-    expect(service.current().layout.nav.side).toBe('right');
+    expect(service.current().layout.nav.side).toBe('bottom');
     expect(service.current().layout.nav.items).toEqual(DEFAULT_LAYOUT.nav.items);
   });
 
@@ -126,25 +126,25 @@ describe('layouts service', () => {
     expect(saved.nav.side).toBe('bottom');
   });
 
-  test('save reads a navigation word the shell does not draw as the default (a bar is the dock), and keeps the order', async () => {
+  test('save keeps navigation sides, styles and item order across a round trip', async () => {
     const items = ['settings', 'agenda', 'ferrets'];
     const { service, tree } = make({
       'layout.yaml': {
-        overrides: { nav: { side: 'right', style: 'bar', items }, phone: { nav: { side: 'top', style: 'bar' } } },
+        overrides: { nav: { side: 'left', style: 'list', items }, phone: { nav: { side: 'bottom', style: 'dock' } } },
       },
     });
     expect((await service.save('mine')).ok).toBe(true);
     const saved = LayoutSchema.parse(Bun.YAML.parse(tree.calls[0]?.edit as string));
-    expect([saved.nav.side, saved.nav.style, saved.nav.items]).toEqual(['left', 'dock', items]);
-    expect([saved.phone?.nav?.side, saved.phone?.nav?.style]).toEqual(['left', 'dock']);
-    // The round trip: the saved copy, read back and used, shows the default words with the order intact.
+    expect([saved.nav.side, saved.nav.style, saved.nav.items]).toEqual(['left', 'list', items]);
+    expect([saved.phone?.nav?.side, saved.phone?.nav?.style]).toEqual(['bottom', 'dock']);
+    // The round trip: the saved copy, read back and used, keeps both viewports and the order intact.
     const again = make({
       'layouts/mine': Bun.YAML.parse(tree.calls[0]?.edit as string) as Record<string, unknown>,
       'layout.yaml': { layout: 'mine' },
     });
     const now = again.service.current().layout;
-    expect([now.nav.side, now.nav.style, now.nav.items]).toEqual(['left', 'dock', items]);
-    expect([now.phone?.nav?.side, now.phone?.nav?.style]).toEqual(['left', 'dock']);
+    expect([now.nav.side, now.nav.style, now.nav.items]).toEqual(['left', 'list', items]);
+    expect([now.phone?.nav?.side, now.phone?.nav?.style]).toEqual(['bottom', 'dock']);
   });
 
   test('save keeps a drawn phone side, a phone with no nav, and a layout with no phone', async () => {

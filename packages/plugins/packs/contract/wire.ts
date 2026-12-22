@@ -438,8 +438,6 @@ export const PackNewOutcomeSchema = z.discriminatedUnion('outcome', [
     note: NonEmpty.optional(),
     /** The helper's board task, when its start made or took one. */
     task: PackChildCardSchema.optional(),
-    /** What `task` was called in an answer a transcript holds from before the rename (`oldSpelling`); read, never written. */
-    card: PackChildCardSchema.optional(),
   }),
   z.strictObject({
     outcome: z.literal('refused'),

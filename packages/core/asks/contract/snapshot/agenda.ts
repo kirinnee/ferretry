@@ -1332,7 +1332,7 @@ const AgendaItemBaseShape = {
    * app reads it as an info task.
    */
   notice: z.literal(true).optional(),
-  /** The ferret asked for the phone to buzz for this notification (`fy notify --ping`). */
+  /** The ferret asked for the phone to buzz for this notification (`fy notify --buzz`). */
   ping: z.literal(true).optional(),
   /** The held configuration change the owner's Allow puts into effect (`AgendaConfirms`). */
   confirms: AgendaConfirmsSchema.optional(),

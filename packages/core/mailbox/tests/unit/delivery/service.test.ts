@@ -1265,39 +1265,6 @@ describe('re-attempting a send under its original id', () => {
     should(record).match({ fate: 'accepted', attempt: 2 });
   });
 
-  it('refuses a press of Enter for an update-unconfirmed send, naming the one act that may: a person’s Retry', async () => {
-    const { service, terminal } = await settled('unaccounted', { unaccountedReason: 'update_unconfirmed' });
-    const refused = await service.submit(ID, 'send-1').catch((error: unknown) => error);
-
-    should(refused).be.instanceof(SendRefused);
-    should((refused as Error).message).match(/only a person's Retry sends it again/);
-    should(terminal.typed).be.empty();
-  });
-
-  it('will not press Enter for an update-unconfirmed send typed in the composer, and says to clear it and send again', async () => {
-    const { service, terminal } = await settled('unaccounted', { unaccountedReason: 'update_unconfirmed' });
-    terminal.held.set('ship it', 'composer');
-    const withheld = await service
-      .reattempt(ID, 'send-1', { by: 'person', force: true })
-      .catch((error: unknown) => error);
-
-    should(withheld).be.instanceof(SendRetypeWithheld);
-    should((withheld as SendRetypeWithheld).reason).equal('held');
-    should((withheld as Error).message).match(/will not press Enter for a send it can't confirm/);
-    should(terminal.typed).be.empty();
-  });
-
-  it('refuses an Enter on a composer draft that shows an update-unconfirmed send’s text, before any key', async () => {
-    const built = await settled('unaccounted', { unaccountedReason: 'update_unconfirmed' });
-    built.terminal.frozen = pane({ draft: 'ship it' });
-    built.terminal.calls.length = 0;
-    const refused = await built.service.resolveDraft(ID, 'submit', 'ship it').catch((error: unknown) => error);
-
-    should(refused).be.instanceof(SendRefused);
-    should((refused as Error).message).match(/only a person's Retry sends it again/);
-    should(built.terminal.calls).not.containEql('submitComposer');
-  });
-
   it('needs "send again anyway" for an unconfirmed send, and refuses everything else a person may not retry', async () => {
     const unconfirmed = await settled('unaccounted', { unaccountedReason: 'transcript_unreadable' });
     const refusedUnconfirmed = await unconfirmed.service
@@ -1564,58 +1531,6 @@ describe('&B153: a pane that never comes to a prompt', () => {
     built.terminal.notReady = notReady(why);
     return built;
   };
-
-  for (const senderKind of ['human', 'daemon'] as const)
-    for (const uncertain of [false, true])
-      it(`RV6 HELD: a migrated ${senderKind} row is never released to the pane (landing uncertain: ${uncertain})`, async () => {
-        // The conversion keeps a held send's fate and adds the mark, so the row is held AND update-unconfirmed.
-        const built = parts(target(), [pane({ promptReady: true })]);
-        built.ledger.records.set('held-1', {
-          sendId: 'held-1',
-          acceptedAt: NOW,
-          acceptedTurn: 3,
-          path: 'revive-queue',
-          message: 'when you are back',
-          held: true,
-          senderKind,
-          fate: 'accepted',
-          unaccountedReason: 'update_unconfirmed',
-        });
-        if (uncertain)
-          built.terminal.deliverFailure = new SendLandingUnconfirmed('typed, and the composer never showed it');
-
-        should(await built.service.releaseHeld(ID)).equal(0);
-
-        should(built.terminal.typed).be.empty();
-        should(built.ledger.records.get('held-1')).containEql({
-          fate: 'accepted',
-          held: true,
-          unaccountedReason: 'update_unconfirmed',
-        });
-      });
-
-  it('RV6 HELD: a row marked after the selection is refused again under the lock, before any transport', async () => {
-    const built = parts(target(), [pane({ promptReady: true })]);
-    built.ledger.records.set('held-1', {
-      sendId: 'held-1',
-      acceptedAt: NOW,
-      acceptedTurn: 3,
-      path: 'revive-queue',
-      message: 'when you are back',
-      held: true,
-      fate: 'accepted',
-    });
-    // The mark lands between the unlocked selection and the locked re-read.
-    built.serial.beforeRun = () => {
-      const row = built.ledger.records.get('held-1');
-      if (row !== undefined) built.ledger.records.set('held-1', { ...row, unaccountedReason: 'update_unconfirmed' });
-    };
-
-    should(await built.service.releaseHeld(ID)).equal(0);
-
-    should(built.terminal.typed).be.empty();
-    should(built.ledger.records.get('held-1')).containEql({ held: true, unaccountedReason: 'update_unconfirmed' });
-  });
 
   it('keeps a released held message open for the tracker when the live pane never comes to a prompt', async () => {
     // Back on hold it would wait for a revive this live session never gets.

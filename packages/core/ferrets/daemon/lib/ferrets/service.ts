@@ -1843,7 +1843,7 @@ export class FerretsService
     if (!parsed.success) return 'kept';
     // The owner check and the write are one step on the details queue: a Rename that started first has landed by now.
     const written = await this.updateDetails(ferret, details => {
-      if (details?.title !== undefined && (details.titleSource ?? 'owner') === 'owner') return undefined;
+      if (details?.title !== undefined && details.titleSource === 'owner') return undefined;
       if (parsed.data === details?.title) return undefined;
       return { ...details, title: parsed.data, titleSource: 'auto' };
     });

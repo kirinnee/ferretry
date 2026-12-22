@@ -8906,16 +8906,6 @@
     },
     {
       "table": "tool",
-      "key": "card_progress",
-      "minimum": "authenticated",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "use"
-      }
-    },
-    {
-      "table": "tool",
       "key": "channel_claim",
       "minimum": "authenticated",
       "caller": "any",

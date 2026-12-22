@@ -112,7 +112,7 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('layout set', {
-        summary: 'change one key of the layout: fy layout set nav.side right',
+        summary: 'change one key of the layout: fy layout set nav.side bottom',
         args: [
           { name: 'path', help: 'the key to change, e.g. nav.side' },
           { name: 'value', help: 'the new value', variadic: true },
