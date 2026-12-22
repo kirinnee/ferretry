@@ -493,7 +493,7 @@ describe('the layout, the zoom and the search', () => {
       spans.push(span('build', n * 100 + 60, n * 100 + 100, { turn: n + 1, command: 'test' }));
     }
     const tree = buildInOrder(spans, none, whole(3_000));
-    const rects = layoutFrames(tree, { lo: 0, hi: 3_000 }, makeAxis(0, 3_000, [], 100));
+    const rects = layoutFrames(tree, { lo: 0, hi: 3_000 }, makeAxis(0, 3_000, [], 60));
     const turns = rects.filter(rect => rect.folded !== undefined && rect.depth === 0);
     expect(turns.length).toBeGreaterThan(0);
     expect(turns.every(rect => rect.folded?.kind === 'model')).toBe(true);

@@ -63,7 +63,9 @@ describe('the sankey graph', () => {
     expect(names(2)).toContain('Commands');
     expect(names(2)).toContain('Read');
     expect(names(2)).toContain('Other names');
-    expect(names(3)).toEqual(expect.arrayContaining(['bun', 'tsc', 'gh', 'git']));
+    expect(names(3)).toEqual(expect.arrayContaining(['bun', 'tsc', 'gh']));
+    // `git` under Git is said once
+    expect(names(3)).not.toContain('git');
     const model = (graph.columns[1] ?? []).find(node => node.kind === 'model');
     expect(model?.out).toBe(0);
     expect(model?.ms).toBe(300);
