@@ -36,6 +36,7 @@ import {
   type FileLineSelection,
   type OpenFileTab,
 } from './files-tab-model.ts';
+import { highlightDiffRows } from './diff-syntax.ts';
 import { RichFilePreview, richFileKind } from './rich-file-preview.tsx';
 import type { FilesScope } from './scope.ts';
 import { highlightToHtml, langFromPath, Markdown } from './seams.tsx';
@@ -241,8 +242,10 @@ export const BrowseList = ({ listing, dir, changes, onEnter, onOpenFile }: Brows
   );
 };
 
-export const DiffBody = ({ parsed }: { parsed: ParsedDiff }) => {
-  const lines = renderableDiffLines(parsed);
+/** `lang` (a highlighter id) colours the code of each row by syntax; none leaves the text plain. */
+export const DiffBody = ({ parsed, lang }: { parsed: ParsedDiff; lang?: string | undefined }) => {
+  const lines = useMemo(() => renderableDiffLines(parsed), [parsed]);
+  const markup = useMemo(() => highlightDiffRows(lines, lang, highlightToHtml), [lines, lang]);
   // Both number columns are as wide as the largest number any row carries (never narrower than four digits).
   const digits = lines.reduce(
     (most, line) => Math.max(most, String(Math.max(line.oldNo ?? 0, line.newNo ?? 0)).length),
@@ -251,7 +254,8 @@ export const DiffBody = ({ parsed }: { parsed: ParsedDiff }) => {
   return (
     <div className="kt-fs-code scroll-thin">
       <div className="kt-fs-diff" style={{ '--kt-fs-digits': digits } as CSSProperties}>
-        {lines.map(line => {
+        {lines.map((line, at) => {
+          const html = markup[at] ?? null;
           const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : '';
           const isRow = line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx';
           return (
@@ -273,7 +277,13 @@ export const DiffBody = ({ parsed }: { parsed: ParsedDiff }) => {
                 </>
               )}
               {isRow && <span className="kt-fs-sign">{sign}</span>}
-              <span className="kt-fs-diff-text">{line.text || ' '}</span>
+              {html === null ? (
+                <span className="kt-fs-diff-text">{line.text || ' '}</span>
+              ) : (
+                // The highlighter's own escaped markup, split per line (diff-syntax.ts); plain rows never reach here.
+                // biome-ignore lint/security/noDangerouslySetInnerHtml: highlighter output only, through the trusted-types policy
+                <span className="kt-fs-diff-text" dangerouslySetInnerHTML={{ __html: trustedHighlight(html || ' ') }} />
+              )}
             </div>
           );
         })}

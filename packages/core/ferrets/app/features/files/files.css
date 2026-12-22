@@ -804,7 +804,7 @@ button.kt-fs-row:active {
   flex: 0 0 auto;
   min-width: calc(var(--kt-fs-digits, 4) * 1ch);
   padding-inline: 2px;
-  color: var(--muted);
+  color: var(--diff-num, var(--muted));
   text-align: end;
   user-select: none;
 }
@@ -838,22 +838,22 @@ button.kt-fs-row:active {
 }
 
 .kt-fs-diff-line[data-kind='add'] {
-  background: var(--ok-bg);
-  color: var(--fg);
+  background: var(--diff-add-bg, var(--ok-bg));
+  color: var(--diff-fg, var(--fg));
 }
 
 .kt-fs-diff-line[data-kind='add'] .kt-fs-sign {
-  color: var(--ok);
+  color: var(--diff-add-sign, var(--ok));
   font-weight: var(--weight-strong);
 }
 
 .kt-fs-diff-line[data-kind='del'] {
-  background: var(--err-bg);
-  color: var(--fg);
+  background: var(--diff-del-bg, var(--err-bg));
+  color: var(--diff-fg, var(--fg));
 }
 
 .kt-fs-diff-line[data-kind='del'] .kt-fs-sign {
-  color: var(--err);
+  color: var(--diff-del-sign, var(--err));
   font-weight: var(--weight-strong);
 }
 

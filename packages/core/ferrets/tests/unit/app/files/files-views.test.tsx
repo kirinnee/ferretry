@@ -181,6 +181,24 @@ describe('the diff body', () => {
     await view.unmount();
   });
 
+  it('colours the code of each row by syntax when it knows the language, and changes nothing else', async () => {
+    const parsed = parseUnifiedDiff(
+      ['@@ -1,2 +1,2 @@', ' const a = 1;', '-const b = "x";', '+const b = "y";'].join('\n'),
+    );
+    const plain = await mount(<DiffBody parsed={parsed} />);
+    const coloured = await mount(<DiffBody parsed={parsed} lang="typescript" />);
+    expect(plain.container.querySelectorAll('.hljs-keyword')).toHaveLength(0);
+    const rows = (view: typeof plain) => [...view.container.querySelectorAll('.kt-fs-diff-line')];
+    expect(coloured.container.querySelectorAll('.hljs-keyword').length).toBeGreaterThanOrEqual(3);
+    // Same rows, same text, same signs and numbers: only spans are added.
+    expect(rows(coloured).map(row => row.textContent)).toEqual(rows(plain).map(row => row.textContent));
+    expect(rows(coloured).map(row => row.getAttribute('data-kind'))).toEqual(
+      rows(plain).map(row => row.getAttribute('data-kind')),
+    );
+    await plain.unmount();
+    await coloured.unmount();
+  });
+
   it('sizes both number columns for the largest number, never under four digits', async () => {
     const big = await mount(
       <DiffBody parsed={parseUnifiedDiff(['@@ -123456,1 +123457,1 @@', '-a', '+b'].join('\n'))} />,

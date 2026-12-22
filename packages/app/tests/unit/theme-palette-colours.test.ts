@@ -102,7 +102,7 @@ describe('the syntax ramp: eight roles, eight colours, on the code ground and th
   const basePalette = readStyleFile('tokens/base-palette.css');
   for (const { id } of PALETTES)
     for (const mode of MODES)
-      it(`${id} ${mode}: every role differs and holds 4.5:1 on code-bg and code-sel-bg`, () => {
+      it(`${id} ${mode}: every role differs and holds 4.5:1 on code-bg, code-sel-bg, and the added and removed rows`, () => {
         const map = tokenMap(
           { baseStyle, basePalette, palette: readPaletteCss(id), style: '' },
           { mode, palette: id, style: 'studio' },
@@ -118,6 +118,25 @@ describe('the syntax ramp: eight roles, eight colours, on the code ground and th
             expect(ratioOf(colour(`syn-${role}`), colour(ground), page), `${role} on ${ground}`).toBeGreaterThanOrEqual(
               4.5,
             );
+        // The Files diff colours its added and removed rows by syntax: every reading colour, the plain ink, the sign and the line
+        // numbers are also read on those rows. A palette whose code ground is dark in both modes (Briefing) names its own row
+        // grounds and inks (`--diff-*`); the rest use the status tints and ink.
+        const own = (name: string, fallback: string) => (resolveColour(map, name).ok ? name : fallback);
+        const rowFor = (kind: 'add' | 'del') => ({
+          ground: colour(own(`diff-${kind}-bg`, kind === 'add' ? 'ok-bg' : 'err-bg')),
+          ink: colour(own('diff-fg', 'fg')),
+          sign: colour(own(`diff-${kind}-sign`, kind === 'add' ? 'ok' : 'err')),
+          number: colour(own('diff-num', 'muted')),
+        });
+        for (const kind of ['add', 'del'] as const) {
+          const row = rowFor(kind);
+          for (const role of [...ROLES, 'punct'])
+            expect(ratioOf(colour(`syn-${role}`), row.ground, page), `${role} on a ${kind} row`).toBeGreaterThanOrEqual(
+              4.5,
+            );
+          for (const [what, ink] of Object.entries({ ink: row.ink, sign: row.sign, number: row.number }))
+            expect(ratioOf(ink, row.ground, page), `${what} on a ${kind} row`).toBeGreaterThanOrEqual(4.5);
+        }
         expect(new Set(ROLES.map(role => JSON.stringify(colour(`syn-${role}`)))).size).toBe(ROLES.length);
       });
 });
