@@ -1,7 +1,7 @@
 /**
  * THE ONE LOADING SYSTEM. Every "this is not here yet" the reader watches is one of three things, and this file owns all of them.
  * THE RULE (owner, 2026-12-22: "center the loader so it makes sense that each component is properly loading"):
- *  - the FIRST read of a part — a panel, card, tab or dialog with nothing to show yet — draws a loader in the MIDDLE of that part,
+ *  - the FIRST read of a part — a panel, section, tab or dialog with nothing to show yet — draws a loader in the MIDDLE of that part,
  *    both ways, with its few words ({@link Loading} `kind="panel"`);
  *  - a REFRESH behind content that stands there is the bar (`kind="bar"`): nothing jumps, nothing is drawn in place;
  *  - ONE wait, ONE loader: a page whose parts all wait shows the outer one (a `page` loader wins over every panel), and
@@ -93,7 +93,7 @@ const delayStyle = loadingGateStyle();
 export interface LoadingProps {
   /**
    * `page`: the full-area animation, which REPLACES what is being waited for (draw it once per page).
-   * `panel`: the FIRST read of a part (a panel, card, tab, dialog): fills that part and centres in it, both ways. Under a `page` loader it
+   * `panel`: the FIRST read of a part (a panel, section, tab, dialog): fills that part and centres in it, both ways. Under a `page` loader it
    * draws nothing of its own; among the parts of one {@link LoadingGroup} only the lead part draws until a part has been shown.
    * `bar`: a non-intrusive wait — draws nothing in place and puts the shell's one top bar up while it is mounted.
    */
@@ -102,7 +102,7 @@ export interface LoadingProps {
   readonly label?: string;
   readonly className?: string;
   /**
-   * `page` and `panel`: a small loader with no minimum height, for a small container (a popover, a card, a row) that must not jump
+   * `page` and `panel`: a small loader with no minimum height, for a small container (a popover, a section, a row) that must not jump
    * tall while it waits. A page-sized wait leaves this off.
    */
   readonly compact?: boolean;
@@ -198,7 +198,7 @@ interface Group {
 const GroupContext = createContext<Group | null>(null);
 
 /**
- * The parts of ONE panel that wait at once (Info beside a ferret has many cards). The first part to wait is the panel's loader;
+ * The parts of ONE panel that wait at once (Info beside a ferret has many sections). The first part to wait is the panel's loader;
  * the others stay quiet until a part has been shown, and each then draws its own small loader. Wrap the panel's parts once.
  */
 export function LoadingGroup({ children }: { readonly children: ReactNode }) {

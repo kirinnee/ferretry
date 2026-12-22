@@ -1,7 +1,7 @@
 /**
  * The browser entry for "a loader sits in the middle of the part it loads" (`loading-in-place.visual.test.ts`), over fake data: the
  * app's REAL `Loading kind="panel"` and `LoadingGroup` in the boxes real panels are: the side column's shown panel (a column of
- * a fixed height, with a plugin's plain `<section>` inside it and a header above the loader), a card with no height of its own, and a
+ * a fixed height, with a plugin's plain `<section>` inside it and a header above the loader), a box with no height of its own, and a
  * panel of three parts that wait together.
  *
  *   ?theme=<family>-<mode>   the theme the page is drawn in
@@ -42,14 +42,14 @@ const Side = () => (
   </div>
 );
 
-/** A card with no height of its own: the loader holds a small minimum, taken away with it. */
+/** A box with no height of its own: the loader holds a small minimum, taken away with it. */
 const Free = () => (
   <div className="kt-panel" data-box="" style={{ margin: 16, padding: 12 }}>
-    <section aria-label="Card" data-panel-root="">
+    <section aria-label="Box" data-panel-root="">
       <h3 data-head="" style={{ margin: '0 0 8px' }}>
-        Card
+        Box
       </h3>
-      {done ? <Content lines={2} /> : <Loading kind="panel" label="Reading the card…" />}
+      {done ? <Content lines={2} /> : <Loading kind="panel" label="Reading the box…" />}
     </section>
   </div>
 );
