@@ -1392,7 +1392,7 @@ describe('the secret routes: copying accounts (W4-4b)', () => {
     );
     const { bundle } = JSON.parse(sealed.body) as { bundle: unknown };
     const filed = await target.handlers['POST /v1/secrets/imports/:importId'](
-      call(ownerStanding(), { bundle }, { importId: offer.importId }),
+      governed(act => act === 'import-accounts')({ bundle }, offer.importId),
     );
 
     should(sealed.status).equal(200);

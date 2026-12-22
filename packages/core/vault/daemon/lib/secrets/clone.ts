@@ -313,6 +313,18 @@ export class SecretImportService {
   }
 
   /**
+   * The source an open import was opened for, or nothing when it is unknown, spent or out of time. The route asks it BEFORE
+   * `complete`, so a passkey for the accounts it carries is claimed while the import is still unspent: a refused or cancelled
+   * passkey leaves it usable until it expires. `complete` still judges everything itself.
+   */
+  pending(importId: SecretImportId): { readonly sourceDaemonId: DaemonId } | undefined {
+    const open = this.#open.get(importId);
+    if (open === undefined || this.#spent.has(importId) || open.expiresAtMs <= Date.parse(this.deps.clock.now()))
+      return undefined;
+    return { sourceDaemonId: open.offer.sourceDaemonId };
+  }
+
+  /**
    * Opens a bundle for one import and files what it holds.
    *
    * THE IMPORT IS SPENT BY THE ATTEMPT, not by its success: a target that let a tampered bundle be

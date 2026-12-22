@@ -43,3 +43,32 @@ const plural = (count: number, one: string, many: string): string => `${String(c
 export function copyAccountsWords(target: CopyAccountsTarget): string {
   return `Copy ${plural(target.accounts.length, 'account', 'accounts')} and ${plural(target.names.length, 'secret', 'secrets')}, ${target.seeds ? 'with 2FA seeds' : 'without 2FA seeds'}, to ${target.targetDaemonId}`;
 }
+
+/**
+ * What an `import-accounts` proof is bound to when the accounts arrive by a COPY from another machine: `imp_` and 24 hex digits of
+ * the SHA-256 of the import id, the accounts it names and whether seeds are saved. It has its own label, so it can never equal
+ * the subject of an export-file import; the ids and the seeds flag are read from the bundle's authenticated header, so a carrier
+ * that edits either asks for another proof.
+ */
+export function cloneImportSubject(input: {
+  readonly importId: SecretImportId;
+  readonly accounts: readonly string[];
+  readonly seeds: boolean;
+}): `imp_${string}` {
+  const text = JSON.stringify([
+    'ferretry.import-accounts.clone.v1',
+    input.importId,
+    sorted(input.accounts),
+    input.seeds,
+  ]);
+  return `imp_${createHash('sha256').update(text).digest('hex').slice(0, 24)}`;
+}
+
+/** The words the target's passkey prompt shows: how many accounts, from which machine, with or without seeds. Never a value. */
+export function cloneImportWords(input: {
+  readonly accounts: readonly string[];
+  readonly seeds: boolean;
+  readonly sourceDaemonId: DaemonId;
+}): string {
+  return `Save ${plural(input.accounts.length, 'account', 'accounts')} copied from ${input.sourceDaemonId}, ${input.seeds ? 'with 2FA seeds' : 'without 2FA seeds'}`;
+}

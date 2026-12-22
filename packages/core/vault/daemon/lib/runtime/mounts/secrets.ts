@@ -1,5 +1,6 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import {
+  claimEveryCallerProof,
   ferretOf,
   isFerretCall,
   openLooseningAct,
@@ -22,7 +23,12 @@ import {
   type SecretSummary,
   SecretUseRequestSchema,
 } from '../../../../contract/index.ts';
-import { copyAccountsWords, copyAccountsSubject } from '../../secrets/copy-accounts-subject.ts';
+import {
+  cloneImportSubject,
+  cloneImportWords,
+  copyAccountsSubject,
+  copyAccountsWords,
+} from '../../secrets/copy-accounts-subject.ts';
 import type { SecretCaller } from '../../secrets/resolve.ts';
 import { parseBody } from '../../api/body.ts';
 import { SecretCloneError, type SecretExportService, type SecretImportService } from '../../secrets/clone.ts';
@@ -429,6 +435,37 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       ownerOnly(call, 'file secrets into the store');
       const importId = pathImportId(call);
       const { bundle } = await parseBody(call.request, SecretImportCompleteRequestSchema);
+      // ACCOUNTS AND 2FA SEEDS ARE FILED ONLY WITH THIS MACHINE'S OWN PASSKEY (`import-accounts`, every caller, no exception):
+      // the source's passkey is not evidence here, since anyone can seal a bundle of their own to an offer's public key. It is
+      // claimed BEFORE the import is spent, bound to the import, the accounts the bundle names and the seeds flag, so a refused
+      // or cancelled passkey leaves the import usable until it expires. A copy of secrets alone is unchanged.
+      const pending = bundle.accounts === undefined ? undefined : imports.pending(importId);
+      if (bundle.accounts !== undefined && pending !== undefined) {
+        if (call.governance?.governed !== true)
+          throw new ApiError(
+            403,
+            'filing accounts needs a passkey, which this machine cannot prove: finish the copy from the app on a paired device, where you confirm it with your passkey',
+            'forbidden',
+          );
+        const filing = { accounts: bundle.accounts.ids, seeds: bundle.accounts.seeds };
+        const subject = cloneImportSubject({ importId, ...filing });
+        if (!claimEveryCallerProof(call, STEP_UP_ACTS.importAccounts, subject))
+          return jsonResponse(
+            {
+              error: 'filing these accounts needs a passkey confirmation for exactly this copy, from this device',
+              code: STEP_UP_REQUIRED_CODE,
+              demand: {
+                capability: 'secrets',
+                axis: 'configure',
+                act: 'import-accounts',
+                subject,
+                summary: cloneImportWords({ ...filing, sourceDaemonId: pending.sourceDaemonId }),
+              },
+            } satisfies StepUpRequiredBody,
+            403,
+            { 'Cache-Control': 'no-store' },
+          );
+      }
       try {
         const result = SecretImportResultSchema.parse(await imports.complete(importId, bundle));
         if (result.imported.length > 0) changed();
