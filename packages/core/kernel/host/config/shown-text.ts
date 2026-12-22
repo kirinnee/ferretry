@@ -293,7 +293,7 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
   const meantByCutter = stringsIn(cutterTree);
   const meant = stringsIn(value);
   if (
-    byCutter.size + byAll.size > MAX_SEARCHED_PARTS ||
+    new Set([...byCutter, ...byAll]).size > MAX_SEARCHED_PARTS ||
     [...byCutter].some(part => shown.includes(part) || meantByCutter.includes(part)) ||
     [...byAll].some(part => shown.includes(part) || meant.includes(part))
   )
