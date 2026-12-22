@@ -170,3 +170,12 @@ export async function hiddenFocusStops(tab: Page, stops = 40, footer = '[data-st
   }
   return hidden;
 }
+
+/**
+ * Waits until the page on screen is SETTLED: a step page's main button counts a pointer press only once its page has been on screen for
+ * 500 ms (`use-press-settle.ts`; the frame sets `data-settled` then, with no change a person can see). Every test that presses a stepper
+ * page's main button as soon as it arrives calls this first, never a loose sleep.
+ */
+export async function pageSettled(tab: Page, timeout = 15_000): Promise<void> {
+  await tab.waitForSelector('[data-step-page][data-settled]', { state: 'attached', timeout });
+}

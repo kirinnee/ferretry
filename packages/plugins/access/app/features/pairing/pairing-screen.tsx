@@ -456,6 +456,8 @@ export function PairingScreen({
     <PairingMain stage="browse">
       <StepPageFrame
         page="browse"
+        // Continue only opens the confirm page, so it starts nothing a double press could harm: no settling time on the paste page.
+        settle={false}
         title={first ? 'Connect to your computer' : 'Your daemons'}
         pose={first ? 'wave' : 'sit'}
         line={

@@ -1,6 +1,5 @@
 /**
- * THE SETTLING TIME OF A STEP PAGE'S MAIN BUTTON. Every page of a stepper keeps its main button at the same place, so a second tap meant for the
- * page that was just left lands on the new page's main button ("Continue" then "Connect" on the pairing pages, and the warning between them is
+ * THE SETTLING TIME OF A STEP PAGE'S MAIN BUTTON. Every page of a stepper keeps its main button at the same place, so a second tap meant for the page that was just left lands on the new page's main button ("Continue" then "Connect" on the pairing pages, and the warning between them is
  * never read). A POINTER press (`click.detail > 0`) on the main button therefore counts only once the page has been on screen for
  * `PRESS_SETTLE_MS`, counted from the first painted frame after the page's own content is there (not from the press, not from the mount, and
  * not while the loading cover is up). Nothing is drawn disabled: an early press is simply not taken.
@@ -24,12 +23,14 @@ interface PressSettle {
 
 /**
  * @param page which page this is: a new value starts the time again, the same value (a page drawn again) does not.
+ * @param enabled `false`: the page opted out (its main button starts nothing), so a press is never held.
  * @param covered the page's own content is not on screen yet (a loading cover is up): the time has not started.
  * @param frame the frame's element, and `heading` its title: where the focus goes when the page changes under it.
  */
 export function usePressSettle(
   page: string | undefined,
   covered: boolean,
+  enabled: boolean,
   frame: RefObject<HTMLElement | null>,
   heading: RefObject<HTMLElement | null>,
 ): PressSettle {
@@ -50,19 +51,24 @@ export function usePressSettle(
   }, [page, frame, heading]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `page` is the trigger that starts the time again; the effect does not read it.
   useEffect(() => {
-    open.current = false;
-    if (covered) return;
+    // `data-settled` on the frame says the main button now counts a pointer press (set on the element, no re-render): tests wait for it, a person never sees it.
+    const root = frame.current;
+    open.current = !enabled;
+    root?.toggleAttribute('data-settled', !enabled);
+    if (covered || !enabled) return;
     let settle: ReturnType<typeof setTimeout> | undefined;
     let second = 0;
     const first = requestAnimationFrame(() => {
       second = requestAnimationFrame(() => {
         settle = setTimeout(() => {
           open.current = true;
+          root?.toggleAttribute('data-settled', true);
         }, PRESS_SETTLE_MS);
       });
     });
     const ceiling = setTimeout(() => {
       open.current = true;
+      root?.toggleAttribute('data-settled', true);
     }, PRESS_SETTLE_CEILING_MS);
     return () => {
       cancelAnimationFrame(first);
@@ -70,19 +76,19 @@ export function usePressSettle(
       if (settle !== undefined) clearTimeout(settle);
       clearTimeout(ceiling);
     };
-  }, [page, covered]);
+  }, [page, covered, enabled, frame]);
   const guard = useCallback(
     (onClick: (() => void) | undefined) =>
       onClick === undefined
         ? undefined
         : (event: MouseEvent<HTMLButtonElement>): void => {
-            if (event.detail > 0 && !open.current) {
+            if (enabled && event.detail > 0 && !open.current) {
               event.preventDefault();
               return;
             }
             onClick();
           },
-    [],
+    [enabled],
   );
   return { guard };
 }

@@ -27,7 +27,7 @@ import { mkdir } from 'node:fs/promises';
 import { cpus, loadavg } from 'node:os';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
-import { fullGrid, settled, sharedChromium, visualScene } from '../support/browser/index.ts';
+import { fullGrid, settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 
@@ -187,6 +187,7 @@ const walked: string[] = [];
 
 /** Presses Next and waits for `to` (a page key, or `end`). */
 const next = async (tab: Page, to: string): Promise<void> => {
+  await pageSettled(tab);
   await tab.locator('[data-step-next]').click();
   await reach(tab, to);
 };
@@ -335,10 +336,12 @@ describe('the first run, end to end', () => {
         await tab.locator('details[data-pair-install] summary').click();
         await tab.locator('details[data-pair-install] summary').click();
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origin));
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
         // Confirm asks no machine name.
         expect(await tab.locator('[data-pair-machine-name]').count(), 'Confirm has no machine name field').toBe(0);
+        await pageSettled(tab);
         await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
 
         // ── the setup flow opens on the machine that answered ───────────────────────────────────────────────────────
@@ -430,6 +433,7 @@ describe('the first run, end to end', () => {
           undefined,
           { timeout: loadAware(15_000, IDLE_FRAME_MS) },
         );
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await reach(tab, 'onboarding.sign-in');
 
@@ -447,6 +451,7 @@ describe('the first run, end to end', () => {
           'the open row offers Sign in and Use an API key',
         ).toEqual(['sign-in', 'key']);
         // Next is the one primary and it is refused while a ticked tool has no login: the refusal names the tools and leaves the flow here.
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-flow-commit-error]').innerText(), 'Next refuses with the reason').toContain(
@@ -510,6 +515,7 @@ describe('the first run, end to end', () => {
         expect((await daemonOf(tab, A)).mutations.length, 'a pick and a tick sent nothing').toBe(sent);
         expect(await proposalsOf(tab, A), 'no import proposal before Next').toBe(0);
         // Next runs both imports, then the flow ends (the steps nobody was asked settle at the closing page).
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.waitForFunction(
           id =>
@@ -640,8 +646,10 @@ describe('the first run, end to end', () => {
         await tab.waitForSelector('[data-pairing-stage="browse"]');
         expect(await tab.locator(CHROME).count(), 'the Connect page has no app chrome').toBe(0);
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        await pageSettled(tab);
         await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
         // This machine has no passkey and its first window is open, so the pairing page offers one before it returns.
         await tab.locator('[data-first-passkey-offer]').waitFor();
@@ -804,8 +812,10 @@ describe('the End page of a Pair journey', () => {
       try {
         await tab.goto(`${origin}/pair?theme=studio-${variant.dark ? 'dark' : 'light'}&paused=access`);
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_B, origin));
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.locator('[data-pairing-stage="confirm"]').waitFor();
+        await pageSettled(tab);
         await tab.locator('[data-pairing-stage="confirm"] [data-step-next]').click();
         const offer = tab.locator('[data-first-passkey-offer]');
         if (
@@ -825,6 +835,7 @@ describe('the End page of a Pair journey', () => {
         expect(await tab.locator('[data-flow-end]').count(), 'the End page is drawn').toBe(1);
         expect(await tab.locator('[data-variant="primary"]:visible').count(), 'exactly one primary button').toBe(1);
         expect(await tab.locator('[data-step-footer] [data-variant="primary"]').innerText()).toBe('Open this machine');
+        await pageSettled(tab);
         await tab.locator('[data-step-next]').click();
         await tab.waitForURL(url => url.pathname === `/d/${MACHINE_B.id}`);
         expect(problems).toEqual([]);

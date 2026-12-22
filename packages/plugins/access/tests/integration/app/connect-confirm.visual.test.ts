@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { sceneBuilder, sharedChromium, pageSettled } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
@@ -158,6 +158,7 @@ it('a second press on Continue does not press Connect: the warning stays on scre
       );
       expect(sent, `${label}: nothing was sent`).toBe(0);
       // Never dead: after the settling time the same button connects.
+      await pageSettled(tab);
       await tab.locator('[data-step-next]').click();
       await tab.waitForFunction(
         () => (window as unknown as { __pairScene: { sent: unknown[] } }).__pairScene.sent.length > 0,

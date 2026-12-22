@@ -97,6 +97,12 @@ export interface StepPageFrameProps {
   readonly page?: string;
   /** The page's own content is not on screen yet (a loading cover is up): the main button's settling time has not started. */
   readonly covered?: boolean;
+  /**
+   * The main button's settling time (`use-press-settle.ts`) is ON for every page: a pointer press counts only once the page has been on screen
+   * for 500 ms, because a second tap meant for the page just left would land on a button that installs, imports, connects or creates. `false`
+   * turns it off for a page whose main button starts nothing (the pairing paste page: its Continue only opens the next page).
+   */
+  readonly settle?: boolean;
 }
 
 export function StepPageFrame({
@@ -113,6 +119,7 @@ export function StepPageFrame({
   pose,
   page: pageId,
   covered = false,
+  settle: settleOn = true,
 }: StepPageFrameProps) {
   const locked = next.disabled === true || next.busy === true;
   // The in-button mark keeps its minimum on screen once shown (the same hold as the page loader); it sits in the button, over nothing.
@@ -124,7 +131,7 @@ export function StepPageFrame({
   const footer = useRef<HTMLElement | null>(null);
   useStepFrameMarks(frame, page, footer);
   const heading = useRef<HTMLHeadingElement | null>(null);
-  const settle = usePressSettle(pageId, covered, frame, heading);
+  const settle = usePressSettle(pageId, covered, settleOn, frame, heading);
   return (
     <StepDemoSlotContext.Provider value={slot}>
       <section

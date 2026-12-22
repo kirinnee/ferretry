@@ -15,6 +15,7 @@ import { mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { chatUrl } from './bad-network/chat.ts';
 import { startWorld, type World } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
 
 setDefaultTimeout(600_000);
 
@@ -33,6 +34,7 @@ beforeAll(async () => {
   await page.evaluate(fragment => {
     window.location.hash = fragment;
   }, target.fragment);
+  await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
   await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });

@@ -30,6 +30,7 @@ const page = (options: {
     title={options.title ?? 'Connect this device?'}
     page={options.page}
     covered={options.covered === true}
+    settle={options.settle !== false}
     next={{ label: 'Connect', onClick: options.onNext }}
   >
     <p>body</p>
@@ -58,11 +59,32 @@ describe('the main button settles before a pointer press counts', () => {
     expect(taken).toEqual(['connect']);
   });
 
+  it('a page that opted out (settle=false) is never slowed: a pointer press counts at once', async () => {
+    const taken: string[] = [];
+    mounted = await mount(page({ page: 'plain', settle: false, onNext: () => taken.push('press') }));
+    await tap();
+    expect(taken).toEqual(['press']);
+  });
+
   it('never holds a keyboard or screen-reader activation (detail 0), even at once', async () => {
     const taken: string[] = [];
     mounted = await mount(page({ page: 'confirm', onNext: () => taken.push('connect') }));
     await activate();
     expect(taken).toEqual(['connect']);
+  });
+
+  it('the frame says when it is settled (data-settled, set on the element): not under a cover, yes after the time, at once for a page that opted out', async () => {
+    const onNext = () => undefined;
+    const root = () => must(mounted?.container.querySelector('[data-step-page]'), 'the frame');
+    mounted = await mount(page({ page: 'confirm', covered: true, onNext }));
+    await wait(PRESS_SETTLE_MS + 100);
+    expect(root().hasAttribute('data-settled')).toBe(false);
+    await mounted.render(page({ page: 'confirm', covered: false, onNext }));
+    expect(root().hasAttribute('data-settled')).toBe(false);
+    await wait(PRESS_SETTLE_MS + 200);
+    expect(root().hasAttribute('data-settled')).toBe(true);
+    await mounted.render(page({ page: 'browse', settle: false, onNext }));
+    expect(root().hasAttribute('data-settled')).toBe(true);
   });
 
   it('an ignored press looks like nothing: the button is not disabled, nothing is marked', async () => {
