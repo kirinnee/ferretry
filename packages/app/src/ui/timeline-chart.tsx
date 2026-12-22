@@ -23,6 +23,7 @@ import {
   revealBar,
   CROWDED_FROM,
   crowding,
+  type OverviewBar,
   type TimelineBar,
   type TimelineLane,
   type TimelineWindow,
@@ -34,7 +35,7 @@ import './timeline-chart.css';
 import { useElementWidth } from './timeline-chart-width.ts';
 import { useMotionAllowed } from './use-motion-allowed.ts';
 
-export type { TimelineBar, TimelineLane, TimelineWindow } from './timeline-chart-model.ts';
+export type { OverviewBar, TimelineBar, TimelineLane, TimelineWindow } from './timeline-chart-model.ts';
 export { clampWindow, isWhole, windowOnBar } from './timeline-chart-model.ts';
 
 export interface TimelineChartProps {
@@ -53,6 +54,8 @@ export interface TimelineChartProps {
   readonly minSpan?: number;
   /** Bars of every other group are dimmed. */
   readonly dimGroup?: string | null;
+  /** What the strip over the whole length is drawn from, when that is not the first lane (a chart that draws a finer picture of part of it). */
+  readonly overview?: readonly OverviewBar[];
   /** Say what solid, striped and ✕ mean under the chart (default); a chart that draws none of them leaves it off. */
   readonly legend?: boolean;
   /** The line shown when most bars on screen are too thin to read. */
@@ -89,7 +92,10 @@ export function TimelineChart(props: TimelineChartProps) {
   const lanePx = useElementWidth(area);
 
   const byKey = useMemo(() => new Map(lanes.flatMap(lane => lane.bars.map(bar => [bar.key, bar] as const))), [lanes]);
-  const blocks = useMemo(() => overviewBlocks(lanes[0]?.bars ?? [], length), [lanes, length]);
+  const blocks = useMemo(
+    () => overviewBlocks(props.overview ?? lanes[0]?.bars ?? [], length),
+    [props.overview, lanes, length],
+  );
 
   const remember = useCallback((): void => {
     const last = trail.current.at(-1);
@@ -133,7 +139,9 @@ export function TimelineChart(props: TimelineChartProps) {
   const crowd = useMemo(() => crowding(lanes[0]?.bars ?? [], window, lanePx), [lanes, window, lanePx]);
   const tooMany = crowd.all >= CROWDED_FROM && crowd.thin * 2 > crowd.all;
   const span = windowSpan(window);
-  const ticks = axisTicks(window, lanePx > 0 && lanePx < 420 ? 3 : 6);
+  // As many labels as fit side by side with room between them, judged by the longest the axis will write.
+  const labelPx = Math.max(formatAxis(window.from).length, formatAxis(window.to).length) * 6.6 + 24;
+  const ticks = axisTicks(window, lanePx > 0 ? Math.max(1, Math.min(6, Math.floor(lanePx / labelPx) - 1)) : 6);
 
   const onCursor = useCallback(
     (laneKey: string, bar: TimelineBar): void => {

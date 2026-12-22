@@ -92,3 +92,4 @@ export * from './donut-chart.tsx';
 export * from './link-graph.tsx';
 export * from './radar-chart.tsx';
 export * from './viz-tone.ts';
+export * from './timeline-chart.tsx';

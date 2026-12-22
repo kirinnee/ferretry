@@ -3,7 +3,7 @@ import { useCallback, useMemo } from 'react';
 import type { TimeAnalysis } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
-import { costTimeline, timeLanes } from './time-model.ts';
+import { costTimeline, overviewOf, timeLanes } from './time-model.ts';
 import type { TimeUnit } from './time-model.ts';
 
 /** The narrowest stretch a zoom reaches on the time axis. */
@@ -54,6 +54,8 @@ export function TimeTimeline({
     [unit, startMs, analysis.wallMs, window, zone],
   );
   const isTime = unit === 'time';
+  // The strip is drawn from the last WHOLE read, never from a finer one, so it stays full while the chart is zoomed.
+  const strip = useMemo(() => (isTime ? overviewOf(analysis) : undefined), [isTime, analysis]);
   return (
     <>
       <TimelineChart
@@ -62,6 +64,7 @@ export function TimeTimeline({
         formatSpan={isTime ? formatDuration : usdText}
         lanes={isTime ? time : cost.lanes}
         legend={isTime}
+        {...(strip === undefined ? {} : { overview: strip })}
         length={isTime ? analysis.wallMs : cost.length}
         {...(isTime ? { minSpan: MIN_SPAN_MS } : {})}
         onWindow={next => onWindow(clampWindow(next, isTime ? analysis.wallMs : cost.length, isTime ? MIN_SPAN_MS : 1))}

@@ -5,7 +5,7 @@
  * It never invents a number the daemon did not send: a total the records do not explain is "Nothing recorded", a cost that
  * could not be priced is said so.
  */
-import type { TimelineBar, TimelineLane } from '@ferretry/app/ui';
+import type { OverviewBar, TimelineBar, TimelineLane } from '@ferretry/app/ui';
 import type { TimeAnalysis, TimeBeside, TimeCostParts, TimeKind, TimeSpan, TimeTurn } from '../../../contract/index.ts';
 import { usdText } from '../context/format.ts';
 import { formatDuration } from './format.ts';
@@ -180,10 +180,12 @@ export function durationHeadline(analysis: TimeAnalysis): Headline {
 export function costHeadline(analysis: TimeAnalysis): Headline {
   const { cost, turnsTotal } = analysis;
   const turns = `${String(turnsTotal)} ${turnsTotal === 1 ? 'turn' : 'turns'}`;
-  if (cost.usdMicros === 0 && cost.unpricedCalls > 0)
+  // No amount and a reason: the cost is not known, which is not the same as nothing spent.
+  if (cost.usdMicros === 0 && (cost.why !== undefined || cost.unpricedCalls > 0))
     return {
-      say: 'No price is known for what this ferret used.',
-      sub: cost.why ?? `${String(cost.unpricedCalls)} calls could not be priced.`,
+      say: 'Cost not known.',
+      sub:
+        cost.why ?? `${String(cost.unpricedCalls)} ${cost.unpricedCalls === 1 ? 'call' : 'calls'} could not be priced.`,
     };
   const waits = cost.parts.rebuilt > 0 ? ` ${usdText(cost.parts.rebuilt)} of it was paid because of long waits.` : '';
   const say = `${usdText(cost.usdMicros)} in ${turns}.${waits}`;
@@ -280,6 +282,10 @@ function spanBar(span: TimeSpan | TimeBeside, lane: string, wall: number, clock:
     group: span.kind,
   };
 }
+
+/** The strip over the whole length: only where each span is and how it looks, built from the whole read so it stays full while a finer one is drawn. */
+export const overviewOf = (analysis: TimeAnalysis): readonly OverviewBar[] =>
+  analysis.main.map(span => ({ from: span.from, to: span.to, tone: KIND_TONE[span.kind], striped: span.waiting }));
 
 /** The lanes of the duration timeline: what the ferret was doing, and (only when there are any) what ran beside it. */
 export function timeLanes(analysis: TimeAnalysis, clock: ClockFor['at']): readonly TimelineLane[] {

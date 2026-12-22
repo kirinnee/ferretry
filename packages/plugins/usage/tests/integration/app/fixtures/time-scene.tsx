@@ -2,7 +2,7 @@
  * The browser entry for the Time view over INVENTED data and the REAL panel:
  *
  *   ?scene=normal | big | cost | partial | empty      what the fake daemon answers (big: 1,500 spans and 300 background commands)
- *   &theme=<family>-<mode>   &look=practical|cool   &pane=<px> the width of the side pane the panel sits in
+ *   &theme=<palette>-<mode>  &style=<style> (studio, genz, ...)   &look=practical|cool   &pane=<px> the width of the side pane the panel sits in
  *   &measure=1               instead of the panel, time the bare chart over 1,500 bars and write the numbers into #measure
  */
 import * as React from 'react';
@@ -14,13 +14,58 @@ import type { UsageClient } from '../../../../app/shell.ts';
 import { bigTimeAnalysis, FERRET, timeAnalysis } from '../../../unit/app/support/time-analysis.ts';
 
 const params = new URLSearchParams(window.location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+// The three axes the app publishes on the root (theme/preferences.ts): a style is NOT part of data-theme.
+const [palette = 'studio', mode = 'light'] = (params.get('theme') ?? 'studio-light').split('-');
+Object.assign(document.documentElement.dataset, {
+  style: params.get('style') ?? 'studio',
+  palette,
+  mode,
+  theme: `${palette}-${mode}`,
+});
 const scene = params.get('scene') ?? 'normal';
 const root = document.getElementById('root');
 
 const answer = () => {
   if (scene === 'big') return bigTimeAnalysis();
-  if (scene === 'partial') return timeAnalysis({ status: 'partial', note: 'the first 3 hours were not read' });
+  if (scene === 'ferret')
+    return timeAnalysis({
+      totals: [
+        { kind: 'ferret', waiting: true, ms: 190 * 60_000 },
+        { kind: 'model', waiting: false, ms: 20 * 60_000 },
+      ],
+      wallMs: 210 * 60_000,
+      window: { from: 0, to: 210 * 60_000 },
+      main: [
+        { kind: 'model', waiting: false, from: 0, to: 20 * 60_000, turn: 1 },
+        {
+          kind: 'ferret',
+          waiting: true,
+          from: 20 * 60_000,
+          to: 210 * 60_000,
+          tool: 'Bash',
+          target: 'fy',
+          command: 'ferret',
+        },
+      ],
+      beside: [],
+      besideTotal: 0,
+      longestWaits: [
+        {
+          kind: 'ferret',
+          waiting: true,
+          from: 20 * 60_000,
+          to: 210 * 60_000,
+          tool: 'Bash',
+          target: 'fy',
+          command: 'ferret',
+        },
+      ],
+    });
+  if (scene === 'partial')
+    return timeAnalysis({
+      status: 'partial',
+      note: 'Stopped after 20 s; the next read continues from where this one stopped.',
+    });
   if (scene === 'empty')
     return timeAnalysis({
       startedAt: null,
@@ -34,7 +79,13 @@ const answer = () => {
     });
   return timeAnalysis();
 };
-const client = { call: async () => answer() } as unknown as UsageClient;
+const client = {
+  call: async () => {
+    if (scene === 'loading') return new Promise(() => undefined);
+    if (scene === 'error') throw new Error('The daemon is busy reading another ferret; try again in a moment.');
+    return answer();
+  },
+} as unknown as UsageClient;
 
 const nextFrame = (): Promise<number> => new Promise(resolve => requestAnimationFrame(resolve));
 const stats = (values: number[]) => {

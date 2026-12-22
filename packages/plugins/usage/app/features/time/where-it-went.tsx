@@ -37,7 +37,7 @@ export function WhereItWent({
           format={spell}
           slices={rows.map(row => ({
             key: row.key,
-            label: row.word,
+            label: row.failed > 0 ? `${row.word} (✕ ${String(row.failed)} failed)` : row.word,
             value: row.value,
             share: `${String(row.share)}%`,
             text: spell(row.value),

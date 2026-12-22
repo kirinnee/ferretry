@@ -149,6 +149,9 @@ export function packRows(bars: readonly TimelineBar[]): readonly number[] {
   });
 }
 
+/** What the strip over the whole length needs of a bar: where it is and how it looks. */
+export type OverviewBar = Pick<TimelineBar, 'from' | 'to' | 'tone' | 'striped'>;
+
 /** One block of the strip over the whole length: `x` and `width` are in thousandths of it. */
 export interface OverviewBlock {
   readonly x: number;
@@ -163,7 +166,7 @@ export interface OverviewBlock {
  * The strip over the whole length, in at most about a thousand blocks however many bars there are: neighbours of one
  * look that touch or sit under a thousandth wide are merged, and nothing is drawn narrower than a thousandth.
  */
-export function overviewBlocks(bars: readonly TimelineBar[], length: number): readonly OverviewBlock[] {
+export function overviewBlocks(bars: readonly OverviewBar[], length: number): readonly OverviewBlock[] {
   if (!(length > 0)) return [];
   const blocks: { x: number; end: number; tone: string; striped: boolean; alt: boolean }[] = [];
   for (const bar of bars) {

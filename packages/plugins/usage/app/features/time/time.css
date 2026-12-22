@@ -15,6 +15,9 @@
   margin: var(--gap-md) 0 0;
   color: var(--warn);
 }
+.tm-block {
+  display: block;
+}
 .tm-failed {
   display: block;
   color: var(--err);

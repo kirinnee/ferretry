@@ -74,9 +74,12 @@ describe('usage#0 Time page words and numbers', () => {
       },
     };
     expect(costHeadline(unpriced)).toEqual({
-      say: 'No price is known for what this ferret used.',
+      say: 'Cost not known.',
       sub: 'no rate for this model',
     });
+    // A reason and no amount is never "$0.00 in 0 turns".
+    const reasonOnly = { ...unpriced, turns: [], turnsTotal: 0, cost: { ...unpriced.cost, unpricedCalls: 0 } };
+    expect(costHeadline(reasonOnly).say).toBe('Cost not known.');
     const noWaits = { ...base, cost: { ...base.cost, parts: { ...base.cost.parts, rebuilt: 0 } } };
     expect(costHeadline(noWaits).say).toBe('$3.35 in 4 turns.');
   });

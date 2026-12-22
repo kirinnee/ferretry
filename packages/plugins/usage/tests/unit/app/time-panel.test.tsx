@@ -116,11 +116,9 @@ describe('usage#0 Time page (ferret.side)', () => {
     expect(text(reading.container)).toContain('Reading the transcript…');
     await reading.unmount();
 
-    const partial = await open(() => timeAnalysis({ status: 'partial', note: 'the first 3 hours were not read' }));
-    expect(text(partial.view.container)).toContain(
-      'Only 2 h 5 min of this ferret’s time was read, and only that is counted.',
-    );
-    expect(text(partial.view.container)).toContain('the first 3 hours were not read');
+    const partial = await open(() => timeAnalysis({ status: 'partial', note: 'stopped after 20 s' }));
+    expect(text(partial.view.container)).toContain('Only the first 2 h 5 min were read. The rest is not counted yet.');
+    expect(text(partial.view.container)).toContain('stopped after 20 s');
     expect(text(partial.view.container)).toContain('went on builds');
     await partial.view.unmount();
 
