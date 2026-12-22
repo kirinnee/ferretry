@@ -17,7 +17,8 @@ import {
   type PackCleanUpSuggestion,
 } from '../../../contract/index.ts';
 import { useId, useMemo } from 'react';
-import { absoluteTime, ferretHref, formatElapsedSeconds } from '../../lib/shell-ports.ts';
+import { useFerretLink } from '../../lib/ferret-link.ts';
+import { absoluteTime, formatElapsedSeconds } from '../../lib/shell-ports.ts';
 import { Badge, type BadgeTone, Button, RouteLink } from '../../ui.ts';
 
 const JOB_BADGE: Readonly<Record<PackCleanUpJob['status'], { readonly tone: BadgeTone; readonly label: string }>> = {
@@ -33,10 +34,15 @@ const NOTE_BADGE: Readonly<Record<PackCleanUpNote['kind'], { readonly tone: Badg
   suggestion: { tone: 'accent', label: 'Suggestion' },
 };
 
-function FerretLink({ job }: { readonly job: PackCleanUpJob }) {
+/** The run's ferret, opened through the router (no reload). Nothing is drawn when the shell has no page for it. */
+function FerretLink({ job, daemon }: { readonly job: PackCleanUpJob; readonly daemon: string | undefined }) {
+  const link = useFerretLink(daemon);
+  const to = link.hrefOf(job.ferret);
+  if (to === undefined) return null;
   return (
     <RouteLink
-      to={ferretHref(job.ferret)}
+      to={to}
+      onNavigate={() => link.open(job.ferret)}
       className="inline-flex min-h-[44px] items-center self-start text-ui text-accent underline"
       data-clean-up-ferret=""
     >
@@ -50,8 +56,10 @@ export function CleanUpJobCard({
   job,
   nowMs,
   readError,
+  daemon,
 }: {
   readonly job: PackCleanUpJob;
+  readonly daemon?: string | undefined;
   readonly nowMs: number;
   readonly readError: string | null;
 }) {
@@ -93,7 +101,7 @@ export function CleanUpJobCard({
           Could not read the clean-up just now ({readError}) — trying again.
         </p>
       )}
-      <FerretLink job={job} />
+      <FerretLink daemon={daemon} job={job} />
     </div>
   );
 }

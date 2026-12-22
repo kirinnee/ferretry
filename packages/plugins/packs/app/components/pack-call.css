@@ -254,6 +254,30 @@ li[data-pack-attempt='refused'] .fy-pack-attempt-outcome {
   justify-items: start;
   min-width: 0;
 }
+/* What the page is for, in the middle of the panel when it holds nothing (or nothing working). */
+.fy-helper-empty {
+  color: var(--muted);
+  display: grid;
+  font-size: var(--text-sm);
+  gap: 6px;
+  justify-items: center;
+  justify-self: center;
+  margin: 0;
+  max-inline-size: 34ch;
+  min-width: 0;
+  padding-block: 20px 8px;
+  text-align: center;
+  text-wrap: balance;
+}
+.fy-helper-empty p {
+  margin: 0;
+}
+.fy-helper-empty b {
+  color: var(--fg);
+}
+.fy-helper-empty-icon {
+  color: var(--faint);
+}
 .fy-helper-finished-toggle {
   background: transparent;
   border: 0;
@@ -272,6 +296,7 @@ li[data-pack-attempt='refused'] .fy-pack-attempt-outcome {
    the transcript's and Info's do. */
 @media (pointer: coarse) {
   :root button.fy-helper-link,
+  :root a.fy-helper-link,
   :root button.fy-helper-finished-toggle,
   :root .fy-pack-fold summary {
     min-height: 0;
@@ -279,6 +304,7 @@ li[data-pack-attempt='refused'] .fy-pack-attempt-outcome {
     position: relative;
   }
   :root button.fy-helper-link::after,
+  :root a.fy-helper-link::after,
   :root button.fy-helper-finished-toggle::after,
   :root .fy-pack-fold summary::after {
     content: '';
