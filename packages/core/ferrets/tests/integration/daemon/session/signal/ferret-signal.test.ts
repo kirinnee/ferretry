@@ -55,7 +55,7 @@ const hostOf = (script: Script) => {
       calls.push(`history ${type}`);
       history.push({ type, data });
     },
-    stop: async (_ferret, reason) => void calls.push(`stop ${reason}`),
+    stop: async (_ferret, reason, end) => void calls.push(`stop ${reason} as ${end}`),
   };
   return { host, calls, saved, savedWork, history };
 };
@@ -221,12 +221,13 @@ describe('the evidence a signal leaves', () => {
 });
 
 describe('the signal terminal', () => {
-  test('keeps no final frame of its own and stops the ferret with the reason it was given', async () => {
+  test('keeps no final frame of its own and stops the ferret with the reason and the end cause it was given', async () => {
     const { host, calls } = hostOf({});
     const terminal = new FerretSignalTerminal(host);
     await terminal.snapshot();
-    await terminal.stop(ID, 'the ferret said done');
-    expect(calls).toEqual(['stop the ferret said done']);
+    await terminal.stop(ID, 'the ferret said done', 'completed');
+    await terminal.stop(ID, 'the ferret asked a person', 'stopped');
+    expect(calls).toEqual(['stop the ferret said done as completed', 'stop the ferret asked a person as stopped']);
   });
 });
 
