@@ -200,7 +200,6 @@ wait	packages/plugins/mcp/tests/unit/app/sign-in-sheet.test.tsx
 process	packages/plugins/mcp/tests/unit/catalog/repo.test.ts
 wait	packages/plugins/onboarding/tests/unit/app/agents-page.test.tsx
 wait	packages/plugins/onboarding/tests/unit/app/setup-flow.test.tsx
-wait	packages/plugins/onboarding/tests/unit/app/stepper-view.test.tsx
 server	packages/plugins/proxies/tests/unit/daemon/forwarder-host.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/forwarder.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/upstream.test.ts
