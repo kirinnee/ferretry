@@ -101,6 +101,8 @@ describe('a silent or failing sweep, through the wiring', () => {
     should(await w.keys()).eql([SWEEP_SILENT_REF]);
     should((await w.subsystem.selfWatch()).state).equal('silent');
     should((await w.subsystem.status()).selfWatch?.state).equal('silent');
+    // One owner status answer carries both what is behind (MCP) and Warden's own sweep health.
+    should((await w.subsystem.status()).mcpOutdated).eql([]);
     should(selfWatchFinding(await w.subsystem.selfWatch())?.state).equal('fail');
     await w.run(10 * 60_000);
     should(await w.keys()).eql([SWEEP_SILENT_REF]);
