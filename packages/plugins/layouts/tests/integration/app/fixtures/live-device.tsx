@@ -9,15 +9,15 @@ import type { NavCatalogItem } from '@ferretry/app';
 import { useMemo, useRef, useState } from 'react';
 import { DEFAULT_LAYOUT } from '../../../../contract/index.ts';
 import { LayoutSettings } from '../../../../app/features/layout/layout-settings.tsx';
-import type { LayoutsClient } from '../../../../app/lib/layouts-client.ts';
+import type { LayoutsConnection } from '../../../../app/lib/layouts-connection.ts';
 
 export function LiveDeviceSettings({
-  client,
+  connection,
   navCatalog,
   initial = {},
   live = false,
 }: {
-  readonly client: LayoutsClient;
+  readonly connection: LayoutsConnection;
   readonly navCatalog?: readonly NavCatalogItem[];
   readonly initial?: LayoutOverrides;
   readonly live?: boolean;
@@ -46,5 +46,7 @@ export function LiveDeviceSettings({
       if (live) keep({});
     },
   };
-  return <LayoutSettings client={client} device={device} {...(navCatalog === undefined ? {} : { navCatalog })} />;
+  return (
+    <LayoutSettings connection={connection} device={device} {...(navCatalog === undefined ? {} : { navCatalog })} />
+  );
 }
