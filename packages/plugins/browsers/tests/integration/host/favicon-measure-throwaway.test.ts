@@ -38,6 +38,7 @@ interface Net {
   url: string;
   type?: string;
   frame?: string;
+  loader?: string;
   status?: number;
   mime?: string;
   decoded: number;
@@ -67,8 +68,8 @@ async function measure(address: string): Promise<void> {
   const icons = new SeenIcons(session as unknown as IconSession);
   await icons.attach();
   const net = new Map<string, Net>();
-  recorder.on('Network.requestWillBeSent', ((p: { requestId: string; type?: string; frameId?: string; request: { url: string } }) => {
-    if (!net.has(p.requestId)) net.set(p.requestId, { url: p.request.url, type: p.type, frame: p.frameId, decoded: 0, finished: false });
+  recorder.on('Network.requestWillBeSent', ((p: { requestId: string; type?: string; frameId?: string; loaderId?: string; request: { url: string } }) => {
+    if (!net.has(p.requestId)) net.set(p.requestId, { url: p.request.url, type: p.type, frame: p.frameId, loader: p.loaderId, decoded: 0, finished: false });
   }) as never);
   recorder.on('Network.responseReceived', ((p: { requestId: string; response: { status: number; mimeType: string } }) => {
     const n = net.get(p.requestId);
@@ -112,6 +113,12 @@ async function measure(address: string): Promise<void> {
     out.network = [...net.values()].filter(n => n.type === 'Other' || /favicon|icon|\.ico(\?|$)|\.svg(\?|$)/i.test(n.url) || /icon|svg/.test(n.mime ?? ''))
       .map(n => ({ ...n }));
     const origin = new URL(page.url()).origin;
+    out.seenLoader = icons.loaderId();
+    out.probe = [] as unknown[];
+    for (const n of [...net.values()].filter(n => n.type === 'Other')) {
+      const hit = await icons.read(n.url, icons.loaderId() ?? '').catch(error => ({ error: String(error) }));
+      (out.probe as unknown[]).push({ url: n.url.slice(0, 90), loader: n.loader, status: n.status, mime: n.mime, decoded: n.decoded, finished: n.finished, hit: hit === undefined ? 'undefined' : { tooLarge: (hit as { tooLarge?: boolean }).tooLarge, bytes: (hit as { bytes?: Uint8Array }).bytes?.length, error: (hit as { error?: string }).error } });
+    }
     const fetches: Record<string, unknown>[] = [];
     for (const link of out.links as { href: string }[]) fetches.push(await fetchInfo(link.href));
     fetches.push(await fetchInfo(`${origin}/favicon.ico`));
