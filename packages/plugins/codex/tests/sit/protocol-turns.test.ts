@@ -29,11 +29,11 @@ import type { CodexLink } from '../../contract/link.ts';
 import type { CodexProtocolThread } from '../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
+import { binary, skipSit } from '../support/sit-binary.ts';
 
-const binary = process.env.CODEX_SIT_BINARY;
 const q = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
-test.skipIf(binary === undefined)(
+test.skipIf(skipSit)(
   'M15: stale idle never steers another client’s gated turn; stale busy drains its exact item as a new turn',
   async () => {
     if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name the pinned release');

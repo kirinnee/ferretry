@@ -38,6 +38,12 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+.fy-work-list__item > .kt-badge {
+  flex: none;
+}
+.fy-work-list__item > span:last-child {
+  min-width: 0;
+}
 .fy-work-list__item[data-current] {
   color: var(--fg);
   font-weight: var(--weight-medium);

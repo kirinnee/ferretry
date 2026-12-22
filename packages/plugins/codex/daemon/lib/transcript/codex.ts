@@ -107,6 +107,51 @@ function isCodexToolOutput(itemType: string): boolean {
   }
 }
 
+const absent = (value: unknown): boolean =>
+  value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+
+/**
+ * A reasoning item that carries only the provider's encrypted thought. Codex writes one for almost every step
+ * (`{summary: [], content: null, encrypted_content}`): there is nothing to show and nothing is missing. A summary or content
+ * that is there and holds no text is still a broken record.
+ */
+const isSealedReasoning = (payload: Record<string, unknown>): boolean =>
+  absent(payload.summary) &&
+  absent(payload.content) &&
+  (transcriptString(payload.encrypted_content)?.trim() ?? '') !== '';
+
+/**
+ * Items Codex writes for itself, in the shape it writes them: the tools it offered the model, and a changed reasoning effort
+ * (the next `turn_context` states it too). Neither is something said or done in the conversation, so neither is a gap.
+ */
+const isCodexBookkeeping = (itemType: string, payload: Record<string, unknown>): boolean =>
+  (itemType === 'additional_tools' && Array.isArray(payload.tools)) ||
+  (itemType === 'configuration_update' && transcriptObject(payload.reasoning) !== undefined);
+
+/** What stands where Codex sealed the words one of its sub-agents sent another: they exist, and nobody but Codex can read them. */
+const SEALED_WORDS = '[encrypted by Codex]';
+
+/**
+ * The words of one message between Codex's own sub-agents: its readable header (what kind, which task, who sent it) and its payload,
+ * or {@link SEALED_WORDS} in the payload's place. `undefined` when a block is of a kind this does not know, or none holds a word.
+ */
+function codexAgentMessage(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const parts: string[] = [];
+  for (const value of content) {
+    const block = transcriptObject(value);
+    const words =
+      block?.type === 'input_text'
+        ? block.text
+        : block?.type === 'encrypted_content'
+          ? block.encrypted_content
+          : undefined;
+    if (typeof words !== 'string') return undefined;
+    if (words.trim() !== '') parts.push(block?.type === 'encrypted_content' ? SEALED_WORDS : words.trimEnd());
+  }
+  return parts.length === 0 ? undefined : parts.join('\n');
+}
+
 function codexToolFailed(payload: Record<string, unknown>): boolean {
   const status = transcriptString(payload.status)?.toLowerCase();
   return (
@@ -511,7 +556,10 @@ export class CodexTranscriptParser {
       return { events, issues, recognized: true };
     }
 
+    if (isCodexBookkeeping(itemType, payload)) return { events, issues, recognized: true };
+
     if (itemType === 'reasoning') {
+      if (isSealedReasoning(payload)) return { events, issues, recognized: true };
       const summary = Array.isArray(payload.summary) ? payload.summary : [];
       const content = Array.isArray(payload.content) ? payload.content : [];
       const text = transcriptText([...summary, ...content]);
@@ -535,6 +583,15 @@ export class CodexTranscriptParser {
         });
       }
       return { events, issues, recognized: true };
+    }
+
+    if (itemType === 'agent_message') {
+      const text = codexAgentMessage(payload.content);
+      // Said to or by another agent, never by the person nor as this agent's answer: `developer`, which every reader of either skips.
+      if (text !== undefined) {
+        events.push({ ...codexMetadata(record, payload, 'developer', context), kind: 'message', text });
+        return { events, issues, recognized: true };
+      }
     }
 
     if (isCodexToolCall(itemType)) {
