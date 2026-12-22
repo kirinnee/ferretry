@@ -39,10 +39,11 @@ export function agentControlSave(config: AgentControlSaveConfig): (request: ApiR
         'config_conflict',
       );
     if (outcome.kind === 'refused') {
-      const said = outcome.issues.map(issue => issue.message).join('; ');
+      // The same count sentence as PUT /v1/config/file: the file's own words (a ferret wrote them) never reach a person's screen.
+      const count = outcome.issues.length;
       throw new ApiError(
         422,
-        `limits.yaml does not check${said === '' ? '' : ` (${said})`}; nothing was written`,
+        `limits.yaml does not check (${String(count)} ${count === 1 ? 'problem' : 'problems'}); nothing was written`,
         'config_invalid',
       );
     }

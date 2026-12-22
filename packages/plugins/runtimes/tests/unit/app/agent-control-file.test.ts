@@ -109,9 +109,13 @@ describe('"What agents may control" is saved one switch at a time, from what is 
     const waiting = await readAgentControl(
       scripted({ 'GET /v1/config/file': file('agentControl:\n  terminals: false\n', 'pending') }),
     );
-    expect(waiting).toEqual({ onDisk: { ...EFFECT, terminals: false }, waiting: true });
+    expect(waiting).toEqual({ onDisk: { ...EFFECT, terminals: false }, waiting: true, invalid: false });
     const broken = await readAgentControl(scripted({ 'GET /v1/config/file': file('agentControl: nope\n', 'ok') }));
-    expect(broken).toEqual({ onDisk: null, waiting: false });
+    expect(broken).toEqual({ onDisk: null, waiting: false, invalid: false });
+    const invalid = await readAgentControl(
+      scripted({ 'GET /v1/config/file': file('agentControl:\n  terminals: false\nnope: 1\n', 'invalid') }),
+    );
+    expect(invalid).toEqual({ onDisk: { ...EFFECT, terminals: false }, waiting: false, invalid: true });
   });
 
   test('Agent permissions: a mode that waits or sits in a file with a problem is never "applied" (the text-based saver)', async () => {

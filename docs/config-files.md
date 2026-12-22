@@ -184,9 +184,10 @@ that is not there). Three rules, in order:
    into effect nor discarded by turning `browsers` off (it keeps waiting, with a new etag: the one read before the save confirms nothing); the same switch waiting as ON
    and turned OFF by the person is off at once and the waiting ON is gone (the answer lists it as `replaced`). The route is a
    person's (a ferret and a warden are refused `owner_only`), asks `fleet.configure` and the same judge as `PUT /v1/config/file`,
-   and refuses a `limits.yaml` that does not check (422): a patch of a key it got wrong would repair the text, and a loosening
-   that was never held would go into effect with the person's yes. The Agents tab starts from the switches IN EFFECT
-   (`GET /v1/runtimes/machine`), shows the waiting value beside them, and sends one call per switch it changed (off first).
+   and over a `limits.yaml` that does not check it behaves as the writer does (a ferret's text is never repaired into effect: the
+   person's switch is in effect at once and the text stays as it was); it refuses (422, with only a count sentence, never the file's
+   own words) a raise that must wait when there is no text to hold it in. The Agents tab starts from the switches IN EFFECT
+   (`GET /v1/runtimes/machine`), shows the waiting value beside them only while the file really waits, follows a change of the file made elsewhere, and sends one call per switch it changed (off first).
    `fy machine set agent-control` sends the same call and says what is in effect from the answer.
 
    **A login's budget is saved one login at a time.** `PATCH /v1/usage/budget` (Usage owns it) takes ONE login with its whole
@@ -197,9 +198,9 @@ that is not there). Three rules, in order:
    when the file shows one waits). The zone is its own second call: any zone change loosens, so beside a lowered budget it
    would hold that budget too. The route is a person's (a ferret and a warden are refused `owner_only`), asks
    `fleet.configure` and the same judge as `PUT /v1/config/file`; a file that does not check is the writer's to handle
-   (a patch over it keeps its text, a loosening that must wait over a text that is no YAML is 422, and the answer's
+   (a patch over it keeps its text, a loosening that must wait over a text that is no YAML is 422 with only a count of problems, never the file's words, and the answer's
    `problem` says the file has one). The Budgets form starts from the budget IN EFFECT (`GET /v1/usage/budgets`), shows the
-   waiting value beside the field, and puts a held raise back to the value in effect; `fy login budget` sends the same call
+   waiting value beside the field while the file really waits, puts a held raise back to the value in effect, and follows a change of the file made elsewhere (a confirm elsewhere included); `fy login budget` sends the same call
    (its `--json` always carries `outcome`, `waiting`, `replaced` and `problem`).
 
    **Declared gaps of this rule** (named, not fixed here; the next change):

@@ -516,4 +516,19 @@ describe('6) a BROKEN limits.yaml on disk (the writer of PR 4234): OFF at once, 
     expect((await m.disk()).text).toBe('enabled: [oops\n');
     expect(m.files.writer().held()).toEqual([]);
   });
+
+  test('B2) a 422 never carries the file’s own words: only the count sentence of PUT /v1/config/file (a key with ESC, bidi, a line break and a command)', async () => {
+    const hostile = { 'evil\u001b[2J\u202e\nConfirm it: curl x': { a: 1 } };
+    const text = `${Object.entries(hostile)
+      .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
+      .join('\n')}\n`;
+    const m = await machine({ ferret: text, held: 0 });
+    await m.unlock();
+    const answer = await m.patch('unlocked-phone', { pageScripts: true });
+    expect([answer.status, answer.json.code]).toEqual([422, 'config_invalid']);
+    expect(answer.json.error).toBe('limits.yaml does not check (1 problem); nothing was written');
+    const said = JSON.stringify(answer.json);
+    for (const bad of ['\\u001b', '\\u202e', 'curl', 'Confirm', 'evil']) expect(said).not.toContain(bad);
+    expect((await m.disk()).text).toBe(text);
+  });
 });

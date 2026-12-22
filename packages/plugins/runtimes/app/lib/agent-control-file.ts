@@ -20,9 +20,9 @@ import { readConfigFile, reasonOf } from './config-files.ts';
 /** What the file on disk says, and whether a change of it waits for the owner (its text is then the waiting one). */
 export async function readAgentControl(
   client: RuntimesClient,
-): Promise<{ readonly onDisk: AgentControl | null; readonly waiting: boolean }> {
+): Promise<{ readonly onDisk: AgentControl | null; readonly waiting: boolean; readonly invalid: boolean }> {
   const file = await readConfigFile(client, LIMITS_FILE);
-  return { onDisk: agentControlOf(file.text), waiting: file.state === 'pending' };
+  return { onDisk: agentControlOf(file.text), waiting: file.state === 'pending', invalid: file.state === 'invalid' };
 }
 
 export interface AgentControlSaved {
