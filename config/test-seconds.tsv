@@ -5198,7 +5198,6 @@ unit	0.002	packages/plugins/usage/tests/unit/budget/meter.test.ts
 unit	0.003	packages/plugins/usage/tests/unit/budget/period.test.ts
 unit	0.013	packages/plugins/usage/tests/unit/budget/service.test.ts
 unit	0.001	packages/plugins/usage/tests/unit/budget/state.test.ts
-unit	0.260	packages/plugins/usage/tests/unit/cli/budget-bounds.test.ts
 unit	0.002	packages/plugins/usage/tests/unit/cli/budget.test.ts
 unit	0.001	packages/plugins/usage/tests/unit/cli/profile.test.ts
 unit	0.002	packages/plugins/usage/tests/unit/cli/render.test.ts
