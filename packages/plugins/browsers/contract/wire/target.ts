@@ -20,6 +20,46 @@ export const BROWSER_MIN_HEIGHT = 240;
 export const BROWSER_MAX_WIDTH = 1_920;
 export const BROWSER_MAX_HEIGHT = 1_200;
 
+/**
+ * HOW SHARP A PAGE IS DRAWN: the device pixel ratio a watching screen asks for. It changes only the PIXELS of the frames
+ * and what the page reports as `devicePixelRatio`; every size a caller sees (viewport, input coordinates, element boxes,
+ * agent screenshots) stays in CSS pixels. Absent means 1, so a caller that never heard of it, the CLI included, is unchanged.
+ */
+export const BROWSER_MIN_SCALE = 1;
+export const BROWSER_MAX_SCALE = 3;
+/** Scales move in quarters, so one byte (`scale * 4`) carries it on the frame envelope and nothing needs a float compare. */
+export const BROWSER_SCALE_STEP = 0.25;
+/**
+ * The most pixels one frame may hold (`width * height * scale^2`), decided ONCE here for every caller. Why this number: measured
+ * on a server at 390x700, a text page scrolling steadily gave 59 KB frames at 60 fps and 1.0 CPU cores at scale 1 (0.27 million
+ * pixels), 148 KB at 15 fps and 1.2 cores at scale 2 (1.09 million), and 261 KB at 11 fps and 1.4 cores at scale 3 (2.46 million).
+ * A frame is cut into relay records of 48 KB, so the cap holds one frame to about 5 of them. The largest viewport
+ * (1920x1200, 2.3 million at scale 1) therefore has no room to sharpen and is drawn at 1; a smaller one is lowered in quarters.
+ */
+export const BROWSER_MAX_RENDERED_PIXELS = 2_600_000;
+
+/**
+ * The scale a page is really drawn at: the one asked for, held to 1..3 and lowered — never refused — until the frame fits
+ * {@link BROWSER_MAX_RENDERED_PIXELS}, and until it makes WHOLE device pixels (width and height times the scale are integers): a picture
+ * of a fractional size would be shown a fraction of a pixel off the box the page was given, which a swap between a soft and a sharp
+ * picture would show as a jump. A viewport that is already over the cap at scale 1 is drawn at 1: the floor wins.
+ */
+export function cappedBrowserScale(width: number, height: number, scale: number | undefined): number {
+  const asked = Math.min(BROWSER_MAX_SCALE, Math.max(BROWSER_MIN_SCALE, scale ?? BROWSER_MIN_SCALE));
+  const room = Math.sqrt(BROWSER_MAX_RENDERED_PIXELS / (Math.max(1, width) * Math.max(1, height)));
+  let fitted = Math.floor(Math.min(asked, room) / BROWSER_SCALE_STEP) * BROWSER_SCALE_STEP;
+  while (fitted > BROWSER_MIN_SCALE && !(Number.isInteger(width * fitted) && Number.isInteger(height * fitted)))
+    fitted -= BROWSER_SCALE_STEP;
+  return Math.max(BROWSER_MIN_SCALE, fitted);
+}
+
+/** A scale on the wire: 1 to 3, in quarters. A value over the pixel cap is accepted and lowered by {@link cappedBrowserScale}. */
+export const BrowserScaleSchema = z
+  .number()
+  .min(BROWSER_MIN_SCALE)
+  .max(BROWSER_MAX_SCALE)
+  .multipleOf(BROWSER_SCALE_STEP);
+
 /** A ref as a snapshot writes it: `e12`, or `f1e3` inside a frame. */
 export const BROWSER_REF_PATTERN = /^(?:f\d{1,6})?e\d{1,7}$/u;
 /** The furthest a point may be from the viewport's top-left corner, either way. */

@@ -46,8 +46,10 @@ const NOW = Date.parse('2026-11-27T12:00:00.000Z');
 const nameOf = (id: string, day = '2026/11/27') =>
   `sessions/${day}/rollout-${day.replaceAll('/', '-')}T09-00-00-${id}.jsonl`;
 const INTO = { folder: '/work/forked-worktree' };
+/** The rollouts one fork walk may open in the cap test: the product's own cap is 4,000, injected small so no thousands of files are written. */
+const WALK_CAP = 40;
 
-async function world(pooled = true, hasPool = true) {
+async function world(pooled = true, hasPool = true, maxRollouts?: number) {
   const parent = await mkdtemp(join(tmpdir(), 'ferretry-codex-fork-'));
   parents.push(parent);
   const home = join(parent, 'fy');
@@ -112,7 +114,7 @@ async function world(pooled = true, hasPool = true) {
       sleep: async () => undefined,
     },
   } as unknown as KernelPorts;
-  const rollouts = new CodexRollouts(kernel, async () => undefined);
+  const rollouts = new CodexRollouts(kernel, async () => undefined, undefined, undefined, maxRollouts);
   const specOf = (ferret: string): LaunchSpec =>
     ({ ferret: ferret as FerretId, home: agent(ferret) as FencedPath }) as LaunchSpec;
   for (const ferret of pooled ? ['f1', 'f2'] : []) {
@@ -316,27 +318,23 @@ describe('forking a Codex conversation', () => {
   });
 
   test('MUST 3: a home holding more rollouts than one walk may open proves nothing for a fork, and writes nothing', async () => {
-    const w = await world();
+    const w = await world(true, true, WALK_CAP);
     await w.source(marker => conversation(A, marker, 2));
     // The same conversation forks while the walk can see every rollout.
     await expect(w.rollouts.fork('f1' as FerretId, { turn: 1 }, INTO)).resolves.toBeDefined();
     const day = w.pool('sessions/2026/11/27');
     await mkdir(day, { recursive: true });
-    // More than the walk's 4,000-rollout allowance of other conversations, none of them this ferret's (no correlation marker); only the cap makes the walk incomplete.
-    const others = Array.from({ length: 4_001 }, (_, index) => index);
-    for (let from = 0; from < others.length; from += 250)
-      await Promise.all(
-        others.slice(from, from + 250).map(async index => {
-          const id = `019fab95-0000-7000-8000-${String(index).padStart(12, '0')}`;
-          await writeFile(join(day, `rollout-2026-11-27T09-00-00-${id}.jsonl`), header(id, '/somewhere/else'));
-        }),
-      );
+    // More other conversations than the walk's allowance (the product's is 4,000; this walk is given a small one), none of them this ferret's (no correlation marker); only the cap makes the walk incomplete.
+    for (let index = 0; index <= WALK_CAP; index += 1) {
+      const id = `019fab95-0000-7000-8000-${String(index).padStart(12, '0')}`;
+      await writeFile(join(day, `rollout-2026-11-27T09-00-00-${id}.jsonl`), header(id, '/somewhere/else'));
+    }
     const before = await w.everything();
 
     await expect(w.rollouts.fork('f1' as FerretId, { turn: 1 }, INTO)).rejects.toThrow(/nothing to fork/u);
 
     expect(await w.everything()).toEqual(before);
-  }, 600_000);
+  });
 
   test('a Codex with no shared history cannot hold a fork: it refuses and writes nothing', async () => {
     const w = await world(false, false);

@@ -8,6 +8,8 @@ import {
   WINDOW_CLOSED_SENTENCE,
 } from '../../../../app/features/shared/shared-model.ts';
 import {
+  ENDED_ACCESS_SENTENCE,
+  endedAccessInstalledLine,
   cardState,
   registryBlock,
   createPasskeyFor,
@@ -253,5 +255,12 @@ describe('the sentences of an invite for a named person', () => {
       noPasskeyHere(hidden, INVITE_SENDER),
     ])
       expect(plainSentence(sentence)).not.toContain('\u202E');
+  });
+});
+
+describe('the sentence when the publisher ended access', () => {
+  it('says it once, and names the copy it is about', () => {
+    expect(ENDED_ACCESS_SENTENCE).toBe('The publisher ended your access. No more updates.');
+    expect(endedAccessInstalledLine('pdf-tools')).toBe('pdf-tools: The publisher ended your access. No more updates.');
   });
 });

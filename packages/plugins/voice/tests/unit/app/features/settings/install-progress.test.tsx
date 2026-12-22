@@ -13,6 +13,9 @@ import { VoiceModeSettings } from '../../../../../app/features/settings/voice-mo
 import { LiveVoiceSettingsStore } from '../../../../../app/lib/voice-chat/live-settings.ts';
 import { daemonConnection } from '../../../../../app/shell-voice.ts';
 import { interact, type Mounted, mount } from '../../../../support/app/dom.ts';
+import { pageClock } from '../../../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -21,7 +24,7 @@ afterEach(async () => {
 });
 
 const daemon = daemonConnection({ daemonId: 'daemon-a', baseUrl: 'http://127.0.0.1:1', deviceId: 'token-a' });
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const wait = (ms: number): Promise<void> => clockWait(ms);
 
 type Read = Record<string, unknown> | Error;
 const installing = { state: 'installing', sizeBytes: 100_000_000, doneBytes: 50_000_000 };

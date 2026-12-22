@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// Quick's `scripts` part and Static's `guards` part (scripts/ci/quick-part.sh) split the repository-tooling tests by
+// Quick's `scripts` parts (scripts-1 .. scripts-N in config/test-groups.json, dealt by measured seconds) and Static's `guards` part (scripts/ci/quick-part.sh) split the repository-tooling tests by
 // config/static-tests.txt. Neither may drop a test: together they run every file Bun would collect under scripts/,
 // and no file runs in both. A list naming a file that does not exist, or naming nothing, fails both parts.
 const ROOT = join(import.meta.dir, '..', '..');
@@ -13,7 +13,7 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-const list = (part: 'scripts' | 'guards', cwd = ROOT) => {
+const list = (part: string, cwd = ROOT) => {
   const result = spawnSync('bash', [PART, part], {
     cwd,
     encoding: 'utf8',
@@ -27,8 +27,17 @@ const collected = (): string[] =>
     .filter(path => !path.includes('node_modules/'))
     .sort();
 
-test('the two parts cover every scripts test exactly once', () => {
-  const scripts = list('scripts');
+const scriptsParts = (
+  JSON.parse(readFileSync(join(ROOT, 'config/test-groups.json'), 'utf8')) as { scripts: { name: string }[] }
+).scripts.map(part => part.name);
+
+test('the scripts parts and the guards part cover every scripts test exactly once', () => {
+  const dealt = scriptsParts.map(part => list(part));
+  for (const part of dealt) expect(part.status).toBe(0);
+  for (const part of dealt) expect(part.files.length).toBeGreaterThan(0);
+  const all = dealt.flatMap(part => part.files);
+  expect(new Set(all).size).toBe(all.length); // no test in two parts
+  const scripts = { status: 0, files: all };
   const guards = list('guards');
   expect(scripts.status).toBe(0);
   expect(guards.status).toBe(0);
@@ -46,7 +55,7 @@ test('a static list naming a missing file, or naming nothing, fails both parts',
     writeFileSync(join(root, 'scripts/gen/tests/kept.test.ts'), '');
     writeFileSync(join(root, 'config/static-tests.txt'), text);
     copyFileSync(PART, join(root, 'quick-part.sh'));
-    for (const part of ['scripts', 'guards'] as const) {
+    for (const part of ['scripts-1', 'guards'] as const) {
       const result = spawnSync('bash', ['quick-part.sh', part], {
         cwd: root,
         encoding: 'utf8',

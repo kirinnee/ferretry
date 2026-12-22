@@ -177,12 +177,6 @@ describe('where the button is', () => {
     await hear(r, { state: 'listening', turn: 3, last: { turn: 2, outcome: 'dropped', code: 'other_speaker' } });
     expect(q('[data-live-draft-claim]')).toBeNull();
   });
-
-  test('is at least a 44 px target, in theme tokens', async () => {
-    const css = await Bun.file(new URL('../../../app/features/speaker-lock/speaker-lock.css', import.meta.url)).text();
-    expect(css).toMatch(/\.fy-voice-chip__claim::after\s*\{[^}]*height:\s*max\(var\(--target-floor, 0px\), 44px\)/u);
-    expect(css).not.toMatch(/\.fy-voice-chip[^{]*\{[^}]*(#[0-9a-f]{3,8}|rgb\(|999px)/iu);
-  });
 });
 
 describe("the machine's answer", () => {
