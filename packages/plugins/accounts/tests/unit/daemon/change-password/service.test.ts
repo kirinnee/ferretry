@@ -46,6 +46,29 @@ describe('a ferret asks', () => {
     should(named.service.cards()[0]?.host).equal('b.example.com');
   });
 
+  it('should never offer an SSH key account or a Git account for a website password change', async () => {
+    // An SSH key account is refused even if it somehow carried a password and a website sign-in; the ferret and the owner both.
+    const ssh = world({ list: listing([account({ kind: 'ssh-key', label: 'Deploy key' })]) });
+    const asked = await ssh.service.ask('f', 'Deploy key');
+    should(asked.status === 'stopped' && asked.why).match(/SSH key/u);
+    const started = await ssh.service.start('f', 'Deploy key');
+    should(started.status === 'stopped' && started.why).match(/SSH key/u);
+    should(ssh.raised).have.length(0);
+    should(ssh.service.cards()).have.length(0);
+    // A Git account is not in the account list at all (it lives in Git accounts), so naming one finds nothing to change.
+    const git = world();
+    for (const named of ['GitHub · octo', 'octo', 'git-accounts']) {
+      const answer = await git.service.ask('f', named);
+      should(answer.status === 'stopped' && answer.why).match(/No account like that/u);
+      should((await git.service.start('f', named)).status).equal('stopped');
+    }
+    should(git.raised).have.length(0);
+    // A login account stays eligible.
+    should((await world({ list: listing([account({ kind: 'login' })]) }).service.ask('f', 'GitHub work')).status).equal(
+      'waiting',
+    );
+  });
+
   it('should be capped, and say so', async () => {
     const answer = await world({ cap: false }).service.ask('f', 'GitHub work');
     should(answer.status === 'stopped' && answer.why).match(/10 times/u);
