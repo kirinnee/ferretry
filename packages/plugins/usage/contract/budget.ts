@@ -9,14 +9,25 @@
 import {
   type Budget,
   BUDGET_PERIODS,
+  budgetAmountWords,
   budgetCannotBeJudged,
+  budgetIsFloor,
   type BudgetLimit,
   BudgetLimitSchema,
   BudgetSchema,
 } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
 
-export { type Budget, BUDGET_PERIODS, type BudgetLimit, BudgetLimitSchema, BudgetSchema, budgetCannotBeJudged };
+export {
+  type Budget,
+  BUDGET_PERIODS,
+  type BudgetLimit,
+  BudgetLimitSchema,
+  BudgetSchema,
+  budgetAmountWords,
+  budgetCannotBeJudged,
+  budgetIsFloor,
+};
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
 /** Whether `zone` is an IANA time zone this runtime knows. */
@@ -165,10 +176,6 @@ export interface Pause {
 
 /** `$41.20` — two decimals, as a bill reads. */
 export const usdWords = (amount: number): string => `$${amount.toFixed(2)}`;
-
-/** What a limit says when some requests have no price: the amount is at least that, never exactly it. */
-export const budgetFloorWords = (unpriced: number): string =>
-  `at least, ${String(unpriced)} ${unpriced === 1 ? 'request has' : 'requests have'} no price`;
 
 /** `Sat 00:00 (America/Los_Angeles)` — a reset time in the zone the budget is counted in. */
 export function budgetResetWords(resetsAtMs: number, zone: string): string {

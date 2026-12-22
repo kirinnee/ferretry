@@ -5,7 +5,7 @@
  * It is said as text plus a stable reference: Usage raises it as ONE Asks notice under that reference (a ping) and publishes
  * it as an event (`usage.budget-reached`), which the Warden hears to tell each stopped ferret's lead.
  */
-import { budgetFloorWords, budgetResetWords, usdWords } from '../../../contract/index.ts';
+import { budgetAmountWords, budgetIsFloor, budgetResetWords, usdWords } from '../../../contract/index.ts';
 import type { BudgetNotice } from './service.ts';
 
 /** One reference per login per period start, so the notice never repeats. */
@@ -25,9 +25,9 @@ export interface BudgetNoticeText {
 /** The notice for `notice`, in the words of `cli` (the binary's name) on `machine`. */
 export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: string): BudgetNoticeText {
   const span = notice.period === 'daily' ? 'today' : 'this week';
-  const floor =
-    notice.unpriced === undefined ? '' : ` (${budgetFloorWords(notice.unpriced)}, so it spent more than that)`;
-  const spent = `${usdWords(notice.spentUsd)}${floor} ${span} on ${machine}, past its ${usdWords(notice.hardUsd)} hard limit`;
+  const floor = budgetIsFloor(notice);
+  const lateWords = floor ? ' Some use is not counted, so the hard limit may have acted late.' : '';
+  const spent = `${budgetAmountWords(usdWords(notice.spentUsd), floor)} ${span} on ${machine}, past its ${usdWords(notice.hardUsd)} hard limit`;
   const relocated = notice.relocated ?? [];
   const ran = [
     ...(notice.stopped.length === 0
@@ -56,7 +56,7 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
     resets: reset,
     summary: `${notice.login} spent ${spent}.`,
     body: [
-      `Login "${notice.login}" spent ${spent}. ${stoppedWords}`,
+      `Login "${notice.login}" spent ${spent}.${lateWords} ${stoppedWords}`,
       ...failedWords,
       `The budget resets ${reset}.`,
       next,

@@ -149,31 +149,37 @@ interface Spec {
   readonly format: 'claude' | 'codex';
   readonly records: readonly object[];
   readonly state: 'working' | 'stopped';
+  /** The login it runs on now (default `work`, the budgeted one). */
+  readonly login?: string;
 }
 
 /** The daemon as wired, with the ferrets of `specs` on the login `work`, budgeted at $10 soft and $20 hard a day. */
 async function boot(specs: readonly Spec[]) {
   const fake = new FakeFerrets();
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
-  for (const spec of specs) {
-    const id = ferretId(spec.id);
-    const bytes = new TextEncoder().encode(`${spec.records.map(record => JSON.stringify(record)).join('\n')}\n`);
-    handles.set(id, {
+  /** The transcript a ferret's harness hands out: `records` as one JSON object per line. */
+  const transcriptOf = (spec: Spec, records: readonly object[], mtimeMs: number): HarnessTranscriptBytes => {
+    const bytes = new TextEncoder().encode(`${records.map(record => JSON.stringify(record)).join('\n')}\n`);
+    return {
       format: spec.format,
       file: `invented-file-${spec.id}`,
       size: bytes.length,
-      mtimeMs: 1,
+      mtimeMs,
       ownerCreatedAt: stamp(0),
       read: async (offset, length) => bytes.slice(offset, offset + length),
-      stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
+      stat: async () => ({ size: bytes.length, mtimeMs }),
       close: async () => undefined,
-    });
+    };
+  };
+  for (const spec of specs) {
+    const id = ferretId(spec.id);
+    handles.set(id, transcriptOf(spec, spec.records, 1));
     fake.add({
       id,
       name: spec.id,
       harness: spec.format === 'codex' ? 'codex' : 'claude-code',
       state: spec.state,
-      login: 'work',
+      login: spec.login ?? 'work',
       createdAt: stamp(0),
       stateAt: stamp(50),
     });
@@ -215,9 +221,14 @@ async function boot(specs: readonly Spec[]) {
     }
     return last;
   };
+  /** Replace a ferret's transcript on disk (a cut, a shortened one, a new conversation). */
+  const rewrite = (id: string, records: readonly object[]): void => {
+    const spec = specs.find(candidate => candidate.id === id);
+    if (spec !== undefined) handles.set(ferretId(id), transcriptOf(spec, records, 2));
+  };
   const reached = () =>
     h.published.filter(entry => entry.event === 'usage.budget-reached').map(entry => entry.payload as { body: string });
-  return { h, fake, settle, standing, reached };
+  return { h, fake, settle, standing, reached, rewrite };
 }
 
 test('Claude past its HARD limit: the running ferret is stopped, the finished one still counts', async () => {
@@ -336,6 +347,70 @@ test('when MOST requests have no price the budget view says so, with the count, 
     expect(standing?.budget.unpriced).toBe(3);
     expect(standing?.budget.requests).toBe(3);
     expect(w.fake.stops).toEqual([]);
+  } finally {
+    await w.h.stop();
+  }
+});
+
+test('a ferret the reader has not read yet makes the login PARTIAL, so the first answer after a boot is never calm', async () => {
+  // Arrange: one request ($9.15) the reader has not read when the first tick looks.
+  const w = await boot([{ id: 'running', format: 'claude', records: claudeFile(1), state: 'working' }]);
+  try {
+    // Act
+    await w.h.runJob('usage-budget');
+    const first = await w.standing();
+    const whole = await w.settle();
+
+    // Assert: the first answer says it is a floor; once read it is whole and counts the request.
+    expect(first?.budget.partial).toBe(true);
+    expect(whole?.budget.partial).not.toBe(true);
+    expect(whole?.budget.daily?.spentUsd).toBeCloseTo(CLAUDE_REQUEST_USD, 2);
+  } finally {
+    await w.h.stop();
+  }
+});
+
+test('a transcript cut after it was counted lowers nothing, and the pause it earned stays', async () => {
+  // Arrange: two requests ($18.30, past the $10 soft limit), counted whole.
+  const w = await boot([{ id: 'running', format: 'claude', records: claudeFile(2), state: 'working' }]);
+  try {
+    const before = await w.settle();
+    expect(before?.budget.level).toBe('over_trigger');
+
+    // Act: the ferret cuts its own transcript down to one request, then the reader reads it again.
+    w.rewrite('running', claudeFile(1));
+    for (let round = 0; round < 5; round += 1) {
+      await w.h.runJob('usage-budget');
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
+    }
+    const after = await w.standing();
+
+    // Assert
+    expect(after?.budget.daily?.spentUsd).toBeGreaterThanOrEqual((before?.budget.daily?.spentUsd ?? 0) - 0.01);
+    expect(after?.budget.level).toBe('over_trigger');
+    expect(after?.pause).toBeDefined();
+  } finally {
+    await w.h.stop();
+  }
+});
+
+test('a ferret that moved away from the budgeted login and is not read yet keeps the login partial', async () => {
+  // Arrange: it started on `work`, moved to `home`, and holds one request.
+  const w = await boot([{ id: 'mover', format: 'claude', records: claudeFile(1), state: 'stopped', login: 'home' }]);
+  try {
+    w.fake.setLoginTimeline(ferretId('mover'), {
+      first: 'work',
+      changes: [{ at: stamp(10), login: 'home' }],
+      transcripts: 1,
+      launches: 2,
+    });
+
+    // Act: the first tick, before the reader has read it.
+    await w.h.runJob('usage-budget');
+    const first = await w.standing();
+
+    // Assert
+    expect(first?.budget.partial).toBe(true);
   } finally {
     await w.h.stop();
   }

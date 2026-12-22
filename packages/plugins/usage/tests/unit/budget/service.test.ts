@@ -57,7 +57,9 @@ function serviceOver(
   remembered: Readonly<Record<string, Pause>>[] = [],
 ): BudgetService {
   const meter = new SpendMeter({
-    ferrets: async () => [{ id: 's1', login: 'liftoff' }],
+    ferrets: async () => [{ id: 's1', login: 'liftoff', running: true }],
+    history: async () => ['liftoff'],
+    archived: () => [],
     read: async ids =>
       new Map(
         ids.map((id): [string, MeterRead] => [
@@ -238,9 +240,9 @@ describe('BudgetService', () => {
     ledger.spend('2026-10-30T09:00:00Z', 61);
     await service.tick();
     should(world.stopped).eql(['s1', 's2']);
-    // The cause record says WHY: the login's spend cap, naming the login and the limit.
+    // The cause record says WHY: the login's spend cap, naming the login and the limit. NOT the amount: other ferrets can read it.
     should(world.reasons).eql(
-      Array(2).fill('login spend limit: "liftoff" spent $61.00 this day on this machine, past its $60.00 hard limit'),
+      Array(2).fill('login spend limit: "liftoff" is past its hard limit of $60.00 this day on this machine'),
     );
     should(world.notices).have.length(1);
     should(world.notices[0]).match({
@@ -432,6 +434,32 @@ describe('BudgetService', () => {
   });
 });
 
+describe('BudgetService, a restored pause and the limit it was made for', () => {
+  it('should drop a restored pause whose limit is not the configured one any more, even while a ferret is not read', async () => {
+    // Restored at $40; the owner has raised the trigger to $400; one ferret is not read (the amount is partial).
+    const world = { ...freshWorld(), unreadable: true };
+    world.config = {
+      logins: [{ id: 'liftoff', budget: { daily: { trigger: 400, hard: 600 } }, agents: ['liftoff'] }],
+    };
+    const ledger = new Ledger();
+    ledger.spend('2026-10-30T09:00:00Z', 50);
+    const service = serviceOver(world, ledger, { liftoff: RESTORED });
+
+    await service.tick();
+
+    should(service.holds()).eql({});
+  });
+
+  it('should keep a restored pause whose limit is still the configured one while a ferret is not read', async () => {
+    const world = { ...freshWorld(), unreadable: true };
+    const service = serviceOver(world, new Ledger(), { liftoff: RESTORED });
+
+    await service.tick();
+
+    should(service.holds()).eql({ liftoff: RESTORED });
+  });
+});
+
 describe('BudgetService, requests with no price', () => {
   /** One request at `dollars` that has a price, and `unpriced` that have none, in the same quarter hour. */
   const ledgerWith = (dollars: number, unpriced: number): Ledger => {
@@ -444,7 +472,7 @@ describe('BudgetService, requests with no price', () => {
     return ledger;
   };
 
-  it('should say the amount is at least, to the owner and to the lead, when a request past the limit had no price', async () => {
+  it('should say the amount is at least to the owner, and give the lead the limit and no amount, when a request had no price', async () => {
     const world = freshWorld();
     const service = serviceOver(world, ledgerWith(61, 2));
 
@@ -452,7 +480,7 @@ describe('BudgetService, requests with no price', () => {
 
     should(service.view('liftoff')).match({ unpriced: 2, requests: 3, level: 'over_hard' });
     should(world.stopped).eql(['s1', 's2']);
-    should(world.reasons[0]).containEql('at least, 2 requests have no price');
+    should(world.reasons[0]).not.containEql('61');
     should(world.notices[0]?.unpriced).equal(2);
   });
 
@@ -462,8 +490,8 @@ describe('BudgetService, requests with no price', () => {
 
     await service.tick();
 
-    should(world.reasons[0]).not.containEql('no price');
     should(world.notices[0]?.unpriced).be.undefined();
+    should(world.notices[0]?.partial).be.undefined();
   });
 
   it('should carry the count of requests so most-unpriced can be told from a few', async () => {
@@ -493,11 +521,13 @@ describe('budgetNoticeText', () => {
     alternative: 'home',
   };
 
-  it('should say the spend is more than the figure when some requests had no price', () => {
-    const text = budgetNoticeText({ ...notice, unpriced: 1 }, 'fy', 'Liftoff EC2');
-    should(text.summary).match(
-      /\$61\.23 \(at least, 1 request has no price, so it spent more than that\) today on Liftoff EC2/u,
-    );
+  it('should say the spend is at least the figure, and the limit may have acted late, when it is a floor', () => {
+    for (const patch of [{ unpriced: 1 }, { partial: true as const }]) {
+      const text = budgetNoticeText({ ...notice, ...patch }, 'fy', 'Liftoff EC2');
+      should(text.summary).match(/spent at least \$61\.23 today on Liftoff EC2/u);
+      should(text.body).match(/Some use is not counted, so the hard limit may have acted late\./u);
+    }
+    should(budgetNoticeText(notice, 'fy', 'Liftoff EC2').body).not.match(/acted late/u);
   });
 
   it('should name the spend on this machine, the ferrets stopped and the way forward', () => {

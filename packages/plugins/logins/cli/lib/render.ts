@@ -19,7 +19,7 @@ import {
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
-import { budgetCannotBeJudged } from '../../contract/wire.ts';
+import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../contract/wire.ts';
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 const indent = (lines: readonly string[], depth = 1): string[] => lines.map(line => `${'  '.repeat(depth)}${line}`);
@@ -48,12 +48,12 @@ const window = (name: string, usage: LoginUsageWindow): string =>
   usage.usedPercent === undefined ? `${name} not measured yet` : `${name} ${Math.round(usage.usedPercent)}% used`;
 
 /** "today $12.40 of $40.00 trigger, $60.00 hard" — one period of a budget. */
-function periodWords(name: string, period: LoginBudgetPeriodView): string {
+function periodWords(name: string, period: LoginBudgetPeriodView, floor: boolean): string {
   const limits = [
     ...(period.trigger === undefined ? [] : [`${usdWords(period.trigger)} trigger`]),
     ...(period.hard === undefined ? [] : [`${usdWords(period.hard)} hard`]),
   ].join(', ');
-  return `${name} ${usdWords(period.spentUsd)} of ${limits}`;
+  return `${name} ${budgetAmountWords(usdWords(period.spentUsd), floor)} of ${limits}`;
 }
 
 /** A reset instant in the budget's own zone: `Sat 00:00`. */
@@ -70,8 +70,8 @@ const resetWords = (instant: string, timeZone: string): string =>
 function budgetLines(budget: LoginBudget | undefined, binaryName: string): string[] {
   if (budget === undefined) return [];
   const periods = [
-    ...(budget.daily === undefined ? [] : [periodWords('today', budget.daily)]),
-    ...(budget.weekly === undefined ? [] : [periodWords('this week', budget.weekly)]),
+    ...(budget.daily === undefined ? [] : [periodWords('today', budget.daily, budgetIsFloor(budget))]),
+    ...(budget.weekly === undefined ? [] : [periodWords('this week', budget.weekly, budgetIsFloor(budget))]),
   ];
   const zone = `${budget.timeZone}${budget.timeZoneSet ? '' : ', the host’s zone'}`;
   const lines = [`Budget, spent on this machine only (${zone}): ${periods.join(' · ')}`];

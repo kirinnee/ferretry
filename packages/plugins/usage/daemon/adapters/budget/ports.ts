@@ -17,14 +17,34 @@ const isRunning = (ferret: FerretSummary): boolean => RUNNING.has(ferret.state);
 
 /** The ferrets the budgets meter and stop, over the Ferrets port. */
 export class FerretBudgetSessions {
-  constructor(private readonly ferrets: Pick<FerretsApi, 'list' | 'stop'>) {}
+  constructor(private readonly ferrets: Pick<FerretsApi, 'list' | 'stop' | 'loginTimeline' | 'archivedFerrets'>) {}
 
   /** Every ferret that may have run since `sinceMs`: running now, or changed since then. */
   async metered(sinceMs: number): Promise<readonly MeteredFerret[]> {
     const all = await this.ferrets.list();
     return all
       .filter(ferret => isRunning(ferret) || epochMs(ferret.stateAt) >= sinceMs)
-      .map(ferret => ({ id: ferret.id, login: ferret.login ?? null }));
+      .map(ferret => ({
+        id: ferret.id,
+        login: ferret.login ?? null,
+        running: isRunning(ferret),
+        changedAtMs: epochMs(ferret.stateAt),
+      }));
+  }
+
+  /** Every login the ferret ever ran on (the one it started on, then each it moved to); `undefined` when that is not known. */
+  async history(ferret: string): Promise<readonly string[] | undefined> {
+    const timeline = await this.ferrets.loginTimeline?.(ferret as FerretSummary['id']);
+    if (timeline === undefined) return undefined;
+    // A login the record cannot establish is not a login to count on: the history is then not known.
+    const logins = [timeline.first, ...timeline.changes.map(change => change.login)];
+    return logins.some(login => login === undefined) ? undefined : (logins as string[]);
+  }
+
+  /** The ferrets the archive took out of the live list, the one archived last first; `undefined` while that is not known. */
+  archived(): readonly string[] | undefined {
+    // A Ferrets that keeps no archive has none (never "not known"); one that has not loaded its index yet answers `undefined`.
+    return this.ferrets.archivedFerrets === undefined ? [] : this.ferrets.archivedFerrets();
   }
 
   /** The running ferrets whose login is one of `logins`. */

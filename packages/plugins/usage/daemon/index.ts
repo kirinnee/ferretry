@@ -223,6 +223,8 @@ export default implementDaemon(manifest, {
     const meter = new SpendMeter({
       ferrets: async sinceMs => await sessions.metered(sinceMs),
       read: async ferrets => await readSpendCells(ferrets),
+      history: async ferret => await sessions.history(ferret),
+      archived: () => sessions.archived(),
     });
     let published: Readonly<Record<string, Pause>> = {};
     let pauseRecordDamaged = false;

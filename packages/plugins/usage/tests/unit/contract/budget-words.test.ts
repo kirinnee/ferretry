@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { budgetCannotBeJudged, budgetFloorWords } from '../../../contract/index.ts';
+import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor } from '../../../contract/index.ts';
 
 describe('budgetCannotBeJudged', () => {
   it('should say nothing when no request was counted', () => {
@@ -17,9 +17,18 @@ describe('budgetCannotBeJudged', () => {
   });
 });
 
-describe('budgetFloorWords', () => {
-  it('should say "has" for one request and "have" for more', () => {
-    expect(budgetFloorWords(1)).toBe('at least, 1 request has no price');
-    expect(budgetFloorWords(4)).toBe('at least, 4 requests have no price');
+describe('budgetIsFloor', () => {
+  it('should be a floor when the read is partial or some request has no price, and only then', () => {
+    expect(budgetIsFloor({ unpriced: 0 })).toBe(false);
+    expect(budgetIsFloor({})).toBe(false);
+    expect(budgetIsFloor({ unpriced: 1 })).toBe(true);
+    expect(budgetIsFloor({ unpriced: 0, partial: true })).toBe(true);
+  });
+});
+
+describe('budgetAmountWords', () => {
+  it('should say "at least" for a floor and the amount itself otherwise', () => {
+    expect(budgetAmountWords('$12.40', true)).toBe('at least $12.40');
+    expect(budgetAmountWords('$12.40', false)).toBe('$12.40');
   });
 });

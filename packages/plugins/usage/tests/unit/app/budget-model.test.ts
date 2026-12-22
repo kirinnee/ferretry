@@ -48,30 +48,32 @@ describe('budgetZoneWords', () => {
 
 describe('budgetScopeNote', () => {
   it('should name this machine only, and nothing more when every request had a price', () => {
-    expect(budgetScopeNote(budget({ unpriced: 0, requests: 40 }), 'laptop')).toBe('Spent on laptop only');
+    expect(budgetScopeNote(budget({ unpriced: 0, requests: 40 }), 'laptop')).toBe(
+      'Spent on laptop only · Sub-agents are not counted yet',
+    );
   });
 
   it('should count the requests without a price while most still have one', () => {
     expect(budgetScopeNote(budget({ unpriced: 2, requests: 40 }), 'laptop')).toBe(
-      'Spent on laptop only · 2 requests without a price, so the amount is at least that and the hard limit can act late',
+      'Spent on laptop only · Sub-agents are not counted yet · 2 requests without a price, so the amount is at least that and the hard limit can act late',
     );
   });
 
   it('should say the budget cannot be judged when most requests have no price', () => {
     expect(budgetScopeNote(budget({ unpriced: 30, requests: 40 }), 'laptop')).toBe(
-      'Spent on laptop only · 30 requests without a price, so the amount is at least that and the hard limit can act late · cannot be judged: 30 of 40 requests have no price',
+      'Spent on laptop only · Sub-agents are not counted yet · 30 requests without a price, so the amount is at least that and the hard limit can act late · cannot be judged: 30 of 40 requests have no price',
     );
   });
 
   it('should not claim it cannot be judged when the daemon did not count the requests', () => {
     expect(budgetScopeNote(budget({ unpriced: 3 }), 'laptop')).toBe(
-      'Spent on laptop only · 3 requests without a price, so the amount is at least that and the hard limit can act late',
+      'Spent on laptop only · Sub-agents are not counted yet · 3 requests without a price, so the amount is at least that and the hard limit can act late',
     );
   });
 
   it('should say the hard limit can act late, and only when the amount is a floor', () => {
     expect(budgetScopeNote(budget({ partial: true }), 'laptop')).toBe(
-      'Spent on laptop only · Some older use is not counted, so the hard limit can act late',
+      'Spent on laptop only · Sub-agents are not counted yet · Some older use is not counted, so the hard limit can act late',
     );
     expect(budgetScopeNote(budget({}), 'laptop')).not.toContain('late');
   });

@@ -6,13 +6,15 @@
 
 import type { LoginBudget, LoginBudgetLevel, LoginBudgetPeriodView } from '@ferretry/plugin-logins/contract';
 import { viewerZoneLabel } from '@ferretry/app';
-import { budgetCannotBeJudged, usdWords } from '../../contract/index.ts';
+import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor, usdWords } from '../../contract/index.ts';
 
 /** A zone as a person reads it: the short label first ("PST, America/Los_Angeles"), the label alone when it is the name. */
 const zoneWords = (zone: string): string => {
   const label = viewerZoneLabel({ timeZone: zone });
   return label === '' || label === zone ? zone : `${label}, ${zone}`;
 };
+
+const ucfirst = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${String(count)} ${count === 1 ? one : many}`;
 
@@ -73,7 +75,7 @@ const meterRow = (
   return {
     label: BUDGET_PERIOD_LABELS[period],
     // A floor is said as one: the amount is at least what it shows.
-    words: `${floor ? 'At least ' : ''}${usdWords(view.spentUsd)} ${ofWords} · ${budgetResetWords(view.resetsAt, zone)}`,
+    words: `${ucfirst(budgetAmountWords(usdWords(view.spentUsd), floor))} ${ofWords} · ${budgetResetWords(view.resetsAt, zone)}`,
     fillPercent: percent(view.spentUsd),
     triggerPercent: view.trigger === undefined ? null : percent(view.trigger),
     hardPercent: view.hard === undefined ? null : percent(view.hard),
@@ -86,14 +88,7 @@ export const budgetMeterRows = (budget: LoginBudget): readonly BudgetMeterRow[] 
   (Object.keys(BUDGET_PERIOD_LABELS) as readonly BudgetPeriodKey[]).flatMap(period =>
     budget[period] === undefined
       ? []
-      : [
-          meterRow(
-            period,
-            budget[period] as LoginBudgetPeriodView,
-            budget.timeZone,
-            budget.partial === true || budget.unpriced > 0,
-          ),
-        ],
+      : [meterRow(period, budget[period] as LoginBudgetPeriodView, budget.timeZone, budgetIsFloor(budget))],
   );
 
 /** The badge a budget holds a login under, or `null` while it is within every one of its budgets. */
@@ -115,6 +110,8 @@ export const budgetScopeNote = (budget: LoginBudget, machineName: string): strin
   const cannotBeJudged = budgetCannotBeJudged(budget.unpriced, budget.requests ?? 0);
   return [
     `Spent on ${machineName} only`,
+    // What the amount leaves out, said where it is read: a sub-agent's own transcript is not read yet.
+    'Sub-agents are not counted yet',
     ...(budget.unpriced > 0
       ? [
           `${plural(budget.unpriced, 'request')} without a price, so the amount is at least that and the hard limit can act late`,

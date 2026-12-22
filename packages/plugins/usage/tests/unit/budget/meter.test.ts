@@ -18,6 +18,9 @@ const cells = (entries: Record<string, ReturnType<typeof figure>>, evictedThroug
 class World {
   ferrets: MeteredFerret[] = [];
   reads = new Map<string, MeterRead>();
+  /** Every login each ferret ever ran on; a ferret with no entry has a history that cannot be read. */
+  histories = new Map<string, readonly string[]>();
+  archive: string[] | undefined = [];
   asked: string[][] = [];
   failing = false;
   meter = new SpendMeter({
@@ -27,10 +30,17 @@ class World {
       if (this.failing) throw new Error('the reader is down');
       return this.reads;
     },
+    history: async id => this.histories.get(id),
+    archived: () => this.archive,
   });
-  /** What the reader holds for one ferret: its whole fold. */
+  /** What the reader holds for one ferret now. */
   holds(id: string, windows: SessionWindows, status: 'read' | 'partial' = 'read'): void {
     this.reads.set(id, { status, cells: windows });
+  }
+  /** A ferret on `login` that never moved, running or stopped (changed at `changedAtMs`). */
+  add(id: string, login = 'liftoff', running = true, changedAtMs = 1): void {
+    this.ferrets.push({ id, login, running, changedAtMs });
+    this.histories.set(id, [login]);
   }
 }
 
@@ -38,14 +48,13 @@ const WEEK = at('2026-10-26T00:00:00Z');
 const DAY = { start: at('2026-10-30T00:00:00Z'), end: at('2026-10-31T00:00:00Z') };
 const NOW = at('2026-10-30T12:00:00Z');
 const LOGINS = new Set(['liftoff']);
+const spentOn = (world: World, start = DAY.start, end = DAY.end) => world.meter.spent(LOGINS, start, end);
 
 describe('SpendMeter', () => {
   it('should add the cells of every ferret, running or finished, to the day each request was made in', async () => {
     const world = new World();
-    world.ferrets = [
-      { id: 'running', login: 'liftoff' },
-      { id: 'finished', login: 'liftoff' },
-    ];
+    world.add('running');
+    world.add('finished', 'liftoff', false);
     world.holds(
       'running',
       cells({ [cell('2026-10-29T23:50:00Z')]: figure(100), [cell('2026-10-30T00:10:00Z')]: figure(30) }),
@@ -53,21 +62,16 @@ describe('SpendMeter', () => {
     world.holds('finished', cells({ [cell('2026-10-30T08:00:00Z')]: figure(5, 2) }));
 
     should(world.meter.measured).be.false();
-    await world.meter.refresh(WEEK, NOW);
+    await world.meter.refresh(WEEK, NOW, LOGINS);
 
     should(world.meter.measured).be.true();
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end)).eql({
-      usdMicros: 35,
-      unpriced: 0,
-      requests: 3,
-      partial: false,
-    });
-    should(world.meter.spent(LOGINS, WEEK, DAY.end)).eql({ usdMicros: 135, unpriced: 0, requests: 4, partial: false });
+    should(spentOn(world)).eql({ usdMicros: 35, unpriced: 0, requests: 3, partial: false });
+    should(spentOn(world, WEEK, DAY.end)).eql({ usdMicros: 135, unpriced: 0, requests: 4, partial: false });
   });
 
   it('should count a request with no price as unpriced, never as nothing spent', async () => {
     const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
+    world.add('f1');
     world.holds(
       'f1',
       cells({
@@ -75,19 +79,15 @@ describe('SpendMeter', () => {
         [cell('2026-10-30T01:15:00Z', 'liftoff', 'x')]: figure(0, 3, 3),
       }),
     );
-    await world.meter.refresh(WEEK, NOW);
+    await world.meter.refresh(WEEK, NOW, LOGINS);
 
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end)).eql({
-      usdMicros: 7,
-      unpriced: 3,
-      requests: 4,
-      partial: false,
-    });
+    should(spentOn(world)).eql({ usdMicros: 7, unpriced: 3, requests: 4, partial: false });
   });
 
   it('should count a ferret that moved to another login on each login, by the login each request ran on', async () => {
     const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'home' }];
+    world.add('f1', 'home');
+    world.histories.set('f1', ['liftoff', 'home']);
     world.holds(
       'f1',
       cells({
@@ -95,148 +95,328 @@ describe('SpendMeter', () => {
         [cell('2026-10-30T05:00:00Z', 'home')]: figure(9),
       }),
     );
-    await world.meter.refresh(WEEK, NOW);
+    await world.meter.refresh(WEEK, NOW, new Set(['liftoff', 'home']));
 
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).usdMicros).equal(40);
+    should(spentOn(world).usdMicros).equal(40);
     should(world.meter.spent(new Set(['home']), DAY.start, DAY.end).usdMicros).equal(9);
   });
 
-  it('should read a ferret the reader has not read yet as PARTIAL, never as a free one', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    await world.meter.refresh(WEEK, NOW);
+  describe('money once counted never falls inside the period', () => {
+    it('should keep the larger cell when the same ferret is read again from the start and shows less', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds(
+        'f1',
+        cells({ [cell('2026-10-30T01:00:00Z')]: figure(40, 4), [cell('2026-10-30T02:00:00Z')]: figure(20, 2) }),
+      );
+      await world.meter.refresh(WEEK, NOW, LOGINS);
 
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end)).eql({
-      usdMicros: 0,
-      unpriced: 0,
-      requests: 0,
-      partial: true,
-    });
-    should(world.asked).eql([['f1']]);
-  });
+      // A read again from the start (after a login move) has only built part of it so far.
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(10, 1) }), 'partial');
+      await world.meter.refresh(WEEK, NOW, LOGINS);
 
-  it('should not let an unread ferret on another login, or none, make this login partial', async () => {
-    const world = new World();
-    world.ferrets = [
-      { id: 'f1', login: 'home' },
-      { id: 'f2', login: null },
-    ];
-    await world.meter.refresh(WEEK, NOW);
-
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).partial).be.false();
-  });
-
-  it('should read a ferret read only in part as PARTIAL and still count what was read', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(20) }), 'partial');
-    await world.meter.refresh(WEEK, NOW);
-
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end)).eql({
-      usdMicros: 20,
-      unpriced: 0,
-      requests: 1,
-      partial: true,
-    });
-  });
-
-  it('should keep what a ferret gave before when the reader cannot give it this time, and read PARTIAL', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(20) }));
-    await world.meter.refresh(WEEK, NOW);
-
-    world.reads.delete('f1');
-    await world.meter.refresh(WEEK, NOW);
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end)).eql({
-      usdMicros: 20,
-      unpriced: 0,
-      requests: 1,
-      partial: true,
+      should(spentOn(world).usdMicros).equal(60);
+      should(spentOn(world).partial).be.true();
     });
 
-    // And a third refresh that cannot read it either still keeps the figure it last had.
-    await world.meter.refresh(WEEK, NOW);
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).usdMicros).equal(20);
-  });
+    it('should keep what a full fold cache forgot: cells missing from a later read are not lost', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds(
+        'f1',
+        cells({ [cell('2026-10-30T01:00:00Z')]: figure(40, 4), [cell('2026-10-30T02:00:00Z')]: figure(20, 2) }),
+      );
+      await world.meter.refresh(WEEK, NOW, LOGINS);
 
-  it('should read every ferret as PARTIAL when the reader itself fails, and never reject', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    world.failing = true;
-    await world.meter.refresh(WEEK, NOW);
+      world.holds('f1', cells({ [cell('2026-10-30T02:00:00Z')]: figure(20, 2) }, at('2026-10-30T01:00:00Z')));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
 
-    should(world.meter.measured).be.true();
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).partial).be.true();
-  });
+      should(spentOn(world)).eql({ usdMicros: 60, unpriced: 0, requests: 6, partial: false });
+    });
 
-  it('should read PARTIAL when the cell cap dropped cells inside the period, and not when it only dropped older ones', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    world.holds('f1', cells({ [cell('2026-10-30T06:00:00Z')]: figure(3) }, at('2026-10-30T02:00:00Z')));
-    await world.meter.refresh(WEEK, NOW);
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).partial).be.true();
+    it('should keep a ferret that left the list (archived, gone) until its cells are older than the week', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(40, 4) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
 
-    world.holds('f1', cells({ [cell('2026-10-30T06:00:00Z')]: figure(3) }, at('2026-10-29T02:00:00Z')));
-    await world.meter.refresh(WEEK, NOW);
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).partial).be.false();
-  });
+      world.ferrets = [];
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world).usdMicros).equal(40);
 
-  it('should read a call whose login could not be read as PARTIAL, and not count it on a login', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    world.holds(
-      'f1',
-      cells({ [cell('2026-10-30T06:00:00Z', '')]: figure(50), [cell('2026-10-30T07:00:00Z')]: figure(4) }),
-    );
-    await world.meter.refresh(WEEK, NOW);
+      // Eight days on, the cells are older than the week and let go.
+      await world.meter.refresh(WEEK, at('2026-11-07T12:00:00Z'), LOGINS);
+      should(world.meter.spent(LOGINS, DAY.start, DAY.end).usdMicros).equal(0);
+    });
 
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end)).eql({
-      usdMicros: 4,
-      unpriced: 0,
-      requests: 1,
-      partial: true,
+    it('should keep the old cells when a new conversation in the same ferret starts a shorter fold', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(11_400_000, 12) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      world.holds('f1', cells({ [cell('2026-10-30T09:00:00Z')]: figure(60_000, 1) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(spentOn(world).usdMicros).equal(11_460_000);
+    });
+
+    it('should keep what a transcript that was cut or shortened had already counted', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(11_400_000, 12) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(570_000, 1) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(spentOn(world).usdMicros).equal(11_400_000);
+    });
+
+    it('should take a cell over when it holds as many requests at another price (a corrected request)', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(500, 3, 3) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world)).eql({ usdMicros: 500, unpriced: 3, requests: 3, partial: false });
+
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(900, 3, 0) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(spentOn(world)).eql({ usdMicros: 900, unpriced: 0, requests: 3, partial: false });
+    });
+
+    it('should drop a cell with no login once a whole read states every login', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds(
+        'f1',
+        cells({ [cell('2026-10-30T01:00:00Z', '')]: figure(50), [cell('2026-10-30T07:00:00Z')]: figure(4) }),
+      );
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world)).eql({ usdMicros: 4, unpriced: 0, requests: 1, partial: true });
+
+      world.holds('f1', cells({ [cell('2026-10-30T07:00:00Z')]: figure(4) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world).partial).be.false();
+    });
+
+    it('should read a first read that lost cells at the cap as PARTIAL, and a later growth of the same fold as whole', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T06:00:00Z')]: figure(3) }, at('2026-10-30T02:00:00Z')));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world).partial).be.true();
+
+      // The same loss before the day began is not this day's.
+      const other = new World();
+      other.add('f1');
+      other.holds('f1', cells({ [cell('2026-10-30T06:00:00Z')]: figure(3) }, at('2026-10-29T02:00:00Z')));
+      await other.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(other).partial).be.false();
+
+      // And what the fold drops later, that this meter already holds, is not lost.
+      const kept = new World();
+      kept.add('f1');
+      kept.holds('f1', cells({ [cell('2026-10-30T02:00:00Z')]: figure(1), [cell('2026-10-30T06:00:00Z')]: figure(3) }));
+      await kept.meter.refresh(WEEK, NOW, LOGINS);
+      kept.holds('f1', cells({ [cell('2026-10-30T06:00:00Z')]: figure(3) }, at('2026-10-30T02:00:00Z')));
+      await kept.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(kept)).eql({ usdMicros: 4, unpriced: 0, requests: 2, partial: false });
     });
   });
 
-  it('should read a period that reaches back past the seven days a fold keeps as PARTIAL', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    world.holds('f1', cells({ [cell('2026-11-03T06:00:00Z')]: figure(4) }));
-    // A daylight-saving week is 169 hours: its first hour is older than the fold's seven days.
-    const now = at('2026-11-08T00:30:00Z');
-    const start = at('2026-11-01T00:00:00Z');
-    await world.meter.refresh(start, now);
+  describe('when it is not sure', () => {
+    it('should read a ferret the reader has not read yet as PARTIAL, never as a free one', async () => {
+      const world = new World();
+      world.add('f1');
+      await world.meter.refresh(WEEK, NOW, LOGINS);
 
-    should(world.meter.spent(LOGINS, start, now + 1).partial).be.true();
-    should(world.meter.spent(LOGINS, at('2026-11-05T00:00:00Z'), now + 1).partial).be.false();
+      should(spentOn(world)).eql({ usdMicros: 0, unpriced: 0, requests: 0, partial: true });
+      should(world.asked).eql([['f1']]);
+    });
+
+    it('should read a ferret read only in part as PARTIAL and still count what was read', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(20) }), 'partial');
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(spentOn(world)).eql({ usdMicros: 20, unpriced: 0, requests: 1, partial: true });
+    });
+
+    it('should keep what a ferret gave before when the reader cannot give it this time, and read PARTIAL', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(20) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      world.reads.delete('f1');
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(spentOn(world)).eql({ usdMicros: 20, unpriced: 0, requests: 1, partial: true });
+    });
+
+    it('should read every ferret as PARTIAL when the reader itself fails, and never reject', async () => {
+      const world = new World();
+      world.add('f1');
+      world.failing = true;
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(world.meter.measured).be.true();
+      should(spentOn(world).partial).be.true();
+    });
+
+    it('should read a call whose login could not be read as PARTIAL, and not count it on a login', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds(
+        'f1',
+        cells({ [cell('2026-10-30T06:00:00Z', '')]: figure(50), [cell('2026-10-30T07:00:00Z')]: figure(4) }),
+      );
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(spentOn(world)).eql({ usdMicros: 4, unpriced: 0, requests: 1, partial: true });
+    });
+
+    it('should read a period that reaches back past the seven days a fold keeps as PARTIAL', async () => {
+      const world = new World();
+      world.add('f1');
+      world.holds('f1', cells({ [cell('2026-11-03T06:00:00Z')]: figure(4) }));
+      // A daylight-saving week is 169 hours: its first hour is older than the fold's seven days.
+      const now = at('2026-11-08T00:30:00Z');
+      const start = at('2026-11-01T00:00:00Z');
+      await world.meter.refresh(start, now, LOGINS);
+
+      should(world.meter.spent(LOGINS, start, now + 1).partial).be.true();
+      should(world.meter.spent(LOGINS, at('2026-11-05T00:00:00Z'), now + 1).partial).be.false();
+    });
+
+    it('should flag EVERY login the ferret ever ran on, not only the one it runs on now', async () => {
+      const world = new World();
+      world.add('f1', 'home');
+      world.histories.set('f1', ['liftoff', 'home']);
+      // It moved from liftoff to home and has not been read yet.
+      await world.meter.refresh(WEEK, NOW, new Set(['liftoff', 'home']));
+
+      should(spentOn(world).partial).be.true();
+      should(world.meter.spent(new Set(['other']), DAY.start, DAY.end).partial).be.false();
+    });
+
+    it('should flag every budgeted login while a ferret has a login history that cannot be read, and still read it', async () => {
+      const world = new World();
+      world.add('f1', 'home');
+      world.histories.delete('f1');
+      world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z', 'home')]: figure(4) }));
+      await world.meter.refresh(WEEK, NOW, new Set(['liftoff', 'home']));
+
+      should(world.asked).eql([['f1']]);
+      should(spentOn(world).partial).be.true();
+    });
+
+    it('should read a ferret that is on another login only, and none that never ran on a budgeted one', async () => {
+      const world = new World();
+      world.add('on-budget');
+      world.add('elsewhere', 'home');
+      world.add('nowhere', 'home');
+      world.histories.set('nowhere', ['home']);
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(world.asked).eql([['on-budget']]);
+      should(spentOn(world).partial).be.true();
+      // A ferret that never ran on a budgeted login does not make it partial.
+      const quiet = new World();
+      quiet.add('elsewhere', 'home');
+      await quiet.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(quiet).partial).be.false();
+    });
+
+    it('should not ask again for a stopped ferret that was read whole and has not changed since', async () => {
+      const world = new World();
+      world.add('done', 'liftoff', false, 7);
+      world.holds('done', cells({ [cell('2026-10-30T01:00:00Z')]: figure(20) }));
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(world.asked).eql([['done']]);
+      should(spentOn(world)).eql({ usdMicros: 20, unpriced: 0, requests: 1, partial: false });
+
+      // Resumed (its state changed): asked for again.
+      world.ferrets = [{ id: 'done', login: 'liftoff', running: true, changedAtMs: 9 }];
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(world.asked).eql([['done'], ['done']]);
+    });
+  });
+
+  describe('the archive', () => {
+    it('should say PARTIAL while the list of archived ferrets is not known, and read it once it is', async () => {
+      const world = new World();
+      world.archive = undefined;
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world).partial).be.true();
+
+      world.archive = [];
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      should(spentOn(world).partial).be.false();
+    });
+
+    it('should read the archived ferrets of this week, newest archived first, and count them', async () => {
+      const world = new World();
+      world.archive = ['gone-1', 'gone-2'];
+      for (const id of world.archive) {
+        world.histories.set(id, ['liftoff']);
+        world.holds(id, cells({ [cell('2026-10-30T03:00:00Z')]: figure(5) }));
+      }
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      // The first pass asked for them: they are partial until read whole, then counted.
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(world.asked.flat()).containEql('gone-1');
+      should(spentOn(world).usdMicros).equal(10);
+    });
+
+    it('should stop looking through the archive after a run of ferrets that all ended before the week', async () => {
+      const world = new World();
+      const old = Array.from({ length: 25 }, (_unused, index) => `old-${String(index)}`);
+      world.archive = ['recent', ...old];
+      world.histories.set('recent', ['liftoff']);
+      world.holds('recent', cells({ [cell('2026-10-30T03:00:00Z')]: figure(5) }));
+      for (const id of old) {
+        world.histories.set(id, ['liftoff']);
+        world.holds(id, cells({ [cell('2026-10-01T03:00:00Z')]: figure(1) }));
+      }
+      for (let round = 0; round < 6; round += 1) await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(spentOn(world).partial).be.false();
+      should(spentOn(world).usdMicros).equal(5);
+    });
+
+    it('should not read an archived ferret that never ran on a budgeted login', async () => {
+      const world = new World();
+      world.archive = ['elsewhere'];
+      world.histories.set('elsewhere', ['home']);
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+      await world.meter.refresh(WEEK, NOW, LOGINS);
+
+      should(world.asked.flat()).not.containEql('elsewhere');
+      should(spentOn(world).partial).be.false();
+    });
   });
 
   it('should count only cells inside the span, the first bucket of the period included and its end excluded', async () => {
     const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
+    world.add('f1');
     world.holds(
       'f1',
       cells({
-        [String(DAY.start - WINDOW_BUCKET_MS) + '|liftoff|m']: figure(1),
-        [String(DAY.start) + '|liftoff|m']: figure(2),
-        [String(DAY.end - WINDOW_BUCKET_MS) + '|liftoff|m']: figure(4),
-        [String(DAY.end) + '|liftoff|m']: figure(8),
+        [`${String(DAY.start - WINDOW_BUCKET_MS)}|liftoff|m`]: figure(1),
+        [`${String(DAY.start)}|liftoff|m`]: figure(2),
+        [`${String(DAY.end - WINDOW_BUCKET_MS)}|liftoff|m`]: figure(4),
+        [`${String(DAY.end)}|liftoff|m`]: figure(8),
       }),
     );
-    await world.meter.refresh(WEEK, NOW);
+    await world.meter.refresh(WEEK, NOW, LOGINS);
 
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).usdMicros).equal(6);
-  });
-
-  it('should drop a ferret from the amount once it is no longer one the period needs', async () => {
-    const world = new World();
-    world.ferrets = [{ id: 'f1', login: 'liftoff' }];
-    world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z')]: figure(20) }));
-    await world.meter.refresh(WEEK, NOW);
-    world.ferrets = [];
-    await world.meter.refresh(WEEK, NOW);
-
-    should(world.meter.spent(LOGINS, DAY.start, DAY.end).usdMicros).equal(0);
+    should(spentOn(world).usdMicros).equal(6);
   });
 });

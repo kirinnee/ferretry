@@ -31,7 +31,7 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { BudgetPeriod, LoginBudget, Pause } from '../../../contract/index.ts';
-import { budgetFloorWords, usdWords } from '../../../contract/index.ts';
+import { usdWords } from '../../../contract/index.ts';
 import type { SpendMeter } from './meter.ts';
 import {
   type BudgetedLogin,
@@ -74,6 +74,8 @@ export interface BudgetNotice {
   readonly failed: readonly BudgetSession[];
   /** Requests in the period that have no price: the spend is then a floor, and the notice says so. Absent: none. */
   readonly unpriced?: number;
+  /** Some use is not counted (a ferret not read in full): the spend is then a floor, and the notice says so. Absent: it is whole. */
+  readonly partial?: true;
   /** A runtime of the same kind on a login within its budget, to suggest for `fy ferret move`, when there is one. */
   readonly alternative?: string;
 }
@@ -170,7 +172,8 @@ export class BudgetService {
     const config = await this.ports.config();
     const now = this.ports.nowMs();
     const timeZone = config.timeZone ?? this.ports.hostTimeZone();
-    if (config.logins.length > 0) await this.ports.meter.refresh(meterSinceMs(now, timeZone), now);
+    const agents = new Set(config.logins.flatMap(login => login.agents));
+    if (config.logins.length > 0) await this.ports.meter.refresh(meterSinceMs(now, timeZone), now, agents);
 
     const states = new Map(
       config.logins.map(login => [
@@ -190,7 +193,10 @@ export class BudgetService {
     for (const [login, pause] of this.#restored) {
       const state = states.get(login);
       const unmeasured = Object.values(state?.periods ?? {}).some(period => period.partial);
-      if (state !== undefined && unmeasured && pause.resetsAtMs > now) {
+      const limit = state?.periods[pause.period]?.limit;
+      // A limit the owner has since changed is not the one the pause was made for: the measure decides from here on.
+      const sameLimit = (pause.level === 'over_hard' ? limit?.hard : limit?.trigger) === pause.limitUsd;
+      if (state !== undefined && unmeasured && sameLimit && pause.resetsAtMs > now) {
         holds[login] ??= pause;
       } else {
         // Measured completely, reset, or no longer budgeted: the measure (or the configuration) decides from here on.
@@ -223,7 +229,7 @@ export class BudgetService {
     const over = period === undefined ? undefined : state.periods[period];
     if (period === undefined || over === undefined || over.limit.hard === undefined) return;
     const live = await this.ports.liveSessions(new Set(state.agents));
-    const reason = `login spend limit: "${state.id}" spent ${usdWords(over.spentUsd)} this ${period === 'daily' ? 'day' : 'week'} on this machine, past its ${usdWords(over.limit.hard)} hard limit${over.unpriced > 0 ? ` (${budgetFloorWords(over.unpriced)})` : ''}`;
+    const reason = `login spend limit: "${state.id}" is past its hard limit of ${usdWords(over.limit.hard)} this ${period === 'daily' ? 'day' : 'week'} on this machine`;
     const stopped: BudgetSession[] = [];
     const failed: BudgetSession[] = [];
     const relocated: BudgetSession[] = [];
@@ -267,6 +273,7 @@ export class BudgetService {
         resetsAtMs: over.span.endMs,
         timeZone: state.timeZone,
         ...(over.unpriced > 0 ? { unpriced: over.unpriced } : {}),
+        ...(over.partial ? { partial: true as const } : {}),
         stopped,
         failed,
         ...(relocated.length === 0 ? {} : { relocated }),

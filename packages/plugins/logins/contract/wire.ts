@@ -431,6 +431,18 @@ export const LoginBudgetSchema = z.strictObject({
 export type LoginBudget = z.infer<typeof LoginBudgetSchema>;
 
 /**
+ * Whether what a budget shows is a FLOOR: some use is not counted (`partial`) or some requests have no price. A floor is below the
+ * truth, so it is said as one ("at least $12.40") everywhere it is shown, and the hard limit can act late.
+ */
+export const budgetIsFloor = (budget: {
+  readonly partial?: true | undefined;
+  readonly unpriced?: number | undefined;
+}): boolean => budget.partial === true || (budget.unpriced ?? 0) > 0;
+
+/** An amount in words, as "at least" when it is a floor. */
+export const budgetAmountWords = (amount: string, floor: boolean): string => (floor ? `at least ${amount}` : amount);
+
+/**
  * Whether a budget can be judged at all, and the words when it cannot. A request with no price counts as no dollars, so the
  * spend is a floor; when MOST requests have none, the floor says nothing and a calm bar would be a lie. `undefined`: the
  * priced requests are most of them (or none were counted), so the amount stands as a measure.
