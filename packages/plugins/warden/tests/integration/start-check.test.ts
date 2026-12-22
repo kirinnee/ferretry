@@ -62,6 +62,11 @@ function world(options: { held?: boolean } = {}) {
     release: () => {
       held = false;
     },
+    /** One sweep, as the timer would run it; it drains the lead teller's outbox when it is done. */
+    sweep: async (): Promise<void> => {
+      await subsystem.run(false);
+      await settle();
+    },
     stop: () => disarm(),
     debug: async () =>
       JSON.stringify({
@@ -82,7 +87,8 @@ describe('a ferret that has been starting too long', () => {
     const w = world();
 
     // Act
-    await w.pass(15 * 60);
+    await w.pass(10 * 60);
+    await w.sweep();
 
     // Assert
     const told = await w.notices();
@@ -99,7 +105,8 @@ describe('a ferret that has been starting too long', () => {
 
     // Act
     w.ready();
-    await w.pass(15 * 60);
+    await w.pass(60);
+    await w.sweep();
 
     // Assert
     should(await w.notices()).eql([]);
@@ -112,11 +119,15 @@ describe('a ferret that has been starting too long', () => {
     const w = world({ held: true });
     await w.pass(60);
     w.ready();
-    await w.pass(20 * 60);
+    // The lead's screen is held: each sweep tries, is refused and retries five minutes later, as the teller paces it.
+    for (let sweeps = 0; sweeps < 4; sweeps += 1) {
+      await w.sweep();
+      await w.pass(6 * 60);
+    }
 
     // Act
     w.release();
-    await w.pass(15 * 60);
+    await w.sweep();
 
     // Assert
     should(await w.notices()).eql([]);
@@ -127,12 +138,15 @@ describe('a ferret that has been starting too long', () => {
   it('should tell its lead once the lead screen is released when the ferret is still starting then', async () => {
     // Arrange
     const w = world({ held: true });
-    await w.pass(20 * 60);
+    for (let sweeps = 0; sweeps < 4; sweeps += 1) {
+      await w.sweep();
+      await w.pass(6 * 60);
+    }
     should(await w.notices()).eql([]);
 
     // Act
     w.release();
-    await w.pass(15 * 60);
+    await w.sweep();
 
     // Assert
     should(await w.notices()).have.length(1);
