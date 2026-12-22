@@ -5,22 +5,18 @@
  * sliding log window, holding an interactive `html` block (a tab strip whose choice lives inside the
  * iframe) and a tool group. The reader picks "Day 2" and opens the group; five messages then arrive.
  * The SAME iframe must remain, still on "Day 2", and the group must still be open.
- *
- * Set `FY_RERENDER_SHOTS_DIR` to keep `<tag>-1-interacted.png` and `<tag>-2-after-5-messages.png`
- * (`FY_RERENDER_SHOTS_TAG`, default `after`). Without it no file is written.
+ * One phone (390, light); no console error and nothing scrolls sideways.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
+import type { Browser } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
 const packageRoot = import.meta.dir;
-const shotsDir = process.env.FY_RERENDER_SHOTS_DIR ?? '';
-const tag = process.env.FY_RERENDER_SHOTS_TAG ?? 'after';
 
 const SCENE_CSS = `
   html, body, #root { height: 100%; margin: 0; }
@@ -74,7 +70,6 @@ beforeAll(async () => {
       return new Response('not here', { status: 404 });
     },
   });
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
 }, 180_000);
 
 afterAll(async () => {
@@ -82,14 +77,8 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const shoot = async (tab: Page, name: string): Promise<void> => {
-  if (shotsDir === '') return;
-  await tab.waitForTimeout(150);
-  await tab.screenshot({ path: join(shotsDir, `${tag}-${name}.png`) });
-};
-
 /** Waits until two animation frames have run, so React's commit and the iframe's reaction have settled. */
-const framesSettled = async (tab: Page): Promise<void> =>
+const framesSettled = async (tab: import('playwright-core').Page): Promise<void> =>
   await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 /** The words the scene's record at this second shows (see `fullLog` in the scene). */
@@ -98,9 +87,11 @@ const wordsAt = (second: number): string => (second % 2 === 0 ? `question ${seco
 describe('what the reader is doing survives new messages', () => {
   it('keeps the interactive frame, its picked tab and an open tool group through five new messages', async () => {
     const context = await browser.newContext({
-      viewport: { width: 1_440, height: 900 },
+      viewport: { width: 390, height: 844 },
       colorScheme: 'light',
-      deviceScaleFactor: 1,
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
     });
     try {
       const origin = server?.url.origin ?? '';
@@ -108,6 +99,11 @@ describe('what the reader is doing survives new messages', () => {
         new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
       );
       const tab = await context.newPage();
+      const errors: string[] = [];
+      tab.on('pageerror', error => errors.push(error.message));
+      tab.on('console', message => {
+        if (message.type() === 'error') errors.push(message.text());
+      });
       await tab.goto(`${origin}/?theme=studio-light`);
       await tab.waitForSelector('.fy-transcript-content');
 
@@ -123,7 +119,6 @@ describe('what the reader is doing survives new messages', () => {
       expect(await tab.locator(GROUP_BODY).count()).toBe(1);
       expect(await day2.getAttribute('aria-pressed')).toBe('true');
       await tab.locator(FRAME).scrollIntoViewIfNeeded();
-      await shoot(tab, '1-interacted');
 
       // Five messages arrive, one by one; each slides the window.
       for (let message = 0; message < 5; message++) {
@@ -131,7 +126,6 @@ describe('what the reader is doing survives new messages', () => {
         await tab.waitForFunction(words => document.body.innerText.includes(words), wordsAt(14 + message));
         await framesSettled(tab);
       }
-      await shoot(tab, '2-after-5-messages');
 
       // The same iframe, still on Day 2, and the group still open.
       const sameFrame = await tab.evaluate(
@@ -145,6 +139,10 @@ describe('what the reader is doing survives new messages', () => {
         .catch(() => null);
       const groupBodies = await tab.locator(GROUP_BODY).count();
       expect({ sameFrame, picked, groupBodies }).toEqual({ sameFrame: true, picked: 'true', groupBodies: 1 });
+      expect(
+        await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      ).toBeLessThanOrEqual(0);
+      expect(errors).toEqual([]);
     } finally {
       await context.close();
     }

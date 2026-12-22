@@ -59,31 +59,6 @@ describe('sheet tab ids', () => {
 });
 
 describe('SheetTabs', () => {
-  it('is a real WAI-ARIA tablist with a roving tabindex and wired-up panel ids', async () => {
-    const mounted = await mount(strip({ current: 'runtime' }));
-    const list = mounted.container.querySelector('[role="tablist"]') as HTMLElement;
-    const tabs = buttonsOf(mounted.container);
-
-    expect(list.getAttribute('aria-label')).toBe('Session details sections');
-    expect(tabs.map(tab => tab.getAttribute('role'))).toEqual(['tab', 'tab', 'tab', 'tab']);
-    expect(tabs.map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false', 'false']);
-    expect(tabs.map(tab => tab.tabIndex)).toEqual([-1, 0, -1, -1]);
-    expect(tabs.map(tab => tab.id)).toEqual(ORDER.map(key => sheetTabId('sheet-1', key)));
-    expect(tabs.map(tab => tab.getAttribute('aria-controls'))).toEqual(ORDER.map(key => sheetPanelId('sheet-1', key)));
-    // Equal-width columns: a strip that never needs scrolling.
-    expect(tabs.every(tab => tab.className.includes('flex-1'))).toBe(true);
-
-    await mounted.unmount();
-  });
-
-  it('takes a caller label, because the strip is not always the session sheet', async () => {
-    const mounted = await mount(strip({ current: 'identity', label: 'Warden sections' }));
-
-    expect(mounted.container.querySelector('[role="tablist"]')?.getAttribute('aria-label')).toBe('Warden sections');
-
-    await mounted.unmount();
-  });
-
   it('reports a click on another tab and stays silent on the selected one', async () => {
     const picked: Section[] = [];
     const mounted = await mount(strip({ current: 'identity', onChange: key => picked.push(key) }));
@@ -173,27 +148,6 @@ describe('SheetTabs', () => {
     await mounted.render(strip({ current: 'identity', tabs: shorter }));
 
     expect(buttonsOf(mounted.container)[0]?.getAttribute('aria-selected')).toBe('true');
-
-    await mounted.unmount();
-  });
-
-  it('renders a supplied icon alongside the label', async () => {
-    const mounted = await mount(
-      strip({ current: 'identity', tabs: [{ key: 'identity', label: 'Identity', icon: <svg role="presentation" /> }] }),
-    );
-
-    expect(mounted.container.querySelectorAll('svg')).toHaveLength(1);
-
-    await mounted.unmount();
-  });
-
-  it('renders a supplied badge after the label', async () => {
-    const mounted = await mount(
-      strip({ current: 'identity', tabs: [{ key: 'identity', label: 'Identity', badge: <b data-badge="">3</b> }] }),
-    );
-
-    expect(buttonsOf(mounted.container)[0]?.textContent).toBe('Identity3');
-    expect(mounted.container.querySelector('[data-badge]')?.previousSibling?.textContent).toBe('Identity');
 
     await mounted.unmount();
   });

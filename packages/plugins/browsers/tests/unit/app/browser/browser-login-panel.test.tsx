@@ -3,7 +3,7 @@
  * own client (`GET|POST /v1/browser/login`). Drawn through `app/index.ts`, as the shell mounts it.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import app from '../../../../app/index.ts';
@@ -53,11 +53,18 @@ const shown = (client: PluginClient) =>
       createElement(
         panelOver(client) as unknown as FunctionComponent<PanelProps>,
         {
-          subject: 'session-a',
+          // Its own ferret: the panel remembers the last engine per ferret for the whole process, and `session-a` is one that
+          // other files leave on the real browser, where this button is not drawn.
+          subject: 'login-panel-session',
         } as PanelProps,
       ),
     ),
   );
+
+/** Waits until `ready` holds: a press ends in a chain of awaits and a render, and the test waits on what it expects, not on a count of turns. */
+const until = async (ready: () => boolean, what: string): Promise<void> => {
+  await settleUntil(ready, () => `the panel never showed: ${what}`, interact);
+};
 
 const named = (container: HTMLElement, text: string): HTMLButtonElement =>
   must(
@@ -79,13 +86,17 @@ describe('the Browser panel’s login window', () => {
       return status;
     });
     const view = await shown(client);
+    await until(() => loginCalls(calls).length >= 1, 'the first read of the login window');
     await settle();
     // Watching starts with a read and draws nothing for a closed window.
     expect(loginCalls(calls)).toEqual([['GET /v1/browser/login', undefined]]);
     expect(view.container.querySelector('[aria-label="Browser login window"]')).toBeNull();
 
     await interact(() => named(view.container, 'Open browser login window').click());
-    await settle();
+    await until(
+      () => view.container.querySelector('[role="status"]')?.textContent === 'Browser login opening',
+      'the opening banner',
+    );
     // The POST is followed by an authoritative GET, and the banner says what the daemon says.
     expect(loginCalls(calls).slice(1)).toEqual([
       ['POST /v1/browser/login', { action: 'start' }],
@@ -127,9 +138,10 @@ describe('the Browser panel’s login window', () => {
       return failing ? new Error('no display on this machine') : closed;
     });
     const view = await shown(client);
+    await until(() => view.container.querySelector('button') !== null, 'the panel');
     await settle();
     await interact(() => named(view.container, 'Open browser login window').click());
-    await settle();
+    await until(() => view.container.querySelector('[role="alert"]') !== null, 'the failure banner');
     expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('no display on this machine');
     expect(view.container.querySelector('[role="status"]')?.textContent).toContain(
       'Browser login status unknown · no display on this machine',

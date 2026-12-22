@@ -61,7 +61,7 @@ describe('conversation manifest', () => {
       expect(route.guard).toEqual({ none: expect.stringContaining('positional edits need the raw text') });
     }
   });
-  test('takes sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, reference.catalog for the : and @ menus, mailbox.host and sync.objects; offers message.before-send, turn.ended, search.sources, transcript.parsers and reference.catalog', () => {
+  test('takes sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, reference.catalog for the : and @ menus, mailbox.host and sync.objects; offers message.before-send, turn.ended, search.sources, transcript.parsers, conversation.launch-record and reference.catalog', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'sitrep.lines',
       'ferret.changed',
@@ -88,6 +88,7 @@ describe('conversation manifest', () => {
       'turn.ended',
       'search.sources',
       'transcript.parsers',
+      'conversation.launch-record',
       'reference.catalog',
     ]);
   });

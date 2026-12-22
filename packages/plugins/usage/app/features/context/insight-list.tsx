@@ -10,7 +10,7 @@ const citationText = (item: ContextEvidence): string =>
     : `${item.detail} ${item.tokens.estimated ? estimate(item.tokens.tokens) : tokensText(item.tokens.tokens)} tokens.`;
 
 interface Citation {
-  /** One control's identity: the insight, the turn, and which of that turn's reads this is. */
+  /** One control's identity: the insight, the turn, and WHAT that read says (never its place in the list). */
   readonly id: string;
   /** `mara #3`, and `mara #3 (2 of 3)` when the turn cites several reads of one insight. */
   readonly label: (name: string) => string;
@@ -19,7 +19,9 @@ interface Citation {
 
 /**
  * The citations of one insight. A turn may contribute several reads to it (two files read again in one turn), so the turn
- * alone is not a control's identity: each read takes its place among its turn's reads, and the id follows from that.
+ * alone is not a control's identity: each read is named by its own sentence, so a poll that lists a turn's reads in
+ * another order leaves the open citation on the same read. Only reads whose sentences are identical fall back to their
+ * order, and then they ARE interchangeable. The label's "(2 of 3)" is the place in the list and only a caption.
  */
 function citationsOf(insight: ContextInsight): readonly Citation[] {
   const per = new Map<string, number>();
@@ -28,13 +30,17 @@ function citationsOf(insight: ContextInsight): readonly Citation[] {
     per.set(turn, (per.get(turn) ?? 0) + 1);
   }
   const seen = new Map<string, number>();
+  const seenText = new Map<string, number>();
   return insight.evidence.map(item => {
     const turn = `${item.ferret}#${String(item.turn)}`;
     const place = (seen.get(turn) ?? 0) + 1;
     seen.set(turn, place);
+    const read = `${turn}~${item.detail}`;
+    const twin = (seenText.get(read) ?? 0) + 1;
+    seenText.set(read, twin);
     const total = per.get(turn) ?? 1;
     return {
-      id: `${insight.id}|${turn}~${String(place)}`,
+      id: `${insight.id}|${read}${twin > 1 ? `#${String(twin)}` : ''}`,
       label: name => `${name} #${String(item.turn)}${total > 1 ? ` (${String(place)} of ${String(total)})` : ''}`,
       item,
     };

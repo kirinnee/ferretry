@@ -2,6 +2,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
 import { costOfFolds } from './figures.ts';
 import type { Budget, FoldReads } from './fold-reads.ts';
+import type { FerretFold } from './fold-state.ts';
 
 /**
  * THE LIMITS OF SESSION SPEND. A list can ask for 300+ sessions whose transcripts are hundreds of MB, so the answer never
@@ -33,8 +34,18 @@ export interface SessionSpendDeps {
   readonly yieldToLoop: () => Promise<void>;
 }
 
+/** What one session spent, by 15-minute bucket and model (see `FerretFold.windows`), as last read. */
+export interface SessionWindows {
+  readonly windows: FerretFold['windows'];
+  /** The newest bucket whose cells were dropped at the cell cap (see `FerretFold.windowsEvictedThrough`). */
+  readonly evictedThrough?: number;
+}
+
 interface Entry {
+  /** The generation of the launch evidence the figures were read under (see `generationKey`). */
+  readonly generation?: string;
   readonly offset?: number;
+  readonly windows?: SessionWindows;
   readonly spend: SessionSpend;
   readonly checkedAt: number;
   readonly recheckMs: number;
@@ -59,19 +70,34 @@ export class SessionSpendReader {
     });
   }
 
-  spend(sessions: readonly string[]): ReadonlyMap<string, SessionSpend> {
+  /**
+   * `generations` is the generation of each session's launch evidence NOW (the cost route reads it from Ferrets with every
+   * ask). A cached entry read under another generation is dropped on the spot and a read is queued at once, and until it lands
+   * the session is `pending`: figures read before a fresh relaunch are never served as complete, whatever the old recheck
+   * deadline said. Left out, entries are served as read.
+   */
+  spend(sessions: readonly string[], generations?: ReadonlyMap<string, string>): ReadonlyMap<string, SessionSpend> {
     const now = this.deps.nowMs();
     const out = new Map<string, SessionSpend>();
     for (const session of sessions) {
       if (out.has(session)) continue;
-      const entry = this.#entries.get(session);
+      let entry = this.#entries.get(session);
+      const generation = generations?.get(session);
+      const changed = entry?.generation !== undefined && generation !== undefined && entry.generation !== generation;
+      if (changed) {
+        this.#entries.delete(session);
+        if (this.#reading?.session === session) this.#reading.invalidated = true;
+        entry = undefined;
+      }
       if (entry === undefined) {
         const queued = this.#enqueue(session);
         out.set(session, {
           status: 'pending',
-          note: queued
-            ? 'Not read yet: its transcript is queued for the background reader.'
-            : 'Not read yet: the background reader is full; it is asked again on the next call.',
+          note: changed
+            ? 'Not read yet: this ferret was launched again, so its figures are being read again.'
+            : queued
+              ? 'Not read yet: its transcript is queued for the background reader.'
+              : 'Not read yet: the background reader is full; it is asked again on the next call.',
         });
         continue;
       }
@@ -84,6 +110,11 @@ export class SessionSpendReader {
     }
     this.#kick();
     return out;
+  }
+
+  /** The cost cells of a session as last read (memory only, nothing is queued); `undefined` when it has not been read. */
+  windowsOf(session: string): SessionWindows | undefined {
+    return this.#entries.get(session)?.windows;
   }
 
   /** Whether a session is waiting for, or being read by, the background reader. */
@@ -176,7 +207,12 @@ export class SessionSpendReader {
     const lostProgress = !whole && read.limited && !progressed;
     if (read.stalled || lostProgress) recheckMs = SPEND_LIMITS.retryMs;
     this.#remember(session, {
+      ...(read.generation === undefined ? {} : { generation: read.generation }),
       offset: fold.offset,
+      windows: {
+        windows: fold.windows,
+        ...(fold.windowsEvictedThrough === undefined ? {} : { evictedThrough: fold.windowsEvictedThrough }),
+      },
       spend: {
         status: whole ? 'read' : 'partial',
         ...(whole
@@ -184,7 +220,7 @@ export class SessionSpendReader {
           : {
               note: lostProgress
                 ? 'Reading paused: the bounded cache could not retain forward progress. Figures are a floor; later demand may retry.'
-                : read.stalled || fold.incompleteUsage
+                : read.stalled || fold.incompleteUsage || fold.launchesWhy !== undefined
                   ? (read.note ?? 'Reading paused at an incomplete or oversized record.')
                   : `Read ${String(Math.min(99, Math.floor((fold.offset / Math.max(1, fold.size)) * 100)))}% of its transcript so far; the rest is being read.`,
             }),

@@ -50,6 +50,33 @@ afterEach(async () => {
   await Promise.all(started.splice(0).map(client => client.close().catch(() => undefined)));
 });
 
+describe('browser worker client — page icons', () => {
+  it('should show a later page of an origin the icon this identity last showed for it, and only for its own profile pages', async () => {
+    // Arrange
+    const { IconMemory } = await import('../../../daemon/worker/icon-memory.ts');
+    const memory = new IconMemory();
+    const client = await connect({ endpoint: 'icons', icons: memory });
+
+    // Act
+    const first = await client.location();
+    const later = await client.location('later');
+    const incognito = await client.location('incognito');
+
+    // Assert
+    should(first.pages[0]?.favicon).startWith('data:image/png;base64,');
+    should(later.pages[0]?.favicon).equal(first.pages[0]?.favicon);
+    should(later.pages[0]?.faviconWhy).be.undefined();
+    // A page that is not attested to be in the profile gets nothing from the memory.
+    should(incognito.pages[0]?.favicon).be.undefined();
+    should(incognito.pages[0]?.faviconWhy).equal('unavailable');
+  });
+
+  it('should show the reason and no icon when it has no icon memory', async () => {
+    const client = await connect({ endpoint: 'icons' });
+    should((await client.location('later')).pages[0]?.faviconWhy).equal('unavailable');
+  });
+});
+
 describe('browser worker client — lifecycle', () => {
   it('should keep delivering closes and act results when a close listener throws', async () => {
     const client = await connect();
@@ -292,6 +319,21 @@ describe('browser worker client — requests', () => {
     should(reportedParams(calls[8]?.url ?? '')).deepEqual({ pageId: 'p3' });
     should(reportedParams(calls[9]?.url ?? '')).deepEqual({ pageId: 'p1', width: 800, height: 600 });
     should(calls.every(call => call.actedPageId === 'p1')).be.true();
+  });
+
+  it('should send a scale above 1 with a resize, and a resize at 1 exactly as it always was', async () => {
+    // Arrange
+    const client = await connect();
+
+    // Act
+    const sharp = await client.resize('p1', { width: 390, height: 700, scale: 2 });
+    const flat = await client.resize('p1', { width: 390, height: 700, scale: 1 });
+    const none = await client.resize('p1', { width: 390, height: 700 });
+
+    // Assert: an older worker ignores a field it does not know, and one that is asked for nothing is asked nothing new.
+    should(reportedParams(sharp.url)).deepEqual({ pageId: 'p1', width: 390, height: 700, scale: 2 });
+    should(reportedParams(flat.url)).deepEqual({ pageId: 'p1', width: 390, height: 700 });
+    should(reportedParams(none.url)).deepEqual({ pageId: 'p1', width: 390, height: 700 });
   });
 
   it('should return bounded read text and screenshot payloads with their snapshots', async () => {

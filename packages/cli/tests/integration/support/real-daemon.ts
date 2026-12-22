@@ -168,7 +168,7 @@ export async function bootRealDaemon(
     while (!ready && Date.now() < until) {
       if (child.exitCode !== null && (options.restartable !== true || child.exitCode !== 0))
         throw new Error(`fyd exited ${String(child.exitCode)}: ${log.join('').slice(-1500)}`);
-      await Bun.sleep(200);
+      await Bun.sleep(50);
     }
     if (!ready) {
       await stop(child);

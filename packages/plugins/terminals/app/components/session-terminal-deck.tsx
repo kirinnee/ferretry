@@ -249,7 +249,7 @@ const rgbaOf = (value: string | undefined): string | undefined => {
 };
 
 /** The theme, read from the live tokens so a theme switch repaints the pane. */
-export function terminalTheme(): import('@xterm/xterm').ITheme {
+function terminalTheme(): import('@xterm/xterm').ITheme {
   const style = getComputedStyle(document.documentElement);
   // An unset token yields `undefined`, which leaves xterm's own default in place rather than a literal here.
   const token = (name: string): string | undefined => style.getPropertyValue(name).trim() || undefined;

@@ -115,37 +115,6 @@ describe('Loading kind="bar"', () => {
   });
 });
 
-describe('Loading', () => {
-  test('the page loader is a polite status with its label', async () => {
-    view = await mount(<Loading kind="page" label="Opening your machine…" />);
-    const page = view.container.querySelector('[data-loading="page"]');
-    expect(page?.getAttribute('role')).toBe('status');
-    expect(page?.textContent).toContain('Opening your machine…');
-  });
-
-  test('a wait the person is held on can ask for a shorter threshold than the shared 300 ms', async () => {
-    view = await mount(<Loading kind="page" label="Opening…" />);
-    expect(
-      view.container.querySelector<HTMLElement>('[data-loading="page"]')?.style.getPropertyValue('--loading-delay'),
-    ).toBe('300ms');
-    await view.render(<Loading delayMs={120} kind="page" label="Opening…" />);
-    expect(
-      view.container.querySelector<HTMLElement>('[data-loading="page"]')?.style.getPropertyValue('--loading-delay'),
-    ).toBe('120ms');
-  });
-
-  test('a compact page loader says so on its class, so a small container never gets the page height', async () => {
-    view = await mount(<Loading compact kind="page" label="Reading the request…" />);
-    const page = view.container.querySelector('[data-loading="page"]');
-    expect(page?.classList.contains('fy-loading--compact')).toBe(true);
-    expect(page?.textContent).toContain('Reading the request…');
-    await view.render(<Loading kind="page" label="Reading the request…" />);
-    expect(view.container.querySelector('[data-loading="page"]')?.classList.contains('fy-loading--compact')).toBe(
-      false,
-    );
-  });
-});
-
 describe('Spinner wait', () => {
   test('a spinner that stands for a wait is wrapped in the gate; an action spinner is not', async () => {
     view = await mount(

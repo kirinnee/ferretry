@@ -7,13 +7,12 @@ import { devicePreference } from '../storage/device-preference.ts';
 import { localKey } from '../storage/names.ts';
 
 /** `fy:app:tab-orientation`. */
-export const TAB_ORIENTATION_KEY = localKey('app', 'tab-orientation');
+const TAB_ORIENTATION_KEY = localKey('app', 'tab-orientation');
 
 export type TabOrientation = 'horizontal' | 'vertical';
 
 const preference = devicePreference<TabOrientation>(TAB_ORIENTATION_KEY, ['horizontal', 'vertical'], 'horizontal');
 
-export const readTabOrientation = preference.read;
 export const writeTabOrientation = preference.write;
 /** The live value, `horizontal` for static rendering. */
 export const useTabOrientation = preference.use;

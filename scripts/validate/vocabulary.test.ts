@@ -387,10 +387,5 @@ describe('the glossary hands the old word to the ratchet', () => {
   });
 });
 
-describe('this repository', () => {
-  test('is at its own ledger', async () => {
-    const root = join(import.meta.dir, '..', '..');
-    const found = (await vocabularyReport(root, undefined, noBase)).findings;
-    expect(found.map(f => `${f.where}: ${f.message}`)).toEqual([]);
-  }, 120_000);
-});
+// "This repository is at its own ledger" is the `a-rebuild-checks` hook (scripts/validate/rebuild-checks.sh runs every check of
+// scripts/gen/check.ts, `vocabulary` included) on the whole tree in Static: running the same walk here cost ~7 s a run.
