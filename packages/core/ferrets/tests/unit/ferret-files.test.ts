@@ -134,6 +134,7 @@ describe('the per-ferret file definitions', () => {
         'lastDiffAt',
         'exitCode',
         'reason',
+        'stopHandle',
         'health',
         'promptReady',
         'remoteControlUrl',
