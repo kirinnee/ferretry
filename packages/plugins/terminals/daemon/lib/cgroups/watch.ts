@@ -119,7 +119,8 @@ const KEPT_SECOND_WORDS: ReadonlySet<string> = new Set([
 /** `bun test --coverage` → `bun test`: the program's own name and, only when it is a known verb, its first word. */
 export function describeProcess(biggest: TreeProcess): string {
   const words = biggest.words ?? biggest.argv.trim().split(/\s+/u).filter(Boolean);
-  const program = (words[0] ?? '').split('/').at(-1) ?? '';
+  // A process that rewrites its title holds its whole command line in argv[0]: only its first token is a program.
+  const program = (words[0] ?? '').trim().split(/\s+/u)[0]?.split('/').at(-1) ?? '';
   const second = words[1]?.toLowerCase();
   const kept = program !== '' && second !== undefined && KEPT_SECOND_WORDS.has(second) ? ` ${second}` : '';
   return `${program}${kept}`.slice(0, 48) || 'a process';
