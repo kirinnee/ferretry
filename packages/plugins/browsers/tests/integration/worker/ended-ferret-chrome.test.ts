@@ -11,6 +11,7 @@ import { NodeSessionBrowserLauncher } from '../../../daemon/worker/launcher.ts';
 import { unprovenListenerProver } from '../../support/listener-prover.ts';
 import { launcherPorts, REAL_WORKER } from '../../support/process-workers.ts';
 import { waitFor } from '../../support/wait-for.ts';
+import { tiedSpawn } from '../../../daemon/worker/tied-command.ts';
 
 /** Whether a process answers signal 0 and is no zombie. */
 const alive = (pid: number): boolean => {
@@ -25,6 +26,12 @@ const alive = (pid: number): boolean => {
     return false;
   }
 };
+
+/** Whether the watcher the kernel keeps beside a tied child still runs for `pid`. */
+const watched = (pid: number): boolean =>
+  Bun.spawnSync(['ps', '-A', '-ww', '-o', 'args='])
+    .stdout.toString()
+    .includes(`tied-watch ${String(pid)} `);
 
 /**
  * A FERRET THAT ENDED LEAVES NO CHROME RUNNING, over a real Chrome, a real worker and the real launcher: the ferret is removed
@@ -41,12 +48,14 @@ it('closes a removed ferret’s browser, keeps a held page until it is let go, a
   probe.stop(true);
   const workers = REAL_WORKER();
   const store = new BrowserProfileStore(root);
+  // The launcher's ports as the daemon binds them: every long-lived child it starts is tied to this process.
+  const ports = launcherPorts();
   const service = new BrowserSessionService(
     { get: async () => ({}) },
     new NodeSessionBrowserLauncher(
       store,
       workers.start,
-      launcherPorts(),
+      { ...ports, spawn: tiedSpawn(ports.spawn) },
       { FY_CHROME_BIN: chrome, PATH: process.env.PATH, HOME: process.env.HOME },
       undefined,
       { cdpPort: async () => port, listenerProver: unprovenListenerProver() },
@@ -74,6 +83,7 @@ it('closes a removed ferret’s browser, keeps a held page until it is let go, a
     await service.openPage('f1', 'one', { url: `${site.url}one` });
     const pid = await chromePid();
     should(alive(pid)).be.true();
+    should(watched(pid)).be.true();
 
     // A ferret that is idle, or one that is being replaced, is not an end: nothing closes.
     ended.changed({ ferret: 'f1', state: 'idle', change: 'state' } as never);
@@ -91,7 +101,9 @@ it('closes a removed ferret’s browser, keeps a held page until it is let go, a
     held = false;
     await waitFor(() => !alive(pid), 'the ended ferret’s Chrome to end');
     await waitFor(() => !alive(pid), 'the ended ferret’s Chrome to end');
-    should(service.overview().state).equal('stopped');
+    await waitFor(() => service.overview().state === 'stopped', 'the browser to be reported stopped');
+    // The watcher the tie keeps beside that Chrome leaves with it.
+    await waitFor(() => !watched(pid), 'the watcher of the ended Chrome to leave');
 
     // Signed-in state survives: the profile folder is still on disk, and the next ferret opens the same identity.
     should(existsSync(store.paths('agent').profile)).be.true();
