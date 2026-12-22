@@ -34,8 +34,6 @@ export type KeyOf<K extends PhoneKind> = (typeof PHONE_ABILITIES)[K]['keys'][num
 /** The keys this kind has no driver for. */
 export type MissingKey<K extends PhoneKind> = Exclude<PhoneKey, KeyOf<K>>;
 
-const BY_ADB = 'adb has no command for it';
-const BY_IDB = 'idb has no command for it';
 const WATCH = 'An Apple Watch simulator takes taps and pictures only.';
 
 /**
@@ -45,23 +43,23 @@ const WATCH = 'An Apple Watch simulator takes taps and pictures only.';
  */
 export const KEY_REASONS = {
   android: {
-    rotate: `Rotate is not offered: ${BY_ADB} that is safe to press, so turn the emulator itself.`,
-    shake: 'Android has no shake button.',
-    crown: 'Android has no crown.',
-    side: 'Android has no side button to press from here: use Home or Recents.',
+    rotate: 'Rotate is not built yet. Turn the emulator itself.',
+    shake: 'Android phones have no shake button.',
+    crown: 'Android phones have no crown.',
+    side: 'Android phones have no side button here. Use Home or Recents.',
   },
   ios: {
-    back: 'iPhone has no back button: swipe from the left edge of the screen instead.',
+    back: 'iPhone has no back button: swipe from the left edge of the screen.',
     recents: 'iPhone has no recents button: swipe up from the bottom edge and hold.',
-    rotate: `Rotate is not offered: ${BY_IDB} that is checked, so turn the simulator itself.`,
-    shake: `Shake is not offered: ${BY_IDB} that is checked, so use Device › Shake in the Simulator.`,
+    rotate: 'Rotate is not built yet. Turn the simulator itself.',
+    shake: 'Shake is not built yet. Use Device › Shake in the Simulator.',
     crown: 'An iPhone has no crown.',
   },
   ipados: {
-    back: 'iPad has no back button: swipe from the left edge of the screen instead.',
+    back: 'iPad has no back button: swipe from the left edge of the screen.',
     recents: 'iPad has no recents button: swipe up from the bottom edge and hold.',
-    rotate: `Rotate is not offered: ${BY_IDB} that is checked, so turn the simulator itself.`,
-    shake: `Shake is not offered: ${BY_IDB} that is checked, so use Device › Shake in the Simulator.`,
+    rotate: 'Rotate is not built yet. Turn the simulator itself.',
+    shake: 'Shake is not built yet. Use Device › Shake in the Simulator.',
     crown: 'An iPad has no crown.',
   },
   watchos: {
@@ -70,7 +68,7 @@ export const KEY_REASONS = {
     recents: WATCH,
     rotate: WATCH,
     shake: WATCH,
-    crown: `Crown is not offered: ${BY_IDB} that is checked. ${WATCH}`,
+    crown: `Crown is not built yet. ${WATCH}`,
     side: WATCH,
     enter: WATCH,
     backspace: WATCH,
