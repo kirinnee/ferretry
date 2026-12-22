@@ -37,7 +37,7 @@ describe('the lead’s panel of helpers', () => {
     await view.render(<HelpersPack rows={pack.slice(0, 2)} />);
     expect(view.container.querySelector('[data-helper-finished-toggle]')).toBeNull();
     await view.render(<HelpersPack rows={pack.slice(2)} />);
-    expect(view.container.querySelector('[data-helpers-empty="finished"]')).not.toBeNull();
+    expect(view.container.textContent).toContain('None active');
   });
 });
 
@@ -49,28 +49,5 @@ describe('the helper list', () => {
     });
     view = await mount(<HelperList items={helperItems([waiting])} />);
     expect(view.container.querySelector('.fy-helper-reason')?.textContent).toBe(' — Which branch?');
-  });
-});
-
-describe('what the page is when it is empty', () => {
-  it('says what helpers are, what a row shows and how one comes to be', async () => {
-    view = await mount(<HelpersPack rows={[]} />);
-    const empty = view.container.querySelector('[data-helpers-empty="none"]');
-    expect(empty?.textContent).toContain('Helpers are ferrets this ferret starts for parts of its work');
-    expect(empty?.textContent).toContain('its name, how it is doing and its model');
-    expect(empty?.textContent).toContain('Pack mode, in its Modes menu, must be on');
-    expect(view.container.textContent).not.toContain('None active');
-    // It never says the switch is off: the machine cannot read one ferret's switch.
-    expect(empty?.textContent).not.toMatch(/\b(is|are) off\b/u);
-  });
-  it('with only finished helpers says none are working, and keeps them one press away', async () => {
-    view = await mount(<HelpersPack rows={pack.slice(2)} />);
-    expect(view.container.querySelector('[data-helpers-empty="finished"]')?.textContent).toBe('None working now');
-    expect(view.container.querySelector('[data-helpers-empty="none"]')).toBeNull();
-    expect(view.container.querySelector('[data-helper-finished-toggle]')?.textContent).toBe('Show finished (1)');
-  });
-  it('is not shown while a helper is working', async () => {
-    view = await mount(<HelpersPack rows={pack} />);
-    expect(view.container.querySelector('[data-helpers-empty]')).toBeNull();
   });
 });

@@ -9,7 +9,6 @@
  * The rows are live because the pack table they come from is: the panel re-reads it, and nothing here keeps a copy.
  */
 
-import { Users } from 'lucide-react';
 import { useState } from 'react';
 import type { PackRow } from '../../contract/index.ts';
 import { type HelperReading, helperLive, helperModel, helperName, helperState } from '../lib/helper-state.ts';
@@ -96,33 +95,6 @@ function HelperRow({ item }: { readonly item: HelperItem }) {
 const activeHelpers = (rows: readonly PackRow[]): readonly PackRow[] =>
   rows.filter(row => helperLive(helperState(row)));
 
-/**
- * WHAT THE PAGE IS FOR, when there is nothing in it. Helpers are the ferrets this one started for parts of its work; the page
- * says so, what each row shows and how one comes to be. The daemon has no read of one ferret's Pack mode switch yet, so it
- * never says the switch is off — only where the switch is. With only finished helpers it says "None working now" and leaves
- * the finished ones one press away (the toggle under it).
- */
-export function HelpersEmpty({ onlyFinished }: { readonly onlyFinished: boolean }) {
-  if (onlyFinished) {
-    return (
-      <p className="fy-helper-empty" data-helpers-empty="finished">
-        <b>None working now</b>
-      </p>
-    );
-  }
-  return (
-    <div className="fy-helper-empty" data-helpers-empty="none">
-      <Users aria-hidden="true" className="fy-helper-empty-icon" size={22} />
-      <p className="fy-helper-empty-title">
-        <b>No helpers yet</b>
-      </p>
-      <p>Helpers are ferrets this ferret starts for parts of its work.</p>
-      <p>Each one shows here with its name, how it is doing and its model.</p>
-      <p>Ask the ferret to split the work. Pack mode, in its Modes menu, must be on.</p>
-    </div>
-  );
-}
-
 export function HelperList({ items }: { readonly items: readonly HelperItem[] }) {
   return (
     <ul className="fy-helper-list" data-helper-list="">
@@ -151,7 +123,7 @@ export function HelpersPack({
   const finished = rows.filter(row => !active.includes(row));
   return (
     <div className="fy-helper-pack" data-helper-pack="">
-      {active.length === 0 ? <HelpersEmpty onlyFinished={finished.length > 0} /> : null}
+      {active.length === 0 ? <span className="fy-info-muted">None active</span> : null}
       {active.length === 0 ? null : <HelperList items={helperItems(active, onOpenFerret, hrefOf)} />}
       {finished.length === 0 ? null : (
         <>
