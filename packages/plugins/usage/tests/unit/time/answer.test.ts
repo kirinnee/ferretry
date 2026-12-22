@@ -114,6 +114,17 @@ describe('the answer for one ferret', () => {
     expect(answer.wallMs).toBe(2_000_000);
     expect(answer.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(answer.wallMs);
     expect(answer.totals[0]).toMatchObject({ kind: 'idle', waiting: true });
+    // the exact sum by what it did adds up to the same wall and names the sleep
+    expect(answer.breakdown.reduce((sum, row) => sum + row.ms, 0)).toBe(answer.wallMs);
+    expect(answer.breakdown).toContainEqual({
+      kind: 'sleep',
+      waiting: true,
+      command: 'sleep',
+      tool: 'Bash',
+      ms: 597_000,
+      count: 1,
+    });
+    expect(answer.breakdown.length).toBeLessThanOrEqual(TIME_LIMITS.breakdown);
     expect(answer.longestWaits[0]).toMatchObject({ kind: 'idle', from: 605_000, to: 2_000_000 });
     expect(answer.cost.parts.rebuilt).toBeGreaterThan(0);
     expect(answer.turnsTotal).toBe(2);
@@ -332,6 +343,9 @@ describe('the window', () => {
     // the totals are the window's own and add up to it
     expect(part.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(10_000);
     expect(whole.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(whole.wallMs);
+    // the breakdown is the whole timeline whatever the window, so folding spans never changes it
+    expect(part.breakdown).toEqual(whole.breakdown);
+    expect(whole.breakdown.reduce((sum, row) => sum + row.ms, 0)).toBe(whole.wallMs);
   });
 });
 

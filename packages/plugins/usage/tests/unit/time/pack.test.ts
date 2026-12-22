@@ -127,8 +127,10 @@ describe('the pack timeline', () => {
       ['a', 'lead', 1, 60_000],
       ['b', 'a', 2, 120_000],
     ] as never);
-    for (const lane of answer.lanes)
+    for (const lane of answer.lanes) {
       expect(lane.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane.to ?? 0) - (lane.from ?? 0));
+      expect(lane.breakdown.reduce((sum, row) => sum + row.ms, 0)).toBe((lane.to ?? 0) - (lane.from ?? 0));
+    }
     expect(answer.wallMs).toBe(1_000_000);
     expect((await analyzer.analyze('lead' as FerretId, {})).helpers).toBe(2);
     expect(answer.handoffs).toEqual([
@@ -258,6 +260,8 @@ describe('the pack timeline', () => {
     const lane = answer.lanes[0];
     expect(lane?.spans.length).toBeLessThanOrEqual(300);
     expect(lane?.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
+    // folding the drawn spans never touches the exact sum
+    expect(lane?.breakdown.reduce((sum, row) => sum + row.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
   });
 
   test('one limit for the whole answer: the lead is read first, what the limit left out is unread, and the next request reads on', async () => {

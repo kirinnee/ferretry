@@ -9,6 +9,7 @@ import {
 } from '../../../contract/index.ts';
 import { CONTEXT_LIMITS, packOf } from '../context/analyzer.ts';
 import type { Budget } from '../context/fold-reads.ts';
+import { breakdownRows } from './breakdown.ts';
 import type { CostRead } from './assemble.ts';
 import type { TimeAnalyzer } from './analyzer.ts';
 import { finishedTime, splitTotalKey } from './fold.ts';
@@ -29,6 +30,7 @@ interface Lane {
   /** Folded to {@link TIME_PACK_LIMITS}.lanePieces, in ms since the epoch. */
   readonly spans: readonly Span[];
   readonly totals: PackLane['totals'];
+  readonly breakdown: PackLane['breakdown'];
   readonly usdMicros: number | null;
   readonly costWhy: string | undefined;
   /** Where its transcript ended when it was read: a lane is used only while the file still ends there. */
@@ -39,6 +41,7 @@ interface Lane {
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
 const SPAN_BYTES = 120;
+const CELL_BYTES = 300;
 
 /** Finished lanes, memory only, least recently asked for first out. The key is every fact that changes when the ferret runs again. */
 export class LaneCache {
@@ -57,7 +60,7 @@ export class LaneCache {
     const old = this.#entries.get(ferret);
     if (old !== undefined) this.#bytes -= old.bytes;
     this.#entries.delete(ferret);
-    const bytes = 1_024 + SPAN_BYTES * lane.spans.length;
+    const bytes = 1_024 + SPAN_BYTES * lane.spans.length + CELL_BYTES * lane.breakdown.length;
     for (const [other, entry] of this.#entries) {
       if (this.#entries.size < LANE_CACHE_LIMITS.lanes && this.#bytes + bytes <= LANE_CACHE_LIMITS.bytes) break;
       this.#bytes -= entry.bytes;
@@ -286,6 +289,7 @@ export class TimePackAnalyzer {
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
           .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind)),
+        breakdown: breakdownRows(fold.breakdown),
         usdMicros: price.usdMicros,
         costWhy: price.why,
         file: fold.file,
@@ -336,6 +340,7 @@ function laneOf(
     to: lane === undefined ? null : lane.clock - base,
     spans,
     totals: lane?.totals ?? [],
+    breakdown: lane?.breakdown ?? [],
     usdMicros: lane === undefined ? null : lane.usdMicros,
     ...(lane === undefined
       ? { costWhy: read.status === 'read' ? NO_EVENTS : UNREAD_COST }

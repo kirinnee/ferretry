@@ -12,7 +12,7 @@
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import { InstantSchema } from './common.ts';
-import { TimeKindSchema } from './time.ts';
+import { TIME_LIMITS, TimeBreakdownRowSchema, TimeKindSchema } from './time.ts';
 
 const Id = FerretIdSchema;
 const Count = z.number().int().nonnegative();
@@ -47,6 +47,8 @@ export const PackLaneSchema = z.strictObject({
   spans: z.array(PackSpanSchema).readonly(),
   /** Exact, from its own fold; add up to `to - from`. */
   totals: z.array(z.strictObject({ kind: TimeKindSchema, waiting: z.boolean(), ms: Ms })).readonly(),
+  /** The same exact sum as Time's `breakdown`, by what the ferret did; its cells add up to the lane's length. */
+  breakdown: z.array(TimeBreakdownRowSchema).max(TIME_LIMITS.breakdown).readonly(),
   /** Context's own figure for this ferret. null = not known, with `costWhy`; a number with `costWhy` is a floor. */
   usdMicros: Count.nullable(),
   costWhy: z.string().optional(),

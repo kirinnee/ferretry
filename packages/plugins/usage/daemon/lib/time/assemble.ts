@@ -7,6 +7,7 @@ import {
   type TimeTurn,
 } from '../../../contract/index.ts';
 import type { FoldSnapshot } from '../context/fold-state.ts';
+import { breakdownRows } from './breakdown.ts';
 import { type BesideRow, splitTotalKey, type TimeFold } from './fold.ts';
 import { foldSpans, isWaitingKind, type Span } from './spans.ts';
 
@@ -175,6 +176,7 @@ export function assembleTime(input: {
     helpers: input.helpers,
     window: { from, to },
     totals,
+    breakdown: breakdownRows(fold.breakdown),
     main,
     beside,
     besideTotal: fold.besideTotal,

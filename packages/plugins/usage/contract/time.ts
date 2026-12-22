@@ -109,8 +109,34 @@ export const TimeTurnSchema = z.strictObject({
 });
 export type TimeTurn = z.infer<typeof TimeTurnSchema>;
 
+/**
+ * One cell of the exact sum: the time and the number of stretches the ferret spent on (kind, waiting, command word, tool, masked
+ * target), kept BEFORE any folding, so the cells add up to the totals. At most TIME_LIMITS.breakdown cells: what a ferret touched
+ * beyond its 200 largest names is poured into one `other` cell per (kind, waiting), exact in time and count and said so.
+ */
+export const TimeBreakdownRowSchema = z.strictObject({
+  kind: TimeKindSchema,
+  waiting: z.boolean(),
+  command: TimeCommandSchema.optional(),
+  tool: z.string().max(96).optional(),
+  target: z.string().max(80).optional(),
+  /** Stands for every name beyond the largest 200 of this kind: no tool, no target, no command. */
+  other: z.literal(true).optional(),
+  ms: Ms,
+  /** How many stretches were written down (a call that went on across a seam counts once). */
+  count: Count,
+});
+export type TimeBreakdownRow = z.infer<typeof TimeBreakdownRowSchema>;
+
 /** The most spans, background commands and turns one answer carries; a narrower window shows what was folded. */
-export const TIME_LIMITS = { spans: 1_500, beside: 300, turns: 1_000, longestWaits: 10 } as const;
+export const TIME_LIMITS = {
+  spans: 1_500,
+  beside: 300,
+  turns: 1_000,
+  longestWaits: 10,
+  /** 200 named cells, at most one "other" and one unnamed cell per (kind, waiting): 9 kinds, 2 states. */
+  breakdown: 236,
+} as const;
 
 export const TimeAnalysisSchema = z.strictObject({
   v: z.literal(1),
@@ -138,6 +164,11 @@ export const TimeAnalysisSchema = z.strictObject({
   window: z.strictObject({ from: Ms, to: Ms }),
   /** Adds up to the window (`wallMs` when it is the whole timeline), largest first. */
   totals: z.array(z.strictObject({ kind: TimeKindSchema, waiting: z.boolean(), ms: Ms })).readonly(),
+  /**
+   * The exact sum by what the ferret did, largest first. It covers the WHOLE timeline whatever the window is: its cells add up to
+   * `wallMs` (and to `totals` when the window is the whole timeline), because a folded span cannot say what it held.
+   */
+  breakdown: z.array(TimeBreakdownRowSchema).max(TIME_LIMITS.breakdown).readonly(),
   main: z.array(TimeSpanSchema).max(TIME_LIMITS.spans).readonly(),
   beside: z.array(TimeBesideSchema).max(TIME_LIMITS.beside).readonly(),
   besideTotal: Count,
