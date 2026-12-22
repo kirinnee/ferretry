@@ -16,7 +16,7 @@ async function call(script: string) {
   const meter = new Meter(reads);
   meter.setRoot('f', root);
   const at = reads.clock();
-  await meter.start('f', 'c', 'd'.repeat(16), 1, at, false);
+  await meter.start('f', 'c', 'd'.repeat(16), 1, at, 'plain');
   const child = Bun.spawn([process.execPath, '-e', script], { detached: true, stdout: 'pipe', stderr: 'ignore' });
   const out = new Response(child.stdout).text();
   while (child.exitCode === null) {
@@ -41,10 +41,10 @@ describe.skipIf(!linux)('the call meter on a real machine', () => {
     expect(row.cpuMs).toBeGreaterThan(said * 0.6);
   });
 
-  it('shows at least most of what a command that holds 200 MB held', async () => {
+  it('shows at least most of what the largest process of a command that holds 200 MB held', async () => {
     // The child keeps touching its pages (a busy host reclaims idle ones) and the proof is against what it says it holds.
     const script =
-      'const a=new Uint8Array(200e6).fill(1);const t=setInterval(()=>{for(let i=0;i<a.length;i+=4096)a[i]++},100);await Bun.sleep(6000);console.log(Number(require("fs").readFileSync("/proc/self/statm","utf8").split(" ").slice(1,3).reduce((a,b)=>a-b))*4096);clearInterval(t);';
+      'const a=new Uint8Array(200e6).fill(1);const t=setInterval(()=>{for(let i=0;i<a.length;i+=4096)a[i]++},100);await Bun.sleep(6000);console.log(Number(require("fs").readFileSync("/proc/self/statm","utf8").split(" ").slice(1,2))*4096);clearInterval(t);';
     const { row, said } = await call(script);
     expect(row.how).toBe('seen');
     expect(said).toBeGreaterThan(50e6);

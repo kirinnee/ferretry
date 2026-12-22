@@ -15,14 +15,13 @@ export interface P {
   readonly sid: number;
   readonly cpu: number;
   readonly kids: number;
+  /** Its resident pages. */
   readonly pages: number;
 }
 export interface Look {
-  /** Stamped in the worker after the reading. */
+  /** Stamped by the reader after the reading. */
   readonly at: number;
   readonly procs: readonly P[];
-  /** Only the known leaders' trees were read (no root, no newcomers): a leader missing from it is gone. */
-  readonly partial?: boolean;
 }
 /** A leader and the most it was seen to have used. */
 export interface Leader {
@@ -31,37 +30,43 @@ export interface Leader {
   seenAt: number;
   /** The most CPU (utime+stime+cutime+cstime of its living tree), in ticks. */
   ticks: number;
-  /** The most resident pages of its living tree at one look. */
+  /** The most resident pages of the LARGEST SINGLE process of its tree at one look: never a sum (forked pages are shared). */
   pages: number;
   /** The first look that did not see it. */
   goneAt?: number;
 }
+/** How a call's command is found: `plain` and `background` (Claude's Bash, the flag says which) and `codex` (hands a long command back: followed if still alive at the end) have a window of 2 s; a `script` (Codex's `exec`) runs several commands: its window is its whole run. */
+export type Mode = 'plain' | 'background' | 'codex' | 'script';
 export interface Heard {
   readonly id: string;
   readonly start: number;
   readonly end?: number;
-  /** The call itself asked to run in the background (one yes/no from the client). */
-  readonly background: boolean;
+  readonly mode: Mode;
 }
 export type Verdict =
   | { readonly wait: true }
   | { readonly how: 'seen'; readonly cpuMs: number; readonly peakBytes: number; readonly seenMs: number }
   | { readonly how: 'shared'; readonly reason: '2' | '3' | '4' }
-  | { readonly how: 'none'; readonly reason: '1' | 'short' | '8' };
+  | { readonly how: 'none'; readonly reason: 'short' | '8' };
 
-const WINDOW_BEFORE_MS = 300;
-const WINDOW_AFTER_MS = 2000;
+const BEFORE_MS = 300;
+const AFTER_MS = 2_000;
+/** A foreground command must still have been there at a look this far before its call's end. */
+const CLEAR_MS = 500;
+/** A command that ran longer than this and was not seen is not measured (never "too short"). */
+const SHORT_MS = 3_000;
 const COVER = 0.8;
 const key = (p: Pick<P, 'pid' | 'start'>): string => `${p.pid}:${p.start}`;
+const shared = (reason: '2' | '3' | '4'): Verdict => ({ how: 'shared', reason });
+const unseen = (ranMs: number): Verdict => ({ how: 'none', reason: ranMs > SHORT_MS ? '8' : 'short' });
 
 /** Folds one look into the ferret's leaders: the topmost session leaders below `root`, what they use, and which are gone. */
 export function track(leaders: Map<string, Leader>, look: Look, root: number): void {
   const kids = new Map<number, P[]>();
   for (const p of look.procs) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
   const seen = new Set<string>();
-  // A partial look has no root: its tops are the leaders it was asked about, found again by pid and start.
-  const tops: P[] = look.partial ? look.procs.filter(p => leaders.has(key(p))) : [];
-  const roots = look.partial ? [] : [root];
+  const tops: P[] = [];
+  const roots = [root];
   while (roots.length > 0) {
     for (const c of kids.get(roots.shift() as number) ?? []) {
       if (c.sid === c.pid) tops.push(c);
@@ -75,7 +80,7 @@ export function track(leaders: Map<string, Leader>, look: Look, root: number): v
     while (queue.length > 0) {
       const p = queue.shift() as P;
       ticks += p.cpu + p.kids;
-      pages += p.pages;
+      pages = Math.max(pages, p.pages);
       queue.push(...(kids.get(p.pid) ?? []));
     }
     const rec = leaders.get(key(top)) ?? { key: key(top), startMs: top.startMs, seenAt: look.at, ticks: 0, pages: 0 };
@@ -95,23 +100,30 @@ export function judge(
   leaders: Iterable<Leader>,
   looks: readonly number[],
 ): Verdict {
-  if (call.end === undefined) return { how: 'none', reason: '8' };
-  const near = [...leaders].filter(
-    l => l.startMs >= call.start - WINDOW_BEFORE_MS && l.startMs <= call.start + WINDOW_AFTER_MS,
-  );
-  if (near.length === 0) return { how: 'none', reason: '1' };
-  if (near.length > 1) return { how: 'shared', reason: '2' };
-  if (shells.some(o => o.id !== call.id && Math.abs(o.start - call.start) <= WINDOW_AFTER_MS + WINDOW_BEFORE_MS))
-    return { how: 'shared', reason: '3' };
-  const leader = near[0] as Leader;
-  const after = looks.find(at => at >= (call.end as number));
+  const { end, mode } = call;
+  if (end === undefined) return { how: 'none', reason: '8' };
+  // Never a leader that began after the call ended; a script's window is its whole run, any other call's is 2 s.
+  const to = mode === 'script' ? end : Math.min(call.start + AFTER_MS, end);
+  const all = [...leaders];
+  const mine = all.filter(l => l.startMs >= call.start - BEFORE_MS && l.startMs <= to);
+  if (mine.length === 0) return unseen(end - call.start);
+  // Another leader that began while the call ran is somebody else's work beside it.
+  if (mine.length > 1 || all.some(l => l.startMs > to && l.startMs <= end))
+    return shared(mode === 'script' ? '3' : '2');
+  if (shells.some(o => o.id !== call.id && Math.abs(o.start - call.start) <= AFTER_MS + BEFORE_MS)) return shared('3');
+  const leader = mine[0] as Leader;
+  const after = looks.find(at => at >= end);
   if (after === undefined) return { wait: true };
   const gone = leader.goneAt !== undefined && leader.goneAt <= after;
-  if (!gone && !call.background) return { how: 'shared', reason: '4' }; // still there: somebody else's
-  if (leader.goneAt === undefined) return { wait: true };
-  const end = call.background ? leader.goneAt : call.end;
-  if (end <= leader.startMs) return { how: 'none', reason: '1' }; // it began after the call ended: not this call's
+  if (!gone && mode === 'plain') return shared('4'); // still there: somebody else's
+  if (leader.goneAt === undefined) return { wait: true }; // followed until it is gone
+  if (gone && mode !== 'background') {
+    // A foreground command was still there at the last look clearly before the call's end: one gone by then is not its.
+    const clear = looks.filter(at => at <= end - CLEAR_MS).at(-1);
+    if (clear !== undefined && leader.goneAt <= clear) return shared('2');
+  }
+  const until = gone && mode !== 'background' ? end : leader.goneAt;
   const seenMs = leader.seenAt - leader.startMs;
-  if (seenMs < COVER * (end - leader.startMs)) return { how: 'none', reason: 'short' };
+  if (seenMs < COVER * (until - leader.startMs)) return unseen(until - leader.startMs);
   return { how: 'seen', cpuMs: leader.ticks * TICK_MS, peakBytes: leader.pages * PAGE_BYTES, seenMs };
 }

@@ -1,26 +1,27 @@
 import { describe, expect, it } from 'bun:test';
-import { Meter, type MeterReads } from '../../../../daemon/lib/call-meter/meter.ts';
-import type { P } from '../../../../daemon/lib/call-meter/rule.ts';
+import { LIMITS, Meter, type MeterReads } from '../../../../daemon/lib/call-meter/meter.ts';
+import type { Mode, P } from '../../../../daemon/lib/call-meter/rule.ts';
 
 /** A made-up machine: the test moves the clock and edits the process table; a look reads what is there. */
 function machine() {
   const m = {
     t: 1_000_000,
     procs: [{ pid: 1, start: 5, startMs: 0, ppid: 0, sid: 1, cpu: 0, kids: 0, pages: 1 }] as P[],
-    asked: [] as (readonly number[] | undefined)[],
     cap: false,
+    synced: 0,
+    slow: false,
   };
   const reads: MeterReads = {
     clock: () => m.t,
-    look: async (root, only) => {
-      m.asked.push(only);
-      if (m.cap) return undefined;
-      const under = new Set(only ?? [root.pid]);
-      const procs = m.procs.filter(p => under.has(p.pid) || (under.has(p.ppid) && under.add(p.pid)));
-      return { at: m.t, procs, ...(only === undefined ? {} : { partial: true }) };
+    sync: wall => {
+      m.synced = wall;
+    },
+    look: async () => {
+      if (m.slow) m.t += LIMITS.slowLookMs + 1; // a look that took too long
+      return m.cap ? undefined : { at: m.t, procs: m.procs };
     },
   };
-  /** The command's leader, a session leader below the agent (pid 1), begun `ago` ms back. */
+  /** The command's leader, a session leader below the agent (pid 1). */
   const leader = (pid: number, cpu: number, pages: number, startMs = m.t): P => ({
     pid,
     start: pid,
@@ -36,39 +37,40 @@ function machine() {
 const FILE = 'a'.repeat(16);
 
 describe('the call meter: what it writes for a call', () => {
-  it('writes AT LEAST what the leader showed, says how much it saw, and reads only the leader once newcomers cannot show', async () => {
+  it('writes AT LEAST what the leader showed and says how much it saw; looks keep coming while it lives, shed or not', async () => {
     const { m, reads, leader } = machine();
     const meter = new Meter(reads);
     meter.setRoot('f', { pid: 1, start: 5 });
-    await meter.start('f', 'c', FILE, 7, m.t, false);
+    meter.setRoot('f', { pid: 1, start: 5 }); // the same pane: nothing changes
+    await meter.start('f', 'c', FILE, 7, m.t, 'plain');
     m.procs.push(leader(50, 100, 10, m.t + 100)); // began 100 ms after the call
-    for (let s = 1; s <= 12; s++) {
+    for (let s = 1; s <= 24; s++) {
       m.t += 1_000;
       (m.procs.find(p => p.pid === 50) as { cpu: number }).cpu = 100 + s * 80;
-      await meter.tick(false);
+      await meter.tick(s > 12); // shed from 12 s on
     }
     m.procs = m.procs.filter(p => p.pid !== 50); // the command ends
     await meter.end('f', 'c', m.t + 100);
-    m.t += 2_000;
-    await meter.tick(false);
+    m.t += 5_000;
+    await meter.tick(true);
     const [row] = meter.drain();
-    expect(row).toMatchObject({ ferret: 'f', offset: 7, how: 'seen', why: null, cpuMs: 9_800, peakBytes: 40_960 }); // the last look that saw it: a look at 12 s was not due yet, so the number is lower than what it used (at least)
-    expect(row?.seenMs).toBeGreaterThan(10_000);
-    expect(m.asked.some(only => only?.[0] === 50)).toBe(true); // a known leader: its tree alone
+    expect(row).toMatchObject({ ferret: 'f', offset: 7, how: 'seen', why: null, peakBytes: 40_960 });
+    expect(row?.cpuMs).toBeGreaterThan(15_000);
+    expect(row?.cpuMs).toBeLessThanOrEqual(100 * 10 + 24 * 80 * 10);
   });
 
-  it('follows a call whose answer says the command goes on, to the end of its leader, and shares one that was not said to', async () => {
-    for (const goesOn of [true, false]) {
+  it('follows a Codex call that handed back while its command went on, and shares a plain one still running', async () => {
+    for (const mode of ['codex', 'plain'] as Mode[]) {
       const { m, reads, leader } = machine();
       const meter = new Meter(reads);
       meter.setRoot('f', { pid: 1, start: 5 });
-      await meter.start('f', 'c', FILE, 1, m.t, false);
+      await meter.start('f', 'c', FILE, 1, m.t, mode);
       const start = m.t;
       m.procs.push(leader(50, 0, 10, start + 100));
       for (let s = 1; s <= 60; s++) {
         m.t += 1_000;
         (m.procs.find(p => p.pid === 50) as { cpu: number }).cpu = s * 90;
-        if (s === 10) await meter.end('f', 'c', m.t, goesOn); // the answer at 10 s: a session, the command goes on
+        if (s === 10) await meter.end('f', 'c', m.t); // the answer at 10 s: the command goes on
         await meter.tick(false);
       }
       m.procs = m.procs.filter(p => p.pid !== 50);
@@ -77,35 +79,43 @@ describe('the call meter: what it writes for a call', () => {
         await meter.tick(false);
       }
       const [row] = meter.drain();
-      if (goesOn) expect(row).toMatchObject({ how: 'seen', why: null });
+      if (mode === 'codex') expect(row).toMatchObject({ how: 'seen', why: null });
       else expect(row).toMatchObject({ how: 'shared', why: 'running', cpuMs: null });
-      if (goesOn) expect(row?.seenMs).toBeGreaterThan(55_000);
+      if (mode === 'codex') expect(row?.seenMs).toBeGreaterThan(55_000);
     }
   });
 
-  it('writes none for an unknown pane and for a call whose looks all failed (over a cap: no look, never a cut tree)', async () => {
+  it('writes none for an unknown pane and a long call whose looks all failed, and stops looking after a slow look', async () => {
     const { m, reads } = machine();
     const meter = new Meter(reads);
-    await meter.start('f', 'a', FILE, 1, m.t, false); // no pane known
+    await meter.start('f', 'a', FILE, 1, m.t, 'plain'); // no pane known
     meter.setRoot('f', { pid: 1, start: 5 });
-    m.cap = true;
-    await meter.start('f', 'c', FILE, 3, m.t, false);
+    m.cap = true; // over a cap: no look, never a cut tree
+    await meter.start('f', 'c', FILE, 3, m.t, 'plain');
     await meter.end('f', 'c', m.t + 5_000);
     m.t += 6_000;
     await meter.tick(false);
     expect(meter.drain().map(r => [r.offset, r.how, r.why, r.cpuMs])).toEqual([
       [1, 'none', null, null],
-      [3, 'none', 'short', null],
+      [3, 'none', null, null],
     ]);
+    m.cap = false;
+    m.slow = true;
+    await meter.start('f', 'd', FILE, 4, m.t, 'plain'); // this look is slow: the next ten seconds have none
+    m.slow = false;
+    const asked = m.t;
+    await meter.end('f', 'd', m.t + 100);
+    expect(m.t).toBe(asked);
   });
 
   it('closes what was open as not measured when the pane is another process, and when the ferret ends', async () => {
     const { m, reads } = machine();
     const meter = new Meter(reads);
     meter.setRoot('f', { pid: 1, start: 5 });
-    await meter.start('f', 'a', FILE, 1, m.t, false);
+    await meter.start('f', 'a', FILE, 1, m.t, 'plain');
     meter.setRoot('f', { pid: 9, start: 6 }); // relaunched
-    await meter.start('f', 'b', FILE, 2, m.t, true);
+    await meter.start('f', 'b', FILE, 2, m.t, 'background');
+    await meter.start('f', 'b', FILE, 2, m.t, 'background'); // heard twice: one call
     meter.forget('f');
     expect(meter.drain().map(r => [r.offset, r.how, r.end])).toEqual([
       [1, 'none', null],
@@ -113,12 +123,21 @@ describe('the call meter: what it writes for a call', () => {
     ]);
   });
 
-  it('turns away calls past its limits and counts them', async () => {
-    const { m, reads } = machine();
+  it('turns away calls past its limits and counts them, and lets go of what never ends', async () => {
+    const { m, reads, leader } = machine();
     const meter = new Meter(reads);
     meter.setRoot('f', { pid: 1, start: 5 });
-    for (let i = 0; i < 70; i++) await meter.start('f', `c${i}`, FILE, i, m.t, false);
+    for (let i = 0; i < 70; i++) await meter.start('f', `c${i}`, FILE, i, m.t, 'plain');
     expect(meter.takeDropped()).toBe(6);
     expect(meter.drain().filter(r => r.how === 'none')).toHaveLength(6);
+    await meter.end('f', 'nobody', m.t); // a result of a call never heard: nothing happens
+    m.procs.push(leader(50, 1, 1, m.t));
+    await meter.tick(false); // the leader is seen; six hours later nothing of it, or of the calls, is kept
+    m.t += LIMITS.followMs + 1_000;
+    await meter.tick(false);
+    await meter.tick(false);
+    expect(meter.drain().every(r => r.how === 'none')).toBe(true);
+    for (let i = 0; i < 205; i++) meter.setRoot(`x${i}`, { pid: 1, start: 5 });
+    expect(meter.takeDropped()).toBeGreaterThan(0);
   });
 });

@@ -10,12 +10,11 @@ import type { Look, P } from '../../lib/call-meter/rule.ts';
 
 const MAX_PROCS = 500;
 const MAX_TASKS = 256;
-/** A pane's start that is an instant (an ACP runner records one) names the same process when it is within this of the process's own start. */
-const INSTANT_SLACK_MS = 1_000;
-
-const clock = (): number => performance.timeOrigin + performance.now();
 
 export function procReads(procRoot = '/proc'): MeterReads {
+  // Wall time is the main thread's, told with every tick; between ticks the monotonic clock adds on (a suspend is corrected by the next tick).
+  let anchor = { wall: performance.timeOrigin + performance.now(), mono: performance.now() };
+  const clock = (): number => anchor.wall + (performance.now() - anchor.mono);
   const read = (path: string): string | undefined => {
     try {
       return readFileSync(`${procRoot}/${path}`, 'utf8');
@@ -39,9 +38,12 @@ export function procReads(procRoot = '/proc'): MeterReads {
   };
   return {
     clock,
-    async look(root: Root, only?: readonly number[]): Promise<Look | undefined> {
+    sync(wall: number): void {
+      anchor = { wall, mono: performance.now() };
+    },
+    async look(root: Root): Promise<Look | undefined> {
       const raw: Omit<P, 'startMs'>[] = [];
-      const seen = new Set(only ?? [root.pid]);
+      const seen = new Set([root.pid]);
       const queue = [...seen];
       while (queue.length > 0) {
         const pid = queue.shift() as number;
@@ -61,11 +63,8 @@ export function procReads(procRoot = '/proc'): MeterReads {
       if (!Number.isFinite(up)) return undefined;
       const procs = raw.map(p => ({ ...p, startMs: at - up * 1000 + p.start * TICK_MS }));
       const head = procs[0];
-      const same =
-        head?.pid === root.pid &&
-        (head.start === root.start || Math.abs(head.startMs - root.start) <= INSTANT_SLACK_MS);
-      if (only === undefined && !same) return undefined; // gone, or the pid is another process now
-      return { at, procs, ...(only === undefined ? {} : { partial: true }) };
+      if (head?.pid !== root.pid || head.start !== root.start) return undefined; // gone, or the pid is another process now
+      return { at, procs };
     },
   };
 }
