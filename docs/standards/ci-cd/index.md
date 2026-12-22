@@ -321,6 +321,12 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   sorted place in a `registry`, an edit of a `composition.tsv` that only adds lines (a package declaring more files). The `ports-pending/` ledger is no composition file (one file per open line). Generated files are never
   declared (a hand edit already fails `registries.ts --check`). `bun scripts/ci/composition-guard.ts --replay <ref> [count]` reads
   history and prints which merges the rule would have failed.
+  The third rule also compares **added test lines to added product lines** over the PR's merge-base diff, never net
+  lines; unchanged renames add no lines. At 200 or more added test lines (`TEST_ADDED_FLOOR`), tests may exceed product additions only with non-empty
+  text under `## Test size` in the PR body; below 200 the ratio rule does not apply. It reuses size/churn's `.ts`/`.tsx`
+  source classification: test/support/fixture paths and `.test`/`.spec` files count as tests; other source files count
+  as product. Generated files, `node_modules`, `migration/`, declarations and non-source files count toward neither.
+  The existing node proof and `ci.yaml` `folder` job pass that body to the check; no additional job is needed.
 - **Changed-plugin scope.** A pull request into exactly `rebuild/5.0-after` without the `full-ci` label runs only the
   plugins it changes, the plugins that depend on them, and every platform package's tests (core, app, cli, std), because
   the unit tier was 86% of Quick's median 14 minutes. Everything else - a push, `main`, `rebuild/5.0`, manual dispatch, any

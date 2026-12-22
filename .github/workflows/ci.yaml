@@ -382,6 +382,7 @@ jobs:
       - name: Fetch the merge history the churn window needs
         if: ${{ github.event.pull_request.base.ref == 'rebuild/5.0-after' }}
         run: git fetch --no-tags --quiet --depth=2000 origin "${FY_SCOPE_BASE_SHA}" || echo "size/churn - the deeper fetch failed; the churn window is what the checkout holds"
+      # size-churn also requires a `## Test size` reason for excess added test lines (200+).
       - name: Check the folder, composition and size rules against the pull request body
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
