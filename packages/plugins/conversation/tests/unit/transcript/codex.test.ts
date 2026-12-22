@@ -614,6 +614,61 @@ describe('CodexTranscriptParser', () => {
     ]);
   });
 
+  it("should take a sealed thought and Codex's own bookkeeping as nothing said and nothing missing", () => {
+    // Arrange: the shapes real rollouts hold (Codex 0.156 to 0.174), contents invented.
+    const subject = new CodexTranscriptParser();
+    const payloads = [
+      { type: 'reasoning', id: 'rs-1', summary: [], content: null, encrypted_content: 'invented-sealed' },
+      {
+        type: 'reasoning',
+        id: 'rs-2',
+        summary: [],
+        encrypted_content: 'invented-sealed',
+        internal_chat_message_metadata_passthrough: {},
+      },
+      {
+        type: 'additional_tools',
+        id: 'at-1',
+        role: 'developer',
+        tools: [{ type: 'namespace', name: 'invented', description: 'x', tools: [] }],
+      },
+      { type: 'configuration_update', reasoning: { effort: 'high' } },
+    ];
+
+    // Act
+    const actual = payloads.map(payload => subject.parseRecord({ type: 'response_item', payload }));
+
+    // Assert
+    should(actual).eql(payloads.map(() => ({ events: [], issues: [], recognized: true })));
+  });
+
+  it('should still report a thought that is neither readable nor sealed, malformed bookkeeping, and words it cannot carry', () => {
+    // Arrange
+    const subject = new CodexTranscriptParser();
+    const payloads = [
+      { type: 'reasoning', summary: [], content: null },
+      { type: 'reasoning', summary: [], content: null, encrypted_content: ' ' },
+      { type: 'reasoning', summary: [], content: null, encrypted_content: 7 },
+      { type: 'reasoning', summary: 'not a list', encrypted_content: 'invented-sealed' },
+      { type: 'reasoning', summary: [{ type: 'summary_text' }], encrypted_content: 'invented-sealed' },
+      { type: 'reasoning', summary: [], content: [{ type: 'x' }], encrypted_content: 'invented-sealed' },
+      { type: 'additional_tools', role: 'developer' },
+      { type: 'configuration_update' },
+      {
+        type: 'agent_message',
+        author: '/root',
+        recipient: '/root/helper',
+        content: [{ type: 'input_text', text: 'invented' }],
+      },
+    ];
+
+    // Act
+    const actual = payloads.map(payload => subject.parseRecord({ type: 'response_item', payload }));
+
+    // Assert
+    should(actual.map(result => [result.events.length, result.issues.length])).eql(payloads.map(() => [0, 1]));
+  });
+
   it('should preserve canonical variants while suppressing mirrored chat records', () => {
     // Arrange
     const subject = new CodexTranscriptParser();

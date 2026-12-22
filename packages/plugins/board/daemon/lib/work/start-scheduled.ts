@@ -47,6 +47,6 @@ export const leadFailedNote = (task: Pick<WorkTask, 'id'>): string =>
 export const handBackWords = (why: HandBack, helper: string | null, launches: number): string => {
   const who = helper ?? 'its helper';
   if (why === 'finished') return `${who} finished its work (\`signal done\`) but the task is still at work`;
-  if (why === 'stopped') return `${who} was stopped by the owner`;
+  if (why === 'stopped') return `${who} was stopped before it finished`;
   return `its helper failed ${String(launches)} times (the scheduler replaces a crashed helper ${String(MAX_REPLACEMENTS)} times at most)`;
 };

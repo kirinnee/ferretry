@@ -192,13 +192,15 @@ const SectionDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 
 /**
  * What one ferret was last launched under (W2-c, `Harness.launchSettings`): one fingerprint per section of this
- * plugin's own launch settings, written at every start and resume. Hashes only — no setting value, path or environment
- * value is kept — and in the daemon's state, never in the ferret's home, where its agent could rewrite it.
+ * plugin's own launch settings, written at every start and resume. Fingerprints and launch metadata only — no setting
+ * value, path or environment value is kept — in daemon state, never the ferret's home, where its agent could rewrite it.
  */
 export const CodexLaunchSettingsRecordSchema = z.strictObject({
   format: z.literal(1),
   /** One launch generation, changed even when a resume reuses the same native thread and settings. */
   launchId: z.string().uuid().optional(),
+  /** Final generated MCP aliases omitted from this launch. Names only; absent on older records means unknown. */
+  omittedMcpNames: z.array(z.string().min(1).max(256)).optional(),
   /**
    * Where in the conversation file THIS launch began, read before the process started: the conversation it resumes and the
    * byte length its file already had (a fresh start has no file yet: position 0, no conversation). A rollout record that

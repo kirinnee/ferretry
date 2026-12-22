@@ -263,6 +263,7 @@ function FerretWorkspaceBody({
                 <SideTabRow
                   active={activeInstance || CHAT_TAB}
                   onClose={key => store.close(key)}
+                  onCloseMany={(keys, asked) => store.closeMany(keys, asked)}
                   choices={newTabChoices(panels)}
                   label="Side panel tabs"
                   onChoose={choose}
@@ -373,6 +374,7 @@ function PhoneWorkspace({
         grid
         active={activeInstance === '' ? CHAT_TAB : activeInstance}
         onClose={key => store.close(key)}
+        onCloseMany={(keys, asked) => store.closeMany(keys, asked)}
         choices={newTabChoices(panels)}
         onChoose={choose}
         onSelect={setChosen}

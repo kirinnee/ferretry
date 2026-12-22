@@ -11,7 +11,8 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 /**
  * The stop check through the real subsystem: a lead and its two helpers are stopped; one helper's stop is REJECTED by
  * Ferrets (its harness failed, nothing was killed) and the registry leaves it live. A while later the Warden stops that one
- * again, as the Warden, and no other. A stop that reports success while its pane survives is out of this piece's scope.
+ * again, as the Warden, and no other. A stop that reports success while its pane survives (the registry says `stopped`,
+ * Terminals still reads the pane) is named to the lead once, and the stop port is asked once more.
  */
 
 const TICK = 5_000;
@@ -32,6 +33,8 @@ function world(
     readonly held?: boolean;
     readonly surfaces?: Surfaces;
     readonly failures?: number;
+    /** The pane (or a command under it) Terminals still reads for `good`, whose stop works. */
+    readonly samples?: Readonly<Record<string, Record<string, unknown>>>;
   } = {},
 ) {
   const fake = fakeKernel({
@@ -66,6 +69,7 @@ function world(
         : surfaces === 'console-unreadable'
           ? { stubborn: { kind: 'unreadable', reason: 'tmux did not answer' } }
           : {},
+    ...(options.samples === undefined ? {} : { samples: options.samples }),
   });
   const terminals =
     surfaces === 'terminals-fail'
@@ -284,6 +288,43 @@ describe('a ferret that was relaunched', () => {
       'stopped by owner',
       STOP_CHECK_REASON,
     ]);
+    w.disarm();
+  });
+});
+
+describe('a stop that only looks finished', () => {
+  const survivors = (w: ReturnType<typeof world>) =>
+    w.typedTo('boss').then(sent => sent.filter(text => text.includes('was marked stopped, but it was still running')));
+
+  it('should name the survivor to its lead once, however many sweeps and stops follow', async () => {
+    // Arrange — `good` stops fine on the registry's word; Terminals still reads its pane; its lead is still live.
+    const w = world({ samples: { good: { paneHash: 'abc' } } });
+    await w.stopAll('good');
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+    await w.sweep();
+    await w.stopAll('good');
+    await w.pass(STOP_CHECK_GRACE_MS * 3);
+    await w.sweep();
+
+    // Assert — no signal of the Warden's own: the registry's own stop of `good` is the only one it recorded.
+    should(await survivors(w)).have.length(1);
+    should(stopsOf(w, 'good').map(stop => stop.reason)).eql(['stopped by owner', 'stopped by owner']);
+    w.disarm();
+  });
+
+  it('should say nothing for a ferret whose pane Terminals no longer reads', async () => {
+    // Arrange
+    const w = world();
+    await w.stopAll('good');
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS * 3);
+    await w.sweep();
+
+    // Assert
+    should(await survivors(w)).have.length(0);
     w.disarm();
   });
 });

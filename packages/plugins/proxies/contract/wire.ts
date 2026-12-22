@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** The secret names a proxy may use: every one starts with this (the manifest's `permissions.secretPrefixes`). */
-export const PROXY_SECRET_PREFIX = 'PROXY_';
+export const PROXY_SECRET_PREFIX = 'PROXY_POOL_';
 /** What the owner may name a pool entry: short, lower-case, a valid YAML key and a safe word in a sentence. */
 export const PROXY_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/u;
 export const PROXY_SCHEMES = ['http', 'socks5'] as const;
@@ -21,7 +21,7 @@ export function proxyUrlProblem(value: string): string | undefined {
     return 'a proxy address starts with http:// or socks5://';
   if (url.hostname === '') return 'a proxy address needs a host';
   if (url.username !== '' || url.password !== '')
-    return 'a proxy address never carries a user name or password: set username and password to ${secret:PROXY_…} references instead';
+    return 'a proxy address never carries a user name or password: set username and password to ${secret:PROXY_POOL_…} references instead';
   if ((url.pathname !== '' && url.pathname !== '/') || url.search !== '' || url.hash !== '')
     return 'a proxy address is only a scheme, a host and a port';
   return undefined;
@@ -30,8 +30,8 @@ export function proxyUrlProblem(value: string): string | undefined {
 const CredentialSchema = z
   .string()
   .regex(
-    new RegExp(`^\\$\\{secret:${PROXY_SECRET_PREFIX}[A-Z0-9_]{1,58}\\}$`, 'u'),
-    'proxy credentials are written as one ${secret:PROXY_…} reference to the secret store, never as the value',
+    new RegExp(`^\\$\\{secret:${PROXY_SECRET_PREFIX}[A-Z0-9_]{1,53}\\}$`, 'u'),
+    'proxy credentials are written as one ${secret:PROXY_POOL_…} reference to the secret store, never as the value',
   );
 
 /** One pool entry (its name is the key in `pool:`). Credentials come as a pair or not at all. */
