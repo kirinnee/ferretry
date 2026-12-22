@@ -226,9 +226,9 @@ async function boot(specs: readonly Spec[]) {
     (await h.request('GET', '/v1/usage/budgets')).json<{ budgets: Standing[] }>().budgets[0];
 
   /** Tick the budget until the background reader has read every ferret (the first ticks only ask for them). */
-  const settle = async (): Promise<Standing | undefined> => {
+  const settle = async (rounds = 400): Promise<Standing | undefined> => {
     let last: Standing | undefined;
-    for (let round = 0; round < 400; round += 1) {
+    for (let round = 0; round < rounds; round += 1) {
       await h.runJob('usage-budget');
       last = await standing();
       if (last?.budget.measured === true && last.budget.partial !== true) return last;
@@ -423,10 +423,12 @@ test('a ferret too big for one bite of the reader reads PARTIAL until it is read
   try {
     // Act: tick until the first bite is in.
     let seen = await w.standing();
-    for (let round = 0; round < 600 && (seen?.budget.requests ?? 0) === 0; round += 1) {
+    // Reading 32 MiB takes real time (parsing it), on a busy machine many seconds: wait for it, up to 90 s, and fail loudly.
+    const giveUp = Date.now() + 90_000;
+    while ((seen?.budget.requests ?? 0) === 0 && Date.now() < giveUp) {
       await w.h.runJob('usage-budget');
       seen = await w.standing();
-      await new Promise<void>(resolve => setTimeout(resolve, 10));
+      await new Promise<void>(resolve => setTimeout(resolve, 50));
     }
 
     // Assert: what was read counts, and the login says it is a floor: the reader said PARTIAL, and nothing turns that into whole.
@@ -436,14 +438,14 @@ test('a ferret too big for one bite of the reader reads PARTIAL until it is read
 
     // Once the rest is read it is whole, and every request is counted.
     open();
-    const whole = await w.settle();
+    const whole = await w.settle(6_000);
     expect(whole?.budget.partial).not.toBe(true);
     expect(whole?.budget.requests).toBe(lines / 2);
   } finally {
     open();
     await w.h.stop();
   }
-}, 120_000);
+}, 180_000);
 
 test('a transcript cut after it was counted lowers nothing, and the pause it earned stays', async () => {
   // Arrange: two requests ($18.30, past the $10 soft limit), counted whole.

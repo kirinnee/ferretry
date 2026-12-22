@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
 import type { LoginBudget } from '../../../contract/index.ts';
 import { budgetMeterRows, budgetScopeNote, budgetZoneWords } from '../../../app/lib/budget-model.ts';
 
@@ -84,8 +85,8 @@ describe('budgetMeterRows', () => {
     hard: 60,
     spentUsd: 12.4,
     level: 'ok' as const,
-    startsAt: '2026-10-30T00:00:00.000Z',
-    resetsAt: '2026-10-31T00:00:00.000Z',
+    startsAt: instantFromEpochMs(Date.parse('2026-10-30T00:00:00.000Z')),
+    resetsAt: instantFromEpochMs(Date.parse('2026-10-31T00:00:00.000Z')),
   };
 
   it('should state the amount as it is when nothing is missing from it', () => {
