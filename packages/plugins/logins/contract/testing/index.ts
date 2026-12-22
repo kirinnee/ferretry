@@ -297,10 +297,28 @@ export const DEEPSEEK_LOGIN_AS_STAGED = {
   },
 } as const;
 
+/** One shipped catalog as a picker reads it (see {@link SHIPPED_MODEL_CATALOGS}). */
+export interface ShippedModelCatalog {
+  readonly id: string;
+  readonly label: string;
+  readonly claude?: readonly ShippedModelEntry[];
+  readonly codex?: readonly ShippedModelEntry[];
+}
+
+/** One model of a shipped catalog: the value a CLI is handed, its tier, efforts and window. */
+export interface ShippedModelEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly tier: 'best' | 'balanced' | 'fast';
+  readonly efforts: readonly string[];
+  readonly context?: number;
+}
+
 /**
  * Every model catalog this build SHIPS (`daemon/data/models/*.yaml`) in the shape a consumer's picker reads: id, label and
  * each CLI's models (the value a CLI is handed, tier, efforts, window). Other packages' tests run their rules over the real
  * lists with it rather than a fixture. Held to the YAML by `scripts/built-ins.ts --check` and
  * `tests/unit/models/built-ins.test.ts`.
  */
-export const SHIPPED_MODEL_CATALOGS = shippedModelCatalogs;
+export const SHIPPED_MODEL_CATALOGS: readonly ShippedModelCatalog[] =
+  shippedModelCatalogs as readonly ShippedModelCatalog[];
