@@ -14,6 +14,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { join } from 'node:path';
 import { type Browser, type BrowserContext, type CDPSession, type Page, chromium } from 'playwright-core';
 import { buildSite, serveSite } from './site.ts';
+import { padInputValue } from '../../packages/plugins/accounts/contract/routes/common.ts';
 
 const APP = 'https://ferretry.pages.dev';
 const ROOT = process.cwd();
@@ -327,6 +328,52 @@ async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
   await nudge(p);
 }
 
+
+const b32 = (bytes: Buffer): string => {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const b of bytes) bits += b.toString(2).padStart(8, '0');
+  return (bits.match(/.{1,5}/gu) ?? []).map(chunk => alphabet[Number.parseInt(chunk.padEnd(5, '0'), 2)]).join('');
+};
+
+/** Gives `account` on `d` one 2FA key that Ferretry makes codes from: staged at the machine, saved with the owner's passkey in the app. */
+async function seedFlow(p: Phone, d: Daemon, account: string): Promise<boolean> {
+  const key = b32(randomBytes(20));
+  SENSITIVE.push(key);
+  const staged = await call(d, 'POST', `/v1/accounts/${account}/factors/seed`, { padded: padInputValue(key), totpAcknowledged: true, label: 'Proof authenticator', mismatchAcknowledged: true });
+  log(`stage 2FA key on ${d.name}/${account}: ${staged.status} ${scrub(staged.text.slice(0, 160))}`);
+  if (staged.status >= 300) return false;
+  const stage = (JSON.parse(staged.text) as { stage: string }).stage;
+  const conf = await call(d, 'POST', `/v1/accounts/${account}/factors/seed/${stage}/confirm-in-app`, {});
+  log(`confirm-in-app: ${conf.status} ${scrub(conf.text.slice(0, 260))}`);
+  if (conf.status >= 300) return false;
+  await p.page.goto(`${APP}/d/${encodeURIComponent(d.daemonId)}/agenda`, { waitUntil: 'domcontentloaded' });
+  await sleep(6000);
+  await nudge(p);
+  log(`[${p.tag}] inbox page says: ${(await pageText(p)).slice(0, 700)}`);
+  await shot(p, 'seed-inbox');
+  const endAt = Date.now() + 60_000;
+  while (Date.now() < endAt) {
+    const view = JSON.parse((await call(d, 'GET', `/v1/accounts/${account}/factors/seed/${stage}`)).text) as { state: string };
+    if (view.state === 'saved') {
+      log(`2FA key saved on ${d.name}/${account}`);
+      return true;
+    }
+    const use = p.page.getByRole('button', { name: 'Use passkey' });
+    if (await use.isVisible().catch(() => false)) await use.click().catch(() => undefined);
+    else {
+      const go = p.page.getByRole('button', { name: /confirm|save|approve|passkey/iu }).first();
+      if (await go.isVisible().catch(() => false)) {
+        log(`[${p.tag}] pressing "${flat(await go.innerText().catch(() => ''))}"`);
+        await go.click().catch(() => undefined);
+      }
+    }
+    await sleep(1500);
+  }
+  await shot(p, 'seed-stuck');
+  log(`[${p.tag}] the 2FA save never completed; page: ${(await pageText(p)).slice(0, 500)}`);
+  return false;
+}
 async function openSecrets(p: Phone, d: Daemon): Promise<void> {
   await p.page.goto(`${APP}/d/${encodeURIComponent(d.daemonId)}/settings/vault/secrets`, { waitUntil: 'domcontentloaded' });
   await nudge(p);
@@ -504,11 +551,21 @@ async function main(): Promise<void> {
   const phone = await openPhone(browser, '390-light', { w: 390, h: 844, scheme: 'light', phone: true });
   await pairAndUnlock(phone, A);
   await pairAndUnlock(phone, B);
+  // a site for the bank account (so a second copy can recognise it), then one 2FA key on it
+  const site = await call(A, 'POST', `/v1/accounts/${ACCT_1}/sign-ins`, { place: { kind: 'site', domains: ['proof-bank.example.test'], match: [] } });
+  log(`sign-in site for ${ACCT_1}: ${site.status} ${scrub(site.text.slice(0, 160))}`);
+  let seeded = false;
+  try {
+    seeded = await seedFlow(phone, A, ACCT_1);
+  } catch (error) {
+    log(`2FA key step failed: ${String(error).slice(0, 300)}`);
+  }
   await openSecrets(phone, A);
   await shot(phone, 'secrets-page-on-A');
 
   // THE COPY: secret ALPHA + both accounts, 2FA tick left off (never ticked)
   await chooseStep(phone, B, { secrets: [SECRET_A], accounts: [ACCT_1, ACCT_2] }, 'copy1');
+  const seedOffered = await phone.page.locator('[data-copy-seeds]').isVisible().catch(() => false);
   await sendStep(phone, B, 'copy1');
   const doneText = await saveStep(phone, B, 'copy1');
   log(`screen after Save: ${doneText.slice(0, 600)}`);
@@ -532,7 +589,17 @@ async function main(): Promise<void> {
     verdict(3, 'the values match', false, `use failed: ${String(error).slice(0, 300)}`);
   }
 
-  // (4) 2FA key: staged below if possible; recorded after
+  // (4) the 2FA key did not go
+  {
+    const factorsOf = async (d: Daemon): Promise<string> => {
+      const list = JSON.parse((await call(d, 'GET', '/v1/accounts')).text) as { accounts: { id: string; factors: Record<string, unknown>[] }[] };
+      const row = list.accounts.find(a => a.id === ACCT_1);
+      return row === undefined ? 'account missing' : JSON.stringify(row.factors.map(({ id: _id, ...rest }) => rest));
+    };
+    const onA = await factorsOf(A);
+    const onB = await factorsOf(B);
+    verdict(4, 'the 2FA key did not go', seeded && onA !== '[]' && onB !== onA, `A's 2FA keys on ${ACCT_1}: ${onA}; B's: ${onB}; the 2FA tick was offered: ${seedOffered} and left off (the sentence said "2FA codes stay behind"); the done screen said "${/2FA codes [a-z ]*\./u.exec(doneText)?.[0] ?? '(no 2FA line)'}"`);
+  }
   // (5) accounts on B ask before a ferret uses them
   const sw = afterB.switches;
   const askFirst = [ACCT_1, ACCT_2].every(id => (sw[id] ?? 'ask-first') === 'ask-first');
@@ -570,6 +637,22 @@ async function main(): Promise<void> {
   verdict(8, 'passkey cancelled at Save: nothing saved, the words are right', nothing, `B after the cancelled Save: secrets [${afterCancel.secrets.join(',')}], accounts [${afterCancel.accounts.join(',')}] (${SECRET_B} and ${ACCT_3} absent: ${nothing}); the screens said: "${cancelText.slice(0, 700)}"`);
   await phone.page.getByRole('button', { name: 'Close' }).first().click().catch(() => undefined);
 
+  // EXPERIMENT: a copy of one account alone (no secrets), first time
+  try {
+    const put = await call(A, 'PUT', `/v1/accounts/PROOF_SOLO`, { label: 'Proof solo (made up)', username: 'proof-solo-user', password: rnd() });
+    log(`made PROOF_SOLO on A: ${put.status}`);
+    await openSecrets(phone, A);
+    await chooseStep(phone, B, { secrets: [], accounts: ['PROOF_SOLO'] }, 'solo');
+    await sendStep(phone, B, 'solo');
+    const soloText = await saveStep(phone, B, 'solo');
+    const soloB = await names(B);
+    log(`EXPERIMENT accounts-only copy: screen "${soloText.slice(0, 300)}"; B accounts now [${soloB.accounts.join(',')}]`);
+    await closeCopy(phone);
+  } catch (error) {
+    log(`EXPERIMENT accounts-only copy FAILED: ${String(error).slice(0, 200)}; the dialog says: ${(await dialogText(phone)).slice(0, 300)}`);
+    await phone.page.goto(`${APP}/`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+  }
+
   // 1280 dark: a second paired browser, the same copy for BRAVO with pictures
   const desk = await openPhone(browser, '1280-dark', { w: 1280, h: 800, scheme: 'dark', phone: false });
   await pairAndUnlock(desk, A);
@@ -605,8 +688,6 @@ async function main(): Promise<void> {
   }
   verdict(6, 'neither values nor the sealed copy are in either daemon log or audit; the audit names the copy on both', clean6 ? 'partly' : false, sweep.join(' // '));
 
-  // (4) the 2FA key: not proved here unless staged above
-  if (!verdicts.some(v => v.point === 4)) verdict(4, 'the 2FA key did not go', false, 'no 2FA key was made on A in this run (a TOTP key needs its own passkey-confirmed save in the app); the 2FA tick was never offered');
 
   writeFileSync(join(OUT, 'sweep.txt'), sweep.join('\n'));
 }
