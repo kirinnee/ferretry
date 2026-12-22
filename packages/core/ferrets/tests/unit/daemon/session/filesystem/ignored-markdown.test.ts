@@ -224,8 +224,9 @@ describe('an ignored Markdown file, asked for by a person', () => {
 
     for (const name of ['server.key.md', 'id_ed25519.markdown', '.env.md']) {
       const view = await filesystem.readFile(CWD, name, ASK);
+      // Refused as ignored, or already as a denied name (`.env.md`): closed either way, never the text.
       should(view.content).be.undefined();
-      should(view.ignored).be.true();
+      should(view.ignored === true || view.denied === true).be.true();
     }
     for (const name of ['credentials.md', 'secrets.md']) {
       const view = await filesystem.readFile(CWD, name, ASK);

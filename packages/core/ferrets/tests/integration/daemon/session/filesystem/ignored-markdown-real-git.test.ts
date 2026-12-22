@@ -263,7 +263,11 @@ describe('every way to ignore a whole folder keeps its Markdown files closed (a 
       'secrets.md',
     ]);
 
-    for (const rel of ['server.key.md', 'id_ed25519.markdown', '.env.md']) await closedAt(root, rel);
+    for (const rel of ['server.key.md', 'id_ed25519.markdown', '.env.md']) {
+      const view = await filesystem.readFile(root, rel, { ...ASK, edit: true });
+      should(view.content).be.undefined();
+      should(view.ignored === true || view.denied === true).be.true();
+    }
     for (const rel of ['credentials.md', 'secrets.md']) {
       const view = await filesystem.readFile(root, rel, { ...ASK, edit: true });
       should(view.content).eql(TEXT);
