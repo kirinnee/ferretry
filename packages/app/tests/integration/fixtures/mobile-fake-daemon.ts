@@ -4,6 +4,12 @@
  */
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { json } from '../../unit/client/fixtures.ts';
+import {
+  boardTask,
+  COUNTS as ROW_COUNTS,
+  PROJECT as ROW_PROJECT,
+} from '../../../../plugins/board/tests/unit/app/board-support.ts';
+import { systemView } from '../../../../plugins/usage/tests/unit/app/support/system-view.ts';
 
 const grants = {
   capabilities: ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets'].map(capability => ({
@@ -596,28 +602,24 @@ const boardAnswer = (request: TransportRequest): unknown => {
   return { projectId: PROJECT, laneSet, cards, counts: BOARD_COUNTS, nextCursor: null, quarantined: [] };
 };
 
-/** One page of one lane of the board (`GET /v1/board/find`), or what changed (`since`: nothing, the fixture never moves). */
-const boardFind = (request: TransportRequest): unknown => {
-  const query = request.query ?? {};
-  if (query.since !== undefined) return { v: 1, tasks: [], gone: [], reset: false, version: 1 };
-  const project = query.project;
-  const inProject = project === undefined || project === PROJECT;
-  const tasks = CARDS.filter(entry =>
-    query.lane !== undefined
-      ? inProject && entry.laneId === query.lane
-      : query.parent !== undefined
-        ? (entry.parent as { id?: string } | null)?.id === query.parent
-        : (query.ferrets ?? '').split(',').includes(entry.owner),
-  );
-  return {
-    v: 1,
-    tasks,
-    next: null,
-    version: 1,
-    category: null,
-    laneSet: project === 'unfiled' ? UNFILED_LANE_SET : laneSet,
-  };
-};
+// ─── the Agenda and the Board with ROWS: a page that is only an error line has nothing to scroll ──────────────────────
+// Thirty open questions and twenty-five cards in one lane, in the shapes the pages read today.
+const ASK_ROWS = Array.from({ length: 30 }, (_, index) => ({
+  id: `A${index + 1}`,
+  ref: `^A${index + 1}`,
+  type: 'choice',
+  state: 'open',
+  title: `Invented question number ${index + 1}?`,
+  urgency: 1,
+  waiting: 'owner',
+  about: { kind: 'ferret', ref: 'zoe' },
+  from: 'zoe',
+  raisedBy: 'agent',
+  at: ago(60 + index),
+}));
+const BOARD_ROWS = Array.from({ length: 25 }, (_, index) =>
+  boardTask(`F${100 + index}`, { laneId: 'doing', title: `Invented card number ${index + 1}` }),
+);
 
 // ─── insights: the sessions the usage pages read, as raw rows ───────────────────────────────────────────────────
 // The overview asks for one raw page per calendar month its 14-day window touches (`{day="YYYY-MM-*"}`), so the
@@ -1964,15 +1966,40 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/lessons/ferrets': () => LESSONS_FERRETS_VIEW,
   'GET /v1/lessons/directory': () => LESSONS_DIRECTORY_VIEW,
   'GET /v1/daemon/update': () => UPDATES_VIEW,
+  'GET /v1/agenda/asks': (request: TransportRequest) => ({
+    v: 1,
+    entity: 'ask',
+    rows: request.query?.cursor === undefined ? ASK_ROWS : [],
+    next: null,
+    version: 1,
+    indexedAt: ago(1),
+  }),
+  'GET /v1/usage/system': () => systemView(),
   'GET /v1/board': boardAnswer,
-  'GET /v1/board/find': boardFind,
-  'GET /v1/board/counts': () => ({ counts: BOARD_COUNTS, lanes: {}, version: 1, quarantined: [] }),
-  'GET /v1/board/ids': () => ({ ids: CARDS.map(entry => entry.id) }),
+  'GET /v1/board/find': (request: TransportRequest) =>
+    request.query?.since !== undefined
+      ? { v: 1, tasks: [], gone: [], reset: false, version: 1 }
+      : {
+          v: 1,
+          tasks:
+            request.query?.lane !== undefined &&
+            request.query.project === ROW_PROJECT &&
+            request.query.visibility !== 'private'
+              ? BOARD_ROWS.filter(row => row.laneId === request.query?.lane)
+              : [],
+          next: null,
+          version: 1,
+          category: null,
+        },
+  'GET /v1/board/counts': () => ({
+    counts: ROW_COUNTS,
+    lanes: { [ROW_PROJECT]: { doing: 25 } },
+    version: 1,
+    quarantined: [],
+  }),
+  'GET /v1/board/ids': () => ({ ids: BOARD_ROWS.map(row => row.id) }),
   'GET /v1/board/projects': () => ({
-    projects: [
-      { id: PROJECT, name: 'lighthouse-billing', path: '/work/lighthouse', laneSet },
-      { id: 'unfiled', name: 'Unfiled', path: null, laneSet: UNFILED_LANE_SET },
-    ],
+    projects: [{ id: ROW_PROJECT, name: 'invented-project', path: '/work/invented' }],
     current: null,
   }),
 };
