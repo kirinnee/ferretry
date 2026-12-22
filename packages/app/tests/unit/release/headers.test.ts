@@ -107,6 +107,7 @@ describe('contentTypeFor', () => {
     ['manifest.webmanifest', 'application/manifest+json'],
     ['icons/a.png', 'image/png'],
     ['a.svg', 'image/svg+xml'],
+    ['a.webp', 'image/webp'],
     ['favicon.ico', 'image/x-icon'],
     ['notes.txt', 'text/plain; charset=utf-8'],
     ['font.woff2', 'font/woff2'],

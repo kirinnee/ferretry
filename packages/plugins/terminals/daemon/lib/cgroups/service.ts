@@ -18,7 +18,7 @@ import type {
 import type { EnforcementRuntime } from './runtime.ts';
 import { FLEET_SLICE, placedUnderSlice } from './scope.ts';
 import { buildLimitsView } from './view.ts';
-import type { FleetMemoryWatcher } from './watch.ts';
+import { type FleetMemoryWatcher, visibleTo } from './watch.ts';
 
 export interface LimitsServicePorts {
   readonly limits: () => Promise<LimitsConfig>;
@@ -38,16 +38,25 @@ export interface LimitsServicePorts {
 export class LimitsService {
   constructor(private readonly ports: LimitsServicePorts) {}
 
-  async view(): Promise<LimitsView> {
-    const [config, disk, services, live, warnings] = await Promise.all([
+  /**
+   * The view for ONE reader. `mayRead` says which ferrets that reader may be told about (a ferret's own lineage); absent, the
+   * reader is a person and sees every row. The live data is cut first and the sentences are built from what is left.
+   */
+  async view(mayRead?: (ferret: string) => boolean): Promise<LimitsView> {
+    const [config, disk, services, all, warnings] = await Promise.all([
       this.ports.limits(),
       this.ports.disk.read().catch(() => ({})),
       this.ports.services.read().catch((): ServiceWeights => ({ voiceState: 'unknown' })),
       this.ports.watcher.state(),
       this.daemonWarnings(),
     ]);
-    const launchFailure = this.ports.enforcement.lastLaunchFailure();
+    const live = mayRead === undefined ? all : visibleTo(all, mayRead);
+    const launchFailure =
+      mayRead === undefined
+        ? this.ports.enforcement.lastLaunchFailure()
+        : this.ports.enforcement.lastLaunchFailureFor(mayRead);
     return buildLimitsView({
+      ...(mayRead === undefined ? {} : { ownOnly: true }),
       config,
       host: this.ports.host,
       enforcement: this.ports.enforcement.last(),

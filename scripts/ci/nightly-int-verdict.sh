@@ -291,6 +291,13 @@ verdict() {
     echo "❌ performance tests: ${perf_result}" >&2
     echo "Performance tests: **${perf_result}** (the \`perf-results\` artifact of ${run_url}).  " >>"${report}"
   fi
+  # The FULL COUNTS (int-after.yaml's `full-counts` job: the tests that run FY_TEST_FULL=1 versions, config/full-tests.txt) are judged the same way.
+  local full_result="${FY_NIGHTLY_FULL_RESULT:-}"
+  if [[ -n ${full_result} && ${full_result} != "success" && ${full_result} != "skipped" ]]; then
+    red=1
+    echo "❌ full-count tests: ${full_result}" >&2
+    echo "Full-count tests (FY_TEST_FULL=1): **${full_result}** (the log of the \`full-counts\` job of ${run_url}).  " >>"${report}"
+  fi
   local detail="${work}/detail.md"
   : >"${detail}"
   local shard

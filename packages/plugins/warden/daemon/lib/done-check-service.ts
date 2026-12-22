@@ -12,6 +12,7 @@
  * Pure but for its ports.
  */
 
+import { OfflineRefusedError } from './offline-guard.ts';
 import {
   DONE_ASK_MESSAGE,
   DONE_MAX_ASKS_PER_LOOK,
@@ -273,6 +274,11 @@ export class WardenDoneCheck {
     try {
       delivered = (await this.ports.ask(id, DONE_ASK_MESSAGE)).delivered;
     } catch (error) {
+      // Refused at the call because the internet went: nothing was asked, so the write-ahead is taken back and the question is asked online.
+      if (error instanceof OfflineRefusedError) {
+        await this.patch(id, undefined);
+        return;
+      }
       failure = reasonOf(error);
     }
     await this.patch(id, { ...episode, phase: delivered ? 'asked' : 'answered', at: this.ports.nowMs() });
@@ -298,6 +304,11 @@ export class WardenDoneCheck {
         async () => (confirmed = await this.holds(id, episode, 'stop')),
       );
     } catch (error) {
+      // Refused at the call because the internet went: nothing was stopped, so no attempt is spent and nothing is audited.
+      if (error instanceof OfflineRefusedError) {
+        await this.patch(id, { ...asked, attempts: episode.attempts });
+        return;
+      }
       // The ferret may have ended all the same (the error can come after it), so the row keeps saying a stop was being made.
       this.pausedAt.set(id, this.ports.nowMs());
       await this.audit(this.act(id, 'stop', 'failed', `The stop did not take: ${reasonOf(error)}.`));

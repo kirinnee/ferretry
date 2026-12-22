@@ -148,11 +148,14 @@ describe('a breaker trip stalls the task under a hold only the owner lifts', () 
     ]);
 
     should((await refusal(world.rounds.tripped('F12' as TaskId, trip))).message).containEql('only a task at work');
-    should((await refusal(world.rounds.tripped('F13' as TaskId, { ...trip, stage: 'failed' }))).message).containEql(
-      'deadline sweep',
-    );
+    should(
+      (await refusal(world.rounds.tripped('F13' as TaskId, { ...trip, ask: 'loops.trip:F13:g1:3', stage: 'failed' })))
+        .message,
+    ).containEql('deadline sweep');
     should(stored(world, 'F13').work.stage).equal('work');
-    should(await world.rounds.tripped('F14' as TaskId, { ...trip, stage: 'failed' })).deepEqual({
+    should(
+      await world.rounds.tripped('F14' as TaskId, { ...trip, ask: 'loops.trip:F14:g1:3', stage: 'failed' }),
+    ).deepEqual({
       outcome: 'already',
       stage: 'failed',
     });
@@ -250,6 +253,33 @@ describe('a trip is applied once, by its own key', () => {
     const next = await world.rounds.tripped('F12' as TaskId, { ...trip, ask: 'loops.trip:F12:g2:1' });
     should(next).deepEqual({ outcome: 'moved', stage: 'stalled' });
     should(stored(world).work.roundTrips).deepEqual([ASK, 'loops.trip:F12:g2:1']);
+  });
+
+  it('should ignore a direct old trip after more than the retained keys and an owner resume', async () => {
+    const world = workWorld([make()]);
+    await world.rounds.tripped('F12' as TaskId, trip);
+    for (let generation = 2; generation <= TRIPS_KEPT + 2; generation += 1)
+      await world.rounds.tripped('F12' as TaskId, { ...trip, ask: `loops.trip:F12:g${String(generation)}:1` });
+    await world.work.move('F12' as TaskId, { stage: 'work', reason: 'owner: more rounds' }, OWNER);
+    const before = stored(world);
+    should(await world.rounds.tripped('F12' as TaskId, trip)).deepEqual({ outcome: 'already', stage: 'work' });
+    should(stored(world)).deepEqual(before);
+    should(stored(world).work.ownerHold).be.undefined();
+  });
+
+  it('should order rounds within a generation numerically and refuse a key for another task', async () => {
+    const world = workWorld([make()]);
+    const ten = { ...trip, ask: 'loops.trip:F12:g1:10' };
+    await world.rounds.tripped('F12' as TaskId, ten);
+    const before = stored(world);
+    should(await world.rounds.tripped('F12' as TaskId, trip)).deepEqual({ outcome: 'already', stage: 'stalled' });
+    should(stored(world)).deepEqual(before);
+    should(
+      (await refusal(world.rounds.tripped('F12' as TaskId, { ...trip, ask: 'loops.trip:F13:g2:1' }))).message,
+    ).containEql('another task');
+    should((await refusal(world.rounds.tripped('F12' as TaskId, { ...trip, ask: 'arbitrary-key' }))).code).equal(
+      'invalid',
+    );
   });
 
   it('should hold for the current trip when an older trip is still held, and keep only the last keys', async () => {

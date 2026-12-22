@@ -123,14 +123,24 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     const evidence = wrappers.behindGrants(server);
     const running = await keeping.running();
     const bound = await boundOf(running);
+    // The names are decided on a read that is still true when the event goes out: read the launches again after the awaited
+    // bindings and name only ferrets whose launch did not change meanwhile. Nothing below awaits before the publish.
+    const current = await keeping.running();
+    const before = new Map(running.map(ferret => [ferret.id, ferret.launchId] as const));
+    const unchanged = (ferret: WrapperLaunch): boolean => before.get(ferret.id) === ferret.launchId;
+    // A ferret with a subject but no launch yet is still starting: its grant has no launch id, so it is not named now. The
+    // commit announces again and the sweep keeps the server pending until then.
+    const proved = current.filter(
+      ferret => ferret.launchId !== undefined && ferret.subject !== undefined && unchanged(ferret),
+    );
     const ferrets = ferretsBehind({
-      running: running.map(ferret => ferret.id),
+      running: proved.map(ferret => ferret.id),
       bound,
       server,
       holders: wrappers.holders(
         server,
         new Map(
-          running.flatMap(ferret => (ferret.launchId === undefined ? [] : [[ferret.id, ferret.launchId] as const])),
+          proved.flatMap(ferret => (ferret.launchId === undefined ? [] : [[ferret.id, ferret.launchId] as const])),
         ),
       ),
     });
@@ -139,10 +149,18 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
         kernel.events.publish(McpFerretsBehind, { server, reason, ferrets: ferrets.slice(offset, offset + 1024) });
       wrappers.acknowledged(server, evidence, new Set(ferrets));
     }
+    // The server stays pending while a launch is in flux: a ferret whose launch changed during the reads, or one with a
+    // prepared launch not yet committed (bounded by MCP_WRAPPER_ATTEMPT_MAX_MS). A ferret that has NO launch id and NO
+    // prepared launch (no runner handle or no launch record, see runningWrapperLaunches) cannot be proved ever, so it
+    // never keeps a server pending: otherwise every 30 s sweep would announce it for ever.
+    const attempts = launches.active(kernel.clock.nowMs());
     if (
       pendingBehind.get(server) === notice &&
       wrappers.behindGrants(server).size === 0 &&
-      running.every(ferret => ferret.subject === undefined || bound.has(ferret.id))
+      current.every(
+        ferret =>
+          ferret.subject === undefined || (bound.has(ferret.id) && unchanged(ferret) && !attempts.has(ferret.id)),
+      )
     )
       pendingBehind.delete(server);
   };
@@ -151,10 +169,12 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     // Capture candidates before ANY await: even running() may return a stale launch after a replacement commits.
     const grants = wrappers.grants();
     wrappers.heal();
-    for (const [server, notice] of [...pendingBehind]) await announce(server, notice.reason).catch(() => undefined);
     const running = await keeping.running();
     // The durable receipt is the authority even if the commit hook was missed. Promotion changes the captured version.
     const affected = new Set(running.flatMap(current => promote(current)));
+    // Promote BEFORE announcing: a ferret whose commit hook missed its read already holds the server, and only its promotion
+    // shows that. Announcing first named it, and nothing ever takes a name back.
+    for (const [server, notice] of [...pendingBehind]) await announce(server, notice.reason).catch(() => undefined);
     const attempts = launches.active(kernel.clock.nowMs());
     const held = new Set(grants.map(grant => grant.ferret));
     const upstreams = new Map<string, string | undefined>();
@@ -289,7 +309,7 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
         wrappers.restore(entry);
       ledger.changed();
       // A daemon may have ended between preparation and the launch's durable commit. Pending credentials are not restored;
-      // every running launch that now lacks its server is named so catch-up can give it a fresh address.
+      // every running launch that now lacks its server is named, so Warden can list it.
       for (const server of new Set([...bound.values()].flatMap(servers => [...servers])))
         await announce(server, 'moved');
     },

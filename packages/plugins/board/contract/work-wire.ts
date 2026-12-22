@@ -14,7 +14,7 @@ import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discove
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
-import { TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
+import { RoundTripKeySchema, TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
@@ -236,9 +236,10 @@ export const WorkBlockSchema = z
     ownerHold: WorkOwnerHoldSchema.optional(),
     /**
      * The round trips the board has already applied (each trip's own key, the last {@link TRIPS_KEPT}): a replay of one is answered and
-     * writes nothing, also after the owner's disposition lifted its hold. Written only by the round outcome.
+     * writes nothing, also after the owner's disposition lifted its hold. The newest key rejects any earlier generation/round,
+     * including evicted keys. Written only by the round outcome.
      */
-    roundTrips: z.array(z.string().min(1).max(200)).max(TRIPS_KEPT).optional(),
+    roundTrips: z.array(RoundTripKeySchema).max(TRIPS_KEPT).optional(),
     intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {
