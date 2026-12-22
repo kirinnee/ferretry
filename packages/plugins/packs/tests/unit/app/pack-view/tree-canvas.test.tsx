@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { act, type ReactElement } from 'react';
 import { DRAG_SLOP, isDrag, twoFingerStep } from '../../../../app/lib/touch-gesture.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
@@ -19,6 +19,7 @@ let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  jest.useRealTimers();
 });
 
 const tree = treeOf(membersOf(mockupPack()));
@@ -48,10 +49,19 @@ const canvas = (extra: Partial<Parameters<typeof TreeCanvas>[0]> = {}, calls?: C
   />
 );
 
-const pointer = (target: Element, type: string, id: number, x: number, y: number, pointerType = 'mouse') =>
-  target.dispatchEvent(
-    new window.PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: id, pointerType, button: 0 }),
-  );
+/** A mouse that is dragging has its button down: `buttons` is 1 until it is let go. */
+const pointer = (target: Element, type: string, id: number, x: number, y: number, pointerType = 'mouse') => {
+  const event = new window.PointerEvent(type, {
+    bubbles: true,
+    clientX: x,
+    clientY: y,
+    pointerId: id,
+    pointerType,
+    button: 0,
+  });
+  if (pointerType === 'mouse' && type !== 'pointerup') Object.defineProperty(event, 'buttons', { value: 1 });
+  return target.dispatchEvent(event);
+};
 const parts = (root: Mounted) => {
   const surface = root.container.querySelector('.fy-pk-surface') as HTMLElement;
   return {
@@ -665,6 +675,7 @@ describe('what a real browser found', () => {
     expect(surface).toBeDefined();
   });
   it('does not keep swallowing clicks after a touch drag (a touch drag sends none), not after a key and not after a moment', async () => {
+    jest.useFakeTimers();
     let clicks = 0;
     view = await mount(
       canvas({
@@ -690,7 +701,9 @@ describe('what a real browser found', () => {
     await click(link());
     expect(clicks).toBe(1);
     await drag(21);
-    await new Promise(resolve => setTimeout(resolve, 120));
+    await act(async () => {
+      jest.advanceTimersByTime(120);
+    });
     await click(link());
     expect(clicks).toBe(2);
     // Straight after a drag the click is its tail and is swallowed.

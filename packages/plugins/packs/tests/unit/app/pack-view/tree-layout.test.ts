@@ -219,11 +219,12 @@ describe('a tree that cannot be lost', () => {
     expect(cardInView(layout, { x: 0, y: 10_000, scale: 1 }, viewport)).toBe(false);
   });
   it('wants a real piece of a card in the window, not a pixel', () => {
-    const first = layout.nodes[0] as { x: number; y: number };
+    const single = layoutOf({ ...mockupPack(), rows: [] });
+    const first = single.nodes[0] as { x: number; y: number };
     // 1 px of the first card in the window is not "in view"; 48 px is.
-    expect(cardInView(layout, { x: 1 - first.x - CARD_W, y: 0, scale: 1 }, viewport)).toBe(false);
-    expect(cardInView(layout, { x: 48 - first.x - CARD_W, y: 0, scale: 1 }, viewport)).toBe(true);
-    expect(cardInView(layout, { x: 0, y: 1 - first.y - CARD_H, scale: 1 }, { width: 100, height: 50 })).toBe(false);
+    expect(cardInView(single, { x: 1 - first.x - CARD_W, y: 0, scale: 1 }, viewport)).toBe(false);
+    expect(cardInView(single, { x: 48 - first.x - CARD_W, y: 0, scale: 1 }, viewport)).toBe(true);
+    expect(cardInView(single, { x: 0, y: 1 - first.y - CARD_H, scale: 1 }, { width: 100, height: 50 })).toBe(false);
   });
   it('makes a move that leaves a card, and refuses one that leaves none', () => {
     const from = { x: 0, y: 0, scale: 1 };
