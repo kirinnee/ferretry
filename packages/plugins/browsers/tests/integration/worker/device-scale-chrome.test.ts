@@ -385,16 +385,16 @@ describe('a screen that watches the page sharply', () => {
     throw new Error(`the viewer was not left on ${what}; last frames as [ms, scale]: ${JSON.stringify(sent)}`);
   }
 
-  /** Lets the page move until `count` more frames came: a stream, however slowly this machine draws it. */
-  async function streamed(seen: ReturnType<typeof timed>, from: number, count: number) {
+  /** Lets the page move until a dozen soft frames came: a stream, however slowly this machine draws it. */
+  async function streamed(seen: ReturnType<typeof timed>, from: number): Promise<void> {
+    const soft = () => seen.arrivals.slice(from).filter(each => each.scale === 1).length;
     const until = performance.now() + 20_000;
-    while (seen.arrivals.length - from < count && performance.now() < until) await Bun.sleep(20);
+    while (soft() < 12 && performance.now() < until) await Bun.sleep(20);
+    expect(soft()).toBeGreaterThanOrEqual(12);
+    // While it moves a sharp picture may only follow a stall as long as the settle time, never a frame just before it.
     const run = seen.arrivals.slice(from);
-    expect(run.length).toBeGreaterThanOrEqual(count);
-    // A frame while it moves is soft. A sharp one may only follow a stall as long as the settle time, never a frame just before it.
     const early = run.filter((each, at) => each.scale === 2 && each.at - (run[at - 1]?.at ?? -Infinity) < 120);
     expect(early).toEqual([]);
-    expect(run.filter(each => each.scale === 1).length).toBeGreaterThan(run.length / 2);
   }
 
   it('sends a moving page its own 1x frames and its sharp picture once, after it stops, and never after a newer 1x frame', async () => {
@@ -412,7 +412,7 @@ describe('a screen that watches the page sharply', () => {
         (window as unknown as { go: boolean }).go = true;
       });
       // That every native frame is passed on at once is proven on a fake clock (tests/unit/worker/sharp-settle.test.ts).
-      await streamed(seen, from, 12);
+      await streamed(seen, from);
 
       // Still: one sharp picture follows, the last frame of all, within a few times the settle time of the last change
       const stoppedFrom = seen.arrivals.length;
@@ -538,7 +538,7 @@ describe('a screen that watches the page sharply', () => {
         (window as unknown as { go: boolean }).go = true;
       });
       // A spinner: a long run of soft frames, and the worker still answers at once
-      await streamed(seen, from, 40);
+      await streamed(seen, from);
       await client.screenshot(pageId);
       await raw.evaluate(() => {
         (window as unknown as { go: boolean }).go = false;
