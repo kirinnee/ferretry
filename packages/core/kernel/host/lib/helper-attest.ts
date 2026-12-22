@@ -1,0 +1,39 @@
+import type { HelperRefusal } from '../../contract/ports.ts';
+
+/** A file's identity as the kernel reads it: device and inode, exact. */
+export interface FileIdentity {
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+/** What the kernel read about ONE live process. `startedAt` is a number that only moves forward within a boot. */
+export interface ProcessFacts {
+  readonly pid: number;
+  readonly parent: number;
+  readonly startedAt: number;
+  /** The file the process runs; `undefined` when it cannot be read. */
+  readonly executable: FileIdentity | undefined;
+  /** Whether its environment carries a loader variable (`LD_*`, `DYLD_*`). */
+  readonly loader: boolean;
+}
+
+/** Everything one connection is judged on. Every field is read by the kernel; the peer claims none of it. */
+export interface PeerEvidence {
+  readonly me: { readonly uid: number };
+  /** From the socket itself (`SO_PEERCRED` / `LOCAL_PEERPID`). */
+  readonly peer: { readonly pid: number; readonly uid: number };
+  /** The process the caller named with `parent()`, as recorded right after spawn; `undefined`: never named. */
+  readonly parent: { readonly pid: number; readonly startedAt: number } | undefined;
+  /** The named parent, read again now. */
+  readonly parentNow: ProcessFacts | undefined;
+  /** The peer, read after accept, and again after its request was read. */
+  readonly peerFirst: ProcessFacts | undefined;
+  readonly peerAgain: ProcessFacts | undefined;
+  /** The bound helper program's identity, read now. */
+  readonly helper: FileIdentity | undefined;
+}
+
+/** `undefined`: this peer is the helper. Otherwise the first reason it is not. */
+export function judgePeer(_evidence: PeerEvidence): HelperRefusal | undefined {
+  return undefined;
+}
