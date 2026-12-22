@@ -27,6 +27,17 @@ afterEach(async () => {
 });
 
 const REAL = nodeFs(() => 'r');
+/** The real wall clock, plus the time a test passes: no case waits, and what the disk stamps stays in step with it. */
+const steppedWall = (): { readonly wall: () => bigint; readonly pass: (ms: number) => void } => {
+  let ms = 0;
+  return {
+    wall: () => BigInt(Date.now() + ms) * 1_000_000n,
+    pass: by => {
+      ms += by;
+    },
+  };
+};
+
 /** A wall clock an hour past now: every folder the disk stamped in a test is old enough to rest. */
 const LATER = (): bigint => BigInt(Date.now() + 3_600_000) * 1_000_000n;
 const ENV = 'environment.json';
@@ -135,9 +146,10 @@ describe('PF-flat a look costs what changed, not every session ever made', () =>
     const real = await realpath(l.home);
     const meter = counted(REAL);
     // The real clock: these folders were made a moment ago, so none rests (every look looks at all of them).
-    const index = privateIndexOf(meter.fs, real, INPUT);
+    const time = steppedWall();
+    const index = privateIndexOf(meter.fs, real, INPUT, { wall: time.wall });
     const first = await index.snapshot();
-    await new Promise(done => setTimeout(done, 60));
+    time.pass(60);
     await index.snapshot();
     const lists = meter.lists();
     for (let round = 0; round < 5; round += 1) {
@@ -685,7 +697,11 @@ describe('PF-flat a session folder that changed within the minute is looked at b
     const real = await realpath(l.home);
     const rested = new Set([l.sessions, ...names.map(name => `${l.sessions}/${name}`)]);
     // The real clock: a folder changed now is within the minute; the aged ones rest. A slice of 5 of 600.
-    const index = privateIndexOf(aged(REAL, rested), real, INPUT, { bounds: { depth: 3, limit: 4096, slice: 5 } });
+    const time = steppedWall();
+    const index = privateIndexOf(aged(REAL, rested), real, INPUT, {
+      wall: time.wall,
+      bounds: { depth: 3, limit: 4096, slice: 5 },
+    });
     const folder = `${l.sessions}/s300`;
     const replace = async (text: string): Promise<void> => {
       await writeFile(`${folder}/${ENV}.new`, text);
@@ -704,7 +720,7 @@ describe('PF-flat a session folder that changed within the minute is looked at b
     }
     expect(now).not.toBe(key);
     // It is hot now (changed within the minute): let the clock's step pass so it is trusted as hot, not racy.
-    await new Promise(done => setTimeout(done, 40));
+    time.pass(40);
     await index.snapshot();
     key = keyOf((await index.snapshot()).places, `s300/${ENV}`);
     await replace('second rotation');

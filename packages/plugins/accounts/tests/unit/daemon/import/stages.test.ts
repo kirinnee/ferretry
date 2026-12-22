@@ -506,6 +506,21 @@ describe('the commit', () => {
     );
   });
 
+  it('should bind a proof to a whole SHA-256 that every single field changes', () => {
+    type Selection = Parameters<typeof importSubject>[1];
+    const row = { row: 0, replace: false };
+    const selections: Selection[] = [
+      { items: [row], seedRows: [] },
+      { items: [{ ...row, row: 1 }], seedRows: [] },
+      { items: [{ ...row, replace: true }], seedRows: [] },
+      { items: [{ ...row, duplicateKey: 'a' } as Selection['items'][number]], seedRows: [] },
+      { items: [row], seedRows: [0] },
+    ];
+    const subjects = selections.map(selection => importSubject('ims_ffffffffffffffffffffffff', selection));
+    should(new Set(subjects).size).equal(selections.length);
+    for (const subject of subjects) should(subject).match(/^imp_[0-9a-f]{64}$/u);
+  });
+
   it('should skip a duplicate by default and replace its password only when ticked', async () => {
     const { imports, directory, vault } = world();
     await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });

@@ -30,6 +30,7 @@ panels:
       ferret-runtime,
       usage,
       context,
+      time,
       insights,
     ]
 density: comfortable

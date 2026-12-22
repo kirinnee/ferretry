@@ -189,11 +189,17 @@ export class SecretDirectory {
   async putNewIdentified(
     name: SecretName,
     value: string,
+    record?: (write: string) => Promise<void>,
+    reuse?: (write: string) => Promise<boolean>,
   ): Promise<{ readonly kind: 'stored'; readonly write: string } | { readonly kind: 'exists' }> {
     return await this.inTurn(async () => {
       const document = await this.document();
-      if (document.entries[name] !== undefined) return { kind: 'exists' as const };
-      const written = await this.write(document, name, value);
+      const existing = document.entries[name];
+      if (existing !== undefined) {
+        if (reuse !== undefined && (await reuse(existing.iv))) return { kind: 'stored' as const, write: existing.iv };
+        return { kind: 'exists' as const };
+      }
+      const written = await this.write(document, name, value, record);
       return { kind: 'stored' as const, write: written.write };
     });
   }
@@ -278,6 +284,19 @@ export class SecretDirectory {
   }
 
   /**
+   * Whether these names would all fit: refuses (`full`, or the store's own failure) exactly as {@link putMissing} would, and
+   * writes nothing. A copy that carries accounts asks it BEFORE filing them, so a refusal here leaves the machine untouched.
+   */
+  async roomFor(names: readonly SecretName[]): Promise<void> {
+    await this.inTurn(async () => {
+      const document = await this.document();
+      const missing = new Set(names.filter(name => document.entries[name] === undefined));
+      if (Object.keys(document.entries).length + missing.size > MAX_SECRETS_PER_DAEMON)
+        throw new SecretStoreError('full', `this daemon already holds ${MAX_SECRETS_PER_DAEMON} secrets`);
+    });
+  }
+
+  /**
    * Claims one source offer durably BEFORE sealing its bundle. The ledger is a separate authenticated seal, never
    * a secret entry. It shares the directory's write turn so a concurrent secret change cannot erase a claim, and
    * concurrent exports cannot both win. Only expired records are pruned; a full live ledger refuses new claims.
@@ -313,6 +332,7 @@ export class SecretDirectory {
     document: SecretVaultDocument,
     name: SecretName,
     value: string,
+    record?: (write: string) => Promise<void>,
   ): Promise<{ readonly summary: SecretSummary; readonly write: string }> {
     const existing = document.entries[name];
     if (existing === undefined && Object.keys(document.entries).length >= MAX_SECRETS_PER_DAEMON)
@@ -325,6 +345,8 @@ export class SecretDirectory {
       // Replacing a kept ferret secret's value keeps it kept: Keep is the owner's word about the secret, not the value.
       ...(existing?.kept === true ? { kept: true as const } : {}),
     };
+    // The caller's ownership record commits first, while all value writers still share this same turn.
+    await record?.(sealed.iv);
     await this.store.write({ ...document, entries: { ...document.entries, [name]: sealed } });
     return {
       summary: { name, createdAt: sealed.createdAt as Instant, updatedAt: sealed.updatedAt as Instant },

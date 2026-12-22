@@ -27,7 +27,8 @@ export interface PageFacts {
 const ICON_NOTES: Readonly<Record<NonNullable<BrowserPageSummary['faviconWhy']>, string>> = {
   none: 'no page icon (the page names none)',
   'too-large': 'page icon not shown: over 8 KiB',
-  unsupported: 'page icon not shown: not a PNG, ICO, JPEG or WebP picture of 256 px or less',
+  unsupported:
+    'page icon not shown: not a PNG, ICO, JPEG or WebP picture of 256 px or less (an SVG is drawn only where the page’s own policy lets an image be drawn)',
   unavailable: 'page icon could not be read',
 };
 

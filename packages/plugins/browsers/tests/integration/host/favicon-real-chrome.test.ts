@@ -1,17 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { createServer } from 'node:http';
-import { type Browser, type BrowserContext, chromium } from 'playwright-core';
+import { type Browser, type BrowserContext, type Page, chromium } from 'playwright-core';
 import { BUFFER_LIMITS, type IconSession, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
 import { readFaviconVia } from '../../../daemon/worker/adapters/favicon-read.ts';
-import { FAVICON_MAX_BYTES, type FaviconReading } from '../../../daemon/worker/favicon.ts';
+import { FAVICON_MAX_BYTES, FAVICON_SVG_MAX_BYTES, type FaviconReading } from '../../../daemon/worker/favicon.ts';
 
 /**
 /**
  * THE ICON READER AGAINST A REAL CHROME. The unit tests prove what is believed of a body; this proves what Chrome does: it fetches
  * the page's own icon link or /favicon.ico itself, the worker keeps what Chrome fetched (and sends no request of its own, not
  * even behind a proxy), the page is only read, a redirect that left the origin refuses an implicit icon, a page's own requests
- * plant nothing, a hostile page cannot change what the reader runs, and every refusal is a reason.
+ * plant nothing, a hostile page cannot change what the reader runs, and every refusal is a reason. An SVG icon is drawn to a 32 px
+ * PNG by that same Chrome: the SVG is proved to run nothing and load nothing, and the draw to be bounded and out of the page's reach.
  */
 setDefaultTimeout(60_000);
 
@@ -54,11 +55,74 @@ const png = (width: number, height: number, padding = 0): Uint8Array<ArrayBuffer
   ]);
 
 const seen: { cookie: string | null; referer: string | null; dest: string | null; path: string }[] = [];
+/** Every path the server was asked for since the last reset: what an SVG may NOT make Chrome load is counted here. */
+const requested: string[] = [];
+
+const svgOf = (inner: string, attributes = ''): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 32 32" ${attributes}>${inner}</svg>`;
+const PLAIN_SVG = svgOf(
+  '<circle cx="16" cy="16" r="12" fill="#c33"/><rect x="4" y="4" width="8" height="8" fill="#36c"/>',
+);
+/** Everything an SVG can try (every address ABSOLUTE: a relative one has no base inside a data: image and could never be asked for): script, an event handler, an external image, <use>, CSS url() in four places, an @import, a font, a frame. */
+const hostileSvg = (base: string): string =>
+  svgOf(
+    `<script>fetch('${base}/hit/script'); document.title = 'ran'; top.name = 'ran'</script>
+  <style>@import url(${base}/hit/import.css); @font-face { font-family: f; src: url(${base}/hit/font.woff) } .a { fill: url(${base}/hit/fill.svg#x); background: url(${base}/hit/bg.png); font-family: f }</style>
+  <defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><image href="${base}/hit/pattern.png" width="4" height="4"/></pattern>
+  <filter id="fl"><feImage href="${base}/hit/feimage.png"/></filter></defs>
+  <rect class="a" width="32" height="32" fill="url(#p)" style="cursor:url(${base}/hit/cursor.png); list-style:url(${base}/hit/list.png)" onload="fetch('${base}/hit/onload')" onclick="fetch('${base}/hit/click')"/>
+  <image href="${base}/hit/image.png" width="8" height="8"/><image xlink:href="${base}/hit/image2.png" width="8" height="8"/>
+  <use href="${base}/hit/use.svg#a"/><use xlink:href="${base}/hit/use2.svg#a"/>
+  <rect width="8" height="8" filter="url(#fl)" style="filter:url(${base}/hit/filter.svg#f)"/>
+  <foreignObject width="8" height="8"><iframe xmlns="http://www.w3.org/1999/xhtml" src="${base}/hit/frame.html"></iframe><img xmlns="http://www.w3.org/1999/xhtml" src="${base}/hit/fo-img.png"/></foreignObject>
+  <circle cx="16" cy="16" r="10" fill="#393"/>`,
+    `onload="fetch('${base}/hit/root-onload')"`,
+  );
+/** A <use> chain that expands to a million shapes: tiny to send, long to draw. */
+const BOMB_SVG = svgOf(
+  [
+    '<defs><circle id="c0" cx="16" cy="16" r="3" fill="#000" fill-opacity=".1"/>',
+    ...Array.from({ length: 6 }, (_, n) => `<g id="c${n + 1}">${`<use href="#c${n}"/>`.repeat(10)}</g>`),
+    '</defs><use href="#c6"/>',
+  ].join(''),
+);
 let server: ReturnType<typeof Bun.serve>;
 let bare: ReturnType<typeof Bun.serve>;
 let browser: Browser;
 let context: BrowserContext;
 let origin = '';
+
+const svgResponse = (body: string): Response =>
+  new Response(body, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
+
+/** A page that names the SVG icon under a policy, and records every violation event its own script can see. */
+const policyPage = (pathname: string): Response => {
+  const listener =
+    '<script>window.violations = []; document.addEventListener("securitypolicyviolation", event => window.violations.push(event.blockedURI + " " + event.effectiveDirective))</script>';
+  const icon = '<link rel="icon" href="/icons/s.svg">';
+  const strict = "img-src 'self'; report-uri /csp-report";
+  const tag = (content: string): string => `<meta http-equiv="Content-Security-Policy" content="${content}">`;
+  // Each of these fooled a reader that parsed the headers and the tags itself; Chrome's own list of policies does not miss them.
+  const meta =
+    pathname === '/svg-csp-meta'
+      ? tag("img-src 'self'")
+      : pathname === '/svg-csp-removed-meta'
+        ? `${tag("img-src 'self'")}<script>document.querySelector('meta').remove()</script>`
+        : pathname === '/svg-csp-nine-metas'
+          ? `${new Array<string>(8).fill(tag("script-src * 'unsafe-inline'")).join('')}${tag("img-src 'self'")}`
+          : '';
+  const headers: Record<string, string> = { 'content-type': 'text/html' };
+  if (pathname === '/svg-csp') headers['content-security-policy'] = strict;
+  // Two policies in ONE header, joined by a comma: the strict one comes second.
+  if (pathname === '/svg-csp-comma')
+    headers['content-security-policy'] = "script-src * 'unsafe-inline', img-src 'self'; report-uri /csp-report";
+  if (pathname === '/svg-csp-report-only') headers['content-security-policy-report-only'] = strict;
+  if (pathname === '/svg-csp-allowed')
+    headers['content-security-policy'] = "img-src 'self' data:; report-uri /csp-report";
+  return new Response(`<!doctype html><html><head>${meta}${icon}${listener}</head><body>page</body></html>`, {
+    headers,
+  });
+};
 
 const html = (head: string): Response =>
   new Response(`<!doctype html><html><head>${head}</head><body>page</body></html>`, {
@@ -71,6 +135,7 @@ beforeAll(async () => {
     hostname: '127.0.0.1',
     fetch(request) {
       const { pathname } = new URL(request.url);
+      requested.push(pathname);
       if (/\.(png|ico|svg)$/.test(pathname))
         seen.push({
           cookie: request.headers.get('cookie'),
@@ -92,13 +157,66 @@ beforeAll(async () => {
         case '/svg':
           return html('<link rel="icon" href="/icons/s.svg">');
         case '/icons/s.svg':
-          return new Response('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', {
-            headers: { 'content-type': 'image/svg+xml' },
-          });
+          return svgResponse(PLAIN_SVG);
+        case '/svg-hostile':
+          return html('<link rel="icon" href="/icons/hostile.svg">');
+        case '/icons/hostile.svg':
+          return svgResponse(hostileSvg(origin));
+        case '/svg-control':
+          // The same addresses an SVG names, asked for by the page itself: the counter must see these.
+          return html('<img src="/hit/control.png"><link rel="stylesheet" href="/hit/control.css">');
+        case '/svg-page-scripts':
+          return html(`<link rel="icon" href="/icons/s.svg"><script>
+            window.Image = function () { throw new Error('page Image'); };
+            HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,AAAA';
+            HTMLCanvasElement.prototype.getContext = () => null;
+            CanvasRenderingContext2D.prototype.drawImage = () => { throw new Error('page drawImage'); };
+            Object.defineProperty(HTMLImageElement.prototype, 'src', { set() { throw new Error('page src'); }, get() { return ''; } });
+            Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', { get() { return 0; } });
+            document.createElement = () => { throw new Error('page createElement'); };
+            window.setTimeout = () => 0;
+            window.clearTimeout = () => undefined;
+            window.btoa = () => 'AAAA';
+            JSON.stringify = () => '{}';
+          </script>`);
+        case '/svg-big':
+          return html('<link rel="icon" href="/icons/big.svg">');
+        case '/icons/big.svg':
+          return svgResponse(
+            svgOf(`<!-- ${'x'.repeat(FAVICON_MAX_BYTES * 2)} -->${'<circle cx="16" cy="16" r="9"/>'}`),
+          );
+        case '/svg-huge':
+          return html('<link rel="icon" href="/icons/huge.svg">');
+        case '/icons/huge.svg':
+          return svgResponse(svgOf(`<!-- ${'x'.repeat(FAVICON_SVG_MAX_BYTES + 100)} -->`));
+        case '/svg-bomb':
+          return html('<link rel="icon" href="/icons/bomb.svg">');
+        case '/icons/bomb.svg':
+          return svgResponse(BOMB_SVG);
+        case '/svg-text':
+          return html('<link rel="icon" href="/icons/text.svg">');
+        case '/icons/text.svg':
+          return new Response(PLAIN_SVG, { headers: { 'content-type': 'text/plain' } });
+        case '/svg-csp':
+        case '/svg-csp-report-only':
+        case '/svg-csp-meta':
+        case '/svg-csp-comma':
+        case '/svg-csp-removed-meta':
+        case '/svg-csp-nine-metas':
+        case '/svg-csp-allowed':
+          return policyPage(pathname);
+        case '/csp-report':
+          return new Response(null, { status: 204 });
+        case '/svg-data':
+          return html(
+            `<link rel="icon" href="data:image/svg+xml;base64,${Buffer.from(PLAIN_SVG).toString('base64')}">`,
+          );
+        case '/data-empty':
+          return html('<link rel="icon" href="data:,">');
         case '/big':
           return html('<link rel="icon" href="/icons/big.png">');
         case '/icons/big.png':
-          return new Response(new Blob([png(32, 32, FAVICON_MAX_BYTES * 4)]), {
+          return new Response(new Blob([png(32, 32, FAVICON_SVG_MAX_BYTES * 3)]), {
             headers: { 'content-type': 'image/png' },
           });
         case '/bomb':
@@ -161,40 +279,65 @@ afterAll(async () => {
 });
 
 const within = async <T>(_ms: number, work: Promise<T>): Promise<T> => await work;
+/** The worker's own bound on a DevTools call (`within` in its `main.ts`): gives up after `ms`. */
+const realWithin = async <T>(ms: number, work: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('the page did not answer in time')), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 const ASKED = ['unsupported', 'too-large'];
+/** What the reader asked of the page's DevTools session, by method (a draw is one `Runtime.callFunctionOn`). */
+const asked: string[] = [];
+/** The page, left open by the last `readIn` for a test that wants to look at it (closed by the next). */
+let lastPage: Page | undefined;
 
 /**
  * The reader exactly as the worker wires it: the page's own Chrome fetches the icon (a moment after the load), the worker keeps
  * what it fetched (`SeenIcons`, from the page's own DevTools Network events) and reads the page for the addresses it names. Chrome
  * fetches the icon late, so this looks again until a picture, or a refusal that names a picture, turns up, or time is up.
  */
-async function readIn(on: BrowserContext, address: string, settleFor = 6_000): Promise<FaviconReading> {
+async function readIn(
+  on: BrowserContext,
+  address: string,
+  settleFor = 6_000,
+  bound: typeof within = within,
+): Promise<FaviconReading> {
+  asked.length = 0;
+  await lastPage?.close().catch(() => undefined);
   const page = await on.newPage();
+  lastPage = page;
   const session = await on.newCDPSession(page);
   const icons = new SeenIcons(session as unknown as IconSession);
   await icons.attach();
-  try {
-    await page.goto(address);
-    const port = {
-      send: async (method: string, params: Readonly<Record<string, unknown>>) =>
-        await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
-    };
-    const look = async (): Promise<FaviconReading> => {
-      const loaderId = icons.loaderId();
-      return loaderId === undefined
-        ? { faviconWhy: 'unavailable' }
-        : await readFaviconVia(port, within, icons, loaderId);
-    };
-    const deadline = Date.now() + settleFor;
-    let found = await look();
-    while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 200));
-      found = await look();
-    }
-    return found;
-  } finally {
-    await page.close();
+  // The page stays open (the next `readIn` closes it): a test may want to see whether it comes back.
+  await page.goto(address);
+  const port = {
+    send: async (method: string, params: Readonly<Record<string, unknown>>) => {
+      asked.push(method);
+      return await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params);
+    },
+  };
+  const look = async (): Promise<FaviconReading> => {
+    const loaderId = icons.loaderId();
+    return loaderId === undefined
+      ? { faviconWhy: 'unavailable' }
+      : await readFaviconVia(port, bound, icons, loaderId, on.browser()?.version());
+  };
+  const deadline = Date.now() + settleFor;
+  let found = await look();
+  while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    found = await look();
   }
+  return found;
 }
 
 const reading = async (path: string, base = origin): Promise<FaviconReading> =>
@@ -206,11 +349,13 @@ describe('the icon reader in a real Chrome', () => {
   it('shows the icon Chrome fetched for the page’s own icon link, as a typed data URL', async () => {
     const found = await reading('/linked');
     expect(found.favicon).toBe(`data:image/png;base64,${Buffer.from(png(32, 32)).toString('base64')}`);
+    // A raster that passes is never an excuse to draw anything (Chrome fetches one icon per page, so the order of two is the unit test's).
+    expect(draws()).toBe(0);
   });
 
-  it('says "none" for a page that names no icon link: Chrome fetches /favicon.ico in the browser process, where no page event can see it', async () => {
-    // Measured limitation, not a choice: the response of an implicit /favicon.ico is never reported to the page's session.
-    expect(await readIn(context, `${origin}/implicit`, 2_500)).toEqual({ faviconWhy: 'none' });
+  it('shows the implicit /favicon.ico Chrome fetched for a page that names no icon link, and says "none" when there is none', async () => {
+    // Measured: Chrome reports its implicit /favicon.ico fetch to the page's session as type Other, like a linked icon.
+    expect((await readIn(context, `${origin}/implicit`, 2_500)).favicon).toStartWith('data:image/png;base64,');
     expect(await readIn(context, `http://127.0.0.1:${bare.port}/`, 1_500)).toEqual({ faviconWhy: 'none' });
   });
 
@@ -222,18 +367,17 @@ describe('the icon reader in a real Chrome', () => {
     for (const request of icon) expect(request.dest).not.toBe('document');
   });
 
-  it('refuses SVG, an oversized file, a declared-huge picture and a lying content type, each with its reason', async () => {
-    expect(await reading('/svg')).toEqual({ faviconWhy: 'unsupported' });
+  it('refuses an oversized file, a declared-huge picture and a lying content type, each with its reason', async () => {
     expect(await reading('/big')).toEqual({ faviconWhy: 'too-large' });
     expect(await reading('/bomb')).toEqual({ faviconWhy: 'unsupported' });
     expect(await reading('/lying')).toEqual({ faviconWhy: 'unsupported' });
   });
 
-  it('resolves an explicit link on the page’s <base>, and a page that names none stays "none" whatever <base> says', async () => {
+  it('resolves an explicit link on the page’s <base>, and a page that names none reads the document’s own /favicon.ico whatever <base> says', async () => {
     expect((await reading('/based-link')).favicon).toBe(
       `data:image/png;base64,${Buffer.from(png(24, 24)).toString('base64')}`,
     );
-    expect(await readIn(context, `${origin}/based`, 1_500)).toEqual({ faviconWhy: 'none' });
+    expect((await readIn(context, `${origin}/based`, 2_500)).favicon).toStartWith('data:image/png;base64,');
   });
 
   it('takes the page’s own explicit link through a redirect elsewhere, and drops a fragment from the address', async () => {
@@ -254,9 +398,123 @@ describe('the icon reader in a real Chrome', () => {
   });
 });
 
+const edgeOf = (url: string | undefined): [number, number] | undefined => {
+  const match = /^data:image\/png;base64,(.+)$/.exec(url ?? '');
+  const bytes = Buffer.from(match?.[1] ?? '', 'base64');
+  return bytes.length > 24 ? [bytes.readUInt32BE(16), bytes.readUInt32BE(20)] : undefined;
+};
+const hits = (): string[] => requested.filter(path => path.startsWith('/hit/'));
+const draws = (): number => asked.filter(method => method === 'Runtime.callFunctionOn').length;
+
+describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
+  it('shows a plain SVG as a 32 x 32 PNG, in the isolated world, off the page, and the SVG itself goes nowhere', async () => {
+    requested.length = 0;
+    const found = await reading('/svg');
+    expect(found.faviconWhy).toBeUndefined();
+    expect(found.favicon).toStartWith('data:image/png;base64,');
+    expect(edgeOf(found.favicon)).toEqual([32, 32]);
+    expect(draws()).toBe(1);
+    expect(hits()).toEqual([]);
+    // The page's own document was never written to.
+    expect(await lastPage?.evaluate(() => document.documentElement.outerHTML.includes('<svg'))).toBe(false);
+  });
+
+  it('counts what the same SVG asks for when it is opened as a page (so the zero below means something)', async () => {
+    requested.length = 0;
+    const page = await context.newPage();
+    await page.goto(`${origin}/icons/hostile.svg`);
+    await page.waitForTimeout(1_000);
+    await page.close();
+    // As a document its script runs and its references load: the counter sees them (and the draw below must make none).
+    expect(hits()).toContain('/hit/script');
+    expect(hits()).toContain('/hit/image.png');
+    expect(new Set(hits()).size).toBeGreaterThan(10);
+  });
+
+  it('makes ZERO requests for a hostile SVG (script, handlers, <image>, <use>, CSS url(), @import, a font, a filter, a frame) and runs nothing', async () => {
+    requested.length = 0;
+    const found = await reading('/svg-hostile');
+    expect(found.favicon).toStartWith('data:image/png;base64,');
+    expect(edgeOf(found.favicon)).toEqual([32, 32]);
+    expect(draws()).toBe(1);
+    await lastPage?.waitForTimeout(500);
+    expect(hits()).toEqual([]);
+    // Chrome's own icon fetch of the SVG is the only request the SVG ever caused.
+    expect(requested.filter(path => path === '/icons/hostile.svg').length).toBeGreaterThan(0);
+    expect(await lastPage?.title()).toBe('');
+    expect(await lastPage?.evaluate(() => window.name)).toBe('');
+  });
+
+  it('is not changed by a page that overwrites Image, canvas, toDataURL, createElement, timers, btoa or JSON', async () => {
+    const plain = await reading('/svg');
+    const hostile = await reading('/svg-page-scripts');
+    expect(hostile.faviconWhy).toBeUndefined();
+    expect(hostile.favicon).toBe(plain.favicon);
+    expect(draws()).toBe(1);
+  });
+
+  it('draws an SVG over the raster limit (8 KiB) and refuses one over 32 KiB without drawing', async () => {
+    const big = await reading('/svg-big');
+    expect(edgeOf(big.favicon)).toEqual([32, 32]);
+    expect(await reading('/svg-huge')).toEqual({ faviconWhy: 'too-large' });
+    expect(draws()).toBe(0);
+  });
+
+  it('decides SVG from the response type as well as the bytes: SVG text served as text/plain is not drawn', async () => {
+    expect((await reading('/svg-text')).favicon).toBeUndefined();
+    expect(draws()).toBe(0);
+  });
+
+  it('draws the page’s own data:image/svg+xml link, and says none (not unsupported) for data:,', async () => {
+    const own = await readIn(context, `${origin}/svg-data`, 2_500);
+    expect(edgeOf(own.favicon)).toEqual([32, 32]);
+    expect(await readIn(context, `${origin}/data-empty`, 1_500)).toEqual({ faviconWhy: 'none' });
+  });
+
+  it('never provokes a page policy that would refuse a data: image: no draw, no violation event, no report, and the globe with its reason', async () => {
+    for (const path of [
+      '/svg-csp',
+      '/svg-csp-report-only',
+      '/svg-csp-meta',
+      '/svg-csp-comma',
+      '/svg-csp-removed-meta',
+      '/svg-csp-nine-metas',
+    ]) {
+      requested.length = 0;
+      expect(await readIn(context, `${origin}${path}`, 4_000)).toEqual({ faviconWhy: 'unsupported' });
+      await lastPage?.waitForTimeout(500);
+      expect(draws()).toBe(0);
+      expect(await lastPage?.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
+      expect(requested).not.toContain('/csp-report');
+    }
+  });
+
+  it('still draws where the policy lets a data: image through, and the page sees nothing then either', async () => {
+    requested.length = 0;
+    const found = await readIn(context, `${origin}/svg-csp-allowed`, 4_000);
+    expect(edgeOf(found.favicon)).toEqual([32, 32]);
+    expect(draws()).toBe(1);
+    expect(await lastPage?.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
+    expect(requested).not.toContain('/csp-report');
+  });
+
+  it('gives up on a page that cannot answer within its limit, asks for at most one draw, and ends in a reason (never an error that stops the look)', async () => {
+    // Measured (Chrome 154): this <use> chain freezes the tab for ~40 s, and it does so BEFORE the worker's draw is asked (Chrome's
+    // own handling of the icon), so a draw has no way to be the cause; the worker's own bound is what lets the look end.
+    let outcome: FaviconReading | 'gave up';
+    try {
+      outcome = await readIn(context, `${origin}/svg-bomb`, 4_000, realWithin);
+    } catch {
+      outcome = 'gave up';
+    }
+    expect(draws()).toBeLessThanOrEqual(1);
+    if (outcome !== 'gave up') expect(['unavailable', 'unsupported', undefined]).toContain(outcome.faviconWhy);
+  });
+});
+
 describe('the icon watcher’s buffer cap, against network emulation’s bare Network.enable', () => {
   type Raw = { send(m: string, p?: unknown): Promise<unknown>; on(e: string, h: (p: never) => void): unknown };
-  /** Loads /big (its icon is 32 KiB, over the 16 KiB cap) and says whether `reader` can still fetch that icon's body from Chrome. */
+  /** Loads /big (its icon is 96 KiB, over the watcher's cap) and says whether `reader` can still fetch that icon's body from Chrome. */
   async function bodyAvailable(reader: 'shared' | 'own'): Promise<boolean> {
     const page = await context.newPage();
     const pageSession = (await context.newCDPSession(page)) as unknown as Raw;

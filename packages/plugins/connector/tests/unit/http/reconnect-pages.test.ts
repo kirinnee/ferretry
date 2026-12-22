@@ -40,6 +40,7 @@ function expectReconnectPage(response: ApiResponse | undefined, headline: string
   expect(body).toContain('<html lang="en">');
   expect(body).toContain('name="viewport"');
   expect(body).toContain('prefers-color-scheme:dark');
+  expect(body).toContain('<main><svg aria-hidden="true"');
   expect(body).toContain(`<h1>${headline}</h1>`);
   expect(body).toContain(CONNECT);
   expect(body).toContain(`href="${CLAUDE_CONNECTORS_URL}"`);

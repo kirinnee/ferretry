@@ -831,9 +831,51 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   makes its own authorized usage read once. A renewal that is refused or cannot be run is warned about **by login name only** — no token, no harness output, no error text.
 - **Credentials from a token file or an environment variable** have nothing to renew and are never read here: the surface says where
   they come from (the existing rule), as before.
-- **Order of groups**: agent logins first, then **tools** (part B), then **MCP servers** (later, behind the Warden gateway). The
-  groups run in that order in the same pass (`LoginHealthOptions.groups`, `RenewalGroup`); only agent logins exist today, and the slot is
-  there so the others join this loop. One group failing stops no other.
+- **Order of groups**: agent logins first, then **tools** (part B, below), then **MCP servers** (later, behind the Warden gateway). The
+  groups run in that order in the same pass (`LoginHealthOptions.groups`, `RenewalGroup`); agent logins and tools exist today, and the
+  slot is there so MCP servers join this loop. One group failing stops no other.
+- **Tools renewed ahead (part B, Registry REG-W4c)**: the second group walks the INSTALLED tools. They come from a slot Logins DECLARES, not a port it uses (Tools needs Logins, so a port would close a loop):
+  `logins.tool-renewals` (`contract/renewal-sources.ts`), which only Tools may fill and Logins looks up on every pass; a machine without Tools has an
+  empty slot and no tool to renew. What crosses is plain data (names, ids, instants, the rule, a number of seconds), parsed at Logins' boundary; a source that
+  throws, hangs or answers the wrong shape costs the tools group of that pass and nothing else, and a warning names it, never its answer. Each tool's Registry entry (`packages/plugins/tools/contract/package.ts`) says how, and the
+  rules are pure (`daemon/lib/health/tool-renewal.ts`): a sign-in that is not `ok`, a `selfMaintaining` tool and `expiry: never` are
+  walked past, in that order. A tool with a `timeLeft` command is run by Tools through the Registry's ONE shared runner
+  (`ToolsApi.runCommand`, REG-W4b; revision, rule and deadline are checked there: argv only, no shell, that one install's secrets in that child alone, masked output, `quiet`, 20 s, never a
+  ferret): there is no second runner. Tools reads its output **strictly** (one run of digits, at most ten years; the output never leaves Tools, only the seconds): anything else, a refusal, a
+  non-zero exit, a cut stream or a timeout is **unknown, never fine**. A tool with no command but an `every` rule is estimated from its
+  last sign-in; one with neither has no entry to go by and is not renewed early (Warden catches its failure). The due time is the same rule
+  as agent logins (80 % of the life or 10 minutes before the end; the issue time is the end minus `every`). **One run per installed tool per
+  minute at most, one at a time** (a kept reading serves the passes between, and its end is absolute so it never drifts); a pass has 40 s
+  and goes on from where it stopped. Only a number of seconds, an instant and a closed word (`skipped`, `ok`, `needs_you`, `unknown`) are
+  kept; a warning names the tool, never what its command printed.
+- **Every due tool is `needs_you` today (declared GAP).** A quiet renewal would need a non-interactive renew command in the Registry entry;
+  the entry has none (a tool signs in by `oauth` or a pasted `token`: a person's step). Nothing is faked: the tool is marked, and asking
+  ahead (W1-21) acts on it. When the Registry adds a renew command, only the group's `#due` changes. The group's `snapshot()` is what
+  W1-21 reads; no surface shows tool renewals yet.
+- **Asking ahead (W1-21)**: the third group (`daemon/lib/health/ask-ahead.ts`, rules in `ask-ahead-plan.ts`) raises ONE Request when a
+  renewal that needs a person is within **30 minutes** of its expiry: a Claude login (`LoginHealth.needsYouSoon`: no live ferret on it,
+  its expiry known, listed well before its renewal is due) and every tool with a known end (`ToolRenewals.askItems`). Several due together
+  are one Request in the refresher's order (agent logins, tools, MCP servers; soonest first inside a group), under the one problem key
+  `signin:renewals:machine` (`raiseRequest`, place `request`, default `park`, expiry = the earliest end it lists, urgency 3 so it appears
+  in Requests). Each agent login has an **Open this sign-in** link to its own Settings › Sign-ins page, under the existing authorization
+  checks. When the
+  list changes the old Request is ended (`cleared`) and a new one lists the whole list; when nothing is left it ends (`resolved`, or
+  `cleared` if one lapsed). **The first notice is silent; one push is asked for (`requestPush`) when an item has 10 minutes left**, once
+  per unresolved login on its Request (countdown estimate jitter keeps the same identity). A positive decision delivers one generic push
+  through Agenda's durable buzz ledger and Access; tapping opens that Request. The reminder is left to a sender through a slot Logins declares
+  (`logins.request-reminders`, `contract/renewal-sources.ts`), which only Agenda may fill: Logins hands it a key and the Request's reference, waits at most
+  10 s, reads the answer as a plain yes or no, and says a late, wrong or thrown answer by name (`agenda`) only; with no sender none is sent. At the lapse the Warden takes over as today: a lapsed
+  item is never asked about. On startup the refresher ends durable Requests with this exact problem key before raising the current list,
+  so a renewal while the daemon was down leaves no stale Request and a different due login never inherits the old list.
+  **The machine keeps a Claude login's own sign-in ready**: it starts the harness's own flow (`startForLaunch`), and when that flow's window
+  closes it starts it again silently through normal resume (no forced restart, no new Request, no push). The owner opens Settings › Sign-ins,
+  which picks the running flow up, and pastes the code there: **no code, provider URL or answer passes through the Request or Asks** (its words carry names and Pacific times
+  only; its title names nobody; the lock-screen push is Asks' generic Request line, owner ruling 17 Dec). Codex renews quietly, so it is
+  never asked; only a flow the refresher itself started is cancelled when its login leaves the list. An owner-started flow it resumed is
+  never cancelled by the refresher.
+  Declared GAPs: a tool's sign-in is not started by the machine (the Registry names no command); what was buzzed is held in memory, so a
+  restart inside the last 10 minutes may ask for one more push (Asks' cap of one push per cause per 10 minutes bounds it).
+  **GAP: each login and tool asks on its own; related sign-ins are not yet grouped by their root (follow-up).**
 - **Status surface**: a login row carries `renewal: { nextAt?, last?: { at, result } }` (`renewed`, `no_change`, `failed`, `needs_you`; the
   schema is `contract/renewal-wire.ts`). The Sign-ins tab (card and login page) and `fy login ls` show it in one sentence
   (`contract/renewal-words.ts`): the next renewal, the last result, and for a due Claude login "Needs you to sign in again".
@@ -844,7 +886,7 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   harness refresh it starts re-reads the file before and after — both are inherited from before the refresher and are not changed here;
   Claude's issue time is inferred (above); a Codex renewal that "ran" but moved nothing is `no_change` and backs off
   (Codex renews only when it judges itself due: whether its app-server forces a refresh before that was not measured here); asking
-  early (W1-21) and the Registry's tool login field (part B) are not built.
+  early is built (above); tool renewals have no row on a surface yet (the group's `snapshot()` is the seam).
 
 ## Appendix A: what this document does not propose
 

@@ -105,3 +105,5 @@ export function testClient(program: string): BoundProgram {
 
 /** A stand-in for Accounts' loan of the supervisor (see `fake-ssh-agents.ts`). */
 export const lentAgents = fakeSshAgents();
+/** The same loan with a key from the real `ssh-keygen`: for the integration tier, where a real ssh-agent signs. */
+export const lentRealAgents = fakeSshAgents({ realKeys: true });

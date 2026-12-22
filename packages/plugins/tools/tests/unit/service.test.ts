@@ -7,6 +7,27 @@ import { addRequest, ID_A, ID_B, manifest, NOW, PROJECTS, skill, world } from '.
 
 const stubInstall = () => ({ secrets: {}, signIn: 'ok' as const, addedAt: NOW, signedInAt: NOW });
 
+test('install rows carry the selected revision’s time-left command, not the global package’s', async () => {
+  const { service, packages, installs } = world();
+  const revision = 'a'.repeat(64);
+  packages.stored.set('aws', { package: manifest({ expiry: 'never', timeLeft: undefined }), skill: skill() });
+  packages.archived.set(`aws/${revision}`, {
+    package: manifest({ timeLeft: { command: ['old-time-left', '--seconds'] } }),
+    skill: skill(),
+  });
+  installs.files.set(ID_A, { tools: { aws: { installs: { work: stubInstall() } } } });
+  installs.files.set(ID_B, { tools: { aws: { packageRevision: revision, installs: { work: stubInstall() } } } });
+  const listed = await service.list();
+  expect(listed.packages[0]?.expiry).toBe('never');
+  expect(listed.installs[0]).toMatchObject({ expiry: 'never' });
+  expect(listed.installs[0]).not.toHaveProperty('timeLeft');
+  expect(listed.installs[1]).toMatchObject({
+    packageRevision: revision,
+    expiry: { every: '12h' },
+    timeLeft: { command: ['old-time-left', '--seconds'] },
+  });
+});
+
 const refused = async (work: Promise<unknown>): Promise<ToolsRefused> => {
   const error = await work.then(
     () => undefined,

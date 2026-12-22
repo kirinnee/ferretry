@@ -15,6 +15,7 @@ import { signInRequestKind, SignInRequestSource } from '../../../app/features/si
 import { signInApprovalCard } from '../../../app/surfaces.tsx';
 import { headerLine, phoneFacts, requestCardOf } from '../../../app/lib/sign-in-request.ts';
 import { list } from '../../support/app/accounts-fixtures.ts';
+import { ACCOUNT_REQUEST_KINDS, registeredRequestKinds } from '../../support/app/request-kinds.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { DAEMON, installShellAsk, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
 import { mount, must } from '../../support/app/dom.ts';
@@ -300,7 +301,7 @@ describe('Accounts’ shell hooks', () => {
     try {
       await settle();
       const registered = seen.at(-1) ?? [];
-      expect(registered).toHaveLength(3);
+      expect(registered).toHaveLength(ACCOUNT_REQUEST_KINDS.length);
       expect((await registered[0]?.list())?.map(each => each.ask)).toEqual(['A2']);
     } finally {
       await mounted.unmount();
@@ -391,4 +392,8 @@ describe('Accounts’ 2FA key card in the modal', () => {
       await source.unmount();
     }
   });
+});
+
+it('registers exactly the request kinds the tests count, so a new kind says which one is new', () => {
+  expect(registeredRequestKinds()).toEqual([...ACCOUNT_REQUEST_KINDS]);
 });

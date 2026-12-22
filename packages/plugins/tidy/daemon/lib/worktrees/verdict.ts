@@ -9,6 +9,7 @@ export function worktreeVerdict(
   row: RepoWorktreeRow,
   pull: BranchPullResult | undefined,
   removal: WorktreeRemovalDecision | undefined,
+  automaticTrash = false,
 ): TidyWorktreeVerdict {
   if (row.main || row.bare) return keep('The main checkout cannot be tidied');
   if (row.live.detached || row.live.branch === undefined) return keep('Detached worktrees are kept');
@@ -29,7 +30,7 @@ export function worktreeVerdict(
   if (status.staged || status.unstaged || status.untracked || status.conflicted || status.dirtySubmodule)
     return keep('The worktree has uncommitted changes');
   // The existing removal path treats ignored files as content too. Never bypass it with a discard override.
-  if (status.ignored) return keep('kept: ignored files present');
+  if (status.ignored && !automaticTrash) return keep('kept: ignored files present');
   if (row.live.upstream === undefined || row.live.ahead === undefined)
     return keep('Could not prove that all commits were pushed');
   if (row.live.ahead !== 0) return keep(`${row.live.ahead} commits have not been pushed`);

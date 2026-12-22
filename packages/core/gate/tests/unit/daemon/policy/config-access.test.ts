@@ -228,6 +228,50 @@ describe('R-0274 confirming a held edit is the owner’s act, with today’s ste
   });
 });
 
+describe('discarding a held edit is the owner’s act and needs no passkey: it only tightens', () => {
+  test('the owner at the machine discards with nothing to spend', () => {
+    const w = world();
+    expect(judgeConfigAccess(ask('discard', 'owner-tools', standingOf(w, atMachine)))).toEqual({ allowed: true });
+  });
+
+  test('a governed device with the grants discards WITHOUT a passkey, and spends none it holds', () => {
+    const w = world();
+    w.enrol('phone');
+    expect(judgeConfigAccess(ask('discard', 'owner-viewer', standingOf(w, { device: 'phone' }))).allowed).toBe(true);
+    // the proof stays for the act that needs it
+    w.stepUps.grant(subjectOf('phone'));
+    expect(judgeConfigAccess(ask('discard', 'owner-viewer', standingOf(w, { device: 'phone' }))).allowed).toBe(true);
+    expect(judgeConfigAccess(ask('confirm', 'owner-viewer', standingOf(w, { device: 'phone' }))).allowed).toBe(true);
+  });
+
+  test('a ferret, a warden and a call that mislabels its actor never discard', () => {
+    const w = world();
+    const ferret = standingOf(w, { bearer: FERRET_TOKEN, arrival: local(true) });
+    const refused = refusedWith(judgeConfigAccess(ask('discard', 'ferret', ferret)));
+    expect(refused.status).toBe(403);
+    expect(String(refused.body.error)).toContain('cannot discard');
+    expect(refusedWith(judgeConfigAccess(ask('discard', 'owner-tools', ferret))).status).toBe(403);
+    expect(refusedWith(judgeConfigAccess(ask('discard', 'warden', ferret))).status).toBe(403);
+  });
+
+  test('a device without `configure` for the file, or kept off the fleet, may not discard', () => {
+    const w = world();
+    w.enrol('phone', { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } });
+    expect(judgeConfigAccess(ask('discard', 'owner-viewer', standingOf(w, { device: 'phone' }))).allowed).toBe(false);
+  });
+
+  test('no standing, no discard', () => {
+    expect(judgeConfigAccess(ask('discard', 'owner-tools', undefined)).allowed).toBe(false);
+  });
+
+  test('the host may discard a default account the host itself could never confirm', () => {
+    const w = world();
+    expect(judgeConfigAccess(ask('discard', 'owner-tools', standingOf(w, atMachine), 'accounts.yaml')).allowed).toBe(
+      true,
+    );
+  });
+});
+
 describe('W0-9 an account default is a lasting act: the machine’s admin token cannot put one into effect', () => {
   const file = 'accounts.yaml';
 

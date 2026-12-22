@@ -4,8 +4,16 @@
  * installable tools, a status line, and one primary (the footer's Next, which this page never draws). Choosing writes nothing: the
  * page only remembers, in the run's memory.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  installManualClock,
+  type ManualClock,
+} from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
 import { AgentsPage, type InstallTarget } from '../../../app/features/agents/agents-page.tsx';
@@ -89,7 +97,23 @@ const rowText = (name: string): string => view?.container.querySelector(`[data-c
 const pageText = (): string => view?.container.textContent ?? '';
 const rows = (): (string | null)[] =>
   [...(view?.container.querySelectorAll('[data-choice]') ?? [])].map(row => row.getAttribute('data-choice'));
-const settle = (ms = 30): Promise<void> => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+/** The page's timers are a manual clock in every test here: `settle(ms)` moves it in short steps with a turn of the loop between them, so no real time passes. */
+let pageClock: ManualClock | null = null;
+beforeEach(() => {
+  pageClock = installManualClock();
+});
+afterEach(() => {
+  pageClock?.restore();
+  pageClock = null;
+});
+const settle = (ms = 30): Promise<void> =>
+  interact(async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      pageClock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  });
 
 describe('Which AI tools should your ferrets use?', () => {
   it('lists the registry in two groups: installed on this computer first, then the rest', async () => {

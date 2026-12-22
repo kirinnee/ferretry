@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { DaemonClient } from '@ferretry/app/testing';
 import { AccountsSurface } from '../../../app/features/accounts/accounts-surface.tsx';
-import { buttonNamed, click, mount, q, settle, settleUntil } from '../../support/app-dom.ts';
+import { buttonNamed, click, mount, q, settle, settleUntil, useManualClock } from '../../support/app-dom.ts';
 import { EXPIRES, FAKE_USER_CODE, hubot, NOW } from '../../support/scripted-github.ts';
 
 /** The smallest compiled package the client needs: an id, a contract hash and the routes it may call. */
@@ -68,6 +68,7 @@ for (const scenario of [
   { name: 'unrelated click with quiet:true on the timer request', active: true, forceQuiet: true },
 ]) {
   test(scenario.name, async () => {
+    useManualClock();
     let proof = false;
     let connected = false;
     let personActing = false;

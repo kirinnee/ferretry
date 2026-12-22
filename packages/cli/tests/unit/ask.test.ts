@@ -5,6 +5,7 @@ import { archivedOf, askRows, ASK_ROUTES, ferretsOf, waitingOn } from '../../src
 import { runFy } from '../../src/lib/run.ts';
 import type { DaemonReply, SendOptions } from '../../src/lib/client.ts';
 import type { DaemonRequest } from '../../src/lib/request.ts';
+import { holdTimers } from './hand-timers.ts';
 import { fakeWorld, inventoryOf, RecordingTransport, registryOf, skeletonEntry } from './fakes.ts';
 
 const open = { minimum: 'operator', caller: 'any', audit: { skip: 'test' }, guard: { none: 'ids' } } as const;
@@ -186,7 +187,12 @@ describe('fy ask', () => {
           : { status: 200, body: {} };
       },
     });
-    should(await runFy(['ask', 'answer', 'f1/A3', 'yes'], w)).equal(0);
+    const timers = holdTimers(); // the one-second pause before the second send runs out on a hand-run clock
+    try {
+      should(await timers.runUntilSettled(runFy(['ask', 'answer', 'f1/A3', 'yes'], w))).equal(0);
+    } finally {
+      timers.release();
+    }
     should(posts).have.length(2);
     should(posts[0]).equal(posts[1]);
     should(io.stdout()).equal('answered f1/A3\n');

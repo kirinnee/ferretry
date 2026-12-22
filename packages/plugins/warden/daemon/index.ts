@@ -10,9 +10,11 @@ import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-m
 import { wardenRoutes } from './routes.ts';
 import { mergeWardenRoutes } from './lib/feature-routes.ts';
 import { kernelSecretSender } from './adapters/index.ts';
+import type { BehindEvent } from './lib/mcp-behind.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenSubsystem, stopwatch } from './subsystem.ts';
+import { selfWatchFinding } from './lib/self-watch-finding.ts';
 
 /**
  * Warden (§2.3): the sweep that watches ferrets, flags trouble and applies the remedies the owner allowed.
@@ -72,9 +74,11 @@ export default implementDaemon(manifest, {
     });
     const featureRoutes: Record<string, RouteHandler> = {};
     const launchListeners: ((ferret: string, left: boolean) => void)[] = [];
+    const behindListeners: ((event: BehindEvent) => Promise<void>)[] = [];
     const subsystem = createWardenSubsystem({
       routes: featureRoutes,
       launchListeners,
+      behindListeners,
       kernel,
       decisions,
       ferrets,
@@ -85,9 +89,11 @@ export default implementDaemon(manifest, {
       accounts: () => ctx.uses.accounts.current(),
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
+      tidy: () => ctx.uses.tidy?.current(),
       projects: () => ctx.uses.projects.current(),
       pulls: () => ctx.uses.pulls.current(),
       terminals: () => ctx.uses.terminals.current(),
+      mcp: () => ctx.uses.mcp.current(),
       browsers: () => ctx.uses.browsers.current(),
       // The built-in dialog rules live in the harness plugins; read live, so one that starts late is heard from the next look.
       dialogRules: () => [
@@ -97,7 +103,7 @@ export default implementDaemon(manifest, {
     });
 
     // Arming reads the interval from `warden.yaml` and starts the timer: after `build`, in a job (§7.6 step 4).
-    let disarm: (() => void) | undefined;
+    let disarm: (() => void | Promise<void>) | undefined;
     kernel.lifecycle.onStop(() => disarm?.());
     kernel.jobs.add({
       id: 'warden-arm',
@@ -109,6 +115,10 @@ export default implementDaemon(manifest, {
     });
 
     return {
+      doctor: {
+        // Warden watching its own sweep: nothing before the sweep loop is armed, then one row.
+        'warden-self-watch': async () => selfWatchFinding(await subsystem.selfWatch()),
+      },
       routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), featureRoutes, [
         'GET /v1/warden/command-refusals',
         'POST /v1/warden/command-overrule',
@@ -129,6 +139,11 @@ export default implementDaemon(manifest, {
             const blessing = (await subsystem.status()).blessings.find(entry => entry.sessionId === ferret);
             return blessing === undefined ? undefined : toWireBlessing(blessing);
           },
+        },
+      },
+      subscribers: {
+        'mcp.ferrets-behind': async payload => {
+          for (const listener of behindListeners) await listener(payload);
         },
       },
       hooks: {

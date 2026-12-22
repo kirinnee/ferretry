@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { HELD_SAVE_WORDS } from '@ferretry/kernel/contract';
+import { heldWords } from '../../../app/features/project-setup/merging-model.ts';
 import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import { ProjectSettings } from '../../../app/features/project-setup/settings-screen.tsx';
@@ -513,7 +515,10 @@ describe('ProjectSettings (B5-19 S11)', () => {
       'the empty answer',
       interact,
     );
-    await interact(() => new Promise(resolve => setTimeout(resolve, 150)));
+    // Long enough for a loop to show itself: turns of the event loop, not a clock.
+    await interact(async () => {
+      for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    });
     expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
     await mounted.unmount();
   });
@@ -877,6 +882,64 @@ describe('ProjectSettings: the home profile', () => {
     await settleUntil(() => c.querySelector('[data-save-error="browser"]') !== null, 'the refusal', interact);
     expect(c.querySelector('[data-save-error="browser"]')?.textContent).toContain('may not change settings');
     expect(byLabel(c, 'Save browser').disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('a save the daemon HOLDS is said to wait, never ticked as Saved: browser, defaults, merging', async () => {
+    const held = (call: Call) => ({ path: (call.body as { path: string }).path, etag: 'e2', outcome: 'pending' });
+    const { client } = daemon({ [IDENTITIES]: profiles, [PUT]: held });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the picker', interact);
+    await press(must(c.querySelector('[data-home-profile] button'), 'the dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').trim() === 'work'),
+        'the work row',
+      ),
+    );
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-save-held="browser"]') !== null, 'the held words', interact);
+    expect(c.querySelector('[data-saved="browser"]')).toBeNull();
+    expect(c.querySelector('[data-save-held="browser"]')?.textContent).toBe(HELD_SAVE_WORDS);
+    await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the defaults read', interact);
+    await press(must(c.querySelector('[data-defaults-runtime] button'), 'the runtime dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').includes('codex')),
+        'the codex row',
+      ),
+    );
+    await press(byLabel(c, 'Save defaults'));
+    await settleUntil(() => c.querySelector('[data-save-held="defaults"]') !== null, 'the held words', interact);
+    expect(c.querySelector('[data-saved="defaults"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a held merging choice says it waits: standing consent keeps its "lets no ferret merge by itself" sentence, never gets a tick', async () => {
+    const held = (call: Call) => ({ path: (call.body as { path: string }).path, etag: 'e2', outcome: 'pending' });
+    const { client } = daemon({ [PUT]: held });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    const radio = (index: number) =>
+      c.querySelectorAll<HTMLInputElement>('[data-merging] input[type="radio"]')[index] ?? null;
+    await settleUntil(() => radio(2) !== null, 'the choices', interact);
+    // Always (standing consent) keeps its "lets no ferret merge by itself" sentence; Never has only the shared words.
+    for (const [index, choice] of [
+      [1, 'always'],
+      [2, 'never'],
+    ] as const) {
+      await press(must(radio(index), `the ${choice} choice`));
+      await press(byLabel(c, 'Save merging'));
+      await settleUntil(
+        () => c.querySelector('[data-save-held="merging"]')?.textContent === heldWords(choice),
+        `the held words for ${choice}`,
+        interact,
+      );
+      expect(c.querySelector('[data-saved="merging"]')).toBeNull();
+    }
+    expect(heldWords('always')).toContain('lets no ferret merge by itself');
+    expect(heldWords('never')).toBe(HELD_SAVE_WORDS);
     await mounted.unmount();
   });
 

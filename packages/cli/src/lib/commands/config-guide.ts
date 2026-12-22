@@ -48,7 +48,7 @@ profiles (\`profile/base\`), in order; a later entry overrides an earlier one. A
 3. **A change that loosens what the machine may spend or what agents may do waits for the owner** — turning on a Warden
    layer that spends, raising a cap, letting the Warden act alone, letting agents control more, opening the public usage
    feed, sending dictated text to a provider. It is written, but the tighter version stays in effect until the owner
-   runs \`${bin} config confirm <file>\` at the machine or confirms it in the app with a passkey. Tell the owner what you
+   runs \`${bin} config confirm <file>\` at the machine (it shows what waits, asks, and confirms exactly what it showed) or confirms it in the app with a passkey. Tell the owner what you
    changed and why; never confirm it yourself and do not try to work around it.
 4. Edit only the keys you mean to change, and keep the owner's comments.
 

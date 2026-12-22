@@ -9,6 +9,7 @@
  */
 
 import { useRead } from '@ferretry/app';
+import { waitingChangeWords } from '@ferretry/kernel/contract';
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import { useCallback, useMemo, useRef } from 'react';
 import {
@@ -93,7 +94,7 @@ export function useMachinePack(client: PacksClient, configFiles: ConfigFiles): M
         return written.outcome === 'pending'
           ? {
               kind: 'pending',
-              message: `Saved, but not in effect until you confirm it: ${(written.changes ?? []).join('; ')}.`,
+              message: waitingChangeWords(written.changes ?? []),
             }
           : { kind: 'applied' };
       } catch (cause) {

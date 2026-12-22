@@ -6,7 +6,6 @@ import { accessClaims, accessForget } from './connect.ts';
 import { agendaItemOpenedHook, pageRegistration } from './lib/item-opened-hook.ts';
 import { howToEnableLocationHook } from './lib/location-steps-hook.ts';
 import { accessPasskey } from './step-up-shell.tsx';
-import { EndMascotPanel } from './features/onboarding/end-mascot-panel.tsx';
 import { passkeyStepPanel } from './features/onboarding/passkey-step-panel.tsx';
 import { PairedToast } from './features/pairing/paired-toast.tsx';
 import { daemonlessPlaceholder, PAIR_SCREEN_ID, pairPage } from './pair-page.tsx';
@@ -49,8 +48,6 @@ export default provideToShell(
         'agenda-notifications-off': agendaNotificationsOffPanel(client),
         // Draws only for its own step (`access.passkey`); any other step's subject is nothing.
         'onboarding-passkey': forSubject('access.passkey', passkeyStepPanel(client)),
-        // The cheering ferret on Onboarding's last page (its `onboarding.end` slot).
-        'end-mascot': EndMascotPanel,
       },
     }),
   }),
@@ -77,9 +74,3 @@ export default provideToShell(
     },
   },
 );
-
-/**
- * The ferret, for any screen that wants the mascot (the onboarding End page draws it waving). One component, one pose
- * prop; it reacts to a hover or a tap on its own (see `ferret-mascot.tsx`).
- */
-export { FerretMascot, type FerretMascotProps, type FerretPose } from './features/pairing/ferret-mascot.tsx';

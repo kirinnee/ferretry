@@ -6,6 +6,8 @@ import type { WardenContext } from './shared.ts';
 export interface WardenArmed {
   readonly stopTick?: () => void;
   readonly stop?: () => void;
+  /** Settles when an act this feature already started has ended; teardown waits for it. */
+  readonly drain?: () => Promise<void>;
 }
 
 export interface WardenContribution extends FeatureContribution<WardenApi> {

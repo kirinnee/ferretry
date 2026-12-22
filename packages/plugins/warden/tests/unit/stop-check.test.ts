@@ -1,3 +1,4 @@
+import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { LeadRequest } from '../../daemon/lib/index.ts';
@@ -33,6 +34,8 @@ interface World {
   onStop?: (ferret: string) => void;
   /** Called while a ferret's hold is read: the world moves on during the check's awaits. */
   onHold?: (ferret: string) => void;
+  /** The conditional stop is refused at the call because the internet went; runs first, so a test can move the world on meanwhile. */
+  offlineRefuse?: () => void;
   /** Ferrets answers this without asking `confirm`. */
   answers?: StopCheckStopped;
   /** Ferrets' deadline on `confirm`: `stalled` passes while it still reads, `dropped` passes just after its yes. */
@@ -46,6 +49,13 @@ interface World {
   leadFails: boolean;
   /** Reading a ferret after its second stop fails. */
   lookFailsAfterStop: boolean;
+  /** What still runs of each ferret (its pane, a command under it); the survivor read fails when `survivorFails`. */
+  survivors: Map<string, string>;
+  survivorFails: boolean;
+  /** Every ferret the stop port was asked about, in order. */
+  asked: string[];
+  /** Ferrets asks `confirm` even for an ended record (it does not today: a stopped record is left alone). */
+  confirmEnded: boolean;
 }
 
 /** One stop check over a fake machine: a clock the test moves and ferrets that obey, ignore or refuse a stop. */
@@ -66,6 +76,10 @@ function subject(ferrets: readonly string[] = ['a']) {
     allowedFails: false,
     leadFails: false,
     lookFailsAfterStop: false,
+    survivors: new Map(),
+    survivorFails: false,
+    asked: [],
+    confirmEnded: false,
   };
   const launch = (ferret: string): string => world.launchOf.get(ferret) ?? 'pane-0';
   let stopped = 0;
@@ -78,6 +92,10 @@ function subject(ferrets: readonly string[] = ['a']) {
       if (world.lookFailsAfterStop && stopped > 0) throw new Error('the registry is unreadable');
       return world.states.get(ferret) ?? 'unknown';
     },
+    survivor: async ferret => {
+      if (world.survivorFails) throw new Error('terminals did not answer');
+      return world.survivors.get(ferret);
+    },
     launchedSince: (ferret, ms) => (world.launches.get(ferret) ?? Number.NEGATIVE_INFINITY) > ms,
     held: async ferret => {
       world.onHold?.(ferret);
@@ -88,9 +106,17 @@ function subject(ferrets: readonly string[] = ['a']) {
     // Ferrets' conditional stop, in its own order: inside the ferret's queue a stopped ferret is left alone, then the
     // launch, then the caller's own check; only then is anything stopped.
     stopIf: async (ferret, wanted, reason, confirm) => {
+      world.asked.push(ferret);
+      if (world.offlineRefuse !== undefined) {
+        world.offlineRefuse();
+        throw new OfflineRefusedError();
+      }
       world.beforeQueue?.(ferret);
       if (world.answers !== undefined) return world.answers;
-      if (world.states.get(ferret) === 'ended') return 'stopped';
+      if (world.states.get(ferret) === 'ended') {
+        if (world.confirmEnded && !(await confirm())) return 'declined';
+        return 'stopped';
+      }
       if (wanted !== launch(ferret)) return 'moved';
       const answer = confirm();
       if (world.deadline === 'stalled') return 'declined';
@@ -198,6 +224,52 @@ describe('the stop check after a stop', () => {
     // Assert
     should(world.stops).deepEqual([]);
     should(world.told).deepEqual([]);
+  });
+});
+
+describe('the stop check when the second stop is refused at the call because the internet went', () => {
+  it('should keep the watch, name nothing, and stop the survivor once online', async () => {
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.offlineRefuse = () => undefined;
+    pass(afterGrace);
+    await check.check();
+    should(world.told).deepEqual([]);
+    should(world.journal).deepEqual([]);
+    should(check.watching).equal(1);
+    world.offlineRefuse = undefined;
+    pass(1_000);
+    await check.check();
+    should(world.stops).have.length(1);
+  });
+
+  it('should not bring the watch back for a ferret launched again while the stop was refused', async () => {
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.offlineRefuse = () => {
+      check.launched('a');
+    };
+    pass(afterGrace);
+    await check.check();
+    should(check.watching).equal(0);
+    world.offlineRefuse = undefined;
+    pass(afterGrace);
+    await check.check();
+    should(world.stops).deepEqual([]);
+  });
+
+  it('should not overwrite a newer watch of the same ferret', async () => {
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.offlineRefuse = () => {
+      stop('a');
+    };
+    pass(afterGrace);
+    await check.check();
+    should(check.watching).equal(1);
+    world.offlineRefuse = undefined;
+    await check.check();
+    should(world.stops).deepEqual([]);
   });
 });
 
@@ -744,6 +816,307 @@ describe('the stop check when Ferrets answers by itself', () => {
 
     // Assert
     should(world.stops).deepEqual([]);
+    should(world.told).deepEqual([]);
+  });
+});
+
+describe('a stop that only looks finished', () => {
+  const alive = 'its pane is still open';
+  const survived = (ended: boolean, reason = alive) => ({
+    kind: 'stop_unfinished',
+    why: { code: 'survived', reason, ended },
+  });
+
+  it('should name the survivor once and ask the stop port once more, when the registry says ended but the pane runs', async () => {
+    // Arrange
+    const { world, check, pass, stop, launch } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert — one ask through the port, no signal of the check's own, one notice keyed by the launch.
+    should(world.asked).deepEqual(['a']);
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual(survived(false));
+    should(world.told[0]?.causeKey).equal(`stop_unfinished:${launch('a')}:ended`);
+    should(world.journal).containEql('fleet.warden_stop_survivor');
+  });
+
+  it('should keep only the newest named launches and still name each survivor once', async () => {
+    // Arrange — 205 ferrets, each on its own launch, end on the registry's word while their panes still run: more names
+    // than the memory keeps, checked in two sweeps (200, then 5) so every stop is still watched.
+    const many = Array.from({ length: 205 }, (_, index) => `s${index}`);
+    const { world, check, pass, stop } = subject(many);
+    const end = (ferret: string) => {
+      world.launchOf.set(ferret, `pane-${ferret}`);
+      stop(ferret);
+      world.states.set(ferret, 'ended');
+      world.survivors.set(ferret, alive);
+    };
+    for (const ferret of many.slice(0, 200)) end(ferret);
+    pass(afterGrace);
+    await check.check();
+
+    // Act
+    for (const ferret of many.slice(200)) end(ferret);
+    pass(afterGrace);
+    await check.check();
+
+    // Assert — every survivor was named exactly once, though the oldest names were forgotten from memory.
+    should(world.told).have.length(205);
+    should(new Set(world.told.map(told => told.sessionId)).size).equal(205);
+  });
+
+  it('should say nothing more for a second stop of the same launch, or a later sweep', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    pass(afterGrace);
+    await check.check();
+
+    // Act — the owner stops it again, and the check runs again.
+    stop('a');
+    pass(afterGrace);
+    await check.check();
+    pass(afterGrace * 6);
+    await check.check();
+
+    // Assert
+    should(world.asked).deepEqual(['a']);
+    should(world.told).have.length(1);
+  });
+
+  it('should say the ferret has ended when its pane is gone by the time of the second stop', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.beforeQueue = ferret => world.survivors.delete(ferret);
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual(
+      survived(true, 'its pane was still there before the second stop and is gone now'),
+    );
+  });
+
+  it('should do nothing for an ended ferret whose pane is not proved alive', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.asked).deepEqual([]);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should do nothing when the survivor read fails', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.survivorFails = true;
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.asked).deepEqual([]);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should do nothing while the Warden is off or may not stop alone', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.allowed = false;
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.asked).deepEqual([]);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should do nothing for a ferret that launched again after its stop', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    pass(1_000);
+    world.launches.set('a', world.now);
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.asked).deepEqual([]);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should say nothing when the ferret is a new life by the time the port answers', async () => {
+    // Arrange — it relaunched in another pane while the check waited for the queue.
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.beforeQueue = ferret => {
+      world.launchOf.set(ferret, 'pane-1');
+      world.states.set(ferret, 'live');
+    };
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.stops).deepEqual([]);
+    should(world.told).deepEqual([]);
+    should(world.journal).containEql('fleet.warden_stop_check_moved');
+  });
+
+  it('should say nothing when the port answers and the ferret is live again in the same pane', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.answers = 'stopped';
+    world.beforeQueue = ferret => world.states.set(ferret, 'live');
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.told).deepEqual([]);
+    should(world.journal).containEql('fleet.warden_stop_check_moved');
+  });
+
+  it('should tell the lead when the port rejects the stop of an ended record', async () => {
+    // Arrange
+    const { world, check, pass, stop, launch } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.answers = undefined;
+    world.beforeQueue = () => {
+      throw new Error('the harness or runner needed to stop this ferret is unavailable');
+    };
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.told).have.length(1);
+    should(world.told[0]?.causeKey).equal(`stop_unfinished:${launch('a')}:ended`);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'failed', reason: 'the harness or runner needed to stop this ferret is unavailable' },
+    });
+  });
+
+  it('should leave an ended ferret a person holds alone, and name it once for the launch', async () => {
+    // Arrange — Ferrets asks the check again inside its queue and a person has sat down at the pane.
+    const { world, check, pass, stop, launch } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.confirmEnded = true;
+    world.holds.set('a', 'someone has a terminal of it open');
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.told).have.length(1);
+    should(world.told[0]?.causeKey).equal(`stop_unfinished:${launch('a')}:ended`);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'held', reason: 'someone has a terminal of it open' },
+    });
+  });
+
+  it('should go quiet when the pane is gone inside the queue, before anything is asked of it', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    world.survivors.set('a', alive);
+    world.confirmEnded = true;
+    world.beforeQueue = ferret => world.survivors.delete(ferret);
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.told).deepEqual([]);
+  });
+
+  it('should name a pane that survives the second stop of a ferret that was live', async () => {
+    // Arrange — the stop that works ends the record, and the pane is still there.
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.survivors.set('a', 'a command is still running under its pane');
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.stops).have.length(1);
+    should(world.told).have.length(1);
+    should(world.told[0]?.causeKey).equal(`stop_unfinished:${START}:survived`);
+    should(world.told[0]?.cause).deepEqual(survived(false, 'a command is still running under its pane'));
+  });
+
+  it('should name nobody when a launch is heard while the survivor is read after the second stop', async () => {
+    // Arrange — the registry says ended and the pane runs; the SECOND read of what runs (after the stop port answered) is when a new life starts.
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.states.set('a', 'ended');
+    let reads = 0;
+    world.survivors = new (class extends Map<string, string> {
+      override get(ferret: string): string | undefined {
+        reads += 1;
+        if (reads === 2) world.launches.set(ferret, world.now + 1);
+        return super.get(ferret);
+      }
+    })([['a', alive]]);
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert — a newer launch is a new life, not a survivor: nothing is said about the old one.
+    should(reads).equal(2);
     should(world.told).deepEqual([]);
   });
 });

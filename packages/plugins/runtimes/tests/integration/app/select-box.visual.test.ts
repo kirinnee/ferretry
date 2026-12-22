@@ -4,8 +4,8 @@
  * the middle as a modal ... like a combo box, where people can type to search". Two real controls are driven end to end, with
  * nine runtimes so the list is long enough to search:
  *
- *   New ferret's runtime field   open -> type -> pick -> Start: the exact request the fake `/v1/ferrets` route receives
- *   Settings › Default runtime   open -> type -> pick -> Save: the exact change the fake proposals route receives
+ *   New ferret's runtime field   nine TILES, every runtime at once -> press one -> Start: the exact request the fake `/v1/ferrets` route receives
+ *   Move's runtime field         the closed box: open -> type -> pick -> Start: the same request, from the app's own SelectBox
  *
  * at 390 with touch (a CENTRED dialog), light. The scene holds 0 `select`
  * elements.
@@ -77,7 +77,12 @@ afterAll(async () => {
 
 const PHONE = { name: '390', width: 390, height: 844, phone: true } as const;
 
-const openScene = async (scene: 'start' | 'default', viewport: typeof PHONE, theme: 'light' | 'dark', label = '') => {
+const openScene = async (
+  scene: 'start' | 'move' | 'default',
+  viewport: typeof PHONE,
+  theme: 'light' | 'dark',
+  label = '',
+) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -148,33 +153,30 @@ const expectAccountRead = async (tab: Page, box: string, words: string): Promise
 
 const requestsTo = (path: string): Received[] => received.filter(request => request.path === path);
 
-/** One test: New ferret on a phone picks a runtime from the app's select box and Start sends exactly that runtime. */
-it('New ferret: pick a runtime from the list, Start sends it (390, light)', async () => {
+/** One test, two fields: New ferret's tiles and Move's closed box, each on a phone: pick a runtime, Start sends exactly that runtime. */
+it('Runtime fields: New ferret pick a tile, Move pick from the box, Start sends it (390, light)', async () => {
   received.length = 0;
-  const { context, tab } = await openScene('start', PHONE, 'light');
   const errors: string[] = [];
-  tab.on('pageerror', error => errors.push(error.message));
-  tab.on('console', message => {
-    if (message.type() === 'error') errors.push(message.text());
-  });
+  const watch = (tab: Page): void => {
+    tab.on('pageerror', error => errors.push(error.message));
+    tab.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+  };
+  // New ferret: every runtime is a tile of one radio group; pressing one chooses it, and Start sends exactly that one.
+  const start = await openScene('start', PHONE, 'light');
+  watch(start.tab);
   try {
-    const box = '[data-runtime-select] [role="combobox"]';
-    await tab.waitForSelector(box);
+    const { tab } = start;
+    await tab.waitForSelector('[data-runtime-tile]');
     expect(await tab.locator('select').count(), 'no native select on the page').toBe(0);
-    // The first usable runtime is already chosen, as before.
-    await expectAccountRead(tab, box, 'Claude · signed in on this machine — personal@studio.example');
-    await tab.click(box);
-    await tab.waitForSelector('[role="option"]');
-    const open = await listing(tab);
-    expect(open.options.length, 'nine runtimes').toBe(9);
-    expect(open.asDialog, 'a dialog on a phone').toBe(true);
-    expect(open.centreDx ?? 99, 'dialog centred, x').toBeLessThanOrEqual(8);
-    expect(open.centreDy ?? 99, 'dialog centred, y').toBeLessThanOrEqual(8);
-    await tab.keyboard.type('night');
-    await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
-    await tab.keyboard.press('Enter');
-    await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
-    await expectAccountRead(tab, box, 'Codex · signed in on this machine — night@studio.example');
+    expect(await tab.locator('[role="combobox"]').count(), 'no closed box on New ferret').toBe(0);
+    expect(await tab.locator('[data-runtime-tile][role="radio"]').count(), 'nine runtimes, all on the page').toBe(9);
+    // The first usable runtime is already chosen.
+    expect(await tab.getAttribute('[data-runtime-tile="claude-personal"]', 'aria-checked')).toBe('true');
+    await tab.click('[data-runtime-tile="codex-night"]');
+    expect(await tab.getAttribute('[data-runtime-tile="codex-night"]', 'aria-checked')).toBe('true');
+    expect(await tab.getAttribute('[data-runtime-tile="claude-personal"]', 'aria-checked')).toBe('false');
     expect(requestsTo('/v1/ferrets'), 'nothing is sent before Start').toEqual([]);
     await tab.click('[data-start]');
     await tab.waitForSelector('[data-started]:not(:empty)');
@@ -187,8 +189,46 @@ it('New ferret: pick a runtime from the list, Start sends it (390, light)', asyn
       },
     ]);
     expect((await listing(tab)).pageOverflowsX, 'no horizontal page overflow').toBe(false);
-    expect(errors, 'no console error').toEqual([]);
   } finally {
-    await context.close();
+    await start.context.close();
   }
+
+  // Move: the app's own closed select box, a centred dialog with a search field on a phone.
+  received.length = 0;
+  const move = await openScene('move', PHONE, 'light');
+  watch(move.tab);
+  try {
+    const { tab } = move;
+    const box = '[data-runtime-select] [role="combobox"]';
+    await tab.waitForSelector(box);
+    expect(await tab.locator('[data-runtime-tile]').count(), 'no tiles on Move').toBe(0);
+    // The first usable runtime of the harness is already chosen, and the part that tells two accounts apart is read.
+    await expectAccountRead(tab, box, 'Codex · signed in on this machine — kirin@studio.example');
+    await tab.click(box);
+    await tab.waitForSelector('[role="option"]');
+    const open = await listing(tab);
+    expect(open.options.length, 'the four Codex runtimes').toBe(4);
+    expect(open.asDialog, 'a dialog on a phone').toBe(true);
+    expect(open.centreDx ?? 99, 'dialog centred, x').toBeLessThanOrEqual(8);
+    expect(open.centreDy ?? 99, 'dialog centred, y').toBeLessThanOrEqual(8);
+    expect(open.hasSearch, 'a search field on a phone').toBe(true);
+    await tab.keyboard.type('night');
+    await tab.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1);
+    await tab.keyboard.press('Enter');
+    await tab.waitForFunction(() => document.querySelector('[role="option"]') === null);
+    await expectAccountRead(tab, box, 'Codex · signed in on this machine — night@studio.example');
+    await tab.click('[data-start]');
+    await tab.waitForSelector('[data-started]:not(:empty)');
+    expect(requestsTo('/v1/ferrets'), 'exactly one request, carrying the picked runtime').toEqual([
+      {
+        method: 'POST',
+        path: '/v1/ferrets',
+        contentType: 'application/json',
+        body: { runtime: 'codex-night', folder: '/work/project' },
+      },
+    ]);
+  } finally {
+    await move.context.close();
+  }
+  expect(errors, 'no console error').toEqual([]);
 });

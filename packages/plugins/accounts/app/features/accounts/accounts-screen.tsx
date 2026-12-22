@@ -40,13 +40,20 @@ import type { RulesBinding } from './use-sign-in-rules.ts';
 
 import type { AccountsHealth, AccountHealth } from '../../../contract/routes/health.ts';
 import { HealthBadges, needsHealth } from './account-health.tsx';
+import type { GitAccountsView } from '../../../contract/git-view.ts';
+import { visibleGitAccounts } from '../../lib/git-accounts.ts';
+import { GitAccountDetail, GitAccountRow } from './git-accounts.tsx';
 
 type AccountsView =
   | { readonly kind: 'list' }
   | { readonly kind: 'account'; readonly id: AccountId; readonly tab: AccountTab }
-  | { readonly kind: 'site'; readonly id: SignInSummary['id']; readonly tab: SiteTab };
+  | { readonly kind: 'site'; readonly id: SignInSummary['id']; readonly tab: SiteTab }
+  /** A Git account (W4-5): read-only; its actions are Git accounts' own. */
+  | { readonly kind: 'git'; readonly id: string };
 
 export interface AccountsScreenProps {
+  /** The Git accounts' public facts, when Git accounts is on and answered (W4-5). */
+  readonly git?: GitAccountsView | undefined;
   readonly health?: AccountsHealth | null;
   readonly list: AccountList;
   /** Handles the daemon thinks are one account; empty when it has no such route. */
@@ -81,6 +88,13 @@ export function AccountsScreen(props: AccountsScreenProps): ReactNode {
   const signIn = view.kind === 'site' ? list.signIns.find(each => each.id === view.id) : undefined;
   const siteAccount = signIn === undefined ? undefined : list.accounts.find(each => each.id === signIn.account);
 
+  const gitAccount = view.kind === 'git' ? props.git?.accounts.find(each => each.id === view.id) : undefined;
+  if (view.kind === 'git' && gitAccount !== undefined)
+    return (
+      <Frame back={back} backLabel="All accounts">
+        <GitAccountDetail account={gitAccount} />
+      </Frame>
+    );
   if (view.kind === 'account' && account !== undefined) {
     return (
       <Frame back={back} backLabel="All accounts">
@@ -156,6 +170,7 @@ function Frame({
 function ListView({
   client,
   list,
+  git,
   lookAlike,
   health,
   ops,
@@ -178,6 +193,8 @@ function ListView({
       }
     : shown;
   const { groups, unplaced } = accountsBySite(visible);
+  const gitShown = filtering ? [] : visibleGitAccounts(git, filter);
+  const gitHeld = git?.accounts.length ?? 0;
   const similar = lookAlikeGroups(lookAlike, visibleList(list, { view: 'all', query: '' }));
   const damaged = list.health === 'damaged';
   const narrowed = filter.view !== 'all' || filter.tag !== undefined || filter.query.trim() !== '';
@@ -219,13 +236,15 @@ function ListView({
         <LookAlikeBanner key={group.map(each => each.id).join('|')} accounts={group} busy={busy} ops={ops} />
       ))}
       {list.accounts.length === 0 || damaged ? null : <AccountExportSheet accounts={list.accounts} client={client} />}
-      {list.accounts.length === 0 ? null : <AccountsToolbar filter={filter} list={list} onChange={setFilter} />}
-      {list.accounts.length === 0 && !damaged ? (
+      {list.accounts.length === 0 && gitHeld === 0 ? null : (
+        <AccountsToolbar filter={filter} list={list} onChange={setFilter} />
+      )}
+      {list.accounts.length === 0 && gitHeld === 0 && !damaged ? (
         <p className="m-0 text-ui text-faint" data-accounts-empty="">
           No accounts saved on this machine yet.
         </p>
       ) : null}
-      {list.accounts.length > 0 && shown.accounts.length === 0 && narrowed ? (
+      {(list.accounts.length > 0 || gitHeld > 0) && shown.accounts.length === 0 && gitShown.length === 0 && narrowed ? (
         <p className="m-0 text-ui text-faint" data-accounts-none-match="">
           {filter.view === 'archived' ? 'Nothing is archived.' : 'No account matches.'}
         </p>
@@ -245,6 +264,15 @@ function ListView({
           </SettingGroup>
         </div>
       ))}
+      {gitShown.length === 0 ? null : (
+        <div data-accounts-git-group="">
+          <SettingGroup label="Git accounts">
+            {gitShown.map(each => (
+              <GitAccountRow key={each.id} account={each} onOpen={() => onOpen({ kind: 'git', id: each.id })} />
+            ))}
+          </SettingGroup>
+        </div>
+      )}
       {unplaced.length === 0 ? null : (
         <div data-accounts-unplaced="">
           <SettingGroup label="No site yet">

@@ -7,7 +7,6 @@
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
 import type { AccountsHealth } from '../../contract/routes/health.ts';
-import { createHash } from 'node:crypto';
 import {
   CAPABILITIES,
   type CallerGovernance,
@@ -78,6 +77,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from '../../contract/routes/index.ts';
+import { type GitAccountsView, GitAccountsViewSchema } from '../../contract/git-view.ts';
 import { AccountDefaultsNotWritten } from '../adapters/kernel-defaults-writer.ts';
 import {
   AccountDefaultNotUsable,
@@ -87,6 +87,7 @@ import {
   AccountSwitchUnknown,
   AccountSwitchArchived,
 } from '../lib/account-defaults.ts';
+import { accountDefaultSubject } from '../lib/account-default-subject.ts';
 import type { AccountVault } from '../lib/account-vault.ts';
 import { type AccountDirectory, type AccountListing, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
@@ -127,6 +128,8 @@ export interface RecipeMasking {
 
 /** Everything these routes need, already built. */
 export interface AccountRoutesDeps {
+  /** What Git accounts answers through `accounts.git-view`, or `undefined` when it is off (W4-5). Public facts only. */
+  readonly gitAccounts?: () => Promise<unknown>;
   readonly health?: { read(): Promise<AccountsHealth> };
   /** Management only: it seals and never opens. */
   readonly accounts: AccountDirectory;
@@ -220,7 +223,7 @@ function ownerOnly(call: Call, act: string): void {
 }
 
 /** The account's handle in the path. */
-function pathAccountId(call: Call): AccountId {
+export function pathAccountId(call: Call): AccountId {
   const parsed = AccountIdSchema.safeParse(decodeParameter(call.params.get('id') ?? '') ?? '');
   if (!parsed.success) throw new ApiError(400, 'the account name in the path is not usable', 'invalid_account_id');
   return parsed.data;
@@ -377,18 +380,6 @@ function widenRefusal(governance: CallerGovernance | undefined): ApiResponse | u
 }
 
 /**
- * The subject an `approve-account-default` proof is bound to: `ad_` and 24 hex digits of the SHA-256 of THIS default
- * (scope, place, key, account), so a proof for one line puts that line into effect and no other.
- */
-function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}` {
-  return subjectOf([change.scope, change.within ?? null, change.key, change.account]);
-}
-
-function subjectOf(parts: readonly unknown[]): `ad_${string}` {
-  return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
-}
-
-/**
  * Adding or changing a default ("Use automatically") is a lasting act and asks a fresh passkey from EVERY caller
  * (owner ruling 2026-12-17), whatever the unlock or `stepUpOnActions` say: the proof is bound to this one default, the
  * machine's admin token included. Removing a line never gets here.
@@ -459,7 +450,7 @@ const seedProofDemand = (): ApiResponse =>
   });
 
 /** An owner-only handler: a ferret is refused before the body is read, and a domain refusal is its HTTP answer. */
-const owned =
+export const owned =
   (act: string, run: (call: Call) => Promise<unknown>, status = 200): Handler =>
   async call => {
     try {
@@ -570,6 +561,13 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     ),
     // "THESE LOOK LIKE ONE ACCOUNT" is derived from passwords, so it is the owner's alone even though it only reads:
     // a ferret is refused, and the answer is handles only (S82).
+    // THE GIT ACCOUNTS (W4-5): what Git accounts says of each connected account, parsed here by a strict schema so nothing
+    // but public facts can pass. Git accounts off: `available: false`, which the screen never reads as "no accounts".
+    'GET /v1/accounts/git-accounts': owned('see the Git accounts', async () => {
+      const view = await deps.gitAccounts?.();
+      if (view === undefined) return { available: false, accounts: [] } satisfies GitAccountsView;
+      return GitAccountsViewSchema.parse(view);
+    }),
     'GET /v1/accounts/look-alike':
       lookAlike === undefined
         ? unavailable('cannot compare saved values yet')

@@ -19,6 +19,12 @@ interface WardenAutoMoveNotice {
   readonly title: string;
   readonly subject: string;
   readonly why: string;
+  /**
+   * The episode this notice is about, when it is one that can come round again (no login left to try). The owner hears
+   * ONE notice per key, even if they dismissed it; a different episode is a different key. Absent: the notice is the
+   * ferret's one open item.
+   */
+  readonly key?: string;
 }
 
 /** What a move must not change: the model (selector included) and the effort the ferret runs on. */
@@ -41,6 +47,12 @@ export interface WardenAutoMovePorts {
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Stop the ferret's own jobs under its own pane, and nothing else. */
   stopJobs(sessionId: string): Promise<StoppedAgentJobs>;
+  /**
+   * Whether this wiring can stop the ferret's jobs at all; absent means it can. Answering `false` makes the owner's
+   * `forceStopBackground` inert: the move is held for the jobs exactly as when stopping is not allowed, and
+   * {@link stopJobs} is never called.
+   */
+  stopsJobs?(): boolean;
   /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed. Throws when it did not move. */
   move(
     sessionId: string,
@@ -140,3 +152,8 @@ export interface Considered {
   readonly action?: WardenAction;
   readonly moved: boolean;
 }
+
+/** The wiring's `stopJobs` until forced stopping is built (declared GAP): it says so and stops nothing. `stopsJobs` is false, so the mover never reaches it. */
+export const stopJobsNotBuilt = async (): Promise<StoppedAgentJobs> => {
+  throw new Error('Stopping a ferret\u2019s background jobs is not built (GAP(warden))');
+};

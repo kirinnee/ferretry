@@ -258,6 +258,17 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* "No project has a board yet.": the thinking ferret above its line, both centred. */
+.fy-board__empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-board__empty-state .fy-board__empty {
+  justify-content: center;
+  text-align: center;
+}
 .fy-board__notice {
   justify-content: space-between;
   padding: var(--gap-xs) var(--gap-sm);
@@ -1542,4 +1553,30 @@
 /* On the row the button spans the width the agenda's own answers do (the task page's stays at its own width). */
 .fy-board-spec-gate .fy-work-approve {
   align-items: stretch;
+}
+
+/* Phone controls own their full hit area: no overlapping invisible pads between adjacent rows. */
+@media (max-width: 640px) {
+  .fy-board .fy-board__view,
+  .fy-board[data-phone] .fy-board__view,
+  :root .fy-board[data-phone] .fy-board-filters__toggle,
+  :root .fy-board[data-phone] .fy-board-filters__clear,
+  :root .fy-board[data-phone] .fy-board-count,
+  :root .fy-board[data-phone] .fy-board-counts__closed,
+  :root .fy-board[data-phone] .fy-board-phone__chip,
+  .fy-board .fy-board__retry {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .fy-board .fy-board__view::after,
+  :root .fy-board[data-phone] .fy-board-filters__toggle::after,
+  :root .fy-board[data-phone] .fy-board-filters__clear::after,
+  :root .fy-board[data-phone] .fy-board-count::after,
+  :root .fy-board[data-phone] .fy-board-counts__closed::after,
+  :root .fy-board[data-phone] .fy-board-phone__chip::after {
+    content: none;
+  }
+  .fy-board__phone-bar {
+    flex-wrap: wrap;
+  }
 }

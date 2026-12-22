@@ -14,9 +14,38 @@ export interface PricedCall {
   readonly reasoning: number | undefined;
 }
 
-export type CallPrice = { readonly micros: number } | { readonly why: string };
+/** What a request cost, apart by what it was spent on. The parts add up to the request's micros exactly. */
+interface PricedParts {
+  readonly cached: number;
+  /** Input written to the cache (the one a long wait makes the next turn pay again). */
+  readonly written: number;
+  readonly fresh: number;
+  readonly output: number;
+}
+
+export type CallPrice = { readonly micros: number; readonly parts: PricedParts } | { readonly why: string };
 
 const MILLION = 1_000_000n;
+
+/**
+ * The parts of a price in whole micros: each is rounded alone and the rounding rest goes to the LARGEST, so they add up to
+ * the request's `micros` (itself rounded once from the whole) to the micro.
+ */
+function splitMicros(micros: number, exact: { readonly [K in keyof PricedParts]: bigint }): PricedParts {
+  const rounded: Record<keyof PricedParts, number> = {
+    cached: Number((exact.cached + MILLION / 2n) / MILLION),
+    written: Number((exact.written + MILLION / 2n) / MILLION),
+    fresh: Number((exact.fresh + MILLION / 2n) / MILLION),
+    output: Number((exact.output + MILLION / 2n) / MILLION),
+  };
+  const names = Object.keys(rounded) as (keyof PricedParts)[];
+  const largest = names.reduce(
+    (best, name) => (rounded[name] > rounded[best] ? name : best),
+    'cached' as keyof PricedParts,
+  );
+  rounded[largest] += micros - names.reduce((sum, name) => sum + rounded[name], 0);
+  return rounded;
+}
 
 /** The rate in force for a model at an instant: the newest window that holds it. */
 function rateFor(
@@ -58,13 +87,13 @@ export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRa
   const rate = rateFor(identity.modelId, call.at, catalog);
   if (rate === undefined) return { why: `no price for ${identity.modelId} in the rate catalog at that time` };
   const { rates } = ratesForSize(rate, call.input + call.cacheRead + call.cacheWrite);
-  let numerator =
-    BigInt(call.input) * BigInt(rates.input) +
-    BigInt(call.cacheRead) * BigInt(rates.cachedInput) +
-    BigInt(call.output - (call.reasoning ?? 0)) * BigInt(rates.output);
+  const fresh = BigInt(call.input) * BigInt(rates.input);
+  const cached = BigInt(call.cacheRead) * BigInt(rates.cachedInput);
+  let output = BigInt(call.output - (call.reasoning ?? 0)) * BigInt(rates.output);
+  let written = 0n;
   if ((call.reasoning ?? 0) > 0) {
     if (rates.reasoning === null) return { why: `the catalog has no reasoning price for ${identity.modelId}` };
-    numerator += BigInt(call.reasoning ?? 0) * BigInt(rates.reasoning);
+    output += BigInt(call.reasoning ?? 0) * BigInt(rates.reasoning);
   }
   if (call.cacheWrite > 0) {
     if (rate.provider === 'anthropic') {
@@ -73,12 +102,12 @@ export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRa
         return { why: 'the transcript does not split this call’s cache write into 5-minute and 1-hour parts' };
       if (rates.cacheWrite5m === null || rates.cacheWrite1h === null)
         return { why: `the catalog has no cache-write price for ${identity.modelId}` };
-      numerator +=
-        BigInt(cacheWrite5m) * BigInt(rates.cacheWrite5m) + BigInt(cacheWrite1h) * BigInt(rates.cacheWrite1h);
+      written += BigInt(cacheWrite5m) * BigInt(rates.cacheWrite5m) + BigInt(cacheWrite1h) * BigInt(rates.cacheWrite1h);
     } else {
       if (rates.cacheWrite === null) return { why: `the catalog has no cache-write price for ${identity.modelId}` };
-      numerator += BigInt(call.cacheWrite) * BigInt(rates.cacheWrite);
+      written += BigInt(call.cacheWrite) * BigInt(rates.cacheWrite);
     }
   }
-  return { micros: Number((numerator + MILLION / 2n) / MILLION) };
+  const micros = Number((fresh + cached + output + written + MILLION / 2n) / MILLION);
+  return { micros, parts: splitMicros(micros, { cached, written, fresh, output }) };
 }

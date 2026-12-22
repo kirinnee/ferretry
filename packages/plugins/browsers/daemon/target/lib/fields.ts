@@ -2,6 +2,8 @@ import { originOfUrl } from './document-origin.ts';
 export { documentOrigin, originOfUrl } from './document-origin.ts';
 import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
+import { ask, objectOf, Refusal, IsolatedWorlds, type TrustedField } from './input-worlds.ts';
+import { SessionInput } from './session-input.ts';
 import { codeBoxes } from './code-boxes.ts';
 import { boundedAction } from './form-action.ts';
 import {
@@ -42,11 +44,10 @@ import {
  * frame, its attributes, its box and the document all come from DevTools for that one node. The page's own
  * script is never asked anything about which element it is.
  *
- * NOTHING THE PAGE CONTROLS RUNS BETWEEN THE LAST PROOF AND THE INSERT. The write selects and checks focus
- * through an isolated world of the field's frame, whose prototypes the page cannot reach, and `Input.insertText`
- * is the very next call after the final proof.
+ * Machine password changes check account, document and focus and insert or submit in one synchronous isolated-world
+ * call. The page's own input/submit handlers still run inside that action. Owner writes keep the native input path.
  *
- * A VALUE NEVER LEAVES. It reaches {@link typeInputFields} and goes to `Input.insertText`; it is not logged, not
+ * A VALUE NEVER LEAVES. It reaches {@link typeInputFields} and goes only as an input command argument; it is not logged, not
  * in any error this file throws or returns, and not in the answer, which is one of four words.
  */
 
@@ -188,7 +189,6 @@ export interface InputSubject {
 }
 
 /** The world the write runs its few scripts in: created by DevTools per frame, so the page's overrides are not in it. */
-const ISOLATED_WORLD = 'ferretry-input';
 /** Selects what a field holds with the browser's own `select`, not whatever `select` the page put on the element. */
 const SELECT_CONTENTS =
   'function () { const p = this instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; if (typeof p.select === "function") p.select.call(this); }';
@@ -271,7 +271,6 @@ const REFUSALS = {
 } as const;
 
 /** The page differs from what the owner was shown; caught inside {@link typeInputFields} and never thrown out of it. */
-class Refusal extends Error {}
 
 /** https, or a page on this machine: what is typed does not cross a network in the clear. */
 export function isSecureUrl(url: string): boolean {
@@ -345,13 +344,6 @@ interface FormRead {
 const sameAttributes = (left: FieldAttributes, right: FieldAttributes): boolean =>
   left.tag === right.tag &&
   (['type', 'autocomplete', 'name', 'id', 'inputmode', 'maxlength'] as const).every(key => left[key] === right[key]);
-
-const objectOf = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
-
-async function ask(session: InputCdpSession, method: string, params?: Readonly<Record<string, unknown>>) {
-  return objectOf(await session.send(method, params));
-}
 
 /** The main frame's loader id: it changes with every navigation, so it names "this document". */
 async function navigationIdOf(session: InputCdpSession): Promise<string> {
@@ -1093,65 +1085,6 @@ async function checkUnchanged(
   return known;
 }
 
-/** The ids of the frames a session owns, its root first: the main frame, or an out-of-process frame's own top. */
-function frameIdsOf(tree: unknown): string[] {
-  const ids: string[] = [];
-  const walk = (entry: unknown): void => {
-    const node = objectOf(entry);
-    const id = objectOf(node.frame).id;
-    if (typeof id === 'string' && id !== '') ids.push(id);
-    if (Array.isArray(node.childFrames)) for (const child of node.childFrames as readonly unknown[]) walk(child);
-  };
-  walk(tree);
-  return ids;
-}
-
-/** A field as an object of the trusted world, and the context of its session's root frame for the focus proof. */
-interface TrustedField {
-  readonly objectId: string;
-  readonly rootContextId: number;
-}
-
-/** The isolated worlds made for one write, one per session and frame, so a card of several fields makes each once. */
-class IsolatedWorlds {
-  private readonly made = new Map<InputCdpSession, Map<string, number>>();
-
-  private async worldOf(session: InputCdpSession, frameId: string): Promise<number> {
-    let frames = this.made.get(session);
-    if (frames === undefined) {
-      frames = new Map();
-      this.made.set(session, frames);
-    }
-    const known = frames.get(frameId);
-    if (known !== undefined) return known;
-    const created = await ask(session, 'Page.createIsolatedWorld', { frameId, worldName: ISOLATED_WORLD });
-    const contextId = created.executionContextId;
-    if (typeof contextId !== 'number') throw new Refusal();
-    frames.set(frameId, contextId);
-    return contextId;
-  }
-
-  /** Resolves the node in the first frame of the session whose world can hold it; a refusal when none can. */
-  async resolve(session: InputCdpSession, backendNodeId: number): Promise<TrustedField> {
-    const frames = frameIdsOf(objectOf(await ask(session, 'Page.getFrameTree')).frameTree);
-    const [root] = frames;
-    if (root === undefined) throw new Refusal();
-    const rootContextId = await this.worldOf(session, root);
-    for (const frameId of frames) {
-      try {
-        const executionContextId = await this.worldOf(session, frameId);
-        const resolved = objectOf(
-          objectOf(await ask(session, 'DOM.resolveNode', { backendNodeId, executionContextId })).object,
-        );
-        if (typeof resolved.objectId === 'string') return { objectId: resolved.objectId, rootContextId };
-      } catch {
-        // This frame cannot hold the node (or is gone); the next may.
-      }
-    }
-    throw new Refusal();
-  }
-}
-
 /**
  * The last look before an insert, from the trusted world only: the document is still the one the owner was
  * shown, and the focused element — walked through same-origin frames and open shadow roots — is the approved
@@ -1184,8 +1117,9 @@ async function pressEnter(session: InputCdpSession): Promise<void> {
  * expected node answering with the same tag and attributes — and NOTHING is written if anything differs
  * (`target_changed`, or `target_gone` for a closed page). Then, for each value in order: resolve the node in
  * an isolated world of its frame, focus it, select what it holds with the browser's own `select`, prove from
- * that world that the document is unchanged and the focus is on the node, and insert the text. Enter goes to
- * the last field when `submit`.
+ * that world that the document is unchanged and the focus is on the node, and insert the text. Owner writes use
+ * native input and Enter; machine password changes bind the account/document/focus check and insert or form submit
+ * into one synchronous isolated-world call.
  *
  * A failure before the first text is inserted writes nothing (`target_changed`); one at or after it may have
  * written part of the values (`uncertain`). Nothing is retried, and no error leaves this function: the answer
@@ -1202,7 +1136,9 @@ export async function typeInputFields(
   try {
     const worlds = new IsolatedWorlds();
     const known = await checkUnchanged(subject, expected, values, worlds);
+    const bound = await SessionInput.bind(subject, expected, worlds);
     let last: InputCdpSession | undefined;
+    let lastField: TrustedField | undefined;
     for (const value of values) {
       const target = known.get(value.field);
       if (target === undefined) throw new Refusal();
@@ -1216,12 +1152,23 @@ export async function typeInputFields(
       });
       // The last read of everything the card was drawn from, with the focus proof and the insert right after it.
       await proveField(target.session, target.field, worlds);
-      await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
-      began = true;
-      await target.session.send('Input.insertText', { text: value.text });
+      if (bound !== undefined) {
+        const result = await bound.perform(target.session, trusted, value.text);
+        if (result !== 'refused') began = true;
+        if (result !== 'acted') throw new Refusal();
+      } else {
+        await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
+        began = true;
+        await target.session.send('Input.insertText', { text: value.text });
+      }
       last = target.session;
+      lastField = trusted;
     }
-    if (submit && last !== undefined) await pressEnter(last);
+    if (submit && last !== undefined) {
+      if (bound !== undefined && lastField !== undefined) {
+        if ((await bound.perform(last, lastField)) !== 'acted') throw new Refusal();
+      } else await pressEnter(last);
+    }
     return 'typed';
   } catch {
     if (began) return 'uncertain';

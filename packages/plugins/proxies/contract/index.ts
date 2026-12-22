@@ -6,3 +6,4 @@ export * from './wire.ts';
 export * from './forwarder.ts';
 export * from './connection-policy.ts';
 export * from './worker-approval.ts';
+export * from './sign-in.ts';

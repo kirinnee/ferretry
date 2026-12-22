@@ -381,7 +381,7 @@ describe('the pool view and checked move', () => {
   test('pool views cannot reach other state, credentials, homes or another plugin', async () => {
     const w = await poolWorld();
     await w.makeHome('f1');
-    for (const path of [w.homePath('f1') + '/.claude.json', `${w.home}/state/logins/credentials/work/auth.json`])
+    for (const path of [`${w.homePath('f1')}/.claude.json`, `${w.home}/state/logins/credentials/work/auth.json`])
       expect(await refusalOf(w.pool.readText(path as FencedPath))).toBe('root:outside');
     expect(w.pool.resolve('../agent-homes/f1').ok).toBe(false);
     const other = w.port('other', ['agent-homes']).historyPool();
@@ -1189,7 +1189,7 @@ describe('RootHandle.linkHistory: the pool is the caller’s own', () => {
     await w.makeHome('f1');
     await mkdir(w.poolPath, { recursive: true, mode: 0o700 });
     await writeFile(`${w.parent}/other.txt`, 'x');
-    await Bun.$`ln ${w.parent}/other.txt ${w.poolPath}/history.jsonl`.quiet();
+    await hardLink(`${w.parent}/other.txt`, `${w.poolPath}/history.jsonl`);
     expect(await link(w, 'f1', 'history.jsonl')).toBe('root:hard_link');
     expect(await exists(`${w.homePath('f1')}/history.jsonl`)).toBe(false);
   });

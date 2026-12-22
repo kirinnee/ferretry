@@ -85,7 +85,7 @@ describe('sendBadge', () => {
     expect(lost.label).toBe('not delivered');
     expect(lost.detail).toBe('timed out — it never reached the agent (2 attempts)');
     expect(sendBadge(record({ fate: 'timed_out' })).detail).toContain('(1 attempt)');
-    expect(unsure.label).toBe('unconfirmed');
+    expect(unsure.label).toBe('not sure it arrived');
     expect(unsure.tone).not.toContain('err');
     expect(unsure.detail).toContain('transcript could not be read');
     expect(unsure.detail).toContain('may still have landed');
@@ -98,7 +98,7 @@ describe('sendBadge', () => {
     expect(blocked).not.toContain('transcript');
     // A revive-carried message is said as handed over and unproven, never as held or lost.
     const revived = sendBadge(record({ fate: 'unaccounted', unaccountedReason: 'revive_unconfirmed' }));
-    expect(revived.label).toBe('unconfirmed');
+    expect(revived.label).toBe('not sure it arrived');
     expect(revived.detail).toContain('revived to hand it over');
     expect(revived.detail).not.toContain('holding');
     expect(revived.detail).not.toContain('never reached');
@@ -502,7 +502,8 @@ describe('LedgerMessage', () => {
         record={record({ fate: 'unaccounted', unaccountedReason: 'timeout' })}
       />,
     );
-    expect(drawn.root.findAll(node => node.props['data-send-chip'] === 'unconfirmed')).toHaveLength(1);
+    const chips = drawn.root.findAll(node => node.props['data-send-chip'] === 'unconfirmed');
+    expect(chips.map(textOfNode)).toEqual(['not sure it arrived']);
   });
 
   describe('the time of a row that is not from today names its day', () => {

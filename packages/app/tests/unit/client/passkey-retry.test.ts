@@ -9,6 +9,7 @@ import {
   type PromptOrigin,
   requestOrigin,
 } from '../../../src/passkey/passkey.ts';
+import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
 /**
@@ -728,22 +729,28 @@ describe('A555 r7 follow-up: the unlock, the body, and a read that came back', (
   });
 
   test('a machine waiting for its unlock is not redialled in a loop; the confirm opens the feed', async () => {
-    const { fake } = handler([false]);
-    const { client, transport, sends } = daemon([UNLOCK, OK], fake, { personActing: false });
-    await client.start();
-    await client
-      .forPackage('board')
-      .call('GET /v1/board')
-      .catch(() => undefined);
-    expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
-    expect(sends()).toHaveLength(1);
-    const dialled = transport.eventStreams;
-    transport.dropFeed(); // the locked machine refused its live feed
-    await new Promise(resolve => setTimeout(resolve, 1_300)); // longer than the first redial step can be
-    expect(transport.eventStreams).toBe(dialled);
-    client.noteConfirmed();
-    expect(transport.eventStreams).toBe(dialled + 1);
-    client.stop();
+    const clock = installManualClock(); // the redial step runs out on the page clock, nothing really waits
+    try {
+      const { fake } = handler([false]);
+      const { client, transport, sends } = daemon([UNLOCK, OK], fake, { personActing: false });
+      await client.start();
+      await client
+        .forPackage('board')
+        .call('GET /v1/board')
+        .catch(() => undefined);
+      expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
+      expect(sends()).toHaveLength(1);
+      const dialled = transport.eventStreams;
+      transport.dropFeed(); // the locked machine refused its live feed
+      clock.advance(1_300); // longer than the first redial step can be
+      await new Promise(resolve => setImmediate(resolve));
+      expect(transport.eventStreams).toBe(dialled);
+      client.noteConfirmed();
+      expect(transport.eventStreams).toBe(dialled + 1);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
   });
 
   test('an unasked unlock read that was not confirmed returns its refusal, is held back, and leaves the press offered', async () => {

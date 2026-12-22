@@ -57,7 +57,7 @@ name: Integration (5.0-after)
 #     train head, and a red one makes the night red;
 #   - a red night opens or comments on ONE issue assigned to the named owner (FY_NIGHTLY_OWNER, set once below), with the failing
 #     shards, files and the perf result. Change the name there and nowhere else.
-# It cannot use `schedule` (a file on a non-default branch never fires one), so the lane lead dispatches one run a day; the push
+# Its `schedule` (3 AM Pacific) fires only once this file is on the default branch (a file on another branch never fires one), so until then the lane lead dispatches one run a day; the push
 # trigger below still runs it at most once per 2 h window.
 env:
   FY_NIGHTLY_OWNER: kirinnee
@@ -65,6 +65,11 @@ env:
 on:
   push:
     branches: [rebuild/5.0-after]
+  # 3 AM Pacific (11:00 UTC; PST). GitHub fires a schedule only from the DEFAULT branch, so this line does nothing while the file lives only on
+  # rebuild/5.0-after: until 5.0 reaches main the lane lead's daily dispatch is the nightly (nothing in the repo dispatches this workflow). The gate
+  # runs the whole set for a schedule, as for a plain dispatch.
+  schedule:
+    - cron: '0 11 * * *'
   workflow_dispatch:
     inputs:
       gate:
@@ -216,6 +221,37 @@ jobs:
           path: coverage/perf/
           if-no-files-found: warn
 
+  # THE FULL COUNTS, nightly: the tests that run a sample in the blocking run and the whole family with FY_TEST_FULL=1 (config/full-tests.txt:
+  # 8 integration files, 5 unit files; ~18 min one after another, ~7 side by side on this runner). Never blocks a merge; a red job makes the
+  # night red and the verdict files the issue. It runs on a DISPATCH only, never on a push to the base branch (owner, like every other red night). A new full version must be listed: Static fails otherwise.
+  full-counts:
+    name: Full Counts
+    needs: gate
+    # NOT on a push: a train lands every ~90 min and the preview waits for the verdict. The schedule (3 AM Pacific, once the file is on main) and a
+    # dispatch (the lane lead's daily one until then) run it.
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-8x16-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
+      - name: Run the full counts
+        env:
+          FY_FULL_PARALLEL: '4'
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/full-tests.sh
+
   # THE JUDGE, named "Integration Tests" because that is the job the gate, the guard and the verdict read from a run (a covering
   # run's conclusion is THIS job's). It runs the 100% ledger, the guarantee proof and the parity ticks over every group of all four
   # parts, and it is red when a part was (a part that timed out or was cancelled is red here, never "skipped").
@@ -253,7 +289,7 @@ jobs:
   # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
-    needs: [gate, int-shards, int, perf]
+    needs: [gate, int-shards, int, perf, full-counts]
     if: ${{ always() && (needs.int.result != 'skipped' || github.event_name == 'push') }}
     concurrency:
       group: ${{ github.workflow }}-verdict
@@ -281,6 +317,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FY_NIGHTLY_PERF_RESULT: ${{ needs.perf.result }}
+          FY_NIGHTLY_FULL_RESULT: ${{ needs.full-counts.result }}
       - name: Upload the per-shard file lists
         if: always()
         continue-on-error: true

@@ -496,10 +496,10 @@ export interface PanelIntent {
 export type PanelInstanceState = 'running' | 'ended';
 /**
  * WHAT A RUNNING INSTANCE IS DOING, as its own panel reads it (never a guess of the shell's): `working` (a ferret or a job is
- * driving it), `idle`, `needs-you` (it waits for the person: a question, a check to pass) or `error`. The tab draws each as
+ * driving it), `idle`, `needs-you` (it waits for the person: a question, a check to pass), `error`, or `unsaved` (the person typed text no Save has written: closing it asks first). The tab draws each as
  * its own SHAPE as well as a colour, so the word never rests on colour alone.
  */
-export type PanelInstanceStatus = 'working' | 'idle' | 'needs-you' | 'error';
+export type PanelInstanceStatus = 'working' | 'idle' | 'needs-you' | 'error' | 'unsaved';
 /** The kind of thing an instance is, for the glyph its tab draws before the title when it has no icon of its own. */
 export type PanelInstanceGlyph = 'terminal' | 'browser' | 'file' | 'job';
 /**
@@ -530,13 +530,17 @@ export interface PanelInstance {
   /** Why the tab draws a stand-in icon and not the page's own, as one short sentence for its tooltip. Absent: nothing to say. */
   readonly iconNote?: string;
 }
+/** What the host tells a close: `asked` means the person already answered the host's one shared question for this tab, so the panel skips ITS OWN ask (and nothing else). */
+export interface PanelInstanceCloseOptions {
+  readonly asked?: boolean;
+}
 /**
  * What the shell calls on a registered instance. `close` is the panel's own close, ask included (the shell has no ask of
  * its own): it rejects, or resolves `false`, to keep the tab open (the person said "Keep it" or the close failed).
  */
 export interface PanelInstanceActions {
   select(id: string): void;
-  close(id: string): unknown;
+  close(id: string, options?: PanelInstanceCloseOptions): unknown;
 }
 export interface PanelProps {
   readonly subject?: string;

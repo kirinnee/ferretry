@@ -31,7 +31,10 @@ export interface LivenessHostOptions {
   readonly ferret?: Partial<FerretSummary>;
 }
 
-const settle = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 15));
+/** Lets queued work run: a few turns of the event loop, not a timer. */
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 10; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+};
 
 /**
  * The Warden's real subsystem over one auto ferret, a Terminals whose pane looks the test scripts, a Browsers that
