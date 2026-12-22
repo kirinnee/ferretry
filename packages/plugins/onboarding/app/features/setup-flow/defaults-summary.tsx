@@ -61,7 +61,8 @@ const WORDS: Readonly<Record<string, Words>> = {
     href: daemon => daemonSettingsHref(daemon, 'layouts', 'layout'),
   },
   'voice.voice': {
-    name: 'Voice',
+    // Not just "Voice": the machine's own speech engine (voice.machine, group Voice) is another step, and the page may say 'Still to finish: Voice' about it.
+    name: 'Voice on this device',
     words: 'Off. Your first tap on the microphone offers it.',
     href: daemon => daemonSettingsHref(daemon, 'voice', 'voice'),
   },

@@ -11,7 +11,7 @@
  * When the notice goes while the focus is inside it, the focus goes to the page's main area, never to the body.
  */
 import { Button } from '@ferretry/app/ui';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { type MouseEvent, type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
 import './unread-notice.css';
 
 /** Why a Try again could not even start: the machine is offline, or locked to this device. */
@@ -21,6 +21,9 @@ const BLOCKED_WORDS: Readonly<Record<UnreadBlock, string>> = {
   offline: 'is offline right now, so it cannot be read. Try again when it is back.',
   locked: 'is locked to this device right now, so it cannot be read. Unlock it, then try again.',
 };
+
+/** How long a notice that has just come must have been on screen before a pointer press on it counts (the notice of the next machine takes the place of the one just closed). */
+const SETTLE_MS = 500;
 
 /** The page's main area takes the focus a notice had when it goes (the shell marks it `.fy-main`); nothing else is moved. */
 const focusMain = (): void => {
@@ -52,6 +55,16 @@ export function UnreadNotice({
   readonly onDismiss: () => void;
 }): ReactNode {
   const root = useRef<HTMLDivElement | null>(null);
+  // A notice of another machine comes in the place of the one just closed (the opener gives each its own key): a quick second tap meant for the first must not close it too.
+  // Keyboard and screen-reader presses (detail 0) are never held.
+  const shownAt = useRef(performance.now());
+  const guarded = useCallback(
+    (action: () => void | undefined) => (event: MouseEvent<HTMLButtonElement>) => {
+      if (event.detail > 0 && performance.now() - shownAt.current < SETTLE_MS) return;
+      action();
+    },
+    [],
+  );
   useLayoutEffect(
     () => () => {
       const here = root.current;
@@ -82,15 +95,15 @@ export function UnreadNotice({
       </p>
       <div className="fy-ob-unread__actions">
         {kind === 'waiting' ? (
-          <Button size="sm" onClick={onOpen} data-setup-unread-open="">
+          <Button size="sm" onClick={guarded(() => onOpen?.())} data-setup-unread-open="">
             Open setup
           </Button>
         ) : (
-          <Button size="sm" busy={trying} onClick={onRetry} data-setup-unread-retry="">
+          <Button size="sm" busy={trying} onClick={guarded(onRetry)} data-setup-unread-retry="">
             {trying ? 'Trying again…' : 'Try again'}
           </Button>
         )}
-        <Button size="sm" variant="quiet" onClick={onDismiss} data-setup-unread-dismiss="">
+        <Button size="sm" variant="quiet" onClick={guarded(onDismiss)} data-setup-unread-dismiss="">
           Dismiss
         </Button>
       </div>

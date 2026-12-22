@@ -393,6 +393,10 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     expect(said.textContent).toContain('Setup is not finished on');
     await interact(() => said.querySelector<HTMLButtonElement>('[data-setup-unread-open]')?.click());
     expect(went).toEqual([`/d/${B}/onboarding/setup?phase=daemon&journey=add-daemon`]);
+    // The notice stays until the page has really changed (the address here is only handed to navigate)...
+    expect(notice()).not.toBeNull();
+    await moveTo(`/d/${B}/onboarding/setup?phase=daemon&journey=add-daemon`);
+    // ...and goes once the machine's own setup page is on screen.
     expect(notice()).toBeNull();
   });
 
@@ -448,12 +452,54 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     }
   });
 
-  it('the name is read when the notice is drawn, from the paired list', async () => {
+  it('the name is read when the notice is drawn: a machine renamed meanwhile shows its new name', async () => {
     const b = machineClient(B, 'fails');
     const { harness } = await open([], '/', false, 30);
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
-    const before = notice()?.querySelector('strong')?.textContent;
-    expect(before).toBeTruthy();
+    expect(notice()?.querySelector('strong')?.textContent).toBe('b-host');
+    await interact(() => harness.renameMachine(B, 'Studio mac'));
+    expect(notice()?.querySelector('strong')?.textContent).toBe('Studio mac');
+  });
+
+  it('a late answer is not pulled to a page the address changed to without a new history entry (a replace keeps the entry key)', async () => {
+    const b = heldMachine(B);
+    const { harness, went } = await open([], '/', false, 5000);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    await pressRetry();
+    await interact(async () => {
+      window.history.replaceState(null, '', '/onboarding');
+      window.dispatchEvent(new window.PopStateEvent('popstate'));
+    });
+    b.answer();
+    await settle();
+    expect(went).toEqual([]);
+    expect(notice()?.textContent).toContain('Setup is not finished on');
+  });
+
+  it('when one notice goes and the next machine one comes, a quick second pointer press does not close both', async () => {
+    const b = machineClient(B, 'fails');
+    const C = `fy_daemon_${'c'.repeat(43)}`;
+    const c = machineClient(C, 'fails');
+    const { harness } = await open([], '/', false, 30);
+    await pairNow(
+      harness,
+      [B, C],
+      [fakeReachRow({ daemon: B, client: b.client }), fakeReachRow({ daemon: C, client: c.client })],
+    );
+    const dismiss = () => must(notice(), 'the notice').querySelector<HTMLButtonElement>('[data-setup-unread-dismiss]');
+    const tap = () =>
+      interact(() => {
+        dismiss()?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+      });
+    await interact(() => new Promise(resolve => setTimeout(resolve, 600)));
+    await tap();
+    // The next machine's notice is in the same place; a second tap straight after is the one meant for the first.
+    expect(notice()).not.toBeNull();
+    await tap();
+    expect(notice()).not.toBeNull();
+    await interact(() => new Promise(resolve => setTimeout(resolve, 600)));
+    await tap();
+    expect(notice()).toBeNull();
   });
 
   it('unmounting while a read is out opens nothing and throws nothing; a late answer after the 15 s wait is not heard', async () => {

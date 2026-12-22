@@ -105,8 +105,10 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
     // WHICH READ COUNTS: every read of a machine takes the next number, and only the latest one is heard. Dismissing a notice, a machine
     // that went away and a machine's own setup page take a number too, so a read that is still out can neither open a page nor bring a notice back.
     const generation = useRef(new Map<string, number>());
-    const entry = useRef(router?.entryKey);
-    entry.current = router?.entryKey;
+    // WHERE THE PERSON IS: the history entry AND the address (a replace keeps the entry but is another page).
+    const where = (): string => `${router?.entryKey ?? ''}|${window.location.pathname}${window.location.search}`;
+    const whereNow = useRef(where);
+    whereNow.current = where;
     const letGo = useCallback((daemon: string): void => {
       generation.current.set(daemon, (generation.current.get(daemon) ?? 0) + 1);
       setTrying(now => (now === daemon ? undefined : now));
@@ -150,7 +152,7 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
           // v4 skipped a set-up machine that has no step answers recorded (every step still `pending`).
           if (view.setUp && waiting.length === view.steps.filter(step => sideOf(step) === 'daemon').length) return;
           // A Try again answered late must not pull the person away from what they moved on to: the notice says it and offers the way.
-          if (from !== undefined && entry.current !== from) {
+          if (from !== undefined && whereNow.current() !== from) {
             setNotices(now => [...now, { daemon, kind: 'waiting' }]);
             return;
           }
@@ -207,19 +209,18 @@ export function createStepsOpener(deps: StepsOpenerDeps = {}) {
       }
       setBlocked(undefined);
       setTrying(first.daemon);
-      read(first.daemon, row.client, entry.current);
+      read(first.daemon, row.client, whereNow.current());
     };
     return (
       <UnreadNotice
+        key={`${first.daemon}:${first.kind}`}
         machine={name}
         kind={first.kind}
         trying={trying === first.daemon}
         {...(blocked?.daemon === first.daemon ? { blocked: blocked.why } : {})}
         onRetry={retry}
-        onOpen={() => {
-          letGo(first.daemon);
-          go.current(setupFlowHref(first.daemon, { phase: 'daemon', journey: 'add-daemon' }));
-        }}
+        // The notice stays until the page has really changed: it clears itself on that machine's own setup page (below).
+        onOpen={() => go.current(setupFlowHref(first.daemon, { phase: 'daemon', journey: 'add-daemon' }))}
         onDismiss={() => letGo(first.daemon)}
       />
     );
