@@ -194,7 +194,7 @@ assert.equal(conditionOf(ci, 'counters'), conditionOf(ci, 'quick'), 'the counter
 assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the counter gates');
 // THE FOLDER CHECKS (scripts/ci/node-proof-folder.sh): One Folder, the composition guard and the size/churn check read the
 // PULL REQUEST BODY and had no caller once `one-folder.yaml` was deleted. `folder` is their one caller in GitHub CI: a
-// free-runner job on a pull request into `main` or the train head into `rebuild/5.0-after`, wired into Full CI's verdict.
+// free-runner job on the train head into `rebuild/5.0-after`. It REPORTS: the rule binds on each node, not on a joined train.
 {
   const folder = jobOf(ci, 'folder');
   assert.equal(
@@ -203,9 +203,9 @@ assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the count
     'the folder checks run on the free GitHub runner, no Namespace cores',
   );
   assert.deepEqual(needsList(folder), [], 'the folder checks need nothing: they read the diff and the body only');
-  assert.notEqual(folder['continue-on-error'], true, 'the folder checks block: a failure must reach Full CI');
+  assert.equal(folder['continue-on-error'], true, 'the folder checks report on a train, they never block it');
   assert.deepEqual(folder.permissions, { contents: 'read' });
-  assert.ok(needsOf('full').includes('folder'), 'Full CI must wait for the folder checks');
+  assert.ok(!needsOf('full').includes('folder'), 'Full CI does not wait for a report');
   // Only this job calls the script in GitHub CI, and it passes the body as DATA: through an environment variable.
   for (const [name, job] of Object.entries(ci.jobs))
     for (const step of job.steps ?? [])
@@ -237,8 +237,8 @@ assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the count
   for (const action of ['opened', 'synchronize', 'reopened']) {
     assert.equal(
       starts(into('main', 'feature/x', action)),
-      true,
-      `a main pull request ${action} runs the folder checks`,
+      false,
+      `a main pull request ${action} has no folder rule: no job`,
     );
     assert.equal(starts(into(AFTER, 'train/17', action)), true, `a train head ${action} runs the folder checks`);
     assert.equal(starts(into(AFTER, 'feature/x', action)), false, `a member ${action} runs no job`);
@@ -246,17 +246,17 @@ assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the count
   assert.equal(starts(event('push')), false, 'a push has no body: no folder checks');
   assert.equal(starts(event('workflow_dispatch')), false, 'a dispatch has no body: no folder checks');
   assert.equal(
-    starts(into('main', 'feature/x', 'labeled', ['ready'], 'ready')),
+    starts(into(AFTER, 'train/17', 'labeled', ['ready'], 'ready')),
     false,
     'an unrelated label runs nothing',
   );
   assert.equal(
-    starts(into('main', 'feature/x', 'labeled', ['full-ci'], 'full-ci')),
+    starts(into(AFTER, 'train/17', 'labeled', ['full-ci'], 'full-ci')),
     true,
     'the full-ci label runs the set',
   );
   assert.equal(
-    starts(into('main', 'feature/x', 'edited', [], '', { title: { from: 'old' } })),
+    starts(into(AFTER, 'train/17', 'edited', [], '', { title: { from: 'old' } })),
     false,
     'a retitle runs nothing',
   );
@@ -381,9 +381,9 @@ for (const workflow of [ci, ...other]) {
 assert.deepEqual(
   [...needsOf('full')].sort(),
   Object.keys(ci.jobs)
-    .filter(name => name !== 'full' && !readyJobs.includes(name))
+    .filter(name => name !== 'full' && name !== 'folder' && !readyJobs.includes(name))
     .sort(),
-  'verdict must need every job but the Ready CI ones (the proof job included: it reads its decision)',
+  'verdict must need every job but the Ready CI ones and the folder report (the proof job included: it reads its decision)',
 );
 assert.ok(conditionOf(ci, 'full').includes('always()'), 'full verdict must run after failed or skipped dependencies');
 assert.ok(
@@ -495,16 +495,6 @@ for (const result of ['failure', 'cancelled', 'skipped'])
       0,
       `a ${result} perf scope failed Full CI on a ${eventName}`,
     );
-// The folder checks BLOCK a pull request (a missing result is a skipped job that never ran the rules), and a push or a
-// dispatch has no body, so there the job is skipped and that is accepted.
-for (const result of ['failure', 'cancelled', 'skipped'])
-  assert.notEqual(judge({ ...successful, folder: { result } }), 0, `a ${result} folder check passed Full CI on a PR`);
-for (const eventName of ['push', 'workflow_dispatch'])
-  assert.equal(
-    judge({ ...successful, folder: { result: 'skipped' } }, '', eventName),
-    0,
-    `${eventName} needs no folder check`,
-  );
 for (const name of needsOf('full').filter(
   dependency => dependency !== 'proof' && dependency !== 'perf' && dependency !== 'perf-scope',
 )) {
@@ -1008,17 +998,7 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     'and cancels no running full set',
   );
   // `ready` on a pull request into main (or any other base) has NO effect; main keeps today's graph exactly.
-  const mainToday = [
-    'counters',
-    'folder',
-    'full-pending',
-    'perf',
-    'perf-scope',
-    'proof',
-    'quick',
-    'quick-shards',
-    'static',
-  ];
+  const mainToday = ['counters', 'full-pending', 'perf', 'perf-scope', 'proof', 'quick', 'quick-shards', 'static'];
   assert.deepEqual(jobsThatStart(mainPr('labeled', ['ready'], 'ready')), none, 'ready on a main PR has no effect');
   assert.equal(evaluate(groupOf(ci), mainPr('labeled', ['ready'], 'ready')), 123, 'ready on a main PR cancels nothing');
   assert.deepEqual(jobsThatStart(mainPr('opened')), mainToday, 'a main pull request runs what it always ran');

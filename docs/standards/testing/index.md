@@ -18,6 +18,23 @@ guesswork.
 
 ---
 
+## Start with behaviour
+
+- **Test at the door first.** Exercise the package's public entry point before testing each internal file separately;
+  add a lower-level case when it proves a distinct behaviour or failure.
+- **One test world per package.** Share the package's setup and collaborators instead of building a new rig in every file.
+- **A review finding becomes a case in the existing file.** Extend the behaviour's suite rather than creating a file
+  named after a review round.
+- **A line counts if any blocking test runs it** is the target rule; the ledgers still judge per tier until changed.
+
+**Keep test additions proportionate.** On pull requests into `rebuild/5.0-after`, `scripts/ci/size-churn.ts` requires a
+non-empty explanation under `## Test size` in the PR body when added test lines exceed added product lines and at least
+200 test lines are added (`TEST_ADDED_FLOOR`). Below 200 added test lines the rule does not apply. These are additions,
+not net changes: deletions do not offset them, and unchanged renames add no lines. Both counts use the size/churn source classifier: `.ts`/`.tsx` files in
+`test`/`tests`, `testing`, `__tests__` and `fixture`/`fixtures` paths, plus `.test.ts(x)`/`.spec.ts(x)`, count as tests (including support code);
+the remaining source files count as product. Generated files, `node_modules`, `migration/`, declarations and non-source
+files count toward neither side. The existing node proof and CI Folder Checks run this rule.
+
 ## The Test Pyramid
 
 ```text
@@ -119,13 +136,12 @@ reads `.port`. `scripts/validate/test-tiers.sh` refuses a `freeLoopbackPort`/`fr
 `task test` runs the three blocking tiers; `task test:realworld` runs the fourth on request. `task test:coverage` runs every coverage-capable suite and writes
 lcov + text reports under `coverage/<tier>/`.
 
-**The ledgers are disjoint on purpose.** Each `bunfig.*.toml` sets
-`coveragePathIgnorePatterns` so a tier is only ever credited for the code it is responsible for:
+**The ledgers currently judge each tier separately.** Until the target rule above is implemented, each `bunfig.*.toml` sets
+`coveragePathIgnorePatterns` so a tier is only credited for the code it is responsible for:
 the unit config ignores `src/adapters/**`, the integration config ignores `src/lib/**`, and
-every config ignores `bin/**` and `tests/**`. This means a number cannot be inflated by
-accident — you cannot reach 100% on the domain by exercising it through an adapter test, and an
-adapter cannot borrow coverage from the domain. If a line is uncovered in its own ledger, it is
-genuinely untested.
+every config ignores `bin/**` and `tests/**`. A domain line exercised through an adapter test still does not satisfy
+the unit ledger, and an adapter cannot borrow coverage from the domain. A line uncovered in its tier's ledger still
+fails that ledger, even when another blocking tier runs it. These checks have not changed.
 
 **CI runs the unit and integration tiers in test groups, judged per file.** `config/test-groups.json`
 splits each tier into shares that run as isolated parallel processes in one job (`./scripts/ci/test.sh <unit|int> <group>`); each test
