@@ -5,7 +5,7 @@ import type { VaultClient } from '../../../app/shell.tsx';
 export const HERE = `fy_daemon_${'H'.repeat(43)}`;
 export const DESK = `fy_daemon_${'D'.repeat(43)}`;
 export const LAPTOP = `fy_daemon_${'L'.repeat(43)}`;
-export const IMPORT_ID = `fy_secret_import_${'a'.repeat(22)}`;
+const IMPORT_ID = `fy_secret_import_${'a'.repeat(22)}`;
 export const OTHER_IMPORT_ID = `fy_secret_import_${'b'.repeat(22)}`;
 
 /** The marker every fake bundle carries; no state, text or attribute of the page may ever hold it. */

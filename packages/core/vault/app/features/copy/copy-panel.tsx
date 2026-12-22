@@ -113,7 +113,7 @@ function useHeld(target: DaemonReach | undefined) {
  * not offer the same accounts as if nothing had happened: the section keeps the run in memory and the next opening shows it.
  * (It holds names and phases only; the sealed copy is already on its way and the run forgets it at the end.)
  */
-export interface KeptRun {
+interface KeptRun {
   readonly run: CopyRun;
   readonly picked: string | undefined;
 }

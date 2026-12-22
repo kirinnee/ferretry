@@ -484,13 +484,13 @@ export function SendStep({
 // ─── the ends ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Every list of names on the done and part-way steps shows this many, then how many more, and a button for the rest. */
-export const NAMES_SHOWN = 10;
+const NAMES_SHOWN = 10;
 
 /**
  * A list of names, at most {@link NAMES_SHOWN} of them and then "and N more" with a "Show all" button: a short list must never
  * look like a complete one. Names only: a title, a handle or a secret's name; never a value.
  */
-export function NameList({ items }: { readonly items: readonly { readonly text: string; readonly mono?: boolean }[] }) {
+function NameList({ items }: { readonly items: readonly { readonly text: string; readonly mono?: boolean }[] }) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, NAMES_SHOWN);
   const more = items.length - shown.length;

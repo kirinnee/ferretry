@@ -20,7 +20,7 @@ import {
   replacedPairing,
 } from '@ferretry/app';
 
-export type CopyMachineState =
+type CopyMachineState =
   | { readonly kind: 'ready' }
   | { readonly kind: 'locked'; readonly why: string }
   | { readonly kind: 'blocked'; readonly why: string };

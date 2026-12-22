@@ -28,7 +28,7 @@ export const paired = (daemon: string, machine: string, patch: Partial<PairedDae
     ...patch,
   }) as PairedDaemon;
 
-export interface World {
+interface World {
   readonly here: ReturnType<typeof scripted>;
   readonly target: ReturnType<typeof scripted>;
   readonly hooks: Record<string, Record<string, unknown>>;
@@ -130,7 +130,6 @@ export async function settle(times = 4): Promise<void> {
     });
 }
 
-export const body = (): HTMLElement => document.body;
 export const q = (selector: string): HTMLElement | null => document.body.querySelector<HTMLElement>(selector);
 export const qa = (selector: string): HTMLElement[] => [...document.body.querySelectorAll<HTMLElement>(selector)];
 export const text = (): string => document.body.textContent ?? '';
