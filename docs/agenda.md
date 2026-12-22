@@ -850,7 +850,8 @@ An edit that loosens what the machine may spend or do is **held** until the owne
 places, both by the held edit's etag so nobody confirms an edit they did not see:
 
 - in the app, **Settings › Files**, with a passkey proved for that act (`loosen-config`);
-- at the machine, `fy config confirm <file>`.
+- at the machine, `fy config confirm <file>` (not `accounts.yaml`: a default account takes effect only with the app's
+  passkey, and the refusal says so).
 
 Both are `POST /v1/config/confirm`, judged by Gate. **No agenda answer confirms anything.** The 4.x
 `fy agenda add --confirms <file>`, whose Allow was the confirmation, is gone: the CLI has no such flag, and the
@@ -858,10 +859,11 @@ agenda route answers `410 gone` to a request that still names `confirms`.
 
 **A ferret's held edit.** `config.write` answers that the edit is held, names the owner's two places above, and
 says that nothing the ferret runs confirms it. A ferret that needs the change asks the owner to look with a
-plain to-do, never an item whose answer reads as an approval:
+plain to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):
 
 ```
-fy agenda add "Please review the held change to warden.yaml" --kind todo \
+fy agenda add "Please review the held change to warden.yaml" --kind todo --title "Held config change" \
+  --premise "I turned on the Jev price correction in warden.yaml; it is held for you" \
   --context "It turns on the Jev price correction; the Warden overcharges every run until it is on"
 ```
 

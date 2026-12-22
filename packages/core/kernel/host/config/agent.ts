@@ -214,7 +214,7 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
         return { summary: `Wrote ${path}; it is in effect.`, etag: outcome.etag };
       case 'held':
         return {
-          summary: `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval: ${sources.binary} agenda add "Please review the held change to ${path}" --kind todo --context "<what it loosens and why you need it>".`,
+          summary: `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval: ${sources.binary} agenda add "Please review the held change to ${path}" --kind todo --title "Held config change" --premise "<what you changed, and that it is held>" --context "<what it loosens and why you need it>" (a sub-ferret tells its lead instead).`,
           etag: outcome.etag,
         };
       case 'conflict':

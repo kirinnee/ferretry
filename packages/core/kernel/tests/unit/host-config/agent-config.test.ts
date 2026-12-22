@@ -358,7 +358,10 @@ describe('config_read / config_validate / config_write', () => {
     expect(answer.summary).toContain(
       'in Settings › Files with a passkey, or with fy config confirm voice.yaml at the machine',
     );
-    expect(answer.summary).toContain('fy agenda add "Please review the held change to voice.yaml" --kind todo');
+    // The whole command, so a flag the agenda requires (--title, --premise, --context) cannot go missing again.
+    expect(answer.summary).toContain(
+      'fy agenda add "Please review the held change to voice.yaml" --kind todo --title "Held config change" --premise "<what you changed, and that it is held>" --context "<what it loosens and why you need it>" (a sub-ferret tells its lead instead).',
+    );
     expect(answer.summary).not.toContain('--confirms');
     expect(files.held()).toHaveLength(1);
     // The version in effect is still 5.
