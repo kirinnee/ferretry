@@ -7,9 +7,8 @@ import {
   type BrowserIdentityAccountsSlotProps,
   type BrowserIdentityRow,
 } from '../../../contract/index.ts';
-import { readBrowserIdentities, stopBrowserIdentity } from '../../lib/browser-identities.ts';
 import { type BrowsersChange, type BrowsersDocument, newIdentityProblem } from '../../lib/browsers-config.ts';
-import { type CallClient, reasonOf } from '../../lib/clients.ts';
+import { browsersApi, type CallClient, reasonOf } from '../../lib/clients.ts';
 import { BrowserIdentityPool } from './browser-identity-pool.tsx';
 import { mayChange, type SaveOutcome } from './browser-mode-section.tsx';
 import './browser-identities.css';
@@ -105,14 +104,16 @@ export function BrowserIdentitiesSection({
   const [stopFailed, setStopFailed] = useState<string | null>(null);
   const load = useCallback((): (() => void) => {
     let current = true;
-    readBrowserIdentities(client).then(
-      view => {
-        if (current) setReading({ kind: 'shown', view });
-      },
-      (caught: unknown) => {
-        if (current) setReading({ kind: 'unavailable', sentence: reasonOf(caught) });
-      },
-    );
+    browsersApi(client)
+      .identities()
+      .then(
+        view => {
+          if (current) setReading({ kind: 'shown', view });
+        },
+        (caught: unknown) => {
+          if (current) setReading({ kind: 'unavailable', sentence: reasonOf(caught) });
+        },
+      );
     return () => {
       current = false;
     };
@@ -154,16 +155,18 @@ export function BrowserIdentitiesSection({
   const stop = (identity: string): void => {
     setStopping(identity);
     setStopFailed(null);
-    stopBrowserIdentity(client, identity).then(
-      () => {
-        setStopping(null);
-        load();
-      },
-      (caught: unknown) => {
-        setStopping(null);
-        setStopFailed(reasonOf(caught));
-      },
-    );
+    browsersApi(client)
+      .stopIdentity({ params: { identity } })
+      .then(
+        () => {
+          setStopping(null);
+          load();
+        },
+        (caught: unknown) => {
+          setStopping(null);
+          setStopFailed(reasonOf(caught));
+        },
+      );
   };
 
   const waiting = reading.kind === 'shown' ? waitingKeys(document, reading.view) : [];

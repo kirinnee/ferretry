@@ -53,7 +53,7 @@ const silentLog: Log = {
 const DEFS = [RUNTIMES_CONFIG, RUNTIME_ITEMS, PROFILE_ITEMS, MODEL_SET_ITEMS, INSTRUCTION_ITEMS];
 
 const BASE: Readonly<Record<string, string>> = {
-  'runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\nagent: true\n',
+  'runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\n',
   'profiles/default.yaml': 'contents:\n  - modelSets/heavy\n',
   'model-sets/heavy.yaml': 'models:\n  - claude-opus-5-5\ndefault: claude-opus-5-5\n',
 };

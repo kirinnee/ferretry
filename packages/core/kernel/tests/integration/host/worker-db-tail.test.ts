@@ -20,7 +20,7 @@ const V1 = new URL('./fixtures/worker-db-tail-v1.worker.ts', import.meta.url);
 const V2 = new URL('./fixtures/worker-db-tail-v2.worker.ts', import.meta.url);
 const STEP = new URL('./fixtures/worker-db-tail-step.worker.ts', import.meta.url);
 const BAD = new URL('./fixtures/worker-db-tail-bad.worker.ts', import.meta.url);
-const ROWS = 1_200;
+const ROWS = 500; // ~2.5 ms of index build a row: a 1.2 s build, still far past the 100 ms and 400 ms deadlines below
 
 const homes: string[] = [];
 const opened: WorkerDb[] = [];

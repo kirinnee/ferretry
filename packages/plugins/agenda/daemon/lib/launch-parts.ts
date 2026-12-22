@@ -1,7 +1,7 @@
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
 
 /** The pane's agenda variable (read by `instructions` and the agenda prompt section): `1` told, `0` not told. */
-export const AGENDA_ENV = 'FY_AGENDA';
+const AGENDA_ENV = 'FY_AGENDA';
 
 /**
  * `launch.parts`: what a launch says about agenda mode. `FY_AGENDA` follows the switch recorded for the ferret (or the

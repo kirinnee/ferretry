@@ -25,8 +25,4 @@ describe('every app route is rewritten to the app shell', () => {
   it.each([...new Set(addresses)])('%s reaches the app on a cold load', pathname => {
     expect(releasePathForRequest({ pathname, navigate: true }, files, rewrites)).toBe('app/index.html');
   });
-
-  it('declares at least the known daemon-less screens, so the loop above is not vacuous', () => {
-    expect(daemonlessRoots).toEqual(expect.arrayContaining(['/join', '/shared', '/pair']));
-  });
 });

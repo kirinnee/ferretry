@@ -32,7 +32,7 @@ fail() {
 checksums="${dist}/checksums.txt"
 [[ -f ${checksums} ]] || fail "no ${checksums} to sign"
 
-# Ferretry 5.0: both facts are the Updates plugin's (docs/rebuild/ports/updates.md). Each is FOUND by its
+# Ferretry 5.0: both facts are the Updates plugin's. Each is FOUND by its
 # exported name rather than by a path, so the port places them where its layout wants; a fact with no owner
 # or two owners refuses to sign.
 owner_of() {

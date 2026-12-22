@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { encodeSpeakFrame, type ReplySpeakerApi } from '../../../contract/index.ts';
 import { ReplyOut } from '../../../daemon/lib/stream/reply-out.ts';
+import { nextTurn } from '../../support/turns.ts';
 
 /**
  * `ReplyOut.dropOver` on its own, over a reply that really went down as sound: the engine heard `text` (what the speaker lock kept)
@@ -10,7 +11,7 @@ import { ReplyOut } from '../../../daemon/lib/stream/reply-out.ts';
 
 const LINE = 'The talk is at Cedar Hall, which hosts the chess club every Thursday evening.';
 const settle = async (): Promise<void> => {
-  for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let round = 0; round < 6; round += 1) await nextTurn();
 };
 
 /** A ReplyOut that spoke `LINE` and sent all its sound down; resolves with the stream clock at the end of it. */

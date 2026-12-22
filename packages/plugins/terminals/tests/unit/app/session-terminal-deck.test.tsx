@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { ReactTestInstance } from 'react-test-renderer';
 
 import { RECONNECTING_GRACE_MS } from '@ferretry/app';
@@ -15,6 +15,15 @@ import { fakeDeck, terminalListing, terminalView, xtermSpy } from '../../support
 
 // `useDocumentVisible` and the theme watcher read the document, which the test renderer does not provide.
 ensureDom();
+
+// Every wait in this file is the deck's own timers (reopen back-off, the reconnecting grace, the listing poll): a driven clock
+// moves them without sleeping, and advancing it is the only way time passes.
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 const alpha = daemonConnection('alpha');
 const beta = daemonConnection('beta');
@@ -34,7 +43,8 @@ const settle = async (): Promise<void> => {
 /** Waits past the lamp's quiet window, so a drop that is still out is now said. */
 const outlastGrace = async (): Promise<void> => {
   await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, RECONNECTING_GRACE_MS + 100));
+    jest.advanceTimersByTime(RECONNECTING_GRACE_MS + 100);
+    await Promise.resolve();
   });
   await settle();
 };
@@ -254,7 +264,8 @@ describe('SessionTerminalDeck', () => {
         await Promise.resolve();
       });
       await runAsync(async () => {
-        await new Promise(resolve => setTimeout(resolve, TERMINAL_REOPEN_BASE_MS * 4));
+        jest.advanceTimersByTime(TERMINAL_REOPEN_BASE_MS * 4);
+        await Promise.resolve();
       });
       await settle();
 
@@ -289,7 +300,8 @@ describe('SessionTerminalDeck', () => {
       await Promise.resolve();
     });
     await runAsync(async () => {
-      await new Promise(resolve => setTimeout(resolve, TERMINAL_REOPEN_BASE_MS + 100));
+      jest.advanceTimersByTime(TERMINAL_REOPEN_BASE_MS + 100);
+      await Promise.resolve();
     });
     await settle();
 
@@ -769,7 +781,8 @@ describe('SessionTerminalDeck pane wiring', () => {
 
     await runAsync(async () => {
       socket.emit('open');
-      await new Promise(resolve => setTimeout(resolve, 20));
+      jest.advanceTimersByTime(20);
+      await Promise.resolve();
     });
 
     // No resize frame could be measured, and the deck is still attached.
@@ -838,7 +851,8 @@ describe('SessionTerminalDeck pane wiring', () => {
       await Promise.resolve();
     });
     await runAsync(async () => {
-      await new Promise(resolve => setTimeout(resolve, TERMINAL_REOPEN_BASE_MS + 50));
+      jest.advanceTimersByTime(TERMINAL_REOPEN_BASE_MS + 50);
+      await Promise.resolve();
     });
     await settle();
     expect(deck.sockets).toHaveLength(2);
@@ -1157,12 +1171,13 @@ describe('SessionTerminalDeck as one workspace tab', () => {
 
     listing = terminalListing([terminalView(FIRST)]);
     await runAsync(async () => {
-      await new Promise(resolve => setTimeout(resolve, 5_050));
+      jest.advanceTimersByTime(5_050);
+      await Promise.resolve();
     });
     await settle();
     expect(json(page)).toContain('This terminal is no longer open on the daemon');
     run(() => page.unmount());
-  }, 10_000);
+  });
 
   test('rewrites typed keys through the host and hands it a port to type into and focus', async () => {
     const spy = xtermSpy();
@@ -1282,7 +1297,8 @@ describe('SessionTerminalDeck on screen', () => {
       if (socket === undefined) throw new Error('the deck opened no socket');
       await runAsync(async () => {
         socket.emit('open');
-        await new Promise(resolve => setTimeout(resolve, 20));
+        jest.advanceTimersByTime(20);
+        await Promise.resolve();
       });
       expect(frames(socket)).toEqual(['{"type":"resize","cols":80,"rows":24}']);
 
@@ -1307,7 +1323,8 @@ describe('SessionTerminalDeck on screen', () => {
       if (socket === undefined) throw new Error('the deck opened no socket');
       await runAsync(async () => {
         socket.emit('open');
-        await new Promise(resolve => setTimeout(resolve, 20));
+        jest.advanceTimersByTime(20);
+        await Promise.resolve();
       });
     };
     await openLatest();
@@ -1338,7 +1355,8 @@ describe('SessionTerminalDeck on screen', () => {
     if (socket === undefined) throw new Error('the deck opened no socket');
     await runAsync(async () => {
       socket.emit('open');
-      await new Promise(resolve => setTimeout(resolve, 20));
+      jest.advanceTimersByTime(20);
+      await Promise.resolve();
     });
 
     expect(frames(socket)).toEqual([]);
@@ -1435,7 +1453,8 @@ describe('SessionTerminalDeck waiting actions (B5-24)', () => {
           expect(control.props.disabled).toBe(true);
           expect(control.props['aria-busy']).toBe(true);
           await runAsync(async () => {
-            await new Promise(resolve => setTimeout(resolve, 175));
+            jest.advanceTimersByTime(175);
+            await Promise.resolve();
           });
           expect(control.findAll(node => node.type === 'svg' && node.props['data-spinner'] === '')).toHaveLength(1);
           await runAsync(async () => {

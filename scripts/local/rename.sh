@@ -102,9 +102,9 @@ if [ -n "${new_product}" ] && [ "${new_product}" != "${old_product}" ]; then
   git mv "Casks/${old_product}.rb" "Casks/${new_product}.rb"
   # Scoped workspace references (`@<product>/<pkg>` in dependency maps, imports, and configs)
   # carry the product name too, so they must move with it or a rename leaves stale specifiers.
-  while IFS= read -r -d '' scoped_file; do
-    [ -f "${scoped_file}" ] && sed -i "s|@${old_product}/|@${new_product}/|g" "${scoped_file}"
-  done < <(git grep -lz --fixed-strings "@${old_product}/" -- . 2>/dev/null || true)
+  # One sed over the whole list, not one process per file: a checkout names thousands of them.
+  (git grep -lz --fixed-strings "@${old_product}/" -- . 2>/dev/null || true) |
+    xargs -0 -r sed -i "s|@${old_product}/|@${new_product}/|g"
   rewrite "${old_product}" "${new_product}"
 fi
 
@@ -122,9 +122,8 @@ if [ -n "${new_bin}" ] && [ "${new_bin}" != "${old_bin}" ]; then
   # with it, or a test or a build reads a path that is gone. Bounded by the extension or the closing
   # quote, so a Nix output path (`/bin/<old>"`), `bin/<old>-<account>` wrappers and other names that
   # merely start with the binary are left alone. The changelog records history.
-  while IFS= read -r -d '' entry_file; do
-    [ -f "${entry_file}" ] && sed -i -E "s#bin/${old_bin}(\.ts|')#bin/${new_bin}\1#g" "${entry_file}"
-  done < <(git grep -lzE "bin/${old_bin}(\.ts|')" -- . ':!CHANGELOG.md' 2>/dev/null || true)
+  (git grep -lzE "bin/${old_bin}(\.ts|')" -- . ':!CHANGELOG.md' 2>/dev/null || true) |
+    xargs -0 -r sed -i -E "s#bin/${old_bin}(\.ts|')#bin/${new_bin}\1#g"
   rewrite "${old_bin}" "${new_bin}"
   # Release archives are named `<bin>_<os>_<arch>`, and `_` is a word character, so the word-bounded
   # rewrite above cannot see them. Only the archive shapes move: `<bin>_` also prefixes wire ids

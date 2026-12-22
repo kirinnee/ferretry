@@ -116,7 +116,7 @@ export default definePlugin({
       }),
       route('GET /v1/ferrets/:ferretId/sends/:sendId', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }),
       route('GET /v1/ferrets/:ferretId/handoffs/:name', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }),
-      // A person's alone: a retry is the one act that clears an update-unconfirmed send's mark and types it again.
+      // A person's alone: retrying an unconfirmed send can deliver the same instruction twice.
       route('POST /v1/ferrets/:ferretId/sends/:sendId/retry', {
         ...PERSON,
         ...FLEET_USE,

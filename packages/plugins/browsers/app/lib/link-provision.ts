@@ -18,6 +18,7 @@ import { createElement, type ReactNode } from 'react';
 import { InAppBrowserSheet } from '../features/browser/in-app-browser.tsx';
 import { type BrowserActivation, browserDestination } from '../features/browser/in-app-browser-model.ts';
 import { decideLinkAction, isIosStandalone } from './link-behaviour-model.ts';
+import { browsersApi } from './clients.ts';
 import { LinkSheetHost, LinkSheetStore } from './link-sheet-host.tsx';
 
 type LinkProvision = ReturnType<NonNullable<ShellProvides['links']>>;
@@ -162,7 +163,7 @@ export const linkProvisionFor = ({ client }: Parameters<NonNullable<ShellProvide
       setting: () => deviceControls().snapshot().device.openLinksIn,
       opener: browserLinkOpener(),
       openOnComputer: async href => {
-        await client.call('POST /v1/system/open-url', { body: { url: href } });
+        await browsersApi(client).openUrl({ body: { url: href } });
       },
     },
     new LinkSheetStore(),

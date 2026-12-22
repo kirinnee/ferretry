@@ -1,15 +1,26 @@
 import { ScratchWardenWorkFolders, runtimesWardenAgents } from '../adapters/index.ts';
 import { ferretsWardenSpawner } from '../spawner.ts';
 import type { WardenAgentInventory, WardenSpawner } from '../lib/sweep.ts';
-import type { WardenContext } from './shared.ts';
+import { gated } from '../lib/offline-guard.ts';
+import type { WardenBindings, WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
-function register({ host, kernel, ferrets }: Pick<WardenContext, 'host' | 'kernel' | 'ferrets'>) {
+function register({
+  host,
+  kernel,
+  ferrets,
+  late,
+}: Pick<WardenContext, 'host' | 'kernel' | 'ferrets'> & { readonly late: Pick<WardenBindings, 'outage'> }) {
   // ── investigators ────────────────────────────────────────────────────────────────────────────────────────────────────
   // Each starts through Ferrets as the Warden, in a folder of its own that the kernel's scratch port made outside the
   // Ferretry home (never the home, never a project), and hands its report back with `signal done` (`spawner.ts`).
   const workFolders = new ScratchWardenWorkFolders(kernel.scratch);
-  const spawner: WardenSpawner = ferretsWardenSpawner({ ferrets, folders: workFolders });
+  const started = ferretsWardenSpawner({ ferrets, folders: workFolders });
+  // Every start goes through the outage gate AT the call to Ferrets: a start while the internet is down is refused, not failed.
+  const spawner: WardenSpawner = {
+    ...started,
+    spawn: async request => await gated(late.outage, async () => await started.spawn(request)),
+  };
 
   // The logins an investigation may run on: this machine's agent runtimes by NAME, and its default runtime for an owner who
   // never chose one (`runtime-agents.ts`). Runtimes not answering is "unreadable": it condemns no account and leaves the login

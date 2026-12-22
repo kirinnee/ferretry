@@ -152,6 +152,66 @@ describe('the Shells half, bound to the shell', () => {
   });
 });
 
+describe('adding a shell is two separate presses', () => {
+  it('picking and filling a flake asks nothing, Resolve only looks, and Add it sends the same request once', async () => {
+    const request = { name: 'my-flake', item: { flake: 'github:me/shells/abc#web', floating: true } };
+    const answer = {
+      name: 'my-flake',
+      lock: {
+        format: 1,
+        name: 'my-flake',
+        source: { kind: 'flake', ref: request.item.flake, rev: 'b'.repeat(40), narHash: HASH },
+        resolvedAt: '2026-11-20T12:00:00Z',
+        floating: true,
+      },
+    };
+    const client = fakeClient({
+      'GET /v1/shells': { shells: [] },
+      'GET /v1/shells/nix': { present: true, version: '2.24.0', path: '/nix/bin/nix' },
+      'POST /v1/shells/preview': answer,
+      'POST /v1/shells': answer,
+    });
+    const view = await open(client);
+    const posts = () => client.calls.filter(call => call.route.startsWith('POST'));
+    const press = async (element: Element | null | undefined, what: string) => {
+      await interact(() => must(element as HTMLElement | null | undefined, what).click());
+      await settle();
+    };
+    const button = (words: string) =>
+      [...view.container.querySelectorAll('button')].find(each => each.textContent?.trim() === words);
+    const fill = async (index: number, value: string) => {
+      const field = must(
+        view.container.querySelectorAll<HTMLInputElement>('[data-testid="shells-add"] input.kt-input')[index],
+        'the field',
+      );
+      await interact(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    await press(view.container.querySelector('[role="combobox"][aria-label="Made from"]'), 'Made from');
+    await press(
+      [...document.querySelectorAll('[role="option"]')].find(each => each.textContent?.includes('A flake reference')),
+      'the flake option',
+    );
+    await fill(0, request.name);
+    await fill(1, request.item.flake);
+    await press(view.container.querySelector('[data-testid="shells-add"] [role="switch"]'), 'Floating');
+    expect(posts(), 'nothing is resolved before the owner asks').toEqual([]);
+
+    await press(button('Resolve and look'), 'Resolve and look');
+    expect(posts(), 'Resolve looks and adds nothing').toEqual([
+      { route: 'POST /v1/shells/preview', init: { body: request } },
+    ]);
+
+    await press(button('Add it'), 'Add it');
+    expect(posts().slice(1), 'Add sends what was looked at, once').toEqual([
+      { route: 'POST /v1/shells', init: { body: request } },
+    ]);
+    await view.unmount();
+  });
+});
+
 describe('a failed read releases the top bar', () => {
   it('shows the error and holds no background load once the reads have failed', async () => {
     const view = await open(fakeClient({}));

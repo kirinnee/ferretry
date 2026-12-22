@@ -108,9 +108,8 @@ subdomain; moving to a product domain changes that single source fact. Forks con
 Ferretry's hosted directory too — an accepted owner trade-off until that move. A daemon that read
 no advertisement was reachable from nothing but its own host, which is why
 `scripts/validate/relay-config.sh` pins that source chain. An explicit relay
-carrier in `config/daemon.json` **wins and is never overwritten**, `enabled: false` included — the boot
-conversion carries a legacy `relay` block over into `carriers` unchanged, and adds no relay entry where
-none was written; a conversion that is refused or fails leaves the legacy spelling (and a recorded port is then written as the legacy `port`), because only the journalled conversion moves legacy keys — and a transient failure to discover (network, timeout, 5xx, 429) is retried in the background with capped
+entry in `config/connections.yaml` **wins and is never overwritten**, `enabled: false` included —
+and a transient failure to discover (network, timeout, 5xx, 429) is retried in the background with capped
 jittered backoff and picked up without a restart, while every definitive one (relay switched off, an unreadable
 advertisement, no usable origin) fails closed to direct-only with the consequence and the remedy said out loud.
 Running your own relay stays supported as an **expert opt-in path** with its own runbook,
@@ -184,7 +183,7 @@ its scope, and the declared gaps are [docs/fy-render.md](docs/fy-render.md). It 
 
 `packages/core/vault` owns a secret store whose contract is **use, never read**: an agent names a secret
 and Ferretry runs a command with the value in _that child's_ environment, so the agent never holds a
-credential. **No route, command or API returns a secret value** (two named route exceptions, a running ferret's own renewed MCP token or ChatGPT access token, and one owner-chosen port member, a secret marked "In every terminal" that only Terminals is handed; all in docs/secrets.md) — that is enforced by the types, and
+credential. **Ordinary routes, commands and APIs return no secret value** (the named exceptions: a running ferret’s own renewed MCP token or ChatGPT access token, one owner-chosen port member — a secret marked "In every terminal" that only Terminals is handed — and the owner’s per-act passkey reveal/export; all in docs/secrets.md) — that is enforced by the types, and
 adding a getter would delete the feature. The threat model, the `${secret:NAME}` grammar and the
 declared GAPs are [docs/secrets.md](docs/secrets.md); read it before describing what this protects
 against, because the useful property is narrower than people assume.
@@ -310,8 +309,7 @@ What is enforced, the defaults with a worked example and the one optional owner 
 `packages/plugins/board` also owns the **project board**: one board per project (Unfiled for work outside any git
 repository), tasks with nine fixed lanes in five categories, authority from ownership and lineage, staleness, the
 GitHub watcher that moves a task when its PR or release does, and the agenda and dependency links between tasks.
-The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md); the one-time import of the
-old per-session task files is [docs/board-import.md](docs/board-import.md). Implement against those documents.
+The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md). Implement against that document.
 
 **Finished autonomous ferrets are archived (72 hours after they ended; `config/retention.yaml` `kinds.ferret.archiveAfter` changes the age,
 `off` stops it; the kernel's one retention runner does it and `fy purge` deletes archived things, [docs/retention.md](docs/retention.md)), and an archived ferret leaves memory** — its record, summary and details leave the registry and the

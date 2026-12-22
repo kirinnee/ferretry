@@ -80,6 +80,8 @@ describe('wiring the context read', () => {
         list: async () => [summary],
         mayTouch: () => true,
         summary: async () => undefined,
+        resolve: async reference => ({ kind: 'ferret' as const, id: reference as FerretId }),
+        loginTimeline: async () => ({ first: undefined, changes: [], transcripts: 1, launches: 0 }),
       },
       conversation: conversation as never,
       rates: async () => CATALOG,

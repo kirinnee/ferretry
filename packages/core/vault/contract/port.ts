@@ -14,6 +14,7 @@ import type {
   SecretName,
   SecretSummary,
   SecretUseCommand,
+  SecretUseBoundary,
   SecretUseRefusal,
   SecretUseResult,
 } from './secrets.ts';
@@ -85,6 +86,8 @@ export const mintedValueOf = (api: VaultApi): MintedValueReader | undefined =>
  * `authorizeFetch` places ONE named secret on ONE request to an allowlisted host and returns only what came back.
  */
 export interface VaultApi {
+  /** Accounts only: masks a just-revealed current TOTP code from every other read for two minutes. */
+  maskOwnerCode?(code: string): void;
   names(): Promise<readonly SecretSummary[]>;
   /** Whether a secret of this name is held. Never its value. */
   has(name: SecretName): Promise<boolean>;
@@ -121,7 +124,11 @@ export interface VaultApi {
    * only with {@link putNew}.
    */
   takeBackNew?(name: SecretName): Promise<boolean>;
-  run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;
+  run(
+    command: SecretUseCommand,
+    ferret?: FerretId,
+    boundary?: SecretUseBoundary,
+  ): Promise<Result<SecretUseResult, SecretUseRefusal>>;
   authorizeFetch(
     name: SecretName,
     hostAllowlist: readonly string[],

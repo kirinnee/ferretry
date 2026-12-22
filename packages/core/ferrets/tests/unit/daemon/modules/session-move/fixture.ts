@@ -27,8 +27,6 @@ function refusing<T extends object>(name: string): T {
 export function sessionMoveNeedsForTest(overrides: Partial<SessionMoveNeeds> = {}): SessionMoveNeeds {
   return {
     state: new MemoryStateFolder().port([MoveInflightFiles]),
-    spawn: refusing('spawn'),
-    host: refusing('host'),
     clock: fixedClock(),
     log: { warn: () => {} },
     storage: refusing('storage'),
@@ -43,7 +41,6 @@ export function sessionMoveNeedsForTest(overrides: Partial<SessionMoveNeeds> = {
     },
     transcripts: refusing('transcripts'),
     paneIdentity: async () => undefined,
-    signals: refusing('signals'),
     ...overrides,
   };
 }

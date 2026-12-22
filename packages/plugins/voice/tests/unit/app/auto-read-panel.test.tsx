@@ -9,6 +9,9 @@ import { createSpeechSynthesisSpeaker } from '../../../app/lib/voice-chat/speech
 import { voiceSurfaces } from '../../../app/surfaces.tsx';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { FakeSynth, FakeUtterance, voice } from '../../support/app/fake-speech.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
+
+const { wait: clockWait } = pageClock();
 
 /**
  * "Read replies aloud" as the panel Voice contributes to Conversation's `conversation.above-composer` slot: the chat
@@ -65,7 +68,7 @@ const tree = (r: ReturnType<typeof rig>, panel: ConversationAboveComposerProps, 
 );
 
 const settle = async (ms = 560): Promise<void> => {
-  await interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+  await clockWait(ms);
 };
 const said = (r: { readonly controller: ReadAloudController }): string => r.controller.getState().segments.join(' ');
 

@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { targetRef } from '@ferretry/core-vault/contract';
-import type { ApiResponse, CallContext, FerretId, KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
+import type { FerretId, KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   CgroupFleetMemory,
@@ -57,10 +57,10 @@ import {
 } from './lib/cgroups/index.ts';
 import { spawnFactsOf } from './spawn-facts.ts';
 import { type LimitsConfig, resolveLimits } from './lib/protocol/limits.ts';
-import { limitsHandler } from './lib/runtime/mounts/cgroups.ts';
-import { attachHandler } from './lib/runtime/mounts/session-attach.ts';
-import { consoleInputHandler } from './lib/runtime/mounts/session-console-input.ts';
-import { processHandlers } from './lib/runtime/mounts/session-processes.ts';
+import { limitsRoutes } from './lib/runtime/mounts/cgroups.ts';
+import { attachRoutes } from './lib/runtime/mounts/session-attach.ts';
+import { consoleInputRoutes } from './lib/runtime/mounts/session-console-input.ts';
+import { processRoutes } from './lib/runtime/mounts/session-processes.ts';
 import { type RegisteredTerminalPane, SessionAttachService } from './lib/session/attach/index.ts';
 import {
   type ConsoleWatch,
@@ -127,14 +127,10 @@ export interface ProcessHostReads {
 }
 
 /** The six routes, by manifest key. */
-interface ProcessRoutes {
-  readonly 'GET /v1/ferrets/:ferretId/processes': (call: CallContext) => Promise<ApiResponse>;
-  readonly 'GET /v1/ferrets/:ferretId/processes/:processId/output': (call: CallContext) => Promise<ApiResponse>;
-  readonly 'POST /v1/ferrets/:ferretId/processes/:processId/stop': (call: CallContext) => Promise<ApiResponse>;
-  readonly 'POST /v1/ferrets/:ferretId/console/input': (call: CallContext) => Promise<ApiResponse>;
-  readonly 'GET /v1/ferrets/:ferretId/attach': (call: CallContext) => Promise<ApiResponse>;
-  readonly 'GET /v1/cgroups/config': (call: CallContext) => Promise<ApiResponse>;
-}
+type ProcessRoutes = ReturnType<typeof processRoutes> &
+  ReturnType<typeof consoleInputRoutes> &
+  ReturnType<typeof attachRoutes> &
+  ReturnType<typeof limitsRoutes>;
 
 /** What the tmux runner asks of the limits before it starts a pane (docs/ferret-limits.md). */
 interface LaunchLimits {
@@ -344,19 +340,16 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     },
   });
 
-  const handlers = processHandlers(processes, deps.ferrets);
   /** The doctor's `tmux-scope` row: the latest look at the terminal server, asked of nothing (a doctor report starts no move). */
   const scopeDoctor = async (): Promise<TmuxScopeFinding | undefined> =>
     tmuxScopeFinding((await serverPlacement)?.latest());
   return {
     scopeDoctor,
     routes: {
-      'GET /v1/ferrets/:ferretId/processes': handlers.list,
-      'GET /v1/ferrets/:ferretId/processes/:processId/output': handlers.output,
-      'POST /v1/ferrets/:ferretId/processes/:processId/stop': handlers.stop,
-      'POST /v1/ferrets/:ferretId/console/input': consoleInputHandler(console, deps.ferrets),
-      'GET /v1/ferrets/:ferretId/attach': attachHandler(attach, deps.ferrets),
-      'GET /v1/cgroups/config': limitsHandler({
+      ...processRoutes(processes, deps.ferrets),
+      ...consoleInputRoutes(console, deps.ferrets),
+      ...attachRoutes(attach, deps.ferrets),
+      ...limitsRoutes({
         view: async () => {
           const view = await (await built).service.view();
           return deps.limits === undefined
