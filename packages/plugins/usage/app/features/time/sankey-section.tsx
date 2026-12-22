@@ -8,7 +8,7 @@ import { Fold } from '@ferretry/app/ui';
 import { useMemo, useState } from 'react';
 import type { TimeKind } from '../../../contract/index.ts';
 import { FlameFilters } from './flame-filters.tsx';
-import { commandsPresent, type Filters } from './flame-model.ts';
+import { commandsPresent, type Filters, kindsWithOther } from './flame-model.ts';
 import { buildSankey, buildSankeyTree, type SankeyInput } from './sankey-model.ts';
 import { SankeyView, type SankeyLook } from './sankey-view.tsx';
 
@@ -84,11 +84,25 @@ function Body({
     return out;
   }, [cells]);
   const commands = useMemo(() => commandsPresent(cells), [cells]);
+  // the same words as the Filter above the picture: a command of a kind with an "other" cell is a floor
+  const floorKinds = useMemo(() => kindsWithOther(cells), [cells]);
+  const atLeast = useMemo(
+    () => new Set(cells.flatMap(row => (row.command !== undefined && floorKinds.has(row.kind) ? [row.command] : []))),
+    [cells, floorKinds],
+  );
   return (
     <>
       <SankeyView
         filters={
-          <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
+          <FlameFilters
+            atLeast={atLeast}
+            commandMs={commandMs}
+            commands={commands}
+            kindMs={kindMs}
+            left={left}
+            onChange={onLeft}
+            shortMayHold={floorKinds.size > 0}
+          />
         }
         graph={graph}
         look={look}
