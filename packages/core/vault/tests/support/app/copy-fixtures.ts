@@ -66,10 +66,11 @@ type Answer = unknown | ((init: { body?: unknown; params?: Record<string, string
 /** A client that answers each route from a script and records every call, so a test can say what was NOT sent. */
 export function scripted(
   routes: Record<string, Answer>,
-): VaultClient & { readonly calls: { route: string; body?: unknown }[] } {
+): VaultClient & { readonly calls: { route: string; body?: unknown }[]; readonly subscribe: () => () => void } {
   const calls: { route: string; body?: unknown }[] = [];
   return {
     calls,
+    subscribe: () => () => undefined,
     call: (async (route: string, init?: { body?: unknown; params?: Record<string, string> }) => {
       calls.push({ route, ...(init?.body === undefined ? {} : { body: init.body }) });
       const answer = routes[route];

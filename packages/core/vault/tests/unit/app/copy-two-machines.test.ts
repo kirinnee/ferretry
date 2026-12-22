@@ -14,7 +14,7 @@ import { testArrival, device as testDevice } from '@ferretry/kernel/testing';
 import { type DaemonIdentity, WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import { CopyRun } from '../../../app/features/copy/copy-run.ts';
 import type { VaultClient } from '../../../app/shell.tsx';
-import type { CloneSealer, SecretCloneAccounts, SecretImportResult } from '../../../contract/index.ts';
+import type { CloneSealer, SecretCloneAccounts } from '../../../contract/index.ts';
 import { secretRouteHandlers } from '../../../daemon/lib/runtime/mounts/secrets.ts';
 import { SecretExportService, SecretImportService } from '../../../daemon/lib/secrets/clone.ts';
 import { ChildEnvironments } from '../../../daemon/lib/secrets/child-environments.ts';
@@ -222,9 +222,15 @@ async function world(options: { targetAccounts?: FakeAccounts; flaky?: boolean }
   return { source, target, control, run, sourceAccounts };
 }
 
-const result = (state: { phase: string }): SecretImportResult => {
+/** What a finished copy answered, as plain names, so a test compares it with plain strings. */
+interface Answered {
+  readonly imported: string[];
+  readonly kept: string[];
+  readonly accounts?: { readonly imported: string[]; readonly skipped: { id: string; as: string; why: string }[] };
+}
+const result = (state: { phase: string }): Answered => {
   expect(state.phase).toBe('done');
-  return (state as unknown as { result: SecretImportResult }).result;
+  return (state as unknown as { result: Answered }).result;
 };
 
 describe('a copy between two real Vaults, through the panel’s own API code', () => {

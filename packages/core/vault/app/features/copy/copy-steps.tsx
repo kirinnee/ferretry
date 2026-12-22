@@ -44,7 +44,13 @@ export function StepHeading({ children }: { readonly children: ReactNode }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => ref.current?.focus(), []);
   return (
-    <h3 className="m-0 text-row font-semibold text-fg outline-none" data-copy-heading="" ref={ref} tabIndex={-1}>
+    <h3
+      className="m-0 text-row font-semibold text-fg"
+      data-copy-heading=""
+      ref={ref}
+      style={{ outline: 'none' }}
+      tabIndex={-1}
+    >
       {children}
     </h3>
   );
@@ -554,19 +560,24 @@ export function DoneStep({
   );
 }
 
+/** One line of the part-way facts: account titles as a person wrote them, secret names in the secret's own type. */
 function FactLine({
   label,
-  items,
+  accounts,
+  secrets,
   attr,
 }: {
   readonly label: string;
-  readonly items: readonly string[];
+  readonly accounts: readonly string[];
+  readonly secrets: readonly string[];
   readonly attr: string;
 }) {
-  if (items.length === 0) return null;
+  if (accounts.length === 0 && secrets.length === 0) return null;
   return (
     <li data-copy-fact={attr}>
-      <span className="font-medium">{label}:</span> <span className="mono">{names(items)}</span>
+      <span className="font-medium">{label}:</span> {accounts.length === 0 ? null : <span>{names(accounts)}</span>}
+      {accounts.length > 0 && secrets.length > 0 ? ', ' : null}
+      {secrets.length === 0 ? null : <span className="mono">{names(secrets)}</span>}
     </li>
   );
 }
@@ -600,16 +611,23 @@ export function PartwayStep({
           <p className="m-0 text-cell leading-base text-muted">On {machineName}:</p>
           <ul className="m-0 flex list-none flex-col gap-2 p-0 text-cell leading-base text-fg" data-copy-facts="">
             <FactLine
+              accounts={facts.accounts.filed.map(titleOf)}
               attr="copied"
-              items={[...facts.accounts.filed.map(titleOf), ...facts.secrets.held]}
               label="Copied"
+              secrets={facts.secrets.held}
             />
-            <FactLine attr="there" items={facts.accounts.skipped.map(one => titleOf(one.id))} label="Already there" />
-            <FactLine attr="not-copied" items={facts.secrets.notHeld} label="Not copied" />
             <FactLine
+              accounts={facts.accounts.skipped.map(one => titleOf(one.id))}
+              attr="there"
+              label="Already there"
+              secrets={[]}
+            />
+            <FactLine accounts={[]} attr="not-copied" label="Not copied" secrets={facts.secrets.notHeld} />
+            <FactLine
+              accounts={facts.accounts.notConfirmed.map(titleOf)}
               attr="not-sure"
-              items={[...facts.accounts.notConfirmed.map(titleOf), ...facts.secrets.notConfirmed]}
               label="Not sure"
+              secrets={facts.secrets.notConfirmed}
             />
           </ul>
           {accountsUnsure ? (
