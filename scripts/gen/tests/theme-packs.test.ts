@@ -386,7 +386,7 @@ describe('--check', () => {
     expect(staleFiles(root, before, true)).toEqual([]);
     writeFileSync(
       join(root, PACKS, 'palette/ink/palette.ts'),
-      data(palette('ink', { default: true, order: 1, light: { bg: '#fafafa' } })),
+      data(palette('ink', { default: true, baseline: true, order: 1, light: { bg: '#fafafa' } })),
     );
     mkdirSync(join(root, PACKS, 'palette/new'), { recursive: true });
     writeFileSync(join(root, PACKS, 'palette/new/palette.ts'), data(palette('new', { order: 20 })));
