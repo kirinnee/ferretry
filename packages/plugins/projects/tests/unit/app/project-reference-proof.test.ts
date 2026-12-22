@@ -87,7 +87,7 @@ describe('the project proof (conversation.reference-proof.project)', () => {
   });
 
   test('an archived project is proved as archived, so it links and says so', async () => {
-    const { proof } = setup([row(ID_A, 'Shelved', 'shelved', { archivedAt: '2026-12-10T00:00:00.000Z' })]);
+    const { proof } = setup([row(ID_A, 'Shelved', 'shelved', { archivedAt: '2026-12-10T00:00:00.000Z' as never })]);
     proof.watch({});
     await settle();
     expect(proof.prove('shelved', {})?.state).toBe('archived');

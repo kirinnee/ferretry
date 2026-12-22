@@ -376,6 +376,11 @@
 .md code a[data-fy-reference]:hover {
   text-decoration-color: currentColor;
 }
+/* An archived project still links, and says so: quieter, with a dashed underline (its tooltip says "archived"). */
+.md a[data-fy-reference-archived] {
+  opacity: 0.75;
+  text-decoration-style: dashed;
+}
 .md strong {
   font-weight: 650;
   color: var(--fg);

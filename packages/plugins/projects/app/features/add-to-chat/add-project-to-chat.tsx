@@ -17,7 +17,7 @@ export const NO_ADD_TO_CHAT = 'Adding to the chat needs Conversation on this mac
 export const NO_FERRET_TO_ADD_TO = 'No ferret is working in this project, so there is no message box to add it to.';
 
 /** The sentence for adding `reference` to `ferret`, from the hook's value (or its absence). */
-export const addProjectMessage = (hook: unknown, ferret: string, reference: string): string =>
+const addProjectMessage = (hook: unknown, ferret: string, reference: string): string =>
   CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_ADD_TO_CHAT_HOOK](hook)
     ? (hook as ConversationAddToChat).add(ferret, reference).message
     : NO_ADD_TO_CHAT;
@@ -62,7 +62,7 @@ export function AddProjectToChat({
     else add(only.id);
   };
   return (
-    <div className="fy-add-project" data-add-project-to-chat={project.id}>
+    <div className="fy-add-project relative" data-add-project-to-chat={project.id}>
       <button
         aria-controls={open ? listId : undefined}
         aria-expanded={open}
@@ -74,7 +74,12 @@ export function AddProjectToChat({
         <MessageSquarePlus size={14} aria-hidden="true" /> Add to chat
       </button>
       {open ? (
-        <ul className="m-0 grid list-none gap-xs p-0" id={listId} data-add-project-ferrets="">
+        // Under the button, over what follows it: a header or a card row never grows to hold the list.
+        <ul
+          className="kt-panel absolute left-0 top-full z-10 m-0 mt-xs grid min-w-full list-none gap-xs p-xs"
+          id={listId}
+          data-add-project-ferrets=""
+        >
           {working === null ? (
             <li className="text-meta text-muted">{read.failure === null ? 'Reading the ferrets…' : read.failure}</li>
           ) : working.length === 0 ? (

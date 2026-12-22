@@ -44,7 +44,7 @@ export function claimHandle(base: string, taken: ReadonlySet<string>): string {
 /** A project's handles: the current one and the old ones (newest first). */
 export interface ProjectHandles {
   readonly handle: string;
-  readonly aliases: readonly string[];
+  readonly aliases: string[];
 }
 
 /**
@@ -59,11 +59,11 @@ export function renameHandles(input: {
   readonly taken: ReadonlySet<string>;
 }): ProjectHandles {
   const base = projectHandleOf(input.name);
-  if (base === input.handle) return { handle: input.handle, aliases: input.aliases };
+  if (base === input.handle) return { handle: input.handle, aliases: [...input.aliases] };
   const own = new Set([input.handle, ...input.aliases]);
   const others = new Set([...input.taken].filter(each => !own.has(each)));
   const handle = claimHandle(base, others);
-  if (handle === input.handle) return { handle: input.handle, aliases: input.aliases };
+  if (handle === input.handle) return { handle: input.handle, aliases: [...input.aliases] };
   const aliases = [input.handle, ...input.aliases.filter(each => each !== handle && each !== input.handle)].slice(
     0,
     MAX_PROJECT_ALIASES,

@@ -19,6 +19,8 @@ export interface WorkSearchRequest {
   readonly open?: boolean;
   /** Also closed work older than the daemon's 30-day window. */
   readonly all?: boolean;
+  /** Only the cards filed in this project (its id); agenda items are not in a project and pass. */
+  readonly project?: string;
   readonly limit?: number;
 }
 
@@ -33,6 +35,7 @@ const searchQuery = (request: WorkSearchRequest): Record<string, string> => ({
   ...(request.kind === undefined ? {} : { kind: request.kind }),
   ...(request.open === true ? { open: 'true' } : {}),
   ...(request.all === true ? { all: 'true' } : {}),
+  ...(request.project === undefined ? {} : { project: request.project }),
   ...(request.limit === undefined ? {} : { limit: String(request.limit) }),
 });
 
