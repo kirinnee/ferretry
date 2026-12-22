@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser } from 'playwright-core';
 
 setDefaultTimeout(60_000);
@@ -73,7 +73,8 @@ const VARIANTS = [
 ] as const;
 const STATES = ['default', 'long', 'empty'] as const;
 
-for (const variant of VARIANTS)
+// Every state runs; the sample keeps phone-light and desktop-dark of the four variants (FY_VISUAL_GRID=full: all).
+for (const variant of cells(VARIANTS))
   for (const state of STATES)
     describe(`Settings › Sign-ins at ${variant.name}, ${state}`, () => {
       it('draws on the shared design system, fits the screen, and keeps its touch targets', async () => {
@@ -99,7 +100,7 @@ for (const variant of VARIANTS)
               ? '[data-sign-ins-list] , .fy-context-note, [data-settings="sign-ins"] p'
               : '[data-sign-in-row]',
           );
-          await page.waitForTimeout(300);
+          await settled(page);
           if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${variant.name}-${state}.png`) });
           const measured = await page.evaluate(() => {
             const root = document.querySelector<HTMLElement>('[data-settings="sign-ins"]');

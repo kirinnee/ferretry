@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 
@@ -85,38 +85,47 @@ const VIEWS = {
 } as const;
 
 describe('MCP sign-in: an address that is not the callback', () => {
-  for (const viewport of VIEWPORTS)
-    for (const theme of ['studio-light', 'studio-dark'] as const)
-      for (const [view, { pasted, says }] of Object.entries(VIEWS))
-        it(`${view} says whose page it is and what to do (${viewport.name}, ${theme})`, async () => {
-          const context = await browser.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            deviceScaleFactor: viewport.phone ? 2 : 1,
-            hasTouch: viewport.phone,
-            isMobile: viewport.phone,
-          });
-          const origin = server?.url.origin ?? '';
-          await context.route('**/*', async route =>
-            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-          );
-          const tab = await context.newPage();
-          try {
-            await tab.goto(`${origin}/?theme=${theme}&view=${view}`);
-            if (!view.startsWith('paste-way'))
-              await tab.locator('[data-mcp-sign-in-paste-disclosure] summary').click({ timeout: 8_000 });
-            await tab.locator('textarea[name="mcp-sign-in-address"]').fill(pasted);
-            await tab.locator('[data-mcp-sign-in-paste] button[type="submit"]').click();
-            const refusal = tab.locator('[data-mcp-sign-in-refusal]');
-            await refusal.waitFor({ state: 'visible', timeout: 8_000 });
-            expect((await refusal.innerText()).trim()).toBe(says);
-            expect(await tab.locator('body').innerText()).not.toContain(PASTED);
-            await refusal.scrollIntoViewIfNeeded();
-            await tab.waitForTimeout(300);
-            expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-${view}.png`), fullPage: true });
-          } finally {
-            await context.close();
-          }
+  // Every view runs; the width x theme grid is sampled (phone-light, desktop-dark) unless FY_VISUAL_GRID=full.
+  for (const { viewport, theme } of cells(
+    VIEWPORTS.flatMap(viewport =>
+      (['studio-light', 'studio-dark'] as const).map(theme => ({
+        viewport,
+        theme,
+        width: viewport.width,
+        scheme: theme === 'studio-dark' ? 'dark' : 'light',
+      })),
+    ),
+  ))
+    for (const [view, { pasted, says }] of Object.entries(VIEWS))
+      it(`${view} says whose page it is and what to do (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
         });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&view=${view}`);
+          if (!view.startsWith('paste-way'))
+            await tab.locator('[data-mcp-sign-in-paste-disclosure] summary').click({ timeout: 8_000 });
+          await tab.locator('textarea[name="mcp-sign-in-address"]').fill(pasted);
+          await tab.locator('[data-mcp-sign-in-paste] button[type="submit"]').click();
+          const refusal = tab.locator('[data-mcp-sign-in-refusal]');
+          await refusal.waitFor({ state: 'visible', timeout: 8_000 });
+          expect((await refusal.innerText()).trim()).toBe(says);
+          expect(await tab.locator('body').innerText()).not.toContain(PASTED);
+          await refusal.scrollIntoViewIfNeeded();
+          await settled(tab);
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-${view}.png`), fullPage: true });
+        } finally {
+          await context.close();
+        }
+      });
 });

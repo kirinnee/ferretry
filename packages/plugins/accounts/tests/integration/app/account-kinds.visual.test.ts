@@ -17,7 +17,14 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { describeRoundMisses, roundSafeMisses, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import {
+  cells,
+  describeRoundMisses,
+  roundSafeMisses,
+  sceneBuilder,
+  settled,
+  sharedChromium,
+} from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
@@ -73,102 +80,106 @@ const HIGHEST_ROUNDING = [
   '--radius-tab',
   '--radius-input',
 ];
+/** The roundest look first: the default run samples phone-light and desktop-dark (FY_VISUAL_GRID=full: every cell). */
 const LOOKS = [
-  { name: 'studio', style: 'studio', palette: 'studio', highest: false },
   { name: 'studio-highest', style: 'studio', palette: 'studio', highest: true },
   { name: 'genz', style: 'genz', palette: 'vaporwave', highest: false },
+  { name: 'studio', style: 'studio', palette: 'studio', highest: false },
 ] as const;
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
   { name: '1280', width: 1_280, height: 900, phone: false },
 ] as const;
 
-for (const look of LOOKS)
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      describe(`the accounts list and kinds: ${look.name} ${viewport.name} ${scheme}`, () => {
-        for (const state of ['list', 'archived', 'api-key', 'codes-replace', 'archived-page'] as const)
-          it(state, async () => {
-            const context = await browser.newContext({
-              viewport: { width: viewport.width, height: viewport.height },
-              deviceScaleFactor: viewport.phone ? 2 : 1,
-              hasTouch: viewport.phone,
-              isMobile: viewport.phone,
-              colorScheme: scheme,
-              reducedMotion: 'reduce',
+const GRID = LOOKS.flatMap(look =>
+  VIEWPORTS.flatMap(viewport =>
+    (['light', 'dark'] as const).map(scheme => ({ look, viewport, scheme, width: viewport.width })),
+  ),
+);
+
+for (const { look, viewport, scheme } of cells(GRID, { sample: ['look'] }))
+  describe(`the accounts list and kinds: ${look.name} ${viewport.name} ${scheme}`, () => {
+    for (const state of ['list', 'archived', 'api-key', 'codes-replace', 'archived-page'] as const)
+      it(state, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
+        });
+        try {
+          const origin = server?.url.origin ?? '';
+          await context.route('**/*', async route =>
+            new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+          );
+          const page = await context.newPage();
+          await page.goto(`${origin}/?theme=${look.palette}-${scheme}`);
+          await page.evaluate(
+            ({ style, highest, tokens }) => {
+              document.documentElement.setAttribute('data-style', style);
+              if (highest)
+                for (const token of tokens) document.documentElement.style.setProperty(token, 'var(--radius-round)');
+            },
+            { style: look.style, highest: look.highest, tokens: HIGHEST_ROUNDING },
+          );
+          await page.waitForSelector('[data-accounts-row]');
+          await page.evaluate(async () => await document.fonts.ready);
+          const open = async (row: string) => await page.locator(`[data-accounts-row="${row}"] button`).click();
+          if (state === 'list') {
+            expect(await page.locator('[data-accounts-row]').count()).toBe(5);
+            expect(await page.locator('[data-accounts-star]').count()).toBe(1);
+          }
+          if (state === 'archived' || state === 'archived-page')
+            await page.locator('[data-context-chip="archived"]').click();
+          if (state === 'archived') expect(await page.locator('[data-accounts-row]').count()).toBe(1);
+          if (state === 'api-key') {
+            await open('OPENAI');
+            await page.waitForSelector('[data-accounts-kind-panel="api-key"]');
+            expect(await page.locator('[data-accounts-hidden]').count()).toBeGreaterThan(0);
+          }
+          if (state === 'codes-replace') {
+            await open('BACKUP');
+            await page.locator('[data-accounts-codes-box]').fill('fresh-1111\nfresh-2222');
+            await page.locator('[data-accounts-codes-replace]').click();
+            expect(await page.locator('[data-accounts-replace-warning]').textContent()).toContain(
+              'forgets which ones you already used',
+            );
+          }
+          if (state === 'archived-page') {
+            await open('OLD');
+            await page.waitForSelector('[data-accounts-archived-note]');
+            expect(await page.locator('[data-accounts-switch]').count()).toBe(0);
+          }
+          await settled(page);
+          if (shotsDir !== '') {
+            // The whole page in one frame: grow the viewport to it, so nothing below the fold is left unpainted.
+            const tall = await page.evaluate(() => document.documentElement.scrollHeight);
+            await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, tall) });
+            // Walk down the page once, so anything the browser paints lazily is painted before the frame.
+            await page.evaluate(async () => {
+              for (let y = 0; y < document.documentElement.scrollHeight; y += 400) {
+                window.scrollTo(0, y);
+                await new Promise(resolve => setTimeout(resolve, 30));
+              }
+              window.scrollTo(0, 0);
             });
-            try {
-              const origin = server?.url.origin ?? '';
-              await context.route('**/*', async route =>
-                new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-              );
-              const page = await context.newPage();
-              await page.goto(`${origin}/?theme=${look.palette}-${scheme}`);
-              await page.evaluate(
-                ({ style, highest, tokens }) => {
-                  document.documentElement.setAttribute('data-style', style);
-                  if (highest)
-                    for (const token of tokens)
-                      document.documentElement.style.setProperty(token, 'var(--radius-round)');
-                },
-                { style: look.style, highest: look.highest, tokens: HIGHEST_ROUNDING },
-              );
-              await page.waitForSelector('[data-accounts-row]');
-              await page.evaluate(async () => await document.fonts.ready);
-              const open = async (row: string) => await page.locator(`[data-accounts-row="${row}"] button`).click();
-              if (state === 'list') {
-                expect(await page.locator('[data-accounts-row]').count()).toBe(5);
-                expect(await page.locator('[data-accounts-star]').count()).toBe(1);
-              }
-              if (state === 'archived' || state === 'archived-page')
-                await page.locator('[data-context-chip="archived"]').click();
-              if (state === 'archived') expect(await page.locator('[data-accounts-row]').count()).toBe(1);
-              if (state === 'api-key') {
-                await open('OPENAI');
-                await page.waitForSelector('[data-accounts-kind-panel="api-key"]');
-                expect(await page.locator('[data-accounts-hidden]').count()).toBeGreaterThan(0);
-              }
-              if (state === 'codes-replace') {
-                await open('BACKUP');
-                await page.locator('[data-accounts-codes-box]').fill('fresh-1111\nfresh-2222');
-                await page.locator('[data-accounts-codes-replace]').click();
-                expect(await page.locator('[data-accounts-replace-warning]').textContent()).toContain(
-                  'forgets which ones you already used',
-                );
-              }
-              if (state === 'archived-page') {
-                await open('OLD');
-                await page.waitForSelector('[data-accounts-archived-note]');
-                expect(await page.locator('[data-accounts-switch]').count()).toBe(0);
-              }
-              await page.waitForTimeout(300);
-              if (shotsDir !== '') {
-                // The whole page in one frame: grow the viewport to it, so nothing below the fold is left unpainted.
-                const tall = await page.evaluate(() => document.documentElement.scrollHeight);
-                await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, tall) });
-                // Walk down the page once, so anything the browser paints lazily is painted before the frame.
-                await page.evaluate(async () => {
-                  for (let y = 0; y < document.documentElement.scrollHeight; y += 400) {
-                    window.scrollTo(0, y);
-                    await new Promise(resolve => setTimeout(resolve, 30));
-                  }
-                  window.scrollTo(0, 0);
-                });
-                await page.waitForTimeout(100);
-              }
-              if (shotsDir !== '')
-                await page.screenshot({
-                  path: join(shotsDir, `${look.name}-${viewport.name}-${scheme}-${state}.png`),
-                  fullPage: true,
-                });
-              const misses = await roundSafeMisses(page);
-              expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
-              const overflow = await page.evaluate(
-                () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              );
-              expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
-            } finally {
-              await context.close();
-            }
-          });
+            await settled(page);
+          }
+          if (shotsDir !== '')
+            await page.screenshot({
+              path: join(shotsDir, `${look.name}-${viewport.name}-${scheme}-${state}.png`),
+              fullPage: true,
+            });
+          const misses = await roundSafeMisses(page);
+          expect(misses, `\n${describeRoundMisses(misses)}`).toEqual([]);
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(overflow, 'the page never scrolls sideways').toBeLessThanOrEqual(0);
+        } finally {
+          await context.close();
+        }
       });
+  });

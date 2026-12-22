@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, settled, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(90_000);
 
@@ -66,6 +66,15 @@ type Viewport = (typeof VIEWPORTS)[number];
 
 /** The default style, and the one whose corners are rounded the most (panels 24 px, controls pills). */
 const STYLES = ['studio', 'neumorphism'] as const;
+/** Neumorphism (the roundest) first: the default run samples phone-light and desktop-dark, the first look that matches. */
+const GRID = [...STYLES]
+  .reverse()
+  .flatMap(style =>
+    VIEWPORTS.flatMap(viewport =>
+      (['light', 'dark'] as const).map(scheme => ({ viewport, scheme, style, width: viewport.width })),
+    ),
+  );
+const CELLS = cells(GRID, { sample: ['style'] });
 const STATES = ['off', 'on', 'tunnel', 'pending', 'apps'] as const;
 
 const open = async (
@@ -108,7 +117,7 @@ const open = async (
   await page.evaluate(async () => {
     await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined)));
   });
-  await page.waitForTimeout(250);
+  await settled(page);
   return { page, problems, close: async () => await context.close() };
 };
 
@@ -118,7 +127,7 @@ const shoot = async (page: Page, viewport: Viewport, scheme: string, style: stri
     () => document.querySelector('[data-settings="connector"]')?.getBoundingClientRect().bottom ?? 0,
   );
   await page.setViewportSize({ width: viewport.width, height: Math.max(viewport.height, Math.ceil(content) + 80) });
-  await page.waitForTimeout(150);
+  await settled(page);
   await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${style}-${name}.png`), fullPage: true });
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
 };
@@ -220,89 +229,80 @@ const overflowing = async (page: Page): Promise<readonly string[]> =>
   });
 
 describe('Settings › Claude connector, in the real settings shell', () => {
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      for (const style of STYLES)
-        for (const state of STATES)
-          it(`${state}: nothing sticks out and no content meets a rounded corner (${viewport.name}, ${scheme}, ${style})`, async () => {
-            const { page, problems, close } = await open(viewport, scheme, style, state);
-            try {
-              expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-              expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
-              expect(
-                await cornerViolations(page, '[data-settings="connector"]'),
-                'content meets a rounded corner',
-              ).toEqual([]);
-              expect(problems).toEqual([]);
-              // The switch is the first control: its name and the state it is in are said, and it is a 44 px target.
-              const control = page.locator('[data-settings="connector"] [role="switch"]');
-              expect(await control.getAttribute('aria-checked')).toBe(state === 'off' ? 'false' : 'true');
-              const box = await control.boundingBox();
-              expect(box?.width ?? 0).toBeGreaterThanOrEqual(43.5);
-              expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
-              if (state === 'pending') {
-                expect(await page.locator('[data-connector-match-code]').innerText()).toBe('K7Q-2MF');
-                for (const name of ['approve', 'deny']) {
-                  const button = await page.locator(`[data-connector-${name}]`).boundingBox();
-                  expect(button?.height ?? 0, `${name} is a 44 px target`).toBeGreaterThanOrEqual(43.5);
-                }
-              }
-              if (state === 'on')
-                expect(await page.locator('[data-connector-url]').innerText()).toBe('https://ferretry.example/mcp');
-              await shoot(page, viewport, scheme, style, state);
-            } finally {
-              await close();
+  for (const { viewport, scheme, style } of CELLS)
+    for (const state of STATES)
+      it(`${state}: nothing sticks out and no content meets a rounded corner (${viewport.name}, ${scheme}, ${style})`, async () => {
+        const { page, problems, close } = await open(viewport, scheme, style, state);
+        try {
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          expect(await overflowing(page), 'nothing sticks out of the panel').toEqual([]);
+          expect(await cornerViolations(page, '[data-settings="connector"]'), 'content meets a rounded corner').toEqual(
+            [],
+          );
+          expect(problems).toEqual([]);
+          // The switch is the first control: its name and the state it is in are said, and it is a 44 px target.
+          const control = page.locator('[data-settings="connector"] [role="switch"]');
+          expect(await control.getAttribute('aria-checked')).toBe(state === 'off' ? 'false' : 'true');
+          const box = await control.boundingBox();
+          expect(box?.width ?? 0).toBeGreaterThanOrEqual(43.5);
+          expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+          if (state === 'pending') {
+            expect(await page.locator('[data-connector-match-code]').innerText()).toBe('K7Q-2MF');
+            for (const name of ['approve', 'deny']) {
+              const button = await page.locator(`[data-connector-${name}]`).boundingBox();
+              expect(button?.height ?? 0, `${name} is a 44 px target`).toBeGreaterThanOrEqual(43.5);
             }
-          });
-
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      for (const style of STYLES)
-        it(`the revoke dialog keeps its words off its corners (${viewport.name}, ${scheme}, ${style})`, async () => {
-          const { page, problems, close } = await open(viewport, scheme, style, 'apps');
-          try {
-            await page.click('[data-connector-revoke="cg_abcde23456"]');
-            await page.waitForSelector('[role="dialog"]');
-            await page.waitForTimeout(300);
-            expect(await page.locator('[role="dialog"]').innerText()).toContain('stops working on its very next call');
-            expect(await cornerViolations(page, '[role="dialog"]'), 'dialog content meets a rounded corner').toEqual(
-              [],
-            );
-            const panel = await page.locator('[role="dialog"]').boundingBox();
-            expect((panel?.x ?? -1) >= 0 && (panel?.x ?? 0) + (panel?.width ?? 0) <= viewport.width).toBe(true);
-            expect(problems).toEqual([]);
-            if (shotsDir !== '')
-              await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${style}-revoke.png`) });
-          } finally {
-            await close();
           }
-        });
+          if (state === 'on')
+            expect(await page.locator('[data-connector-url]').innerText()).toBe('https://ferretry.example/mcp');
+          await shoot(page, viewport, scheme, style, state);
+        } finally {
+          await close();
+        }
+      });
+
+  for (const { viewport, scheme, style } of CELLS)
+    it(`the revoke dialog keeps its words off its corners (${viewport.name}, ${scheme}, ${style})`, async () => {
+      const { page, problems, close } = await open(viewport, scheme, style, 'apps');
+      try {
+        await page.click('[data-connector-revoke="cg_abcde23456"]');
+        await page.waitForSelector('[role="dialog"]');
+        await settled(page);
+        expect(await page.locator('[role="dialog"]').innerText()).toContain('stops working on its very next call');
+        expect(await cornerViolations(page, '[role="dialog"]'), 'dialog content meets a rounded corner').toEqual([]);
+        const panel = await page.locator('[role="dialog"]').boundingBox();
+        expect((panel?.x ?? -1) >= 0 && (panel?.x ?? 0) + (panel?.width ?? 0) <= viewport.width).toBe(true);
+        expect(problems).toEqual([]);
+        if (shotsDir !== '')
+          await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${style}-revoke.png`) });
+      } finally {
+        await close();
+      }
+    });
 
   // A daemon built BEFORE the connector existed lists no connector, so the shell's inventory gate blocks the tab before the
   // tab can ask the daemon anything. The shell's own line must then say what is true and what to run.
-  for (const viewport of VIEWPORTS)
-    for (const scheme of ['light', 'dark'] as const)
-      for (const style of STYLES)
-        it(`a daemon older than the connector says to update it, with the command (${viewport.name}, ${scheme}, ${style})`, async () => {
-          const { page, problems, close } = await open(viewport, scheme, style, 'predates', '', '.fy-shell-line');
-          try {
-            const line = page.locator('.fy-shell-line').first();
-            const said = await line.innerText();
-            expect(said).toContain('older than this app');
-            expect(said).toContain('fy update');
-            expect(said).not.toContain('not available to this device');
-            expect(await page.locator('[data-settings="connector"]').count(), 'the gate stays shut').toBe(0);
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            const box = await line.boundingBox();
-            expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width).toBe(true);
-            expect(await cornerViolations(page, '.fy-shell-line'), 'the line meets a rounded corner').toEqual([]);
-            expect(problems).toEqual([]);
-            if (shotsDir !== '')
-              await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${style}-predates.png`) });
-          } finally {
-            await close();
-          }
-        });
+  for (const { viewport, scheme, style } of CELLS)
+    it(`a daemon older than the connector says to update it, with the command (${viewport.name}, ${scheme}, ${style})`, async () => {
+      const { page, problems, close } = await open(viewport, scheme, style, 'predates', '', '.fy-shell-line');
+      try {
+        const line = page.locator('.fy-shell-line').first();
+        const said = await line.innerText();
+        expect(said).toContain('older than this app');
+        expect(said).toContain('fy update');
+        expect(said).not.toContain('not available to this device');
+        expect(await page.locator('[data-settings="connector"]').count(), 'the gate stays shut').toBe(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        const box = await line.boundingBox();
+        expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width).toBe(true);
+        expect(await cornerViolations(page, '.fy-shell-line'), 'the line meets a rounded corner').toEqual([]);
+        expect(problems).toEqual([]);
+        if (shotsDir !== '')
+          await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${style}-predates.png`) });
+      } finally {
+        await close();
+      }
+    });
 
   it('the corner probe really sees content that meets a rounded corner (so a pass means something)', async () => {
     const { page, close } = await open(VIEWPORTS[1], 'light', 'studio', 'off');

@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 import type { Browser, Page } from 'playwright-core';
 
 setDefaultTimeout(60_000);
@@ -76,6 +76,19 @@ const VIEWPORTS = [
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
 type Viewport = (typeof VIEWPORTS)[number];
+/** The default run samples phone-light and desktop-dark; FY_VISUAL_GRID=full runs every width x theme. */
+const SAMPLED = cells(
+  VIEWPORTS.flatMap(viewport =>
+    THEMES.map(theme => ({
+      viewport,
+      theme,
+      width: viewport.width,
+      scheme: theme === 'studio-dark' ? 'dark' : 'light',
+    })),
+  ),
+);
+const VIEWPORTS_RUN = VIEWPORTS.filter(viewport => SAMPLED.some(cell => cell.viewport === viewport));
+const themesFor = (viewport: Viewport) => SAMPLED.filter(cell => cell.viewport === viewport).map(cell => cell.theme);
 
 const open = async (
   viewport: Viewport,
@@ -120,8 +133,8 @@ const FAKE_ADDRESS = 'http://localhost:1455/auth/callback?code=FAKE-CALLBACK-COD
 const FAKE_SECRET = 'FAKE-CALLBACK-CODE-7f3a91';
 
 describe('the add panel, mounted as a page mounts it (registered panel, subject harness:codex / harness:claude)', () => {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of themesFor(viewport)) {
       for (const [scene, name, other] of [
         ['codex-add', 'Codex', /claude/iu],
         ['claude-add', 'Claude Code', /codex/iu],
@@ -205,8 +218,8 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
     ['codex-add', 'Codex', 'OPENAI_', /ANTHROPIC_|claude/iu, 'codex'],
     ['claude-add', 'Claude Code', 'ANTHROPIC_', /OPENAI_|codex/iu, 'claude-code'],
   ] as const) {
-    for (const viewport of VIEWPORTS) {
-      for (const theme of THEMES) {
+    for (const viewport of VIEWPORTS_RUN) {
+      for (const theme of themesFor(viewport)) {
         it(`${scene}: a SHARED provider (OpenRouter) shows and sends only ${name}'s half, in the tile, the form and the request (${viewport.name}, ${theme})`, async () => {
           const { tab, problems, close } = await open(viewport, theme, scene);
           try {
@@ -271,8 +284,8 @@ describe('the add panel, mounted as a page mounts it (registered panel, subject 
     }
   }
 
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of themesFor(viewport)) {
       it(`Settings › Logins (no subject) keeps its full chooser and provider grid (${viewport.name}, ${theme})`, async () => {
         const { tab, problems, close } = await open(viewport, theme, 'settings-add');
         try {
@@ -325,8 +338,8 @@ describe('Codex: a link is the default, and the device code stays a way back', (
     }
   });
 
-  for (const viewport of VIEWPORTS) {
-    for (const theme of THEMES) {
+  for (const viewport of VIEWPORTS_RUN) {
+    for (const theme of themesFor(viewport)) {
       it(`a made login auto-starts with a link; when that FAILS, a device code is offered and its request is sent (${viewport.name}, ${theme})`, async () => {
         const { tab, problems, close } = await open(viewport, theme, 'codex-made');
         try {
@@ -482,8 +495,8 @@ const atTime = async (tab: Page, ms: number) =>
 
 describe('a waiting sign-in shows what to do instead of explaining it', () => {
   for (const { scene, host, kind } of SCENES) {
-    for (const viewport of VIEWPORTS) {
-      for (const theme of THEMES) {
+    for (const viewport of VIEWPORTS_RUN) {
+      for (const theme of themesFor(viewport)) {
         it(`${scene}: four frames, once; the picture is before the paste field (${viewport.name}, ${theme})`, async () => {
           const { tab, problems, close } = await open(viewport, theme, scene);
           try {
@@ -623,8 +636,8 @@ describe('a waiting sign-in shows what to do instead of explaining it', () => {
   });
 
   for (const { scene, host, kind } of SCENES) {
-    for (const viewport of VIEWPORTS) {
-      for (const theme of THEMES) {
+    for (const viewport of VIEWPORTS_RUN) {
+      for (const theme of themesFor(viewport)) {
         it(`${scene}: under reduced motion the four frames are four stills and nothing moves (${viewport.name}, ${theme})`, async () => {
           const { tab, close } = await open(viewport, theme, scene, 'reduce');
           try {
