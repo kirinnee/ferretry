@@ -471,9 +471,13 @@ test('the workflow has no Full-CI cover left: the gate sets the 2 h window and r
   expect(readFileSync(SCRIPT, 'utf8')).not.toMatch(/full_ci_cover|covered_kind|check-runs/u);
 });
 
-test('int-after.yaml has no schedule: GitHub fires it only from the default branch, so the lane lead dispatches the morning run', () => {
+test('int-after.yaml schedules the night at 3 AM Pacific (inert until the file is on main) and Full Counts never runs on a push', () => {
   const root = join(import.meta.dir, '..', '..', '.github', 'workflows');
-  expect(/\n {2}schedule:/u.test(readFileSync(join(root, 'int-after.yaml'), 'utf8'))).toBe(false);
+  const workflow = readFileSync(join(root, 'int-after.yaml'), 'utf8');
+  expect(workflow).toMatch(/\n {2}schedule:\n {4}- cron: '0 11 \* \* \*'/u);
+  const full = workflow.slice(workflow.indexOf('\n  full-counts:'), workflow.indexOf('\n  int:'));
+  expect(full).toContain("github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'");
+  expect(full).not.toContain("'push'");
 });
 
 test('gate: a gated dispatch is skipped when a run has a green or still-going full set from the last 2 hours, and names it', () => {
