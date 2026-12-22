@@ -376,6 +376,21 @@ describe('the cache', () => {
     expect(estimatedTimeBytes(full)).toBeGreaterThan(2 * JSON.stringify(full.spans).length);
   });
 
+  test('the cache estimate grows with the cells of the exact sum, at least 600 bytes a cell', () => {
+    const none = emptyTime();
+    const many = emptyTime();
+    for (let n = 0; n < 100; n += 1)
+      many.breakdown.set(`k${String(n)}`, {
+        kind: 'command',
+        waiting: false,
+        tool: 'Edit',
+        target: `f${String(n)}`,
+        ms: 1,
+        count: 1,
+      });
+    expect(estimatedTimeBytes(many) - estimatedTimeBytes(none)).toBeGreaterThanOrEqual(100 * 600);
+  });
+
   test('folds nothing it was not given', () => {
     const state = emptyTime();
     foldTime(state, []);
