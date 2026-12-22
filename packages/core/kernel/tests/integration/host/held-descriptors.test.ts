@@ -129,6 +129,11 @@ try {
     const empty = sealedMemory(new Uint8Array(0));
     expect(readFileSync(`/proc/self/fd/${empty.fd}`).length).toBe(0);
     await empty.close();
+    // A memory file's number is ours alone (no file handle owns it): one that is already gone is what close() wanted.
+    const gone = sealedMemory(new Uint8Array(0));
+    closeSync(gone.fd);
+    await gone.close();
+    await gone.close();
   });
 });
 
