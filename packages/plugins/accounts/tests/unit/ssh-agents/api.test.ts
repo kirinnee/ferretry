@@ -1,7 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import type { ChildHandle, SpawnResult } from '@ferretry/kernel/contract';
 import type { SshAgentPolicy } from '../../../contract/ssh-agents.ts';
 import { type FolderClaims, sshAgentsFor } from '../../../daemon/lib/ssh-agents/api.ts';
@@ -158,28 +155,14 @@ describe('the loan of the supervisor (SshAgentsPort), built for one borrower', (
   });
 });
 
+// The key is made in process, with no program: that the real ssh-keygen reads it back is
+// tests/integration/daemon/ssh-agents-real.test.ts.
 describe('a fresh ed25519 key', () => {
-  const have = spawnSync('which', ['ssh-keygen'], { stdio: 'ignore' }).status === 0;
-
   test('the public line, the fingerprint and the private text agree', () => {
     const made = generateEd25519('label');
     expect(made.publicKey).toMatch(/^ssh-ed25519 [A-Za-z0-9+/]+={0,2} label$/u);
     expect(made.fingerprint).toMatch(/^SHA256:[A-Za-z0-9+/]{43}$/u);
     expect(made.privateKey.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----\n')).toBe(true);
     expect(generateEd25519('label').publicKey).not.toBe(made.publicKey);
-  });
-
-  test.skipIf(!have)('ssh-keygen reads the private half and prints the same public key and fingerprint', () => {
-    const made = generateEd25519('label');
-    const dir = mkdtempSync(`${tmpdir()}/ga-key-`);
-    try {
-      writeFileSync(`${dir}/k`, made.privateKey, { mode: 0o600 });
-      const pub = spawnSync('ssh-keygen', ['-y', '-f', `${dir}/k`], { encoding: 'utf8' }).stdout.trim();
-      expect(pub).toBe(made.publicKey);
-      const print = spawnSync('ssh-keygen', ['-l', '-f', `${dir}/k`], { encoding: 'utf8' }).stdout;
-      expect(print).toContain(made.fingerprint);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });

@@ -325,6 +325,24 @@ describe('the browsers daemon half', () => {
     should(drivings).deepEqual([{ ferret: 'f1', page: 'p1', change: 'driving' }]);
   });
 
+  it("should publish PageChanged updated when Chrome says a page's title, address or icon moved, carrying none of them", async () => {
+    // Arrange
+    const world = await built();
+    host = world.host;
+    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
+    const updates = () =>
+      host?.published
+        .filter(entry => entry.event === 'browsers.page-changed')
+        .map(entry => entry.payload as { change: string; page: string; ferret: string })
+        .filter(change => change.change === 'updated');
+
+    // Act
+    world.tabs.chromeChange('p1', { title: 'MDN Web Docs' });
+
+    // Assert
+    should(updates()).deepEqual([{ ferret: 'f1', page: 'p1', change: 'updated' }]);
+  });
+
   it('should publish PageChanged closed when a ferret closes its page, and for every page its session ends with', async () => {
     // Arrange
     const world = await built();

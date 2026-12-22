@@ -47,7 +47,7 @@ const COMMON: readonly FakeStep[] = [
   { plugin: 'onboarding', id: 'agents', title: 'Which AI tools should your ferrets use?', order: 2, group: 'AI tools' },
   { plugin: 'onboarding', id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in' },
   { plugin: 'onboarding', id: 'name', title: 'Name this machine', order: 5, group: 'This machine', asked: false },
-  { plugin: 'onboarding', id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', asked: false },
+  { plugin: 'onboarding', id: 'permissions', title: 'How much may ferrets do alone?', order: 6, group: 'This machine' },
   {
     plugin: 'onboarding',
     id: 'appearance',

@@ -8,9 +8,19 @@ import { harness } from './sweep-harness.ts';
 
 const SINCE_ISO = InstantSchema.parse('2026-12-21T18:42:00.000Z');
 const SINCE = Date.parse(SINCE_ISO);
-const after: ConnectivityPorts['after'] = (ms, action) => {
-  const timer = setTimeout(action, ms);
-  return () => clearTimeout(timer);
+/** The deadline timers, held until a test says the 250 ms have passed: nothing here waits in real time. */
+const armed: { readonly action: () => void; cancelled: boolean }[] = [];
+const after: ConnectivityPorts['after'] = (_ms, action) => {
+  const timer = { action, cancelled: false };
+  armed.push(timer);
+  return () => {
+    timer.cancelled = true;
+  };
+};
+/** Lets the deadline pass: runs every timer still armed, after a few turns of the loop so the caller has armed its own. */
+const deadlinePasses = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+  for (const timer of armed.splice(0)) if (!timer.cancelled) timer.action();
 };
 
 describe('the network status reads history without probing', () => {
@@ -59,14 +69,12 @@ describe('the network status reads history without probing', () => {
         },
       },
     });
-    const deadline = Promise.withResolvers<'status did not respond'>();
-    const timer = setTimeout(() => deadline.resolve('status did not respond'), 1_000);
+    Object.assign(subject.ports, { after });
     try {
       const first = subject.service.status();
       const second = subject.service.status();
-      const statuses = await Promise.race([Promise.all([first, second]), deadline.promise]);
-      expect(statuses).not.toBe('status did not respond');
-      if (typeof statuses === 'string') return;
+      await deadlinePasses();
+      const statuses = await Promise.all([first, second]);
       for (const status of statuses) {
         expect(status).not.toHaveProperty('network');
         expect(toWireStatus(WardenStatusViewSchema.parse(status))).not.toHaveProperty('network');
@@ -76,7 +84,6 @@ describe('the network status reads history without probing', () => {
       expect(reads).toBe(1);
       expect(probes).toBe(0);
     } finally {
-      clearTimeout(timer);
       held.resolve([{ since: SINCE }]);
     }
     // Finishing the old read permits a new read rather than caching an unknown answer forever.
@@ -95,7 +102,9 @@ describe('the network status reads history without probing', () => {
       },
     };
     try {
-      expect(await networkStatus(store, after)).toEqual({});
+      const first = networkStatus(store, after);
+      await deadlinePasses();
+      expect(await first).toEqual({});
       expect(await networkStatus(store, after)).toEqual({});
       expect(reads).toBe(1);
     } finally {
