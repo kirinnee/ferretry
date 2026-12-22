@@ -228,7 +228,6 @@
         "packages/plugins/logins/tests/integration/app/logins-settings.visual.test.ts",
         "packages/plugins/mcp/tests/integration/app/mcp-screens.visual.test.ts",
         "packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts",
-        "packages/plugins/onboarding/tests/integration/app/sign-in-step.visual.test.ts",
         "packages/plugins/projects/tests/integration/app/create-project.visual.test.ts",
         "packages/plugins/projects/tests/integration/app/go-to-file.visual.test.ts",
         "packages/plugins/projects/tests/integration/app/project-page.visual.test.ts",

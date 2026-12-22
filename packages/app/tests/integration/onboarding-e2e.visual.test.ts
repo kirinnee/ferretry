@@ -414,6 +414,13 @@ describe('the first run, end to end', () => {
         );
         await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
+        // Both tools end Ready: no row offers a way to sign in any more, Next is open, nothing scrolls sideways.
+        expect(await tab.locator('[data-sign-in-way]').count(), 'Ready rows offer no way to sign in').toBe(0);
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is open').toBe(false);
+        expect(
+          await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+          'Sign in: no sideways scroll',
+        ).toBeLessThanOrEqual(0);
         await tab.waitForFunction(() => document.querySelector('[data-step-next] .fy-spinner') === null);
         await settled(tab);
         await next(tab, 'onboarding.permissions');

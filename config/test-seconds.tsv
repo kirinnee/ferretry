@@ -7266,7 +7266,6 @@ int	16.1	packages/plugins/onboarding/tests/integration/app/living-background.vis
 int	5.2	packages/plugins/onboarding/tests/integration/app/mcp-step.visual.test.ts
 int	1.1	packages/plugins/onboarding/tests/integration/app/setup-finished.visual.test.ts
 int	5.0	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts
-int	2.2	packages/plugins/onboarding/tests/integration/app/sign-in-step.visual.test.ts
 int	3.7	packages/plugins/onboarding/tests/integration/app/stepper.visual.test.ts
 int	0.0	packages/plugins/onboarding/tests/integration/onboarding-host.test.ts
 int	0.1	packages/plugins/opencode/tests/integration/session-store.test.ts
