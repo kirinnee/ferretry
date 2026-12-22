@@ -1,6 +1,5 @@
 import { beforeAll, describe, it, setDefaultTimeout } from 'bun:test';
-import type { BrowserContext } from 'playwright-core';
-import { sharedChromium, visualScene } from '../support/browser/index.ts';
+import { sharedChromium, settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(180_000);
 const scene = new URL('./fixtures/project-setup-scene.tsx', import.meta.url).pathname;
@@ -11,55 +10,30 @@ beforeAll(() => {
   origin = sceneHost.origin();
 });
 
-const URLX = () => `${origin}/d/${MACHINE}/onboarding/setup?phase=daemon&journey=add-daemon`;
-const variants: { name: string; apply: (c: BrowserContext) => Promise<void> }[] = [
-  { name: 'none', apply: async () => {} },
-  {
-    name: 'route-all(current)',
-    apply: async c => {
-      await c.route('**/*', async route =>
-        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
-      );
-    },
-  },
-  {
-    name: 'route-regex-foreign-only',
-    apply: async c => {
-      const escaped = origin.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-      await c.route(new RegExp(`^(?!${escaped}(?:/|$))`), async route => await route.abort());
-    },
-  },
-];
-
-describe('route cost', () => {
-  it('compares', async () => {
+describe('dom', () => {
+  it('dumps', async () => {
     const browser = await sharedChromium();
-    for (const round of [0, 1, 2]) {
-      for (const v of variants) {
-        const context = await browser.newContext({
-          viewport: { width: 390, height: 844 },
-          isMobile: true,
-          hasTouch: true,
-        });
-        await v.apply(context);
-        const tab = await context.newPage();
-        let foreign = 0;
-        tab.on('requestfailed', r => {
-          if (!r.url().startsWith(origin)) foreign += 1;
-        });
-        const t0 = performance.now();
-        await tab.goto(URLX());
-        const ms = Math.round(performance.now() - t0);
-        const t1 = performance.now();
-        await tab.reload();
-        const ms2 = Math.round(performance.now() - t1);
-        const nav = await tab.evaluate(() => {
-          const n = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
-          return Math.round(n.domContentLoadedEventEnd);
-        });
-        console.error(`ROUTE round=${round} ${v.name} goto=${ms}ms reload=${ms2}ms dcl(reload)=${nav}`);
-        await context.close();
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    for (const path of ['/', `/d/${MACHINE}/settings`]) {
+      const tab = await context.newPage();
+      const t0 = performance.now();
+      await tab.goto(`${origin}${path}`);
+      const marks: string[] = [];
+      for (let i = 0; i < 40; i += 1) {
+        const info = await tab.evaluate(
+          () =>
+            `${location.pathname} attrs=${[...new Set([...document.querySelectorAll('*')].flatMap(e => e.getAttributeNames()).filter(n => n.startsWith('data-')))].slice(0, 25).join(',')} h=${document.querySelector('h1,h2')?.textContent ?? ''} n=${document.querySelectorAll('*').length}`,
+        );
+        marks.push(`${Math.round(performance.now() - t0)}ms ${info}`);
+        if (i > 3 && marks.at(-1)?.split(' ').slice(1).join(' ') === marks.at(-2)?.split(' ').slice(1).join(' ')) break;
+        await tab.waitForTimeout(100);
       }
+      await settled(tab);
+      console.error(
+        `DOM ${path}\n  ${marks.join('\n  ')}\n  settled -> ${await tab.evaluate(() => location.pathname)}`,
+      );
+      await tab.close();
     }
+    await context.close();
   });
 });
