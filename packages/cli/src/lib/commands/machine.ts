@@ -310,9 +310,24 @@ export async function setAgentControl(deps: MachineDeps, value: readonly string[
   }
   const result = await deps.gateway.setAgentControl(field, on);
   if (result === 'held') {
-    // Nobody can say from the file alone whether the switch is still on (its text is the waiting one, never what is in
-    // effect), so no state is guessed: nothing has changed yet.
-    deps.out.warn(`Nothing has changed yet. ${heldSaveInTerminal({ file: LIMITS_FILE, binary: deps.binaryName })}`);
+    // Whether the switch is still where it was is not in the file (its text is the waiting one, never what is in effect):
+    // the daemon says which key paths wait (`pending.keys`). The switch's own key among them means what is in effect
+    // is NOT what was asked, so it STILL stands as it was; without the list (an older daemon, a file that does not check)
+    // nobody knows, and nothing is guessed.
+    const waiting = await deps.gateway.waitingKeys(LIMITS_FILE).catch(() => undefined);
+    const stands =
+      waiting === undefined
+        ? 'Nothing has changed yet.'
+        : waiting.keys.includes(`agentControl.${field}`)
+          ? `${kind} is STILL ${on ? 'OFF' : 'ON'} for agents.`
+          : `${kind} was already ${state} for agents; something else in ${LIMITS_FILE} waits.`;
+    deps.out.warn(
+      `${stands} ${heldSaveInTerminal({
+        file: LIMITS_FILE,
+        binary: deps.binaryName,
+        ...(waiting === undefined ? {} : { keys: waiting.keys, keysMore: waiting.more }),
+      })}`,
+    );
     // A save that is not in effect is not a success: a script that turned a switch off must not think it did.
     deps.out.setExitCode(EXIT.failure);
   } else

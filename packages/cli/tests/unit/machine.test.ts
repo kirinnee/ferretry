@@ -99,6 +99,7 @@ function fakeGateway(
     review?: CloneReview;
     outcome?: AccountChangeOutcome;
     installOutcomes?: unknown[];
+    waiting?: { keys: string[]; more: number };
   } = {},
 ) {
   const calls: Calls = { staged: [], applied: [], installs: [], shown: [], reviews: [], forgotten: [] };
@@ -133,6 +134,7 @@ function fakeGateway(
       return source === 'known';
     },
     setAgentControl: async () => 'applied',
+    waitingKeys: async () => options.waiting,
   };
   return { gateway, calls };
 }
@@ -337,8 +339,8 @@ describe('fy machine set (V-0316)', () => {
 
   it('V-0316 sets one agent-control switch where it lives, says when it is held, and a dry run writes nothing', async () => {
     const set: [string, boolean][] = [];
-    const made = (result: 'applied' | 'held') => {
-      const { gateway } = fakeGateway();
+    const made = (result: 'applied' | 'held', waiting?: { keys: string[]; more: number }) => {
+      const { gateway } = fakeGateway({ ...(waiting === undefined ? {} : { waiting }) });
       const { deps, text, out } = depsOf({
         ...gateway,
         setAgentControl: async (field, on) => {
@@ -367,6 +369,24 @@ describe('fy machine set (V-0316)', () => {
     await setAgentControl(kill.deps, ['terminals', 'off'], false);
     should(kill.text()).containEql('Nothing has changed yet.').and.not.containEql('STILL');
     should(kill.out.exitCode).equal(1);
+    // The daemon names the waiting key paths (never a value): the switch's own key in the list means it STILL stands as it was.
+    const still = made('held', { keys: ['agentControl.terminals', 'agentControl.files'], more: 0 });
+    await setAgentControl(still.deps, ['terminals', 'off'], false);
+    should(still.text())
+      .containEql('terminals is STILL ON for agents.')
+      .and.containEql('(agentControl.terminals, agentControl.files)')
+      .and.containEql('fy config confirm limits.yaml');
+    should(still.out.exitCode).equal(1);
+    // The key is NOT in the list: it was off already, and something else waits.
+    const already = made('held', { keys: ['agentControl.files'], more: 2 });
+    await setAgentControl(already.deps, ['terminals', 'off'], false);
+    should(already.text())
+      .containEql('terminals was already off for agents; something else in limits.yaml waits.')
+      .and.containEql('agentControl.files')
+      .and.not.containEql('STILL');
+    should(already.out.exitCode).equal(1);
+    set.length = 0;
+    set.push(['terminals', false], ['ferretrySettings', true], ['terminals', false]);
     const dry = made('applied');
     await setAgentControl(dry.deps, ['scripts', 'on'], true);
     should(set).deepEqual([
@@ -1298,6 +1318,26 @@ describe('the machine gateway sets "What agents may control" in limits.yaml, not
       .gateway.setAgentControl('files', false)
       .catch(error => (refused = error));
     should(String(refused)).containEql('limits.yaml has a problem');
+  });
+});
+
+describe('the machine gateway reads which keys wait, from the daemon, never from the file text', () => {
+  const statusOf = (pending: unknown[]) =>
+    new ClientMachineGateway(NO_KERNEL, { call: async () => ({ files: [], issues: [], pending }) } as never);
+
+  it('names the key paths of the file that waits, and how many more', async () => {
+    const gateway = statusOf([
+      { path: 'plugins.yaml', etag: 'x', changes: ['a'], keys: ['simple'] },
+      { path: 'limits.yaml', etag: 'y', changes: ['b'], keys: ['agentControl.files'], keysMore: 3 },
+    ]);
+    should(await gateway.waitingKeys('limits.yaml')).deepEqual({ keys: ['agentControl.files'], more: 3 });
+  });
+
+  it('an older daemon that sends no list, or a file that is not waiting, gives nothing (never an empty list)', async () => {
+    should(await statusOf([{ path: 'limits.yaml', etag: 'y', changes: ['b'] }]).waitingKeys('limits.yaml')).equal(
+      undefined,
+    );
+    should(await statusOf([]).waitingKeys('limits.yaml')).equal(undefined);
   });
 });
 

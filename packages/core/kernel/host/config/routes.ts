@@ -11,11 +11,9 @@
  *
  * `noStore` on all four: every answer is a statement about now.
  */
-import { readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import type { Admission, ConfigAct, ConfigAccessVerdict } from '../../contract/bound.ts';
 import { parseBody } from '../../contract/body.ts';
-import { changedKeyPaths } from '../../contract/config-waiting.ts';
 import { ApiError, errorResponse, headerValue, jsonResponse, queryValue } from '../../contract/http.ts';
 import type { ConfigFileIssue, ConfigFilesWriter, ConfigTarget } from '../../contract/ports.ts';
 import type { RouteHandler } from '../../contract/route.ts';
@@ -23,6 +21,7 @@ import { currentActor, currentStanding } from '../call-scope.ts';
 import { countProblems } from './check.ts';
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
+import { waitingKeys } from './waiting-keys.ts';
 import { hiddenValueIssues, shownConfigText, withheldComment, withheldIssue } from './shown-text.ts';
 
 /** The largest configuration file read or written over the wire (today's `CONFIG_FILE_MAX_BYTES`). */
@@ -193,8 +192,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
         case 'written':
           return jsonResponse({ path: request.path, etag: outcome.etag, outcome: 'applied' });
         case 'held': {
-          // WHERE the waiting text differs from what is in effect: key paths only, never a value (`changedKeyPaths`).
-          const keys = await waitingKeyPaths(writerOrFail(), target);
+          // WHERE the waiting text differs from what is in effect: key paths only, never a value (`waitingKeys`).
           return jsonResponse({
             path: request.path,
             etag: outcome.etag,
@@ -203,7 +201,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
               path: request.path,
               etag: outcome.etag,
               changes: [...outcome.sentences],
-              ...(keys.length === 0 ? {} : { keys }),
+              ...(await waitingKeys(writerOrFail(), target)),
             },
           });
         }
@@ -297,12 +295,4 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       return jsonResponse({ path: request.path, confirmed });
     },
   };
-}
-
-/** The key paths where the file's waiting text differs from the version in effect; none when either cannot be read. */
-async function waitingKeyPaths(writer: ConfigFilesWriter, target: ConfigTarget): Promise<readonly string[]> {
-  const read = await writer.read(target);
-  if (read === undefined || read.text === undefined || read.written === undefined) return [];
-  const waiting = readConfigText(read.text);
-  return waiting.ok ? changedKeyPaths(read.written, waiting.read.value) : [];
 }

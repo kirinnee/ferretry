@@ -44,6 +44,11 @@ export interface IMachineGateway {
    * holds no copy, so a `machine.settings` change would be refused). `held`: saved, but a widening waits for the owner.
    */
   setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
+  /**
+   * The key paths a file's waiting change would change (`pending.keys` of `GET /v1/config/status`): paths only, never a
+   * value. `undefined` when the daemon does not say (an older one), the file does not check, or nothing waits.
+   */
+  waitingKeys(path: string): Promise<{ readonly keys: readonly string[]; readonly more: number } | undefined>;
   /** Agenda mode for new ferrets as `agenda.yaml` says now (the Agenda plugin's file); `null` when it does not parse. */
   agendaMode(): Promise<boolean | null>;
   /** Sets agenda mode where it lives, `agendaMode` in `agenda.yaml`. Never a loosening, so it applies at once. */
