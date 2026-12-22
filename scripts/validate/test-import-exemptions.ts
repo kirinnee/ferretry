@@ -11,6 +11,7 @@ import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
+import { tailBrokenIdExemption } from './tail-broken-id-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
 import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
@@ -315,6 +316,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => kiroLoginExemption(edge), // Kiro's launch SIT login
   ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
   ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
+  ({ edge }) => tailBrokenIdExemption(edge), // A broken transcript id through the real Claude translator, runtime and log writer
   ({ edge }) => tailFenceExemption(edge), // The Tail host fences its own harness homes with the kernel's pinner
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half

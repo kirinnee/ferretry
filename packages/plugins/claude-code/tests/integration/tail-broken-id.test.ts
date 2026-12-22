@@ -6,7 +6,6 @@
 import { expect, test } from 'bun:test';
 import type { SendProof } from '@ferretry/core-ferrets/contract';
 import { createTailRuntime } from '../../../../core/ferrets/daemon/lib/tail/runtime.ts';
-import { BROKEN_ID_PREFIX } from '../../../../core/ferrets/daemon/lib/tail/record-id.ts';
 import { createTailLogWriter } from '../../../../core/ferrets/daemon/lib/tail-log/writer.ts';
 import { literalMasker } from '../../../../core/ferrets/tests/unit/daemon/tail/masking.ts';
 import { clock, ferret, logRows, sqliteDouble } from '../../../../core/ferrets/tests/unit/daemon/tail-log/support.ts';
@@ -68,7 +67,7 @@ test('one broken id: one row, one proof with the ORIGINAL key, and an ordinary f
       value: { stored: 1, proofs: 1 },
     });
     expect(rowsOf(db, 'oak')).toHaveLength(1);
-    expect(rowsOf(db, 'oak')[0]?.startsWith(BROKEN_ID_PREFIX)).toBe(true);
+    expect(rowsOf(db, 'oak')[0]?.startsWith('wf-u16:')).toBe(true);
     expect(oak.heard).toHaveLength(1);
     expect(oak.heard[0]?.key).toBe(broken);
     expect(oak.heard[0]?.recordId.isWellFormed()).toBe(true);

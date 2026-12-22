@@ -1,12 +1,13 @@
 /** Real SQLite: a line the log cannot store becomes ONE gap in its place, and the ferret goes on (never a retry for ever). */
 import { expect, test } from 'bun:test';
+import type { UnifiedRecord } from '../../../contract/index.ts';
 import { createTailRuntime } from '../../../daemon/lib/tail/runtime.ts';
 import { ids, subject, user } from '../../unit/daemon/tail/receipt-support.ts';
 
-const poisoned = { ...user(9), text: 'POISON' };
+const poisoned: UnifiedRecord = { ...user(9), text: 'POISON' };
 
 test('an unstorable line is ONE gap row, the next ordinary line is stored, and a restart adds neither a row nor a second gap', async () => {
-  let records = [poisoned];
+  let records: UnifiedRecord[] = [poisoned];
   const rig = subject(() => ({ records, proofs: [] }));
   rig.lose.poison = 'POISON';
   const input = { input: { source: 'protocol' as const, events: [] } };
