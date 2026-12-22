@@ -62,7 +62,7 @@ describe('the daemon tokens in the built daemon', () => {
 });
 
 describe('config writes in the built daemon', () => {
-  test('R-0224 G111 PATCH /v1/security at the machine writes the security block through the kernel writer, member unlock kept', async () => {
+  test('R-0224 G111 PATCH /v1/security at the machine writes only the setting that changed through the kernel writer', async () => {
     const built = boot({ secrets: seeded, config: DEFAULT_GATE_CONFIG });
     await built.jobs.get('gate.tokens')?.();
     const response = await dispatch(built, 'PATCH /v1/security', { bearer: ADMIN, body: { unlockValidityHours: 4 } });
@@ -70,24 +70,24 @@ describe('config writes in the built daemon', () => {
     expect(built.configWrites).toHaveLength(1);
     const [write] = built.configWrites;
     expect(write?.target.plugin).toBe('gate');
-    expect(write?.edit).toEqual({
-      patch: { security: { ...DEFAULT_GATE_CONFIG.security, unlockValidityHours: 4 } },
-    });
-    // The route already decided this caller may make the change: the writer is told so, never asked to hold it.
-    expect(write?.options).toEqual({ confirmedLoosening: true });
+    expect(write?.edit).toEqual({ patch: { security: { unlockValidityHours: 4 } }, within: ['security'] });
+    // A smaller number loosens nothing, so the writer is given no yes to say.
+    expect(write?.options).toEqual({ refuseIfHeld: true });
     // The change lines go to the grant journal; `security.changed` is the kernel's one record of the call, not the handler's.
     expect(built.folder.raw(GrantAuditFile)).toContain('security.unlockValidityHours=');
     expect(built.folder.raw(AuditLogFile)).toBeUndefined();
     expect(built.folder.raw(AuditKeptFile)).toBeUndefined();
   });
 
-  test('R-0221 G123 PATCH /v1/grants writes the grants block, then records the change in the grant history', async () => {
+  test('R-0221 G123 PATCH /v1/grants writes only the axis that changed, then records the change in the grant history', async () => {
     const built = boot({ secrets: seeded, config: DEFAULT_GATE_CONFIG });
     await built.jobs.get('gate.tokens')?.();
     const response = await dispatch(built, 'PATCH /v1/grants', { bearer: ADMIN, body: { fleet: { use: false } } });
     expect(response.status).toBe(200);
     expect(built.configWrites[0]?.edit).toEqual({
-      patch: { grants: { ...DEFAULT_GATE_CONFIG.grants, fleet: { ...DEFAULT_GATE_CONFIG.grants.fleet, use: false } } },
+      patch: { grants: { fleet: { use: false } } },
+      within: ['grants'],
+      deep: true,
     });
     expect(built.folder.raw(GrantAuditFile)).toContain('fleet.use=off');
   });
@@ -149,8 +149,14 @@ describe('config writes in the built daemon', () => {
     const response = await dispatch(built, 'PATCH /v1/security', { bearer: ADMIN, body: { unlockOnOpen: false } });
     expect(response.status).toBe(200);
     expect(built.configWrites).toHaveLength(1);
-    // Applied, not held: the route decided this caller may loosen, and the writer was told so.
-    expect(built.configWrites[0]?.options).toEqual({ confirmedLoosening: true });
+    // Applied, not held: the yes the writer is given covers that one setting and nothing else.
+    const options = built.configWrites[0]?.options as {
+      refuseIfHeld?: boolean;
+      judge?: (s: readonly string[]) => boolean;
+    };
+    expect(options.refuseIfHeld).toBe(true);
+    expect(options.judge?.(['security unlockOnOpen loosened from true to false'])).toBe(true);
+    expect(options.judge?.(['security idleExpiryDays loosened from 10 to 20'])).toBe(false);
     expect(built.half.provides.gate.policy()?.security.unlockOnOpen).toBe(false);
     expect(openBus().outcome).toBe('admitted');
   });
