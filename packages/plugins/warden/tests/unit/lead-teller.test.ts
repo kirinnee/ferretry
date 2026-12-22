@@ -259,23 +259,150 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
-  it('should tell a survivor of a stop as a plain notice that is not tracked to resolution, and carry no sender', async () => {
-    // Arrange
-    const h = harness([view({ id: 'child', status: 'running' })]);
+  describe('a survivor of a stop is for the lead only', () => {
+    const survivor = (why: Extract<LeadCause, { kind: 'stop_unfinished' }>['why']): LeadCause => ({
+      kind: 'stop_unfinished',
+      why,
+    });
+    const failed = survivor({ code: 'failed', reason: 'the harness is unavailable' });
+
+    it('should never reach the owner when nobody leads the ferret: it stays pending, not tracked to resolution, with no sender', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', status: 'running' })]);
+
+      // Act
+      const outcome = await h.tell(request({ cause: failed, causeKey: 'child@survivor' }));
+
+      // Assert
+      should(outcome).equal('unsent');
+      should(h.notes).have.length(0);
+      const record = Object.values(h.stored())[0];
+      should(record?.pending).equal(true);
+      should(record?.payload?.anomalyKind).equal('lead_stop_unfinished');
+      should(record?.payload?.unresolved).equal(false);
+      should(record?.payload).not.have.property('from');
+    });
+
+    it('should never reach the owner when the live lead refuses the notice', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss' })], {
+        nudgeFails: true,
+      });
+
+      // Act
+      const outcome = await h.tell(request({ cause: failed, causeKey: 'child@survivor' }));
+
+      // Assert
+      should(outcome).equal('unsent');
+      should(h.notes).have.length(0);
+      should(Object.values(h.stored())[0]?.pending).equal(true);
+    });
+
+    for (const why of [
+      { code: 'held', reason: 'someone is on it' },
+      { code: 'survived', reason: 'its pane is still open', ended: false },
+    ] as const)
+      it(`should keep a ${why.code} stop for the lead alone, never the owner's agenda`, async () => {
+        // Arrange
+        const h = harness([view({ id: 'child', status: 'running' })]);
+
+        // Act
+        await h.teller.tell(request({ cause: survivor(why), causeKey: `child@${why.code}` }));
+
+        // Assert
+        should(h.notes).have.length(0);
+      });
+  });
+
+  describe('a survivor of a stop goes only while the Warden is on, read as the last step before the mailbox call', () => {
     const survivor: LeadCause = {
       kind: 'stop_unfinished',
       why: { code: 'failed', reason: 'the harness is unavailable' },
     };
+    const withLead = () => [view({ id: 'child', parent: 'boss', status: 'running' }), view({ id: 'boss' })];
 
-    // Act
-    const outcome = await h.tell(request({ cause: survivor, causeKey: 'child@survivor' }));
+    it('should deliver it when the Warden is on', async () => {
+      // Arrange
+      const h = harness(withLead());
+      h.ports.wardenOn = async () => true;
 
-    // Assert
-    should(outcome).equal('owner');
-    const record = Object.values(h.stored())[0]?.payload;
-    should(record?.anomalyKind).equal('lead_stop_unfinished');
-    should(record?.unresolved).equal(false);
-    should(record).not.have.property('from');
+      // Act
+      const outcome = await h.tell(request({ cause: survivor, causeKey: 'child@s' }));
+
+      // Assert
+      should(outcome).equal('lead');
+      should(h.nudges).have.length(1);
+    });
+
+    it('should leave the row pending and send nothing while the Warden is off at planning', async () => {
+      // Arrange
+      const h = harness(withLead());
+      h.ports.wardenOn = async () => false;
+
+      // Act
+      await h.teller.tell(request({ cause: survivor, causeKey: 'child@s' }));
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.nudges).have.length(0);
+      should(h.notes).have.length(0);
+      should(Object.values(h.stored())[0]?.pending).equal(true);
+    });
+
+    it('should send nothing when the Warden is switched off while the notice is being masked, and keep the row pending with no try spent', async () => {
+      // Arrange
+      let on = true;
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>(resolve => (release = resolve));
+      let paused = false;
+      let seen = 0;
+      let hold: () => void = () => undefined;
+      const reached = new Promise<void>(resolve => (hold = resolve));
+      const h = harness(withLead(), {
+        // The notice text itself is masked inside the delivery, after the row was persisted and before the mailbox call.
+        mask: async text => {
+          if (text.includes('Warden notice')) seen += 1;
+          if (!paused && seen === 2) {
+            paused = true;
+            hold();
+            await gate;
+          }
+          return text;
+        },
+      });
+      h.ports.wardenOn = async () => on;
+
+      // Act
+      const told = h.tell(request({ cause: survivor, causeKey: 'child@s' }));
+      await reached;
+      on = false;
+      release();
+      await told;
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.nudges).have.length(0);
+      should(h.notes).have.length(0);
+      const record = Object.values(h.stored())[0];
+      should(record?.pending).equal(true);
+      should(record).not.have.property('tries');
+    });
+
+    it('should deliver the waiting row once the Warden is on again', async () => {
+      // Arrange
+      let on = false;
+      const h = harness(withLead());
+      h.ports.wardenOn = async () => on;
+      await h.teller.tell(request({ cause: survivor, causeKey: 'child@s' }));
+
+      // Act
+      on = true;
+      h.advance(10 * 60_000);
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.nudges).have.length(1);
+    });
   });
 
   describe('a standing prompt is for the lead only', () => {

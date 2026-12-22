@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { fixedClock } from '@ferretry/kernel/testing';
 import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import {
   approvalMark,
@@ -552,6 +553,7 @@ describe('the version before keeps running until the new one has built', () => {
     const run = async () =>
       await runToolCommand(
         {
+          clock: fixedClock(),
           packages: w.packages,
           installs: w.installs,
           programs: {

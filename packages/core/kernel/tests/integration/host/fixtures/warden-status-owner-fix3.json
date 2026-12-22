@@ -40,6 +40,7 @@
         "failover": true,
         "stop": false,
         "closeLeftovers": true,
+        "cleanUpWorktrees": false,
         "kill": true
       },
       "jevActs": {
@@ -209,6 +210,7 @@
         "failover": true,
         "stop": false,
         "closeLeftovers": true,
+        "cleanUpWorktrees": false,
         "kill": true
       },
       "jevActs": {

@@ -161,6 +161,47 @@ describe('the tab close menu', () => {
       await view.unmount();
     }
   });
+  it('names a file with unsaved changes in the same one question, in its own sentence', async () => {
+    const calls: unknown[] = [];
+    const tabs: readonly PhoneTab[] = [...TABS, { key: 'x:d', label: 'a.ts', status: 'unsaved' }];
+    const view = await mount(
+      <SideTabRow
+        rowId="r"
+        tabs={tabs}
+        active="chat"
+        onSelect={() => {}}
+        onClose={async () => {}}
+        onCloseMany={async (keys, asked) => {
+          calls.push([keys, [...asked]]);
+          return [];
+        }}
+        choices={[]}
+        onChoose={() => {}}
+      />,
+    );
+    try {
+      await interact(() =>
+        chip(view.container, 'x:b').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
+      );
+      await interact(() => rowNamed('Close all').click());
+      expect(document.querySelector('[data-close-many-unsaved]')?.textContent).toContain(
+        'This tab has unsaved changes: a.ts',
+      );
+      expect(document.querySelector('[data-close-many-words]')?.textContent).toContain(
+        '1 of these 4 tabs is still working: dev',
+      );
+      await interact(() => must(document.querySelector<HTMLElement>('[data-close-many="all"]'), 'all').click());
+      // The one yes covers the unsaved tab too, so its own panel does not ask again.
+      expect(calls).toEqual([
+        [
+          ['x:a', 'x:d', 'x:b', 'x:c'],
+          ['x:a', 'x:d'],
+        ],
+      ]);
+    } finally {
+      await view.unmount();
+    }
+  });
   it('says above and below on the vertical rail, and draws no edge arrows on a row that fits', async () => {
     const view = await mount(row([], { orientation: 'vertical' }));
     try {

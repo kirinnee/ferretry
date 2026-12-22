@@ -134,6 +134,30 @@ const isCodexBookkeeping = (itemType: string, payload: Record<string, unknown>):
   (itemType === 'additional_tools' && Array.isArray(payload.tools)) ||
   (itemType === 'configuration_update' && transcriptObject(payload.reasoning) !== undefined);
 
+/** What stands where Codex sealed the words one of its sub-agents sent another: they exist, and nobody but Codex can read them. */
+const SEALED_WORDS = '[encrypted by Codex]';
+
+/**
+ * The words of one message between Codex's own sub-agents: its readable header (what kind, which task, who sent it) and its payload,
+ * or {@link SEALED_WORDS} in the payload's place. `undefined` when a block is of a kind this does not know, or none holds a word.
+ */
+function codexAgentMessage(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const parts: string[] = [];
+  for (const value of content) {
+    const block = transcriptObject(value);
+    const words =
+      block?.type === 'input_text'
+        ? block.text
+        : block?.type === 'encrypted_content'
+          ? block.encrypted_content
+          : undefined;
+    if (typeof words !== 'string') return undefined;
+    if (words.trim() !== '') parts.push(block?.type === 'encrypted_content' ? SEALED_WORDS : words.trimEnd());
+  }
+  return parts.length === 0 ? undefined : parts.join('\n');
+}
+
 function codexToolFailed(payload: Record<string, unknown>): boolean {
   const status = transcriptString(payload.status)?.toLowerCase();
   return (
@@ -576,6 +600,15 @@ export class CodexTranscriptParser implements TranscriptParser {
         });
       }
       return { events, issues, recognized: true };
+    }
+
+    if (itemType === 'agent_message') {
+      const text = codexAgentMessage(payload.content);
+      // Said to or by another agent, never by the person nor as this agent's answer: `developer`, which every reader of either skips.
+      if (text !== undefined) {
+        events.push({ ...codexMetadata(record, payload, 'developer', context), kind: 'message', text });
+        return { events, issues, recognized: true };
+      }
     }
 
     if (isCodexToolCall(itemType)) {

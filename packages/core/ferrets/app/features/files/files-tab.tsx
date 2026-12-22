@@ -25,12 +25,16 @@ import {
   PanelSlot,
   useFerretWorkspace,
   useOptionalRouter,
+  useReportUnsaved,
   useWorkspaceInstanceList,
   useWorkspaceInstances,
 } from '@ferretry/app';
 import { FILES_SEARCH_SLOT, type FilesSearchSlotProps, isOpenablePath } from '@ferretry/core-ferrets/contract';
 import { useLayoutMode } from '@ferretry/app/ui';
 import { daemonOfRoute } from '../header/header-paths.ts';
+import { draftsFor } from './file-drafts.ts';
+import { hasUnsaved } from './file-edit-model.ts';
+import { useDiscardAsk } from './file-edit-panel.tsx';
 import { useFileInstanceSurface } from './file-instance-surface.tsx';
 import { FileTree } from './file-tree.tsx';
 import { fsApi, useFsProbe } from './files-api.ts';
@@ -184,6 +188,28 @@ export const FilesTab = ({
     [workspaceOwner],
   );
 
+  // What was typed and not saved lives beyond this pane (`file-drafts.ts`); the pane only reads it.
+  const drafts = useMemo(() => draftsFor(scope), [scope]);
+  const draftSnapshot = useSyncExternalStore(drafts.subscribe, drafts.snapshot, drafts.snapshot);
+  const discardAsk = useDiscardAsk();
+  const unsavedPaths = useMemo(
+    () => [...draftSnapshot.drafts].filter(([, state]) => hasUnsaved(state)).map(([path]) => path),
+    [draftSnapshot],
+  );
+  // The app's own guard asks before the navigations that go through it (a link to another page). The ones that do not (the
+  // ferret list, the browser's Back) cannot lose the text either: drafts live in page memory, not in this workspace, and the
+  // tabs of unsaved drafts are opened again below when this ferret's files are shown again.
+  useReportUnsaved(unsavedPaths.length > 0);
+  // A file with text nobody saved always has its tab: coming back to this ferret (after another ferret, Back or a remount)
+  // opens the tabs of its drafts again, so the text is one press away and the close question still guards it.
+  useEffect(() => {
+    if (!stateMatchesScope || hostOwnsTabs) return;
+    setTabs(current => {
+      const missing = unsavedPaths.filter(path => !current.some(tab => tab.path === path));
+      return missing.length === 0 ? current : [...current, ...missing.map(path => ({ path, view: 'normal' as const }))];
+    });
+  }, [hostOwnsTabs, stateMatchesScope, unsavedPaths]);
+
   const closeFile = useCallback(
     (path: string) => {
       const index = tabs.findIndex(tab => tab.path === path);
@@ -196,13 +222,34 @@ export const FilesTab = ({
     },
     [tabs],
   );
+  /**
+   * Closing a file tab: a file with unsaved text asks first (Discard / Keep editing) unless the host's one shared question
+   * already did (`asked`), and answers `false` to keep the tab. A close that goes ahead drops the draft with the tab.
+   */
+  const requestClose = useCallback(
+    async (path: string, asked = false): Promise<boolean> => {
+      // A save in flight lands whatever is answered: wait for its answer, then ask about what is really unsaved.
+      await drafts.whenSettled(path);
+      const draft = drafts.get(path);
+      if (draft !== undefined && hasUnsaved(draft) && !asked && !(await discardAsk.ask([path]))) return false;
+      drafts.drop(path);
+      closeFile(path);
+      return true;
+    },
+    [closeFile, discardAsk.ask, drafts],
+  );
   const tabLabels = useMemo(() => fileTabLabels(tabs.map(tab => tab.path)), [tabs]);
   const workspace = useWorkspaceInstanceList(
     'ferrets.files',
-    tabs.map(tab => ({ id: tab.path, label: tabLabels.get(tab.path) ?? tab.path })),
+    tabs.map(tab => ({
+      id: tab.path,
+      label: tabLabels.get(tab.path) ?? tab.path,
+      // Its own mark, not the working spinner: text that is typed and not on disk.
+      ...(unsavedPaths.includes(tab.path) ? { status: 'unsaved' as const } : {}),
+    })),
     {
       select: setActivePath,
-      close: closeFile,
+      close: (id, options) => requestClose(id, options?.asked === true),
     },
   );
   const workspaceActive = useSyncExternalStore(
@@ -265,6 +312,8 @@ export const FilesTab = ({
       workspaceActions?.showPanel('files');
       setActivePath(null);
     },
+    drafts,
+    discardAsk,
     onViewChange: setActiveView,
     onClearSelection: clearActiveSelection,
     focusRequest,
@@ -310,7 +359,12 @@ export const FilesTab = ({
   ) : null;
   const strip =
     workspace === null && !hostOwnsTabs && tabs.length > 0 ? (
-      <OpenFileTabs tabs={tabs} activePath={activePath} onActivate={setActivePath} onClose={closeFile} />
+      <OpenFileTabs
+        tabs={tabs}
+        activePath={activePath}
+        onActivate={setActivePath}
+        onClose={path => void requestClose(path)}
+      />
     ) : null;
 
   return (
@@ -370,6 +424,7 @@ export const FilesTab = ({
 
       {/* The host's strip is the ONE strip when it owns the opens (#35). */}
       {strip}
+      {discardAsk.element}
 
       {/* Directly above the content it is about, and OUTSIDE the scroller: the
           reading position is part of what a reload preserves. */}

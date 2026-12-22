@@ -19,7 +19,7 @@ import type { BrowserAction, BrowserActionResult, BrowserStatus } from '../../co
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from '../lib/scope.ts';
-import { fetchRemoteBrowserStatus, runRemoteBrowserAction } from '../lib/remote-browser.ts';
+import { fetchRemoteBrowserStatus, refusedByBrowser, runRemoteBrowserAction } from '../lib/remote-browser.ts';
 
 export const REMOTE_BROWSER_POLL_MS = 2_500;
 
@@ -67,6 +67,11 @@ export interface RemoteBrowserModel {
   /** The last answer was the daemon asking for this device's passkey: the browser's state is unknown, not stopped. */
   readonly needsPasskey: boolean;
   readonly runAction: (action: BrowserAction) => void;
+  /**
+   * Has a live picture that stopped started again, for everybody who watches the page. `true` when it is being asked for: a picture, or
+   * the word that it stopped again, comes over the display. `false` when the ask itself did not get there; `error` says why.
+   */
+  readonly reloadPicture: () => Promise<boolean>;
   readonly refresh: () => void;
   readonly reportError: (message: string) => void;
   readonly clearError: () => void;
@@ -152,7 +157,7 @@ export function useRemoteBrowser({
   }, [commit, daemon, fail, scope, transport]);
 
   const perform = useCallback(
-    (action: BrowserAction): Promise<boolean> => {
+    (action: BrowserAction, stillAsked: (caught: unknown) => boolean = () => false): Promise<boolean> => {
       const generation = ++generationRef.current;
       // The mutation counter is reset to 0 on every re-scope AND every re-pair,
       // and thereafter belongs to the new pairing. An old connection's late
@@ -171,6 +176,7 @@ export function useRemoteBrowser({
           return generation === generationRef.current && result.status.state === 'running';
         })
         .catch((caught: unknown) => {
+          if (stillAsked(caught)) return true;
           fail(generation, caught);
           return false;
         })
@@ -189,6 +195,15 @@ export function useRemoteBrowser({
     [perform],
   );
 
+  // The size the page already has: a resize is what starts the page's picture again, for every screen, and with the same size it changes
+  // nothing else. A browser that refuses at the first try is no failure yet: it goes on asking by itself.
+  const viewport = status?.viewport;
+  const reloadPicture = useCallback(
+    async (): Promise<boolean> =>
+      viewport === undefined ? false : await perform({ action: 'resize', ...viewport }, refusedByBrowser),
+    [perform, viewport],
+  );
+
   useEffect(() => {
     if (!isActive) return;
     refresh();
@@ -204,5 +219,5 @@ export function useRemoteBrowser({
   const reportError = useCallback((message: string) => setError(message), []);
   const clearError = useCallback(() => setError(null), []);
 
-  return { status, error, busy, needsPasskey, runAction, refresh, reportError, clearError };
+  return { status, error, busy, needsPasskey, runAction, reloadPicture, refresh, reportError, clearError };
 }

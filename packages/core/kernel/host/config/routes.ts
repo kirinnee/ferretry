@@ -1,6 +1,6 @@
 /**
  * The configuration files over HTTP (docs/config-files.md): one file (`GET /v1/config/file`), an edit
- * (`PUT /v1/config/file`), a removal (`DELETE /v1/config/file`, kernel batch #11) and the owner's confirmation of an edit that loosens (`POST /v1/config/confirm`). Today's
+ * (`PUT /v1/config/file`), a removal (`DELETE /v1/config/file`, kernel batch #11) the owner's confirmation of an edit that loosens (`POST /v1/config/confirm`) and the owner's refusal of it (`POST /v1/config/discard`). Today's
  * `mounts/config-files.ts`, with the per-file knowledge taken out: the kernel resolves a path to the file a plugin
  * declared and runs the one config writer; WHO may read, write or confirm which file is Gate's answer
  * (`Admission.judgeConfigAccess`), asked per file before the act.
@@ -9,7 +9,7 @@
  * a device with a fresh passkey proof that already existed when the request was admitted); anyone else's is written and HELD, the tighter version in effect. No
  * raw secret is accepted: the writer refuses it like a file that does not parse, and no issue repeats the value.
  *
- * `noStore` on all four: every answer is a statement about now.
+ * `noStore` on all of them: every answer is a statement about now.
  */
 import { z } from 'zod';
 import type { Admission, ConfigAct, ConfigAccessVerdict } from '../../contract/bound.ts';
@@ -108,12 +108,13 @@ export function configAccess(sources: ConfigRouteSources): {
   return { resolve, judge, writerOrFail };
 }
 
-/** The four handlers, keyed as the kernel's manifest declares them. */
+/** The handlers, keyed as the kernel's manifest declares them. */
 export function configRoutes(sources: ConfigRouteSources): Readonly<{
   'GET /v1/config/file': RouteHandler;
   'PUT /v1/config/file': RouteHandler;
   'DELETE /v1/config/file': RouteHandler;
   'POST /v1/config/confirm': RouteHandler;
+  'POST /v1/config/discard': RouteHandler;
 }> {
   const { resolve, judge, writerOrFail } = configAccess(sources);
 
@@ -285,6 +286,22 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       const held = writer.held().find(item => item.path === request.path && item.etag === request.etag);
       const confirmed = held !== undefined && (await writer.confirm(held.id));
       return jsonResponse({ path: request.path, confirmed });
+    },
+
+    /**
+     * Drops ONE held edit: the file goes back to the version in effect. A person's only, judged like confirm (an agent
+     * credential is refused by Gate), but it needs no passkey of its own because it only tightens. Named by path AND the
+     * full etag, matched inside the writer's queue, so an edit nobody saw is never dropped.
+     */
+    'POST /v1/config/discard': async call => {
+      const request = await parseBody(call.request, ConfirmBodySchema);
+      const target = resolve(request.path) ?? unresolved(request.path, 'invalid_request');
+      const verdict = judge(target, 'discard');
+      if (!verdict.allowed) return verdict.response;
+      const writer = writerOrFail();
+      const held = writer.held().find(item => item.path === request.path && item.etag === request.etag);
+      const discarded = held !== undefined && (await writer.discard(held.id));
+      return jsonResponse({ path: request.path, discarded });
     },
   };
 }

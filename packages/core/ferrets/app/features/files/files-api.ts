@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { z } from 'zod';
 import type { ReadPress } from '@ferretry/app/ui';
+import { FsSaveAnswerSchema, FsSaveChangedSchema, type FsSaveAnswer } from '../../../contract/file-save.ts';
 import { callFailure } from '../../lib/client.ts';
 import { grantRefusalSentence } from './refusal-words.ts';
 import { type FilesScope, scopeKey } from './scope.ts';
@@ -23,6 +24,7 @@ const LIST = 'GET /v1/ferrets/:ferretId/fs';
 const FILE = 'GET /v1/ferrets/:ferretId/fs/file';
 const CHANGES = 'GET /v1/ferrets/:ferretId/fs/changes';
 const DIFF = 'GET /v1/ferrets/:ferretId/fs/diff';
+const SAVE = 'PUT /v1/ferrets/:ferretId/fs/file';
 
 const abortReason = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
@@ -68,6 +70,28 @@ const readJson = async <Schema extends z.ZodType>(
   return parsed.data;
 };
 
+/** A save waits this long for an answer: long enough for a passkey prompt, short enough that a machine asleep behind a relay frees the file. */
+export const SAVE_DEADLINE_MS = 60_000;
+const NO_ANSWER = Symbol('no answer');
+const NO_ANSWER_WORDS =
+  'The machine did not answer in time. Your text is kept. Press Save to try again: the machine checks the version first, so a repeat cannot overwrite anything.';
+
+/** The call's answer, or `NO_ANSWER` once `ms` pass (the call itself is not cancelled: its late answer is ignored, and a repeat is safe). */
+const withDeadline = <T>(call: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(NO_ANSWER), ms);
+    call.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+
 export const fsApi = {
   list: (scope: FilesScope, path: string, signal: AbortSignal | undefined, press?: ReadPress): Promise<FsListing> =>
     readJson(FsListingSchema, scope, LIST, pathQuery(path), signal, press),
@@ -81,6 +105,38 @@ export const fsApi = {
   /** The bounded byte representation, for a rich preview: the SAME route and the same daemon-side gates as `file`. */
   preview: (scope: FilesScope, path: string, signal: AbortSignal | undefined, press?: ReadPress): Promise<FsFile> =>
     readJson(FsFileSchema, scope, FILE, pathQuery(path, { format: 'base64' }), signal, press),
+  /**
+   * A person's save: the whole new text and the version it was made from. Never quiet (a person pressed it, so a passkey
+   * step-up opens), and never retried here: a repeat is the person's press, and the daemon's version check makes it safe.
+   */
+  save: async (
+    scope: FilesScope,
+    path: string,
+    content: string,
+    version: string,
+    deadlineMs: number = SAVE_DEADLINE_MS,
+  ): Promise<SaveOutcome> => {
+    try {
+      const answer = await withDeadline(
+        scope.client.call<unknown>(SAVE, {
+          params: { ferretId: scope.ferretId },
+          query: { path },
+          body: { content, version },
+        }),
+        deadlineMs,
+      );
+      if (answer === NO_ANSWER) return { kind: 'offline', note: NO_ANSWER_WORDS };
+      const parsed = FsSaveAnswerSchema.safeParse(answer);
+      if (!parsed.success)
+        return {
+          kind: 'refused',
+          note: 'The daemon answered a save in a way this page cannot read. Read the file again before saving.',
+        };
+      return { kind: 'saved', version: (parsed.data as FsSaveAnswer).version };
+    } catch (error) {
+      return classifySaveFailure(error);
+    }
+  },
   changes: (scope: FilesScope, signal: AbortSignal | undefined, press?: ReadPress): Promise<FsChanges> =>
     readJson(FsChangesSchema, scope, CHANGES, undefined, signal, press),
   /** The one text answer: a unified diff. An empty diff arrives as no body at all. */
@@ -95,6 +151,52 @@ export const fsApi = {
     if (typeof body !== 'string') throw new UnreadableAnswerError();
     return body;
   },
+};
+
+/**
+ * What a save came to, as a value: every answer the daemon can give is one of these, so the editor's state machine never
+ * reads a status code. Nothing here ever drops text: each failure is a reason the person's text is still on screen.
+ */
+export type SaveOutcome =
+  | { readonly kind: 'saved'; readonly version: string }
+  /** `409 changed`: the file is not the version the text was made from. `current` is what is there now, when the daemon could hand it over. */
+  | { readonly kind: 'changed'; readonly current: { readonly content: string; readonly version: string } | null }
+  | { readonly kind: 'gone' }
+  | { readonly kind: 'refused'; readonly note: string }
+  /** The request may not have arrived. A repeat is safe: the daemon compares the version, and a save it already made answers 200. */
+  | { readonly kind: 'offline'; readonly note: string };
+
+const REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  holds_secret: 'This file now holds a private value, so it cannot be saved from here.',
+  too_large: 'The text is over the 1 MB limit for saving a file here.',
+  not_text: 'This file is not plain text, so it cannot be saved from here.',
+  invalid_content: 'The text holds a character that cannot be saved (a NUL, or a lone surrogate).',
+  denied: 'This file is on the daemon’s denylist, so it cannot be saved.',
+  ignored: 'This file is gitignored, so it cannot be saved from here.',
+  not_a_file: 'This is not a regular file, so it cannot be saved.',
+  invalid_path: 'This path cannot be saved.',
+};
+
+/** Sorts a failed save. Pure: the thrown value in, an outcome out. */
+export const classifySaveFailure = (error: unknown): SaveOutcome => {
+  const failure = callFailure(error);
+  const code = typeof failure?.code === 'string' ? failure.code : '';
+  if (failure?.status === 409 && code === 'changed') {
+    const body = (error as { body?: unknown }).body;
+    const parsed = FsSaveChangedSchema.safeParse(body);
+    return { kind: 'changed', current: parsed.success ? (parsed.data.current ?? null) : null };
+  }
+  if (failure?.status === 404 && code !== 'unknown_route') return { kind: 'gone' };
+  // The carrier died before an answer: the request may or may not have reached the daemon.
+  if ((error as { carrier?: unknown }).carrier === true || error instanceof TypeError)
+    return { kind: 'offline', note: 'Could not reach the daemon. Your text is kept; try Save again.' };
+  const grant = grantRefusalSentence(error);
+  // A save is a CHANGE: the grant sentence names the use axis, a save needs configure.
+  if (grant !== null)
+    return { kind: 'refused', note: `${grant.replaceAll('--use', '--configure')} Your text is kept.` };
+  const words = REFUSAL_WORDS[code];
+  if (words !== undefined) return { kind: 'refused', note: `${words} Your text is kept.` };
+  return { kind: 'refused', note: `${describeFsError(error)}. Your text is kept; try Save again.` };
 };
 
 export const isAbort = (error: unknown): boolean =>

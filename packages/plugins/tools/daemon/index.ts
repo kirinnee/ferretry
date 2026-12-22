@@ -21,6 +21,7 @@ import { toolLaunchSource } from './lib/launch-parts.ts';
 import { PackageSearch } from './lib/package-search.ts';
 import { ToolsRefused } from './lib/ports.ts';
 import { ProgramReach } from './lib/program-reach.ts';
+import { toolRenewalSource } from './lib/renewal-source.ts';
 import { runToolCommand } from './lib/run-command.ts';
 import { ToolRunService } from './lib/run-service.ts';
 import { ToolsService } from './lib/service.ts';
@@ -104,6 +105,7 @@ export default implementDaemon(manifest, {
       await ready;
       return await runToolCommand(
         {
+          clock: kernel.clock,
           packages,
           installs,
           programs,
@@ -200,6 +202,12 @@ export default implementDaemon(manifest, {
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
       hooks: {
+        // Logins' refresher: the installed tools and ONE time-left run through the shared runner; plain data comes back.
+        'logins.tool-renewals:tools': toolRenewalSource({
+          list: async () => await service.list(),
+          run: runCommand,
+          nowMs: () => kernel.clock.nowMs(),
+        }),
         'registry.parts:tool': createToolBundleProvider({
           lease: async () => await kept.lease(),
           change: async (project, work) => await service.change(project, work),

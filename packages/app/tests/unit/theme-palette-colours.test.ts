@@ -144,7 +144,7 @@ describe('the syntax ramp: eight roles, eight colours, on the code ground and th
   const basePalette = readStyleFile('tokens/base-palette.css');
   for (const { id } of PALETTES)
     for (const mode of MODES)
-      it(`${id} ${mode}: every role differs and holds 4.5:1 on code-bg and code-sel-bg`, () => {
+      it(`${id} ${mode}: every role differs and holds 4.5:1 on code-bg, code-sel-bg, and the added and removed rows`, () => {
         const map = tokenMap(
           { baseStyle, basePalette, palette: readPaletteCss(id), style: '' },
           { mode, palette: id, style: 'studio' },
@@ -160,6 +160,18 @@ describe('the syntax ramp: eight roles, eight colours, on the code ground and th
             expect(ratioOf(colour(`syn-${role}`), colour(ground), page), `${role} on ${ground}`).toBeGreaterThanOrEqual(
               4.5,
             );
+        // The Files diff colours its added and removed rows by syntax: every reading colour, the plain ink, the sign and the line
+        // numbers are also read on those rows. The `--diff-*` tokens are the status tints and ink unless a palette whose code
+        // ground is dark in both modes (Briefing) names its own.
+        for (const kind of ['add', 'del'] as const) {
+          const ground = colour(`diff-${kind}-bg`);
+          for (const role of [...ROLES, 'punct'])
+            expect(ratioOf(colour(`syn-${role}`), ground, page), `${role} on a ${kind} row`).toBeGreaterThanOrEqual(
+              4.5,
+            );
+          for (const ink of ['diff-fg', `diff-${kind}-sign`, 'diff-num'])
+            expect(ratioOf(colour(ink), ground, page), `${ink} on a ${kind} row`).toBeGreaterThanOrEqual(4.5);
+        }
         expect(new Set(ROLES.map(role => JSON.stringify(colour(`syn-${role}`)))).size).toBe(ROLES.length);
       });
 });

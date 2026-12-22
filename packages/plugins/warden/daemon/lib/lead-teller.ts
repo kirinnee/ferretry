@@ -46,11 +46,20 @@ export const LEAD_TOLD_RETENTION_MS = 24 * 60 * 60_000;
  * pending and is tried again every {@link LEAD_ONLY_RETRY_MS}, at most {@link LEAD_ONLY_TRIES} times, and is then recorded as unheard.
  * It never falls back to the owner's agenda, and an unread notice is never probed for one.
  */
-const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set(['lead_prompt_stuck', 'lead_ci_wait']);
+const LEAD_ONLY_KINDS: ReadonlySet<string> = new Set(['lead_prompt_stuck', 'lead_ci_wait', 'lead_stop_unfinished']);
 const LEAD_ONLY_RETRY_MS = 5 * 60_000;
 const LEAD_ONLY_TRIES = 6;
 const leadOnly = (payload: { readonly anomalyKind: string; readonly leadOnly?: true }): boolean =>
   payload.leadOnly === true || LEAD_ONLY_KINDS.has(payload.anomalyKind);
+
+/**
+ * A report that only the Warden being ON justifies: it comes from a look the Warden made (the stop check), so while it is off nothing
+ * of it is delivered. The row stays in the outbox and goes when the Warden is on again.
+ * It is read at planning AND again as the last step before the mailbox call, because the
+ * persist and the masking before it await: a Warden switched off meanwhile leaves the row pending, untouched.
+ */
+const WARDEN_ON_KINDS: ReadonlySet<string> = new Set(['lead_stop_unfinished']);
+const needsWardenOn = (payload: { readonly anomalyKind: string }): boolean => WARDEN_ON_KINDS.has(payload.anomalyKind);
 
 /** Masked report retained for delivery recovery and handoff when its recipient finishes. */
 interface LeadPayload {
@@ -193,6 +202,8 @@ export interface WardenLeadTellerPorts {
   fleet(): Promise<readonly WardenSessionView[]>;
   /** Store through Mailbox’s passive live-lead route using the incident’s id. Only a confirmed inbox receipt succeeds. */
   nudge(lead: string, message: string, sendId?: string): Promise<void>;
+  /** Whether the Warden is on, read fresh at delivery. Absent: on. Failing counts as off, for a report that needs it. */
+  wardenOn?(): Promise<boolean>;
   /** Whether `still` holds right now. Absent, failing or false: a report that carries one is dropped. */
   stillTrue?(still: LeadStill): Promise<boolean>;
   /** Whether the lead has read a notice stored under `sendId`. Absent or failing counts as unknown: nothing falls back. */
@@ -415,6 +426,13 @@ export class WardenLeadTeller {
           const record = memory[key];
           const payload = record?.payload;
           if (record === undefined || payload === undefined) return;
+          // A report of a Warden look is delivered only while the Warden is on (read now, at delivery); it keeps its place until then.
+          if (
+            needsWardenOn(payload) &&
+            this.ports.wardenOn !== undefined &&
+            !(await this.ports.wardenOn().catch(() => false))
+          )
+            return;
           const child = fleet.find(session => session.config.id === payload.sessionId);
           const resolved =
             child === undefined
@@ -487,6 +505,22 @@ export class WardenLeadTeller {
     } finally {
       this.draining = false;
     }
+  }
+
+  /**
+   * Whether delivery must wait because the Warden is off RIGHT NOW (a report of a Warden look only): the row is put back as it was
+   * before this attempt (so the attempt costs no try and the row is neither delivered nor dropped) and the caller delivers nothing.
+   * A report that needs no Warden, or a port that asks nothing, is never held.
+   */
+  private async warden(
+    payload: LeadPayload,
+    restore: LeadToldRecord,
+    remember: (record: LeadToldRecord) => Promise<boolean>,
+  ): Promise<boolean> {
+    if (!needsWardenOn(payload) || this.ports.wardenOn === undefined) return false;
+    if (await this.ports.wardenOn().catch(() => false)) return false;
+    await remember(restore);
+    return true;
   }
 
   /** The lead read this notice: remembered, so it is never probed again. */
@@ -564,6 +598,9 @@ export class WardenLeadTeller {
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
+      // The persist and the mask above awaited: read "the Warden is on" again as the LAST step before the mailbox call.
+      if (await this.warden(payload, previous ?? { at, to: 'lead', lead, pending: true, payload }, remember))
+        return 'pending';
       if (
         await sendToLead(this.ports, {
           sessionId: payload.sessionId,
