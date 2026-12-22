@@ -57,7 +57,7 @@ name: Integration (5.0-after)
 #     train head, and a red one makes the night red;
 #   - a red night opens or comments on ONE issue assigned to the named owner (FY_NIGHTLY_OWNER, set once below), with the failing
 #     shards, files and the perf result. Change the name there and nowhere else.
-# It cannot use `schedule` (a file on a non-default branch never fires one), so the lane lead dispatches one run a day; the push
+# Its `schedule` (3 AM Pacific) fires only once this file is on the default branch (a file on another branch never fires one), so until then the lane lead dispatches one run a day; the push
 # trigger below still runs it at most once per 2 h window.
 env:
   FY_NIGHTLY_OWNER: kirinnee
@@ -65,6 +65,11 @@ env:
 on:
   push:
     branches: [rebuild/5.0-after]
+  # 3 AM Pacific (11:00 UTC; PST). GitHub fires a schedule only from the DEFAULT branch, so this line does nothing while the file lives only on
+  # rebuild/5.0-after: until 5.0 reaches main the lane lead's daily dispatch is the nightly (nothing in the repo dispatches this workflow). The gate
+  # runs the whole set for a schedule, as for a plain dispatch.
+  schedule:
+    - cron: '0 11 * * *'
   workflow_dispatch:
     inputs:
       gate:
@@ -222,8 +227,9 @@ jobs:
   full-counts:
     name: Full Counts
     needs: gate
-    # NOT on a push: a train lands every ~90 min and the preview waits for the verdict. A dispatch (the lane lead's daily one) runs it.
-    if: ${{ needs.gate.outputs.run == 'true' && github.event_name == 'workflow_dispatch' }}
+    # NOT on a push: a train lands every ~90 min and the preview waits for the verdict. The schedule (3 AM Pacific, once the file is on main) and a
+    # dispatch (the lane lead's daily one until then) run it.
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
     timeout-minutes: 30
     permissions:
       contents: read
