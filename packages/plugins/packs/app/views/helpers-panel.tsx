@@ -4,8 +4,8 @@ import { type PackRow, PacksEndpoints } from '../../contract/index.ts';
 import { HelpersPack } from '../components/helpers.tsx';
 import { type PacksClient, refusalSentence } from '../lib/client.ts';
 import { helpersOf } from '../lib/helper-state.ts';
-import { ferretHref } from '../lib/shell-ports.ts';
-import { Loading, useShellClock } from '../ui.ts';
+import { useFerretLink } from '../lib/ferret-link.ts';
+import { daemonOfClient, Loading, useShellClock } from '../ui.ts';
 
 /** How often the lead's table is read again while the panel is open, in milliseconds. */
 const REFRESH_MS = 5_000;
@@ -24,6 +24,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
   const api = endpointsClient(PacksEndpoints, client);
   return function HelpersPanel({ subject }: PanelProps) {
     const clock = useShellClock();
+    const link = useFerretLink(daemonOfClient(client));
     const [read, setRead] = useState<Read>({ kind: 'loading' });
     const load = useCallback(async (): Promise<Read> => {
       if (subject === undefined) return { kind: 'ready', rows: [] };
@@ -55,10 +56,11 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
         {read.kind === 'failed' ? <p role="alert">{read.message}</p> : null}
         {read.kind === 'ready' ? (
           <HelpersPack
-            rows={read.rows}
+            hrefOf={link.hrefOf}
             onOpenFerret={ferretId => {
-              window.location.assign(ferretHref(ferretId));
+              link.open(ferretId);
             }}
+            rows={read.rows}
           />
         ) : null}
       </section>

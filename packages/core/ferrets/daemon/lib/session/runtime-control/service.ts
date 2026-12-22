@@ -51,6 +51,7 @@ import {
   failureMessage,
   type HarnessQuirkService,
   type HarnessRuntimeCatalogs,
+  type HarnessRuntimeSwitchRequest,
   type PickerSleeper,
   type RuntimeSwitchPlan,
 } from '../peers/harness.ts';
@@ -112,11 +113,16 @@ export interface SessionRuntimeControlPorts {
   readonly catalog: CodexRuntimeCatalogCache;
   /** Serializes controls per session: two drives into one modal is the failure this prevents. */
   readonly serial: SerialExecutor;
+  /** Current active runner handle, read under the lifecycle lock for a request pinned to one launch. */
+  readonly currentHandle?: () => string | undefined;
   readonly sleeper: PickerSleeper;
   readonly clock: ClockPort;
   /** The CLI a quarantined session tells a human to type. Never this daemon's own name. */
   readonly clientName: string;
 }
+
+/** A fingerprint no control carries: `inspect` then answers `conflict` for any held id, and `unclaimed` only for a free one. */
+const USED_PROBE = '\u0000used';
 
 export class SessionRuntimeControlService implements SessionRuntimeSubsystem, SessionRuntimeStartupHeldPort {
   constructor(private readonly ports: SessionRuntimeControlPorts) {}
@@ -138,10 +144,38 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
     );
   }
 
+  /**
+   * Whether this control could be applied, decided exactly as `control` decides it and answered without touching the pane or
+   * spending an id: it throws what `control` would throw for the session's lifecycle and for a harness that cannot express
+   * the request (in the harness's own words), and says nothing for one that can. It does not look at the pane, so a busy
+   * pane passes: this is how a caller learns a change is worth QUEUEING.
+   */
+  async check(reference: string, request: RuntimeControlRequest): Promise<void> {
+    const id = this.#require(reference);
+    const current = await this.#view(id);
+    const refused = documentRefusal(current, this.ports.clientName, 'public');
+    if (refused !== undefined) throw refused;
+    if (request.action === 'compact') return;
+    const { plan } = await this.#plan(id, current, request);
+    if (plan.kind === 'refused') throw new SessionRuntimeError('unsupported', plan.reason);
+  }
+
   /** The daemon-private half; its lifecycle caller already owns this session's mutation fence. */
   async startupWhileHeld(reference: string, request: RuntimeControlRequest, requestId: string): Promise<void> {
     const id = this.#require(reference);
     await this.#driveWhileHeld(this.#effect(id, request, requestId), request, requestId, 'startup');
+  }
+
+  /**
+   * Whether the effect ledger already holds this request id for the session, finished or not: the ledger's own lookup, which
+   * writes nothing. An id it holds is spent, so a caller that wants single-use ids refuses it before it asks for anything.
+   */
+  async used(reference: string, requestId: string): Promise<boolean> {
+    const id = this.#require(reference);
+    const standing = await this.ports.effects.inspect(this.#key(id, requestId), USED_PROBE).catch((error: unknown) => {
+      throw new SessionRuntimeError('failed', failureMessage(error));
+    });
+    return standing !== 'unclaimed';
   }
 
   /** Both refusals kept apart, because they are two different mistakes and two different statuses. */
@@ -281,6 +315,35 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
     }
   }
 
+  /**
+   * What the harness would do for this switch, decided and not done: the request in the planner's vocabulary and the plan
+   * the harness answers (refuse, type this, drive the picker, nothing to do). Touches no pane and spends no id.
+   */
+  async #plan(
+    id: SessionId,
+    current: SessionView,
+    request: Exclude<RuntimeControlRequest, { action: 'compact' }>,
+  ): Promise<{ readonly wanted: HarnessRuntimeSwitchRequest; readonly plan: RuntimeSwitchPlan }> {
+    const wanted = switchRequest(current, request);
+    const account = runsCodex(current.config.harness) ? undefined : await this.#accountFor(current.config.agent);
+    // A fast request reads the catalog as the picker shows it (labels included), on either harness.
+    const fastCatalog = needsFastFacts(wanted) ? await this.#catalogFor(id) : undefined;
+    const plan = this.ports.harness.planSwitch(wanted, {
+      wrapper: current.config.agent,
+      ...(account === undefined
+        ? {}
+        : {
+            allowedModels: servableModels(account).map(model => model.id),
+            ...(account.modelCatalog?.customIds === true ? { acceptsCustomModels: true } : {}),
+          }),
+      ...(needsLiveCatalog(wanted)
+        ? { catalog: this.ports.catalogs.codexSwitchContext(await this.#advertised(id)) }
+        : {}),
+      ...(fastCatalog === undefined ? {} : { fast: this.ports.catalogs.fastModeFacts(current, fastCatalog) }),
+    });
+    return { wanted, plan };
+  }
+
   async #apply(
     id: SessionId,
     request: RuntimeControlRequest,
@@ -310,24 +373,7 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
       return { performed: true };
     }
 
-    const wanted = switchRequest(current, request);
-    const account = runsCodex(current.config.harness) ? undefined : await this.#accountFor(current.config.agent);
-    // A fast request reads the catalog as the picker shows it (labels included), on either harness.
-    const fastCatalog = needsFastFacts(wanted) ? await this.#catalogFor(id) : undefined;
-    const plan = this.ports.harness.planSwitch(wanted, {
-      wrapper: current.config.agent,
-      ...(account === undefined
-        ? {}
-        : {
-            allowedModels: servableModels(account).map(model => model.id),
-            ...(account.modelCatalog?.customIds === true ? { acceptsCustomModels: true } : {}),
-          }),
-      ...(needsLiveCatalog(wanted)
-        ? { catalog: this.ports.catalogs.codexSwitchContext(await this.#advertised(id)) }
-        : {}),
-      ...(fastCatalog === undefined ? {} : { fast: this.ports.catalogs.fastModeFacts(current, fastCatalog) }),
-    });
-
+    const { wanted, plan } = await this.#plan(id, current, request);
     if (plan.kind === 'refused') throw new SessionRuntimeError('unsupported', plan.reason);
     // Nothing to type, so nothing to spend: the session is already as asked.
     if (plan.kind === 'unchanged') return { performed: false };
@@ -356,9 +402,14 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
   ): { readonly id: SessionId; readonly key: SessionEffectKey; readonly fingerprint: string } {
     return {
       id,
-      key: { sessionId: id, effectId: `runtime:${requestId}` },
+      key: this.#key(id, requestId),
       fingerprint: runtimeRequestFingerprint(request),
     };
+  }
+
+  /** The ledger key of one request id: the one place the id becomes an effect id. */
+  #key(id: SessionId, requestId: string): SessionEffectKey {
+    return { sessionId: id, effectId: `runtime:${requestId}` };
   }
 
   async #replay(
@@ -393,6 +444,8 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
     requestId: string,
     admits: 'public' | 'startup',
   ): Promise<SessionView> {
+    if (request.expectedHandle !== undefined && this.ports.currentHandle?.() !== request.expectedHandle)
+      throw new SessionRuntimeError('refused', 'the ferret stopped before this change was applied');
     const queued = await this.#replay(effect, requestId);
     if (queued !== undefined) return queued;
     const outcome = await this.#apply(effect.id, request, admits, async () => {

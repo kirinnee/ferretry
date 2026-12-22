@@ -7,6 +7,8 @@
 import { describe, expect, it } from 'bun:test';
 import {
   SECURITY_WIDEN_REFUSED_CODE,
+  SETTING_MOVED_CODE,
+  SETTING_MOVED_SENTENCE,
   type SecuritySettings,
   type SecuritySettingsPatch,
   type SecuritySettingsView,
@@ -399,6 +401,34 @@ describe('SecuritySettingsBlock raising how long an unlock lasts (up to a week, 
 });
 
 describe('SecuritySettingsBlock refusals', () => {
+  it('a save refused because the setting moved says so and reads the page again, so the value that holds shows before Save', async () => {
+    // Arrange: the machine says 8 hours, then (after the save was refused) 2.
+    let reads = 0;
+    const patches: SecuritySettingsPatch[] = [];
+    const client = {
+      request: async (_path: string, _schema: unknown, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          patches.push(JSON.parse(String(init.body)) as SecuritySettingsPatch);
+          throw new FyHttpError(SETTING_MOVED_SENTENCE, 409, SETTING_MOVED_CODE);
+        }
+        reads += 1;
+        return reads === 1 ? view() : view({}, { unlockValidityHours: 2 });
+      },
+    } as unknown as SecuritySettingsClient;
+    const block = await mountBlock(async () => client);
+
+    // Act
+    await press(block, 'data-security-preset', 'unlockValidityHours:1');
+    await press(block, 'data-security-save', 'form');
+
+    // Assert
+    expect(text(block)).toContain(SETTING_MOVED_SENTENCE);
+    expect(patches).toEqual([{ unlockValidityHours: 1 }]);
+    expect(reads).toBe(2);
+    should(marked(block, 'data-security-input', 'unlockValidityHours')[0]?.props.value).equal('2');
+    run(() => block.unmount());
+  });
+
   it('refuses a number outside the bounds in one sentence and never sends it', async () => {
     // Arrange
     const ledger: Ledger = { patches: [] };
