@@ -141,14 +141,12 @@ function browser(count: number) {
 const settle = async () => {
   for (let turn = 0; turn < 5; turn += 1) await new Promise(resolve => setImmediate(resolve));
 };
-/** Holds the first scan of `tab` until it is released. */
-function hang(on: ReturnType<typeof browser>, tab: number): () => void {
+/** Holds the first scan of each of `tabs` until they are released. */
+function hang(on: ReturnType<typeof browser>, ...tabs: number[]): () => void {
   const held = Promise.withResolvers<void>();
-  let first = true;
+  const first = new Set(tabs);
   on.before(async (asked, method) => {
-    if (asked !== tab || method !== 'DOMSnapshot.captureSnapshot' || !first) return;
-    first = false;
-    await held.promise;
+    if (method === 'DOMSnapshot.captureSnapshot' && first.delete(asked)) await held.promise;
   });
   return held.resolve;
 }
@@ -188,6 +186,19 @@ it('a page whose scan hangs holds up no other page, and nothing leaves on its ow
   release();
   await settle();
   expect(await on.capture.inspectSafely(on.at(0))).toBe(true);
+});
+
+it('as many hanging pages as there are scans at once end on their own deadline, and the rest are still read', async () => {
+  const on = browser(9);
+  on.shows(8, { field: FIELD });
+  hang(on, 0, 1, 2, 3);
+  const inspection = on.capture.inspectSafely(on.at(4));
+  await settle();
+  expect(on.scanned).toEqual([]);
+  on.passes(PAGE_SCAN_MS);
+  expect(await inspection).toBe(false);
+  expect(on.scanned.toSorted()).toEqual([4, 5, 6, 7, 8]);
+  expect(on.capture.masks(on.at(4)).text(SECRET)).toBe('[redacted]');
 });
 
 describe('a scan still running when its page goes does not count', () => {
