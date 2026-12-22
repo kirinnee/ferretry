@@ -11,6 +11,7 @@ import type { ContextAnalysis, ContextSubFerret } from '../../../contract/index.
 import { estimate, tokensText, usdText } from './format.ts';
 import { colourOfFerret } from './growth-chart.tsx';
 
+type FerretId = ContextSubFerret['ferret'];
 const MAX_PICKED = 3;
 /** A shape needs this many known measures before it says anything. */
 const MIN_KNOWN = 3;
@@ -46,9 +47,9 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
   const member = new Map(members.map(other => [other.id, other]));
   const listed = new Set<string>(subFerrets.map(row => row.ferret));
   // Every listed sub-ferret with its whole line of ancestors: `members` names them all, even those the list left out.
-  const lineage = new Map<string, string | undefined>(subFerrets.map(row => [row.ferret, row.parent]));
+  const lineage = new Map<FerretId, FerretId | undefined>(subFerrets.map(row => [row.ferret, row.parent]));
   for (const parent of [...lineage.values()]) {
-    for (let at: string | undefined = parent; at !== undefined && !lineage.has(at); at = member.get(at)?.parent) {
+    for (let at: FerretId | undefined = parent; at !== undefined && !lineage.has(at); at = member.get(at)?.parent) {
       lineage.set(at, member.get(at)?.parent);
     }
   }
