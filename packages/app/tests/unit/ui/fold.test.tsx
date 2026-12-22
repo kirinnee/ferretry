@@ -441,11 +441,15 @@ describe('the fold part: what nothing else guarded', () => {
   });
 
   it('has the controls row in the first painted frame: a layout effect has already seen it', async () => {
+    // The first commit cannot have the controls (sections register after it); what matters is that the very next commit, drawn before
+    // the browser paints, has them. A layout effect that asks for one more commit sees that commit; a passive effect would not.
     let atLayout: boolean | undefined;
     const Layout = () => {
+      const [round, setRound] = useState(0);
       useLayoutEffect(() => {
-        atLayout = document.querySelector('[data-fold-controls]') !== null;
-      }, []);
+        if (round === 0) setRound(1);
+        else atLayout = document.querySelector('[data-fold-controls]') !== null;
+      }, [round]);
       return null;
     };
     view = await mount(
