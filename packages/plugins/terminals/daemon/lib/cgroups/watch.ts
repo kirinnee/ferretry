@@ -64,7 +64,8 @@ export interface OverBudgetFerret {
 /** What the kernel says the fleet slice and each running ferret were actually given. */
 export interface AppliedLimits {
   readonly fleet?: AppliedCaps;
-  readonly scopes: readonly AppliedCaps[];
+  /** One per running ferret; `sessionId` is who it is, which decides who may be told about it. */
+  readonly scopes: readonly (AppliedCaps & { readonly sessionId?: string })[];
 }
 
 export interface MemoryWatchState {
@@ -93,12 +94,58 @@ export interface MemoryWatchPorts {
   readonly iso: (ms: number) => string;
 }
 
-/** `bun test --coverage` → `bun test`: the program and its first word, short enough for a sentence. */
+/**
+ * The second words worth keeping: what a program was asked to DO, never what it was given. Anything else an argument
+ * can be (a token, a path, a URL, a name) is dropped, because the answer reaches a screen, a journal and an end reason.
+ */
+const KEPT_SECOND_WORDS: ReadonlySet<string> = new Set([
+  'test',
+  'run',
+  'build',
+  'install',
+  'typecheck',
+  'check',
+  'lint',
+  'format',
+  'start',
+  'dev',
+  'compile',
+  'bundle',
+  'publish',
+  'add',
+  'ci',
+]);
+
+/** `bun test --coverage` → `bun test`: the program's own name and, only when it is a known verb, its first word. */
 export function describeProcess(biggest: TreeProcess): string {
-  const words = biggest.argv.trim().split(/\s+/u).filter(Boolean);
+  const words = biggest.words ?? biggest.argv.trim().split(/\s+/u).filter(Boolean);
   const program = (words[0] ?? '').split('/').at(-1) ?? '';
-  const second = words[1] !== undefined && !words[1].startsWith('-') ? ` ${words[1].split('/').at(-1)}` : '';
-  return `${program}${second}`.slice(0, 48) || 'a process';
+  const second = words[1]?.toLowerCase();
+  const kept = program !== '' && second !== undefined && KEPT_SECOND_WORDS.has(second) ? ` ${second}` : '';
+  return `${program}${kept}`.slice(0, 48) || 'a process';
+}
+
+/**
+ * The part of what the watcher knows that one reader may be told: the data is cut BEFORE any sentence is built from it, so
+ * a count or a name can only ever be about what the reader may see. A kill with no known owner may be anyone's, so it is kept
+ * back; a running ferret whose id is unknown likewise. The fleet's shared slowdown is about the reader too, so it stays.
+ */
+export function visibleTo(live: MemoryWatchState, mayRead: (ferret: string) => boolean): MemoryWatchState {
+  const { applied, ...rest } = live;
+  return {
+    ...rest,
+    throttled: live.throttled.filter(entry => mayRead(entry.sessionId)),
+    killed: live.killed.filter(entry => entry.sessionId !== undefined && mayRead(entry.sessionId)),
+    overBudget: live.overBudget.filter(entry => mayRead(entry.sessionId)),
+    ...(applied === undefined
+      ? {}
+      : {
+          applied: {
+            ...(applied.fleet === undefined ? {} : { fleet: applied.fleet }),
+            scopes: applied.scopes.filter(scope => scope.sessionId !== undefined && mayRead(scope.sessionId)),
+          },
+        }),
+  };
 }
 
 export class FleetMemoryWatcher {
@@ -119,7 +166,7 @@ export class FleetMemoryWatcher {
   /** One look at the kernel's counters (Linux). Never throws. */
   async tickLinux(): Promise<void> {
     try {
-      const sighting = await this.ports.fleet.read();
+      const sighting = await this.ports.fleet.read([...this.scopes.keys()]);
       if (sighting === undefined) {
         this.applied = undefined;
         return;
@@ -138,7 +185,7 @@ export class FleetMemoryWatcher {
       for (const { id, scope } of nowScopes) appliedBySession.set(id, scope.applied ?? {});
       this.applied = {
         ...(sighting.applied === undefined ? {} : { fleet: sighting.applied }),
-        scopes: [...appliedBySession.values()],
+        scopes: [...appliedBySession].map(([sessionId, caps]) => ({ ...caps, sessionId })),
       };
       let childHighGrowth = browserGrowth?.high ?? 0;
       const notified = new Set<string>();
