@@ -75,12 +75,21 @@ async function scrolled(
       },
       tailAround: async (
         _ferret: string,
-        place: { identity: string; offset: number },
+        place: { identity: string; offset: number } | { recordId: string },
         before: number,
         after: number,
       ) => {
-        asked.push({ kind: 'around', id: `${place.identity}@${place.offset}`, max: before + after });
-        const hit = all.find(item => (item.version.seq - 1) * 100 === place.offset);
+        asked.push({
+          kind: 'around',
+          id: 'recordId' in place ? place.recordId : `${place.identity}@${place.offset}`,
+          max: before + after,
+        });
+        const hit =
+          'recordId' in place
+            ? all.find(item => item.recordId === place.recordId)
+            : all.find(item => (item.version.seq - 1) * 100 === place.offset);
+        if (hit === undefined && 'recordId' in place)
+          return { ok: false, why: 'unknown-row', sentence: 'The conversation log does not hold that row.' };
         if (hit === undefined)
           return { ok: false, why: 'unknown-place', sentence: 'This place is not in the conversation log.' };
         const low = Math.max(0, hit.version.seq - 1 - before);
@@ -280,6 +289,45 @@ describe('reading down and jumping to a place', () => {
     const missing = await ask(host, '/v1/ferrets/f1/conversation-around', `identity=${IDENTITY}&offset=550`);
     expect(missing.status).toBe(404);
     expect(missing.body).toContain('not in the conversation log');
+    await host.stop();
+  });
+
+  test('around by record id: the record and its neighbours with no file place, masked; an id never stored is a 404', async () => {
+    const { host, asked } = await scrolled();
+    const found = (await ask(host, '/v1/ferrets/f1/conversation-around', 'recordId=r5&before=2&after=2')).json<{
+      rows: { id: string; text?: string }[];
+      hit: string;
+      first: string;
+      last: string;
+      below: string;
+      above: string;
+    }>();
+    expect(found.rows.map(row => row.id)).toEqual(['r3', 'r4', 'r5', 'r6', 'r7']);
+    expect(found).toMatchObject({ hit: 'r5', first: '1.3', last: '1.7', below: 'more', above: 'more' });
+    expect(JSON.stringify(found)).not.toContain(SECRET);
+    expect(found.rows.find(row => row.id === 'r5')?.text).toContain('the key is ');
+    expect(asked.at(-1)).toMatchObject({ kind: 'around', id: 'r5' });
+    const missing = await ask(host, '/v1/ferrets/f1/conversation-around', 'recordId=nope');
+    expect(missing.status).toBe(404);
+    expect(missing.json<{ code?: string }>()).toMatchObject({ code: 'unknown-row' });
+    await host.stop();
+  });
+
+  test('around: naming a record AND a place is a 400, and so is an empty or over-long record id; nothing is read', async () => {
+    const { host, asked } = await scrolled();
+    for (const query of [
+      `recordId=r5&identity=${IDENTITY}&offset=0`,
+      `recordId=r5&identity=${IDENTITY}`,
+      'recordId=r5&offset=0',
+      'recordId=',
+      `recordId=${'x'.repeat(513)}`,
+      'recordId=r5&before=0',
+      'recordId=r5&after=26',
+    ]) {
+      const answer = await ask(host, '/v1/ferrets/f1/conversation-around', query);
+      expect([query, answer.status]).toEqual([query, 400]);
+    }
+    expect(asked).toEqual([]);
     await host.stop();
   });
 

@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import type { RowsDescriptor } from '../../../../contract/index.ts';
-import { readRows, statementsOf, type PollRequest, type SqlReader } from '../../../../daemon/lib/tail-rows/read.ts';
+import {
+  isSavableKey,
+  readRows,
+  statementsOf,
+  type PollRequest,
+  type SqlReader,
+} from '../../../../daemon/lib/tail-rows/read.ts';
 
 /** A descriptor of the shape a database-backed harness gives: three tables, named columns, one session. */
 const DESCRIPTOR: RowsDescriptor = {
@@ -279,5 +285,155 @@ describe('one poll of a database-backed conversation', () => {
     };
     expect(() => readRows(w.reader, hostile, REQUEST)).toThrow('not a plain word');
     expect(w.seen).toEqual([]);
+  });
+});
+
+/** The reader never answers a position the saved state would refuse, and never leaves a table's rows undelivered (round 5, blocker 1). */
+describe('a position that cannot be saved never restarts a table or stalls it', () => {
+  const LONG = 'k'.repeat(401);
+  const CAP = 10_000;
+  const seed = (w: ReturnType<typeof world>, rows: readonly [id: string, at: number][]): void => {
+    const insert = w.db.prepare('INSERT INTO session_message VALUES (?, ?, ?, 1, ?, ?, ?)');
+    w.db.transaction(() => {
+      for (const [id, at] of rows) insert.run(id, SESSION, 'assistant', at, at, '{}');
+    })();
+  };
+  const FORWARD: PollRequest = { ...REQUEST, capRows: CAP, overlapMs: 0, overlapRows: 0 };
+  /** Polls the way the tap does (each poll goes on from the position the last one answered) until one is not truncated. */
+  const drain = (w: ReturnType<typeof world>, polls = 16) => {
+    const delivered: string[] = [];
+    let scan: PollRequest['scan'] = {};
+    const scans: PollRequest['scan'][] = [];
+    let skipped = 0;
+    for (let n = 0; n < polls; n += 1) {
+      const read = readRows(w.reader, DESCRIPTOR, { ...FORWARD, scan });
+      if (!read.ok) throw new Error('schema');
+      delivered.push(...idsOf(read, 'message'));
+      scan = read.scan;
+      scans.push(scan);
+      if (read.skipped === true) skipped += 1;
+      if (!read.truncated) return { delivered, scans, skipped, polls: n + 1 };
+    }
+    return { delivered, scans, skipped, polls };
+  };
+
+  test('THE REPRO: the cap is hit on row 10,000, whose key is 401 characters: row 10,001 is still delivered, and nothing restarts at row 1', () => {
+    const w = world();
+    seed(w, [
+      ...Array.from({ length: CAP - 1 }, (_, n): [string, number] => [`m${String(n + 1).padStart(6, '0')}`, n + 1]),
+      [LONG, CAP],
+      ['m-after', CAP + 1],
+    ]);
+    const first = readRows(w.reader, DESCRIPTOR, FORWARD);
+    expect(first.ok && first.truncated).toBe(true);
+    expect(first.ok && first.skipped).toBeUndefined();
+    // The position is the last row before the unsavable one (exact): a state the decoder reads back, never the start.
+    expect(first.ok && first.scan.messages).toEqual([CAP - 1, `m${String(CAP - 1).padStart(6, '0')}`]);
+    const run = drain(w);
+    expect(run.skipped).toBe(0);
+    // The row after the unsavable one comes, and the whole run was never more than the table and the one repeated row.
+    expect(run.delivered).toContain('m-after');
+    expect(run.delivered).toContain(LONG);
+    expect(run.polls).toBeLessThanOrEqual(3);
+    // Every position on the way is one that can be saved.
+    for (const scan of run.scans)
+      for (const key of [scan.messages, scan.parts]) if (key !== undefined) expect(isSavableKey(key)).toBe(true);
+    w.db.close();
+  });
+
+  test('a table that ends on an unsavable row, not truncated, keeps the last position that can be saved: it is read again, never from row 1', () => {
+    const w = world();
+    seed(w, [
+      ['m1', 1],
+      ['m2', 2],
+      [LONG, 3],
+    ]);
+    const read = readRows(w.reader, DESCRIPTOR, FORWARD);
+    expect(read.ok && read.truncated).toBe(false);
+    expect(read.ok && read.scan.messages).toEqual([2, 'm2']);
+    w.db.close();
+  });
+
+  test('no exact position past the cap (every row taken has a key that cannot be saved): the rows are SKIPPED, announced, and the read goes on after them', () => {
+    const w = world();
+    const keys = (n: number) => `${String(n).padStart(6, '0')}${'x'.repeat(401)}`;
+    seed(w, [
+      ...Array.from({ length: CAP }, (_, n): [string, number] => [keys(n + 1), 1_000 + n]),
+      ['m-after', 1_000 + CAP + 5],
+    ]);
+    const first = readRows(w.reader, DESCRIPTOR, FORWARD);
+    expect(first.ok && first.truncated).toBe(true);
+    expect(first.ok && first.skipped).toBe(true);
+    expect(isSavableKey(first.ok ? first.scan.messages : undefined)).toBe(true);
+    const run = drain(w);
+    expect(run.skipped).toBe(1);
+    expect(run.delivered).toContain('m-after');
+    // It never started again: no later poll delivers a row of the first poll's.
+    expect(run.delivered.filter(id => id.startsWith('000001'))).toHaveLength(1);
+    w.db.close();
+  });
+
+  test('the skip steps past the millisecond and no further: a row at that millisecond not taken is the gap, a row after it is read', () => {
+    const w = world();
+    seed(w, [
+      ...Array.from({ length: CAP }, (_, n): [string, number] => [
+        `${String(n).padStart(6, '0')}${'x'.repeat(401)}`,
+        5_000,
+      ]),
+      ['same-ms', 5_000],
+      ['next-ms', 5_001],
+    ]);
+    const first = readRows(w.reader, DESCRIPTOR, FORWARD);
+    expect(first.ok && first.skipped).toBe(true);
+    const second = readRows(w.reader, DESCRIPTOR, { ...FORWARD, scan: first.ok ? first.scan : {} });
+    expect(idsOf(second, 'message')).toEqual(['next-ms']);
+    w.db.close();
+  });
+});
+
+/** Round 6, blocker 1: SQLite gives a bound number the key column's TEXT affinity, so a numeric stand-in for "the lowest key" sorted ABOVE every key that starts with "!". */
+describe('the skip orders correctly for every possible key (round 6)', () => {
+  const CAP = 10_000;
+  test('REAL SQLITE, the real 2,000-row overlap: 2,001 rows at t+1 whose keys begin with "!" and 2,000 rows at t+2 are ALL delivered after a skip at t', () => {
+    const w = world();
+    const insert = w.db.prepare('INSERT INTO session_message VALUES (?, ?, ?, 1, ?, ?, ?)');
+    const t = 5_000;
+    w.db.transaction(() => {
+      // 10,000 rows at t whose keys cannot be saved: the cap stops the poll with no exact position past them, so it skips.
+      for (let n = 0; n < CAP; n += 1)
+        insert.run(`${String(n).padStart(6, '0')}${'x'.repeat(401)}`, SESSION, 'assistant', t, t, '{}');
+      for (let n = 0; n < 2_001; n += 1)
+        insert.run(`!${String(n).padStart(5, '0')}`, SESSION, 'assistant', t + 1, t + 1, '{}');
+      for (let n = 0; n < 2_000; n += 1)
+        insert.run(`r${String(n).padStart(5, '0')}`, SESSION, 'assistant', t + 2, t + 2, '{}');
+    })();
+    const request: PollRequest = { ...REQUEST, capRows: CAP };
+    const delivered = new Set<string>();
+    let scan: PollRequest['scan'] = {};
+    let skipped = 0;
+    for (let n = 0; n < 8; n += 1) {
+      const read = readRows(w.reader, DESCRIPTOR, { ...request, scan });
+      if (!read.ok) throw new Error('schema');
+      for (const id of idsOf(read, 'message')) delivered.add(id);
+      scan = read.scan;
+      if (read.skipped === true) skipped += 1;
+      if (!read.truncated) break;
+    }
+    expect(skipped).toBe(1);
+    for (let n = 0; n < 2_001; n += 1) expect(delivered.has(`!${String(n).padStart(5, '0')}`)).toBe(true);
+    for (let n = 0; n < 2_000; n += 1) expect(delivered.has(`r${String(n).padStart(5, '0')}`)).toBe(true);
+    w.db.close();
+  });
+
+  test('the position a skip answers holds no key at all: a time alone, which the reader and the saved state both accept', () => {
+    const w = world();
+    const insert = w.db.prepare('INSERT INTO session_message VALUES (?, ?, ?, 1, ?, ?, ?)');
+    w.db.transaction(() => {
+      for (let n = 0; n < CAP; n += 1) insert.run(`${n}${'x'.repeat(401)}`, SESSION, 'assistant', 7, 7, '{}');
+    })();
+    const read = readRows(w.reader, DESCRIPTOR, { ...REQUEST, capRows: CAP });
+    expect(read.ok && read.skipped).toBe(true);
+    expect(read.ok && read.scan.messages).toEqual([7]);
+    w.db.close();
   });
 });

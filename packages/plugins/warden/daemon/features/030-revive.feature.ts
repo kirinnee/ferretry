@@ -75,6 +75,7 @@ function register({
     },
     // Machine load, or the internet is known to be down (the shared verdict, read synchronously: asked before every ferret).
     startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true || late.outage.offlineKnown(),
+    startsHeldWhy: () => (late.outage.offlineKnown() ? 'the internet is down' : 'machine load holds starts'),
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await late.facts.facts(), login),
     cutCommand: async id => await readCutProgram(conversation, kernel, id),

@@ -45,6 +45,7 @@ interface Live {
   readonly id: string;
   readonly onEvent: (event: McpWrapperEvent) => void;
   readonly settle: (code: number | null | 'unconfirmed') => void;
+  readonly confirm: (code: number | null) => void;
   phase: Phase;
   sending: boolean;
   /** Commands in order, with their size. A `token` sits here only until it is written to the host, and is dropped with the wrapper. */
@@ -53,6 +54,7 @@ interface Live {
   queued: number;
   /** Being ended on purpose: nothing more is sent, and `exited` settles when the host says it is gone. */
   ending: boolean;
+  resetBlocked?: boolean;
   /** Stops the wait for the host's word that it is gone. */
   cancelEndWait?: () => void;
 }
@@ -66,7 +68,8 @@ interface Live {
  *     While the link is down a start waits (the lane's ten-second ready timeout ends it); it begins when the link is up.
  *   - `exited` is TRUE: it settles with an exit code when the host says the wrapper is gone or when the host itself goes away (it has
  *     then exited every wrapper it started). After {@link MCP_LINK_END_WAIT_MS} with no word it settles with `'unconfirmed'`, and a
- *     line says so (the host is still told, again and again, to end it): that is "I do not know", never a real exit. A kill is never taken for an exit: a replacement waits for a real one, and only an `'unconfirmed'` lets it start beside a wrapper that may still be listening.
+ *     line says so (the host is still told, again and again, to end it): that is "I do not know", never a real exit. A replacement waits
+ *     for `confirmed`, which settles only on the host's exit event or the host itself exiting.
  *   - A closed link answers in words (the lane's parked reason), never hangs, and a command that was handed over is never
  *     sent again by itself: the wrapper exits and the lane starts a new one and tells it everything afresh.
  *   - TOKENS: a host on another machine is refused in words BEFORE anything is sent (see {@link TOKEN_STAYS_HERE}). A token
@@ -77,10 +80,15 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   private readonly live = new Map<string, Live>();
   private readonly cancels: Array<() => void> = [];
   private up = false;
+  private draining = false;
   private count = 0;
   private closed = false;
   /** The host is up but would not start a wrapper: starts go to the fallback until its next `up`. */
   private refusing = false;
+  /** The host's wrappers from a daemon that went before this one are being ended (once per daemon). */
+  private cleared: Promise<boolean> | undefined;
+  private booted = false;
+  private resetRetry: (() => void) | undefined;
   /** The wrappers the host is being told to end, and the pause before the next try. */
   private readonly ending = new Map<string, (() => void) | undefined>();
 
@@ -110,10 +118,15 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     const exited = new Promise<number | null | 'unconfirmed'>(resolve => {
       settle = resolve;
     });
+    let confirm!: (code: number | null) => void;
+    const confirmed = new Promise<number | null>(resolve => {
+      confirm = resolve;
+    });
     const live: Live = {
       id,
       onEvent,
       settle,
+      confirm,
       phase: 'waiting',
       sending: false,
       queue: [],
@@ -126,7 +139,14 @@ export class LinkWrapperLauncher implements WrapperLauncher {
       send: command => this.send(live, command),
       kill: () => this.kill(live),
       exited,
+      confirmed,
     };
+  }
+
+  /** Boot cleanup is independent of restored grants; a host arriving later is cleaned before its first start too. */
+  async boot(): Promise<void> {
+    this.booted = true;
+    if (this.up) await this.clearLeftovers();
   }
 
   /**
@@ -137,12 +157,18 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     return this.up && !this.refusing && this.deps.link.peer() !== undefined;
   }
 
+  /** Draining is an intent to end, not proof of exit; the supervisor publishes stopped/restarting/parked only after exit. */
+  get mayFallback(): boolean {
+    return !this.draining;
+  }
+
   /** The daemon is stopping: nothing is heard from the host any more. The wrappers themselves are ended by `kill`. */
   close(): void {
     this.closed = true;
     for (const cancel of this.cancels.splice(0)) cancel();
     for (const cancel of this.ending.values()) cancel?.();
     this.ending.clear();
+    this.resetRetry?.();
   }
 
   private name(): string {
@@ -159,22 +185,78 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     return this.deps.link.peer();
   }
 
-  /** The host's state moved: when it is up, waiting wrappers begin; when it is not, every wrapper started there has exited. */
+  /** Waiting wrappers begin when up. Only stopped/restarting/parked prove exit; draining is still a live host. */
   private moved(state: ProcessState): void {
     this.up = state === 'up';
+    this.draining = state === 'draining';
     if (this.up) this.refusing = false;
+    if (this.up && this.booted) void this.clearLeftovers();
     for (const live of [...this.live.values()]) {
       if (this.up) {
         if (live.phase === 'waiting') this.begin(live);
-      } else if (live.phase !== 'waiting') this.finish(live, null);
+      } else if (live.phase !== 'waiting' && (state === 'stopped' || state === 'restarting' || state === 'parked'))
+        this.finish(live, null);
     }
+  }
+
+  /**
+   * The wrappers a daemon that restarted left in the host end BEFORE this daemon's first start, so none holds a port a start needs or a
+   * token the daemon no longer knows it handed over. Asked at boot even without live grants, and before the first start. A refusal
+   * parks any waiting lane and is retried; a replacement requires the host's positive confirmation that the old wrappers are gone.
+   */
+  private clearLeftovers(): Promise<boolean> {
+    if (this.cleared !== undefined) return this.cleared;
+    const peer = this.peer();
+    if (peer === undefined) return Promise.resolve(false);
+    const attempt = peer.call(this.requestId('boot', 'reset'), 'mcp.wrapper.reset', {}).then(
+      result => {
+        if (result.ok) {
+          for (const live of [...this.live.values()]) if (live.resetBlocked) this.finish(live, null);
+          return true;
+        }
+        this.cleared = undefined;
+        this.retryReset();
+        this.deps.say(`the Tail host would not end the wrappers an earlier daemon left: ${result.error.sentence}`);
+        return false;
+      },
+      () => {
+        this.cleared = undefined;
+        this.retryReset();
+        this.deps.say('the Tail host did not confirm that the wrappers an earlier daemon left have ended');
+        return false;
+      },
+    );
+    this.cleared = attempt;
+    return attempt;
+  }
+
+  private retryReset(): void {
+    if (!this.booted || this.closed || this.resetRetry !== undefined) return;
+    this.resetRetry = this.deps.clock.after(MCP_LINK_KILL_RETRY_MS, () => {
+      this.resetRetry = undefined;
+      if (this.up && !this.closed) void this.clearLeftovers();
+    });
   }
 
   private begin(live: Live): void {
     live.phase = 'starting';
-    void this.peer()
-      ?.call(this.requestId(live.id, 'start'), 'mcp.wrapper.start', { wrapper: live.id })
+    void this.clearLeftovers()
+      .then(cleared => {
+        if (live.phase === 'gone') return undefined;
+        if (!cleared) {
+          live.resetBlocked = true;
+          this.finish(live, 'unconfirmed');
+          return undefined;
+        }
+        // Ended on purpose while the host was clearing: nothing was started, so nothing needs to end.
+        if (live.ending) {
+          this.finish(live, null);
+          return undefined;
+        }
+        return this.peer()?.call(this.requestId(live.id, 'start'), 'mcp.wrapper.start', { wrapper: live.id });
+      })
       .then(result => {
+        if (result === undefined) return;
         // A start that was not answered with a yes (a deadline, a lost answer, a refusal) may still have started the wrapper,
         // and one the lane ended meanwhile is wanted by nobody: either way the host is told to end it, and surely.
         if (live.phase === 'gone' || live.ending || !result.ok) this.endAtHost(live.id);
@@ -289,18 +371,26 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   /** The wrapper is gone: its queue (and any token in it) is dropped, and the lane's `exited` settles. */
   private finish(live: Live | undefined, code: number | null | 'unconfirmed'): void {
     if (live === undefined || live.phase === 'gone') return;
+    if (code === 'unconfirmed') {
+      live.ending = true;
+      live.queue.length = 0;
+      live.queued = 0;
+      live.settle(code);
+      return;
+    }
     live.phase = 'gone';
     live.cancelEndWait?.();
     live.queue.length = 0;
     live.queued = 0;
     this.live.delete(live.id);
     live.settle(code);
+    live.confirm(code);
   }
 }
 
 /**
  * WHERE EACH START RUNS, chosen at every start and not once: the Tail host when it is up, today's own launcher (the fallback)
- * otherwise (none, starting, down, parked). A broken host therefore never takes MCP away, and a wrapper that ended with its host
+ * otherwise (none, starting, down, parked). A draining host holds replacements back until its exit is confirmed. A wrapper that ended with its host
  * is restarted by the lane's own rule on the fallback at once. A wrapper lives out its life where it was started; nothing is
  * moved. One wrapper per server still holds: the host reports every wrapper started there as exited when it goes away, before
  * the lane's restart can reach the fallback.
@@ -312,6 +402,8 @@ export class HostOrSpawnLauncher implements WrapperLauncher {
   ) {}
 
   start(onEvent: (event: McpWrapperEvent) => void): WrapperProcess {
+    if (!this.host.mayFallback)
+      throw new Error('The Tail host has not confirmed that its old wrappers ended; it is still draining.');
     return this.host.available ? this.host.start(onEvent) : this.fallback.start(onEvent);
   }
 }
