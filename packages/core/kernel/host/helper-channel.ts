@@ -374,7 +374,7 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         }
         // Whatever stopping did (it may have failed to remove the socket file), EVERY descriptor goes (one that fails to
         // close does not keep the others open), and the caller is still told.
-        const ended = await Promise.allSettled([held.close(), ...memories.map(memory => memory.close())]);
+        const ended = await Promise.allSettled([held.close()]);
         if (stopping !== undefined) throw stopping.error;
         const failed = ended.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
         if (failed !== undefined) throw failed.reason;
