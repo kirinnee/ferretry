@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { cells, sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(60_000);
 let browser: Browser;
@@ -67,144 +67,146 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { recursive: true, force: true });
 });
 
-for (const width of [390, 1280])
-  for (const theme of ['studio-light', 'studio-dark'])
-    for (const view of ['review', 'refused', 'approved'])
-      test(`screen ${view} at ${width} in ${theme}`, async () => {
-        const context = await browser.newContext({
-          viewport: { width, height: 1000 },
-          colorScheme: theme.endsWith('dark') ? 'dark' : 'light',
-        });
-        const page = await context.newPage();
-        const errors: string[] = [];
-        page.on('pageerror', error => errors.push(error.message));
-        try {
-          await page.goto(`${server?.url.origin}/?theme=${theme}&view=${view}`);
-          expect(await page.locator('main').evaluate(node => getComputedStyle(node).display)).toBe('flex');
-          expect(
-            await page
-              .getByRole('button', { name: 'Review screens', exact: true })
-              .evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth)),
-          ).toBeGreaterThan(0);
-          expect(
-            await page
-              .getByRole('button', { name: 'Review screens', exact: true })
-              .evaluate(node => getComputedStyle(node).borderTopColor),
-          ).not.toBe('rgba(0, 0, 0, 0)');
-          if (view === 'review' || view === 'refused') {
-            await page.getByRole('button', { name: 'Review screens', exact: true }).click();
-            await page.locator('[data-mcp-screens-review]').waitFor();
-            if (view === 'review') {
-              expect(await page.locator('[data-mcp-screen-preview]').count()).toBe(1);
-              expect(await page.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts');
-              await page.frameLocator('iframe').locator('body[data-initialized="yes"]').waitFor();
-              await page.getByText('Show full text', { exact: true }).click();
-              expect(await page.locator('pre').textContent()).toContain('No data connected');
-              expect(
-                await page.evaluate(() =>
-                  (window as unknown as { __screenReview: { calls: { route: string }[] } }).__screenReview.calls.some(
-                    call => call.route.includes('/apps/'),
-                  ),
-                ),
-              ).toBe(false);
-            } else {
-              expect(await page.locator('iframe').count()).toBe(0);
-              expect(await page.getByRole('button', { name: 'Allow this screen and turn on' }).isDisabled()).toBe(true);
-              expect(await page.locator('[role="alert"]').textContent()).toContain('loads scripts');
-            }
-          } else if (view === 'approved') {
-            const toggle = page.locator('[data-mcp-server-screens-switch]');
-            await page.waitForFunction(
-              () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.disabled === false,
-            );
-            expect(await toggle.isChecked()).toBe(false);
-            await toggle.click();
-            await page.waitForFunction(
-              () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.checked === true,
-            );
-            expect(await toggle.isChecked()).toBe(true);
-          }
-          if (width === 390) {
-            const heights = await page
-              .locator('[data-mcp-screens] button, [data-mcp-screens] > label')
-              .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
-            expect(heights.length).toBeGreaterThan(0);
-            for (const height of heights) expect(height).toBeGreaterThanOrEqual(44);
-          }
+// Every view runs; the width x theme grid is sampled (phone-light, desktop-dark) unless FY_VISUAL_GRID=full.
+for (const { width, theme } of cells(
+  [390, 1280].flatMap(width =>
+    ['studio-light', 'studio-dark'].map(theme => ({ width, theme, scheme: theme.endsWith('dark') ? 'dark' : 'light' })),
+  ),
+))
+  for (const view of ['review', 'refused', 'approved'])
+    test(`screen ${view} at ${width} in ${theme}`, async () => {
+      const context = await browser.newContext({
+        viewport: { width, height: 1000 },
+        colorScheme: theme.endsWith('dark') ? 'dark' : 'light',
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      try {
+        await page.goto(`${server?.url.origin}/?theme=${theme}&view=${view}`);
+        expect(await page.locator('main').evaluate(node => getComputedStyle(node).display)).toBe('flex');
+        expect(
+          await page
+            .getByRole('button', { name: 'Review screens', exact: true })
+            .evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth)),
+        ).toBeGreaterThan(0);
+        expect(
+          await page
+            .getByRole('button', { name: 'Review screens', exact: true })
+            .evaluate(node => getComputedStyle(node).borderTopColor),
+        ).not.toBe('rgba(0, 0, 0, 0)');
+        if (view === 'review' || view === 'refused') {
+          await page.getByRole('button', { name: 'Review screens', exact: true }).click();
+          await page.locator('[data-mcp-screens-review]').waitFor();
           if (view === 'review') {
-            const tabs = page.locator('fieldset button');
-            expect(await tabs.nth(0).getAttribute('aria-pressed')).toBe('true');
-            expect(await tabs.nth(0).evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe(
-              await tabs.nth(1).evaluate(node => getComputedStyle(node).backgroundColor),
-            );
-            const gaps = await page.evaluate(() => {
-              const rect = (selector: string) => {
-                const element = document.querySelector(selector);
-                if (element === null) throw new Error(`Missing review element: ${selector}`);
-                return element.getBoundingClientRect();
-              };
-              const section = '[data-mcp-screens]';
-              const help = rect(`${section} > p`);
-              const review = rect(`${section} > div > button`);
-              const card = rect('[data-mcp-screens-review]');
-              const tabs = rect('fieldset');
-              const article = rect('article');
-              const heading = rect('article > header');
-              const preview = rect('[data-mcp-screen-preview]');
-              const sha = rect('article > p');
-              const details = rect('details');
-              return [
-                review.top - help.bottom,
-                card.top - review.bottom,
-                article.top - tabs.bottom,
-                preview.top - heading.bottom,
-                sha.top - preview.bottom,
-                details.top - sha.bottom,
-              ];
-            });
-            for (const gap of gaps) {
-              expect(gap).toBeGreaterThanOrEqual(8);
-              expect(gap).toBeLessThanOrEqual(12);
-            }
-            const footer = await page.locator('footer').evaluate(node => ({
-              border: parseFloat(getComputedStyle(node).borderTopWidth),
-              background: getComputedStyle(node).backgroundColor,
-            }));
-            expect(footer.border).toBeGreaterThan(0);
-            expect(footer.background).not.toBe('rgba(0, 0, 0, 0)');
-          }
-          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-          if (pictures !== '')
-            await page.screenshot({ path: join(pictures, `screens-${view}-${width}-${theme}.png`), fullPage: true });
-          if (view === 'review') {
-            expect(await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).isDisabled()).toBe(
-              true,
-            );
-            await page.getByText('1 of 2 looked at', { exact: true }).waitFor();
-            expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('1 of 2 looked at');
-            await page.getByRole('button', { name: 'Data table', exact: true }).click();
-            await page.getByText('2 of 2 looked at', { exact: true }).waitFor();
-            expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('2 of 2 looked at');
-            await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).click();
-            await page.waitForFunction(
-              () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.checked === true,
-            );
-            expect(await page.locator('iframe').count()).toBe(0);
+            expect(await page.locator('[data-mcp-screen-preview]').count()).toBe(1);
+            expect(await page.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts');
+            await page.frameLocator('iframe').locator('body[data-initialized="yes"]').waitFor();
+            await page.getByText('Show full text', { exact: true }).click();
+            expect(await page.locator('pre').textContent()).toContain('No data connected');
             expect(
               await page.evaluate(() =>
                 (window as unknown as { __screenReview: { calls: { route: string }[] } }).__screenReview.calls.some(
-                  call => call.route.endsWith('/switch'),
+                  call => call.route.includes('/apps/'),
                 ),
               ),
             ).toBe(false);
-            if (pictures !== '')
-              await page.screenshot({ path: join(pictures, `screens-allowed-${width}-${theme}.png`), fullPage: true });
+          } else {
+            expect(await page.locator('iframe').count()).toBe(0);
+            expect(await page.getByRole('button', { name: 'Allow this screen and turn on' }).isDisabled()).toBe(true);
+            expect(await page.locator('[role="alert"]').textContent()).toContain('loads scripts');
           }
-          expect(errors).toEqual([]);
-        } finally {
-          await context.close();
+        } else if (view === 'approved') {
+          const toggle = page.locator('[data-mcp-server-screens-switch]');
+          await page.waitForFunction(
+            () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.disabled === false,
+          );
+          expect(await toggle.isChecked()).toBe(false);
+          await toggle.click();
+          await page.waitForFunction(
+            () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.checked === true,
+          );
+          expect(await toggle.isChecked()).toBe(true);
         }
-      });
+        if (width === 390) {
+          const heights = await page
+            .locator('[data-mcp-screens] button, [data-mcp-screens] > label')
+            .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
+          expect(heights.length).toBeGreaterThan(0);
+          for (const height of heights) expect(height).toBeGreaterThanOrEqual(44);
+        }
+        if (view === 'review') {
+          const tabs = page.locator('fieldset button');
+          expect(await tabs.nth(0).getAttribute('aria-pressed')).toBe('true');
+          expect(await tabs.nth(0).evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe(
+            await tabs.nth(1).evaluate(node => getComputedStyle(node).backgroundColor),
+          );
+          const gaps = await page.evaluate(() => {
+            const rect = (selector: string) => {
+              const element = document.querySelector(selector);
+              if (element === null) throw new Error(`Missing review element: ${selector}`);
+              return element.getBoundingClientRect();
+            };
+            const section = '[data-mcp-screens]';
+            const help = rect(`${section} > p`);
+            const review = rect(`${section} > div > button`);
+            const card = rect('[data-mcp-screens-review]');
+            const tabs = rect('fieldset');
+            const article = rect('article');
+            const heading = rect('article > header');
+            const preview = rect('[data-mcp-screen-preview]');
+            const sha = rect('article > p');
+            const details = rect('details');
+            return [
+              review.top - help.bottom,
+              card.top - review.bottom,
+              article.top - tabs.bottom,
+              preview.top - heading.bottom,
+              sha.top - preview.bottom,
+              details.top - sha.bottom,
+            ];
+          });
+          for (const gap of gaps) {
+            expect(gap).toBeGreaterThanOrEqual(8);
+            expect(gap).toBeLessThanOrEqual(12);
+          }
+          const footer = await page.locator('footer').evaluate(node => ({
+            border: parseFloat(getComputedStyle(node).borderTopWidth),
+            background: getComputedStyle(node).backgroundColor,
+          }));
+          expect(footer.border).toBeGreaterThan(0);
+          expect(footer.background).not.toBe('rgba(0, 0, 0, 0)');
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        if (pictures !== '')
+          await page.screenshot({ path: join(pictures, `screens-${view}-${width}-${theme}.png`), fullPage: true });
+        if (view === 'review') {
+          expect(await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).isDisabled()).toBe(true);
+          await page.getByText('1 of 2 looked at', { exact: true }).waitFor();
+          expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('1 of 2 looked at');
+          await page.getByRole('button', { name: 'Data table', exact: true }).click();
+          await page.getByText('2 of 2 looked at', { exact: true }).waitFor();
+          expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('2 of 2 looked at');
+          await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).click();
+          await page.waitForFunction(
+            () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.checked === true,
+          );
+          expect(await page.locator('iframe').count()).toBe(0);
+          expect(
+            await page.evaluate(() =>
+              (window as unknown as { __screenReview: { calls: { route: string }[] } }).__screenReview.calls.some(
+                call => call.route.endsWith('/switch'),
+              ),
+            ),
+          ).toBe(false);
+          if (pictures !== '')
+            await page.screenshot({ path: join(pictures, `screens-allowed-${width}-${theme}.png`), fullPage: true });
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
 
 test('the shipped sealed preview blocks computed HTTPS, data and blob imports and importScripts', async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
