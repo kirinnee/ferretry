@@ -1,6 +1,6 @@
 /**
  * WHY A FERRET IS WHERE IT IS (Surfaces S4): a stopped ferret says who stopped it, a running one says which stuck-ladder step
- * it is on. Pure words over two reads the Warden half already makes: the ferret's own cause record (Ferrets'
+ * it is on, or what its login is waiting on. Pure words over two reads the Warden half already makes: the ferret's own cause record (Ferrets'
  * `GET /v1/ferrets/:ferretId/causes`) and the ladder rows of `GET /v1/warden/status`. Both are parsed here, at the edge.
  *
  * Plain words, two to six a label: "Stopped by you", "Stopped by the Warden: <its reason>", "Checking", "Nudged",
@@ -76,6 +76,10 @@ const STEP_CHIPS: Readonly<Record<WardenLadderStep['step'], WardenChip>> = {
   checking: chip('Checking', 'pend', true),
   nudged: chip('Nudged', 'warn'),
   interrupted: chip('Interrupted', 'err'),
+  login_renewed: chip('Login renewed: retry not sent', 'warn'),
+  login_waiting: chip('Login lapsed: waiting on sign-in request', 'warn'),
+  login_lapsed: chip('Login lapsed: not renewed', 'warn'),
+  login_ended: chip('Login ended', 'err'),
 };
 
 /** One chip for a running ferret's ladder step. */

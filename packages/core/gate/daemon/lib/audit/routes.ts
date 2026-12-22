@@ -808,6 +808,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   // recorded: which file changed is the file's own business, and its text may be what was wrong.
   { method: 'PUT', path: '/v1/config/file', event: 'fleet.configured', detail: { action: 'config-write' } },
   { method: 'DELETE', path: '/v1/config/file', event: 'fleet.configured', detail: { action: 'config-remove' } },
+  // What agents may control, saved one switch at a time (Ferrets' route): told like the file write it replaces, no body.
+  {
+    method: 'PATCH',
+    path: '/v1/ferrets/agent-control',
+    event: 'fleet.configured',
+    detail: { action: 'agent-control-save' },
+  },
+  // A login's budget (or the time zone), saved one login at a time (Usage's route): told like the file write it replaces, no body.
+  { method: 'PATCH', path: '/v1/usage/budget', event: 'fleet.configured', detail: { action: 'budget-save' } },
   // Each rewrites models-guide.yaml, as an edit through the configuration routes would.
   { method: 'POST', path: '/v1/pack/routing/accept', event: 'fleet.configured', detail: { action: 'routing-accept' } },
   { method: 'POST', path: '/v1/pack/routing/undo', event: 'fleet.configured', detail: { action: 'routing-undo' } },

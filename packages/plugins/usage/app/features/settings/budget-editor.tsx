@@ -1,38 +1,47 @@
 /**
  * A login's spend budget, edited (docs/budgets.md): four dollar fields — daily and weekly, a trigger
- * and a hard limit each — written as that login's entry in the `budgets` key of `usage.yaml` through the
- * checked configuration write, exactly as `fy login budget` writes it. So the file's rules hold unchanged:
- * adding or lowering a limit applies at once; raising or removing one is written but HELD, the tighter
- * budget stays in effect, and it is confirmed here — with this device's passkey when the daemon asks for
- * one, which the shell's client raises without this panel seeing it.
+ * and a hard limit each — that start from the budget IN EFFECT (never the text on disk) and are saved as that ONE login's
+ * entry through Usage's own route (`PATCH /v1/usage/budget`), exactly as `fy login budget` saves it. So the file's rules
+ * hold unchanged: adding or lowering a limit applies at once; raising or removing one is HELD, the tighter budget stays in
+ * effect (the field goes back to it, and the waiting value stands beside the field), and it is confirmed here — with this
+ * device's passkey when the daemon asks for one, which the shell's client raises without this panel seeing it. A change that
+ * waits for ANOTHER login is neither put into effect nor discarded by the save; one that waits for THIS login is replaced
+ * by it, which the panel says before the press and the answer says after.
  *
- * The first budget saved from here also writes `usage.yaml`'s `timeZone`, from the zone this
- * device reports. Like any zone change it is held for the owner: a zone can move a day boundary, so a
- * first one set unconfirmed could reset a day already over budget.
+ * The first budget saved from here also sends `usage.yaml`'s `timeZone`, from the zone this device reports, as its OWN
+ * second call. Like any zone change it is held for the owner: a zone can move a day boundary, so a first one set
+ * unconfirmed could reset a day already over budget.
  */
 
 import { SettingGroup, SettingRow, SettingSaveBar } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
+import { FILE_PROBLEM_WORDS, replacedWaitingWords, savedBesideWaitingWords } from '@ferretry/kernel/contract';
 import type { LoginBudget } from '@ferretry/plugin-logins/contract';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { type LiveUsageClient, useConfigFileChanges } from '../../hooks/use-config-file-changes.ts';
+import { saveBudgetTimeZone, saveLoginBudget } from '../../lib/budget-save-client.ts';
 import {
   type BudgetDraft,
+  type BudgetLimits,
   budgetChip,
-  budgetDraft,
   budgetDraftChanged,
+  budgetInEffectView,
   budgetDraftProblem,
   budgetOfDraft,
   budgetZoneWords,
+  DRAFT_KEYS,
+  limitsDraft,
+  REPLACES_WAITING_WORDS,
+  waitingLimitWords,
 } from '../../lib/budget-model.ts';
 import {
+  type ConfigFileView,
   configErrorCode,
   confirmHeld,
   readConfigFile,
   reasonOf,
-  writeConfigFile,
 } from '../../lib/config-files-client.ts';
-import { readMachineTimeZone, withLoginBudget, withMachineTimeZone } from '../../lib/usage-file.ts';
-import type { UsageClient } from '../../shell.ts';
+import { readLoginBudget, readMachineTimeZone } from '../../lib/usage-file.ts';
 import { BudgetMeter } from './budget-meter.tsx';
 
 /** The one file the budgets and their time zone live in (`config/usage.yaml`). */
@@ -57,6 +66,29 @@ type SaveState =
 
 const IDLE: SaveState = { status: 'idle' };
 
+/** What the daemon said about the rest of the file after a save: what still waits, what this save replaced, whether the file has a problem. */
+interface SaveNotes {
+  readonly waiting: readonly string[];
+  readonly replaced: readonly string[];
+  readonly problem: boolean;
+  /** Why the time zone (the second call) was not saved, when the login's own budget was. */
+  readonly zoneNotSaved?: string;
+  /**
+   * This save put the login's own budget into effect, so a zone that was not saved can say so. Only the save's own notes carry it:
+   * once a frame resets the notes nothing is said about the budget again (it may have been held, confirmed or changed since).
+   */
+  readonly budgetInEffect?: true;
+}
+
+/** What the page knows of the file on disk: whether a change waits in it, and what it says for this login and for the zone. */
+interface DiskView {
+  readonly waiting: boolean;
+  /** The file does not check: its last good version stays in effect and nothing newer is. */
+  readonly invalid: boolean;
+  readonly draft: BudgetDraft | null;
+  readonly zone: string | undefined | null;
+}
+
 /**
  * The files a save wrote and the daemon held, whatever came after: a save that wrote the zone (held) and then
  * failed on the login file still has the zone waiting, and it must stay in front of the owner here.
@@ -71,7 +103,8 @@ const refusedState = (cause: unknown, held: readonly HeldEdit[]): SaveState => {
   return { status: 'failed', sentence: reasonOf(cause), held };
 };
 
-const CONFLICT_WORDS = 'The budgets file changed on the machine while it was being saved, so nothing was. Try again.';
+const CONFLICT_WORDS =
+  'The budgets file changed on the machine, so nothing was saved. What you typed is kept. Check what is in effect now, then press Save again.';
 
 const FIELD_HINT = 'Dollars, above 0. Leave a field empty for no limit; the hard limit is never below the trigger.';
 
@@ -84,6 +117,8 @@ function BudgetPeriodRow({
   legend,
   hint,
   draft,
+  waiting,
+  now,
   disabled,
   onField,
 }: {
@@ -91,6 +126,10 @@ function BudgetPeriodRow({
   readonly legend: string;
   readonly hint: string;
   readonly draft: BudgetDraft;
+  /** The value that WAITS for the owner beside a field (empty string: no limit), by field; absent: nothing waits there. */
+  readonly waiting: Readonly<Partial<Record<keyof BudgetDraft, string>>>;
+  /** After a 409: the value NOW in effect beside a field whose typed value differs (empty string: no limit); absent otherwise. */
+  readonly now: Readonly<Partial<Record<keyof BudgetDraft, string>>>;
   readonly disabled: boolean;
   readonly onField: (key: keyof BudgetDraft, value: string) => void;
 }) {
@@ -128,6 +167,16 @@ function BudgetPeriodRow({
                 data-budget-input={key}
                 onChange={event => onField(key, event.target.value)}
               />
+              {now[key] === undefined ? null : (
+                <span className="text-meta text-warn" data-budget-now={key}>
+                  {now[key] === '' ? 'Now in effect: no limit' : `Now in effect: $${now[key]}`}
+                </span>
+              )}
+              {waiting[key] === undefined ? null : (
+                <span className="text-meta text-warn" data-budget-waiting={key}>
+                  {waitingLimitWords(waiting[key] as string)}
+                </span>
+              )}
             </label>
           ))}
         </span>
@@ -145,9 +194,19 @@ export interface BudgetLogin {
   readonly budget?: LoginBudget | undefined;
 }
 
+/** What is IN EFFECT for a login, as the daemon's view says (`GET /v1/usage/budgets`): never the meter's measurement. */
+export interface BudgetInEffect {
+  readonly limits: BudgetLimits | undefined;
+  /** The zone `usage.yaml` names; `undefined` when it names none. */
+  readonly timeZone: string | undefined;
+  /** The etag of the text on disk these were read with: every save sends it. */
+  readonly etag: string;
+}
+
 /** One login's budget editor (the Budgets tab lists one per login). */
 export function BudgetEditor({
   credential,
+  inEffect,
   label = 'Spend budget',
   machineName,
   online,
@@ -156,31 +215,120 @@ export function BudgetEditor({
   deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
 }: {
   readonly credential: BudgetLogin;
+  /** The limits, zone and etag in effect: what the fields start from and what a save is built on. */
+  readonly inEffect: BudgetInEffect;
   /** The group's heading: the login's name where the Budgets tab lists several. */
   readonly label?: string;
   readonly machineName: string;
   readonly online: boolean;
   /** This daemon's client; the file is read and written through it. */
-  readonly client: UsageClient;
+  readonly client: LiveUsageClient;
   /** The machine's reads are made again after a save, so the meter shows what is in effect. */
   readonly onChanged: () => unknown;
+  /* `onChanged` answers `false` when the read it made failed. */
   /** Supplied in tests; the zone this device reports, written to usage.yaml on a first save. */
   readonly deviceTimeZone?: string;
 }) {
-  // `null` is "as the daemon last said": the draft leaves that only when a field is typed in.
-  const [draft, setDraft] = useState<BudgetDraft | null>(null);
+  // The fields the person typed in, by name: every other field is what is IN EFFECT now (it follows a change made elsewhere).
+  const [draft, setDraft] = useState<Partial<BudgetDraft> | null>(null);
   const [save, setSave] = useState<SaveState>(IDLE);
   const [confirming, setConfirming] = useState<ConfirmState>('idle');
+  const [notes, setNotes] = useState<SaveNotes | null>(null);
+  /** After a 409: whether the read again is done, and whether it failed (then no old value is called current). */
+  const [conflictRead, setConflictRead] = useState<{ readonly done: boolean; readonly failed: boolean } | null>(null);
+  const [disk, setDisk] = useState<DiskView | null>(null);
   const budget = credential.budget;
-  const current = draft ?? budgetDraft(budget);
+  /** The etags of the files this panel's own saves left: their frames are not "a change made elsewhere". */
+  const own = useRef(new Set<string>());
+  // What waits on disk is read to SAY so; the fields start from what is in effect and a save never sends this text.
+  // A value is "waiting" only when the file's state is `pending`, and the problem line shows only when it is `invalid`.
+  const applyDisk = useCallback(
+    (file: ConfigFileView): void => {
+      const waiting = file.state === 'pending';
+      const login = waiting ? readLoginBudget(file.text, credential.id) : undefined;
+      setDisk({
+        waiting,
+        invalid: file.state === 'invalid',
+        draft: waiting && login !== null ? limitsDraft(login) : null,
+        zone: waiting ? readMachineTimeZone(file.text) : undefined,
+      });
+    },
+    [credential.id],
+  );
+  // Only the NEWEST read counts (two frames close together start two); a read that fails keeps what the page already shows.
+  const newestRead = useRef(0);
+  const readFile = useCallback(
+    (then: (file: ConfigFileView) => void): (() => void) => {
+      newestRead.current += 1;
+      const mine = newestRead.current;
+      let stale = false;
+      readConfigFile(client, USAGE_FILE).then(
+        file => {
+          if (!stale && mine === newestRead.current) then(file);
+        },
+        () => undefined,
+      );
+      return () => {
+        stale = true;
+      };
+    },
+    [client],
+  );
+  const readDisk = useCallback((): (() => void) => readFile(applyDisk), [readFile, applyDisk]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `budget` is read nowhere inside, on purpose: when the machine's reads are made again (after a save) the disk is read again with them.
+  useEffect(readDisk, [readDisk, budget]);
+  // The file moved (this panel's own save, another device, `fy`, a confirm, a hand edit): ALWAYS read what is in effect and what waits
+  // again. A confirm does not change the text, so its frame carries the SAME etag as a held save of this panel: an etag alone proves
+  // nothing. The notes of the last save stay only while what is read still agrees with them (the same etag AND the file is still
+  // pending exactly when they say something waits); otherwise they and the Confirm button go. A draft the person typed stays theirs.
+  const notesNow = useRef<SaveNotes | null>(null);
+  notesNow.current = notes;
+  useConfigFileChanges(client, USAGE_FILE, () => {
+    void onChanged();
+    readFile(file => {
+      applyDisk(file);
+      const said = notesNow.current;
+      const agrees =
+        said !== null &&
+        own.current.has(file.etag) &&
+        (file.state === 'pending') === said.waiting.length > 0 &&
+        (file.state === 'invalid') === said.problem;
+      if (agrees) return;
+      // "was not saved: reason" (a refusal, a conflict, a zone that did not go through) is kept until the next save starts or a
+      // field is typed in: a fresh read of the file, after a 409 above all, does not wipe it. Only what a read can make UNTRUE goes:
+      // the notes of a save that said something waits or was replaced, and a "waiting" state with its Confirm button.
+      setNotes(previous =>
+        previous?.zoneNotSaved === undefined
+          ? null
+          : { waiting: [], replaced: [], problem: false, zoneNotSaved: previous.zoneNotSaved },
+      );
+      setSave(previous => (previous.status === 'applied' || previous.status === 'pending' ? IDLE : previous));
+      setConfirming('idle');
+    });
+  });
+  const inEffectDraft = limitsDraft(inEffect.limits);
+  /** The value waiting beside each field whose waiting value differs from the one in effect. */
+  const waitingBeside: Partial<Record<keyof BudgetDraft, string>> = {};
+  if (disk?.draft != null)
+    for (const key of DRAFT_KEYS) if (disk.draft[key] !== inEffectDraft[key]) waitingBeside[key] = disk.draft[key];
+  const thisLoginWaits = Object.keys(waitingBeside).length > 0;
+  const current: BudgetDraft = { ...inEffectDraft, ...draft };
   const problem = budgetDraftProblem(current);
-  const changed = budgetDraftChanged(current, budget);
+  const changed = budgetDraftChanged(current, inEffect.limits);
   const removing = changed && budgetOfDraft(current) === undefined;
   const saving = save.status === 'saving';
   const held = budgetChip(budget);
+  /** The meter as drawn: spend and reset times from the measurement, the limits from what is in effect. */
+  const shown = budgetInEffectView(budget, inEffect.limits);
+  /** After a 409: beside each field the person typed that differs, the value now in effect. */
+  const nowInEffect: Partial<Record<keyof BudgetDraft, string>> = {};
+  const conflictShown = save.status === 'conflict' && conflictRead?.done === true && !conflictRead.failed;
+  if (conflictShown && draft !== null)
+    for (const key of DRAFT_KEYS)
+      if (draft[key] !== undefined && draft[key] !== inEffectDraft[key]) nowInEffect[key] = inEffectDraft[key];
 
   const setField = (key: keyof BudgetDraft, value: string): void => {
-    setDraft({ ...current, [key]: value });
+    setDraft({ ...draft, [key]: value });
     setSave(IDLE);
     setConfirming('idle');
   };
@@ -188,39 +336,50 @@ export function BudgetEditor({
   const saveBudget = async (): Promise<void> => {
     if (problem !== null || !changed || saving) return;
     setSave({ status: 'saving' });
-    const held: HeldEdit[] = [];
+    setNotes(null);
+    let answer: Awaited<ReturnType<typeof saveLoginBudget>>;
     try {
-      const file = await readConfigFile(client, USAGE_FILE);
-      // The zone every budget on this machine counts in. Written from this device when usage.yaml names none,
-      // with the first budget save (docs/budgets.md); like any zone change it is held.
-      const zone = readMachineTimeZone(file.text);
-      if (zone === null) {
-        setSave({ status: 'failed', sentence: `${USAGE_FILE} does not parse; fix it by hand first.`, held });
-        return;
-      }
-      const zoned = zone === undefined ? withMachineTimeZone(file.text, deviceTimeZone) : file.text;
-      const text = zoned === null ? null : withLoginBudget(zoned, credential.id, budgetOfDraft(current));
-      if (text === null) {
-        setSave({ status: 'failed', sentence: `${USAGE_FILE} could not be edited; fix it by hand first.`, held });
-        return;
-      }
-      const written = await writeConfigFile(client, USAGE_FILE, text, file.etag);
-      if (written.outcome === 'pending') {
-        held.push({
-          path: USAGE_FILE,
-          etag: written.etag,
-          changes: written.pending?.changes ?? [`${USAGE_FILE} loosens what this login may spend`],
-        });
-      }
-      if (held.length > 0) setSave({ status: 'pending', held });
-      else {
-        setSave({ status: 'applied' });
-        setDraft(null);
-      }
-      await onChanged();
+      // ONE login's whole entry, made from the fields (which started from what is in effect), in ONE call.
+      answer = await saveLoginBudget(client, credential.id, budgetOfDraft(current), inEffect.etag, inEffect.limits);
     } catch (cause) {
-      setSave(refusedState(cause, held));
+      setSave(refusedState(cause, []));
+      // A 409 means the file moved: read what is in effect again (the typed fields stay), and never send by itself.
+      // The fields show what is in effect only after a read that SUCCEEDED: before it, and after a failed one, nothing is said to be current.
+      if (configErrorCode(cause) === 'config_conflict') {
+        setConflictRead({ done: false, failed: false });
+        const read = await onChanged();
+        setConflictRead({ done: true, failed: read === false });
+      }
+      return;
     }
+    let last = answer;
+    let zoneNotSaved: string | undefined;
+    // The zone every budget on this machine counts in: sent from this device when none is in effect and none already waits,
+    // with the first budget save (docs/budgets.md), as its OWN second call (any zone change is held; it must not hold the budget).
+    if (answer.timeZone === undefined && (disk?.zone ?? undefined) === undefined) {
+      try {
+        last = await saveBudgetTimeZone(client, deviceTimeZone, answer.etag, inEffect.timeZone);
+      } catch (cause) {
+        zoneNotSaved = reasonOf(cause);
+      }
+    }
+    own.current.add(answer.etag);
+    own.current.add(last.etag);
+    setNotes({
+      waiting: last.waiting,
+      replaced: [...answer.replaced, ...(last === answer ? [] : last.replaced)],
+      problem: last.problem,
+      ...(zoneNotSaved === undefined ? {} : { zoneNotSaved }),
+      ...(answer.outcome === 'applied' ? { budgetInEffect: true as const } : {}),
+    });
+    // The field goes back to what is IN EFFECT (it is drawn from the machine's reads again): a held raise waits beside it.
+    setDraft(null);
+    const held: HeldEdit[] =
+      answer.outcome === 'pending' || last.outcome === 'pending'
+        ? [{ path: USAGE_FILE, etag: last.etag, changes: last.waiting }]
+        : [];
+    setSave(held.length > 0 ? { status: 'pending', held } : { status: 'applied' });
+    await onChanged();
   };
 
   /** Set the moment Confirm is pressed, so a second press in the same frame (before the screen redraws) confirms nothing twice. */
@@ -246,6 +405,7 @@ export function BudgetEditor({
       }
     }
     setConfirming('idle');
+    setNotes(null);
     if (save.status === 'pending') {
       setSave({ status: 'applied' });
       setDraft(null);
@@ -254,7 +414,16 @@ export function BudgetEditor({
   };
 
   const pending = heldOf(save);
-  const notes = problem !== null || save.status === 'invalid' || save.status === 'conflict' || save.status === 'failed';
+  /** The file does not check (read from disk) or the last answer said it has a problem: its last good version stays in effect. */
+  const fileProblem = notes?.problem === true || disk?.invalid === true;
+  /** What the last save has to say beyond "saved": something beside it still waits, something was replaced, or the zone was not saved. */
+  const sayAfterSave =
+    notes !== null &&
+    (notes.replaced.length > 0 ||
+      notes.zoneNotSaved !== undefined ||
+      (save.status === 'applied' && notes.waiting.length > 0));
+  const hasNotes =
+    problem !== null || save.status === 'invalid' || save.status === 'conflict' || save.status === 'failed';
   return (
     <div className="min-w-0" data-budget-editor={credential.id}>
       <SettingGroup
@@ -282,7 +451,7 @@ export function BudgetEditor({
           />
         }
       >
-        {held === null && budget === undefined ? null : (
+        {held === null && shown === undefined ? null : (
           <li className="flex min-w-0 flex-col gap-2 px-panel py-3">
             {held === null ? null : (
               <p
@@ -297,7 +466,7 @@ export function BudgetEditor({
                 {held.label}
               </p>
             )}
-            {budget === undefined ? null : <BudgetMeter budget={budget} machineName={machineName} />}
+            {shown === undefined ? null : <BudgetMeter budget={shown} machineName={machineName} />}
           </li>
         )}
         <BudgetPeriodRow
@@ -305,6 +474,8 @@ export function BudgetEditor({
           legend="Daily"
           hint="Dollars spent per day"
           draft={current}
+          waiting={waitingBeside}
+          now={nowInEffect}
           disabled={saving}
           onField={setField}
         />
@@ -313,6 +484,8 @@ export function BudgetEditor({
           legend="Weekly"
           hint="Dollars spent per week"
           draft={current}
+          waiting={waitingBeside}
+          now={nowInEffect}
           disabled={saving}
           onField={setField}
         />
@@ -321,10 +494,42 @@ export function BudgetEditor({
             {FIELD_HINT}
           </p>
           <p className="m-0 text-meta leading-base text-muted" data-budget-zone="">
-            {budgetZoneWords(budget, deviceTimeZone)}
+            {budgetZoneWords(budget, deviceTimeZone, inEffect.timeZone, typeof disk?.zone === 'string')}
           </p>
+          {thisLoginWaits ? (
+            <p className="m-0 text-meta leading-base text-warn" data-budget-replaces="">
+              {REPLACES_WAITING_WORDS}
+            </p>
+          ) : null}
         </li>
-        {notes ? (
+        {!sayAfterSave && !fileProblem ? null : (
+          <li role="status" className="flex min-w-0 flex-col gap-1 px-panel py-3" data-budget-notes="">
+            {notes !== null && save.status === 'applied' && notes.waiting.length > 0 ? (
+              <p className="m-0 text-cell leading-base text-warn" data-budget-beside="">
+                {savedBesideWaitingWords(notes.waiting)}
+              </p>
+            ) : null}
+            {notes === null || notes.replaced.length === 0 ? null : (
+              <p className="m-0 text-cell leading-base text-fg" data-budget-replaced="">
+                {replacedWaitingWords(notes.replaced)}
+              </p>
+            )}
+            {fileProblem ? (
+              <p className="m-0 text-cell leading-base text-err" data-budget-file-problem="">
+                {FILE_PROBLEM_WORDS}
+              </p>
+            ) : null}
+            {notes?.zoneNotSaved === undefined ? null : (
+              <p className="m-0 text-cell leading-base text-err" data-budget-zone-failed="">
+                {notes.budgetInEffect === true
+                  ? 'The budget is in effect, but the time zone was not saved: '
+                  : 'The time zone was not saved: '}
+                {notes.zoneNotSaved}
+              </p>
+            )}
+          </li>
+        )}
+        {hasNotes ? (
           <li className="flex min-w-0 flex-col gap-1 px-panel py-3">
             {problem === null ? null : (
               <p role="alert" className="m-0 text-cell leading-base text-err" data-budget-problem="">
@@ -339,6 +544,11 @@ export function BudgetEditor({
             {save.status === 'conflict' ? (
               <p role="alert" className="m-0 text-cell leading-base text-warn" data-budget-save="conflict">
                 {CONFLICT_WORDS}
+              </p>
+            ) : null}
+            {save.status === 'conflict' && conflictRead?.failed === true ? (
+              <p role="alert" className="m-0 text-cell leading-base text-err" data-budget-now-unknown="">
+                Could not read what is in effect now.
               </p>
             ) : null}
             {save.status === 'failed' ? (

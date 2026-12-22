@@ -9,7 +9,7 @@ import type { MoveCommandOptions } from './controller.ts';
  *   --model <model>              override the model; defaults to the target account's configured model
  *   --allow-context-downgrade    accept a target context window smaller than the current one
  *   --force-inflight             go ahead although the daemon could not show that what the agent runs is safe to stop
- *   --conversation <choice>      resume (default), fresh, previous or convert
+ *   --conversation <choice>      resume (default), fresh or convert (previous is not built: refused)
  *   --convert                    move onto a runtime of the OTHER harness by converting the conversation
  *   --preview                    with --convert: show what the conversion would carry and change nothing
  *   --request-id <id>            stable idempotency key for an explicit retry of this move

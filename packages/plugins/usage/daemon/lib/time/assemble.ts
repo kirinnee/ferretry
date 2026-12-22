@@ -18,6 +18,8 @@ export interface CostRead {
   readonly fold: FoldSnapshot;
   readonly status: 'read' | 'partial' | 'unreadable';
   readonly note: string | undefined;
+  /** The read was cut by a limit or a pause that a later request can lift (not a permanent doubt of Context's own). */
+  readonly transient?: boolean;
 }
 
 export interface TimeWindow {
@@ -35,6 +37,7 @@ const toSpan = (span: Span, startedAt: number): TimeSpan => ({
   ...(span.target === undefined ? {} : { target: span.target }),
   ...(span.command === undefined ? {} : { command: span.command }),
   ...(span.failed === undefined ? {} : { failed: span.failed }),
+  ...(span.failures === undefined ? {} : { failures: span.failures }),
   ...(span.folded === undefined ? {} : { folded: span.folded }),
   ...(span.offset === undefined ? {} : { offset: span.offset }),
 });
@@ -98,6 +101,7 @@ export function assembleTime(input: {
   readonly ferret: FerretId;
   readonly fold: TimeFold;
   readonly live: boolean;
+  readonly helpers: number;
   readonly now: number;
   readonly window: TimeWindow;
   readonly status: TimeAnalysis['status'];
@@ -168,6 +172,7 @@ export function assembleTime(input: {
     startedAt: startedAt === undefined ? null : (new Date(startedAt).toISOString() as TimeAnalysis['startedAt']),
     wallMs: wall,
     live: input.live,
+    helpers: input.helpers,
     window: { from, to },
     totals,
     main,
