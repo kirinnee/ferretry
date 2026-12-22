@@ -31,6 +31,7 @@ function world(options: { held?: boolean } = {}) {
     parent: ferretId('boss'),
   });
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
+  ferrets.setPrompt(ferretId('worker'), { turnState: 'working' });
   const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
   const { asks } = wardenAsks();
   let held = options.held === true;
@@ -62,6 +63,11 @@ function world(options: { held?: boolean } = {}) {
       held = false;
     },
     stop: () => disarm(),
+    debug: async () =>
+      JSON.stringify({
+        logged: fake.logged.slice(-15),
+        boss: (await conversation.sends(ferretId('boss'))).sends.map(send => send.message.slice(0, 80)),
+      }),
     notices: async () =>
       (await (await conversation.sends(ferretId('boss'))).sends)
         .map(send => send.message)
@@ -80,7 +86,7 @@ describe('a ferret that has been starting too long', () => {
 
     // Assert
     const told = await w.notices();
-    should(told).have.length(1);
+    should(told.length === 1 ? 1 : await w.debug()).equal(1);
     should(told[0]).containEql('has been starting for 7 min and has not become ready');
     should(await w.owner()).eql([]);
     w.stop();
