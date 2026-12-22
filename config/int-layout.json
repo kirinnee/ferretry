@@ -21,6 +21,10 @@
         "packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts",
         "packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts"
       ]
+    },
+    {
+      "why": "The cli package: its adapters (control.ts, http-transport.ts) are reached by tests in daemon/, update/, agent-tools/, two-release/, terminal/ and the folder root, and the ledger needs each source file at 100% in ONE group (GitHub run 50971932819).",
+      "members": ["packages/cli/tests/integration/"]
     }
   ],
   "spread": ["packages/core/ferrets/tests/integration/daemon/", "packages/core/ferrets/"],

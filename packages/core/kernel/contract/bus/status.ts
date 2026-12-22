@@ -3,7 +3,7 @@ import type { CrashBudgetState } from './limits.ts';
 
 /**
  * What the host knows about one hosted process: the doctor, `fy` and the app read this. The crash-budget SIGNAL is
- * the move to `parked`: the host stops restarting, every request answers `parked`, and the owner sees the sentence.
+ * the move to `parked`: the host stops restarting for some minutes, every request answers `parked`, and the owner sees the sentence.
  */
 export type ProcessState = 'starting' | 'up' | 'draining' | 'restarting' | 'parked' | 'stopped';
 
