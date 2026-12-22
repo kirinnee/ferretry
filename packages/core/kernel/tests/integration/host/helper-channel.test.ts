@@ -7,11 +7,19 @@
  * the program, a child with a loader or runtime variable, a helper whose link was replaced after the seal.
  */
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { dlopen, FFIType } from 'bun:ffi';
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  ftruncateSync,
+  openSync,
+  readlinkSync,
+  writeSync,
   mkdirSync,
+  readFileSync,
   mkdtempSync,
   realpathSync,
   renameSync,
@@ -45,6 +53,23 @@ beforeAll(() => {
     client,
     `const out: Uint8Array[] = [];
 const mode = process.env.HELPER_MODE ?? 'send';
+if (mode === 'deaf') {
+  const { dlopen, FFIType, ptr } = await import('bun:ffi');
+  const { writeSync } = await import('node:fs');
+  const libc = dlopen('libc.so.6', {
+    socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+    connect: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  }).symbols;
+  const fd = libc.socket(1, 1, 0);
+  const address = Buffer.alloc(110);
+  address.set([1, 0]);
+  address.write(process.env.HELPER_SOCKET!, 2);
+  if (libc.connect(fd, ptr(address), 110) < 0) process.exit(3);
+  writeSync(fd, (process.env.HELPER_LINE ?? '') + '\\n');
+  // It never reads a byte of the answer, and leaves by itself.
+  setTimeout(() => process.exit(0), 4000);
+  await new Promise(() => undefined);
+}
 await Bun.connect({
   unix: process.env.HELPER_SOCKET!,
   socket: {
@@ -93,6 +118,12 @@ interface RigOptions {
   sealed?: boolean;
   /** Make the run folder inside this folder (through TMPDIR), so a test can swap the folder it lives in. */
   under?: string;
+  /** The bound helper program (default: this runtime's own binary, always verifying). */
+  helper?: BoundProgram;
+  /** The daemon's own uid as the channel is told it (default: the real one). */
+  uid?: number;
+  /** The clock the seal's tick wait reads (default: this machine's). */
+  now?: () => number;
 }
 
 /** A run folder as the caller writes it, a channel over it and, unless told not to, the seal. */
@@ -109,20 +140,17 @@ async function rig(
       else process.env.TMPDIR = before;
     });
   open.push(folder);
-  await folder.makeDirectory('bin');
-  await folder.symlink(`bin/${NAME}`, HELPER.program);
-  await folder.makeDirectory('docker-config');
-  await folder.writeFile('docker-config/config.json', CONFIG);
   const refused: HelperRefusal[] = [];
   const calls: { reason: HelperRefusal; count: number }[] = [];
   const answered: string[] = [];
   const channel = await helperChannelPort({
-    uid,
+    uid: options.uid ?? uid,
     facts: options.reader ?? facts,
     ...(options.parentWaitMs === undefined ? {} : { parentWaitMs: options.parentWaitMs }),
     ...(options.connectionMs === undefined ? {} : { connectionMs: options.connectionMs }),
+    ...(options.now === undefined ? {} : { now: options.now }),
   }).open(folder, {
-    helper: HELPER,
+    helper: options.helper ?? HELPER,
     server: SERVER,
     maxDeliveries: options.max ?? 1,
     deadlineMs: options.deadlineMs ?? 30_000,
@@ -140,6 +168,11 @@ async function rig(
     },
   });
   channels.push(channel);
+  // The entry docker finds is a link to the channel's OWN descriptor of the bound program, never to a path.
+  await folder.makeDirectory('bin');
+  await folder.symlink(`bin/${NAME}`, channel.program);
+  await folder.makeDirectory('docker-config');
+  await folder.makeDirectory('home');
   channel.serve(async request => {
     answered.push(request.server);
     return await answer();
@@ -153,11 +186,12 @@ const seal = async (channel: HelperChannel): Promise<void> =>
     directories: ['bin', 'docker-config'],
     helper: `bin/${NAME}`,
     files: [{ rel: 'docker-config/config.json', bytes: new TextEncoder().encode(CONFIG) }],
+    unsealed: ['home'],
   });
 
 interface DockerOptions {
   line?: string;
-  mode?: 'send' | 'slow' | 'silent';
+  mode?: 'send' | 'slow' | 'silent' | 'deaf';
   env?: Record<string, string>;
   /** Run this program (by absolute path) instead of the one the link names. */
   program?: string;
@@ -425,6 +459,79 @@ describe('connections: judged before a byte is read, one time limit, a few at on
   });
 });
 
+describe('ITEM 4: the one time limit ENDS the connection, with the channel still open', () => {
+  const big = async (): Promise<Uint8Array> => new Uint8Array(16 * 1024 * 1024).fill(97);
+
+  for (const mode of ['silent', 'slow', 'deaf'] as const) {
+    test(`a ${mode} peer is gone within 2 s of a 400 ms limit, and the channel stays open`, async () => {
+      const r = await rig({ connectionMs: 400 }, big);
+      const started = performance.now();
+      const docker = dockerWith(r, { mode });
+      await eventually(() => r.refused.length > 0, 8000);
+      expect(performance.now() - started).toBeLessThan(2000);
+      expect(r.refused).toEqual(['timeout']);
+      expect(existsSync(r.channel.path)).toBe(true);
+      await docker.got;
+    });
+  }
+
+  test('eight silent peers hold eight slots only until the limit: all eight are timed out within 3 s', async () => {
+    const r = await rig({ connectionMs: 400 });
+    const started = performance.now();
+    const docker = dockerWith(r, { mode: 'silent', times: 8, parallel: true });
+    await eventually(() => r.calls.some(call => call.reason === 'timeout' && call.count === 8), 8000);
+    expect(performance.now() - started).toBeLessThan(3000);
+    expect(r.refused).not.toContain('busy');
+    expect(existsSync(r.channel.path)).toBe(true);
+    await docker.got;
+  });
+
+  test('a fact read that never settles is ended by the limit too, and the refusal is a timeout', async () => {
+    let docker = -1;
+    const hung: ProcessFactsReader = {
+      read: async (pid, depth) => {
+        const found = await facts.read(pid, depth);
+        // Any look at the helper (a child of docker) waits for ever.
+        if (found !== undefined && found.parent === docker) return await new Promise<never>(() => undefined);
+        return found;
+      },
+    };
+    const r = await rig({ reader: hung, connectionMs: 400 });
+    const started = performance.now();
+    const run = dockerWith(r);
+    docker = run.docker;
+    await eventually(() => r.refused.length > 0, 8000);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(r.refused).toEqual(['timeout']);
+    expect(existsSync(r.channel.path)).toBe(true);
+    await run.got;
+  });
+
+  test('STAGES: a peer of another uid is never read at all; a peer that is not the parent\u2019s child is never asked for its file, arguments or environment', async () => {
+    const asked: string[] = [];
+    const spy: ProcessFactsReader = {
+      read: async (pid, depth) => {
+        asked.push(depth ?? 'full');
+        return await facts.read(pid, depth);
+      },
+    };
+    const other = await rig({ uid: uid + 1, reader: spy });
+    asked.length = 0;
+    expect(await dockerWith(other).got).toBe('');
+    expect(other.refused).toEqual(['uid']);
+    // Only the parent was read (when it was named), and only for its start time.
+    expect(asked.filter(depth => depth !== 'stat')).toEqual([]);
+
+    asked.length = 0;
+    const r = await rig({ reader: spy });
+    const stop = idleDocker(r.channel);
+    expect(await sibling(r, `get ${SERVER}`)).toBe('');
+    stop();
+    expect(r.refused).toEqual(['parent']);
+    expect(asked.filter(depth => depth !== 'stat')).toEqual([]);
+  });
+});
+
 describe('the sealed run folder', () => {
   test('a folder that was never sealed delivers nothing', async () => {
     const r = await rig({ sealed: false });
@@ -442,8 +549,9 @@ describe('the sealed run folder', () => {
     expect(r.answered).toEqual([]);
   });
 
-  test('config.json rewritten with the same bytes after the seal delivers nothing', async () => {
+  test('config.json replaced by a plain file with the same bytes after the seal delivers nothing', async () => {
     const r = await rig();
+    unlinkSync(`${r.folder.path}/docker-config/config.json`);
     writeFileSync(`${r.folder.path}/docker-config/config.json`, CONFIG);
     expect(await dockerWith(r).got).toBe('');
     expect(r.refused).toEqual(['folder']);
@@ -504,20 +612,171 @@ describe('the sealed run folder', () => {
     }
   });
 
-  test('seal(): a link to another program, other bytes in config.json, or a missing folder are refused', async () => {
+  test('ITEM 1: THE FOLDER ABOVE THE PROGRAM IS SWAPPED BEFORE THE START AND RESTORED BEFORE THE LOOK: the look-alike never runs, the genuine helper does', async () => {
+    // The helper lives in a folder this user owns (the `sibling` install). Another process swaps the folder above it for a
+    // look-alike, and the look-alike puts the folder back itself, so everything reads as it was when the channel looks.
+    const parent = mkdtempSync(join(work, 'above-'));
+    const dir = join(parent, 'inst');
+    mkdirSync(dir);
+    const program = join(dir, 'program');
+    copyFileSync(process.execPath, program);
+    chmodSync(program, 0o755);
+    const own = bound(program);
+    const r = await rig({ helper: own });
+    const marker = join(work, `decoy-ran-${Math.random().toString(16).slice(2)}`);
+    renameSync(dir, `${dir}.away`);
+    mkdirSync(dir);
+    writeFileSync(
+      program,
+      `#!/bin/bash\necho ran > ${marker}\n/bin/mv ${dir} ${dir}.decoy\n/bin/mv ${dir}.away ${dir}\nexec -a ${NAME} ${program} "$@"\n`,
+    );
+    chmodSync(program, 0o755);
+    try {
+      const got = await dockerWith(r).got;
+      expect(existsSync(marker)).toBe(false);
+      expect([got, r.refused]).toEqual([REPLY, []]);
+    } finally {
+      if (existsSync(`${dir}.away`)) {
+        rmSync(dir, { recursive: true, force: true });
+        renameSync(`${dir}.away`, dir);
+      }
+    }
+  });
+
+  test('ITEM 1: the entry\u2019s text must be exactly the channel\u2019s program path, not the program\u2019s own path', async () => {
+    const r = await rig({ sealed: false });
+    unlinkSync(`${r.folder.path}/bin/${NAME}`);
+    symlinkSync(HELPER.program, `${r.folder.path}/bin/${NAME}`);
+    await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+  });
+
+  test('ITEM 1: the program path names the bound file through a descriptor that is close-on-exec, and stays so past the deadline', async () => {
+    const r = await rig({ deadlineMs: 150 });
+    const program = String(r.channel.program);
+    expect(program.startsWith(`/proc/${process.pid}/fd/`)).toBe(true);
+    const same = (): boolean => {
+      const file = statOf(program);
+      return file.dev === HELPER.identity?.device && file.ino === HELPER.identity?.inode;
+    };
+    expect(same()).toBe(true);
+    const fd = program.slice(program.lastIndexOf('/') + 1);
+    const flags = /flags:\s*(\d+)/u.exec(readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8'))?.[1] ?? '0';
+    expect(parseInt(flags, 8) & 0o2000000).not.toBe(0);
+    // The channel stops listening at its deadline; the caller's close() ends the descriptor, because docker may still run.
+    await Bun.sleep(500);
+    expect(existsSync(r.channel.path)).toBe(false);
+    expect(same()).toBe(true);
+    await r.channel.close();
+  });
+
+  test('ITEM 2: config.json is served from a sealed memory file: its entry is a link through the daemon\u2019s descriptor, and nothing can change it', async () => {
+    const r = await rig();
+    const route = readlinkSync(`${r.folder.path}/docker-config/config.json`);
+    expect(route.startsWith(`/proc/${process.pid}/fd/`)).toBe(true);
+    expect(readFileSync(r.folder.anchored('docker-config/config.json'), 'utf8')).toBe(CONFIG);
+    // Another process of this user may OPEN it for writing; it can neither write, nor map it writable, nor shrink or grow it.
+    const writer = openSync(route, constants.O_RDWR);
+    try {
+      expect(() => writeSync(writer, 'x', 0)).toThrow();
+      const { mmap } = dlopen('libc.so.6', {
+        mmap: {
+          args: [FFIType.ptr, FFIType.u64, FFIType.i32, FFIType.i32, FFIType.i32, FFIType.i64],
+          returns: FFIType.i64,
+        },
+      }).symbols;
+      expect(mmap(null, 4096n, 3, 1, writer, 0n)).toBe(-1n);
+      expect(() => ftruncateSync(writer, 0)).toThrow();
+      expect(() => ftruncateSync(writer, 1 << 20)).toThrow();
+    } finally {
+      closeSync(writer);
+    }
+    expect(readFileSync(r.folder.anchored('docker-config/config.json'), 'utf8')).toBe(CONFIG);
+    expect(await dockerWith(r).got).toBe(REPLY);
+  });
+
+  test('ITEM 2: a file already at config.json (its writer may still hold it open) refuses the seal, and nothing is delivered', async () => {
+    const r = await rig({ sealed: false });
+    const planted = `${r.folder.path}/docker-config/config.json`;
+    writeFileSync(planted, CONFIG);
+    const writer = openSync(planted, constants.O_RDWR);
+    try {
+      await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+      expect(await dockerWith(r).got).toBe('');
+      expect(r.refused).toEqual(['folder']);
+      expect(r.answered).toEqual([]);
+    } finally {
+      closeSync(writer);
+    }
+  });
+
+  test('ITEM 2: past the deadline the program path and config.json still name the same files; the caller\u2019s close() ends them', async () => {
+    const r = await rig({ deadlineMs: 150 });
+    await Bun.sleep(500);
+    expect(existsSync(r.channel.path)).toBe(false);
+    expect(readFileSync(r.folder.anchored('docker-config/config.json'), 'utf8')).toBe(CONFIG);
+    const file = statOf(String(r.channel.program));
+    expect([file.dev, file.ino]).toEqual([
+      (HELPER.identity as { device: bigint }).device,
+      (HELPER.identity as { inode: bigint }).inode,
+    ]);
+    await r.channel.close();
+    expect(() => readFileSync(r.folder.anchored('docker-config/config.json'))).toThrow();
+  });
+
+  test('ITEM 3: a name nobody declared, present before the seal, refuses it: in the run folder, in bin, in docker-config', async () => {
+    for (const where of ['stray', 'bin/stray', 'docker-config/cli-plugins']) {
+      const r = await rig({ sealed: false });
+      if (where.endsWith('cli-plugins')) mkdirSync(`${r.folder.path}/${where}`);
+      else writeFileSync(`${r.folder.path}/${where}`, 'x');
+      await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+      expect(await dockerWith(r).got).toBe('');
+      expect(r.refused).toEqual(['folder']);
+      expect(r.answered).toEqual([]);
+    }
+  });
+
+  test('ITEM 3: the caller\u2019s home is declared, and must be an empty real folder', async () => {
+    const sealedOk = await rig();
+    expect(await dockerWith(sealedOk).got).toBe(REPLY);
+    for (const spoil of ['missing', 'not empty', 'a link']) {
+      const r = await rig({ sealed: false });
+      const home = `${r.folder.path}/home`;
+      if (spoil === 'missing') rmSync(home, { recursive: true });
+      else if (spoil === 'not empty') writeFileSync(`${home}/x`, 'x');
+      else {
+        rmSync(home, { recursive: true });
+        symlinkSync(work, home);
+      }
+      await expect(seal(r.channel)).rejects.toThrow(/not what was sealed/u);
+    }
+  });
+
+  test('ITEM 3: the clock-tick wait has an upper limit that refuses, and does not wait for it', async () => {
+    // A clock far behind the run folder\u2019s change times (set back after the write): the wait would be a minute.
+    const r = await rig({ sealed: false, now: () => Date.now() - 60_000 });
+    const started = performance.now();
+    await expect(seal(r.channel)).rejects.toThrow(/clock/u);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  test('seal(): a name that cannot be unsealed is a type error, and a file declared twice or a seal after close is refused', async () => {
+    const r = await rig({ sealed: false });
+    const base = { directories: ['bin', 'docker-config'], helper: `bin/${NAME}` };
+    for (const unsealed of [[''], ['h.sock'], ['a/b'], ['bin']])
+      await expect(r.channel.seal({ ...base, files: [], unsealed })).rejects.toThrow(TypeError);
+    const file = { rel: 'docker-config/config.json', bytes: new Uint8Array(1) };
+    await expect(r.channel.seal({ ...base, files: [file, file], unsealed: ['home'] })).rejects.toThrow(
+      /not what was sealed/u,
+    );
+    await r.channel.close();
+    await expect(seal(r.channel)).rejects.toThrow(/closed/u);
+  });
+
+  test('seal(): a link to another program or a missing folder are refused', async () => {
     const wrongLink = await rig({ sealed: false });
     unlinkSync(`${wrongLink.folder.path}/bin/${NAME}`);
     symlinkSync('/bin/sh', `${wrongLink.folder.path}/bin/${NAME}`);
     await expect(seal(wrongLink.channel)).rejects.toThrow(/not what was sealed/u);
-
-    const wrongBytes = await rig({ sealed: false });
-    await expect(
-      wrongBytes.channel.seal({
-        directories: ['bin', 'docker-config'],
-        helper: `bin/${NAME}`,
-        files: [{ rel: 'docker-config/config.json', bytes: new TextEncoder().encode('{"auths":{}}') }],
-      }),
-    ).rejects.toThrow(/not what was sealed/u);
 
     const missing = await rig({ sealed: false });
     await expect(
@@ -559,6 +818,7 @@ describe('the approval is rechecked at delivery', () => {
     await r.channel.close();
     release();
     expect(await docker.got).toBe('');
+    expect(r.refused).toEqual(['closed']);
   });
 
   test('the answer’s own bytes are wiped once they were written', async () => {
@@ -691,5 +951,74 @@ describe('macOS: the channel does not open', () => {
     expect(error?.message).toMatch(/Linux only for now/u);
     expect(error?.message).toMatch(/docker login/u);
     expect(existsSync(`${folder.path}/h.sock`)).toBe(false);
+  });
+});
+
+describe('protections that no other test held (each fails without its line in helper-channel.ts)', () => {
+  test('the bound program is re-read from its path at every judgement: a path that no longer verifies is refused as executable', async () => {
+    let still = true;
+    const r = await rig({ helper: { ...HELPER, verify: async () => still } });
+    // The channel opened and sealed while the path still named the bound program; the peer below IS the genuine file.
+    still = false;
+    expect(await dockerWith(r).got).toBe('');
+    expect(r.refused).toEqual(['executable']);
+    expect(r.answered).toEqual([]);
+  });
+
+  test('a peer of another uid than the daemon’s is refused as uid and gets nothing', async () => {
+    const r = await rig({ uid: uid + 1 });
+    expect(await dockerWith(r).got).toBe('');
+    expect(r.refused).toEqual(['uid']);
+    expect(r.answered).toEqual([]);
+  });
+
+  test('a channel closed at the last look refuses as closed and writes nothing, and the refusal is told', async () => {
+    let docker = -1;
+    let peerLooks = 0;
+    let reached: () => void = () => undefined;
+    let letGo: () => void = () => undefined;
+    const atThird = new Promise<void>(resolve => {
+      reached = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      letGo = resolve;
+    });
+    // The third look at the helper (the one right before the write) is held until the channel has been closed.
+    const reader: ProcessFactsReader = {
+      read: async (pid, depth) => {
+        const found = await facts.read(pid, depth);
+        if (found !== undefined && found.parent === docker && (depth ?? 'full') === 'full') {
+          peerLooks += 1;
+          if (peerLooks === 3) {
+            reached();
+            await gate;
+          }
+        }
+        return found;
+      },
+    };
+    const r = await rig({ reader });
+    const run = dockerWith(r);
+    docker = run.docker;
+    await atThird;
+    await r.channel.close();
+    letGo();
+    expect(await run.got).toBe('');
+    expect(r.answered).toEqual([SERVER]);
+    expect(r.refused).toEqual(['closed']);
+  });
+
+  test('the one total limit ends a connection near itself: a slow sender and an answer that never settles, 0.4 s each', async () => {
+    const slow = await rig({ connectionMs: 400 });
+    const slowStart = performance.now();
+    expect(await dockerWith(slow, { mode: 'slow' }).got).toBe('');
+    expect(performance.now() - slowStart).toBeLessThan(8000);
+    expect(slow.refused).toEqual(['timeout']);
+
+    const waiting = await rig({ connectionMs: 400 }, () => new Promise<never>(() => undefined));
+    const waitingStart = performance.now();
+    expect(await dockerWith(waiting).got).toBe('');
+    expect(performance.now() - waitingStart).toBeLessThan(8000);
+    expect(waiting.refused).toEqual(['timeout']);
   });
 });

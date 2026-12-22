@@ -24,6 +24,9 @@ const libc = dlopen(LIBC, {
   close: { args: [FFIType.i32], returns: FFIType.i32 },
 }).symbols;
 
+/** The C calls the socket needs: the real ones, or a test's own to reach the failures a real kernel will not show. */
+type Libc = typeof libc;
+
 const AF_UNIX = 1;
 const SOCK_STREAM = 1;
 const F_GETFD = 1;
@@ -39,28 +42,29 @@ const SO_PEERCRED = 17;
 const MAX_SOCKET_PATH_BYTES = 103;
 
 /** The one failure sentence every refused call shares; the call's name is the only variable part. */
-function check(result: number, what: string, closing?: number): number {
+function check(sys: Libc, result: number, what: string, closing?: number): number {
   if (result < 0) {
-    if (closing !== undefined) libc.close(closing);
+    if (closing !== undefined) sys.close(closing);
     throw new Error(`the helper socket could not ${what}`);
   }
   return result;
 }
 
 /** Sets non-blocking and close-on-exec on `fd`, then reads both back; a flag that is not set throws (and closes `fd`). */
-function mark(fd: number, closing?: number): void {
-  check(libc.fcntl(fd, F_SETFD, FD_CLOEXEC), 'close on exec', closing);
+function mark(sys: Libc, fd: number, closing?: number): void {
+  check(sys, sys.fcntl(fd, F_SETFD, FD_CLOEXEC), 'close on exec', closing);
   check(
-    libc.fcntl(fd, F_SETFL, check(libc.fcntl(fd, F_GETFL, 0), 'read flags', closing) | O_NONBLOCK),
+    sys,
+    sys.fcntl(fd, F_SETFL, check(sys, sys.fcntl(fd, F_GETFL, 0), 'read flags', closing) | O_NONBLOCK),
     'not block',
     closing,
   );
-  if ((check(libc.fcntl(fd, F_GETFD, 0), 'read flags', closing) & FD_CLOEXEC) === 0) {
-    if (closing !== undefined) libc.close(closing);
+  if ((check(sys, sys.fcntl(fd, F_GETFD, 0), 'read flags', closing) & FD_CLOEXEC) === 0) {
+    if (closing !== undefined) sys.close(closing);
     throw new Error('the helper socket is not close-on-exec');
   }
-  if ((check(libc.fcntl(fd, F_GETFL, 0), 'read flags', closing) & O_NONBLOCK) === 0) {
-    if (closing !== undefined) libc.close(closing);
+  if ((check(sys, sys.fcntl(fd, F_GETFL, 0), 'read flags', closing) & O_NONBLOCK) === 0) {
+    if (closing !== undefined) sys.close(closing);
     throw new Error('the helper socket would block');
   }
 }
@@ -80,39 +84,39 @@ export interface PeerListener {
 }
 
 /** `struct ucred { pid, uid, gid }`, as the kernel fills it for the peer at connect time. */
-const credentials = (fd: number): { pid: number; uid: number } => {
+const credentials = (sys: Libc, fd: number): { pid: number; uid: number } => {
   const answer = new Int32Array(3);
   const length = new Uint32Array([answer.byteLength]);
-  check(libc.getsockopt(fd, SOL_SOCKET, SO_PEERCRED, ptr(answer), ptr(length)), 'read the peer', fd);
+  check(sys, sys.getsockopt(fd, SOL_SOCKET, SO_PEERCRED, ptr(answer), ptr(length)), 'read the peer', fd);
   return { pid: answer[0] as number, uid: answer[1] as number };
 };
 
 /** Opens and listens at `path` (a fresh name in a private folder) and makes the file `0600`. */
-export async function listenPeerSocket(path: string): Promise<PeerListener> {
+export async function listenPeerSocket(path: string, sys: Libc = libc): Promise<PeerListener> {
   if (Buffer.byteLength(path) > MAX_SOCKET_PATH_BYTES)
     throw new Error(
       `the helper socket path is longer than ${MAX_SOCKET_PATH_BYTES} bytes, so no socket can be made there`,
     );
-  const fd = check(libc.socket(AF_UNIX, SOCK_STREAM, 0), 'open');
+  const fd = check(sys, sys.socket(AF_UNIX, SOCK_STREAM, 0), 'open');
   let open = true;
   // Only a file THIS listener made is ever removed: a failed bind leaves whatever was at the name.
   let made = false;
   const release = async (): Promise<void> => {
     if (!open) return;
     open = false;
-    libc.close(fd);
+    sys.close(fd);
     if (made) await rm(path, { force: true });
   };
   try {
-    mark(fd);
+    mark(sys, fd);
     // sockaddr_un: a two-byte family, then the path.
     const address = Buffer.alloc(110);
     address.set([AF_UNIX, 0]);
     address.write(path, 2);
-    check(libc.bind(fd, ptr(address), address.length), 'bind');
+    check(sys, sys.bind(fd, ptr(address), address.length), 'bind');
     made = true;
     await chmod(path, 0o600);
-    check(libc.listen(fd, 8), 'listen');
+    check(sys, sys.listen(fd, 8), 'listen');
   } catch (error) {
     await release();
     throw error;
@@ -120,10 +124,10 @@ export async function listenPeerSocket(path: string): Promise<PeerListener> {
   return {
     accept: () => {
       if (!open) return undefined;
-      const connection = libc.accept(fd, null, null);
+      const connection = sys.accept(fd, null, null);
       if (connection < 0) return undefined;
-      mark(connection, connection);
-      return { fd: connection, ...credentials(connection) };
+      mark(sys, connection, connection);
+      return { fd: connection, ...credentials(sys, connection) };
     },
     close: release,
   };

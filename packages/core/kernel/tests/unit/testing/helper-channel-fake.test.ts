@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import type { FencedPath } from '../../../contract/bound.ts';
 import type { BoundProgram, HelperChannelSpec, ScratchDirectory } from '../../../contract/ports.ts';
-import { fakeHelperChannel } from '../../../testing/index.ts';
+import { fakeHelperChannel, realScratch } from '../../../testing/index.ts';
 
 const SERVER = 'https://index.docker.io/v1/';
 const folder = {
@@ -76,4 +77,17 @@ test('a close while the answer is made writes nothing, and a channel nobody serv
     return new TextEncoder().encode('late');
   });
   expect(await fake.channels[0]!.ask(`get ${SERVER}`)).toBeUndefined();
+});
+
+test('the fake names a program path under the folder, and realScratch opens and removes a real private folder', async () => {
+  const channel = await fakeHelperChannel().open(
+    folder,
+    spec(() => undefined),
+  );
+  expect(String(channel.program)).toBe('/proc/1/fd/3/fake-helper-program');
+  const real = await realScratch('fy-fake-').open();
+  expect(existsSync(real.path)).toBe(true);
+  expect(real.path).toContain('fy-fake-');
+  await real.close();
+  expect(existsSync(real.path)).toBe(false);
 });

@@ -16,22 +16,31 @@ import type { BoundProgram } from './paths.ts';
  *   docker started IS the genuine helper from its first instruction, so it opened its own connection, and its output
  *   goes to docker, because docker is the one that chose it.
  *
- * "Nothing docker could start" is the run folder, and it is held, recorded and checked as follows ({@link HelperChannel.seal}):
- * the daemon holds the run folder's descriptor, and docker is given every path THROUGH that descriptor
- * (`ScratchDirectory.anchored`), so renaming or swapping the folder's own name or any folder above it changes nothing docker
- * resolves. After the caller's last write the channel records device, inode and change-time (nanoseconds) of the folder, each
- * directory, the helper entry and each file, THEN checks what is there (the entry is a link to the bound program, the
- * file has the expected bytes), and returns only once the clock tick of the recorded times has passed, so a later change
- * is always stamped with a later time. Before the bytes are written (and at the first look of every connection) the same
- * facts are read again; any difference refuses with `folder`. A swap and swap-back moves a change time, so it is seen.
+ * "Nothing docker could start" is three things, held as follows ({@link HelperChannel.seal}). (a) THE PROGRAM: the channel opens the
+ * bound program once, compares that descriptor with the identity recorded at bind and keeps it open; the helper entry is a link
+ * whose text is exactly `/proc/<daemon pid>/fd/<m>` ({@link HelperChannel.program}), so the kernel starts that very file whatever
+ * its path, or any folder above it, was renamed to; `verify()` still catches bytes changed in place. (b) `config.json`: not a file
+ * the seal watches but a memory file (`memfd`) sealed against write, grow, shrink and further sealing, the seals read back and a
+ * missing one refusing, reached by a sealed link through the daemon's descriptor. The kernel refuses the write seal while any
+ * writable mapping exists and refuses a writable mapping after it, so nothing opened before the seal can change what docker
+ * reads. (c) THE NAMES: the daemon holds the run folder's descriptor and docker is given every path THROUGH it
+ * (`ScratchDirectory.anchored`); after the caller's last write the channel records device, inode and change time (ns) of the folder,
+ * each directory, the helper entry and each file, waits out the clock tick of the newest (20 ms; at most 250 ms, and a time
+ * further ahead than that refuses), lists the run folder and every sealed folder and refuses any name that was not declared
+ * (`h.sock` and the caller's `unsealed` names are; each of those must be an empty real folder), and records again. Before the bytes
+ * are written (and at every look) the same facts are read again; any difference refuses with `folder`.
  *
- * ASSUMPTIONS, stated because the argument rests on them: (1) the filesystem stamps a change time on every rename,
- * link, unlink and write, with a clock that is not behind the clock this process reads by more than the tick waited
- * for (20 ms); (2) the folder's contents are changed only through names inside it, never by writing to the daemon's own
- * memory or descriptors (a same-user process that can do that has the token without this channel: the declared
- * same-user limit in `docs/secrets.md`); (3) docker's program, and what it starts, is the one the caller bound and
- * the caller's own environment names, which the kernel checks from `/proc` (arguments, environment names and values).
- * If any holds not, the argument does not either, and the doc says so.
+ * ASSUMPTIONS, stated because the argument rests on them (the full list is in `docs/secrets.md`): docker is bound and root-owned;
+ * its system plugin folders are root's and `PATH` is the sealed `bin` only; its working directory is the anchored folder; its
+ * standard output is not a terminal; the caller gives an EXACT value for every environment name; the folder, the program and the
+ * sealed files stay held until docker has ended (the deadline only stops listening, the caller's `close()` ends them); an install
+ * the user can write is trusted as it was when bound; the filesystem stamps a change time on every rename, link, unlink and ordinary
+ * write with a clock not behind this one by more than the tick (a write through a shared writable mapping may not be stamped, which
+ * is why `config.json` is a sealed memory file); docker writes no name into a sealed folder; the folder's content changes only
+ * through names in it (a same-user process that writes the daemon's memory has the token without this channel: the declared
+ * same-user limit). The arguments and environment read from `/proc` are NOT the proof, since a process may rewrite its own memory;
+ * the argument rests on the program being genuine from its first instruction. If any assumption holds not, the argument does not
+ * either, and the doc says so.
  *
  * The daemon accepts connections on a `0600` Unix socket inside the run folder and gives bytes to a peer only when the
  * KERNEL says, about that peer, that it is: this user's, a direct child of the exact process the caller named with
@@ -111,7 +120,7 @@ export type HelperRefusal =
   | 'closed'
   /** More connections were open than the channel allows. */
   | 'busy'
-  /** A connection used up its total time (reading, or the caller's answer). */
+  /** A connection used up its total time: reading, the caller's answer, a fact read or a write. It is ended then, and its slot is free. */
   | 'timeout'
   /** An attested `get` arrived before the caller's `serve()`. */
   | 'unserved';
@@ -120,9 +129,19 @@ export type HelperRefusal =
 export interface HelperSeal {
   /** Folders that must exist as folders: every folder above `helper` and each file, and any other the caller names. */
   readonly directories: readonly string[];
-  /** The helper entry docker finds: it must be a link whose own text is the bound program's path. */
+  /** The helper entry docker finds: it must be a link whose own text is exactly {@link HelperChannel.program}. */
   readonly helper: string;
-  /** Files that must hold exactly these bytes (docker's `config.json`). */
+  /**
+   * Names directly in the run folder that exist but are NOT sealed (the caller's `HOME` for docker, an empty real folder: `seal()`
+   * refuses it if it is missing, a link, or holds anything). Every other name in the run folder or in a sealed folder, found
+   * by listing them after the clock tick, refuses the seal; `h.sock` is always allowed.
+   */
+  readonly unsealed?: readonly string[];
+  /**
+   * Files docker reads, with their exact bytes (docker's `config.json`). The caller does NOT write them: `seal()` makes each one a
+   * memory file sealed against write, grow, shrink and further sealing (the seals read back; refused if one is missing) and makes the
+   * name a link to it through the daemon's descriptor. A name that already exists refuses the seal.
+   */
   readonly files: readonly { readonly rel: string; readonly bytes: Uint8Array }[];
 }
 
@@ -133,6 +152,13 @@ export interface HelperChannel {
    * (`ScratchDirectory.anchored`) and keeps the folder, and so the descriptor, open until docker has ended.
    */
   readonly path: FencedPath;
+  /**
+   * The bound helper program, named THROUGH the daemon's own read-only descriptor of it (`/proc/<daemon pid>/fd/<m>`). The channel
+   * opened that descriptor once, in `open()`, compared it with the identity the program had when it was bound, and keeps it open
+   * until {@link HelperChannel.close}. The helper entry the caller makes is a link whose text is EXACTLY this, so the kernel
+   * starts that very file whatever its path, or any folder above it, is renamed to meanwhile; `seal()` refuses any other text.
+   */
+  readonly program: FencedPath;
   /**
    * Record the run folder, check what is there, and wait out the clock tick of the recorded times. Call it after the last
    * write and BEFORE docker is started; docker must be started only after the returned promise resolves. Refuses (throws)
@@ -150,7 +176,12 @@ export interface HelperChannel {
    * This is where the caller re-checks its own approval right before delivery.
    */
   serve(answer: (request: HelperRequest) => Promise<Uint8Array | undefined>): void;
-  /** Ends every open connection, unlinks the socket and refuses everything after. Idempotent. Always call it in `finally`. */
+  /**
+   * Ends every open connection, unlinks the socket, refuses everything after and ends the channel's descriptors of the program
+   * (and of every sealed file). Idempotent. Always call it in `finally`, AFTER docker has ended: the channel closes itself at its
+   * deadline, but only stops listening and delivering then, because docker may still be running and a descriptor number that was
+   * closed could be given to another file, which docker would then start or read through the old path.
+   */
   close(): Promise<void>;
 }
 

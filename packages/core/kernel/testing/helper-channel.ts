@@ -69,6 +69,7 @@ export function fakeHelperChannel(): FakeHelperChannel {
       channels.push(record);
       return {
         path: record.path as FencedPath,
+        program: `${folder.anchored()}/fake-helper-program` as FencedPath,
         seal: async seal => {
           record.sealed = seal;
         },
@@ -86,15 +87,15 @@ export function fakeHelperChannel(): FakeHelperChannel {
   };
 }
 
-/**
- * The REAL channel (a real socket, real `/proc` or `ps` reads) for a test that runs real processes against it: a plugin's
- * installed-program fixture, not its unit tests (those take {@link fakeHelperChannel}).
- */
 /** The kernel's REAL scratch port (private `0700` folders under the OS temp root, held by descriptor), for a plugin's installed-program fixture. */
 export function realScratch(prefix = 'fy-test-'): ScratchPort {
   return scratchPort(prefix);
 }
 
+/**
+ * The REAL channel (a real socket, real `/proc` reads) for a test that runs real processes against it: a plugin's
+ * installed-program fixture, not its unit tests (those take {@link fakeHelperChannel}).
+ */
 export function realHelperChannel(options: { readonly parentWaitMs?: number } = {}): HelperChannelPort {
   return helperChannelPort({
     uid: process.getuid?.() ?? -1,

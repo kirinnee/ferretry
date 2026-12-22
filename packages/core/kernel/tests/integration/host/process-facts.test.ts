@@ -82,6 +82,37 @@ describe('a fixture /proc tree', () => {
     expect(await tree({ stat: 'garbage', cmdline: 'a\0', environ: 'X=1\0' }).read(7)).toBeUndefined();
   });
 
+  test('the stages read only what they are asked for: stat alone needs no cmdline or environ, the file stage no more than the file', async () => {
+    const onlyStat = await tree({ stat }).read(7, 'stat');
+    expect(onlyStat).toEqual({
+      pid: 7,
+      parent: 4242,
+      startedAt: 1005,
+      depth: 'stat',
+      executable: undefined,
+      arguments: [],
+      environment: [],
+    });
+    const withFile = await tree({ stat }).read(7, 'executable');
+    expect(withFile?.depth).toBe('executable');
+    expect(withFile?.executable).toBeDefined();
+    expect(withFile?.arguments).toEqual([]);
+    expect((await tree({ stat, cmdline: 'a\0', environ: 'X=1\0' }).read(7, 'full'))?.depth).toBe('full');
+    expect(await tree({ stat }).read(7, 'full')).toBeUndefined();
+  });
+
+  test('a file that cannot be read as a file makes everything unknown, and an unreadable exe is an unknown file, not a refusal to read', async () => {
+    const root = mkdtempSync(join(work, 'proc-'));
+    mkdirSync(join(root, '7'));
+    writeFileSync(join(root, '7', 'stat'), stat);
+    // No `exe` link at all: the file it runs is unknown, and the facts still come back for the judge to refuse.
+    expect((await hostProcessFacts({ procRoot: root }).read(7, 'executable'))?.executable).toBeUndefined();
+    // `cmdline` is a folder: opening it works and reading it fails, which is unknown, never a throw.
+    mkdirSync(join(root, '7', 'cmdline'));
+    writeFileSync(join(root, '7', 'environ'), 'X=1\0');
+    expect(await hostProcessFacts({ procRoot: root }).read(7, 'full')).toBeUndefined();
+  });
+
   test('an environment larger than 1 MiB is unknown, never read whole', async () => {
     const huge = `X=${'a'.repeat(1_048_600)}\0`;
     expect(await tree({ stat, cmdline: 'a\0', environ: huge }).read(7)).toBeUndefined();

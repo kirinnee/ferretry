@@ -53,6 +53,35 @@ describe('condition 0: the right peer is accepted', () => {
   });
 });
 
+describe('stages: each refusal is judged on the facts of its own stage', () => {
+  const statOnly: ProcessFacts = { ...peerFacts, depth: 'stat', executable: undefined, arguments: [], environment: [] };
+  const withFile: ProcessFacts = { ...statOnly, depth: 'executable', executable: HELPER };
+
+  test('at the stat stage the file, the arguments and the environment are not judged yet', () => {
+    expect(judgePeer(with_({ looks: [statOnly], folder: undefined }), 'stat')).toBeUndefined();
+  });
+
+  test('the stat stage still refuses another uid, a wrong parent and a reused pid', () => {
+    expect(judgePeer(with_({ peer: { pid: 501, uid: 0 }, looks: [statOnly] }), 'stat')).toBe('uid');
+    expect(judgePeer(with_({ looks: [{ ...statOnly, parent: 9 }] }), 'stat')).toBe('parent');
+    expect(judgePeer(with_({ looks: [{ ...statOnly, startedAt: 1 }] }), 'stat')).toBe('reused');
+  });
+
+  test('the file stage judges the folder and the file, and not yet the arguments', () => {
+    expect(judgePeer(with_({ looks: [withFile] }), 'executable')).toBeUndefined();
+    expect(judgePeer(with_({ looks: [withFile], folder: 'changed' }), 'executable')).toBe('folder');
+    expect(judgePeer(with_({ looks: [withFile], folder: undefined }), 'executable')).toBe('folder');
+    expect(judgePeer(with_({ looks: [{ ...withFile, executable: { dev: 1n, ino: 1n } }] }), 'executable')).toBe(
+      'executable',
+    );
+  });
+
+  test('a look that is shallower than the stage asked for is unreadable, never assumed', () => {
+    expect(judgePeer(with_({ looks: [statOnly] }), 'executable')).toBe('unreadable');
+    expect(judgePeer(with_({ looks: [withFile] }), 'full')).toBe('unreadable');
+  });
+});
+
 describe('condition 1: the peer is this user', () => {
   test('another uid is refused', () => {
     expect(judgePeer(with_({ peer: { pid: 501, uid: 0 } }))).toBe('uid');

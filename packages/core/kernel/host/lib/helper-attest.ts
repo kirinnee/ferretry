@@ -6,11 +6,22 @@ export interface FileIdentity {
   readonly ino: bigint;
 }
 
+/**
+ * How much of a process was read, cheapest first: `stat` (its parent and start time), then the file it runs, then its arguments
+ * and environment (which are its own memory, and the costly read). A peer is judged after each stage, so it is read no deeper than
+ * the stage it was refused at.
+ */
+export type FactDepth = 'stat' | 'executable' | 'full';
+const DEPTH: Record<FactDepth, number> = { stat: 0, executable: 1, full: 2 };
+const reached = (look: ProcessFacts, depth: FactDepth): boolean => DEPTH[look.depth ?? 'full'] >= DEPTH[depth];
+
 /** What the kernel read about ONE live peer or parent. `startedAt` is a number that only moves forward within a boot. */
 export interface ProcessFacts {
   readonly pid: number;
   readonly parent: number;
   readonly startedAt: number;
+  /** How deep it was read; a fact without one was read in full. */
+  readonly depth?: FactDepth;
   /** The file it runs; `undefined` when it cannot be read. */
   readonly executable: FileIdentity | undefined;
   /** Its argument list, exactly as it was started (`argv[0]` first); empty when none could be read. */
@@ -20,7 +31,7 @@ export interface ProcessFacts {
 }
 
 /** What a peer must be, fixed when the channel was opened. */
-export interface PeerExpectation {
+interface PeerExpectation {
   /** The device and inode the helper program had when it was BOUND. */
   readonly helper: FileIdentity;
   readonly arguments: readonly string[];
@@ -28,7 +39,7 @@ export interface PeerExpectation {
 }
 
 /** The run folder against its seal: `held` only when it was sealed and every recorded fact is still the same. */
-export type FolderState = 'held' | 'unsealed' | 'changed';
+type FolderState = 'held' | 'unsealed' | 'changed';
 
 /** Everything one judgement is made on. Every field is read by the kernel; the peer claims none of it. */
 export interface PeerEvidence {
@@ -42,7 +53,8 @@ export interface PeerEvidence {
   /** Every look at the peer so far, oldest first: after accept, then after the request, then after the answer. At least one. */
   readonly looks: readonly (ProcessFacts | undefined)[];
   readonly expect: PeerExpectation;
-  readonly folder: FolderState;
+  /** The run folder against its seal; not yet read at the first stage, which never asks. */
+  readonly folder?: FolderState;
 }
 
 const same = (a: FileIdentity, b: FileIdentity): boolean => a.dev === b.dev && a.ino === b.ino;
@@ -64,8 +76,11 @@ export function environmentAllowed(entries: readonly string[], allowed: readonly
   return true;
 }
 
-/** `undefined`: this peer is the helper. Otherwise the first reason it is not. */
-export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
+/**
+ * `undefined`: this peer is the helper, as far as the facts of the stage `upTo` say. Otherwise the first reason it is not. A look
+ * that was read less deep than the stage asked for is `unreadable`, never assumed.
+ */
+export function judgePeer(evidence: PeerEvidence, upTo: FactDepth = 'full'): HelperRefusal | undefined {
   // 1. The kernel says whose this is; the peer cannot claim a uid.
   if (evidence.peer.uid !== evidence.me.uid) return 'uid';
   // 2. The pid is the socket's own; every fact below is about that pid, and one that cannot be read refuses.
@@ -79,12 +94,15 @@ export function judgePeer(evidence: PeerEvidence): HelperRefusal | undefined {
   if (seen.some(look => look.parent !== evidence.parent?.pid)) return 'parent';
   const first = seen[0] as ProcessFacts;
   if (seen.some(look => look.startedAt !== first.startedAt) || first.startedAt < parentNow.startedAt) return 'reused';
+  if (upTo === 'stat') return undefined;
   // 3b. Nothing docker could start was changed since it was sealed. Judged before the file and the arguments: a wrapper that
   // hands over to the genuine helper matches both, and only the folder says it was put there.
   if (evidence.folder !== 'held') return 'folder';
   // 4. The file the peer runs is the file the helper program had when it was bound, at every look.
-  if (seen.some(look => look.executable === undefined)) return 'unreadable';
+  if (seen.some(look => !reached(look, 'executable') || look.executable === undefined)) return 'unreadable';
   if (seen.some(look => !same(evidence.expect.helper, look.executable as FileIdentity))) return 'executable';
+  if (upTo === 'executable') return undefined;
+  if (seen.some(look => !reached(look, 'full'))) return 'unreadable';
   // 5. Exactly the expected arguments. A program run with other arguments is another program, as far as this goes.
   const wanted = evidence.expect.arguments;
   if (seen.some(look => look.arguments.length !== wanted.length || look.arguments.some((a, i) => a !== wanted[i])))

@@ -114,6 +114,7 @@ export function fakeScratch(): ScratchPort & { readonly opened: string[]; closeA
         symlink: async () => undefined,
         readFile: async () => new Uint8Array(),
         identify: async () => ({ kind: 'directory' as const, dev: 0n, ino: 0n, ctimeNs: 0n }),
+        list: async () => [],
         anchored: (rel?: string) => (rel === undefined ? path : `${path}/${rel}`) as never,
         close: async () => await rm(path, { recursive: true, force: true }),
       };
