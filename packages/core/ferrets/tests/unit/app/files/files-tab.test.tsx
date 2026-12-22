@@ -182,14 +182,18 @@ describe('the Files tab', () => {
     fixture.listings = { '': { entries: [{ name: 'a.ts', type: 'file', size: 12 }] } };
     const paneOf = (container: HTMLElement): HTMLElement =>
       must(container.querySelector<HTMLElement>('.kt-fs-scroll'), 'the file pane');
-    // The input policy is one tab-wide store other suites also steer: state it outright rather than inherit it.
-    const queries = Object.getPrototypeOf(window.matchMedia('(pointer: fine)')) as object;
-    const original = Object.getOwnPropertyDescriptor(queries, 'matches');
-    Object.defineProperty(queries, 'matches', {
+    // The input policy is one tab-wide store other suites also steer: state it outright rather than inherit it, and bring the window's
+    // own `matchMedia` (another file may have left none) instead of reading one from whatever is there.
+    const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
       configurable: true,
-      get(this: { readonly media: string }) {
-        return this.media === '(pointer: fine)' || this.media === '(hover: hover)';
-      },
+      writable: true,
+      value: (media: string) => ({
+        media,
+        matches: media === '(pointer: fine)' || media === '(hover: hover)',
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }),
     });
     const pointer = (type: string): Promise<void> =>
       interact(() => {
@@ -219,7 +223,8 @@ describe('the Files tab', () => {
         await mouse.unmount();
       }
     } finally {
-      if (original) Object.defineProperty(queries, 'matches', original);
+      if (original === undefined) Reflect.deleteProperty(window, 'matchMedia');
+      else Object.defineProperty(window, 'matchMedia', original);
       await pointer('touch');
     }
   });

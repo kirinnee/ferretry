@@ -13,6 +13,8 @@
  *   - `@file` .......... proved by Ferrets' file proof (`resolveFilePaths`: a folder listing through the daemon's file
  *     route, which the `filesystem` grant and the agent fence decide) AND only where Ferrets' `ferrets.file-open` hook
  *     gives an opener. A refused listing, a denied, ignored or escaping entry, or no hook leaves the path as prose.
+ *   - `+project` ...... proved by Projects through the `conversation.reference-proof.project` hook (`@ferretry/app`'s
+ *     `useProjectReferences`), on THIS daemon only; with no provider the token stays prose.
  *   - `&card`, `!ask`, `/skill`, `%terminal:`, `%browser:` ... their owners' renderers and catalogs (lead decision Q6,
  *     `reference.catalog`); not proved by the chat itself.
  *
@@ -23,7 +25,7 @@
  * with. Every destination is in this daemon, so a reference cannot open another daemon's anything.
  */
 
-import { createSurfaceReferenceResolver, type ReferenceSurface } from '@ferretry/app';
+import { createSurfaceReferenceResolver, type ProjectReferenceProps, type ReferenceSurface } from '@ferretry/app';
 import {
   type FerretsFileOpen,
   openReferencedFile,
@@ -54,6 +56,12 @@ export interface ChatReferenceSurfaceOptions {
    * re-run their folder listings for a fleet change that left this ferret's folder alone.
    */
   readonly files?: ChatFileProof | undefined;
+  /**
+   * `+project`, proved by the owner of the project list through the `conversation.reference-proof.project` hook on THIS daemon
+   * ({@link useProjectReferences}). Absent: the token stays prose. The other kinds that hook family carries (task, agenda
+   * item, skill, terminal and page) are added here the same way, one spread each, as their providers land.
+   */
+  readonly projects?: ProjectReferenceProps | undefined;
 }
 
 /** The two props that prove and open an `@file`; a reader re-lists a folder whenever their identity changes. */
@@ -104,6 +112,7 @@ export function chatReferenceSurface(options: ChatReferenceSurfaceOptions): Refe
           },
         }),
     ...files,
+    ...options.projects,
     ...(onNavigate === undefined ? {} : { onNavigate }),
   };
 }

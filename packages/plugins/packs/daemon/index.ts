@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
 import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { MailboxApi } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { isSupportedHarnessKey, RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -8,12 +9,14 @@ import {
   DEFAULT_ROUTING_FILE,
   type FerretPackPatchResult,
   type FerretResult,
+  PACK_MESSAGES_MEMBERS_MAX,
   PACKS_CONFIG,
   type PackCleanUpRequest,
   type PackConfig,
   type PacksFile,
   packConfigFromFile,
   type PackEvents,
+  type PackMessages,
   type PackTable,
   type PackView,
 } from '../contract/index.ts';
@@ -41,8 +44,10 @@ import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
 import { shareInFlight } from './lib/in-flight.ts';
 import { buildPackEvents, type PackEventFact } from './lib/pack-events.ts';
+import { buildPackMessages, type MemberMail, reduceMail } from './lib/pack-messages.ts';
 import { memoFigures, readFigures } from './lib/figures.ts';
-import { packRowState, prOf, readPackFacts, readPackTable } from './lib/table.ts';
+import { mapBounded } from './lib/bounded.ts';
+import { packMembers, packRowState, prOf, readPackFacts, readPackTable } from './lib/table.ts';
 
 /** The shipped command name every printed command uses. */
 const BIN = 'fy';
@@ -255,6 +260,11 @@ export default implementDaemon(manifest, {
           figures,
           spend,
           mayReadSpend: reach,
+          // A ferret above the asked one is shown under the very test that let the caller ask: it is in the caller's lineage.
+          mayShowAbove: above =>
+            caller === undefined ||
+            api.mayTouch(caller as FerretId, above as FerretId) ||
+            api.mayTouch(above as FerretId, caller as FerretId),
           nowMs: kernel.clock.nowMs(),
         });
       });
@@ -296,6 +306,73 @@ export default implementDaemon(manifest, {
       return buildPackEvents(root, facts.members, limit, kernel.clock.nowMs());
     };
 
+    /**
+     * Who wrote to whom in the pack. The pack is its whole LINEAGE (ended helpers too, whatever their end time), so a helper that
+     * stopped hours ago is still drawn and named. Each member's Mailbox stores (the delivery queue and the send ledger) are read
+     * once, four members at a time, at most {@link PACK_MESSAGES_MEMBERS_MAX} of them (the live ones first, then the ones that
+     * ended), each reduced AT ONCE to rows of id, time, sender and outcome: no message text is ever kept. The answer is shared for
+     * 30 s between viewers of one pack and expired entries are dropped.
+     */
+    const mailRead = shareInFlight<readonly MemberMail[]>();
+    const mailKept = new Map<string, { readonly at: number; readonly mail: readonly MemberMail[] }>();
+    const MAIL_KEEP_MS = 30_000;
+    const messages = async (
+      ferret: string,
+      caller: string | undefined,
+      options: { readonly limit: number; readonly includeFerretry: boolean },
+    ): Promise<PackMessages | undefined> => {
+      const root = await rootOf(ferret, caller);
+      if (root === undefined) return undefined;
+      const nowMs = kernel.clock.nowMs();
+      for (const [key, entry] of mailKept) if (nowMs - entry.at >= MAIL_KEEP_MS) mailKept.delete(key);
+      const below = packMembers(await ferrets().list(), root.id.trim(), nowMs, Number.POSITIVE_INFINITY).map(
+        ({ ferret: member }) => member,
+      );
+      const lineage = [root, ...below];
+      // Read order past the cap: the asked ferret first, then the live ones in tree order, then the ended ones NEWEST-ENDED FIRST (by
+      // their own end time, not by name), so what is left out is always what ended longest ago.
+      const endedMs = (member: FerretSummary): number => {
+        const at = Date.parse(member.stateAt);
+        return Number.isNaN(at) ? 0 : at;
+      };
+      const ordered = [
+        root,
+        ...below.filter(member => member.state !== 'stopped'),
+        ...below.filter(member => member.state === 'stopped').sort((a, b) => endedMs(b) - endedMs(a)),
+      ];
+      const read = ordered.slice(0, PACK_MESSAGES_MEMBERS_MAX);
+      const kept = mailKept.get(root.id);
+      const mail =
+        kept !== undefined
+          ? kept.mail
+          : await mailRead(root.id, async () => {
+              const mailbox: MailboxApi | undefined = uses.mailbox.current();
+              const got = await mapBounded(read, 4, async (member): Promise<MemberMail> => {
+                if (mailbox === undefined) return { id: member.id, name: member.name, rows: [], unreadable: true };
+                const id = member.id as FerretId;
+                const [queue, sends] = await Promise.all([
+                  mailbox.queue(id).then(
+                    found => found.messages,
+                    () => undefined,
+                  ),
+                  mailbox.sends(id).then(
+                    found => found.sends,
+                    () => undefined,
+                  ),
+                ]);
+                return { id: member.id, name: member.name, ...reduceMail(queue, sends) };
+              });
+              mailKept.set(root.id, { at: kernel.clock.nowMs(), mail: got });
+              return got;
+            });
+      return buildPackMessages(
+        root,
+        lineage.map(({ id, name }) => ({ id, name })),
+        mail,
+        { ...options, notRead: lineage.length - read.length, nowMs },
+      );
+    };
+
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {
       const summary = await ferrets().get(ferret as FerretId);
       if (summary === undefined) return undefined;
@@ -330,6 +407,7 @@ export default implementDaemon(manifest, {
           },
           table,
           events,
+          messages,
           setSwitch,
         },
         kernel.redaction,

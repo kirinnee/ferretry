@@ -5,7 +5,13 @@
  * proof-before-link rule held.
  */
 import { afterEach, describe, test } from 'bun:test';
-import { DaemonCallError, Markdown, ScreenHrefProvider } from '@ferretry/app';
+import {
+  DaemonCallError,
+  Markdown,
+  projectReferenceProps,
+  type ReferenceProofView,
+  ScreenHrefProvider,
+} from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, render as renderTree } from '@ferretry/app/testing';
 import type { FerretsFileOpen } from '@ferretry/core-ferrets/contract';
 import should from 'should';
@@ -55,6 +61,87 @@ const draw = async (text: string, surface: ReturnType<typeof chatReferenceSurfac
 };
 
 const anchors = (mounted: Mounted): HTMLAnchorElement[] => [...mounted.container.querySelectorAll('a')];
+
+/** A project list as a proof: `ferretry` is live (`old-name` is its old handle), `shelved` is archived; `state.gone` removes them all. */
+const projectView = (state: { gone: boolean }): ReferenceProofView => ({
+  prove: key => {
+    if (state.gone) return undefined;
+    const written = key.toLowerCase();
+    if (written === 'ferretry' || written === 'old-name') return { key: 'ferretry', state: 'open' };
+    if (written === 'shelved') return { key: 'shelved', state: 'archived' };
+    return undefined;
+  },
+  href: key =>
+    state.gone ? undefined : `/d/d1/projects/${key.toLowerCase() === 'shelved' ? 'id-shelved' : 'id-ferretry'}`,
+  open: () => undefined,
+});
+const PROJECT_TEXT = 'see +ferretry, +old-name, +shelved, +ghost, `+ferretry`, `+shelved` and C++ a++b +++ +1';
+
+describe('chatReferenceSurface +project (the Markdown reader)', () => {
+  const surfaceOf = (state: { gone: boolean }, navigated: string[]) =>
+    chatReferenceSurface({
+      daemonId: 'd1',
+      ferretId: 'f1',
+      fleet: FLEET,
+      onNavigate: to => void navigated.push(to),
+      projects: projectReferenceProps(projectView(state), to => void navigated.push(to)),
+    });
+
+  test('should link a live project, its old handle, an archived one (saying so) and one in code, and nothing else', async () => {
+    // Arrange
+    const surface = surfaceOf({ gone: false }, []);
+
+    // Act
+    view = await draw(PROJECT_TEXT, surface);
+
+    // Assert
+    const links = anchors(view);
+    should(links.map(link => link.textContent)).deepEqual([
+      '+ferretry',
+      '+old-name',
+      '+shelved',
+      '+ferretry',
+      '+shelved',
+    ]);
+    should(links.map(link => link.getAttribute('href'))).deepEqual([
+      '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-shelved',
+      '/d/d1/projects/id-ferretry',
+      '/d/d1/projects/id-shelved',
+    ]);
+    should(links.map(link => link.hasAttribute('data-fy-reference-archived'))).deepEqual([
+      false,
+      false,
+      true,
+      false,
+      true,
+    ]);
+    should(view.container.textContent).containEql('+ghost');
+    should(view.container.textContent).containEql('C++ a++b +++ +1');
+  });
+
+  test('should open the project on a click, and open nothing once the project is gone', async () => {
+    // Arrange
+    const state = { gone: false };
+    const navigated: string[] = [];
+    view = await draw('see +ferretry', surfaceOf(state, navigated));
+    const link = anchors(view)[0] as HTMLAnchorElement;
+
+    // Act
+    await interact(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
+    state.gone = true;
+    await interact(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
+
+    // Assert
+    should(navigated).deepEqual(['/d/d1/projects/id-ferretry']);
+  });
+
+  test('should leave every +handle as text when no project proof is given', async () => {
+    view = await draw('see +ferretry', chatReferenceSurface({ daemonId: 'd1', ferretId: 'f1', fleet: FLEET }));
+    should(anchors(view).length).equal(0);
+  });
+});
 
 describe('chatReferenceSurface :agent', () => {
   test('should link a ferret of this daemon fleet and stamp this daemon on the answer', async () => {

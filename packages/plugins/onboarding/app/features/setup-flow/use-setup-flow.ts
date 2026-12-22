@@ -3,7 +3,7 @@
  *
  * - The snapshot is taken at the start and never re-read mid-run: a client page that answers writes the device ledger, and
  *   a re-flatten would then drop the very page on screen as `already-set`. Resuming after a reload reads again.
- * - Answers: a daemon step is recorded on the machine (`POST /v1/onboarding/steps/…`); a client step on the device ledger
+ * - Answers (`use-answers.ts` holds the lanes): a daemon step is recorded on the machine (`POST /v1/onboarding/steps/…`); a client step on the device ledger
  *   (done) or the device's later list (later). A failed record never holds the person on a page: the flow moves on and
  *   says "That answer was not saved" with Try again. Each failed answer is kept PER STEP until it is saved (one success
  *   never clears another step's failure), so the end page can say which ones failed.
@@ -33,7 +33,7 @@ import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import type { StepSegmentMemory } from '@ferretry/kernel/contract';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isUnknownStep, OnboardingEndpoints, type StepState } from '../../../contract/index.ts';
+import { OnboardingEndpoints } from '../../../contract/index.ts';
 import {
   flattenFlow,
   type Flow,
@@ -42,13 +42,13 @@ import {
   type LedgerStorage,
   type PairedDaemon,
   readLedger,
-  recordClientStep,
   unaskedSteps,
 } from '../../lib/index.ts';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
-import { readLater, rememberLater } from './client-later.ts';
+import { readLater } from './client-later.ts';
 import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
+import { type Unsaved, useAnswers } from './use-answers.ts';
 import {
   advance,
   AGENTS_KEY,
@@ -60,7 +60,6 @@ import {
   isAnsweredBefore,
   isOffer,
   doneNoLongerHeld,
-  mayRecord,
   mergedMemory,
   markNotNeeded,
   passedOver,
@@ -97,12 +96,6 @@ export interface FlowDeps {
 /** How long the other paired machines get to answer after the machine being set up has: a silent one is left out. */
 const PEER_WAIT_MS = 1500;
 
-/** One step's daemon answers: at most one in flight, and the newest intent waits as the only queued one. */
-interface AnswerLane {
-  inFlight: boolean;
-  queued: Exclude<StepState, 'pending'> | undefined;
-}
-
 const nowInstant = (): Instant => instantFromEpochMs(Date.now());
 
 export const browserLedgerStorage = (): LedgerStorage | undefined => {
@@ -128,14 +121,6 @@ type Loading =
       readonly unaskedAnswered: ReadonlySet<string>;
       readonly journey: Journey;
     };
-
-/** An answer the machine did not take: shown with Try again, and the page itself is long gone. */
-export interface Unsaved {
-  readonly step: FlowStep;
-  readonly state: Exclude<StepState, 'pending'>;
-}
-
-type HowAnswered = 'done' | 'later' | 'skipped' | 'found';
 
 export interface SetupFlow {
   readonly loading: 'loading' | 'failed' | 'ready';
@@ -176,7 +161,9 @@ export interface SetupFlow {
   /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
   readonly toSettle: readonly FlowStep[];
   /** A defaulted step ended: record it (done, found, skipped or left for later). */
-  readonly settled: (step: FlowStep, how: Settled) => void;
+  readonly settled: (step: FlowStep, how: Settled, wrote: boolean) => void;
+  /** The person pressed Change on a default's closing row (see the closing page). */
+  readonly tookOver: (key: string) => void;
   /** The offers the closing page makes (an `asked: false` offer step not yet answered): GitHub. */
   readonly offers: readonly FlowStep[];
   /** Tries every unsaved answer again. */
@@ -215,20 +202,27 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     direction: 'forward',
     visit: 0,
   });
-  const [failed, setFailed] = useState<Readonly<Record<string, Unsaved>>>({});
-  /** Each step's answer lane (one write in flight; a newer intent replaces the queued one). Replaced on every read. */
-  const lanes = useRef(new Map<string, AnswerLane>());
+  const {
+    failed,
+    outcomes,
+    applied,
+    answeredOf,
+    answeredKeys,
+    sendDaemon,
+    answer,
+    settled,
+    tookOver,
+    retryStep,
+    retrySave,
+    reset,
+  } = useAnswers(client, target, env);
   /** The run as the last render saw it (for guards that must not wait for the next render). */
   const runNow = useRef<RunState | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
   /** Bumped when a segment's memory changes, so the page counter (which reads it) is drawn again. */
   const [, setMemoryRead] = useState(0);
-  /** How each machine step ended during this run, for the closing summary. */
-  const [outcomes, setOutcomes] = useState<Readonly<Record<string, StepState>>>({});
   /** Segment memory: per plugin, this run only, never stored. */
   const memory = useRef(new Map<string, StepSegmentMemory>());
-  /** How each page was answered during this run (so Next after a `done()` records nothing twice, and Later may become done). */
-  const answeredNow = useRef(new Map<string, HowAnswered>());
   /** The pages the end of the run already told the machine about (a page still marked not needed when the run ends). */
   const toldAtEnd = useRef(new Set<string>());
   /** The pages truly drawn in this run: an offer page is walked only after one of them (`passesOffer`). */
@@ -310,12 +304,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       if (!live) return;
       setLoading({ kind: 'ready', flow, pages, answered, unaskedAnswered, journey: address.journey });
       setRun(startRun(pages, answered));
-      answeredNow.current = new Map();
+      reset();
       toldAtEnd.current = new Set();
       drawn.current = new Set();
-      lanes.current = new Map();
-      setFailed({});
-      setOutcomes({});
     };
     read().catch(() => {
       if (live) setLoading({ kind: 'failed' });
@@ -323,88 +314,12 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     return () => {
       live = false;
     };
-  }, [target, targetReady, attempt, address.journey]);
+  }, [target, targetReady, attempt, address.journey, reset]);
 
   const ready = loading.kind === 'ready' ? loading : undefined;
   const pages = ready?.pages ?? [];
   const answered = ready?.answered ?? new Set<string>();
 
-  /**
-   * Sends one daemon answer for a step: one write in flight per step, and a newer intent replaces any queued one, so the
-   * machine always ends on the latest intent whatever order replies come back in. A newer intent also withdraws the step's
-   * old failure (it is no longer what the person wants), so Try again can only ever resend the latest answer.
-   */
-  const sendDaemon = useCallback(
-    (step: FlowStep, state: Exclude<StepState, 'pending'>): void => {
-      const mine = lanes.current;
-      const lane = mine.get(step.key) ?? { inFlight: false, queued: undefined };
-      mine.set(step.key, lane);
-      lane.queued = state;
-      setFailed(known =>
-        step.key in known ? Object.fromEntries(Object.entries(known).filter(([key]) => key !== step.key)) : known,
-      );
-      if (lane.inFlight) return;
-      const pump = (): void => {
-        const intent = lane.queued;
-        if (intent === undefined) {
-          lane.inFlight = false;
-          return;
-        }
-        lane.queued = undefined;
-        lane.inFlight = true;
-        void endpointsClient(OnboardingEndpoints, client)
-          .answer({ params: { plugin: step.plugin, stepId: step.id }, body: { state: intent } })
-          // A step the daemon no longer knows (its plugin was turned off meanwhile) is as answered as it will ever be.
-          .catch((error: unknown) => (isUnknownStep(error) ? undefined : Promise.reject(error)))
-          .then(
-            () => {
-              if (mine !== lanes.current) return;
-              if (lane.queued === undefined) setOutcomes(known => ({ ...known, [step.key]: intent }));
-            },
-            () => {
-              if (mine !== lanes.current) return;
-              if (lane.queued === undefined) setFailed(known => ({ ...known, [step.key]: { step, state: intent } }));
-            },
-          )
-          .finally(() => {
-            if (mine === lanes.current) pump();
-            else lane.inFlight = false;
-          });
-      };
-      pump();
-    },
-    [client],
-  );
-
-  const record = useCallback(
-    (step: FlowStep, how: HowAnswered): void => {
-      if (target === undefined) return;
-      if (step.phase === 'daemon') {
-        sendDaemon(step, how);
-        return;
-      }
-      const daemon = step.appliesTo[0]?.daemon ?? target;
-      if (how === 'later') {
-        rememberLater(env.current.storage(), step.key, env.current.now());
-        if (step.key === PROJECT_SETUP_STEP) forgetProjectDraft(env.current.storage(), target);
-      } else if (how === 'done' || how === 'found')
-        recordClientStep(env.current.storage(), step.plugin, step.id, daemon, env.current.now());
-      // This device's own answers reach the closing summary from here (a machine step's come back from the machine).
-      setOutcomes(known => ({ ...known, [step.key]: how }));
-    },
-    [sendDaemon, target],
-  );
-
-  /** Writes one answer unless mayRecord says no (a repeat; a final answer stands, a later one may be replaced). */
-  const answer = useCallback(
-    (step: FlowStep, how: HowAnswered): void => {
-      const before = answeredNow.current.get(step.key);
-      if (!mayRecord(step.key, before, how)) return;
-      answeredNow.current.set(step.key, how);
-      record(step, how);
-    },
-    [record],
-  );
   /** Whether the page that issued a move is still the one on screen (a stale callback is ignored). */
   const current = useCallback(
     (key: string, visit: number): boolean => runNow.current?.at === key && runNow.current.visit === visit,
@@ -459,23 +374,12 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     (key: string, visit: number): void => {
       const here = pages.find(candidate => candidate.key === key);
       const held = memory.current.get(here?.plugin ?? '')?.permissionAnswer;
-      if (here !== undefined && current(key, visit) && doneNoLongerHeld(key, answeredNow.current.get(key), held))
+      if (here !== undefined && current(key, visit) && doneNoLongerHeld(key, answeredOf(key), held))
         answer(here, 'later');
       setRun(state => (state.at === key && state.visit === visit ? retreat(state) : state));
     },
-    [answer, current, pages],
+    [answer, answeredOf, current, pages],
   );
-  const retryStep = useCallback(
-    (key: string): void => {
-      const unsaved = failed[key];
-      if (unsaved !== undefined) record(unsaved.step, unsaved.state);
-    },
-    [failed, record],
-  );
-  const retrySave = useCallback((): void => {
-    for (const unsaved of Object.values(failed)) record(unsaved.step, unsaved.state);
-  }, [failed, record]);
-
   // The run ended: what is still passed over will never be asked, so the machine hears it was skipped (see the header).
   useEffect(() => {
     if (run.at !== END) return;
@@ -484,12 +388,12 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     for (const key of run.notNeeded) {
       const step = pages.find(candidate => candidate.key === key);
       // A page that holds an answer (before the run or during it) keeps it: `skipped` would replace its found / done state.
-      if (step?.phase !== 'daemon' || answered.has(key) || answeredNow.current.has(key) || toldAtEnd.current.has(key))
+      if (step?.phase !== 'daemon' || answered.has(key) || answeredOf(key) !== undefined || toldAtEnd.current.has(key))
         continue;
       toldAtEnd.current.add(key);
       sendDaemon(step, 'skipped');
     }
-  }, [run.at, run.notNeeded, pages, answered, sendDaemon, target, ready]);
+  }, [run.at, run.notNeeded, pages, answered, sendDaemon, answeredOf, target, ready]);
 
   // The closing summary ticks Runtimes only when the machine has a runtime (runtimes-made.ts).
   const runtimesRead = useRuntimesRead(targetRow?.client, run.at === END);
@@ -507,11 +411,10 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const unaskedAnswered = ready?.unaskedAnswered ?? new Set<string>();
   /** Not yet answered: before the run, and in it (the ref is set the moment an answer is made, before its record lands). */
   const unsettled = (step: FlowStep): boolean =>
-    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && !answeredNow.current.has(step.key);
+    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && answeredOf(step.key) === undefined;
   const toSettle =
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
   const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
-  const settled = useCallback((step: FlowStep, how: Settled): void => answer(step, how), [answer]);
   const page = pages.find(candidate => candidate.key === live.at);
   const hidden = passedOver(live);
   const firstAfter = page === undefined ? live : advance(live, pages, answered);
@@ -571,7 +474,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
         const picked = plugin === 'onboarding' ? pickedOf(memory.current.get(plugin) ?? {}) : undefined;
         // A page that already holds an answer (before the run or during it) keeps it: only unanswered pages are passed over.
         if (picked !== undefined)
-          setRun(state => applyPicked(state, pages, picked, new Set([...answered, ...answeredNow.current.keys()])));
+          setRun(state => applyPicked(state, pages, picked, new Set([...answered, ...answeredKeys()])));
         setMemoryRead(count => count + 1);
       }
     },
@@ -585,7 +488,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     retry: () => setAttempt(count => count + 1),
     summary: withRuntimesRead(
       withUnfinished(
-        ready === undefined ? [] : summaryOf(ready.flow, { hidden, outcomes, answered, unaskedAnswered }),
+        ready === undefined ? [] : summaryOf(ready.flow, { hidden, outcomes, answered, unaskedAnswered, applied }),
         memoryOf,
       ),
       runtimesRead,
@@ -593,6 +496,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     runtimesRead,
     toSettle,
     settled,
+    tookOver,
     offers,
     retrySave,
     retryStep,

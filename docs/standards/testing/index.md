@@ -730,13 +730,19 @@ an overlay with split devices and `xino` off (a container, some CI runners) the 
 (`docs/design/kernel-fence.md`), so set `FY_TEST_TMP_BASE` to a folder on a tmpfs or the host disk, as
 `scripts/ci/test-tmp-base.sh` does on CI (it prints the facts it decided on and mounts `/fyt` only when needed).
 
-### A group that fails leaks (`leakGuard`)
+### The leak guard cleans up; it does not fail (`leakGuard`)
 
 Every unit test is cleaned up after: roots that `mount` / `render` made are unmounted and `document.body` is swept
-(`packages/app/tests/support/dom-leak-guard.ts`, preloaded by `bunfig.unit.toml`), and the network globals happy-dom replaces (`fetch`, `Request`, `Response`, `Headers`, `WebSocket`, `AbortController`, `AbortSignal`) are put back, because the whole tier runs in ONE process and a
-leftover screen fails some later file. A group that sets `"leakGuard": true` in `config/test-groups.json` also
-**fails** the test that still leaves nodes in the body or an interval of ours running. `pwa-features` has it; turn
-it on for another group once its leaks are fixed. Outside `test.sh` set `FY_DOM_LEAK_GUARD=enforce`.
+(`packages/app/tests/support/dom-leak-guard.ts`, preloaded by `bunfig.unit.toml` and `bunfig.perf.toml`), and the network globals happy-dom replaces (`fetch`, `Request`, `Response`, `Headers`, `WebSocket`, `AbortController`, `AbortSignal`) are put back, because the whole tier runs in ONE process and a
+leftover screen fails some later file. The same guard stops every `DaemonClient` an earlier file left running the moment the next file's first test begins (a client that is never stopped redials its event feed for as long as the process lives, and its wait fires inside whatever file runs then), and prints one line naming the file that left it; that is a notice, never a failure.
+**Cleaning up and a notice about clients are all it does: it never fails a test.** There is no failing mode.
+`"leakGuard"` in `config/test-groups.json` is a reserved key that nothing reads (no group sets it), and
+`FY_DOM_LEAK_GUARD` is read by nothing (`swept.sh` unsets it anyway).
+A failing mode was measured on 2026-12-22 (the guard threw after each test that left a root unmounted or a node in
+the body): 964 tests in 102 unit files failed across 10 of the 14 groups, almost all because a test never calls
+`unmount()` and leans on this guard. That is too many files to fix inside a guard change, so it stays off until
+those files are cleaned; when they are, add the failing mode, have `test.sh` pass it on per group, and let
+`swept.sh` through.
 
 ## Test Organization
 

@@ -28,13 +28,17 @@ const TIP_HALF = 130;
 
 export function TreeCanvas({
   root,
+  here = root,
   nodes,
   limit,
   nowMs,
   onOpen,
   height = 340,
 }: {
+  /** Where the drawing starts: the oldest ferret above the asked one, else the asked ferret. */
   readonly root: string | undefined;
+  /** The asked ferret, "you are here": the view opens on it. Defaults to `root`. */
+  readonly here?: string | undefined;
   readonly nodes: ReadonlyMap<string, PackNode>;
   readonly limit: number;
   readonly nowMs: number;
@@ -57,6 +61,13 @@ export function TreeCanvas({
     [onOpen],
   );
   const tipId = useId();
+  // An id with colons (React's) is a poor fragment in `url(#…)`: keep letters and digits.
+  const arrowId = `fy-pk-arrow-${tipId.replace(/[^a-zA-Z0-9]/gu, '')}`;
+  /** The name of the ferret that started `id`, when the table names it: a card says so in words, not only by its arrow. */
+  const startedByName = (id: string): string | undefined => {
+    const parent = (nodes.get(id)?.member as Member | undefined)?.parent;
+    return parent === undefined ? undefined : (nodes.get(parent)?.member as Member | undefined)?.name;
+  };
   const fitted = useRef(false);
   const size = useCallback((): { width: number; height: number } => {
     const box = frame.current?.getBoundingClientRect();
@@ -68,8 +79,8 @@ export function TreeCanvas({
   useEffect(() => {
     if (fitted.current || layout.nodes.length === 0) return;
     fitted.current = true;
-    setView(openView(layout, size(), root));
-  }, [layout, size, root]);
+    setView(openView(layout, size(), here));
+  }, [layout, size, here]);
   const middle = (): { x: number; y: number } => {
     const box = size();
     return { x: box.width / 2, y: box.height / 2 };
@@ -149,6 +160,27 @@ export function TreeCanvas({
   const note = heldBack(layout.nodes.length, nodes.size, 'ferrets');
   return (
     <div className="fy-pk-canvas-wrap">
+      <div className="fy-pk-controls" data-pack-control="">
+        <Button
+          aria-label="Zoom out"
+          onClick={() => setView(current => zoomAt(current, middle(), 1 / 1.2))}
+          size="sm"
+          variant="quiet"
+        >
+          −
+        </Button>
+        <Button
+          aria-label="Zoom in"
+          onClick={() => setView(current => zoomAt(current, middle(), 1.2))}
+          size="sm"
+          variant="quiet"
+        >
+          +
+        </Button>
+        <Button onClick={fit} size="sm" variant="quiet">
+          Fit
+        </Button>
+      </div>
       <div
         aria-label="Pack tree. Drag with a mouse or use two fingers to pan, Ctrl or ⌘ and scroll or two fingers to zoom, arrow keys to pan, plus and minus to zoom, 0 to fit."
         className="fy-pk-canvas"
@@ -188,8 +220,21 @@ export function TreeCanvas({
           }}
         >
           <svg aria-hidden="true" className="fy-pk-links" height={layout.height} width={layout.width}>
+            <defs>
+              <marker
+                id={arrowId}
+                markerHeight="8"
+                markerUnits="userSpaceOnUse"
+                markerWidth="10"
+                orient="auto"
+                refX="9"
+                refY="4"
+              >
+                <path className="fy-pk-arrow" d="M0 0L10 4L0 8z" />
+              </marker>
+            </defs>
             {layout.links.map(link => (
-              <path d={link.d} key={`${link.from}-${link.to}`} />
+              <path d={link.d} key={`${link.from}-${link.to}`} markerEnd={`url(#${arrowId})`} />
             ))}
           </svg>
           {layout.nodes.map(node => {
@@ -201,7 +246,8 @@ export function TreeCanvas({
                 onOpen={open}
                 describedBy={node.id === tip && tipped?.last !== undefined ? tipId : undefined}
                 onTip={setTip}
-                root={node.id === root}
+                here={node.id === here}
+                startedBy={startedByName(node.id)}
                 style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}
               />
             );
@@ -221,32 +267,11 @@ export function TreeCanvas({
             {tipped.last.text}
           </div>
         )}
-        <div className="fy-pk-controls" data-pack-control="">
-          <Button
-            aria-label="Zoom out"
-            onClick={() => setView(current => zoomAt(current, middle(), 1 / 1.2))}
-            size="sm"
-            variant="quiet"
-          >
-            −
-          </Button>
-          <Button
-            aria-label="Zoom in"
-            onClick={() => setView(current => zoomAt(current, middle(), 1.2))}
-            size="sm"
-            variant="quiet"
-          >
-            +
-          </Button>
-          <Button onClick={fit} size="sm" variant="quiet">
-            Fit
-          </Button>
-        </div>
       </div>
       <p className="fy-pk-hint" data-pack-legend="">
-        Underline = context used (now for a ferret at work, at the end for a finished one) · tap a ferret → its chat ·
-        hover → last report · mouse: drag to pan, Ctrl or ⌘ + scroll to zoom · touch: one finger scrolls the page, two
-        pan and zoom
+        Arrow → = "started" (from the ferret that started it to the one it started) · underline = context used (now for
+        a ferret at work, at the end for a finished one) · tap a ferret → its chat · hover → last report · mouse: drag
+        to pan, Ctrl or ⌘ + scroll to zoom · touch: one finger scrolls the page, two pan and zoom
       </p>
       {note === undefined ? null : (
         <p className="fy-pk-note" data-pack-held="canvas">

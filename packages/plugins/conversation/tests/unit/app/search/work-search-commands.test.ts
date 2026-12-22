@@ -521,6 +521,46 @@ const hooksOf =
   name =>
     given[name];
 
+describe('+handle narrows the work search to one project', () => {
+  const handles = () =>
+    hooksOf({ 'conversation.work-project-handles': nameList(new Map([['relay', RELAY_PROJECT]])).value });
+
+  it("asks with the project and without the handle, keeps what was typed as the rows' keyword, and says agenda items are not filtered", async () => {
+    const { answered, pending, pause, land } = harness(testHref, handles());
+    answered('handshake +relay');
+    pause();
+    expect(pending[0]?.request).toEqual({
+      q: 'handshake',
+      project: RELAY_PROJECT,
+      all: true,
+      open: false,
+      limit: WORK_SEARCH_LIMIT,
+    });
+    pending[0]?.resolve(answer(task('F10'), ask('A3')));
+    await land();
+    const shown = answered('handshake +relay');
+    expect(shown.entries.map(entry => entry.keywords?.[0])).toEqual(['handshake +relay', 'handshake +relay']);
+    expect(shown.notice).toBe('Tasks narrowed to +relay; agenda items are not filtered by project.');
+  });
+
+  it('asks nothing for +handle alone, and says what to add', () => {
+    const { answered, pending, pause, timers } = harness(testHref, handles());
+    const shown = answered('+relay');
+    pause();
+    expect(shown.entries).toEqual([]);
+    expect(shown.notice).toBe('Add a word to search the tasks of +relay.');
+    expect(timers).toEqual([]);
+    expect(pending).toEqual([]);
+  });
+
+  it('searches an unknown handle as an ordinary word, with no project', () => {
+    const { answered, pending, pause } = harness(testHref, handles());
+    answered('handshake +nothing');
+    pause();
+    expect(pending[0]?.request).toEqual({ q: 'handshake +nothing', all: true, open: false, limit: WORK_SEARCH_LIMIT });
+  });
+});
+
 describe('S11 the work search rows are named by Projects and Ferrets', () => {
   it("names a card's project from Projects' list and an ask's owner from Ferrets', each under its row", async () => {
     const projects = nameList(new Map([[RELAY_PROJECT, 'Relay']]));

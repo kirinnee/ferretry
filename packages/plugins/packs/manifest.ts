@@ -6,6 +6,7 @@ import {
   CONVERSATION_ROW_SLOT,
   ConversationPort,
 } from '@ferretry/plugin-conversation/contract';
+import { MailboxPort } from '@ferretry/core-mailbox/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
@@ -50,7 +51,14 @@ export default definePlugin({
 
   needs: { ferrets: FerretsPort },
   // Conversation is optional: the Pack card is drawn in its transcript, and with Conversation off there is no transcript.
-  uses: { usage: UsagePort, runtimes: RuntimesPort, logins: LoginsPort, conversation: ConversationPort },
+  uses: {
+    usage: UsagePort,
+    runtimes: RuntimesPort,
+    logins: LoginsPort,
+    conversation: ConversationPort,
+    // Optional: the pack page's message diagram reads who wrote to whom from Mailbox; with it off the diagram says so.
+    mailbox: MailboxPort,
+  },
   provides: { packs: PacksPort },
 
   actions: {
@@ -127,6 +135,14 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'a read of a lead’s pack state changes' },
         guard: { none: 'ferret names, state words and PR numbers only; no ferret text' },
+      }),
+      route('GET /v1/ferrets/:ferretId/pack/messages', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: packUse,
+        noStore: true,
+        audit: { skip: 'a read of who wrote to whom in a lead’s pack' },
+        guard: { none: 'ferret names, times and outcome words only; no message text is ever returned' },
       }),
       route('PATCH /v1/ferrets/:ferretId/pack', {
         minimum: 'operator',

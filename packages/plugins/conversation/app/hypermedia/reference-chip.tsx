@@ -1,4 +1,5 @@
 import {
+  REFERENCE_ARCHIVED_ATTRIBUTE,
   REFERENCE_CLOSED_ATTRIBUTE,
   type ReferenceResolvers,
   type ResolvedReference,
@@ -46,6 +47,7 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
   return (
     <a
       data-fy-reference={referenceIdentity(target)}
+      {...(target.kind === 'project' && target.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {})}
       href={proof.destination(target)}
       onClick={referenceClick(proof, target, stillProved)}
       title={referenceTitle(target)}
