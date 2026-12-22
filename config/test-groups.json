@@ -92,11 +92,9 @@
       "prefixes": [
         "packages/app/tests/integration/ra",
         "packages/plugins/onboarding/tests/integration/app/sign-in-step",
-        "packages/plugins/search/",
         "packages/plugins/skills/",
         "packages/plugins/mcp/",
-        "packages/app/tests/integration/se",
-        "packages/plugins/layouts/"
+        "packages/app/tests/integration/se"
       ]
     },
     {
