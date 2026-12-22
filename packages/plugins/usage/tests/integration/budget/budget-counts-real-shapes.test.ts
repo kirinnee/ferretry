@@ -10,6 +10,7 @@
  * One ferret is running and one is finished on the same login. Past the hard limit the running one IS stopped; past the soft limit
  * the login IS paused; just under, neither. A request with no price is SAID, never counted as nothing.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
@@ -355,8 +356,97 @@ test('when MOST requests have no price the budget view says so, with the count, 
   }
 });
 
-// The case of one very long conversation (thousands of requests, past what one fold keeps) is added with the long-ferret
-// reader fix (fix/long-ferret-counting): today the reader keeps about 900 requests of one ferret, so that case cannot pass yet.
+/** One line of a long Claude conversation as the numbers it states: request, input, cache read, cache write (5 minutes), output. */
+const longLine = (
+  request: number,
+  input: number,
+  cacheRead: number,
+  cacheWrite: number,
+  output: number,
+  lineNo: number,
+) => ({
+  type: 'assistant',
+  uuid: `long-${String(request)}-${String(lineNo)}`,
+  sessionId: 'invented-claude',
+  timestamp: stamp(1 + request / 100),
+  message: {
+    id: `long-request-${String(request)}`,
+    model: 'claude-sonnet-5-5',
+    role: 'assistant',
+    type: 'message',
+    content: [{ type: 'text', text: 'Invented reply.' }],
+    usage: {
+      input_tokens: input,
+      output_tokens: output,
+      cache_read_input_tokens: cacheRead,
+      cache_creation_input_tokens: cacheWrite,
+      cache_creation: { ephemeral_5m_input_tokens: cacheWrite, ephemeral_1h_input_tokens: 0 },
+    },
+  },
+});
+
+test('one very long Claude conversation (3,000 requests, two lines each) IS counted to its end and its ferret IS stopped', async () => {
+  // Arrange: $0.0099 a request (100 in, 100 out, 2,000 read, 2,000 written): 3,000 of them are $29.70, past the $20 hard limit,
+  // while the first 900 alone are $8.91, not even past the $10 soft one. A reader that stops counting early reads calm.
+  const requests = 3_000;
+  const records = [
+    human(0),
+    ...Array.from({ length: requests }, (_unused, request) =>
+      [0, 1].map(lineNo => longLine(request, 100, 2_000, 2_000, 100, lineNo)),
+    ).flat(),
+  ];
+  const w = await boot([{ id: 'long', format: 'claude', records, state: 'working' }]);
+  try {
+    // Act
+    const standing = await w.settle(2_000);
+
+    // Assert
+    expect(standing?.budget.requests).toBe(requests);
+    expect(standing?.budget.partial).not.toBe(true);
+    expect(standing?.budget.daily?.spentUsd).toBeCloseTo(requests * 0.0099, 1);
+    expect(standing?.budget.level).toBe('over_hard');
+    expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('long')]);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);
+
+test('the recorded shape of a real long conversation (1,325 requests) counts what the rows say, request by request', async () => {
+  // Arrange: numbers only, from tests/fixtures/long-ferret-shape.json: request, second, input, cache read, cache write, output.
+  const shape = JSON.parse(readFileSync(new URL('../../fixtures/long-ferret-shape.json', import.meta.url), 'utf8')) as {
+    readonly requests: number;
+    readonly rows: string;
+  };
+  const rows = shape.rows
+    .split(';')
+    .map(row => row.split(',').map(Number) as [number, number, number, number, number, number]);
+  const records = [
+    human(0),
+    ...rows.map(([request, , input, cacheRead, cacheWrite, output], index) =>
+      longLine(request, input, cacheRead, cacheWrite, output, index),
+    ),
+  ];
+  // What a hand-kept ledger says: the last line of each request wins; prices per million tokens as in CATALOGS.
+  const last = new Map(rows.map(row => [row[0], row] as const));
+  const expected = [...last.values()].reduce(
+    (total, [, , input, cacheRead, cacheWrite, output]) =>
+      total + (input * 3 + output * 15 + cacheRead * 0.3 + cacheWrite * 3.75) / 1_000_000,
+    0,
+  );
+  const w = await boot([{ id: 'real', format: 'claude', records, state: 'stopped' }]);
+  try {
+    // Act
+    const standing = await w.settle(2_000);
+
+    // Assert
+    expect(last.size).toBe(shape.requests);
+    expect(standing?.budget.requests).toBe(shape.requests);
+    expect(standing?.budget.partial).not.toBe(true);
+    expect(standing?.budget.daily?.spentUsd).toBeCloseTo(expected, 1);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);
 
 test('a transcript cut after it was counted lowers nothing, and the pause it earned stays', async () => {
   // Arrange: two requests ($18.30, past the $10 soft limit), counted whole.
