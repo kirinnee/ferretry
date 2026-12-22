@@ -12,16 +12,22 @@
  *
  * Both descriptors are close-on-exec (no child of the daemon inherits them), and the flag is READ BACK: one that is not set
  * refuses. A descriptor stays open until `close()`; the caller keeps it until docker has ended.
+ *
+ * THE PROGRAM LIES ON A DISK, so `holdProgram` is asynchronous (a file handle of `fs/promises`, closed by its own
+ * `handle.close()`, never by closing its number by hand: the handle would close the number again later, perhaps on another
+ * file). The memory file never waits on a disk (a few hundred bytes, sealed and read back in one piece), so `sealedMemory`
+ * stays synchronous, and is declared as such in the synchronous-IO ledger.
  */
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, readSync, writeSync } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { LIBC } from './pinned/directory-syscalls.ts';
 
 /** One open descriptor: its number, and the one way to end it. */
 export interface HeldDescriptor {
   readonly fd: number;
-  /** Ends the descriptor. Idempotent. */
-  close(): void;
+  /** Ends the descriptor, once: a second call is the same outcome. A failure is told, and the descriptor is gone anyway. */
+  close(): Promise<void>;
 }
 
 const O_CLOEXEC = 0o2000000;
@@ -54,43 +60,51 @@ const calls = (): HeldCalls => {
   return loaded;
 };
 
-const closer = (fd: number): (() => void) => {
-  let open = true;
-  return () => {
-    if (!open) return;
-    open = false;
-    try {
-      closeSync(fd);
-    } catch {
-      // A descriptor that is already gone is what was wanted.
-    }
-  };
+/** A memory file's end: the number is ours alone (no file handle owns it), so it is closed by number, once. */
+const memoryCloser = (fd: number): (() => Promise<void>) => {
+  let ended: Promise<void> | undefined;
+  return () =>
+    (ended ??= (async () => {
+      try {
+        closeSync(fd);
+      } catch {
+        // A descriptor that is already gone is what was wanted.
+      }
+    })());
 };
 
-/** Reads close-on-exec back from the kernel; a descriptor a child could inherit is refused (and closed). */
+/** Reads close-on-exec back from the kernel; a descriptor a child could inherit is refused (the caller closes it). */
 function requireCloseOnExec(sys: HeldCalls, fd: number, what: string): void {
   const flags = sys.fcntl(fd, F_GETFD, 0);
-  if (flags < 0 || (flags & FD_CLOEXEC) === 0) {
-    closeSync(fd);
+  if (flags < 0 || (flags & FD_CLOEXEC) === 0)
     throw new Error(`the helper channel could not make the ${what} close-on-exec`);
-  }
 }
 
 /** Opens `path` read-only, never through a link, and refuses unless it is the file with `identity`. */
-export function holdProgram(
+export async function holdProgram(
   path: string,
   identity: { readonly device: bigint; readonly inode: bigint },
   sys: HeldCalls = calls(),
-): HeldDescriptor {
+): Promise<HeldDescriptor> {
   // O_NONBLOCK: a name that became a named pipe opens at once (and `isFile()` below refuses it), instead of stopping the daemon until a writer comes.
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_CLOEXEC);
-  const file = fstatSync(fd, { bigint: true });
-  if (!file.isFile() || file.dev !== identity.device || file.ino !== identity.inode) {
-    closeSync(fd);
-    throw new Error('the helper program is not the file that was bound');
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_CLOEXEC);
+  try {
+    const file = await handle.stat({ bigint: true });
+    if (!file.isFile() || file.dev !== identity.device || file.ino !== identity.inode)
+      throw new Error('the helper program is not the file that was bound');
+    requireCloseOnExec(sys, handle.fd, 'helper program');
+  } catch (error) {
+    // The handle closes its own number, here and nowhere else.
+    await handle.close().catch(() => undefined);
+    throw error;
   }
-  requireCloseOnExec(sys, fd, 'helper program');
-  return { fd, close: closer(fd) };
+  return { fd: handle.fd, close: handleCloser(handle) };
+}
+
+/** A file handle's end: once, by the handle itself, so its number is never closed twice. */
+function handleCloser(handle: FileHandle): () => Promise<void> {
+  let ended: Promise<void> | undefined;
+  return () => (ended ??= handle.close());
 }
 
 /** A memory file with exactly `bytes`, sealed against write, grow, shrink and sealing, the seals read back. */
@@ -106,7 +120,12 @@ export function sealedMemory(bytes: Uint8Array, sys: HeldCalls = calls()): HeldD
   if (sys.fcntl(fd, F_ADD_SEALS, ALL_SEALS) !== 0) refuse('the seals were refused');
   const seals = sys.fcntl(fd, F_GET_SEALS, 0);
   if (seals < 0 || (seals & ALL_SEALS) !== ALL_SEALS) refuse('a seal is missing');
-  requireCloseOnExec(sys, fd, 'sealed copy');
+  try {
+    requireCloseOnExec(sys, fd, 'sealed copy');
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
   const back = Buffer.alloc(bytes.length);
   let read = 0;
   while (read < bytes.length) {
@@ -116,5 +135,5 @@ export function sealedMemory(bytes: Uint8Array, sys: HeldCalls = calls()): HeldD
   }
   if (fstatSync(fd).size !== bytes.length || read !== bytes.length || Buffer.compare(back, bytes) !== 0)
     refuse('it does not hold the bytes it was given');
-  return { fd, close: closer(fd) };
+  return { fd, close: memoryCloser(fd) };
 }

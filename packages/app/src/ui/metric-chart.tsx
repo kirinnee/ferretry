@@ -53,6 +53,12 @@ export interface MetricChartPoint {
   readonly key: string;
   /** The x-axis label. */
   readonly label: string;
+  /**
+   * What the axis prints for this point, when the caller picks its own few labels ("first, middle, last"): once any
+   * point has one, only the points that have one are named on the axis. `label` still names every point for the
+   * screen-reader table.
+   */
+  readonly axis?: string;
   /** One value per series, in the series' order, in display units. */
   readonly values: readonly number[];
   /** One reading per series, for a value that reads as more than its number ("unknown", "≥ $5.00"). */
@@ -117,6 +123,7 @@ function XLabels({
   readonly rotated?: boolean;
 }) {
   const shown = chartLabelKeys(points, every);
+  const picked = points.some(point => point.axis !== undefined);
   return (
     <div aria-hidden="true" className={className}>
       {points.map((point, index) => (
@@ -129,7 +136,7 @@ function XLabels({
           title={rotated ? point.label : undefined}
           className={`mono min-w-0 flex-1 ${rotated ? 'h-24 rotate-180 truncate text-left [writing-mode:vertical-rl]' : every === 1 ? 'truncate' : 'flex whitespace-nowrap'} ${index === 0 ? 'justify-start text-left' : index === points.length - 1 ? 'justify-end text-right' : 'justify-center text-center'}`}
         >
-          {shown.has(point.key) ? point.label : ''}
+          {picked ? (point.axis ?? '') : shown.has(point.key) ? point.label : ''}
         </span>
       ))}
     </div>

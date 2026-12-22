@@ -177,6 +177,17 @@ export default definePlugin({
         audit: { skip: 'a read of token counts and estimated prices, from figures already held in memory' },
         guard: none('ferret names, login names and dollar estimates; no transcript text'),
       }),
+      // A PERSON's read, and a ferret gets 403: the answer names every ferret and the machine's totals.
+      route('GET /v1/usage/system', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read of numbers the daemon already holds in memory; nothing changes' },
+        guard: none(
+          'the kernel’s last machine reading, ferret names and memory numbers; no command, path or process name',
+        ),
+      }),
       route('GET /v1/usage/pricing', {
         minimum: 'operator',
         caller: 'any',
@@ -292,6 +303,7 @@ export default definePlugin({
     screens: [
       screen('insights', { path: 'insights', nav: { label: 'Insights', icon: 'chart', order: 70 } }),
       screen('insights-query', { path: 'insights/query' }),
+      screen('insights-system', { path: 'insights/system' }),
     ],
     panels: [
       // The account's quota on a ferret's row in the list (v4 shows no quota in a top bar), and a ferret's own insights.

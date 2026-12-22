@@ -17,6 +17,7 @@
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-agenda": "workspace:*",
     "@ferretry/plugin-board": "workspace:*",
     "@ferretry/plugin-conversation": "workspace:*",
     "@ferretry/plugin-pulls": "workspace:*",

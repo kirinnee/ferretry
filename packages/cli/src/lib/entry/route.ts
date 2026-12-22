@@ -79,7 +79,7 @@ export function acpInvocation(args: readonly string[]): AcpInvocation | undefine
 }
 
 /**
- * `invokedAs` is the name the program was started under (`process.argv0`) and `client` is the binary name: docker runs
+ * `invokedAs` is the name the program was started under (handed in by the entry point) and `client` is the binary name: docker runs
  * `docker-credential-<client>`, a link to this binary, and that name alone selects the helper slice — never an argument,
  * so no `fy` command line can reach it.
  */

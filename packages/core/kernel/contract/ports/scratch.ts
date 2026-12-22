@@ -21,13 +21,7 @@ export interface ScratchDirectory {
   /** A link whose target is text, never followed here. */
   symlink(rel: string, target: string): Promise<void>;
   /**
-   * The bytes of a file this folder holds, at most 1 MiB. The walk starts at the folder HELD open since it was made and
-   * takes one name at a time without following a link, so a middle folder swapped for a link is refused, never followed;
-   * a name that is not a regular file (a named pipe, a folder) is refused without waiting; the read stops at 1 MiB + 1 byte.
-   */
-  readFile(rel: string): Promise<Uint8Array>;
-  /**
-   * What `rel` is, looked at the same way (`''` is the folder itself, read from the held descriptor). A link is reported
+   * What `rel` is, looked at one name at a time from the held folder without following a link (`''` is the folder itself, read from the held descriptor). A link is reported
    * as a link with its own text. Refuses a missing name. Linux only.
    */
   identify(rel: string): Promise<ScratchEntry>;

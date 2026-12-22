@@ -1,5 +1,10 @@
 import { daemonTitle } from '../daemons/daemon-list.ts';
-import { compareVersions, UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
+import {
+  compareVersions,
+  FERRETRY_FOUR_DETAIL,
+  FERRETRY_FOUR_NEEDS,
+  UPDATE_DAEMON_COMMAND,
+} from '../client/sentences.ts';
 import type { ShellRuntime } from './runtime.ts';
 
 /**
@@ -23,6 +28,8 @@ export type StopKind =
   | 'no-key'
   /** The plugin list could not be read, or was not a plugin list. */
   | 'unreadable'
+  /** The machine runs Ferretry 4: no plugin list, and its health says 4.x. This app needs 5.0. */
+  | 'ferretry-4'
   /** The app is newer than the machine (protocol or a core piece differs): the machine needs `fy update`. */
   | 'needs-update'
   /** The machine is newer than the app (or the same version, a different build): reloading gets the new app. */
@@ -141,6 +148,14 @@ export function describeStop(facts: StopFacts): MachineStop {
         primary: { action: 'reload', label: 'Reload' },
         reference: `Reference: ${facts.detail ?? 'the plugin list could not be read'}.`,
       };
+    case 'ferretry-4':
+      return {
+        kind: 'ferretry-4',
+        headline: `${name} runs Ferretry 4`,
+        why: `${FERRETRY_FOUR_NEEDS} ${FERRETRY_FOUR_DETAIL}`,
+        primary: { action: 'pair-new', label: 'See how to install 5.0' },
+        reference: 'Reference: no plugin list (404 unknown_route) and a 4.x version.',
+      };
     case 'needs-update':
       return {
         kind: 'needs-update',
@@ -208,6 +223,7 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
   // The machine ended the session with its own "update this app" (`4426`): the same answer as a newer build, not a failed read.
   if (inventory?.kind === 'unreadable' && inventory.versionUnsupported === true)
     return { kind: 'needs-reload', machine, ...withDetail };
+  if (connection.client.isFerretryFour) return { kind: 'ferretry-4', machine, ...withDetail };
   if (inventory?.kind === 'unreadable') {
     const refusal = inventory.refusal;
     return refusal === undefined
