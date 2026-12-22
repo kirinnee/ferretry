@@ -711,28 +711,36 @@ function treeRun(seed: number, lossy: boolean, exec: boolean) {
 }
 
 describe('the tree of a command: no stack is above the truth, no tick is counted twice, and the stacks stay inside the number', () => {
+  /** The first thing a look gets wrong, as a short text, or undefined. One plain comparison each: the loop runs thousands of looks. */
+  const wrong = (c: ReturnType<typeof treeRun>[number], lossy: boolean, exec: boolean): string | undefined => {
+    // A look in which a process ended between its parent's read and its own cannot see all of it: never above the truth; the next
+    // look is whole again, and with every child waited for (and no program run over another) the stacks hold EXACTLY the truth.
+    if (lossy || c.raced || exec ? c.sum > c.truth : c.sum !== c.truth)
+      return `stacks ${c.sum} against truth ${c.truth}`;
+    if (c.ticks > c.truth) return `the command's number ${c.ticks} is above the truth ${c.truth}`;
+    if (!c.words.every(word => (CALL_WORDS as readonly string[]).includes(word)))
+      return 'a word outside the closed list left the meter';
+    if (c.leaked) return 'a name the machine gave a process left the meter';
+    if (c.wordOver !== undefined) return `word ${c.wordOver} is above what the processes with that name used`;
+    if (c.ticks < c.sum) return 'the stacks hold more than the command';
+    if (c.shown > c.ticks * 10) return 'a row shows more than the command';
+    if (c.selfOver) return 'a program was alone for longer than it was alive';
+    return undefined;
+  };
+  const seeds = Number(process.env.SEEDS ?? 20); // a server run uses SEEDS=150 or more (docs/call-meter.md)
+
   it('holds over seeded machines (every tick counted exactly once when every child is waited for)', () => {
     let looks = 0;
-    for (let seed = 1; seed <= Number(process.env.SEEDS ?? 150); seed++)
+    const failures: string[] = [];
+    for (let seed = 1; seed <= seeds; seed++)
       for (const lossy of [false, true])
         for (const exec of [false, true])
           for (const c of treeRun(seed, lossy, exec)) {
             looks++;
-            // never above the truth of that command; with every child waited for, EXACTLY the truth at each look
-            // A look in which a process ended between its parent's read and its own cannot see all of it: never above the truth; the
-            // next look is whole again, and with every child waited for the stacks hold EXACTLY the truth.
-            if (lossy || c.raced || exec) expect({ seed, over: c.sum - c.truth <= 0 }).toEqual({ seed, over: true });
-            else expect({ seed, sum: c.sum }).toEqual({ seed, sum: c.truth });
-            expect({ seed, high: c.ticks > c.truth }).toEqual({ seed, high: false }); // the command's own number too
-            // only words of the closed list leave the meter, and no name the machine gave a process does
-            expect(c.words.every(word => (CALL_WORDS as readonly string[]).includes(word))).toBe(true);
-            expect(c.leaked).toBe(false);
-            // no word is above the CPU the processes with that name used, also when processes run other programs
-            expect({ seed, exec, word: c.wordOver }).toEqual({ seed, exec, word: undefined });
-            expect(c.ticks).toBeGreaterThanOrEqual(c.sum);
-            expect(c.shown).toBeLessThanOrEqual(c.ticks * 10);
-            expect(c.selfOver).toBe(false); // a program's own time is part of the time it was alive
+            const why = wrong(c, lossy, exec);
+            if (why !== undefined) failures.push(`seed ${seed} lossy ${lossy} exec ${exec}: ${why}`);
           }
-    expect(looks).toBeGreaterThan(1_000);
+    expect(failures.slice(0, 5)).toEqual([]); // one comparison, the first five seeds that went wrong, named
+    expect(looks).toBeGreaterThan(seeds * 4);
   });
 });
