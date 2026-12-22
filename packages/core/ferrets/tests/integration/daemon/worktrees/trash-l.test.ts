@@ -151,34 +151,34 @@ test('a failed first unlink produces no deletion receipt and still permits an in
   expect((await setupGit(f.target, 'status', '--porcelain')).trim()).toBe('');
 });
 
-test.each([
-  ['checkoutRemoved', undefined],
-  ['checkoutRemoved', '1:2'],
-  ['metadataCleanupStarted', undefined],
-] as const)('a journal with %s but firstUnlinkDone %j refuses and keeps the metadata', async (flag, receipt) => {
+// One trashed world: each refused purge keeps everything, so the next row meets the same journal.
+test('a journal with checkoutRemoved or metadataCleanupStarted but no matching firstUnlinkDone refuses and keeps the metadata', async () => {
   const f = await fixture();
   await f.trash();
   f.clock.advance(7 * 86400000);
   const port = f.state.port([WorktreesFile]);
-  const state = await port.read(WorktreesFile);
-  expect(state.ok).toBe(true);
-  if (!state.ok || !state.value) return;
-  await port.write(WorktreesFile, {
-    ...state.value,
-    worktrees: state.value.worktrees.map(row => ({
-      ...row,
-      trash: {
-        ...row.trash!,
-        identity: {
-          ...row.trash!.identity,
-          [flag]: true,
-          ...(receipt === undefined ? {} : { firstUnlinkDone: receipt }),
+  const original = f.row().trash!.identity;
+  for (const [flag, receipt] of [
+    ['checkoutRemoved', undefined],
+    ['checkoutRemoved', '1:2'],
+    ['metadataCleanupStarted', undefined],
+  ] as const) {
+    const state = await port.read(WorktreesFile);
+    expect(state.ok).toBe(true);
+    if (!state.ok || !state.value) return;
+    await port.write(WorktreesFile, {
+      ...state.value,
+      worktrees: state.value.worktrees.map(row => ({
+        ...row,
+        trash: {
+          ...row.trash!,
+          identity: { ...original, [flag]: true, ...(receipt === undefined ? {} : { firstUnlinkDone: receipt }) },
         },
-      },
-    })),
-  });
-  await f.build().trash!.purge(yes);
-  expect(existsSync(f.row().gitDir)).toBe(true);
-  expect(f.row().removedAt).toBeUndefined();
-  expect(f.row().trash).toBeDefined();
+      })),
+    });
+    await f.build().trash!.purge(yes);
+    expect(existsSync(f.row().gitDir), `${flag} ${receipt}`).toBe(true);
+    expect(f.row().removedAt).toBeUndefined();
+    expect(f.row().trash).toBeDefined();
+  }
 });

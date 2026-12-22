@@ -7,7 +7,7 @@
  *   <parent>/person/.claude     a person's own Claude home (a `harness-home` source)
  *   <parent>/person/.codex      a person's own Codex home
  */
-import { existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -105,8 +105,17 @@ export async function fleetWorld(): Promise<FleetWorld> {
 
 /**
  * Where a world is made: memory-backed where the host has it (`/dev/shm`), because the provisioner `fsync`s every file
- * and folder it writes and a disk makes a test wait on that for nothing; the temp directory anywhere else.
+ * and folder it writes and a disk makes a test wait on that for nothing; the temp directory anywhere else, and where
+ * `/dev/shm` is mounted `noexec` (GitHub's runners): some worlds launch the wrappers they write.
  */
 function scratchBase(): string {
-  return existsSync('/dev/shm') ? '/dev/shm' : tmpdir();
+  try {
+    const mount = readFileSync('/proc/mounts', 'utf8')
+      .split('\n')
+      .map(line => line.split(' '))
+      .find(([, folder]) => folder === '/dev/shm');
+    return mount === undefined || mount[3]?.split(',').includes('noexec') === true ? tmpdir() : '/dev/shm';
+  } catch {
+    return tmpdir();
+  }
 }
