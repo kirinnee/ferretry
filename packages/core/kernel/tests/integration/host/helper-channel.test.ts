@@ -1073,4 +1073,18 @@ describe('ROUND 3', () => {
     expect(r.answered).toEqual([]);
     expect(r.refused).toEqual(['timeout']);
   });
+
+  test('when the connection stops while the third look is stuck, the answer is wiped then, not when the look settles', async () => {
+    let docker = -1;
+    const bytes = new TextEncoder().encode(REPLY);
+    const r = await rig({ reader: holding(3, undefined, () => docker), connectionMs: 400 }, async () => bytes);
+    const run = dockerWith(r);
+    docker = run.docker;
+    await eventually(() => r.refused.length > 0, 8000);
+    await Bun.sleep(200);
+    expect(r.answered).toEqual([SERVER]);
+    expect(r.refused).toEqual(['timeout']);
+    expect([...bytes].every(byte => byte === 0)).toBe(true);
+    await run.got;
+  });
 });
