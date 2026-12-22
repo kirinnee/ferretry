@@ -106,6 +106,7 @@ describe('the settle-before-match gate', () => {
   test('says so when an allow-listed file needs no entry, and still passes', () => {
     const result = run({ [PATH]: SETTLED }, `${PATH}\tmade serial elsewhere\n`);
     expect(result.status).toBe(0);
-    expect(result.stderr).toContain('delete the line');
+    expect(result.stdout).toContain('delete the line');
+    expect(result.stderr).toBe('');
   });
 });

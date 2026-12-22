@@ -120,7 +120,7 @@ function main(root: string): number {
     for (const hit of hits) violations.push(`${path}:${hit.line}: ${hit.text}`);
   }
   for (const path of stale)
-    console.error(`note: settle-before-match.allow names ${path}, which needs no entry any more: delete the line`);
+    console.log(`note: settle-before-match.allow names ${path}, which needs no entry any more: delete the line`);
   if (violations.length > 0) {
     console.error(
       '❌ a `.rejects` / `.resolves` in a file that runs cases concurrently is handed a promise that may still be pending:',
