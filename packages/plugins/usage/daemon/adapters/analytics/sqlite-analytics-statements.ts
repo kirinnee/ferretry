@@ -190,8 +190,9 @@ function forgetCommandCosts(database: SqliteHandle, session: string): void {
 }
 
 const SESSION_SQL = `INSERT INTO analytics_command_sessions
-  (session_id, finished_at, state, read_at, input_usd_micros, other_input_usd_micros, partial_why, rules_version)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+  (session_id, finished_at, state, read_at, input_usd_micros, other_input_usd_micros, partial_why, rules_version,
+   priced_with, unpriced)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const GROUP_SQL = `INSERT INTO analytics_command_groups
   (session_id, grp, runs, failed, total_ms, slowest_ms, end_unknown, output_tokens, usd_first, usd_carried, unpriced_requests, why)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
@@ -218,6 +219,8 @@ export function applyCommandCostWrites(database: SqliteHandle, entries: readonly
         cost?.otherInputUsdMicros ?? 0,
         cost?.partial?.why ?? null,
         entry.rulesVersion,
+        entry.pricedWith,
+        Number(cost?.rows.some(row => row.unpricedRequests > 0) ?? false),
       ]);
       for (const row of cost?.rows ?? [])
         database.run(GROUP_SQL, [

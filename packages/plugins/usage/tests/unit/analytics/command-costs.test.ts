@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { COMMAND_COST_RULES_VERSION } from '../../../daemon/lib/context/command-cost.ts';
 import {
   COMMAND_BACKFILL_DAYS,
-  COMMAND_COST_RULES_VERSION,
+  COMMAND_MAX_BITES,
+  COMMAND_STALLED_TRIES,
   COMMAND_UNREAD_RETRY_MS,
   CommandCostFiller,
   type CommandCostRead,
@@ -14,6 +16,9 @@ import { costOf, groupRow, MemoryCommandStore } from '../../support/command-cost
 const HOUR = 3_600_000;
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
+
+/** A read that stopped at a limit; `stalled`: not a byte of progress. */
+const cut = (stalled: boolean): CommandCostRead => ({ kind: 'cut', stalled, cost: costOf([groupRow('git')]) });
 
 /** A source that answers per session and records the order it was asked in. */
 function sourceOf(answers: Record<string, CommandCostRead | Error>) {
@@ -103,6 +108,86 @@ describe('which sessions a pass reads, and in what order', () => {
   });
 });
 
+describe('what makes a stored session due again', () => {
+  const unpricedCost = costOf([groupRow('test', { usdFirst: null, usdCarried: null, unpricedRequests: 1 })]);
+  const stored = (
+    store: MemoryCommandStore,
+    id: string,
+    cost: ReturnType<typeof costOf> | undefined,
+    version = COMMAND_COST_RULES_VERSION,
+  ) =>
+    store.writeCommandCosts([
+      { session: id, finishedAt: ago(HOUR), readAt: ago(0), rulesVersion: version, pricedWith: 'prices-1', cost },
+    ]);
+
+  test('a session with an unpriced request is read again once the price list moved, and one with every price is not', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [session('unpriced', 3 * HOUR, HOUR), session('priced', 3 * HOUR, HOUR)];
+    stored(store, 'unpriced', unpricedCost);
+    stored(store, 'priced', costOf([groupRow('test')]));
+    const { source, asked } = sourceOf({});
+    const moved: CommandCostSource = { ...source, prepare: async () => ({ pricing: 'prices-1' }) };
+
+    await filler(store, moved).pass({ idle: true });
+    expect(asked).toEqual([]);
+    await filler(store, { ...source, prepare: async () => ({ pricing: 'prices-2' }) }).pass({ idle: true });
+
+    expect(asked).toEqual(['unpriced']);
+  });
+
+  test('a session stored under older rules is read again whatever its age', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [
+      session('year-old', 400 * 24 * HOUR, 400 * 24 * HOUR - HOUR),
+      session('never-read-year-old', 400 * 24 * HOUR, 400 * 24 * HOUR - HOUR),
+    ];
+    stored(store, 'year-old', costOf([groupRow('test')]), COMMAND_COST_RULES_VERSION - 1);
+    const { source, asked } = sourceOf({});
+
+    await filler(store, source).pass({ idle: true });
+
+    expect(asked).toEqual(['year-old']);
+  });
+});
+
+describe('what a pass refuses to store', () => {
+  test('a price list that cannot be read ends the pass before any read: nothing is marked unreadable', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [session('a', 3 * HOUR, HOUR)];
+    const { source, asked } = sourceOf({});
+
+    const summary = await filler(store, { ...source, prepare: async () => undefined }).pass({ idle: true });
+
+    expect(asked).toEqual([]);
+    expect(store.entries.size).toBe(0);
+    expect(summary).toMatchObject({ counted: 0, unread: 0, gaveWay: true });
+  });
+
+  test('a cost the contract does not accept is remembered as not counted, and one the store refuses holds back none of the rest', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [
+      session('bad', 3 * HOUR, HOUR),
+      session('refused', 3 * HOUR, HOUR),
+      session('good', 3 * HOUR, HOUR),
+    ];
+    const write = store.writeCommandCosts.bind(store);
+    // The table refuses one session's row, and so a batch that holds it.
+    store.writeCommandCosts = entries => {
+      if (entries.some(entry => entry.session === 'refused')) throw new Error('a value the table refuses');
+      write(entries);
+    };
+    const { source } = sourceOf({
+      bad: { kind: 'whole', cost: { ...costOf([groupRow('test')]), inputUsdMicros: -1 } },
+    });
+    const summary = await filler(store, source).pass({ idle: true });
+
+    expect([...store.entries.keys()].sort()).toEqual(['bad', 'good']);
+    expect(store.entries.get('bad')?.cost).toBeUndefined();
+    expect(store.entries.get('good')?.cost).toBeDefined();
+    expect(summary).toMatchObject({ counted: 1, unread: 1 });
+  });
+});
+
 describe('how long a pass may hold', () => {
   test('stops starting reads once it has held a second in all, and the rest wait for the next pass', async () => {
     const store = new MemoryCommandStore();
@@ -127,7 +212,7 @@ describe('what a read leaves behind', () => {
   test('a session stored under older counting rules is not served and is read again, newest first', async () => {
     const store = new MemoryCommandStore();
     store.sessions = [session('old-rules', 3 * HOUR, HOUR), session('current', 3 * HOUR, HOUR)];
-    const stale = { finishedAt: ago(HOUR), readAt: ago(0), cost: costOf([groupRow('test')]) };
+    const stale = { finishedAt: ago(HOUR), readAt: ago(0), pricedWith: '', cost: costOf([groupRow('test')]) };
     store.writeCommandCosts([
       { ...stale, session: 'old-rules', rulesVersion: COMMAND_COST_RULES_VERSION - 1 },
       { ...stale, session: 'current', rulesVersion: COMMAND_COST_RULES_VERSION },
@@ -149,7 +234,7 @@ describe('what a read leaves behind', () => {
   test('a read stopped at a limit is not stored as if it were whole, and is read on at the next pass', async () => {
     const store = new MemoryCommandStore();
     store.sessions = [session('long', 3 * HOUR, HOUR)];
-    const answers: Record<string, CommandCostRead> = { long: { kind: 'cut' } };
+    const answers: Record<string, CommandCostRead> = { long: cut(false) };
     const { source, asked } = sourceOf(answers);
     const run = filler(store, source);
 
@@ -161,6 +246,37 @@ describe('what a read leaves behind', () => {
     await run.pass({ idle: true });
     expect(asked).toEqual(['long', 'long']);
     expect(store.entries.get('long')?.cost?.rows.map(row => row.group)).toEqual(['git']);
+  });
+
+  test('a session that makes no progress pass after pass is given up for now as not counted, never as a $0 answer; progress starts the count again', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [session('slow', 3 * HOUR, HOUR)];
+    const answers: Record<string, CommandCostRead> = { slow: cut(true) };
+    const { source, asked } = sourceOf(answers);
+    const run = filler(store, source);
+
+    for (let pass = 0; pass < COMMAND_STALLED_TRIES - 1; pass += 1) await run.pass({ idle: true });
+    answers['slow'] = cut(false);
+    await run.pass({ idle: true });
+    answers['slow'] = cut(true);
+    for (let pass = 0; pass < COMMAND_STALLED_TRIES - 1; pass += 1) await run.pass({ idle: true });
+    expect(store.entries.size).toBe(0);
+    await run.pass({ idle: true });
+
+    expect(asked).toHaveLength(2 * COMMAND_STALLED_TRIES);
+    expect([...store.commandMarkers().values()].map(marker => marker.state)).toEqual(['unread']);
+  });
+
+  test('a session that keeps moving but never ends is stored, after a great many bites, as the floor of what was read', async () => {
+    const store = new MemoryCommandStore();
+    store.sessions = [session('huge', 3 * HOUR, HOUR)];
+    const { source, asked } = sourceOf({ huge: cut(false) });
+    const run = filler(store, source);
+
+    for (let bite = 0; bite < COMMAND_MAX_BITES; bite += 1) await run.pass({ idle: true });
+
+    expect(asked).toHaveLength(COMMAND_MAX_BITES);
+    expect(store.entries.get('huge')?.cost?.partial).toEqual({ why: STUCK_SENTENCE });
   });
 
   test('a read that cannot go on is stored as a floor that says so, and keeps a reason of its own', async () => {
@@ -221,6 +337,7 @@ describe('the answer for a period', () => {
         finishedAt: ago(HOUR),
         readAt: ago(0),
         rulesVersion: COMMAND_COST_RULES_VERSION,
+        pricedWith: '',
         cost: costOf([groupRow('test', { usdFirst: 10, usdCarried: 30 })], 60),
       },
       {
@@ -228,6 +345,7 @@ describe('the answer for a period', () => {
         finishedAt: ago(HOUR),
         readAt: ago(0),
         rulesVersion: COMMAND_COST_RULES_VERSION,
+        pricedWith: '',
         cost: costOf([groupRow('test', { usdFirst: 5, usdCarried: 5, slowestMs: 9_000 })], 10, { why: 'cut' }),
       },
       {
@@ -235,6 +353,7 @@ describe('the answer for a period', () => {
         finishedAt: ago(HOUR),
         readAt: ago(0),
         rulesVersion: COMMAND_COST_RULES_VERSION,
+        pricedWith: '',
         cost: undefined,
       },
     ]);

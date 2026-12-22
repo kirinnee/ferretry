@@ -131,7 +131,7 @@ async function boot() {
       .results.map(row => row.id)
       .sort();
   };
-  return { host, commands, overview };
+  return { host, commands, overview, ferrets };
 }
 
 describe('GET /v1/usage/insights/commands', () => {
@@ -181,6 +181,43 @@ describe('GET /v1/usage/insights/commands', () => {
     expect((await overview('2026-12-01', '2026-12-03', 'UTC', 'lead')).length).toBe(2);
     expect(helper.sessions).toEqual({ counted: 1, notCounted: 0 });
     expect(stranger).toMatchObject({ sessions: { counted: 0, notCounted: 0 }, cost: { inputUsdMicros: 0 } });
+    await host.stop();
+  });
+
+  test('a ferret that is revived leaves the figure, and counts again from its new ending once it has stopped again', async () => {
+    const { host, commands, ferrets } = await boot();
+    const query = { from: '2026-12-01', to: '2026-12-03', tz: 'UTC' };
+    const sessions = async () => (await commands(query)).json<CommandInsights>().sessions;
+    expect(await sessions()).toEqual({ counted: 4, notCounted: 0 });
+
+    ferrets.setState(ferretId('stranger'), 'working');
+    await host.runJob('usage-ingest');
+    expect(await sessions()).toEqual({ counted: 3, notCounted: 0 });
+
+    ferrets.add({
+      id: ferretId('stranger'),
+      state: 'stopped',
+      login: 'work',
+      cause: { kind: 'completed' },
+      createdAt: '2026-12-02T16:00:00.000Z' as Instant,
+      stateAt: '2026-12-20T10:30:00.000Z' as Instant,
+    });
+    await host.runJob('usage-ingest');
+    expect(await sessions()).toEqual({ counted: 3, notCounted: 1 });
+    await host.runJob(COMMAND_COSTS_JOB);
+    expect(await sessions()).toEqual({ counted: 4, notCounted: 0 });
+    await host.stop();
+  });
+
+  test('a ferret that was purged is in no figure, and its sessions are not counted as missing', async () => {
+    const { host, commands, ferrets } = await boot();
+    const query = { from: '2026-12-01', to: '2026-12-03', tz: 'UTC' };
+    const list = ferrets.list.bind(ferrets);
+    ferrets.list = async filter => (await list(filter)).filter(ferret => ferret.id !== ferretId('late'));
+
+    await host.runJob('usage-ingest');
+
+    expect((await commands(query)).json<CommandInsights>().sessions).toEqual({ counted: 3, notCounted: 0 });
     await host.stop();
   });
 
