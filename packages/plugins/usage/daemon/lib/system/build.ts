@@ -15,7 +15,7 @@ export interface SystemSources {
   readonly restarts: readonly RestartQueueEntry[] | undefined;
   /** Ferret id to its name, for the ferrets that are in memory now. */
   readonly names: ReadonlyMap<string, string>;
-  readonly history: SystemView['history'];
+  readonly history: readonly SystemView['history'][number][];
 }
 
 const finite = (value: number | undefined): number | null =>
