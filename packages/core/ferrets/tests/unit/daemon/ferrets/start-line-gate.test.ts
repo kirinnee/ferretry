@@ -37,6 +37,10 @@ describe('a replayed request id and the start line', () => {
   test('a retry of a start that is waiting in line answers its ferret and never launches it past the line', async () => {
     const f = additivesFixture({ state: 'working' });
     f.ports.stateHomeHolding = async () => undefined;
+    // The helper has its own id and callsign: `fern` (the fixture's) is its lead.
+    const kid = ferretId('kid1');
+    f.ports.newId = () => kid;
+    f.ports.newName = () => 'kid1';
     let machine = HELD;
     f.ports.machineHold = () => machine;
     const files = new Map();
@@ -56,18 +60,18 @@ describe('a replayed request id and the start line', () => {
     const gate = createStartGate({
       reservations: reservations(),
       service: f.service,
-      newId: () => f.id,
+      newId: () => kid,
       record: id => f.registry.get(id),
       runnerOf: () => f.runner,
       queued: id => line.has(id),
     });
     const request: StartRequest = { folder: '/work', by: 'ferret', parent: ferretId('fern') };
     const call = { principal: 'ferret:lead', requestId: 'one-request' };
-    expect(await gate.start(request, AGENT_ORIGIN, call)).toEqual(ok({ ferret: f.id, replayed: false }));
+    expect(await gate.start(request, AGENT_ORIGIN, call)).toEqual(ok({ ferret: kid, replayed: false }));
     expect(f.runner.starts).toBe(0);
     machine = OPEN;
     // The machine has room NOW, but only the line starts a waiting ferret: the replay must not.
-    expect(await gate.start(request, AGENT_ORIGIN, call)).toEqual(ok({ ferret: f.id, replayed: true }));
+    expect(await gate.start(request, AGENT_ORIGIN, call)).toEqual(ok({ ferret: kid, replayed: true }));
     expect(f.runner.starts).toBe(0);
     expect(line.size()).toBe(1);
   });
