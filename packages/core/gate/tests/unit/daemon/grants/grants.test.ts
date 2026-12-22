@@ -22,8 +22,15 @@ function service(
     document: {
       read: () => grants,
       written: () => written,
-      write: async next => {
-        grants = next;
+      write: async changes => {
+        const base = grants as CapabilityGrants;
+        const next: Record<string, { use: boolean; configure: boolean }> = { ...base };
+        for (const change of changes)
+          next[change.capability] = {
+            ...(next[change.capability] as { use: boolean; configure: boolean }),
+            [change.axis]: change.on,
+          };
+        grants = next as CapabilityGrants;
       },
     },
     history: {

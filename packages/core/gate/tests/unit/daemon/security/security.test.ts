@@ -20,7 +20,11 @@ function service(start: SecurityDocument = { kind: 'defaults' }) {
   const svc = new SecuritySettingsService({
     document: {
       read: () => document,
-      write: async settings => {
+      write: async changed => {
+        const settings = {
+          ...(document.kind === 'document' ? document.settings : DEFAULT_SECURITY_SETTINGS),
+          ...changed,
+        };
         writes.push(settings);
         document = { kind: 'document', settings };
       },

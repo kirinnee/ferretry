@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext, CallStanding, ConfigWriteJudgement } from '@ferretry/kernel/contract';
-import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE, type SecuritySettings } from '../../../../contract/index.ts';
+import {
+  DEFAULT_SECURITY_SETTINGS,
+  STEP_UP_ACTS,
+  STEP_UP_REQUIRED_CODE,
+  type SecuritySettings,
+} from '../../../../contract/index.ts';
 import { judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
 import { gateRoutes } from '../../../../daemon/lib/routes.ts';
 import { SecuritySettingsService } from '../../../../daemon/lib/security/service.ts';
@@ -30,7 +35,10 @@ function setup() {
   });
   const writes: SecuritySettings[] = [];
   const security = new SecuritySettingsService({
-    document: { read: () => ({ kind: 'defaults' }), write: async settings => void writes.push(settings) },
+    document: {
+      read: () => ({ kind: 'defaults' }),
+      write: async changed => void writes.push({ ...DEFAULT_SECURITY_SETTINGS, ...changed }),
+    },
     history: { record: async () => undefined, recent: async () => ({ entries: [], unreadable: 0, truncated: false }) },
     clock: { now: () => '2026-11-07T12:00:00.000Z' },
     widenCommand: 'fy daemon security set',

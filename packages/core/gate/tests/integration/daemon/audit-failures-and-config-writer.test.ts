@@ -4,7 +4,11 @@ import { state } from '@ferretry/kernel/host';
 import { AUDIT_KINDS, type AuditRecord, AuditLogFile, GateConfigFile } from '../../../contract/index.ts';
 import { AuditKeptFile, AuditKeptRotatedFile, AuditRotatedFile } from '../../../manifest.ts';
 import { StateAuditJournal } from '../../../daemon/adapters/audit/state-audit-journal.ts';
-import { GateConfigNotSaved, GateConfigWriter } from '../../../daemon/adapters/config/gate-config-writer.ts';
+import {
+  GateConfigNotSaved,
+  GateConfigWriter,
+  GateSettingMovedMeanwhile,
+} from '../../../daemon/adapters/config/gate-config-writer.ts';
 
 const FILES = [AuditLogFile, AuditRotatedFile, AuditKeptFile, AuditKeptRotatedFile];
 const AUDIT_FILES = {
@@ -75,6 +79,7 @@ describe('the gate.yaml writer', () => {
   } {
     const calls: { edit: unknown; options: unknown }[] = [];
     const config = {
+      read: async () => ({ written: { security: {} }, etag: 'e0' }),
       write: async (_target: unknown, edit: unknown, options: unknown) => {
         calls.push({ edit, options });
         return outcome;
@@ -83,15 +88,49 @@ describe('the gate.yaml writer', () => {
     return { writer: new GateConfigWriter(() => config, target), calls };
   }
 
-  test('a written outcome returns, having sent only that key with the loosening already confirmed', async () => {
+  test('a written outcome returns, having sent only the axis that changed, merged into its capability', async () => {
     const { writer, calls } = writerReturning({ kind: 'written', etag: 'e1', loosened: [] });
-    await writer.write('grants', {} as never);
-    expect(calls).toEqual([{ edit: { patch: { grants: {} } }, options: { confirmedLoosening: true } }]);
+    await writer.writeGrantChanges([{ capability: 'terminal', axis: 'use', on: false }], false);
+    expect(calls).toEqual([
+      {
+        edit: { patch: { grants: { terminal: { use: false } } }, within: ['grants'], deep: true },
+        options: { refuseIfHeld: true },
+      },
+    ]);
+  });
+
+  test('only a widening Gate allowed for this very request is said confirmed; a security field merges one level', async () => {
+    const { writer, calls } = writerReturning({ kind: 'written', etag: 'e1', loosened: [] });
+    await writer.writeGrantChanges([{ capability: 'terminal', axis: 'use', on: true }], true);
+    await writer.writeSecurityChanges({ unlockValidityHours: 2 }, false, () => undefined);
+    expect(calls).toEqual([
+      {
+        edit: { patch: { grants: { terminal: { use: true } } }, within: ['grants'], deep: true },
+        options: { confirmedLoosening: true },
+      },
+      {
+        edit: { patch: { security: { unlockValidityHours: 2 } }, within: ['security'] },
+        options: { refuseIfHeld: true },
+      },
+    ]);
+  });
+
+  test('a would-hold refusal is the one sentence the person reads, never a waiting edit', async () => {
+    const { writer } = writerReturning({ kind: 'refused', reason: 'would_hold', issues: [], sentences: ['x'] });
+    const error = await writer
+      .writeSecurityChanges({ unlockValidityHours: 4 }, false, () => undefined)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GateSettingMovedMeanwhile);
+    expect((error as Error).message).toBe(
+      'Not saved: this setting changed on the machine meanwhile. Look at it and save again.',
+    );
   });
 
   test('a daemon with no config writer saves nothing and says so', async () => {
     const writer = new GateConfigWriter(() => undefined, target);
-    const error = await writer.write('grants', {} as never).catch((e: unknown) => e);
+    const error = await writer
+      .writeGrantChanges([{ capability: 'terminal', axis: 'use', on: false }], false)
+      .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(GateConfigNotSaved);
     expect((error as Error).name).toBe('GateConfigNotSaved');
     expect((error as Error).message).toBe('this daemon has no config writer for gate.yaml, so nothing was saved');
@@ -99,14 +138,14 @@ describe('the gate.yaml writer', () => {
 
   test('a held outcome is a save that did not take effect yet', async () => {
     const { writer } = writerReturning({ kind: 'held', etag: 'e1', id: 'h1', sentences: ['loosens a thing'] });
-    await expect(writer.write('grants', {} as never)).rejects.toThrow(
+    await expect(writer.writeGrantChanges([{ capability: 'terminal', axis: 'use', on: false }], false)).rejects.toThrow(
       'gate.yaml was saved but waits for the owner to confirm it, so nothing changed yet',
     );
   });
 
   test('a conflict outcome asks to read again and retry', async () => {
     const { writer } = writerReturning({ kind: 'conflict' });
-    await expect(writer.write('grants', {} as never)).rejects.toThrow(
+    await expect(writer.writeGrantChanges([{ capability: 'terminal', axis: 'use', on: false }], false)).rejects.toThrow(
       'gate.yaml changed while this was being saved; read it again and retry',
     );
   });
@@ -117,13 +156,15 @@ describe('the gate.yaml writer', () => {
       reason: 'schema',
       issues: [{ path: 'security.unlockValidityHours', message: 'unlockValidityHours must be a number' }],
     });
-    await expect(withIssue.writer.write('grants', {} as never)).rejects.toThrow(
+    await expect(
+      withIssue.writer.writeGrantChanges([{ capability: 'terminal', axis: 'use', on: false }], false),
+    ).rejects.toThrow(
       'gate.yaml refused the change (schema: unlockValidityHours must be a number), so nothing was saved',
     );
     const bare = writerReturning({ kind: 'refused', reason: 'yaml', issues: [] });
-    await expect(bare.writer.write('grants', {} as never)).rejects.toThrow(
-      'gate.yaml refused the change (yaml), so nothing was saved',
-    );
+    await expect(
+      bare.writer.writeGrantChanges([{ capability: 'terminal', axis: 'use', on: false }], false),
+    ).rejects.toThrow('gate.yaml refused the change (yaml), so nothing was saved');
   });
 });
 

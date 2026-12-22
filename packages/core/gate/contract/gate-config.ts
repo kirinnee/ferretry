@@ -222,6 +222,11 @@ export function gateConfigLoosens(before: GateConfig | undefined, after: GateCon
   return loosened;
 }
 
+/** The answer code and the sentence for a permission or security save that was refused because the setting moved on the machine meanwhile. */
+export const SETTING_MOVED_CODE = 'setting_moved' as const;
+export const SETTING_MOVED_SENTENCE =
+  'Not saved: this setting changed on the machine meanwhile. Look at it and save again.';
+
 export const GateConfigFile = defineConfig({
   file: 'gate.yaml',
   schema: GateConfigSchema,
