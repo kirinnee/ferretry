@@ -3,9 +3,9 @@
  * and the ends (copied, part-way, not known, ran out, stopped). The run's own rules are in `copy-run.test.ts`; here is what a
  * person sees and can press.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import type { Mounted } from '@ferretry/app/testing';
-import { fakeReachRow, interact } from '@ferretry/app/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import type { ManualClock, Mounted } from '@ferretry/app/testing';
+import { ensureDom, fakeReachRow, installManualClock, interact } from '@ferretry/app/testing';
 import {
   bundleOf,
   CIPHER_MARKER,
@@ -37,9 +37,17 @@ import {
 } from '../../support/app/copy-world.tsx';
 
 let mounted: Mounted | undefined;
+// The page's timers and `Date.now` are a hand-moved clock: an offer that runs out costs no real time (the DOM first: its registration replaces the timers).
+ensureDom();
+let clock: ManualClock | undefined;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  clock?.restore();
+  clock = undefined;
 });
 
 const open = async (options: WorldOptions = {}) => {
@@ -374,9 +382,7 @@ describe('an offer lives five minutes', () => {
     });
     await click(q('[data-copy-press="1"] button'));
     expect(q('[data-copy-press="2"]')).not.toBeNull();
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 250));
-    });
+    await interact(async () => clock?.advance(250));
     await settle();
     expect(q('[data-copy-step="stopped"]')?.textContent).toContain('It ran out at');
     expect(world.target.calls.map(c => c.route)).not.toContain(FILE);

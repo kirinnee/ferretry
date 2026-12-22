@@ -126,7 +126,7 @@ export async function openPanel(options: WorldOptions = {}) {
 export async function settle(times = 4): Promise<void> {
   for (let i = 0; i < times; i += 1)
     await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise<void>(resolve => setImmediate(resolve));
     });
 }
 
