@@ -78,9 +78,8 @@ export class KernelAccountDefaultsWriter implements AccountDefaultsWriter {
     const after = edit(before);
     // The owner's patch: made to BOTH versions of a file with a ferret's edit held, so the owner's line is in effect at
     // once and the ferret's suggestion stays held rather than riding into effect with it (docs/config-files.md rule 3).
-    // Only the lines the owner changed are ever sent, each section merged line by line, held edit or not: a save that
-    // rebuilt whole sections would put back a line another save had just removed or tightened, and would take the held
-    // version's own lines away.
+    // Only the lines the owner changed are ever sent, each section merged line by line, held edit or not, so the held
+    // version keeps its own lines.
     // A write that only FOLLOWS an account act (a rename, a merge) names the lines it moves, so the judge does not take
     // them for a new choice: only an added line, or one the owner pointed at another account, needs its own proof.
     const release = follows === true ? announceFollowedDefaults(before, after) : undefined;

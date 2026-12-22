@@ -87,8 +87,7 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
   }
 
   /**
-   * The owner's save: only the keys the person named are sent, never the whole settings, so a save of one setting can
-   * never put back another that a second save has just changed. A top-level setting goes whole, and of a section only
+   * The owner's save: only the keys the person named are sent, never the whole settings. A top-level setting goes whole, and of a section only
    * the sub-keys the patch names, the section named in `within` so the kernel merges them one level deep into the
    * version in effect AND any held version (docs/config-files.md rule 3); a held edit is neither lost nor put into
    * effect. Through the kernel's `writeAsOwner`, whose judge holds a loosening the caller may not make.
@@ -102,6 +101,8 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
    */
   async write(config: WardenConfig, patch: WardenConfigPatch, options?: WardenSaveOptions): Promise<readonly string[]> {
     const naming = options?.nameJevKey === true;
+    // Read BEFORE anything of the file is: the one write below is pinned to it, so a file that moved since is refused.
+    const etag = naming ? await this.config.etag(WARDEN_CONFIG) : undefined;
     const beside = this.config.fileState(WARDEN_CONFIG).state === 'held';
     const named = patch as Record<string, unknown>;
     const keys = Object.keys(named).filter(key => named[key] !== undefined);
@@ -130,16 +131,21 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
         ),
       );
       return outcomeOf(
-        await this.config.writeAsCaller(WARDEN_CONFIG, undefined, {
-          patch: {
-            ...whole,
-            jev: {
-              ...(isPlainObject(inEffect.jev) ? inEffect.jev : {}),
-              ...(isPlainObject(whole.jev) ? whole.jev : {}),
-              key: WARDEN_JEV_KEY_REFERENCE,
+        await this.config.writeAsCaller(
+          WARDEN_CONFIG,
+          undefined,
+          {
+            patch: {
+              ...whole,
+              jev: {
+                ...(isPlainObject(inEffect.jev) ? inEffect.jev : {}),
+                ...(isPlainObject(whole.jev) ? whole.jev : {}),
+                key: WARDEN_JEV_KEY_REFERENCE,
+              },
             },
           },
-        }),
+          etag === undefined ? {} : { ifMatch: etag },
+        ),
       );
     }
     const saved = outcomeOf(

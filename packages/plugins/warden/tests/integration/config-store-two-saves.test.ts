@@ -1,6 +1,5 @@
 /**
- * Two settings saves in flight at once, through the kernel's real config writer: a save sends only the keys that
- * changed, so neither puts back what the other just saved. The order is FORCED by a gate on the write of the first one
+ * Two settings saves, through the kernel's real config writer: a save sends only the keys that changed. The order is FORCED by a gate on the write of the first one
  * (no clock, no many tries): the first save has read the file and waits, the second save is made, then the first goes on.
  */
 import { describe, it } from 'bun:test';
@@ -9,11 +8,11 @@ import type { ConfigPort, Log } from '@ferretry/kernel/contract';
 import { config, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { effectiveWardenConfig, WARDEN_CONFIG, type WardenFile } from '../../contract/index.ts';
-import { ConfigWardenConfigStore } from '../../daemon/adapters/config-store.ts';
+import { ConfigWardenConfigStore, WardenConfigMoved } from '../../daemon/adapters/config-store.ts';
 import type { WardenConfigPatch } from '../../daemon/lib/index.ts';
 
 const HOME = '/home/fy';
-const SEED = '# the owner’s settings\nenabled: true\nguard:\n  threshold: 0.7\n';
+const SEED = '# the owner’s settings\nenabled: true\nguard:\n  threshold: 0.7\n  usdPerMillionInputTokens: 2\n';
 
 const quiet: Log = {
   debug: () => undefined,
@@ -23,7 +22,7 @@ const quiet: Log = {
   child: () => quiet,
 } as unknown as Log;
 
-async function world() {
+async function world(judge = false) {
   const fs = state.createMemoryHostFs();
   const files = config.createConfigFiles({
     home: HOME,
@@ -32,7 +31,7 @@ async function world() {
     log: quiet,
     binary: 'fy',
     defs: [{ plugin: 'warden', def: WARDEN_CONFIG }],
-    judge: () => false,
+    judge: () => judge,
   });
   await files.reload();
   const port = files.port('warden');
@@ -54,6 +53,9 @@ function parkedFirstWrite(port: ConfigPort) {
   const gated = {
     ...port,
     write: async (...args: Parameters<ConfigPort['write']>) => (await park(), await port.write(...args)),
+    writeAsCaller: async (...args: Parameters<ConfigPort['writeAsCaller']>) => (
+      await park(), await port.writeAsCaller(...args)
+    ),
     writeAsOwner: async (...args: Parameters<ConfigPort['writeAsOwner']>) => (
       await park(), await port.writeAsOwner(...args)
     ),
@@ -61,8 +63,8 @@ function parkedFirstWrite(port: ConfigPort) {
   return { gated, reached: reached.promise, release: () => gate.resolve(undefined) };
 }
 
-describe('two settings saves in flight at once, through the real kernel writer', () => {
-  it('should keep both saves: a setting turned off is not turned on again by a save of another setting', async () => {
+describe('two settings saves made in a forced order, through the real kernel writer', () => {
+  it('should keep both saves, each setting as its save left it', async () => {
     // Arrange: the first save (the warden off) has read the file and waits to write.
     const { port, disk } = await world();
     const { gated, reached, release } = parkedFirstWrite(port);
@@ -105,6 +107,88 @@ describe('two settings saves in flight at once, through the real kernel writer',
     const file = port.file(WARDEN_CONFIG) as WardenFile;
     should(file.enabled).equal(false);
     should(file.guard?.threshold).equal(0.8);
+  });
+
+  it('should answer a first save that names the Jev key with a read-it-again answer when the file moved, writing nothing', async () => {
+    // Arrange: the first save (the guard threshold, naming the key) has read the file and waits to write.
+    const { port, disk } = await world(true);
+    const { gated, reached, release } = parkedFirstWrite(port);
+    const first = new ConfigWardenConfigStore(gated);
+    const second = new ConfigWardenConfigStore(port);
+    const now = effectiveWardenConfig(port.file(WARDEN_CONFIG) ?? {});
+    const firstSave = first.write(
+      { ...now, guard: { ...now.guard, threshold: 0.8 } },
+      {
+        guard: { threshold: 0.8 },
+      } as WardenConfigPatch,
+      { nameJevKey: true },
+    );
+    await reached;
+
+    // Act: another save of a different guard setting is made meanwhile; then the first write goes on.
+    await second.write({ ...now, guard: { ...now.guard, usdPerMillionInputTokens: 3 } }, {
+      guard: { usdPerMillionInputTokens: 3 },
+    } as WardenConfigPatch);
+    release();
+
+    // Assert: the first is answered "read it again" and wrote nothing over the second; saving again works.
+    await should(firstSave).be.rejectedWith(WardenConfigMoved);
+    should((port.file(WARDEN_CONFIG) as WardenFile).guard?.usdPerMillionInputTokens).equal(3);
+    should(disk()).not.match(/JEV_API_KEY/u);
+    const again = effectiveWardenConfig(port.file(WARDEN_CONFIG) ?? {});
+    await new ConfigWardenConfigStore(port).write(
+      { ...again, guard: { ...again.guard, threshold: 0.8 } },
+      {
+        guard: { threshold: 0.8 },
+      } as WardenConfigPatch,
+      { nameJevKey: true },
+    );
+    const file = port.file(WARDEN_CONFIG) as WardenFile;
+    should(file.guard).eql({ threshold: 0.8, usdPerMillionInputTokens: 3 });
+    should(disk()).match(/JEV_API_KEY/u);
+  });
+
+  it('should keep a first save that names the Jev key held, and a second save of another setting in effect beside it', async () => {
+    // Arrange: nobody here may loosen, so the first save (naming the key) waits for the owner.
+    const { port, disk } = await world(false);
+    const store = new ConfigWardenConfigStore(port);
+    const now = effectiveWardenConfig(port.file(WARDEN_CONFIG) ?? {});
+    const waiting = await store.write(
+      { ...now, guard: { ...now.guard, threshold: 0.8 } },
+      {
+        guard: { threshold: 0.8 },
+      } as WardenConfigPatch,
+      { nameJevKey: true },
+    );
+    should(waiting.length).be.greaterThan(0);
+    should(port.fileState(WARDEN_CONFIG).state).equal('held');
+
+    // Act: a second save of another setting, named keys only, beside the waiting one.
+    await store.write({ ...now, guard: { ...now.guard, usdPerMillionInputTokens: 3 } }, {
+      guard: { usdPerMillionInputTokens: 3 },
+    } as WardenConfigPatch);
+
+    // Assert: the second is in effect, the first still waits with its own values.
+    should((port.file(WARDEN_CONFIG) as WardenFile).guard?.usdPerMillionInputTokens).equal(3);
+    should(port.fileState(WARDEN_CONFIG).state).equal('held');
+    should(disk()).match(/JEV_API_KEY/u);
+    should(disk()).match(/threshold: 0\.8/u);
+  });
+
+  it('should hold a save that loosens, with nothing waiting before, when the caller may not loosen', async () => {
+    const { port, disk } = await world(false);
+    const store = new ConfigWardenConfigStore(port);
+    const now = effectiveWardenConfig(port.file(WARDEN_CONFIG) ?? {});
+    should(port.fileState(WARDEN_CONFIG).state).equal('valid');
+
+    const waiting = await store.write({ ...now, caps: { ...now.caps, jevUsdPerDay: 5 } }, {
+      caps: { jevUsdPerDay: 5 },
+    } as WardenConfigPatch);
+
+    should(waiting.length).equal(1);
+    should((port.file(WARDEN_CONFIG) as WardenFile).caps).equal(undefined);
+    should(port.fileState(WARDEN_CONFIG).state).equal('held');
+    should(disk()).match(/jevUsdPerDay: 5/u);
   });
 
   it('should still write a setting the file does not hold yet, without writing the defaults beside it', async () => {

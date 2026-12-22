@@ -87,7 +87,7 @@ describe('a limits save sends only the key that changed, through the real kernel
     should(inEffect(port)).eql({ hosts: ['a.example', 'b.example', 'c.example'], programs: ['curl'] });
   });
 
-  it('should keep a program narrowing when a save of the hosts was already in flight', async () => {
+  it('should keep both lists as saved when hosts, then programs, are saved in a forced order', async () => {
     // Arrange: the first save (the hosts narrowed) has read the file and waits to write.
     const { port } = await world(true);
     const { gated, reached, release } = parkedFirstWrite(port);
@@ -99,11 +99,11 @@ describe('a limits save sends only the key that changed, through the real kernel
     release();
     await firstSave;
 
-    // Assert: neither narrowing was put back by the other.
+    // Assert: each list is as its save left it.
     should(inEffect(port)).eql({ hosts: ['a.example'], programs: ['curl'] });
   });
 
-  it('should keep a host narrowing when a save of the programs was already in flight', async () => {
+  it('should keep both lists as saved when programs, then hosts, are saved in a forced order', async () => {
     const { port } = await world(true);
     const { gated, reached, release } = parkedFirstWrite(port);
     const firstSave = new ConfigSecretLimits(gated).set(KEY, { programs: ['curl'] });
@@ -113,6 +113,33 @@ describe('a limits save sends only the key that changed, through the real kernel
     release();
     await firstSave;
 
+    should(inEffect(port)).eql({ hosts: ['a.example'], programs: ['curl'] });
+  });
+
+  it('should keep both lists when the first two saves of a secret (hosts, programs) are made in a forced order', async () => {
+    // Arrange: no file yet; the first save (hosts) has seen that and waits to write.
+    const fs = state.createMemoryHostFs();
+    const files = config.createConfigFiles({
+      home: HOME,
+      fs,
+      clock: fixedClock('2026-12-22T09:00:00.000Z'),
+      log: quiet,
+      binary: 'fy',
+      defs: [{ plugin: 'vault', def: VaultLimitsFile }],
+      judge: () => true,
+    });
+    await files.reload();
+    const port = files.port('vault');
+    const { gated, reached, release } = parkedFirstWrite(port);
+    const firstSave = new ConfigSecretLimits(gated).set(KEY, { hosts: ['a.example'] });
+    await reached;
+
+    // Act: the programs are saved meanwhile (the file is made); then the first write goes on.
+    await new ConfigSecretLimits(port).set(KEY, { programs: ['curl'] });
+    release();
+    await firstSave;
+
+    // Assert: both lists are as their saves left them.
     should(inEffect(port)).eql({ hosts: ['a.example'], programs: ['curl'] });
   });
 

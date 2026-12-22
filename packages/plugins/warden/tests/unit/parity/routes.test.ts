@@ -216,7 +216,7 @@ describe('route parity', () => {
     expect(await real.text()).toContain('investigationUsdPerDay: 3');
   });
 
-  test("R-0232 an owner save over a BROKEN warden.yaml sends only the key named, so a loosening planted beside the broken value is never put into effect, even where Gate's judge would apply the owner's call: it stays held for the owner", async () => {
+  test("R-0232 an owner save over a BROKEN warden.yaml sends only the key named, so a change beside the broken value is never put into effect, even where Gate's judge would apply the owner's call: it stays held for the owner", async () => {
     const real = realWardenConfig({ judge: 'owner-at-machine' });
     await real.handEdit('enabled: false\ncaps:\n  investigationUsdPerDay: 2\n');
     // Something (a ferret, say) switches the warden on next to a value the schema refuses: the file is invalid.
@@ -243,7 +243,7 @@ describe('route parity', () => {
     expect(view.config).toMatchObject({ enabled: false, caps: { investigationUsdPerDay: 1 } });
     expect(answer.config).toEqual(view.config);
     expect(real.port.file(WARDEN_CONFIG)).toMatchObject({ enabled: false, caps: { investigationUsdPerDay: 1 } });
-    // The planted switch-on is not erased and not in effect: it waits for the owner to confirm or discard it.
+    // The switch-on is kept and not in effect: it waits for the owner to confirm or discard it.
     expect(real.port.fileState(WARDEN_CONFIG)).toMatchObject({
       state: 'held',
       inEffect: true,

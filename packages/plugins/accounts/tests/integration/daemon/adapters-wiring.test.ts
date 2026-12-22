@@ -311,7 +311,7 @@ describe('a settings save sends only the keys that changed (accounts.yaml)', () 
   }
   const TWO = 'switches:\n  AA: ask-first\n  BB: ask-first\nsites:\n  github.com: AA\n  gitlab.com: BB\n';
 
-  it('should keep a switch set while a second save of another account was already in flight', async () => {
+  it('should keep both switches when the switches of two accounts are saved in a forced order', async () => {
     // Arrange — both saves read the file as it is now; the first one's write is parked behind the second's.
     const { port, writer: second } = await seeded(TWO);
     should(port.fileState(DEFINITION as never).state).equal('valid');
@@ -325,14 +325,14 @@ describe('a settings save sends only the keys that changed (accounts.yaml)', () 
     release();
     await firstSave;
 
-    // Assert — neither switch was put back to Ask first by the other save.
+    // Assert — both switches are as their saves left them.
     should((port.file(DEFINITION as never) as { switches?: unknown }).switches).deepEqual({
       AA: 'never',
       BB: 'never',
     });
   });
 
-  it('should keep a removed default line removed while a second save of another line was in flight', async () => {
+  it('should keep both removed default lines removed when two lines are saved in a forced order', async () => {
     const { port, writer: second } = await seeded(TWO);
     const { gated, reached, release } = gatedFirstWrite(port);
     const first = new KernelAccountDefaultsWriter(gated, DEFINITION as never);
