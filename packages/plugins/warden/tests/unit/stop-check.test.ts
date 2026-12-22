@@ -793,6 +793,31 @@ describe('a stop that only looks finished', () => {
     should(world.journal).containEql('fleet.warden_stop_survivor');
   });
 
+  it('should keep only the newest named launches and still name each survivor once', async () => {
+    // Arrange — 205 ferrets, each on its own launch, end on the registry's word while their panes still run: more names
+    // than the memory keeps, checked in two sweeps (200, then 5) so every stop is still watched.
+    const many = Array.from({ length: 205 }, (_, index) => `s${index}`);
+    const { world, check, pass, stop } = subject(many);
+    const end = (ferret: string) => {
+      world.launchOf.set(ferret, `pane-${ferret}`);
+      stop(ferret);
+      world.states.set(ferret, 'ended');
+      world.survivors.set(ferret, alive);
+    };
+    for (const ferret of many.slice(0, 200)) end(ferret);
+    pass(afterGrace);
+    await check.check();
+
+    // Act
+    for (const ferret of many.slice(200)) end(ferret);
+    pass(afterGrace);
+    await check.check();
+
+    // Assert — every survivor was named exactly once, though the oldest names were forgotten from memory.
+    should(world.told).have.length(205);
+    should(new Set(world.told.map(told => told.sessionId)).size).equal(205);
+  });
+
   it('should say nothing more for a second stop of the same launch, or a later sweep', async () => {
     // Arrange
     const { world, check, pass, stop } = subject();
