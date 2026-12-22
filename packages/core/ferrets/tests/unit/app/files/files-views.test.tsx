@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { parseUnifiedDiff } from '../../../../app/features/files/files-model.ts';
 import type { FsChange, FsEntry, FsFile } from '../../../../app/features/files/wire.ts';
 import {
@@ -334,6 +335,13 @@ describe('the file body', () => {
     expect(view.container.querySelector('.kt-fs-md img, .kt-fs-md iframe')).toBeNull();
     expect(view.container.querySelector('.kt-fs-md')?.textContent).toContain('"kind":"svg"');
     await view.unmount();
+  });
+
+  it('keeps the touch-target rule off the heading anchor, so a heading starts where the text does', () => {
+    const css = readFileSync(new URL('../../../../app/features/files/files.css', import.meta.url), 'utf8');
+    const rules = css.split('\n').filter(line => line.includes('.kt-fs-md :is(.md, .fy-hm) a[href]'));
+    expect(rules.length).toBeGreaterThanOrEqual(2);
+    for (const rule of rules) expect(rule).toContain(':not(.h-anchor)');
   });
 
   it('keeps the source view of a masked Markdown file exactly as the daemon sent it', async () => {

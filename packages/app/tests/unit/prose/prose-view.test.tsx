@@ -21,8 +21,8 @@ const providerOf = (id: string, mark: string): SurfaceEntry => {
   return entryOf(
     manifest,
     provideToShell(implementApp(manifest, { build: () => ({}) }), {
-      prose: ({ text, className }) => (
-        <section data-mark={mark} className={className}>
+      prose: ({ text, className, fileKey }) => (
+        <section data-mark={mark} className={className} data-file={fileKey}>
           {text}
         </section>
       ),
@@ -75,6 +75,15 @@ describe('shell.prose', () => {
     expect(drawn?.getAttribute('data-mark')).toBe('conversation');
     expect(drawn?.className).toBe('fy-seg');
     expect(drawn?.textContent).toBe('hello');
+  });
+
+  test('hands the provided view the key of the file it is drawing, and none otherwise', async () => {
+    const surfaces = [providerOf('conversation', 'conversation')];
+    view = await mount(inShell(surfaces, <ProseView text="hi" fileKey="file:a.md" />));
+    expect(view.container.querySelector('section')?.getAttribute('data-file')).toBe('file:a.md');
+    await view.unmount();
+    view = await mount(inShell(surfaces, <ProseView text="hi" />));
+    expect(view.container.querySelector('section')?.hasAttribute('data-file')).toBe(false);
   });
 
   test('a text over the parse limit is shown as it is, never parsed on the page', async () => {

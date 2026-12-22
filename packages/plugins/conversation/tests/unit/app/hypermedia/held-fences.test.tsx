@@ -259,6 +259,29 @@ describe('a :::tabs container is held as code (r12 H11a)', () => {
     expect(mustRead(withFence, 'p-').doc.blocks.map(block => block.type)).toEqual(['host']);
   });
 
+  it('keeps the words of a :::note or :::warning block as ordinary text, and leaves the containers Durian knows alone', async () => {
+    const note = [':::note', 'Mind the **gap**.', ':::'].join('\n');
+    expect(holdFences(note)).toBe(['\\:::note', 'Mind the **gap**.', '\\:::'].join('\n'));
+    const { container, unmount } = await draw(
+      ['# T', '', ':::warning', 'Careful here.', ':::', '', 'after'].join('\n'),
+    );
+    expect(container.textContent).toContain('Careful here.');
+    expect(container.textContent).not.toContain('is not a part of this format');
+    expect(container.querySelector('.dh-doc strong, .dh-doc .error, [role="alert"]')).toBeNull();
+    await unmount();
+    for (const name of ['human', 'llm']) {
+      const text = [`:::${name}`, 'x', ':::'].join('\n');
+      expect(holdFences(text)).toBe(text);
+    }
+    // A fence that quotes one is text already, and a :::note between two known containers does not touch them.
+    const quoted = fence('md', ':::note', 'x', ':::');
+    expect(holdFences(quoted)).toBe(quoted);
+    const between = [':::human', 'a', ':::', ':::note', 'b', ':::', ':::llm', 'c', ':::'].join('\n');
+    expect(holdFences(between)).toBe(
+      [':::human', 'a', ':::', '\\:::note', 'b', '\\:::', ':::llm', 'c', ':::'].join('\n'),
+    );
+  });
+
   it('leaves a container Durian refuses to Durian: never closed, nested in another, or after a fence never closed', () => {
     const unclosed = [':::tabs', '#### A', 'x'].join('\n');
     expect(holdFences(unclosed)).toBe(unclosed);
