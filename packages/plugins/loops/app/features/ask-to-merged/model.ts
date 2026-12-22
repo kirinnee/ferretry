@@ -102,10 +102,16 @@ const LANE_TONE: Readonly<Record<WorkLaneId, string>> = {
   parked: 'var(--pend)',
 };
 const UNKNOWN_TONE = 'var(--pend)';
-const laneTone = (lane: WorkLaneId | null): string => (lane === null ? UNKNOWN_TONE : LANE_TONE[lane]);
-/** A lane is a wait unless a ferret is working in it (only the active lanes are solid). Done is where waiting stops. */
-const isWait = (lane: WorkLaneId | null): boolean => lane === null || workLaneCategory(lane) !== 'active';
-const laneWord = (lane: WorkLaneId | null): string => (lane === null ? 'Not known' : workLaneName(lane));
+/** A stretch the task was Done while its pull request had not merged yet: Done is where waiting stops, so it is not drawn as Done. */
+const MERGE_WAIT = 'merge-wait';
+type Part = WorkLaneId | typeof MERGE_WAIT | null;
+const partOf = (lane: WorkLaneId | null): Part => (lane === 'done' ? MERGE_WAIT : lane);
+const laneTone = (part: Part): string =>
+  part === null ? UNKNOWN_TONE : part === MERGE_WAIT ? LANE_TONE.done : LANE_TONE[part];
+/** A stretch is a wait unless a ferret is working in it (only the active lanes are solid). */
+const isWait = (part: Part): boolean => part === null || part === MERGE_WAIT || workLaneCategory(part) !== 'active';
+const laneWord = (part: Part): string =>
+  part === null ? 'Not known' : part === MERGE_WAIT ? 'Waiting to be merged' : workLaneName(part);
 
 type Ending = 'merged' | 'done' | 'dropped' | 'open';
 
@@ -113,18 +119,23 @@ type Ending = 'merged' | 'done' | 'dropped' | 'open';
  * When the task ended and how. MERGED: it has pull requests (one closed without a merge does not count), all merged, and no
  * work after the last merge. DONE or DROPPED: it entered Done (a drop is the way in for a dropped one). Else it is still open.
  */
-export function endOf(facts: Pick<Facts, 'now' | 'createdAt' | 'history' | 'prs'>): {
+export function endOf(facts: Pick<Facts, 'now' | 'createdAt' | 'laneId' | 'history' | 'prs'>): {
   readonly end: number;
   readonly kind: Ending;
 } {
   const events = facts.history.state === 'ok' ? facts.history.value.events : [];
-  const segments = replayLanes(events, { start: facts.createdAt, end: facts.now });
+  const segments = replayLanes(events, { start: facts.createdAt, end: facts.now, current: facts.laneId });
   const live = facts.prs.filter(pr => !(pr.state === 'closed' && pr.mergedAt === null));
   const merges = live.map(pr => pr.mergedAt);
   if (live.length > 0 && merges.every(at => at !== null)) {
     const last = Math.max(...(merges as number[]));
+    // Work after the merge: an active stretch that begins after it, is still open, or was ended by someone other than the daemon (the watcher moves the task a minute after the merge).
     const worked = segments.some(
-      segment => segment.lane !== null && workLaneCategory(segment.lane) === 'active' && segment.to > last,
+      segment =>
+        segment.lane !== null &&
+        workLaneCategory(segment.lane) === 'active' &&
+        segment.to > last &&
+        (segment.from > last || segment.by !== 'daemon'),
     );
     if (!worked) return { end: last, kind: 'merged' };
   }
@@ -192,10 +203,11 @@ export function buildView(facts: Facts): View {
     segments = replayLanes(facts.history.value.events, { start, end, current: facts.laneId });
     const bars = segments.map((segment, index) => {
       const key = `stage:${String(index)}`;
-      if (segment.lane === null) notWaits.add(key);
-      return make(key, laneWord(segment.lane), laneTone(segment.lane), segment.from, segment.to, {
-        striped: isWait(segment.lane),
-        ...(segment.lane === null ? { whole: true } : {}),
+      const part = partOf(segment.lane);
+      if (part === null) notWaits.add(key);
+      return make(key, laneWord(part), laneTone(part), segment.from, segment.to, {
+        striped: isWait(part),
+        ...(part === null ? { whole: true } : {}),
       });
     });
     if (!lane('stage', 'Stage', bars)) note('Stage', facts.history, 'none recorded');
@@ -215,7 +227,7 @@ export function buildView(facts: Facts): View {
       const from = Math.max(span.from ?? ferret.startedAt ?? Number.NaN, ferret.startedAt ?? Number.NEGATIVE_INFINITY);
       const to = Math.min(span.to ?? Number.POSITIVE_INFINITY, ferret.endedAt ?? Number.POSITIVE_INFINITY);
       const open = to === Number.POSITIVE_INFINITY;
-      if (Number.isNaN(from) || (open && !alive)) {
+      if (Number.isNaN(from) || (open && (!alive || span.endUnknown === true))) {
         unread += 1;
         return [];
       }
@@ -227,7 +239,7 @@ export function buildView(facts: Facts): View {
     else note('Ferrets', undefined, 'none recorded');
     if (unread > 0)
       gaps.push(
-        `Ferrets: ${plural(unread, 'ferret is', 'ferrets are')} not drawn, because ${unread === 1 ? 'its' : 'their'} record could not be read.`,
+        `Ferrets: ${plural(unread, 'ferret is', 'ferrets are')} not drawn, because ${unread === 1 ? 'its' : 'their'} start or end is not known.`,
       );
   } else note('Ferrets', facts.ferrets.state === 'ok' ? facts.history : facts.ferrets, 'none recorded');
 
@@ -284,9 +296,11 @@ export function buildView(facts: Facts): View {
     .slice(0, 3);
 
   // Where it went: one row per lane it was in; they add up to the whole (Done is where it ended, so it is never in them) ---
-  const totals = new Map<WorkLaneId | null, number>();
-  for (const segment of segments)
-    totals.set(segment.lane, (totals.get(segment.lane) ?? 0) + (Math.min(segment.to, end) - segment.from));
+  const totals = new Map<Part, number>();
+  for (const segment of segments) {
+    const part = partOf(segment.lane);
+    totals.set(part, (totals.get(part) ?? 0) + (Math.min(segment.to, end) - segment.from));
+  }
   const ordered = [...totals].filter(([, ms]) => ms > 0).sort((a, b) => b[1] - a[1]);
   const shares = sharesOf(ordered.map(([, ms]) => ms));
   const rows = ordered.map(

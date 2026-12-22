@@ -1,11 +1,14 @@
 /**
- * THE LANE REPLAY AGAINST THE BOARD'S OWN WRITERS. Sequences of real writes (a ferret's quick start, assign and unassign, every stage
- * move, a drop) go through Board's own Work and task services, and after EVERY write that went through the lane the replay gives
- * is the lane Board stores, the stretches add up to the task's age, and the holder the section draws is the one Board holds.
+ * THE LANE REPLAY AGAINST THE BOARD'S OWN WRITERS. Sequences of real writes through EVERY writer that can touch a task: a ferret's
+ * quick start, assign and unassign, every stage move, a drop, a refile, the scheduler's park (a note only), stall and lift, the
+ * watcher's PR observations (a merge moves the task a minute later), and a second PR. After EVERY write the replayed lane is the
+ * lane Board stores (or the stretch is "Not known"), every earlier stretch still says what Board stored then, no row is Done, and a
+ * task whose only PR merged with nobody working after it ends at that merge.
  */
 import { describe, expect, test } from 'bun:test';
 import type { Task, TaskEvent } from '@ferretry/plugin-board/contract';
-import { boardTask } from '../../../board/tests/support/board.ts';
+import { boardTask, OTHER_PROJECT, PROJECT } from '../../../board/tests/support/board.ts';
+import { handBackWrite, resumeWrite, stallWrite } from '../../../board/daemon/lib/work/plan-writes.ts';
 import { workWorld } from '../../../board/tests/support/work.ts';
 import { type Facts, buildView, endOf } from '../../app/features/ask-to-merged/model.ts';
 import { assignedSpans, replayLanes } from '../../app/features/ask-to-merged/lanes.ts';
@@ -22,6 +25,8 @@ const seeded = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+const MOVES: ReadonlySet<string> = new Set(['created', 'triaged', 'superseded', 'staged', 'dropped']);
+const URLS = ['https://github.com/acme/app/pull/1', 'https://github.com/acme/app/pull/2'] as const;
 const STAGES = ['parked', 'work', 'work', 'stalled', 'discovery', 'spec', 'built', 'done'] as const;
 
 /** One world, one task, a clock the test moves (a step may leave it where it is: equal instants). */
@@ -34,22 +39,62 @@ const boardRun = () => {
 };
 
 describe('the replay against what the Board stores', () => {
-  test('at every step the replayed lane is the lane the Board stores, and the parts add up', async () => {
+  test('after every write of every writer the replay says what the Board stores, the parts add up, and a plain merge ends at the merge', async () => {
     const written = new Set<string>();
-    for (let seed = 1; seed <= 40; seed++) {
+    for (let seed = 1; seed <= 60; seed++) {
       const next = seeded(seed);
       const pick = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)] as T;
       const run = boardRun();
-      for (let step = 0; step < 24; step++) {
-        run.tick(next() < 0.3 ? 0 : Math.floor(next() * 4 * 3_600_000));
+      const after: { readonly at: number; readonly lane: string; readonly noted: boolean }[] = [];
+      const linked: string[] = [];
+      const observe = (url: string, state: 'open' | 'merged') =>
+        run.world.board.recordPullRequests(ID, {
+          link: [],
+          observed: [
+            {
+              url,
+              state,
+              draft: false,
+              checks: 'passing',
+              checksSha: 'a'.repeat(40),
+              createdAt: new Date(run.now()).toISOString(),
+              mergedAt: state === 'merged' ? new Date(run.now()).toISOString() : null,
+              mergeSha: state === 'merged' ? 'c'.repeat(40) : null,
+            },
+          ],
+          releases: [],
+        } as never);
+      const scheduler = (write: ReturnType<typeof handBackWrite>) => {
+        if (write.kind === 'write') run.world.store.cards.set(ID, write.task);
+      };
+      for (let step = 0; step < 28; step++) {
+        run.tick(next() < 0.3 ? 0 : Math.floor(next() * 4 * H));
         const before = run.stored().history.length;
-        const kind = Math.floor(next() * 10);
+        const kind = Math.floor(next() * 14);
+        const iso = new Date(run.now()).toISOString();
         try {
           if (kind < 2) await run.world.work.quickStart(ID, { kind: 'ferret', ferret: pick(['mara', 'kit']) });
-          else if (kind < 5)
+          else if (kind < 4)
             await run.world.board.act(ID, { action: 'assign', assignee: pick(['mara', 'kit', null]) } as never, owner);
-          else if (kind < 9) await run.world.work.move(ID, { stage: pick(STAGES), reason: 'seeded' } as never, owner);
-          else if (next() < 0.3) await run.world.board.act(ID, { action: 'drop', reason: 'seeded' } as never, owner);
+          else if (kind < 7) await run.world.work.move(ID, { stage: pick(STAGES), reason: 'seeded' } as never, owner);
+          else if (kind === 7 && next() < 0.3)
+            await run.world.board.act(ID, { action: 'drop', reason: 'seeded' } as never, owner);
+          else if (kind === 8)
+            await run.world.board.act(
+              ID,
+              { action: 'refile', projectId: pick([PROJECT, OTHER_PROJECT]) } as never,
+              owner,
+            );
+          else if (kind === 9) scheduler(handBackWrite(run.stored() as never, 'handed back', iso));
+          else if (kind === 10)
+            scheduler(
+              pick([stallWrite(run.stored() as never, 'no slot', iso), resumeWrite(run.stored() as never, iso)]),
+            );
+          else if (kind === 11 && linked.length < URLS.length) {
+            const url = URLS[linked.length] as string;
+            await run.world.board.act(ID, { action: 'link', pr: url } as never, owner);
+            linked.push(url);
+          } else if (kind >= 12 && linked.length > 0) await observe(pick(linked), pick(['open', 'merged', 'merged']));
         } catch {
           // A refusal writes nothing: the Board's own rules decided it.
         }
@@ -58,34 +103,72 @@ describe('the replay against what the Board stores', () => {
         const events: readonly TaskEvent[] = task.history;
         const end = run.now() + 1;
         const lane = (await run.world.board.card(ID)).card.lane;
-        const replay = replayLanes(events, { start: T0, end });
-        expect(replay.at(-1)?.lane, `seed ${String(seed)} step ${String(step)}`).toBe(lane);
+        const here = `seed ${String(seed)} step ${String(step)}`;
+        // The scheduler parks, stalls and lifts with only a daemon note and no lane: after one the replay cannot know until the next recorded move.
+        const sinceMove = [...events].reverse().findIndex(event => MOVES.has(event.type));
+        const noted = events
+          .slice(sinceMove === -1 ? 0 : events.length - sinceMove)
+          .some(event => event.type === 'note' && event.actor.kind === 'daemon');
+        after.push({ at: run.now(), lane, noted });
+        const replay = replayLanes(events, { start: T0, end, current: lane });
+        const last = replay.at(-1)?.lane;
+        expect(last === lane || last === null || noted, here).toBe(true);
         expect(replay.reduce((sum, part) => sum + (part.to - part.from), 0)).toBe(end - T0);
-        const open = assignedSpans(events, task.assignee).find(span => span.to === null);
-        expect(open?.ferret ?? null, `seed ${String(seed)} step ${String(step)}`).toBe(task.assignee);
-        if (step % 6 === 5) {
-          const facts: Facts = {
-            now: end,
-            createdAt: T0,
-            laneId: lane,
-            assignee: task.assignee,
-            history: { state: 'ok', value: { events, complete: true } },
-            ferrets: { state: 'ok', value: [] },
-            prs: [],
-            ci: { state: 'ok', value: [] },
-            rounds: { state: 'ok', value: [] },
-            asks: { state: 'ok', value: [] },
-            older: [],
-          };
-          const view = buildView(facts);
-          expect(view.rows.reduce((sum, row) => sum + row.ms, 0)).toBe(endOf(facts).end - T0);
-          expect(view.rows.map(row => row.key)).not.toContain('unknown');
-          expect(view.rows.reduce((sum, row) => sum + row.share, 0)).toBe(view.rows.length === 0 ? 0 : 100);
+        // Every earlier stretch still says what the Board stored then, or that it is not known.
+        for (const [index, mark] of after.entries()) {
+          const upTo = after[index + 1]?.at ?? end;
+          if (upTo <= mark.at) continue;
+          const sample = mark.at + (upTo - mark.at) / 2;
+          const part = replay.find(each => each.from <= sample && sample < each.to);
+          expect(
+            mark.noted || part?.lane === mark.lane || part?.lane === null,
+            `${here} at write ${String(index)}`,
+          ).toBe(true);
+        }
+        const open = assignedSpans(events, task.assignee).find(span => span.to === null && span.endUnknown !== true);
+        expect(open?.ferret ?? null, here).toBe(task.assignee);
+        const prs = task.links.prs.map(pr => ({
+          number: pr.number,
+          openedAt: pr.createdAt === null || pr.createdAt === undefined ? null : Date.parse(pr.createdAt),
+          mergedAt: pr.mergedAt === null ? null : Date.parse(pr.mergedAt),
+          state: pr.state,
+        }));
+        const facts: Facts = {
+          now: end,
+          createdAt: T0,
+          laneId: lane,
+          assignee: task.assignee,
+          history: { state: 'ok', value: { events, complete: true } },
+          ferrets: { state: 'ok', value: [] },
+          prs,
+          ci: { state: 'ok', value: [] },
+          rounds: { state: 'ok', value: [] },
+          asks: { state: 'ok', value: [] },
+          older: [],
+        };
+        const view = buildView(facts);
+        const ended = endOf(facts);
+        expect(
+          view.rows.map(row => row.key),
+          here,
+        ).not.toContain('done');
+        expect(
+          view.rows.reduce((sum, row) => sum + row.ms, 0),
+          here,
+        ).toBe(ended.end - T0);
+        expect(view.rows.reduce((sum, row) => sum + row.share, 0)).toBe(view.rows.length === 0 ? 0 : 100);
+        // A task whose only PR merged, and that nobody but the daemon touched after, ended at that merge.
+        const only = prs.length === 1 ? prs[0] : undefined;
+        if (only?.mergedAt != null) {
+          const merged = only.mergedAt;
+          const quiet = events.every(event => Date.parse(event.at) <= merged || event.actor.kind === 'daemon');
+          if (quiet) expect(ended, here).toEqual({ end: merged, kind: 'merged' });
         }
       }
     }
     // The property is not vacuous: the writers really made each of these.
-    for (const type of ['staged', 'assigned', 'dropped']) expect([...written]).toContain(type);
+    for (const type of ['staged', 'assigned', 'dropped', 'refiled', 'linked', 'note'])
+      expect([...written]).toContain(type);
   });
 
   test('a ferret that started on the task holds it with no assigned event; a drop ends the task in Done', async () => {
@@ -107,11 +190,34 @@ describe('the replay against what the Board stores', () => {
     const facts = {
       now: end,
       createdAt: T0,
+      laneId: 'done',
       history: { state: 'ok', value: { events, complete: true } },
       prs: [],
     } as const;
     expect(endOf(facts)).toEqual({ end: T0 + 7_200_000, kind: 'dropped' });
   });
+  test('a task the scheduler parked with only a note and a person moved back is Not known for the time between', async () => {
+    const run = boardRun();
+    run.tick(H);
+    await run.world.work.quickStart(ID, { kind: 'ferret', ferret: 'mara' });
+    run.tick(2 * H);
+    const { handBackWrite: handBack } = await import('../../../board/daemon/lib/work/plan-writes.ts');
+    const write = handBack(run.stored() as never, 'handed back', new Date(run.now()).toISOString());
+    run.world.store.cards.set(ID, write.task);
+    run.tick(47 * H);
+    await run.world.work.move(ID, { stage: 'work', reason: 'back' } as never, owner);
+    run.tick(H);
+    const events = run.stored().history;
+    const lane = (await run.world.board.card(ID)).card.lane;
+    const parts = replayLanes(events, { start: T0, end: run.now(), current: lane });
+    // Before the park the stretch is whatever was recorded; from the last recorded move to the lift it is not known, not Doing.
+    expect(parts.map(part => [part.lane, part.to - part.from])).toEqual([
+      ['new', H],
+      [null, 49 * H],
+      [lane, H],
+    ]);
+  });
+
   test('the events that carry no lane leave the lane where it was (the rest of the kinds are listed in lanes.ts)', async () => {
     const run = boardRun();
     run.tick(H);
