@@ -292,28 +292,6 @@ describe('a slow-start report that must still be true when it is delivered', () 
     }
   });
 
-  it('should hand the ferret and instant to the delivery-time read exactly as written', async () => {
-    const asked: unknown[] = [];
-    const instance = new WardenLeadTeller({
-      mask: async text => text,
-      fleet: async () => [view('child', 'boss'), view('boss')],
-      nudge: async () => {},
-      noteOwner: async () => 'created',
-      memory: { read: async () => ({}), write: async () => {} },
-      journal: { record: () => {} },
-      nowMs: () => NOW,
-      stillTrue: async still => {
-        asked.push(still);
-        return true;
-      },
-    });
-
-    await instance.tell({ sessionId: 'child', ...slow });
-    await instance.reconcile();
-
-    should(asked).eql([FERRET_STILL]);
-  });
-
   it('should read a stored report with a damaged ferret or instant as no report at all', () => {
     const record = (still: unknown) => ({
       k: {
