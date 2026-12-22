@@ -8,6 +8,7 @@ import { realAdapters, stateOpener } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { silentLog } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const parents: string[] = [];
 const hosts: RunningHost[] = [];
@@ -30,6 +31,7 @@ async function bootRecording(ids: readonly string[]) {
   const real = realAdapters(home, () => {}, { binary: 'fy' });
   const adapters: HostOptions['adapters'] = {
     ...real,
+    workers: noWorkers,
     logSink: record => records.push(record),
     clock,
     homeLock: async () => ({ release: async () => {} }),

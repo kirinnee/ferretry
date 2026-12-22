@@ -4,7 +4,8 @@
  * Three kinds of real work are refused, because each one makes the unit tier slow and dependent on how busy the machine is:
  *   process  `Bun.spawn`, `Bun.spawnSync`, `Bun.$` and every way `node:child_process` starts one
  *   server   `Bun.serve`, `Bun.listen` and a `node:net` or `node:http` server that listens
- *   wait     a timer or sleep over 50 ms that really ran out, or more than 250 ms of them one after another in one test
+ *   wait     a timer or sleep over 50 ms that really ran out, or more than two seconds of shorter ones one after another in one
+ *            test (a poll that is done in a few turns passes, also on a slow machine)
  *
  * A process or server is refused where it is asked for, so nothing starts. A wait can only be known once it is over, so it
  * fails its test after it (`afterEach`). A refusal the product swallowed fails its test there as well. A timer that is armed
@@ -28,7 +29,7 @@ type Kind = 'process' | 'server' | 'wait';
 
 /** The longest single real wait, and the most of them one after another in one test. */
 const LONGEST_WAIT_MS = 50;
-const LONGEST_TOTAL_MS = 250;
+const LONGEST_TOTAL_MS = 2_000;
 
 const ADVICE: Record<Kind, string> = {
   process: 'use the port’s fake, or put this one case in the integration tier',

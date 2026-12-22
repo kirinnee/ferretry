@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { installMemoryNet } from './support/memory-net.ts';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
   FORWARDER_NO_PROXY,
@@ -8,6 +9,9 @@ import {
 } from '../../contract/index.ts';
 import { ForwarderHost } from '../../daemon/lib/forwarder-host.ts';
 import { machineProxyEnvironment, machineProxyLaunchPart } from '../../daemon/lib/launch-part.ts';
+
+installMemoryNet();
+const NO_PROXY: string = 'NO_PROXY';
 
 const on: MachineSwitch = { via: 'us1', onDown: 'stop', scope: ['ferrets'] };
 const address = async () => ({ port: 4242, token: 'c'.repeat(64) });
@@ -26,7 +30,7 @@ describe('the machine proxy launch part', () => {
     const [part] = await parts(on);
     expect(part?.kind).toBe('env');
     for (const name of FORWARDER_PROXY_ENV) expect(part?.env[name]).toBe(`http://fy:${'c'.repeat(64)}@127.0.0.1:4242`);
-    expect(part?.env['NO_PROXY']).toBe(FORWARDER_NO_PROXY);
+    expect(part?.env[NO_PROXY]).toBe(FORWARDER_NO_PROXY);
     expect(FORWARDER_NO_PROXY).toBe('127.0.0.1,localhost');
   });
 
@@ -83,7 +87,7 @@ describe('machineProxyEnvironment (what Terminals asks for an agent-opened termi
     };
     const env = await machineProxyEnvironment(() => on, counting);
     for (const name of FORWARDER_PROXY_ENV) expect(env[name]).toBe(`http://fy:${'c'.repeat(64)}@127.0.0.1:4242`);
-    expect(env['NO_PROXY']).toBe(FORWARDER_NO_PROXY);
+    expect(env[NO_PROXY]).toBe(FORWARDER_NO_PROXY);
     started = 0;
     expect(await machineProxyEnvironment(() => ({ ...on, via: 'off' }), counting)).toEqual({});
     expect(await machineProxyEnvironment(() => ({ ...on, scope: [] }), counting)).toEqual({});

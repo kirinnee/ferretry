@@ -375,3 +375,35 @@ describe('MachineForwarder: who may use it', () => {
     expect(front.port).not.toBe(relay.at);
   });
 });
+
+describe('MachineForwarder: binding a real port', () => {
+  const sources = {
+    machine: (): MachineSwitch => ({ via: 'off', onDown: 'stop', scope: ['ferrets'] }),
+    resolve: async () => undefined,
+  };
+
+  test('keeps a free wanted port, falls back to another when it is busy, and close stops listening', async () => {
+    const taken = await listen(() => undefined);
+    const fallback = await MachineForwarder.start(sources, TOKEN, taken.at);
+    closers.push(() => fallback.close());
+    expect(fallback.port).not.toBe(taken.at);
+    expect(fallback.port).toBeGreaterThan(0);
+
+    const wanted = fallback.port;
+    await fallback.close();
+    const again = await MachineForwarder.start(sources, TOKEN, wanted);
+    closers.push(() => again.close());
+    expect(again.port).toBe(wanted);
+    const { port } = again;
+    await again.close();
+    const reached = await new Promise<boolean>(resolve => {
+      const socket = connect({ host: '127.0.0.1', port }, () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.on('error', () => resolve(false));
+    });
+    expect(reached).toBe(false);
+    await expect(MachineForwarder.start(sources, TOKEN, 70_000)).rejects.toBeDefined();
+  });
+});

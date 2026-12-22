@@ -17,7 +17,10 @@ const DIRECT = 'https://laptop.example.test';
 const DIRECT_HOST = new URL(DIRECT).host;
 const DIRECT_ONLY = [{ kind: 'direct', url: DIRECT }] as const;
 const request = { method: 'GET', path: '/v1/carriers' } as const;
-const pause = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 15));
+/** Lets every promise chain in flight run on (a 2 ms turn, so the scripted network's own timer-0 ticks run in between). */
+const pause = async (): Promise<void> => {
+  await new Promise<void>(resolve => setTimeout(resolve, 2));
+};
 const noHistory = () => ({ machineRtt: new MachineRttLog(null), random: () => 0 });
 
 /** Frames the daemon sends before it accepts: the rendezvous `ready`, then the handshake's answer. */

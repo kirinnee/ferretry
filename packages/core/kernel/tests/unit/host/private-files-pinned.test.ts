@@ -16,7 +16,6 @@ import type {
 import type { RootHandle } from '../../../contract/ports.ts';
 import { platformRootPinner } from '../../../host/adapters/pinned/index.ts';
 import { type FileIdentity, type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
-import { fenceOf } from '../../../host/fence-guard.ts';
 import { PinRegistry } from '../../../host/pins.ts';
 import { ensureInternalRootBases, RootError, rootsPortFor } from '../../../host/roots.ts';
 import { composePrivateFiles } from '../../../manifest/privacy.ts';

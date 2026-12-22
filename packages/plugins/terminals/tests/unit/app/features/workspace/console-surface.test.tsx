@@ -1,6 +1,6 @@
 import { DaemonCallError } from '@ferretry/app';
 import { daemonConnection, daemonSessionScope } from '../../../../../app/shell.ts';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { TerminalInputPort } from '../../../../../app/components/session-terminal-deck.tsx';
 import { consoleKeyInput } from '../../../../../app/features/workspace/console-keys.ts';
 import {
@@ -8,7 +8,7 @@ import {
   ConsoleSurface,
   type ConsoleTyper,
 } from '../../../../../app/features/workspace/console-surface.tsx';
-import { interact, mount, must, pressKey } from '@ferretry/app/testing';
+import { installManualClock, interact, type ManualClock, mount, must, pressKey } from '@ferretry/app/testing';
 
 /** A client that is never reached: every test here injects its reader, typer or stopper. */
 const noClient = {
@@ -59,8 +59,14 @@ describe('what a Console key press sends', () => {
 
 describe('the Console surface', () => {
   const mounted: { unmount: () => Promise<void> }[] = [];
+  let clock: ManualClock | null = null;
+  beforeEach(() => {
+    clock = installManualClock();
+  });
   afterEach(async () => {
     for (const view of mounted.splice(0)) await view.unmount();
+    clock?.restore();
+    clock = null;
   });
 
   const setup = async (typer: ConsoleTyper, extra: { onInputPort?: (port: TerminalInputPort | null) => void } = {}) => {
@@ -139,7 +145,9 @@ describe('the Console surface', () => {
     expect(sent).toEqual(['a', 'b', 'c']);
     expect(reads.length).toBe(before + 1);
 
-    await interact(async () => await new Promise(resolve => setTimeout(resolve, CONSOLE_REFRESH_MIN_MS + 200)));
+    await interact(async () => {
+      clock?.advance(CONSOLE_REFRESH_MIN_MS + 200);
+    });
     await settle();
     expect(reads.length).toBe(before + 2);
   });
@@ -153,7 +161,8 @@ describe('the Console surface', () => {
     const before = reads.length;
     await view.unmount();
     mounted.splice(0);
-    await new Promise(resolve => setTimeout(resolve, CONSOLE_REFRESH_MIN_MS + 200));
+    clock?.advance(CONSOLE_REFRESH_MIN_MS + 200);
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(reads.length).toBe(before);
   });
 
