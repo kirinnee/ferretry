@@ -39,12 +39,12 @@ import {
   withTickedRows,
 } from './agents-model.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
+import { InstallFailure } from './install-failure.ts';
 import { InstallProgressList, shownItems } from './install-progress.tsx';
+import { SaidOnPage } from '../setup-flow/held-save.ts';
 
 /** How often the page asks what a running install is doing. */
 const PROGRESS_MS = 700;
-/** An install found running that has not moved for this long is given up on: Next is free and Retry is back. */
-const STUCK_MS = 180_000;
 
 /** How long after the first answer the page asks the registry once more for the tools it was still checking. */
 const RECHECK_MS = 1500;
@@ -246,7 +246,6 @@ export function AgentsPage({
   hosts = NO_HOSTS,
   recheckMs = RECHECK_MS,
   progressMs = PROGRESS_MS,
-  stuckMs = STUCK_MS,
 }: {
   readonly step: StepHost | undefined;
   /** The harnesses the daemon's registry lists, each with its install fact (absent while it is still being checked). */
@@ -260,7 +259,6 @@ export function AgentsPage({
   readonly hosts?: Readonly<Record<string, HostTool>>;
   readonly recheckMs?: number;
   readonly progressMs?: number;
-  readonly stuckMs?: number;
 }): ReactNode {
   const [harnessRead, setHarnessRead] = useState<Read<readonly Harness[]>>({ kind: 'reading' });
   const installed = harnessRead.kind === 'ready' ? harnessRead.value : NO_HARNESSES;
@@ -286,12 +284,11 @@ export function AgentsPage({
   // While an install runs, ask the daemon what it is doing (its own steps, never a timer of ours); the last answer stays so a failure is still readable.
   useEffect(() => {
     if (!working || reading.current === undefined) return;
-    gaveUp.current = false;
     let stopped = false;
     const tick = (): void => {
       reading.current?.().then(
         next => {
-          if (stopped || gaveUp.current) return;
+          if (stopped) return;
           setProgress(next);
           // The install this page found has ended (or the daemon restarted and knows of none): let go, and read what is installed now.
           if (adopting.current && !next.running) {
@@ -315,10 +312,12 @@ export function AgentsPage({
     };
   }, [working, progressMs]);
   const adopting = useRef(false);
-  /** An answer already on its way when an adopted install was given up on must not bring it back. */
-  const gaveUp = useRef(false);
+  const pickNow = useRef(pick);
+  pickNow.current = pick;
   /** The tools whose running install this page found (their card stays, failed or not, even though nobody ticked them here). */
   const foundKeys = useRef(new Set<string>());
+  /** What the install said for each tool that failed (with how to do it yourself): the card shows it in place of the progress sentence. */
+  const [failedWords, setFailedWords] = useState<Readonly<Record<string, string>>>({});
   // Once the registry is read: is an install already running? (A page that was reloaded, or a second device, must find it, never start another.)
   const probed = useRef(false);
   useEffect(() => {
@@ -332,6 +331,8 @@ export function AgentsPage({
         if (running.length === 0) return;
         adopting.current = true;
         for (const item of running) foundKeys.current.add(item.harness);
+        // What the person asked for (here before a reload, or on another device) stays asked for: the tools being installed are ticked.
+        setChosen(running.reduce((now, item) => withTicked(now, item.harness, true), pickNow.current));
         setAdopted(true);
         setProgress(found);
         setInstalling(new Set(running.map(item => item.harness)));
@@ -345,27 +346,6 @@ export function AgentsPage({
     host.current?.act?.({ label: 'Next', disabled: true, onClick: () => undefined });
     return () => host.current?.act?.(null);
   }, [adopted]);
-  // An adopted install whose steps do not change for `stuckMs` is not really running: it shows as failed, so Retry is back and Next is free.
-  const seen = JSON.stringify(progress);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `seen` only restarts the clock whenever the install's steps change
-  useEffect(() => {
-    if (!adopted) return;
-    const timer = setTimeout(() => {
-      gaveUp.current = true;
-      adopting.current = false;
-      setAdopted(false);
-      setInstalling(new Set());
-      setProgress(now => ({
-        running: false,
-        items: (now?.items ?? []).map(item =>
-          item.stage === 'failed' || item.stage === 'done'
-            ? item
-            : { ...item, stage: 'failed' as const, sentence: 'This install has not moved for a while.' },
-        ),
-      }));
-    }, stuckMs);
-    return () => clearTimeout(timer);
-  }, [adopted, seen, stuckMs]);
   /** The one re-read is spent once it has been asked (Try again gives it back). */
   const rechecked = useRef(false);
   const load = useCallback((): void => {
@@ -439,6 +419,13 @@ export function AgentsPage({
             setInstalling(new Set(run.map(target => target.harness.key)));
             try {
               await doInstall.current?.(run);
+            } catch (error) {
+              // Each failed tool says why in its own card, once: the frame adds no second line above Next.
+              if (error instanceof InstallFailure) {
+                setFailedWords(words => ({ ...words, ...error.byHarness }));
+                throw new SaidOnPage(error.message);
+              }
+              throw error;
             } finally {
               setInstalling(new Set());
               // One last look, so how it ended (a failure's sentence) is on the page and not only in the thrown error.
@@ -481,11 +468,17 @@ export function AgentsPage({
     <>
       {/* Above the list, so a phone sees what is happening without scrolling to it. */}
       <InstallProgressList
-        items={shownItems(progress, working).filter(
-          item =>
-            (item.stage !== 'failed' || pick.ticked.includes(item.harness) || foundKeys.current.has(item.harness)) &&
-            !installed.some(tool => tool.key === item.harness && isInstalled(tool)),
-        )}
+        items={shownItems(progress, working)
+          .map(item =>
+            item.stage === 'failed' && failedWords[item.harness] !== undefined
+              ? { ...item, sentence: failedWords[item.harness] }
+              : item,
+          )
+          .filter(
+            item =>
+              (item.stage !== 'failed' || pick.ticked.includes(item.harness) || foundKeys.current.has(item.harness)) &&
+              !installed.some(tool => tool.key === item.harness && isInstalled(tool)),
+          )}
         labelOf={key => harnessLabel(installed, key)}
         busy={working}
         onRetry={retry}

@@ -6,7 +6,7 @@ import { useScanAhead, readSetupScanAhead } from '../setup-flow/machine-scan.ts'
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { type Harness, type Provider, PresetCatalogSchema, hostToolsOf, providersOf } from './agents-model.ts';
 import { AgentsPage, type InstallTarget } from './agents-page.tsx';
-import { installFailureSentence } from './install-failure.ts';
+import { InstallFailure, installFailureSentence } from './install-failure.ts';
 
 /** The providers this machine's catalog offers (`GET /v1/logins/presets`), read quietly: a page, not a person, asked. */
 const readProviders =
@@ -39,11 +39,11 @@ const installTools =
       if (outcome.outcome !== 'failed') return [];
       const target = targets.find(candidate => candidate.harness.key === outcome.harness);
       const label = target?.harness.label ?? outcome.harness;
-      return [installFailureSentence(label, outcome, target?.pinned === true)];
+      return [{ harness: outcome.harness, sentence: installFailureSentence(label, outcome, target?.pinned === true) }];
     });
     // The machine's own scan is read again for the pages that follow (their "is it installed?" must see what was just installed).
     readSetupScanAhead(client);
-    if (failed.length > 0) throw new Error(failed.join('\n'));
+    if (failed.length > 0) throw new InstallFailure(failed);
   };
 
 /** What the install now running is doing, per tool, read quietly: a page, not a person, asked. */

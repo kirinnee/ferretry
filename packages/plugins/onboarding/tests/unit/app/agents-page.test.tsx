@@ -16,6 +16,8 @@ import {
 } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
+import { InstallFailure } from '../../../app/features/agents/install-failure.ts';
+import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { AgentsPage, type InstallTarget } from '../../../app/features/agents/agents-page.tsx';
 import { type Harness, type HostTool, type Provider, hostToolsOf } from '../../../app/features/agents/agents-model.ts';
 
@@ -77,7 +79,6 @@ interface Options {
   readonly install?: (targets: readonly InstallTarget[]) => Promise<void>;
   readonly recheckMs?: number;
   readonly readProgress?: () => Promise<ToolInstallProgress>;
-  readonly stuckMs?: number;
 }
 
 const mountPage = async (options: Options = {}) => {
@@ -91,7 +92,6 @@ const mountPage = async (options: Options = {}) => {
       {...(options.install === undefined ? {} : { install: options.install })}
       {...(options.recheckMs === undefined ? {} : { recheckMs: options.recheckMs })}
       {...(options.readProgress === undefined ? {} : { readProgress: options.readProgress, progressMs: 20 })}
-      {...(options.stuckMs === undefined ? {} : { stuckMs: options.stuckMs })}
     />,
   );
   return fake;
@@ -436,6 +436,26 @@ describe('Next installs what was ticked, and only that', () => {
     expect(rowText('codex')).toContain('Installed 1.0.0');
   });
 
+  it('an install that failed is said ONCE, in its card (with how to do it yourself): the save is a SaidOnPage, never a second line above Next', async () => {
+    const short = 'Codex could not be installed: The download is not the release this version expects.';
+    const whole = `${short} To do it yourself, run: npm install --global codex`;
+    await mountPage({
+      install: async () => {
+        throw new InstallFailure([{ harness: 'codex', sentence: whole }]);
+      },
+      readProgress: async () => ({
+        running: false,
+        items: [{ harness: 'codex', how: 'Download Codex.', stage: 'failed', sentence: short }],
+      }),
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
+    });
+    await settle(60);
+    expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(whole);
+  });
+
   it('a failed install offers "Go on without Codex" while another ticked tool is here: it unticks the failed tool and holds nothing to install', async () => {
     const sentence = 'Codex could not be installed: needs admin.';
     await mountPage({
@@ -515,23 +535,38 @@ describe('Next installs what was ticked, and only that', () => {
     expect(installs).toBe(0);
   });
 
-  it('an install found running that does not move for a while is given up on: Next is free and Retry is back', async () => {
+  it('an install found running is never given up on by a timer: a slow download keeps Next off and offers no Retry (a second installer would run beside it)', async () => {
+    let installs = 0;
     await mountPage({
-      install: async () => undefined,
-      stuckMs: 150,
+      install: async () => {
+        installs += 1;
+      },
       readProgress: async () => ({
         running: true,
         items: [{ harness: 'codex', how: 'Download Codex.', stage: 'installing' }],
       }),
     });
-    await settle(60);
-    expect(acts.at(-1)).toBe('next-off');
     await settle(400);
-    expect(acts.at(-1)).toBe('cleared');
-    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe(
-      'failed',
-    );
-    expect(view?.container.querySelector('[data-install-retry="codex"]')).not.toBeNull();
+    expect(acts.at(-1)).toBe('next-off');
+    expect(view?.container.querySelector('[data-install-retry]')).toBeNull();
+    expect(installs).toBe(0);
+  });
+
+  it('a tool whose install is found running is ticked (what was asked for on the other visit or device stays asked for), and stays ticked when it ends', async () => {
+    let finished = false;
+    await mountPage({
+      list: async () =>
+        finished ? [CLAUDE, { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } }] : INSTALLED,
+      readProgress: async () =>
+        finished
+          ? { running: false, items: [{ harness: 'codex', how: 'Download Codex.', stage: 'done' }] }
+          : { running: true, items: [{ harness: 'codex', how: 'Download Codex.', stage: 'installing' }] },
+    });
+    await settle(60);
+    expect(box('codex').checked).toBe(true);
+    finished = true;
+    await settle(120);
+    expect(box('codex').checked).toBe(true);
   });
 
   it('a daemon that restarted (nothing running, nothing listed) leaves the page as it was: no lock', async () => {

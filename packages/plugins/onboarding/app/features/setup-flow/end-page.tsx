@@ -120,7 +120,7 @@ export function EndPage({
         <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} />
         {optionalTools === undefined ? null : (
           <p className="fy-end__note" data-flow-end-optional-tools="">
-            {optionalTools}
+            {commandInCode(optionalTools)}
           </p>
         )}
         {offers.includes(GITHUB_OFFER) ? <GithubOffer daemon={daemon} /> : null}
@@ -146,5 +146,21 @@ export function EndPage({
         )}
       </div>
     </StepPageFrame>
+  );
+}
+
+/** A sentence that names `fy onboard --check`: the command is set in code, as every other page sets a command, and never broken across lines. */
+const COMMAND = 'fy onboard --check';
+function commandInCode(text: string): ReactNode {
+  const at = text.indexOf(COMMAND);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <code className="whitespace-nowrap" data-flow-end-command="">
+        {COMMAND}
+      </code>
+      {text.slice(at + COMMAND.length)}
+    </>
   );
 }

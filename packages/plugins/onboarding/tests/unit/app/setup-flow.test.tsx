@@ -33,6 +33,7 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
+import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 import { hostScan } from '../../fixtures/host-scan.ts';
@@ -78,11 +79,14 @@ function SlowSavePage({ step }: { readonly step: StepHost }): ReactNode {
 const saves: {
   runs: number;
   rejectWith: string | undefined;
+  /** The page says the failure itself (SaidOnPage): the frame adds no line. */
+  saidOnPage: boolean;
   throwWith: string | undefined;
   gate: Promise<void> | undefined;
 } = {
   runs: 0,
   rejectWith: undefined,
+  saidOnPage: false,
   throwWith: undefined,
   gate: undefined,
 };
@@ -93,7 +97,7 @@ function SavePage({ step }: { readonly step: StepHost }): ReactNode {
       await saves.gate;
       const why = saves.rejectWith;
       saves.rejectWith = undefined;
-      if (why !== undefined) throw new Error(why);
+      if (why !== undefined) throw saves.saidOnPage ? new SaidOnPage(why) : new Error(why);
     };
     step.commit((): Promise<void> => {
       saves.runs += 1;
@@ -1355,6 +1359,23 @@ describe('Next saves the choice (contract rule 8, r11 O1)', () => {
     expect(pageKey()).toBe('fake-pack.after');
     expect(errorText()).toBeUndefined();
     expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['save:done']);
+  });
+
+  it('a failure the page says itself (SaidOnPage) adds no line above Next, keeps the page and Next ready, records nothing', async () => {
+    saves.runs = 0;
+    saves.rejectWith = 'Codex could not be installed.';
+    saves.saidOnPage = true;
+    const run = steps('save', 'after');
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await settle();
+    saves.saidOnPage = false;
+    expect(saves.runs).toBe(1);
+    expect(pageKey()).toBe('fake-pack.save');
+    expect(errorText()).toBeUndefined();
+    expect(view.container.querySelector<HTMLButtonElement>('[data-step-next]')?.disabled).toBe(false);
+    expect(run.answers).toEqual([]);
   });
 
   it('a refusal does not outlive a change of pick: registering the save again clears the old message', async () => {
@@ -2965,6 +2986,10 @@ describe('optional tools on the closing page', () => {
     await toEnd();
     expect(line()).toBe(
       'Optional tools not on this machine: cloudflared. Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
+    );
+    // the command is set in code, like every other page sets a command
+    expect(view?.container.querySelector('[data-flow-end-optional-tools] code')?.textContent).toBe(
+      'fy onboard --check',
     );
   });
 
