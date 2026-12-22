@@ -26,7 +26,7 @@ const SERVED = {
   lifecyclePart: ['autoLaunchRefusal', 'discover', 'resume', 'start', 'stop', 'update'],
   relocationPart: ['packConversation', 'unpackConversation'],
   runtimeSwitchPart: ['runtimeSwitch'],
-  transcriptPart: ['transcript', 'transcriptBytes', 'transcriptStamp', 'transcriptTail'],
+  transcriptPart: ['scratchFolder', 'transcript', 'transcriptBytes', 'transcriptStamp', 'transcriptTail'],
   usagePart: ['usage'],
 } as const satisfies Record<string, readonly (keyof Harness)[]>;
 
@@ -75,6 +75,7 @@ describe('the Claude harness parts', () => {
   it('keeps every member of Harness either served or deliberately left out', () => {
     const served = new Set<string>(Object.values(SERVED).flat());
     const ABSENT: Record<keyof Harness, true> = {
+      scratchFolder: true,
       screenReader: true,
       accepts: true,
       autoLaunchRefusal: true,

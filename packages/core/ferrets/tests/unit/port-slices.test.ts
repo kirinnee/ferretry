@@ -173,6 +173,12 @@ const composedIsTheBaseInterface: Equal<
     | 'listTrashed'
     | 'restoreWorktree'
     | 'purgeTrashed'
+    | 'recordScratch'
+    | 'scratchTrashCandidates'
+    | 'trashScratch'
+    | 'listTrashedScratch'
+    | 'restoreScratch'
+    | 'purgeScratch'
   >
 > = true;
 
