@@ -74,16 +74,28 @@ describe('a browser act the worker could not do', () => {
         expect(refusedByBrowser(said)).toBe(true);
       });
 
-  it('answers an act the worker never replied to as 504, which the screen does not take for one still being asked for', async () => {
-    const silent = new BrowserTransportError('upstream_failed', 'browser resize timed out', 504);
-    const said = await answer(silent, { action: 'resize', width: 640, height: 480 }, 'device');
-    expect(said).toEqual({ status: 504, error: 'The browser could not do that.', code: 'upstream_failed' });
-    expect(refusedByBrowser(said)).toBe(false);
-  });
+  for (const kind of ['host', 'device', 'agent'] as const)
+    it(`answers a ${kind} an act the worker never replied to as 504, and says that it may have been done all the same`, async () => {
+      const silent = new BrowserTransportError('upstream_failed', `browser resize timed out: ${PAGE_WORDS}`, 504);
+
+      const said = await answer(silent, { action: 'resize', width: 640, height: 480 }, kind);
+
+      expect(said).toEqual({
+        status: 504,
+        error: 'The browser did not answer in time. It may still have done it: look at the page before trying again.',
+        code: 'upstream_failed',
+      });
+      // The screen does not take it for a picture that is still being asked for.
+      expect(refusedByBrowser(said)).toBe(false);
+    });
 
   it('answers an act for a worker that has gone as not running, and a defect of our own as the bare 500 it is', async () => {
     const gone = new BrowserTransportError('not_running', 'browser worker is closed', 409);
-    expect(await answer(gone, { action: 'reload' }, 'host')).toMatchObject({ status: 409, code: 'not_running' });
+    expect(await answer(gone, { action: 'reload' }, 'host')).toEqual({
+      status: 409,
+      error: 'The browser could not do that.',
+      code: 'not_running',
+    });
     expect(await answer(new TypeError(PAGE_WORDS), { action: 'reload' }, 'host')).toMatchObject({
       status: 500,
       error: 'the daemon failed to handle this request',
