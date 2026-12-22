@@ -1,6 +1,10 @@
 import type { ContextCommandKind, ContextEvent } from '@ferretry/plugin-conversation/contract';
 import type { TimeKind } from '../../../contract/index.ts';
 import { inheritedEvent } from '../context/call-ownership.ts';
+import { type CommandGroup } from '../../../contract/index.ts';
+import { groupOf } from '../context/command-cost.ts';
+import { isQuestionTool } from '../context/tool-kind.ts';
+import { emptyRuns, recordRun, type RunsFold } from './calls.ts';
 import { boundSpans, isWaitingKind, type Span } from './spans.ts';
 
 /**
@@ -32,6 +36,8 @@ interface OpenCall {
   readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
+  /** The group Command cost files this call under (its own, also for a poll that starts a command). */
+  readonly group: CommandGroup;
   /** The handle of the command this call polls, when it is a poll. */
   readonly polls?: string;
   /** The other handles the same poll names (a script can poll several); `polls` is the first. */
@@ -52,6 +58,7 @@ export interface BesideRow {
   readonly command?: Exclude<ContextCommandKind, 'read'>;
   readonly turn: number;
   readonly offset: number;
+  readonly group: CommandGroup;
   failed?: true;
   /** False when nobody recorded its end: `to` is then the last event. */
   endKnown: boolean;
@@ -95,6 +102,8 @@ export interface TimeFold {
   totals: Record<string, number>;
   /** The longest finished waiting spans, longest first. */
   longest: Span[];
+  /** The runs, for the Calls view: the slowest and a table by tool, bounded (calls.ts). */
+  runs: RunsFold;
 }
 
 const KEPT_CALLS = 512;
@@ -130,6 +139,7 @@ export const emptyTime = (): TimeFold => ({
   spans: [],
   totals: {},
   longest: [],
+  runs: emptyRuns(),
 });
 
 const instant = (value: string | undefined): number | undefined => {
@@ -266,6 +276,15 @@ function remember(list: string[], id: string): boolean {
 
 function closeBeside(fold: TimeFold, row: BesideRow): void {
   fold.besideTotal += 1;
+  recordRun(fold.runs, {
+    tool: row.tool,
+    group: row.group,
+    from: row.from,
+    ms: row.endKnown ? row.to - row.from : undefined,
+    failed: row.failed === true,
+    offset: row.offset,
+    waiting: isWaitingKind(row.kind),
+  });
   const { handles: _handles, lost: _lost, ...done } = row;
   fold.closedBeside.push(done);
   if (fold.closedBeside.length > KEPT_BESIDE * 2) {
@@ -334,6 +353,7 @@ const rowOf = (call: OpenCall, to: number, own = ownOf(call)): BesideRow => ({
   ...(own.command === undefined ? {} : { command: own.command }),
   turn: call.turn,
   offset: call.offset,
+  group: call.group,
   endKnown: false,
 });
 
@@ -421,6 +441,17 @@ function onResult(fold: TimeFold, event: Extract<ContextEvent, { kind: 'tool-res
       }
     }
   }
+  // A run of its own that ended here: no poll, no command left running, nothing a question asked of a person.
+  if (call.polls === undefined && event.background === undefined && live.length === 0 && !isQuestionTool(call.tool))
+    recordRun(fold.runs, {
+      tool: call.tool,
+      group: call.group,
+      from: call.start,
+      ms: at - call.start,
+      failed: event.isError || commandFailed,
+      offset: call.offset,
+      waiting: isWaitingKind(call.kind),
+    });
   if (event.isError || (commandFailed && !placed)) markFailed(fold, call.id);
   if (fold.calls.length === 0) trigger(fold, at);
 }
@@ -544,6 +575,7 @@ export function foldTime(fold: TimeFold, events: readonly ContextEvent[]): void 
           ...(event.starts === true ? { starts: true as const } : {}),
           turn: fold.turn,
           offset: event.offset,
+          group: groupOf(event.tool, event.command, event.noCommand === true),
           ...(event.polls === undefined ? {} : { polls: event.polls }),
         });
         if (fold.calls.length > KEPT_CALLS) fold.calls.shift();

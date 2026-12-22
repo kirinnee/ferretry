@@ -180,7 +180,7 @@ function endedGroup(state: CommandState, handle: string): number | undefined {
 }
 
 /** The group a tool call belongs to: its command word, `other-command`, `mcp`, `read` for a built-in file read, else `tool`. */
-function groupOf(tool: string, command: ContextCommandKind | undefined, noCommand: boolean): CommandGroup {
+export function groupOf(tool: string, command: ContextCommandKind | undefined, noCommand: boolean): CommandGroup {
   if (serverOf(tool) !== null) return 'mcp';
   if (isFileRead(tool)) return 'read';
   // A script that runs no command (a patch, another tool called from code) is an other tool, not an other command.

@@ -9,6 +9,7 @@ import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry
 import { cap } from '@ferretry/core-gate/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
 import { LessonsPort } from '@ferretry/plugin-lessons/contract';
+import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import {
   LOGIN_METER_SLOT,
   LoginChanged,
@@ -65,7 +66,8 @@ export default definePlugin({
 
   needs: { ferrets: FerretsPort, conversation: ConversationPort, logins: LoginsPort },
   // The Context view's "Suggest lesson" files a suggestion through Lessons' own route; without Lessons the call is refused.
-  uses: { lessons: LessonsPort },
+  // Calls (Time) reads the call meter of Terminals; without Terminals, or on a daemon with no meter, CPU and memory are not shown.
+  uses: { lessons: LessonsPort, terminals: TerminalsPort },
   provides: { usage: UsagePort },
 
   actions: {
@@ -155,6 +157,16 @@ export default definePlugin({
         audit: { skip: "a read of a lead's and its helpers' times and token cost" },
         guard: none(
           'milliseconds, fixed kind words and the names Ferrets already shows; a ferret reads its own lineage only, no command line, message text or path',
+        ),
+      }),
+      route('GET /v1/ferrets/:ferretId/time/calls', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: "a read of a ferret's own call times and machine numbers" },
+        guard: none(
+          "milliseconds, fixed group words, the tool names Time already shows, and the call meter's CPU and memory numbers (at least); no command line, argument or path; a ferret reads its own lineage only",
         ),
       }),
       route('GET /v1/usage/cost', {
