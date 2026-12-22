@@ -250,6 +250,8 @@ export interface BrowserOpenOptions {
   readonly openedBy?: SurfaceOpener;
   /** A throwaway context with its own cookies and storage, discarded when the page closes. */
   readonly incognito?: boolean;
+  /** Machine-only HTTPS origin fence, installed before first navigation. */
+  readonly boundOrigin?: string;
   /** Which identity's browser opens it (`./identities.ts`); absent, the one the session already uses, else the default. */
   readonly identity?: string;
 }
@@ -909,11 +911,12 @@ export class BrowserSessionService implements BrowserSubsystem {
         ...(options.url === undefined ? {} : { url: options.url }),
         // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
         // of an ordinary ferret still gets its own, closed with its last page.
-        ...(this.secure.has(sessionId)
-          ? { incognito: true, secureContext: sessionId }
-          : options.incognito === true
-            ? { incognito: true }
+        ...(options.incognito === true
+          ? { incognito: true }
+          : this.secure.has(sessionId)
+            ? { incognito: true, secureContext: sessionId }
             : {}),
+        ...(options.boundOrigin === undefined ? {} : { boundOrigin: options.boundOrigin }),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));

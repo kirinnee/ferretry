@@ -67,6 +67,19 @@ export function accountVerbs(
       },
       async (read, c) => c.accounts.generate(arg(read, 0), bag(read)),
     ),
+    'account password change': verb(
+      { command: 'change', args: ['id'], values: ['ferret', 'site'], ...YES, switches: ['yes'] },
+      async (read, c) => c.accounts.changePassword(arg(read, 0), bag(read)),
+    ),
+    'account password change-url': verb({ command: 'change-url', args: ['id', 'url'] }, async (read, c) =>
+      c.accounts.changeUrl(arg(read, 0), arg(read, 1)),
+    ),
+    'account password promote': verb({ command: 'promote', args: ['id'], ...YES, switches: ['yes'] }, async (read, c) =>
+      c.accounts.promotePending(arg(read, 0), bag(read)),
+    ),
+    'account password discard': verb({ command: 'discard', args: ['id'], ...YES, switches: ['yes'] }, async (read, c) =>
+      c.accounts.discardPending(arg(read, 0), bag(read)),
+    ),
     'account rename': verb({ command: 'rename', args: ['id', 'new-id'] }, async (read, c) =>
       c.accounts.rename(arg(read, 0), arg(read, 1)),
     ),

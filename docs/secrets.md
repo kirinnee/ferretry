@@ -1138,20 +1138,21 @@ All under the `secrets` capability (`use` to read, `configure` to change); every
 `secrets.changed` record, by handle or sign-in id only. **Every write is the owner's**: a ferret is refused before
 its body is read, exactly as for the vault (honest-client until a ferret has its own credential).
 
-| Route                                                     | Does                                                                        |
-| --------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so          |
-| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to            |
-| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password          |
-| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                      |
-| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it)      |
-| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe?, recipeHosts? }` |
-| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
-| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
-| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
-| `POST /v1/accounts/:id/password/generate`                 | owner only: make a password in the daemon as the current one (below)        |
-| `GET /v1/accounts/:id/history`                            | owner only: when old passwords were replaced, and the uses (below)          |
-| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
+| Route                                                                            | Does                                                                                            |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /v1/accounts`                                                               | owner only: accounts and sign-ins; recipes masked; damaged says so                              |
+| `GET /v1/accounts/hint?site=`                                                    | one hint per sign-in for the site, and the providers it leads to                                |
+| `GET /v1/accounts/look-alike`                                                    | owner only: groups of accounts with the same username AND password                              |
+| `PUT /v1/accounts/:id`                                                           | create or change an account: label, username, password                                          |
+| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id`                        | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it)                          |
+| `POST /v1/accounts/:id/sign-ins`                                                 | add a sign-in `{ place, method?, recipe?, autoApplyRecipe?, recipeHosts? }`                     |
+| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                                       | change or remove one sign-in                                                                    |
+| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`                           | the owner approves or declines a ferret's recipe; `{decision, pin?}`                            |
+| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`                           | "these look like one account": merge, or keep apart                                             |
+| `POST /v1/accounts/:id/password/generate`                                        | owner only: make a password in the daemon as the current one (below)                            |
+| `GET /v1/accounts/:id/history`                                                   | owner only: when old passwords were replaced, and the uses (below)                              |
+| `POST /v1/accounts/:id/password/change`, `…/pending/promote`, `PUT …/change-url` | owner only: change a password on its site, settle a pending one, record the change page (below) |
+| `PUT /v1/accounts/defaults`                                                      | owner only: the default account for a place (below)                                             |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
 
@@ -1194,6 +1195,52 @@ no page text. They are written where a password typing is already recorded (the 
 typing; `AccountDirectory.observeSignIn` appends it), do not change `updatedAt`, and are owner-only like the rest. A password the owner picks by hand at a place with no
 matching sign-in is still one use, by account and observed destination (`usedPassword`); no sign-in fact (steering, echo
 looks) is kept for it.
+
+### Change a password (one yes, proven by a sign-in)
+
+Design: [Accounts, "Generator and change password"](https://ferretry-secrets.pages.dev/accounts/) and [What you still approve](https://ferretry-secrets.pages.dev/grant/) ("Change a password — One yes"; W4-1b). The owner, or a ferret asking, says "change the GitHub work password"; the owner taps **one yes**; the machine opens the site's change page in its own window, types the old and a freshly made new password, and **keeps the old one current until a fresh sign-in with the new one works**.
+
+| Route / verb                                                                                            | What                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `change_password { account, site? }` (ferret tool)                                                      | raises the owner's ONE request and answers `waiting(request)`; later `changed` or `stopped`. It can do nothing else (below).    |
+| `GET /v1/password-changes`, `POST /v1/password-changes/:id/answer {choice: yes\|no}`                    | the Requests modal's requests and the owner's one yes (the `approve-sign-in-grant` act: a passkey from a remote device)         |
+| `POST /v1/accounts/:id/password/change {ferret, host?}`, `fy account password change <id> --ferret <n>` | the owner's own ask: the passkeyed call IS the yes, so no second request. `ferret` is the browser session the window belongs to |
+| `POST /v1/accounts/:id/password/pending/promote\|discard`, `fy account password promote\|discard <id>`  | the owner's call on a typed-but-unproven new password (a change that did not finish)                                            |
+| `PUT /v1/accounts/:id/change-url {changeUrl}`, `fy account password change-url <id> <url\|->`           | where the site changes a password, for a site with no well-known address                                                        |
+
+- **A ferret can only ask.** `change_password` is a ferret-only tool that raises one request naming the account, the site and who asked.
+  Nothing is typed, generated or sealed until the OWNER answers yes: never a standing rule, never "Use automatically", never a
+  passkey-free path. A ferret refused `owner_only` on every other route. An account set to Never for ferrets, an archived one and one
+  with no password are refused before anything is raised. Ten asks an hour per ferret.
+- **Which page.** `https://<host>/.well-known/change-password` first: the machine's OWN window opens it (a browser follows the site's redirect to the real page), so the daemon fetches
+  no site itself and `kernel.fetch` is never asked to reach an arbitrary host. If that page shows no change form the machine can read,
+  it tries the account's recorded `changeUrl` in a second window (nothing was typed in the first); with none recorded the run **stops and says to record one**. Whatever it is must be an `https` page of the account's own site
+  (`plan.ts boundTo`); an origin fence blocks off-origin navigation, redirects and submission before they reach another host. An off-origin or unreadable page stops the attempt; it never triggers the fallback.
+- **The new password** is made inside the daemon by the W4-1a generator, shaped by the site's own box (`maxlength`, `minlength`, the classes the page
+  allows; rules that cannot be read refuse, never fall back to defaults), sealed as `pendingPassword` on the account (`seal`, `startedAt`, `host`;
+  its seal is named by `sealedNamesOf`, claimed by `accountIndexProblems` and masked as `login:pending:<digest>`), and typed once. **The account's
+  current password and every sign-in are untouched.** The seal and its running hold are created in one store turn, so an owner promotion or discard cannot settle it before verification. The hold is released when the run stops; the owner may then settle the pending password.
+- **Reading the page.** Browsers reads a change form by the stated _purpose_ of its boxes only (`autocomplete=current-password` / `new-password`,
+  `challenges/change-reader.ts`): one or two new-password boxes and at most one current; a box with no stated purpose, a third password box or a
+  page that asks for a person's step is `unknown` and the machine stops before typing. It writes only through the page input target (the Browsers
+  switch, the person-took-it-over check and the field re-check all run there) and takes the profile's one-login-at-a-time turn.
+- **Account proof.** The change window must first submit the current password and prove the approved account in that same fresh context. The site's active account/session area must explicitly say **Signed in as** the saved username and contain its own sign-out control. A username elsewhere on the page, an editable statement, multiple account areas or a direct change form without this sign-in are ambiguous and stop before a new password is made. **Sites without a clear Signed in as area cannot be changed automatically:** change the password on the site yourself, then update the account.
+- **Action binding.** Machine password writes and submissions repeat the account, pinned document and focused-node checks in the same synchronous isolated-world call as `execCommand('insertText')` or `requestSubmit()`. A field outside the account document, without an owning form, or without supported text insertion is refused; there is no native-input fallback. Failures after typing leave the result uncertain.
+  The submit follows the browser's own Enter rule: the form's first submit button (a submit button, or an image input, found from the field's own root) is passed to `requestSubmit`. No such button is refused **before any text is typed**, because Enter would do nothing there and a forced submission is a native GET. A button that is disabled (its own or a fieldset's) is judged **only in the submit call**, after the typing, because a page may enable Save once the boxes are filled: still disabled then, nothing is sent and the answer is uncertain. Everything the call reads off the form (its method, its attributes, its document, `requestSubmit`) comes from the browser's own prototypes captured once in that call, because a control named `method`, `hasAttribute` and so on hides the form's own property. A GET the page states (form `method=get`, or the button's `formmethod=get`) is refused before typing for the same reason. A form with **no method attribute at all** is a page form whose script should handle the submit, so it still submits, but inside that same call: a one-shot `submit` listener on the window (bubble phase, so after the page's own handlers) stops a submission nobody handled and answers uncertain with nothing sent, and for the call the form is a POST, so a page that stops the event without handling it cannot put a value in the URL. The method is restored right after.
+- **GAP: the page can still change inside or immediately after that one step**, including in its own input and submit handlers, which run after our check. A session changed on the server or in another tab while this page still shows the old account cannot be seen from the page.
+- **Proof.** A second, fresh (incognito) window opens the site and signs in with the username and the exact PENDING password; only a page that then shows
+  the approved account's explicit active-session identity, with nothing left to sign in to, is `verified`, and only then does the pending seal BECOME the current one (the old one goes to history, never
+  deleted by this). A code, a passkey, an unreadable screen or a page that still asks for the password **stops it**, and the password is never typed twice.
+- **When it does not finish** (a stop, an unclear page, a crash): current = old, the pending one is kept and shown on the account as "A change did
+  not finish — check the site", the owner gets the stop request with the machine's masked picture (the W1-17 request), and the ferret is told once.
+  The owner can **make the pending password current** (after checking the site takes it) or **forget it**. The asking ferret receives the finished outcome once on its next call; subsequent new attempts are refused while that pending password is unresolved.
+- **Use, never read.** No old, new or pending value is in a request, an answer, a tool result, an audit line (`secrets.changed`: account, host and
+  `changed|stopped|declined` only), a ferret's message or the PWA. Browsers receives values as closures that exist for the one write.
+- **GAP: the verifying sign-in opens the site's root** (`https://<host>/`); a site whose sign-in is not reachable from there stops with "no sign-in
+  the machine can read" and leaves the password pending. **GAP: a change's stop request is informational** — the window has closed, so there is no
+  "I'll finish it" hand-over; the owner finishes on the site and promotes the pending password. **GAP: an owner-started change needs a ferret session**
+  (`--ferret`) because the machine's window is a ferret's browser session; the app has no "Change password" button for that reason. **GAP: not
+  exercised against a live site in this PR**; the owner test below is the first real run. A merge is refused while either account has an unresolved pending password.
 
 **The default account per place** is `config/account-defaults.yaml`, not a part of the account store: its lines hold
 **handles only**, never a value, and every change to it is held for the owner when anyone else makes it, a ferret's removal included; the OWNER's own write

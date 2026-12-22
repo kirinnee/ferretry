@@ -488,11 +488,13 @@ export class BrowserWorkerClient implements BrowserAutomation {
     readonly url?: string;
     readonly incognito?: boolean;
     readonly secureContext?: string;
+    readonly boundOrigin?: string;
   }): Promise<BrowserPageActed> {
     return this.action('newPage', {
       ...(options.url === undefined ? {} : { url: options.url }),
       ...(options.incognito === true ? { incognito: true } : {}),
       ...(options.secureContext === undefined ? {} : { secureContext: options.secureContext }),
+      ...(options.boundOrigin === undefined ? {} : { boundOrigin: options.boundOrigin }),
     });
   }
 

@@ -124,6 +124,19 @@ class FakeAccountGateway implements IAccountGateway {
       keptOld: true,
     }));
   }
+  async changePassword(id: string, body: Parameters<IAccountGateway['changePassword']>[1]) {
+    return await this.#go('changePassword', [id, body], () => ({
+      status: 'started' as const,
+      account: { id, label: 'GitHub work' },
+      host: body.host ?? 'github.com',
+    }));
+  }
+  async setChangeUrl(id: string, changeUrl: string | null) {
+    await this.#go('setChangeUrl', [id, changeUrl], () => undefined);
+  }
+  async actOnPending(id: string, act: 'promote' | 'discard') {
+    return await this.#go('actOnPending', [id, act], () => ({ acted: true }));
+  }
   async removeAccount(id: string) {
     return await this.#go('removeAccount', [id], () => ({ id, removed: true as const }));
   }

@@ -97,6 +97,7 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
     readonly url?: string;
     readonly incognito?: boolean;
     readonly secureContext?: string;
+    readonly boundOrigin?: string;
   }): Promise<BrowserPageActed>;
   closePage(pageId: string): Promise<BrowserPageActed>;
   resize(pageId: string, viewport: BrowserViewport): Promise<BrowserPageActed>;
