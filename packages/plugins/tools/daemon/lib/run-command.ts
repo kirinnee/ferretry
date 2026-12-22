@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import { isDeepStrictEqual } from 'node:util';
-import type { SpawnPort } from '@ferretry/kernel/contract';
+import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
 import {
   DEFAULT_RUN_MS,
   installLabel,
@@ -16,6 +16,7 @@ import {
 import type { EnvironmentOpened, InstallFiles, PackageFiles, ToolPrograms } from './ports.ts';
 
 export interface ToolRunDeps {
+  readonly clock: Pick<Clock, 'nowMs'>;
   readonly packages: Pick<PackageFiles, 'read'>;
   readonly installs: Pick<InstallFiles, 'all'>;
   readonly programs: ToolPrograms;
@@ -65,10 +66,18 @@ export async function runToolCommand(
   const label = installLabel(command.tool, found);
   if (install === undefined) return refused(`${label} is not installed in this project`);
   const pkg = (await deps.packages.read(command.tool, snapshot.packageRevision))?.package;
+  const deadline = command.renewal?.deadlineMs;
+  if (deadline !== undefined && deps.clock.nowMs() >= deadline)
+    return refused(`${label} reached its renewal deadline; no program was started`);
   if (pkg === undefined) return refused(`no tool ${command.tool} is stored: remove ${label} and add it again`);
   if (
     !isDeepStrictEqual(snapshot, deps.installs.all().get(command.project)?.tools[command.tool]) ||
-    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg))
+    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg)) ||
+    (command.renewal !== undefined &&
+      (command.renewal.packageRevision !== snapshot.packageRevision ||
+        !isDeepStrictEqual(command.renewal.expiry, pkg.expiry) ||
+        command.renewal.selfMaintaining !== pkg.selfMaintaining ||
+        !isDeepStrictEqual(command.argv, pkg.timeLeft?.command)))
   )
     return refused(`${label} changed while this run was prepared; run it again`);
 
@@ -106,7 +115,10 @@ export async function runToolCommand(
         : `${label} could not be built: ${located.sentence}; it is being built again, so try again shortly`,
     );
 
-  const timeout = Math.min(Math.max(command.timeoutMs ?? DEFAULT_RUN_MS, 1_000), MAX_RUN_MS);
+  // Preparation consumes the same absolute budget as the child. Do not restore a relative timeout after Vault or IO.
+  const remaining = deadline === undefined ? Infinity : deadline - deps.clock.nowMs();
+  if (remaining <= 0) return refused(`${label} reached its renewal deadline; no program was started`);
+  const timeout = Math.min(Math.max(command.timeoutMs ?? DEFAULT_RUN_MS, 1_000), MAX_RUN_MS, remaining);
   const release = deps.permit(located.path);
   let result: Awaited<ReturnType<ToolRunDeps['spawn']['run']>>;
   try {

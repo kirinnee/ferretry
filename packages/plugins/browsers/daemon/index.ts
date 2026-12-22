@@ -49,6 +49,8 @@ import { controlRoutes, refusing, toolHandlers } from './tools/index.ts';
 import { pageToolHost } from './tools/page-host.ts';
 import { agentControlPolicy } from './tools/agent-control.ts';
 import { LoginRecovery } from './tools/recovery.ts';
+import { changePageOf } from './tools/change-page.ts';
+import { machineChange, type MachineChangePorts, machineVerify } from './tools/machine-change.ts';
 import { MACHINE_WINDOW, type MachineWindowPorts, machineSignIn } from './tools/machine-window.ts';
 import { settledWhen } from './tools/settle.ts';
 import { BrowserTools } from './tools/service.ts';
@@ -70,6 +72,7 @@ import { ProcListenerProver } from './worker/control/adapters/listener-prover.ts
 import { NodeBrowserLoginRuntime, XvfbDisplay } from './worker/control/adapters/login-runtime.ts';
 import { loopbackFirewallDoctor } from './proxy/firewall/doctor.ts';
 import { BrowserProfileStore } from './worker/control/adapters/profile-store.ts';
+import { IconMemory, admittedBy } from './worker/icon-memory.ts';
 import { stealthLaunchFor } from './worker/control/policy.ts';
 import type { StartWorker } from './worker/client.ts';
 import { NodeSessionBrowserLauncher, signInRefusal, type MachineState } from './worker/launcher.ts';
@@ -142,6 +145,17 @@ export function buildBrowsers(
 
   // ── the agent browser and its worker ─────────────────────────────────────────────────────────────────────────
   const profile = new BrowserProfileStore(host.stateDirectory);
+  // One memory of page icons per identity, in RAM only and never shared (worker/icon-memory.ts).
+  const iconMemories = new Map<string, IconMemory>();
+  const iconMemoryOf = (identity: string): IconMemory => {
+    let memory = iconMemories.get(identity);
+    if (memory === undefined) {
+      // RAM only (nothing on disk); it asks the status's own redaction decision before keeping or showing an icon.
+      memory = new IconMemory(admittedBy(kernel.redaction));
+      iconMemories.set(identity, memory);
+    }
+    return memory;
+  };
   const display = new XvfbDisplay({
     executable: which('Xvfb'),
     authorityDirectory: profile.displayDirectory,
@@ -204,6 +218,7 @@ export function buildBrowsers(
       undefined,
       {
         workerRefusal: () => ('refused' in command ? command.refused : undefined),
+        icons: iconMemoryOf,
         mode: async () => config()?.mode ?? 'headless',
         // An identity's own proxy first, then the pool (its secrets come from Proxies' port), the machine's otherwise. The machine's
         // `${secret:…}` sign-in is read here, at the moment of the launch, to answer the proxy's challenge; a secret it may not read, or
@@ -546,6 +561,25 @@ export function buildBrowsers(
     control: (ferret, page, lifetime) => tools.machineControl(ferret, page, lifetime),
     recovery,
   };
+  // The change-password window (W4-1b) is the machine's own page too: opened `local`, read through the guarded recovery reader and
+  // written only through the page input target. A second window (incognito) proves the new password with a fresh sign-in.
+  const machineChangeWindow: MachineChangePorts = {
+    allowed: machineWindow.allowed,
+    open: async ({ ferret, identity, url, incognito, boundOrigin }) => {
+      const page = await pages.openPage(ferret, MACHINE_WINDOW, {
+        url,
+        openedBy: { by: 'local' },
+        identity,
+        ...(incognito === true ? { incognito: true as const } : {}),
+        boundOrigin,
+      });
+      return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
+    },
+    close: machineWindow.close,
+    control: machineWindow.control,
+    pageOf: (ask, control) => changePageOf({ browser: pages, act: kernel.act, adapter: target.adapter })(ask, control),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+  };
   const tools = new BrowserTools({
     browser: pages,
     recovery,
@@ -671,7 +705,11 @@ export function buildBrowsers(
             ? {
                 copy: secureCopy,
                 profiles: { profileOf: (ferret: FerretId, key: string) => pages.profileOf(ferret, key) },
-                signIn: { run: async ask => await machineSignIn(machineWindow, ask) },
+                signIn: {
+                  run: async ask => await machineSignIn(machineWindow, ask),
+                  change: async ask => await machineChange(machineChangeWindow, ask),
+                  verify: async ask => await machineVerify(machineChangeWindow, ask),
+                },
                 pageAddressOf: async (ferret: FerretId, name: string) => await tools.pageAddressOf(ferret, name),
                 identities: {
                   guide: (guide: BrowserIdentityGuide) => {

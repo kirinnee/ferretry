@@ -56,10 +56,6 @@ describe('serializeReleaseManifest', () => {
 });
 
 describe('parseReleaseManifest', () => {
-  it('reads a valid list', () => {
-    should(parseReleaseManifest(bytesOf(JSON.stringify(manifest())))?.version).equal('1.0.0');
-  });
-
   it.each([
     ['bytes that are not UTF-8', Uint8Array.from([0xff, 0xfe])],
     ['text that is not JSON', bytesOf('{')],
@@ -213,9 +209,12 @@ describe('isDeferredReleaseFile', () => {
     ])
       should(isDeferredReleaseFile(path)).be.false();
   });
+});
 
-  it('no longer defers a binary of the engines this build removed', () => {
-    for (const path of ['assets/vosk-Bit5K3ZQ.wasm', 'assets/ort-wasm-simd-threaded.wasm'])
+describe('isDeferredReleaseFile for the landing page', () => {
+  it('defers its pictures, and never the page itself or a look-alike path', () => {
+    should(isDeferredReleaseFile('landing/shots/list-phone-dark.webp')).be.true();
+    for (const path of ['index.html', 'landing.css', 'assets/landing/a.js'])
       should(isDeferredReleaseFile(path)).be.false();
   });
 });

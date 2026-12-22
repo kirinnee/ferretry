@@ -28,6 +28,11 @@ import {
   stamped,
 } from '../../support/build-world.ts';
 
+/** Turns of the event loop: queued work runs, nothing waits on a clock. */
+const turns = async (count = 100): Promise<void> => {
+  for (let at = 0; at < count; at += 1) await new Promise<void>(resolve => setImmediate(resolve));
+};
+
 describe('the daemon tokens in the built daemon', () => {
   test('F-0025 F-0041 the eager load and the start job share ONE load: one mint, and the persisted token is the accepted one', async () => {
     const built = boot({ slowReads: true });
@@ -323,7 +328,7 @@ describe('grant provenance is read by the kernel, never by a parse of its own', 
     const built = boot({ secrets: seeded, writer: files.writer() });
     await built.jobs.get('gate.tokens')?.();
     // Asked after the background read has had time to land: still nothing named.
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await turns(200);
     const found = await origins(built, () => true);
     expect([...found.values()].every(origin => origin === 'default')).toBe(true);
   });

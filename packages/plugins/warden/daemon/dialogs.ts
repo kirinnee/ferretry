@@ -46,6 +46,8 @@ export async function ferretInventory(
         unreadable.push(session.config.id);
         return undefined;
       });
+      // Ferrets answers `{ unreadable: true }` (never `{}`) when it could not read the ferret's state: that is a read that failed too.
+      if (prompt?.unreadable === true) unreadable.push(session.config.id);
       const screen = WatchedDialogSchema.safeParse(prompt?.dialog);
       const dialog = screen.success ? screen.data : permissionAsDialog(prompt?.permissionRequest);
       if (dialog === undefined) return undefined;

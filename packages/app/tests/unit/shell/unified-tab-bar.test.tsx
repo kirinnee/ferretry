@@ -63,22 +63,23 @@ describe('what a tab says it is doing', () => {
           '[data-phone-chip="chat"] [data-tab-favicon], [data-phone-chip="chat"] [data-tab-glyph]',
         ),
       ).toBeNull();
-      const shapes = [
-        'browsers.browser:a',
-        'browsers.browser:b',
-        'terminals.terminals:t',
-        'ferrets.files',
-        'terminals.terminals:z',
-      ].map(key => {
-        const found = must(mark(key), key);
-        return [
-          found.getAttribute('data-status-word'),
-          found.querySelector('svg')?.getAttribute('class')?.split(' ')[1],
-        ];
-      });
-      expect(shapes.map(([word]) => word)).toEqual(['Working', 'Needs you', 'Error', 'Idle', 'Ended']);
-      // five different icons: the word never rests on colour alone
-      expect(new Set(shapes.map(([, icon]) => icon)).size).toBe(5);
+      const shapes = ['browsers.browser:a', 'browsers.browser:b', 'terminals.terminals:t', 'terminals.terminals:z'].map(
+        key => {
+          const found = must(mark(key), key);
+          return [
+            found.getAttribute('data-status-word'),
+            found.querySelector('svg')?.getAttribute('class')?.split(' ')[1],
+          ];
+        },
+      );
+      expect(shapes.map(([word]) => word)).toEqual(['Working', 'Needs you', 'Error', 'Ended']);
+      // four different icons: the word never rests on colour alone
+      expect(new Set(shapes.map(([, icon]) => icon)).size).toBe(4);
+      // a tab doing nothing draws no mark, reserves no gap and says no "Idle"
+      const idle = must(view.container.querySelector('[data-phone-chip="ferrets.files"]'), 'idle tab');
+      expect(idle.querySelector('[data-tab-status]')).toBeNull();
+      expect(idle.getAttribute('title')).not.toContain('Idle');
+      expect(idle.getAttribute('aria-description')).toBeNull();
       expect(
         view.container.querySelector<HTMLImageElement>('[data-phone-chip="browsers.browser:a"] [data-tab-favicon]')
           ?.src,
@@ -115,6 +116,22 @@ describe('what a tab says it is doing', () => {
     } finally {
       await view.unmount();
     }
+  });
+
+  it('says in the tab’s tooltip why a page has a globe and not its own icon', async () => {
+    const { tabNote } = await import('../../../src/shell/ferret-workspace-model.ts');
+    expect(tabNote({ key: 'k', label: 'Docs', iconNote: 'page icon not shown: over 8 KiB' } as never)).toBe(
+      'page icon not shown: over 8 KiB',
+    );
+    expect(
+      tabNote({
+        key: 'k',
+        label: 'Docs',
+        opener: 'Kit',
+        inUse: true,
+        iconNote: 'no page icon (the page names none)',
+      } as never),
+    ).toBe('Opened by Kit · in use · no page icon (the page names none)');
   });
 
   it('falls back to the globe when the favicon will not decode', async () => {

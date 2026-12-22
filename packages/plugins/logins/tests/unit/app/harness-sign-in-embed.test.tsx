@@ -4,7 +4,7 @@ import { HarnessSignInEmbed, harnessSignIn } from '../../../app/features/harness
 import { HARNESS_SIGN_IN_SLOTS } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, must } from '../support/dom.ts';
-import { claudeFlow } from './support/harness-login.ts';
+import { claudeFlow, codexFlow } from './support/harness-login.ts';
 import { type Call, scripted } from './support/client.ts';
 
 const LIST = 'GET /v1/logins';
@@ -23,7 +23,7 @@ const NEEDS = {
 
 const settle = async (): Promise<void> => {
   for (let elapsed = 0; elapsed < 300; elapsed += 10)
-    await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
+    await interact(() => new Promise(resolve => setImmediate(resolve)));
 };
 
 describe('the harness sign-in embed', () => {
@@ -293,6 +293,63 @@ describe('the harness sign-in embed', () => {
     const starts = calls.filter(call => call.route === START);
     expect(starts).toHaveLength(1);
     expect(starts[0]?.body).toMatchObject({ loginId: 'codex-login' });
+    await view.unmount();
+  });
+
+  it('when the link sign-in of the login it just made fails, the device-code fallback restarts that same login', async () => {
+    const calls: Call[] = [];
+    let added = false;
+    let starts = 0;
+    const client = scripted(
+      {
+        [LIST]: () =>
+          added
+            ? loginList(login({ id: 'codex-login', harness: 'codex', harnesses: ['codex'], status: NEEDS }))
+            : loginList(login({ id: 'claude-x' })),
+        [GRANTS]: OPEN,
+        [STAGE]: (call: Call) => ({
+          id: 'chg1',
+          change: call.body,
+          summary: 'Add',
+          consequences: [],
+          expiresAt: '2026-11-01T10:15:00.000Z',
+          state: 'pending',
+        }),
+        [APPLY]: () => {
+          added = true;
+          return { outcome: 'applied' };
+        },
+        // The first start (the link) fails; the restart is answered with a device code.
+        [START]: () => {
+          starts += 1;
+          return starts === 1
+            ? { ...codexFlow('failed'), loginId: 'codex-login' }
+            : { ...codexFlow('awaiting-approval'), loginId: 'codex-login' };
+        },
+      },
+      calls,
+    );
+    const view = await mount(<HarnessSignInEmbed client={client} harness="codex" />);
+    await settle();
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-change-submit]'), 'the sign-in button').click(),
+    );
+    await settle();
+    expect(view.container.querySelector('[data-codex-login="failed"]')).not.toBeNull();
+    await interact(() =>
+      must(
+        view.container.querySelector<HTMLButtonElement>('[data-codex-login-use-device-code]'),
+        'the device-code fallback',
+      ).click(),
+    );
+    await settle();
+    expect(view.container.querySelector('[data-codex-login="awaiting-approval"]')).not.toBeNull();
+    // Exactly two starts, both on the login just made: the link, then ONE restart that carries no `method` (the daemon's
+    // default is the device code) and does carry `restart`.
+    expect(calls.filter(call => call.route === START).map(call => call.body)).toEqual([
+      { loginId: 'codex-login', method: 'link' },
+      { loginId: 'codex-login', restart: true },
+    ]);
     await view.unmount();
   });
 

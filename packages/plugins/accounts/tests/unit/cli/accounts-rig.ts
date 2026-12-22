@@ -3,6 +3,7 @@ import {
   type AccountList,
   type AccountLookAlike,
   type AccountSummary,
+  type ImportPreview,
   type PutAccountDefaultRequest,
   type SignInSummary,
   type TwoFactorKeySummary,
@@ -123,6 +124,19 @@ class FakeAccountGateway implements IAccountGateway {
       keptOld: true,
     }));
   }
+  async changePassword(id: string, body: Parameters<IAccountGateway['changePassword']>[1]) {
+    return await this.#go('changePassword', [id, body], () => ({
+      status: 'started' as const,
+      account: { id, label: 'GitHub work' },
+      host: body.host ?? 'github.com',
+    }));
+  }
+  async setChangeUrl(id: string, changeUrl: string | null) {
+    await this.#go('setChangeUrl', [id, changeUrl], () => undefined);
+  }
+  async actOnPending(id: string, act: 'promote' | 'discard') {
+    return await this.#go('actOnPending', [id, act], () => ({ acted: true }));
+  }
   async removeAccount(id: string) {
     return await this.#go('removeAccount', [id], () => ({ id, removed: true as const }));
   }
@@ -159,6 +173,26 @@ class FakeAccountGateway implements IAccountGateway {
     return await this.#go('addFactor', [accountId, body], () =>
       factorKey(3, { ...body, label: body.label, automatic: false }),
     );
+  }
+  async stageImport(text: string): Promise<ImportPreview> {
+    return await this.#go('stageImport', [text], () => ({
+      v: 1 as const,
+      id: 'ims_000000000000000000000001',
+      format: 'chrome' as const,
+      expiresAt: AT,
+      rows: [
+        {
+          row: 0,
+          name: 'GitHub',
+          host: 'github.com',
+          username: 'octo',
+          hasPassword: true,
+          hasNote: false,
+          hasSeed: true,
+        },
+        { row: 1, name: 'Old', hasPassword: false, hasNote: true, hasSeed: false, duplicateOf: 'GITHUB_WORK' },
+      ],
+    }));
   }
   async removeFactor(accountId: string, factor: string) {
     return await this.#go('removeFactor', [accountId, factor], () => ({

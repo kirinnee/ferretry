@@ -65,7 +65,7 @@ function reraise(error: unknown): never {
 }
 
 /** The zone the caller reads days in. An unknown zone is refused, never quietly read as UTC. */
-function timeZoneOf(request: ApiRequest): string | undefined {
+export function timeZoneOf(request: ApiRequest): string | undefined {
   const zones = queryValues(request, 'tz');
   if (zones.length === 0) return undefined;
   if (zones.length > 1) throw new ApiError(400, 'insights parameter tz may be given once', 'repeated_parameter');

@@ -189,6 +189,7 @@ const browserCases: SchemaCase[] = [
     schema: browser.BrowserStreamHelloSchema,
     value: { viewer: 'a3f9c2d4-7b1e-4c8a-9d52-0e6f1a2b3c4d' },
   },
+  { name: 'picture stopped', schema: browser.BrowserStreamPictureStoppedSchema, value: { pictureStopped: 'p1' } },
   { name: 'action result', schema: browser.BrowserActionResultSchema, value: navigateResult },
   { name: 'error code', schema: browser.BrowserErrorCodeSchema, value: 'not_running' },
 ];
@@ -307,6 +308,7 @@ describe('browser schemas', () => {
       { action: 'activate-page', pageId: docsPage.id },
       { action: 'close-page', pageId: docsPage.id },
       { action: 'resize', width: browser.BROWSER_MIN_WIDTH, height: browser.BROWSER_MIN_HEIGHT },
+      { action: 'resize', width: 390, height: 700, scale: 2 },
       { action: 'human-activity', kind: 'pointer' },
       { action: 'human-activity', kind: 'keyboard' },
       { action: 'human-activity', kind: 'paste' },
@@ -411,6 +413,11 @@ describe('browser schemas', () => {
         name: 'hello with another member',
         schema: browser.BrowserStreamHelloSchema,
         value: { viewer: 'a', page: 'p1' },
+      },
+      {
+        name: 'picture stopped with anything but its page',
+        schema: browser.BrowserStreamPictureStoppedSchema,
+        value: { pictureStopped: 'p1', title: 'Secret' },
       },
       { name: 'hello without a viewer', schema: browser.BrowserStreamHelloSchema, value: {} },
       { name: 'viewer id with a separator', schema: browser.BrowserViewerIdSchema, value: 'a/../b' },

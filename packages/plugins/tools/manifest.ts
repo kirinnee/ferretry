@@ -4,6 +4,7 @@ import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { MailboxPort } from '@ferretry/core-mailbox/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { LoginsToolRenewals } from '@ferretry/plugin-logins/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { RegistryParts } from '@ferretry/plugin-registry/contract';
 import { defineState } from '@ferretry/kernel/contract';
@@ -129,14 +130,6 @@ export default definePlugin({
         guard: {
           none: 'ask ids and tool, project and ferret names; never the words of the ask or a secret value',
         },
-      }),
-      route('GET /v1/tools/sign-ins', {
-        minimum: 'operator',
-        caller: 'any',
-        capability: use,
-        noStore: true,
-        audit: READ,
-        guard: TEXT,
       }),
       route('GET /v1/tools/:tool/package', {
         minimum: 'operator',
@@ -344,7 +337,12 @@ export default definePlugin({
 
   hooks: {
     /** A tool's skill goes into every ferret of a project that installed it, the way Skills' own items reach one. */
-    takes: [{ hook: LaunchParts }, { hook: RegistryParts, key: 'tool' }],
+    takes: [
+      { hook: LaunchParts },
+      { hook: RegistryParts, key: 'tool' },
+      /** Logins' refresher asks for the installed tools and their time left here: Logins declares the slot, so it never reaches Tools (W1-20 part B). */
+      { hook: LoginsToolRenewals, key: 'tools' },
+    ],
   },
 
   permissions: {

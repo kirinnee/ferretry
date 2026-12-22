@@ -51,14 +51,16 @@ import {
 import {
   MAX_PASSWORD_HISTORY,
   MAX_USES,
+  ChangeUrlSchema,
   PasswordHistoryRecordSchema,
+  PendingChangeSummarySchema,
+  PendingPasswordRecordSchema,
   PasswordHistorySummarySchema,
   UseRecordSchema,
 } from './password-history.ts';
 import { sha256Hex } from './sha256.ts';
 import {
   AccountKindSchema,
-  DEFAULT_ACCOUNT_KIND,
   ExtraFieldInputSchema,
   ExtraFieldRecordSchema,
   ExtraFieldSummarySchema,
@@ -71,6 +73,7 @@ import {
   RecoveryCodesSummarySchema,
   RecoveryCodeValueSchema,
 } from './account-kinds.ts';
+import { SshKeyRecordSchema, SshKeySummarySchema } from './ssh-keys.ts';
 import { AccountOrganisingSchema, TagSchema, TagsInputSchema, MAX_TAGS } from './account-organise.ts';
 
 /**
@@ -376,17 +379,23 @@ const AccountRecordSchema = z.strictObject({
    * The account's 2FA keys, in the owner's order. A seed's seal is the key's own commit point.
    */
   factors: z.array(TwoFactorKeyRecordSchema).max(MAX_FACTORS_PER_ACCOUNT).optional(),
-  /** What the account is. Absent on an account written before kinds existed: it reads as a login until the upgrade writes it down. */
-  kind: AccountKindSchema.optional(),
+  /** What the account is. Every stored account names its kind. */
+  kind: AccountKindSchema,
   /** The owner's own labelled fields, plain or sealed. */
   extras: z.array(ExtraFieldRecordSchema).max(MAX_EXTRA_FIELDS).optional(),
   /** A recovery-code list: one seal each, crossed off (`usedAt`) when typed and never typed again. */
   recoveryCodes: z.array(RecoveryCodeRecordSchema).max(MAX_RECOVERY_CODES).optional(),
   note: NoteRecordSchema.optional(),
+  /** An SSH key account's key and servers (W3-3b); the private half is sealed, named by `ssh.seal`. */
+  ssh: SshKeyRecordSchema.optional(),
   /** Old passwords, oldest first, at most {@link MAX_PASSWORD_HISTORY}: sealed, and named here so a sweep keeps them. Absent: none. */
   history: z.array(PasswordHistoryRecordSchema).max(MAX_PASSWORD_HISTORY).optional(),
   /** The last {@link MAX_USES} times the password was typed: names and times only. Absent: none. */
   uses: z.array(UseRecordSchema).max(MAX_USES).optional(),
+  /** A new password typed at the site but not yet proven by a sign-in (W4-1b): sealed, and named here so a sweep keeps it. */
+  pendingPassword: PendingPasswordRecordSchema.optional(),
+  /** Where the site changes a password, when `/.well-known/change-password` is not there (W4-1b). */
+  changeUrl: ChangeUrlSchema.optional(),
   /** Tags, favourite and when it was archived (W3-1): how the owner keeps their list, never secret. */
   ...AccountOrganisingSchema.shape,
   /** Accounts the owner said are NOT one account ("these look like one account" → "Keep apart"), by key. */
@@ -406,14 +415,16 @@ export type AccountRecord = z.infer<typeof AccountRecordSchema>;
  */
 export function sealedNamesOf(
   account: Pick<AccountRecord, 'seals' | 'factors'> &
-    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history'>>,
+    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history' | 'pendingPassword' | 'ssh'>>,
 ): readonly string[] {
   return [
     ...(account.seals.password === undefined ? [] : [account.seals.password]),
     ...(account.history ?? []).map(old => old.seal),
+    ...(account.pendingPassword === undefined ? [] : [account.pendingPassword.seal]),
     ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),
     ...(account.recoveryCodes ?? []).map(code => code.seal),
     ...(account.note?.seal === undefined ? [] : [account.note.seal]),
+    ...(account.ssh === undefined ? [] : [account.ssh.seal]),
     ...(account.factors ?? []).flatMap(key => (key.kind === 'totp' && key.seal !== undefined ? [key.seal] : [])),
   ];
 }
@@ -470,6 +481,7 @@ const CLAIMED_WORDS = {
   EXTRA: 'extra field',
   CODE: 'recovery code',
   NOTE: 'note',
+  SSH: 'SSH key',
 } as const;
 
 /**
@@ -502,7 +514,7 @@ export function accountIndexProblems(document: {
     seal: string,
     handle: string,
     key: string,
-    field: 'PASSWORD' | 'TOTP' | 'EXTRA' | 'CODE' | 'NOTE',
+    field: 'PASSWORD' | 'TOTP' | 'EXTRA' | 'CODE' | 'NOTE' | 'SSH',
     path: AccountIndexPath,
   ) => {
     if (!seal.startsWith(`${key}_${field}_`))
@@ -520,6 +532,13 @@ export function accountIndexProblems(document: {
       claim(account.seals.password, handle, account.key, 'PASSWORD', ['accounts', handle, 'seals', 'password']);
     for (const [index, old] of (account.history ?? []).entries())
       claim(old.seal, handle, account.key, 'PASSWORD', ['accounts', handle, 'history', index]);
+    if (account.pendingPassword !== undefined)
+      claim(account.pendingPassword.seal, handle, account.key, 'PASSWORD', [
+        'accounts',
+        handle,
+        'pendingPassword',
+        'seal',
+      ]);
     for (const [index, field] of (account.extras ?? []).entries())
       if (field.seal !== undefined)
         claim(field.seal, handle, account.key, 'EXTRA', ['accounts', handle, 'extras', index]);
@@ -527,6 +546,7 @@ export function accountIndexProblems(document: {
       claim(code.seal, handle, account.key, 'CODE', ['accounts', handle, 'recoveryCodes', index]);
     if (account.note?.seal !== undefined)
       claim(account.note.seal, handle, account.key, 'NOTE', ['accounts', handle, 'note']);
+    if (account.ssh !== undefined) claim(account.ssh.seal, handle, account.key, 'SSH', ['accounts', handle, 'ssh']);
     const labels = new Set<string>();
     let seeds = 0;
     (account.factors ?? []).forEach((factor, index) => {
@@ -664,12 +684,18 @@ export const AccountSummarySchema = z.strictObject({
   /** OWNER VIEW ONLY: which secret fields exist. Never in a hint. A seed shows on its 2FA key (`automatic`). */
   fields: z.strictObject({ password: z.boolean() }),
   /** What the account is, and the kind-specific parts: a sealed value is only ever said to exist. */
-  kind: AccountKindSchema.default(DEFAULT_ACCOUNT_KIND),
+  kind: AccountKindSchema,
   extras: z.array(ExtraFieldSummarySchema).max(MAX_EXTRA_FIELDS).readonly().optional(),
   recoveryCodes: RecoveryCodesSummarySchema.optional(),
   note: NoteSummarySchema.optional(),
+  /** An SSH key account's public key and servers; the private key is only ever said to exist. */
+  ssh: SshKeySummarySchema.optional(),
   /** How many old passwords are kept and when the password last changed. OWNER VIEW ONLY. */
   history: PasswordHistorySummarySchema.optional(),
+  /** A change that started and has not been proven (W4-1b): when and where. OWNER VIEW ONLY. */
+  pendingChange: PendingChangeSummarySchema.optional(),
+  /** Where the site changes a password, as the owner recorded it (W4-1b). OWNER VIEW ONLY. */
+  changeUrl: ChangeUrlSchema.optional(),
   tags: z.array(TagSchema).max(MAX_TAGS).readonly().optional(),
   favourite: z.literal(true).optional(),
   /** Archived: hidden from ferrets (they read it as Never) and from the default list. */

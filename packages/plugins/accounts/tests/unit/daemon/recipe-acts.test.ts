@@ -19,6 +19,7 @@ const CODE = 'https://code.example';
 /** IDP_G holds a username and a password; NOPASS holds a username only. `consent` recorded for the IdP, when given. */
 function world(over: { recipeSteps?: RecipeStep[]; proposals?: unknown[]; nopass?: boolean } = {}): AccountList {
   const holder = (id: string, signIns: string[], username: string | undefined, password: boolean) => ({
+    kind: 'login',
     id,
     label: id,
     ...(username === undefined ? {} : { username }),

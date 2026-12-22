@@ -28,6 +28,9 @@ import { milliseconds, seconds } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import { type AccountId, type AccountKey, AccountKeySchema, recipeBinding } from '../contract/routes/index.ts';
 import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../contract/sign-in-tool.ts';
+
+/** Most password changes one ferret may ask for in an hour: each is a request on the owner's screen. */
+const PASSWORD_CHANGE_CALLS_PER_HOUR = 10;
 import type manifest from '../manifest.ts';
 import { FilePasteRuleStore, FileSignInRuleStore, kernelStateDocument } from './adapters/index.ts';
 import type { AccountsCore } from './accounts.ts';
@@ -62,17 +65,23 @@ import {
 import { VaultTerminalLooks } from './adapters/device-codes/terminal-looks.ts';
 import { DeviceCodeService } from './lib/device-codes/service.ts';
 import { JustInTimeGrants } from './lib/just-in-time/service.ts';
+import { buildRegistryRun } from './features/registry-run/index.ts';
 import { signInGrantRoutes } from './lib/runtime/mounts/sign-in-grants.ts';
 import { routeHandlers } from './lib/http/routes.ts';
 import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
 import { AsksSignInStopNotifier } from './adapters/sign-in-stop/notifier.ts';
 import { signInStopRoutes } from './lib/runtime/mounts/sign-in-stops.ts';
 import { SignInStops } from './lib/sign-in-stop/service.ts';
+import { PasswordChanges } from './lib/change-password/service.ts';
+import { changePasswordToolHandler } from './lib/change-password/tool.ts';
+import { passwordChangeRoutes } from './lib/runtime/mounts/password-changes.ts';
+import type { PasswordChangeId } from '../contract/routes/index.ts';
 import type { SignInStopId } from '../contract/routes/index.ts';
 import {
   DeviceCodeAsksAdapter,
   JustInTimeGrantAsksAdapter,
   PhoneApprovalAsksAdapter,
+  PasswordChangeAsksAdapter,
   SignInStopAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
@@ -298,6 +307,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       rules.sweep();
       justInTime.sweep();
       await stops.sweep().catch(() => undefined);
+      await passwordChanges.sweep().catch(() => undefined);
       await rules.sweepRules().catch(() => undefined);
     },
   });
@@ -371,6 +381,45 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       });
     },
   });
+  // CHANGE A PASSWORD (W4-1b): the owner's one yes, then the machine's own window. A ferret can only ask (the tool); the values reach
+  // Browsers only as closures that type once, and the account keeps the old password current until a fresh sign-in proves the new.
+  const passwordChanges = new PasswordChanges({
+    asks: new PasswordChangeAsksAdapter(asks, ctx.needs.asks),
+    notifier: new AsksSignInStopNotifier(ctx.needs.asks),
+    accounts: {
+      listing: async () => await accounts.keyedList(),
+      beginPending: async (id, host, value, key, hold) => await accounts.beginPending(id, host, value, key, hold),
+      promotePending: async (id, seal) => await accounts.promotePending(id, seal),
+      releasePending: (id, seal) => accounts.releasePending(id, seal),
+    },
+    switchOf: core.switchOf,
+    values: {
+      password: async (id, which) => await core.vault?.passwordFor(id, which),
+      username: async id => await core.vault?.usernameFor(id),
+    },
+    browsers: () => ctx.uses.browsers.current()?.signIn,
+    profileOf: async ferret => await homeProfileOfFerret(ctx.uses.board, ctx.uses.projects, ferret),
+    stopped: async ask => await stops.raise(ask),
+    audit: async event =>
+      await audit.record({
+        event: 'secrets.changed',
+        actor: { kind: 'host' },
+        cause: 'daemon',
+        subject: event.account,
+        outcome: event.outcome === 'changed' ? 'succeeded' : event.outcome === 'declined' ? 'refused' : 'failed',
+        detail: { change: 'password', host: event.host, result: event.outcome },
+      }),
+    cap: new CallCap(PASSWORD_CHANGE_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => kernel.clock.nowMs()),
+    nowMs: () => kernel.clock.nowMs(),
+    ids: () => `pc_${randomUUID().replaceAll('-', '').slice(0, 24)}` as PasswordChangeId,
+  });
+  kernel.jobs.add({
+    id: 'accounts.password-change-orphans',
+    schedule: { onceAfterStart: true },
+    run: async () => passwordChanges.closeOrphans(),
+  });
+  // `fy account run npm|docker` (W3-3a): a registry token from an api-key account, in that one program.
+  const registryRun = buildRegistryRun(ctx, core, justInTime, rules, audit, async () => await accounts.list());
   const half = halfB({
     rules,
     prepareAuto: core.prepareAuto,
@@ -381,7 +430,10 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     secureCopyHook,
     secureCopyTools: tools,
     proposalTools: proposalTools({ recipes, redact, links: core.links }),
-    signInTools: { sign_in: signInToolHandler(signIn, redact) },
+    signInTools: {
+      sign_in: signInToolHandler(signIn, redact),
+      change_password: changePasswordToolHandler(passwordChanges, redact),
+    },
     sessionEnded: ferret => {
       signInCap.drop(ferret);
       copies.drop(ferret);
@@ -389,6 +441,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       // Its just-in-time grants end with it (W1-8); a card that cannot be closed now is swept as source-gone later.
       void justInTime.ferretEnded(ferret).catch(() => undefined);
       void stops.ferretEnded(ferret).catch(() => undefined);
+      void passwordChanges.ferretEnded(ferret).catch(() => undefined);
     },
     pasteRules,
     pasteRuleStages,
@@ -401,7 +454,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     ...half,
     routes: {
       ...half.routes,
-      ...routeHandlers([...signInGrantRoutes(justInTime, core.signInApproval), ...signInStopRoutes(stops)]),
+      ...routeHandlers([
+        ...signInGrantRoutes(justInTime, core.signInApproval),
+        ...signInStopRoutes(stops),
+        ...passwordChangeRoutes(passwordChanges, accounts),
+        ...registryRun.routes,
+      ]),
     },
     recipes,
     grants,
@@ -412,6 +470,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
           inputCardOpen: id => ctx.needs.vault.inputOpen?.(id as FerretId),
           phoneApprovalOpen: id => phone.hasOpen(id),
           signInStopOpen: id => stops.hasOpen(id),
+          passwordChangeOpen: id => passwordChanges.hasOpen(id),
           heldSecrets: id => copies.heldCount(id),
         },
         ferret,

@@ -8,6 +8,7 @@ import type { SpeakerPort } from '../../../app/lib/voice-chat/ports.ts';
 import { RECONNECT_ATTEMPTS, RECONNECTING_SENTENCE } from '../../../app/lib/voice-mode/turn-loss.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { pageClock } from '../../support/app/page-clock.ts';
 import { replyUnit } from '../../support/app/stream-wire.ts';
 
 /**
@@ -92,7 +93,7 @@ const machine = (speech: 'ready' | 'not_installed' | 'unreachable' = 'ready') =>
   };
 };
 
-const wait = (ms: number): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, ms)));
+const { wait } = pageClock();
 const until = async (condition: () => boolean, what: string): Promise<void> => {
   for (let tries = 0; tries < 200; tries += 1) {
     if (condition()) return;

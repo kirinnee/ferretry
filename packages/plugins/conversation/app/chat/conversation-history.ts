@@ -22,9 +22,11 @@ export interface ConversationAround extends ConversationPage {
   readonly last: string;
   readonly above: 'more' | 'head';
 }
+/** Where `around` is aimed: one record by its id (a search hit), or the line of a transcript file that starts at a byte. */
+export type ConversationPlace = { readonly recordId: string } | { readonly identity: string; readonly offset: number };
 interface HistoryDeps {
   readonly page: (query: ConversationQuery, press?: ReadPress) => Promise<ConversationPage>;
-  readonly around?: (identity: string, offset: number) => Promise<ConversationAround>;
+  readonly around?: (place: ConversationPlace) => Promise<ConversationAround>;
 }
 interface ConversationHoleState {
   readonly loading: boolean;
@@ -119,6 +121,14 @@ export class ConversationHistory {
         (object.version !== undefined && this.#epoch !== undefined && object.version.epoch !== this.#epoch))
     )
       this.#reset();
+    // Asked again while it is gone (`GONE_RETRY_MS`): the notice and the older rows read meanwhile stay until there is an answer.
+    if (
+      this.#view.status === 'gone' &&
+      previous?.generation === object.generation &&
+      object.value === undefined &&
+      (object.status === 'loading' || object.status === 'gone')
+    )
+      return;
     this.#epoch = object.version?.epoch ?? this.#epoch;
     const reconnected = previous?.status !== 'live' && object.status === 'live';
     if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
@@ -289,13 +299,20 @@ export class ConversationHistory {
     return this.#pending;
   };
 
-  async reach(offset: number, identity: string): Promise<boolean> {
+  /**
+   * Brings the rows around `place` into the chat through the same merge as every other piece (`#insert`, the epoch check, the
+   * cursor move), so the rows it loaded stay when the live window moves on. `false`: the place cannot be reached.
+   */
+  async reach(place: ConversationPlace): Promise<boolean> {
     if (this.#stopped) return false;
-    const matches = (row: ChatLogRow): boolean => row.source?.identity === identity && row.source.offset === offset;
+    const matches = (row: ChatLogRow): boolean =>
+      'recordId' in place
+        ? row.id === place.recordId
+        : row.source?.identity === place.identity && row.source.offset === place.offset;
     if (this.#view.rows.some(matches)) return true;
     if (this.deps.around === undefined) return false;
     const generation = this.#generation;
-    const page = await this.deps.around(identity, offset);
+    const page = await this.deps.around(place);
     if (this.#stopped || generation !== this.#generation || !page.rows.some(matches)) return false;
     if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch) return false;
     const before = this.#view.rows[0];

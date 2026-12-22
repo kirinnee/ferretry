@@ -12,6 +12,29 @@ export interface AutoResumeReport {
   readonly skipped: readonly { readonly sessionId: string; readonly reason: string }[];
 }
 
+/** From `at` on, a ferret spends `login` (`undefined`: the sign-in cannot be established from what was recorded). */
+export interface FerretLoginChange {
+  readonly at: Instant;
+  readonly login: string | undefined;
+}
+
+/**
+ * WHICH SIGN-IN A FERRET SPENT, over time, read from the launches its record keeps (written by the write that publishes each launch): the login it started on
+ * (`undefined`: not established) and each time it changed to another, oldest first. LOGIN ids only (never a runtime name, which may share a login or differ from it), and
+ * an entry that stays on the same login is not a change. Ids and instants: no value, no path.
+ */
+export interface FerretLoginTimeline {
+  readonly first: string | undefined;
+  readonly changes: readonly FerretLoginChange[];
+  /**
+   * How many separate conversations (transcripts) the launches name. More than one means the ferret's current transcript
+   * does not hold what it spent before a fresh conversation, so a reader of that transcript is reading only part of it.
+   */
+  readonly transcripts: number;
+  /** How many launches have succeeded, every one (a same-login resume included): the generation a cached figure is read under. */
+  readonly launches: number;
+}
+
 /**
  * What a ferret's own documents say about it that the insights index needs and its transcript cannot give (today's
  * `createAnalyticsCandidateSource`): the model the operator SELECTED (never the one the harness observed, which is
@@ -85,6 +108,14 @@ export interface InsightsApi {
    */
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
   /**
+   * Which sign-in the ferret spent over time (see {@link FerretLoginTimeline}), from the logins each launch and move
+   * recorded in its session document, so a reader can say which login a request ran on. No changes is a ferret that stayed
+   * on one login; history written before logins were recorded is an unestablished (`undefined`) login, never a runtime
+   * name. `undefined` means PARTIAL — the ferret is unknown or its document cannot be read — and is never read as "never
+   * moved". Optional, so it is additive: a Ferrets that keeps none reads as no attribution.
+   */
+  loginTimeline?(ferret: FerretId): Promise<FerretLoginTimeline | undefined>;
+  /**
    * What a ferret spent, turn by turn, read through ITS harness (`Harness.usage`; Ferrets owns which harness a ferret
    * runs, so Usage never reaches one). Token counts only, never transcript text. `undefined` means PARTIAL: the ferret is
    * unknown, its harness is off, or the reader threw. It is never counted as zero; an empty list is a ferret that spent
@@ -96,4 +127,18 @@ export interface InsightsApi {
    * their state now (see {@link FerretPaneLimit}). A reader that wants them by login aggregates them (Usage owns that).
    */
   paneLimits?(): Promise<readonly FerretPaneLimit[]>;
+  /**
+   * Additive (Usage reads it): the ids of the ferrets the archive took out of the live list and a purge has not removed
+   * (docs/session-archive.md), the one archived last first, from the lineage index IN MEMORY: no disk walk, one sort of the ids.
+   * `undefined` when the index is not known yet (still loading, or it could not be read): that is never an empty archive, so a
+   * reader must decide nothing about a session it cannot find in the live list. A Ferrets that keeps none reads as no archive.
+   */
+  archivedFerrets?(): readonly FerretId[] | undefined;
+  /**
+   * Additive (Usage reads it): of these ferrets, the ones whose folder is REALLY gone — a purge that finished, or an id this
+   * machine holds no record of at all. A ferret the index knows and has not purged is not in the answer, whatever its record says
+   * (a record that could not be loaded at boot is still a folder on disk). `undefined` is "no answer" (the index is not read yet):
+   * a reader keeps what it holds. Only ids a reader is about to forget are asked, so the read is bounded by that list.
+   */
+  foldersGone?(ferrets: readonly FerretId[]): Promise<readonly FerretId[] | undefined>;
 }

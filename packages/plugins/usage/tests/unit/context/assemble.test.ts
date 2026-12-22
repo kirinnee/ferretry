@@ -72,6 +72,23 @@ describe('assembling the Context answer', () => {
     expect(answer.estimatedFields).toContain('tools[].returned');
   });
 
+  test('answers commands: the groups that ran, and with the rest they add up to the input cost the page shows', () => {
+    const { parts } = lead().fold.totals;
+    const input = parts.cached + parts.rebuilt + parts.fresh;
+    expect(input).toBeGreaterThan(0);
+    expect(answer.commands.inputUsdMicros).toBe(input);
+    expect(answer.commands.rows.map(row => row.group).sort()).toEqual(['mcp', 'read']);
+    const explained = answer.commands.rows.reduce((sum, row) => sum + (row.usdFirst ?? 0) + (row.usdCarried ?? 0), 0);
+    expect(explained + answer.commands.otherInputUsdMicros).toBe(input);
+    expect(answer.estimatedFields).toContain('commands.rows[].usdFirst');
+  });
+
+  test('a ferret not read to its end makes its commands a floor and says why', () => {
+    const cut = lead();
+    const partial = assemble([{ ...cut, member: { ...cut.member, status: 'partial', note: 'Not read to its end.' } }]);
+    expect(partial.commands.partial).toEqual({ why: 'Not read to its end.' });
+  });
+
   test('totals what was billed, what the cache served and what it cost', () => {
     expect(answer.kpis).toMatchObject({
       ferrets: 1,

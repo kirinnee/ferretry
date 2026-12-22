@@ -27,6 +27,7 @@ import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
+  RECORD_ID_MAX,
   RECORD_IDENTITY,
   RecordFieldsSchema,
   type RecordFields,
@@ -48,7 +49,7 @@ const KINDS = [
 
 const FerretNameSchema = z.string().min(1).max(64);
 export const WireRecordSchema = z.object({
-  recordId: z.string().min(1).max(512),
+  recordId: z.string().min(1).max(RECORD_ID_MAX),
   epoch: count,
   seq: count,
   kind: z.enum(KINDS),
@@ -78,13 +79,16 @@ export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, a
 export const PageSchema = z.object({
   ferretId: FerretNameSchema,
   before: z
-    .union([z.strictObject({ epoch: count, seq: count }), z.strictObject({ recordId: z.string().min(1).max(512) })])
+    .union([
+      z.strictObject({ epoch: count, seq: count }),
+      z.strictObject({ recordId: z.string().min(1).max(RECORD_ID_MAX) }),
+    ])
     .nullable(),
   max: z.number().int().min(1).max(50),
 });
 const CursorSchema = z.union([
   z.strictObject({ epoch: count, seq: count }),
-  z.strictObject({ recordId: z.string().min(1).max(512) }),
+  z.strictObject({ recordId: z.string().min(1).max(RECORD_ID_MAX) }),
 ]);
 /** The rows after a version or a record id: 1 to 50 of them. */
 export const AfterSchema = z.object({
@@ -92,15 +96,39 @@ export const AfterSchema = z.object({
   after: CursorSchema,
   max: z.number().int().min(1).max(50),
 });
-/** The line of a transcript file that STARTS at `offset`; `identity` is the file's (16 hex), never a path. */
-export const AroundSchema = z.object({
+/**
+ * The rows around a place: the line of a transcript file that STARTS at `offset` (`identity` is the file's, 16 hex, never a path), or
+ * one record by its id (a search hit). Exactly one of the two; a body that names both is refused.
+ */
+const AroundCounts = { before: z.number().int().min(1).max(25), after: z.number().int().min(0).max(25) };
+export const AroundSchema = z.union([
+  z.strictObject({
+    ferretId: FerretNameSchema,
+    identity: z.string().regex(/^[0-9a-f]{16}$/u),
+    offset: count,
+    ...AroundCounts,
+  }),
+  z.strictObject({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512), ...AroundCounts }),
+]);
+/** The most characters a search asks for: the chat's own bound. */
+export const SEARCH_TEXT_MAX = 200;
+/**
+ * One bounded look through a ferret's log for rows that may hold `query`: the kinds that may answer, and where to start (`before`: the
+ * version a look ended at; `null`: the newest row).
+ */
+export const SearchSchema = z.object({
   ferretId: FerretNameSchema,
-  identity: z.string().regex(/^[0-9a-f]{16}$/u),
-  offset: count,
-  before: z.number().int().min(1).max(25),
-  after: z.number().int().min(0).max(25),
+  query: z.string().min(1).max(SEARCH_TEXT_MAX),
+  kinds: z
+    .array(z.enum(['user', 'assistant-text', 'tool-call', 'tool-result']))
+    .min(1)
+    .max(4),
+  before: z.strictObject({ epoch: count, seq: count }).nullable(),
 });
-export const RecordRequestSchema = z.object({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512) });
+export const RecordRequestSchema = z.object({
+  ferretId: FerretNameSchema,
+  recordId: z.string().min(1).max(RECORD_ID_MAX),
+});
 /** The longest masked screen a look may carry: the live readout's status window is 4,096 characters; this leaves room and no more. */
 export const LOOK_TEXT_MAX = 16 * 1024;
 /** A look older than this when the host gets it is refused: the next one is newer, and an old one must not wait ahead of a file read. */
@@ -176,6 +204,12 @@ export type AroundWire = {
   readonly above: 'more' | 'head';
   readonly head: HeadWire | null;
 };
+/** The rows of one look, NEWEST first, that may hold the words; `more`: where the next look starts (`null`: the log's start). */
+export type SearchWire = {
+  readonly records: WireRecord[];
+  readonly more: HeadWire | null;
+  readonly scanned: number;
+};
 /** One record whole, or `null` when that id was never stored. A cut text says so in the record's own `clipped`. */
 export type RecordWire = { readonly record: WireRecord | null };
 export type RegistersWire = { readonly ferretId: string; readonly registers: string };
@@ -250,6 +284,11 @@ export interface TailsApi extends BusApi {
     readonly 'tails.around': {
       readonly request: z.infer<typeof AroundSchema>;
       readonly response: AroundWire;
+      readonly effect: 'none';
+    };
+    readonly 'tails.search': {
+      readonly request: z.infer<typeof SearchSchema>;
+      readonly response: SearchWire;
       readonly effect: 'none';
     };
     readonly 'tails.record': {

@@ -23,6 +23,7 @@ import {
   BrowserMouseButtonSchema,
   BrowserReadModeSchema,
   BrowserRefSchema,
+  BrowserScaleSchema,
   BrowserScreenshotFormatSchema,
   refineBrowserRead,
   refineBrowserScreenshot,
@@ -115,6 +116,7 @@ export type BrowserActivity = z.infer<typeof BrowserActivitySchema>;
 export const BrowserViewportSchema = z.object({
   width: z.number().int().min(BROWSER_MIN_WIDTH).max(BROWSER_MAX_WIDTH),
   height: z.number().int().min(BROWSER_MIN_HEIGHT).max(BROWSER_MAX_HEIGHT),
+  scale: BrowserScaleSchema.optional(),
 });
 export type BrowserViewport = z.infer<typeof BrowserViewportSchema>;
 
@@ -123,6 +125,8 @@ export const BrowserScreencastFrameSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   pageId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH),
+  /** The scale the pixels were drawn at (absent = 1): `width` and `height` stay in CSS pixels. */
+  scale: BrowserScaleSchema.optional(),
 });
 export type BrowserScreencastFrame = z.infer<typeof BrowserScreencastFrameSchema>;
 
@@ -163,6 +167,14 @@ export const BrowserLastActorSchema = z.object({
 });
 export type BrowserLastActor = z.infer<typeof BrowserLastActorSchema>;
 
+/** The most bytes of a page's tab icon, before base64. */
+export const BROWSER_MAX_FAVICON_BYTES = 8192;
+/** The longest a page's icon `data:` URL may be on the wire: its image, base64, and the prefix. */
+export const BROWSER_MAX_FAVICON_URL_CHARS =
+  'data:image/x-icon;base64,'.length + Math.ceil(BROWSER_MAX_FAVICON_BYTES / 3) * 4;
+/** The only shape an icon URL may have: a raster image type and base64, so it can never carry markup or a script. */
+const BROWSER_FAVICON_URL_PATTERN = /^data:image\/(?:png|x-icon|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
 export const BrowserPageSummarySchema = z.object({
   id: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH),
   url: z.url(),
@@ -183,6 +195,18 @@ export const BrowserPageSummarySchema = z.object({
   identity: BrowserIdentityKeySchema.optional(),
   /** The page appears to be asking the person to prove they are human. Absent when nothing was seen. */
   challenge: BrowserChallengeSchema.optional(),
+  /**
+   * The page's own tab icon as a `data:` URL the worker read from the page and checked byte by byte: PNG, ICO, JPEG or WebP,
+   * at most 8 KiB, at most 256 px a side. It is never an SVG: a page's SVG icon reaches here only as a 32 px PNG the worker drew
+   * from it. The pattern is the second lock: the viewer draws it in an `<img>`.
+   * Shown to a person only: it is removed from everything a ferret reads, and a sealed value's cover is applied to what a ferret
+   * is shown (its page is reduced to its origin and a withheld title), so a covered page's icon never reaches a ferret either.
+   * A person's own view of a covered page is whole, exactly as the secure-copy design leaves every owner view. An icon the
+   * answer's redaction would alter is left out of the answer rather than passed on changed.
+   */
+  favicon: z.string().max(BROWSER_MAX_FAVICON_URL_CHARS).regex(BROWSER_FAVICON_URL_PATTERN).optional(),
+  /** Why the page has no icon here: it names none, it is too large, it is not a drawable type, or it could not be read. */
+  faviconWhy: z.enum(['none', 'too-large', 'unsupported', 'unavailable']).optional(),
   /**
    * The session the page belongs to, and that session's display name — what a reader groups pages by
    * ("Hadi's browser": every page one agent opened, together). Each page has its own window; the
@@ -441,6 +465,7 @@ export const BrowserActionSchema = z.discriminatedUnion('action', [
     action: z.literal('resize'),
     width: z.number().int().min(BROWSER_MIN_WIDTH).max(BROWSER_MAX_WIDTH),
     height: z.number().int().min(BROWSER_MIN_HEIGHT).max(BROWSER_MAX_HEIGHT),
+    scale: BrowserScaleSchema.optional(),
   }),
   z.strictObject({ action: z.literal('human-activity'), kind: z.enum(['pointer', 'keyboard', 'paste']) }),
 ]);
@@ -463,9 +488,18 @@ export const BrowserViewerIdSchema = z
   .max(BROWSER_MAX_VIEWER_ID_LENGTH)
   .regex(/^[A-Za-z0-9_-]+$/u);
 
-/** The one text frame the daemon sends down a display stream: who this stream is, for the calls that name its screen. */
+/** One of the two text frames the daemon sends down a display stream: who this stream is, for the calls that name its screen. */
 export const BrowserStreamHelloSchema = z.object({ viewer: BrowserViewerIdSchema }).strict();
 export type BrowserStreamHello = z.infer<typeof BrowserStreamHelloSchema>;
+
+/**
+ * The other text frame: this page's live picture stopped and is not asked for again by itself. The last picture is old from here on, until
+ * the next one arrives (that is the only thing that ends it) — a resize of the page asks for it again. The page and the fact, nothing else.
+ */
+export const BrowserStreamPictureStoppedSchema = z
+  .object({ pictureStopped: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH) })
+  .strict();
+export type BrowserStreamPictureStopped = z.infer<typeof BrowserStreamPictureStoppedSchema>;
 
 const BrowserResultPageSchema = BrowserPageSnapshotSchema.safeExtend({
   actedPageId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH).optional(),

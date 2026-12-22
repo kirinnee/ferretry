@@ -23,6 +23,7 @@ test('detach joins a timed-out ingest checkpoint before a new attachment can rep
   let first = true;
   const rig: ReturnType<typeof tailRig> = tailRig({
     writer: {
+      head: id => rig.writer.head(id),
       ensureFormat: id => rig.writer.ensureFormat(id),
       append: (entry, group) => rig.writer.append(entry, group),
       checkpoint: async saved => {
@@ -77,6 +78,7 @@ test('a database request deadline ends a timed-out ingest and releases detach wi
   let first = true;
   const rig: ReturnType<typeof tailRig> = tailRig({
     writer: {
+      head: id => rig.writer.head(id),
       ensureFormat: id => rig.writer.ensureFormat(id),
       append: (entry, group) => rig.writer.append(entry, group),
       checkpoint: async saved => {
@@ -122,6 +124,7 @@ test('a refused selection followed by detach leaves no old checkpoint timer or l
   let fail = true;
   const rig: ReturnType<typeof tailRig> = tailRig({
     writer: {
+      head: id => rig.writer.head(id),
       ensureFormat: id => rig.writer.ensureFormat(id),
       append: (entry, group) => rig.writer.append(entry, group),
       checkpoint: saved => {
@@ -165,6 +168,7 @@ test('detach joins a coalesced checkpoint already waiting for its database retry
   const rig = tailRig({
     translators: () => metadataTranslator,
     writer: {
+      head: id => writer.head(id),
       ensureFormat: id => writer.ensureFormat(id),
       append: (entry, group) => writer.append(entry, group),
       checkpoint: saved => writer.checkpoint(saved),
@@ -177,6 +181,7 @@ test('detach joins a coalesced checkpoint already waiting for its database retry
   writer = createTailLogWriter({
     clock: rig.time,
     db: {
+      read: rig.db.read,
       mutate: mutation => {
         if (fail && !timedOut) {
           timedOut = true;
@@ -226,6 +231,7 @@ test('progress made while a timer save is under way is saved before detach answe
     files,
     translators: () => metadataTranslator,
     writer: {
+      head: id => rig.writer.head(id),
       ensureFormat: id => rig.writer.ensureFormat(id),
       append: (entry, group) => rig.writer.append(entry, group),
       checkpoint: async saved => {

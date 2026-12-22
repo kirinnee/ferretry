@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mount } from '@ferretry/app/testing';
 import { ProxyTab } from '../../../app/features/proxy-tab.tsx';
 import { editedProxiesText, routeWords, secretNamesFor } from '../../../app/lib/proxies-config.ts';
+import { pageClock } from '../support/page-clock.ts';
 import { click, recordingClient, settle, typeInto } from './support.tsx';
 
 /** A secret reference as a file spells it. */
@@ -18,7 +19,7 @@ const poolOf = (names: readonly string[], broken: readonly string[] = []) =>
     signsIn: broken.includes(name),
     usable: !broken.includes(name),
     ...(broken.includes(name)
-      ? { problem: `the secret PROXY_${name.toUpperCase()}_PASS is not stored (fy secret set)` }
+      ? { problem: `the secret PROXY_POOL_${name.toUpperCase()}_PASS is not stored (fy secret set)` }
       : {}),
   }));
 
@@ -29,26 +30,35 @@ interface Script {
   readonly put?: unknown;
   readonly pending?: readonly string[];
   readonly secretFails?: boolean;
+  /** The daemon refuses because a secret of that name is already stored (a proxy added again under its old name). */
+  readonly secretExists?: boolean;
   readonly staleOnce?: boolean;
   readonly browserText?: string;
 }
 
-const tab = async (script: Script = {}) => {
+const tab = async (script: Script = {}, confirmPollMs?: number) => {
   let state: 'ok' | 'pending' = 'ok';
+  /** The owner confirmed the held add: the proxy is in the pool now. */
+  let confirmed = false;
+  let filed = false;
   let etag = 'e1';
+  let text = YAML;
   let staled = false;
   const recorded = recordingClient((route, init) => {
     if (route === 'GET /v1/proxies')
       return {
         machine: { via: script.via ?? 'off', onDown: script.onDown ?? 'stop', scope: ['ferrets'] },
-        pool: script.pool ?? poolOf(['eu1']),
+        pool:
+          confirmed || filed
+            ? poolOf(['eu1', 'us1']).map(one => (one.name === 'us1' ? { ...one, signsIn: true } : one))
+            : (script.pool ?? poolOf(['eu1'])),
       };
     if (route === 'GET /v1/config/file') {
       const path = (init as { query: { path: string } }).query.path;
       return {
         path,
         exists: true,
-        text: path === 'browsers.yaml' ? (script.browserText ?? '') : YAML,
+        text: path === 'browsers.yaml' ? (script.browserText ?? '') : text,
         etag,
         state,
       };
@@ -60,21 +70,51 @@ const tab = async (script: Script = {}) => {
         etag = 'e1+'; // another editor wrote first
       }
       if (sent !== etag) return new Error('the proxy file changed since it was read');
+      text = (init as { body: { text: string } }).body.text;
       etag = `${etag}+`; // a write, held or not, changes the file on disk
       if (script.put !== undefined && (script.put as { outcome: string }).outcome === 'pending') state = 'pending';
-      return script.put ?? { path: 'proxies.yaml', etag: 'e2', outcome: 'applied' };
+      if (script.put instanceof Error) return script.put;
+      return {
+        path: 'proxies.yaml',
+        outcome: (script.put as { outcome?: string } | undefined)?.outcome ?? 'applied',
+        etag,
+      };
     }
     if (route === 'GET /v1/config/status')
       return { pending: [{ path: 'proxies.yaml', etag: 'e', changes: script.pending ?? [] }] };
     if (route === 'GET /v1/grants') return OPEN;
-    if (route === 'POST /v1/secrets')
-      return script.secretFails === true ? new Error('The secret store is locked.') : { ok: true };
-    if (route === 'DELETE /v1/secrets/:name') return { ok: true };
+    if (route === 'POST /v1/proxies/:name/sign-in') {
+      if (script.secretFails === true) return new Error('The secret store is locked.');
+      if (script.secretExists === true)
+        return Object.assign(
+          new Error('A secret for this proxy is already stored. This page never replaces an existing secret.'),
+          {
+            status: 409,
+            code: 'secret_exists',
+          },
+        );
+      filed = true;
+      return { filed: true };
+    }
     return new Error(`no route ${route}`);
   });
-  const view = await mount(<ProxyTab client={recorded.client} />);
+  const view = await mount(
+    <ProxyTab client={recorded.client} {...(confirmPollMs === undefined ? {} : { confirmPollMs })} />,
+  );
   await settle();
-  return { ...recorded, view };
+  return {
+    ...recorded,
+    view,
+    /** The owner confirms the held add somewhere else: the pool has the proxy and nothing waits. */
+    confirm: () => {
+      confirmed = true;
+      state = 'ok';
+    },
+    /** The owner declines it: nothing waits and the pool is as it was. */
+    decline: () => {
+      state = 'ok';
+    },
+  };
 };
 
 const q = (root: HTMLElement, selector: string): HTMLElement | null => root.querySelector(selector);
@@ -92,7 +132,7 @@ describe('Settings › Proxy', () => {
       'socks5://eu1.example:1080 · no sign-in',
     );
     expect(q(view.container, '[data-proxy-row="us1"]')?.textContent).toContain('signs in');
-    expect(q(view.container, '[data-proxy-problem]')?.textContent).toContain('PROXY_US1_PASS is not stored');
+    expect(q(view.container, '[data-proxy-problem]')?.textContent).toContain('PROXY_POOL_US1_PASS is not stored');
     await view.unmount();
   });
 
@@ -180,19 +220,19 @@ describe('Settings › Proxy', () => {
     await view.unmount();
   });
 
-  it('files the sign-in in the secret store, writes only references, and the typed value never lands in the page', async () => {
+  it('hands the sign-in to the daemon, writes only references, and the typed value never lands in the page', async () => {
     const { calls, view } = await tab();
     await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
     await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
     await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
-    const filed = calls
-      .filter(call => call.route === 'POST /v1/secrets')
-      .map(call => (call.body as { name: string }).name);
-    expect(filed).toEqual(['PROXY_US1_USER', 'PROXY_US1_PASS']);
+    const filed = calls.filter(call => call.route === 'POST /v1/proxies/:name/sign-in');
+    expect(filed.map(call => call.params?.name)).toEqual(['us1']);
+    expect(filed[0]?.body).toMatchObject({ username: 'planted-user-name-value', password: PLANTED });
+    expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
     const text = lastPut(calls);
-    expect(text).toContain('password: ${secret:PROXY_US1_PASS}');
+    expect(text).toContain('password: ${secret:PROXY_POOL_US1_PASS}');
     expect(text).not.toContain(PLANTED);
     expect(view.container.innerHTML).not.toContain(PLANTED);
     expect(view.container.innerHTML).not.toContain('planted-user-name-value');
@@ -208,23 +248,70 @@ describe('Settings › Proxy', () => {
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
     expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain('held by another edit');
-    expect(calls.filter(call => call.route.includes('/v1/secrets')).length).toBe(0);
+    expect(calls.filter(call => call.route.includes('sign-in')).length).toBe(0);
     expect(view.container.innerHTML).not.toContain(PLANTED);
     await view.unmount();
   });
 
-  it('a held add writes the file first, then files the sign-in as before (the owner confirms the entry, not the secret)', async () => {
-    const { calls, view } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } });
+  const typeProxy = async (view: { container: HTMLElement }): Promise<void> => {
     await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
     await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
     await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
-    const order = calls
-      .filter(call => call.route === 'PUT /v1/config/file' || call.route === 'POST /v1/secrets')
-      .map(call => call.route);
-    expect(order).toEqual(['PUT /v1/config/file', 'POST /v1/secrets', 'POST /v1/secrets']);
+  };
+  it('an immediately approved sign-in refreshes its row after filing', async () => {
+    // Arrange
+    const { view } = await tab();
+    // Act
+    await typeProxy(view);
+    // Assert
+    expect(q(view.container, '[data-proxy-row="us1"]')?.textContent).toContain('signs in');
+    expect(q(view.container, '[data-proxy-finish="us1"]')).toBeNull();
+    await view.unmount();
+  });
+
+  const signIns = (calls: readonly { route: string }[]) =>
+    calls.filter(call => call.route === 'POST /v1/proxies/:name/sign-in').length;
+  // The page's timers run on a hand-moved clock: the held add's wait costs no real time.
+  const clock = pageClock();
+  const wait = async (ms: number): Promise<void> => {
+    await clock.wait(ms);
+    await settle();
+  };
+
+  it('a held add files nothing until the owner confirms it, then files the sign-in once', async () => {
+    const { calls, view, confirm } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } }, 10);
+    await typeProxy(view);
+    expect(q(view.container, '[data-setup-note="proxy-add-waiting"]')?.textContent).toContain('Keep this page open');
+    await wait(60);
+    expect(signIns(calls)).toBe(0);
+    confirm();
+    await wait(60);
+    expect(signIns(calls)).toBe(1);
+    expect(q(view.container, '[data-setup-note="proxy-add-waiting"]')).toBeNull();
     expect(view.container.innerHTML).not.toContain(PLANTED);
+    await view.unmount();
+  });
+
+  it('a held add the owner declines files nothing and says so', async () => {
+    const { calls, view, decline } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } }, 10);
+    await typeProxy(view);
+    decline();
+    await wait(60);
+    expect(signIns(calls)).toBe(0);
+    expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain('was not confirmed');
+    expect((q(view.container, '[data-proxy-pass]') as HTMLInputElement | null)?.value ?? '').toBe('');
+    await view.unmount();
+  });
+
+  it('discarding a held add stops the wait and files nothing', async () => {
+    const { calls, view, confirm } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } }, 10);
+    await typeProxy(view);
+    await click(q(view.container, '[data-proxy-add-discard]'), 'Discard');
+    confirm();
+    await wait(60);
+    expect(signIns(calls)).toBe(0);
     await view.unmount();
   });
 
@@ -238,6 +325,23 @@ describe('Settings › Proxy', () => {
     expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain(
       'did not save: The secret store is locked.',
     );
+    expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain(
+      'Enter it again on the approved row.',
+    );
+    await view.unmount();
+  });
+
+  it('says to change it in Secrets when a secret of that name is already stored', async () => {
+    const { view } = await tab({ secretExists: true });
+    await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
+    await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
+    await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
+    await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
+    await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
+    const note = q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent ?? '';
+    expect(note).toContain('already stored.');
+    expect(note).toContain('Change it in Secrets.');
+    expect(note).not.toContain('approved row');
     await view.unmount();
   });
 
@@ -269,8 +373,8 @@ describe('Settings › Proxy', () => {
       browserText: [
         'proxy:',
         '  url: http://browser.example:3128',
-        '  username: ' + ref('PROXY_USER'),
-        '  password: ' + ref('PROXY_PASSWORD'),
+        `  username: ${ref('PROXY_POOL_USER')}`,
+        `  password: ${ref('PROXY_POOL_PASSWORD')}`,
         '',
       ].join('\n'),
     });
@@ -284,6 +388,6 @@ describe('Settings › Proxy', () => {
 
   it('writes a removal and never builds a secret name from anything but the pool name', () => {
     expect(editedProxiesText(YAML, { remove: 'eu1' })).not.toContain('eu1.example');
-    expect(secretNamesFor('us-1')).toEqual({ user: 'PROXY_US_1_USER', pass: 'PROXY_US_1_PASS' });
+    expect(secretNamesFor('us-1')).toEqual({ user: 'PROXY_POOL_US_1_USER', pass: 'PROXY_POOL_US_1_PASS' });
   });
 });

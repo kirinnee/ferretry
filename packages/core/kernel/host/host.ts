@@ -51,7 +51,8 @@ import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
-import { CORE_IDS, type PluginId } from '../contract/ids.ts';
+import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
+import { CORE_IDS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
 import { type HomeLockLease, StateHomeLockedError } from './state/home-lock.ts';
@@ -170,7 +171,7 @@ import { openHome, probeHome } from './home.ts';
 import { type HostedAdapters, hostedAtBoot } from './hosted/index.ts';
 import { receiptDoctorLines } from './receipts/doctor-lines.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
-import { OLD_RECEIPT_FILE_NAME, RECEIPT_FILE_NAME, RECEIPTS_WORKER_URL, ReceiptsFile } from './receipts/receipts-db.ts';
+import { RECEIPT_FILE_NAME, RECEIPTS_WORKER_URL, ReceiptsFile } from './receipts/receipts-db.ts';
 import { openWorkerDb, type SettlingWorkerDb } from '../worker-db/index.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
@@ -193,7 +194,6 @@ const NO_SCRATCH: ScratchPort = {
   },
 };
 import { buildSnapshot, type DataPluginManifest } from './snapshot.ts';
-import { v4LeftoverNotes } from './v4-leftover-notes.ts';
 import { hostCodexHomeOf } from './shared-credentials.ts';
 import { configEtagKey } from './config/etag.ts';
 import { type DaemonIdentity, daemonNameOf, loadIdentity } from './identity.ts';
@@ -716,7 +716,6 @@ async function bootLocked(
   let enabled = yamlEnabled;
   let plan = planWith(enabled);
   const bootNotes: DoctorLine[] = [];
-  const leftoverNotes = (): readonly DoctorLine[] => v4LeftoverNotes(config.status?.());
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
@@ -872,6 +871,15 @@ async function bootLocked(
     }
   });
   if (stopConfigFeed !== undefined) own(stopConfigFeed);
+  // The owner is asked about every held edit (a Request per edit) once Asks is serving; with Asks off nothing is raised.
+  const held = heldRequests({
+    held: () => configWriter?.held() ?? [],
+    onStateChange: listener => config.onStateChange?.(listener) ?? (() => undefined),
+    asks: () => boundValue(HeldRequestAsksPort),
+    callsignOf: ferret => boundValue(AgentControlPort)?.callsignOf?.(ferret as FerretId),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    log,
+  });
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
   const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
@@ -936,7 +944,7 @@ async function bootLocked(
     const probe: ExecutableProbe = adapters.executable ?? (async () => false);
     return Object.freeze({
       ...ownerPaths,
-      bindProgram: async (path: string, options?: { readonly requireProof: boolean }) =>
+      bindProgram: async (path: string, options?: Parameters<PathsPort['bindProgram']>[1]) =>
         await bindProgram(adapters.fs, path, { executable: process.execPath, ...identityPort.binaries }, options),
       locate: async (
         name: string,
@@ -1488,11 +1496,13 @@ async function bootLocked(
       admission: () => bound.admission,
       home,
       binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
+      held,
     },
     agentConfig: {
       writer: () => configWriter,
       control: () => bound.agentControl,
       status: () => config.status?.(),
+      held,
       home,
       binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
       now: () => String(clock.now()),
@@ -1530,8 +1540,8 @@ async function bootLocked(
     doctor: async () =>
       doctorReport([
         ...bootNotes,
-        ...leftoverNotes(),
         ...stateCheck.lines(),
+        ...hosted.lines(),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1619,7 +1629,7 @@ async function bootLocked(
     ...(adapters.compressor === undefined ? {} : { compressor: adapters.compressor }),
   };
   // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
-  // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
+  // waiting for it (a call that needs it waits for the open), closed with the host.
   let receiptOpening: Promise<SettlingWorkerDb> | undefined;
   const receiptWorkers = workersFor(storeWatch.portFor('kernel', adapters.workers), () => () => ({
     path: join(home, 'state', 'kernel', ReceiptsFile.path),
@@ -1635,9 +1645,8 @@ async function bootLocked(
     troubled: cause => log.warn(cause),
   });
   void receipts.warm();
-  /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
-  const receiptLines = (): Promise<readonly DoctorLine[]> =>
-    receiptDoctorLines(storeWatch.lines(), receipts, join(home, OLD_RECEIPT_FILE_NAME));
+  /** The receipt store's standing doctor lines: a store that cannot be used or a file grown too big. */
+  const receiptLines = (): Promise<readonly DoctorLine[]> => receiptDoctorLines(storeWatch.lines(), receipts);
   const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
@@ -1800,8 +1809,8 @@ async function bootLocked(
     callTool,
     doctor: async () => [
       ...bootNotes,
-      ...leftoverNotes(),
       ...stateCheck.lines(),
+      ...hosted.lines(),
       ...pastBudgetLines(home, pastBudget.current),
       ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1855,6 +1864,7 @@ async function bootLocked(
   jobs.start();
   hosted.start();
   phase = 'started';
+  own(held.start());
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
   // 9. Stop in reverse.

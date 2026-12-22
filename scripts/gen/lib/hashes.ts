@@ -11,6 +11,7 @@ import type { Manifest } from '../../../packages/core/kernel/manifest/index.ts';
 import type { StartGraph } from './graph.ts';
 import type { ImportEdge } from './imports.ts';
 import type { LoadedSubsystem, Workspace } from './workspace.ts';
+import { isEndpointTable } from './endpoints.ts';
 import { contractPath } from './workspace.ts';
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
@@ -90,7 +91,7 @@ export async function surfaceOf(_ws: Workspace, subsystem: LoadedSubsystem, toJs
       else if (typeof value === 'object' && value !== null && 'kind' in value) {
         const kind = (value as { kind: unknown }).kind;
         if (kind === 'event' || kind === 'hook' || kind === 'port') schemas[name] = stable(value);
-      }
+      } else if (isEndpointTable(value)) schemas[name] = stable(value); // its rows count as a member route's schemas do
     }
   }
   return {

@@ -101,7 +101,7 @@ async function runPass(h: TestHost): Promise<void> {
     await h.clock.advance(1_000);
     for (let turn = 0; turn < 40; turn += 1) {
       await h.clock.advance(0);
-      await Bun.sleep(1);
+      await new Promise(resolve => setImmediate(resolve));
     }
     await h.settle();
   }

@@ -3,7 +3,7 @@ import { APP_EVAL_REFUSAL, PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-
 import should from 'should';
 import type { BrowserTools } from '../../../daemon/tools/service.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
-import type { BrowserToolCall } from '../../../daemon/tools/wire.ts';
+import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
 import { FAKE_CODE, pairingWorld } from '../../support/pairing-world.ts';
 import type { Tabs } from '../../support/tabs.ts';
 
@@ -138,7 +138,7 @@ describe('P1-1: a wait on what a page shows is a read of it', () => {
   const NON_CONTENT_WAITS: readonly BrowserToolCall[] = [
     { tool: 'browser.wait_for', name: 'app', url: 'example' },
     { tool: 'browser.wait_for', name: 'app', load: 'load' },
-    { tool: 'browser.wait_for', name: 'app', time: 100 },
+    { tool: 'browser.wait_for', name: 'app', time: 1 },
   ];
 
   it('should refuse a wait on text, text gone or an element of a marked page, and answer neither matched nor not', async () => {

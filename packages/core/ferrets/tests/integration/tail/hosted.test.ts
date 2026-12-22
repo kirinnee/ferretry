@@ -1,10 +1,12 @@
 /** The Tail host's program on a real state folder: it opens its own database, asks the daemon to mask, and says why when it cannot start. */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BusPayload, HostedProgramContext, ProcessIdentity } from '@ferretry/kernel/contract/bus';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { openLocalWorkerDb } from '@ferretry/kernel/worker-db';
+import { TAIL_LOG_SCHEMA } from '../../../daemon/lib/tail-log/schema.ts';
 import program from '../../../tail/hosted.ts';
 import { TAIL_STATE_FILE } from '../../../tail/lib/names.ts';
 
@@ -69,6 +71,7 @@ describe('the Tail host program', () => {
         'tails.read',
         'tails.record',
         'tails.resume',
+        'tails.search',
         'tails.send',
       ].sort(),
     );
@@ -79,6 +82,27 @@ describe('the Tail host program', () => {
     expect(asked).toEqual([{ method: 'redaction.mask', body: { ferret: 'probe', texts: [] } }]);
     await built.stop();
   });
+
+  // Every list an earlier build shipped is a prefix of today's: a log any of them made opens, or every chat of that machine is empty.
+  const shipped = TAIL_LOG_SCHEMA.map((_, at) => at).filter(at => at >= 3);
+  test.each(shipped)(
+    'starts on the log an earlier build made with the first %i statements of the schema',
+    async built => {
+      const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+      parents.push(parent);
+      const folder = join(parent, 'tails');
+      await mkdir(folder, { mode: 0o700 });
+      const file = join(folder, TAIL_STATE_FILE);
+      const old = openLocalWorkerDb({ file, schema: TAIL_LOG_SCHEMA.slice(0, built), clock: fixedClock() });
+      if (!old.ok) throw new Error('the older log was not made');
+      old.value.close();
+      const said: string[] = [];
+      const started = await program.build({ ...context({ STATE: folder }).made, say: line => void said.push(line) });
+      expect('refused' in started ? started.refused : 'started').toBe('started');
+      if (!('refused' in started)) await started.stop();
+      expect(said).toEqual([]);
+    },
+  );
 
   test("serves a plugin's service beside the tails, starts and stops it with the host, and never lets it stop the tails", async () => {
     const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));

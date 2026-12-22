@@ -7,9 +7,9 @@
  *
  * RUNTIMES. `accountPickerOptions` takes the machine's runtimes, the cached quota feed and the login health map as
  * THREE SEPARATE inputs, because they are three independent reads with three independent failure modes: the runtimes
- * are `GET /v1/runtimes`, quota rides the existing cached usage feed (keyed by wrapper — `UsageAccountView.agent`),
+ * are `GET /v1/runtimes`, quota rides the existing cached usage feed (keyed by LOGIN id — `UsageAccountView.agent` is the login a row measures),
  * and health is each login's status word from `GET /v1/logins`. Options are joined onto each runtime: quota by
- * `wrapper`, health by `credentialId`. A missing quota or health row stays missing on the option (`null`), never a
+ * the login it uses (`credentialId`), health by that login too. A missing quota or health row stays missing on the option (`null`), never a
  * zero or a healthy guess. An unreadable roster projects to `null`; a positively empty one projects to `[]`.
  *
  * NO SILENT DEFAULTS. A blank model stays blank (`normalizedModelSelection` never consults an account's
@@ -120,7 +120,9 @@ const accountPickerOption = (
   ...(account.modelCatalog === undefined ? {} : { modelCatalog: account.modelCatalog }),
   available: account.available,
   unavailableReason: account.unavailableReason,
-  quota: usage.find(row => row.agent === account.wrapper) ?? null,
+  // By LOGIN, never by the runtime's name: a row measures a login, two runtimes on one login share its quota, and a runtime that
+  // happens to be named like some other login must not be shown that login's.
+  quota: usage.find(row => row.agent === account.credentialId) ?? null,
   health: health?.get(account.credentialId) ?? null,
   searchText: accountSearchText(account),
 });

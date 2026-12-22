@@ -117,11 +117,29 @@ A worktree is removable only when **all** of these hold:
 Refused, whatever the reason: detached worktrees, a branch with no PR or an open or closed one, a PR state that could
 not be read (GitHub unreachable, budget used up), and a worktree that changed while it was being checked.
 
-**One-by-one or in bulk.** `POST /v1/tidy/worktrees/:project/remove` and `…/clean-merged` take only the rows a person
+**In bulk.** `POST /v1/tidy/worktrees/:project/clean-merged` takes only the rows a person
 reviewed, each bound to its identity (record, branch ref, checkout, HEAD). Each is re-checked and removed or skipped
 with its reason; the answer lists both. Nothing is removed that the review did not name. Tidy never sends the
 override confirmations (`discard changes`, `accept unpushed`), so dirty or unpushed work cannot be lost through it.
 Those stay a deliberate, command-line choice: `fy worktree rm <path>` with its own flags.
+
+## Recovering retained worktrees
+
+`fy worktree trash` lists a deletion with an uncertain outcome as `purge-pending`. A failed journal write may leave
+that phase after a file was already removed. Restore first requires the checkout's own `.git` file to point to its
+recorded metadata and a fresh, readable Git status. Dirty, staged and untracked work is preserved and may be restored.
+If integrity cannot be proved, restore refuses with “may be incomplete: 1 or more files may be missing” and keeps
+the journal and remaining files.
+
+Purge records the first successful unlink or directory removal against the checkout root's device and inode, then
+records the successful removal of that exact root. Only those durable receipts permit removing its Git metadata.
+A missing or moved folder alone proves nothing. If the root was removed but its receipt could not be saved, cleanup
+keeps the metadata and journal for manual inspection; it never infers a completed deletion from an empty path.
+
+Declared gap: the purge walks names in sorted order, so a root folder such as `.claude/` or `.direnv/` can lose its
+first file before `.git` goes. If that unlink's receipt then fails to save, a pending restore can still pass its
+integrity proof with that one file missing. A tracked file shows as deleted in Git status and comes back from `HEAD`;
+an ignored file (`.direnv/`, caches) is not shown at all and is regenerable by kind.
 
 ## Deleting a project removes its worktrees
 

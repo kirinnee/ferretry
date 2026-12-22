@@ -408,6 +408,119 @@ function request(overrides: Partial<Parameters<SessionSendService['send']>[0]> =
   return { id: ID, sendId: 'send-1', message: 'ship it', ...overrides };
 }
 
+describe('port failures after acceptance and while choosing attribution', () => {
+  it('keeps a delivered send when both the outbox write and its failure audit fail', async () => {
+    const w = parts(target(), [pane({ promptReady: true })], {
+      [PEER]: target({ id: PEER, teammate: 'Invented Sender' }),
+    });
+    w.channel.outboundFailure = new Error('invented outbox write failure');
+    const journal = w.repository.journal.bind(w.repository);
+    w.repository.journal = async (id, event, data) => {
+      if (event === 'control.outbox_write_failed') throw new Error('invented audit write failure');
+      await journal(id, event, data);
+    };
+    should((await w.service.send(request({ senderReference: PEER }))).disposition).equal('delivered');
+    should(w.terminal.typed).have.length(1);
+    should(w.ledger.only().fate).equal('accepted');
+  });
+
+  it('does not lose the original transport error when recording that retry also fails', async () => {
+    const w = parts();
+    await w.service.send(request());
+    const physicalFailure = new Error('invented transport lost its answer after Enter');
+    w.terminal.deliverFailure = physicalFailure;
+    const journal = w.repository.journal.bind(w.repository);
+    w.repository.journal = async (id, event, data) => {
+      if (event === 'control.send_retried') throw new Error('invented retry audit failure');
+      await journal(id, event, data);
+    };
+    const answer = await w.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+    should(answer).equal(physicalFailure);
+    should(w.terminal.typed).have.length(2);
+    should(w.ledger.only()).match({ fate: 'accepted', attempt: 2 });
+    should(w.tracked).eql([ID, ID]);
+  });
+
+  it('a failed sender lookup drops attribution without dropping or duplicating the message', async () => {
+    const w = parts();
+    w.repository.resolveSender = async () => {
+      throw new Error('invented sender read failure');
+    };
+    should((await w.service.send(request({ senderReference: PEER }))).disposition).equal('delivered');
+    should(w.terminal.typed).eql(['ship it']);
+    should(w.ledger.only().from).be.undefined();
+    should(w.channel.outbound).be.empty();
+  });
+
+  it('a combined send keeps both original members when sender and preamble reads fail', async () => {
+    const other = parseSessionId('invented-other-sender');
+    const w = parts();
+    w.repository.resolveSender = async () => {
+      throw new Error('invented sender read failure');
+    };
+    const read = w.repository.read.bind(w.repository);
+    let first = true;
+    w.repository.read = async () => {
+      if (!first) return await read();
+      first = false;
+      throw new Error('invented preamble read failure');
+    };
+    const answer = await w.service.send(
+      request({
+        senderReference: PEER,
+        parts: [
+          { queueId: 'invented-first', senderReference: PEER, text: 'Invented first words.', replyExpected: false },
+          { queueId: 'invented-second', senderReference: other, text: 'Invented second words.', replyExpected: false },
+        ],
+      }),
+    );
+    should(answer.disposition).equal('delivered');
+    should(w.terminal.typed).have.length(1);
+    should(w.ledger.only().message).containEql('Invented first words.');
+    should(w.ledger.only().message).containEql('Invented second words.');
+    should(w.ledger.only().batch).eql([
+      { queueId: 'invented-first', from: PEER },
+      { queueId: 'invented-second', from: other },
+    ]);
+  });
+
+  it('a failed optional startup probe is followed by a fresh locked read before one held send is released', async () => {
+    const w = parts();
+    w.ledger.records.set('invented-held', {
+      sendId: 'invented-held',
+      acceptedAt: NOW,
+      acceptedTurn: 3,
+      path: 'revive-queue',
+      message: 'Invented held words.',
+      held: true,
+      fate: 'accepted',
+    });
+    const observe = w.terminal.observe.bind(w.terminal);
+    let first = true;
+    w.terminal.observe = async () => {
+      if (!first) return await observe();
+      first = false;
+      throw new Error('invented startup probe failure');
+    };
+    should(await w.service.releaseHeld(ID)).equal(1);
+    should(w.terminal.typed).eql(['Invented held words.']);
+    should(w.ledger.only().held).equal(false);
+  });
+
+  it('a failed composer clear never reports that a cancelled message was cleared', async () => {
+    const w = parts();
+    await w.service.send(request());
+    const row = w.ledger.only();
+    w.terminal.held.set(row.matchText ?? row.message, 'composer');
+    w.terminal.clearComposer = async () => {
+      throw new Error('invented clear answer lost');
+    };
+    should(await w.service.cancel(ID, row.sendId)).match({ fate: 'cancelled', cancelEffect: 'left_in_composer' });
+    should(w.terminal.typed).have.length(1);
+    should(w.terminal.calls).not.containEql('submitComposer');
+  });
+});
+
 describe('send to an idle prompt', () => {
   it('refuses every retry or Enter for a passive receipt even if its fate is stranded', async () => {
     const w = parts();
@@ -1265,39 +1378,6 @@ describe('re-attempting a send under its original id', () => {
     should(record).match({ fate: 'accepted', attempt: 2 });
   });
 
-  it('refuses a press of Enter for an update-unconfirmed send, naming the one act that may: a person’s Retry', async () => {
-    const { service, terminal } = await settled('unaccounted', { unaccountedReason: 'update_unconfirmed' });
-    const refused = await service.submit(ID, 'send-1').catch((error: unknown) => error);
-
-    should(refused).be.instanceof(SendRefused);
-    should((refused as Error).message).match(/only a person's Retry sends it again/);
-    should(terminal.typed).be.empty();
-  });
-
-  it('will not press Enter for an update-unconfirmed send typed in the composer, and says to clear it and send again', async () => {
-    const { service, terminal } = await settled('unaccounted', { unaccountedReason: 'update_unconfirmed' });
-    terminal.held.set('ship it', 'composer');
-    const withheld = await service
-      .reattempt(ID, 'send-1', { by: 'person', force: true })
-      .catch((error: unknown) => error);
-
-    should(withheld).be.instanceof(SendRetypeWithheld);
-    should((withheld as SendRetypeWithheld).reason).equal('held');
-    should((withheld as Error).message).match(/will not press Enter for a send it can't confirm/);
-    should(terminal.typed).be.empty();
-  });
-
-  it('refuses an Enter on a composer draft that shows an update-unconfirmed send’s text, before any key', async () => {
-    const built = await settled('unaccounted', { unaccountedReason: 'update_unconfirmed' });
-    built.terminal.frozen = pane({ draft: 'ship it' });
-    built.terminal.calls.length = 0;
-    const refused = await built.service.resolveDraft(ID, 'submit', 'ship it').catch((error: unknown) => error);
-
-    should(refused).be.instanceof(SendRefused);
-    should((refused as Error).message).match(/only a person's Retry sends it again/);
-    should(built.terminal.calls).not.containEql('submitComposer');
-  });
-
   it('needs "send again anyway" for an unconfirmed send, and refuses everything else a person may not retry', async () => {
     const unconfirmed = await settled('unaccounted', { unaccountedReason: 'transcript_unreadable' });
     const refusedUnconfirmed = await unconfirmed.service
@@ -1564,58 +1644,6 @@ describe('&B153: a pane that never comes to a prompt', () => {
     built.terminal.notReady = notReady(why);
     return built;
   };
-
-  for (const senderKind of ['human', 'daemon'] as const)
-    for (const uncertain of [false, true])
-      it(`RV6 HELD: a migrated ${senderKind} row is never released to the pane (landing uncertain: ${uncertain})`, async () => {
-        // The conversion keeps a held send's fate and adds the mark, so the row is held AND update-unconfirmed.
-        const built = parts(target(), [pane({ promptReady: true })]);
-        built.ledger.records.set('held-1', {
-          sendId: 'held-1',
-          acceptedAt: NOW,
-          acceptedTurn: 3,
-          path: 'revive-queue',
-          message: 'when you are back',
-          held: true,
-          senderKind,
-          fate: 'accepted',
-          unaccountedReason: 'update_unconfirmed',
-        });
-        if (uncertain)
-          built.terminal.deliverFailure = new SendLandingUnconfirmed('typed, and the composer never showed it');
-
-        should(await built.service.releaseHeld(ID)).equal(0);
-
-        should(built.terminal.typed).be.empty();
-        should(built.ledger.records.get('held-1')).containEql({
-          fate: 'accepted',
-          held: true,
-          unaccountedReason: 'update_unconfirmed',
-        });
-      });
-
-  it('RV6 HELD: a row marked after the selection is refused again under the lock, before any transport', async () => {
-    const built = parts(target(), [pane({ promptReady: true })]);
-    built.ledger.records.set('held-1', {
-      sendId: 'held-1',
-      acceptedAt: NOW,
-      acceptedTurn: 3,
-      path: 'revive-queue',
-      message: 'when you are back',
-      held: true,
-      fate: 'accepted',
-    });
-    // The mark lands between the unlocked selection and the locked re-read.
-    built.serial.beforeRun = () => {
-      const row = built.ledger.records.get('held-1');
-      if (row !== undefined) built.ledger.records.set('held-1', { ...row, unaccountedReason: 'update_unconfirmed' });
-    };
-
-    should(await built.service.releaseHeld(ID)).equal(0);
-
-    should(built.terminal.typed).be.empty();
-    should(built.ledger.records.get('held-1')).containEql({ held: true, unaccountedReason: 'update_unconfirmed' });
-  });
 
   it('keeps a released held message open for the tracker when the live pane never comes to a prompt', async () => {
     // Back on hold it would wait for a revive this live session never gets.

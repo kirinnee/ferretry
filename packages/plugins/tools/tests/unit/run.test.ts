@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { milliseconds } from '@ferretry/std';
+import { fixedClock } from '@ferretry/kernel/testing';
 import {
   binOf,
   DEFAULT_RUN_MS,
@@ -18,7 +19,7 @@ import { runToolCommand, type ToolRunDeps } from '../../daemon/lib/run-command.t
 import { ToolRunService, type ToolRunServiceDeps } from '../../daemon/lib/run-service.ts';
 import { wrapperInstruction, wrappersFor, wrapperText } from '../../daemon/lib/shims.ts';
 import { toolLaunchSource, toolWrapperParts } from '../../daemon/lib/launch-parts.ts';
-import { addRequest, ID_A, manifest, NOW, world } from './support.ts';
+import { addRequest, ID_A, manifest, NOW, ownerByPath, world } from './support.ts';
 
 /** A fake value built at run time, never written in a file as a literal. */
 const FAKE = `tok-${'x'.repeat(12)}`;
@@ -67,6 +68,7 @@ function probe(
     aws: { default: 'work', installs: { work: install({ AWS_PROFILE: '${secret:AWS_WORK_PROFILE}' }) } },
   };
   const deps: ToolRunDeps = {
+    clock: fixedClock(NOW),
     packages: {
       read: async () =>
         'pkg' in over && over.pkg === undefined ? undefined : { package: over.pkg ?? manifest(), skillFiles: 1 },
@@ -115,6 +117,113 @@ const refusedWith = (result: Awaited<ReturnType<typeof runToolCommand>>): string
   expect(result.ran).toBe(false);
   return result.ran ? '' : result.refused;
 };
+
+describe('a renewal command is bound to the selected Registry revision', () => {
+  const renewal = { expiry: { every: '12h' }, selfMaintaining: false } as const;
+
+  test('a package read that reaches the renewal deadline refuses before opening Vault or spawning', async () => {
+    const p = probe();
+    const clock = fixedClock(NOW);
+    const deadlineMs = clock.nowMs() + 2_000;
+    const deps = {
+      ...p.deps,
+      clock,
+      packages: {
+        read: async () => {
+          await clock.advance(2_000);
+          return { package: manifest(), skillFiles: 1 };
+        },
+      },
+    };
+    const result = await runToolCommand(deps, {
+      ...command({ argv: ['aws-time-left'] }),
+      renewal: { ...renewal, deadlineMs },
+    });
+    expect(refusedWith(result)).toContain('deadline');
+    expect(p.asked).toEqual([]);
+    expect(p.spawned).toEqual([]);
+    expect(p.permitted).toEqual([]);
+  });
+
+  test('a Vault call that settles after the renewal deadline never launches the child', async () => {
+    const p = probe();
+    const clock = fixedClock(NOW);
+    const deadlineMs = clock.nowMs() + 2_000;
+    const deps = {
+      ...p.deps,
+      clock,
+      environment: async (env: Readonly<Record<string, string>>) => {
+        await clock.advance(3_000);
+        return await p.deps.environment(env);
+      },
+    };
+    const result = await runToolCommand(deps, {
+      ...command({ argv: ['aws-time-left'] }),
+      renewal: { ...renewal, deadlineMs },
+    });
+    expect(refusedWith(result)).toContain('deadline');
+    expect(p.spawned).toEqual([]);
+    expect(p.permitted).toEqual([]);
+  });
+
+  test('package and Vault preparation leave only their remaining budget for the child, even under one second', async () => {
+    const p = probe();
+    const clock = fixedClock(NOW);
+    const deadlineMs = clock.nowMs() + 2_000;
+    const deps = {
+      ...p.deps,
+      clock,
+      packages: {
+        read: async () => {
+          await clock.advance(500);
+          return { package: manifest(), skillFiles: 1 };
+        },
+      },
+      environment: async (env: Readonly<Record<string, string>>) => {
+        await clock.advance(1_250);
+        return await p.deps.environment(env);
+      },
+    };
+    expect(
+      (
+        await runToolCommand(deps, {
+          ...command({ argv: ['aws-time-left'], timeoutMs: 20_000 }),
+          renewal: { ...renewal, deadlineMs },
+        })
+      ).ran,
+    ).toBe(true);
+    expect(p.spawned[0]?.options['timeout']).toBe(milliseconds(250));
+  });
+
+  test('a revision changed since listing is refused before opening secrets or starting a program', async () => {
+    const tools = { aws: { packageRevision: 'b'.repeat(64), installs: { work: install({}) } } };
+    const p = probe({ tools });
+    const result = await runToolCommand(p.deps, {
+      ...command({ argv: ['aws-time-left'] }),
+      renewal: { packageRevision: 'a'.repeat(64), expiry: { every: '12h' }, selfMaintaining: false },
+    });
+    expect(result.ran).toBe(false);
+    expect(p.asked).toEqual([]);
+    expect(p.spawned).toEqual([]);
+  });
+
+  test('the selected revision runs its own argv, and refuses stale argv or expiry facts for an unversioned install', async () => {
+    const renewal = { expiry: { every: '12h' }, selfMaintaining: false } as const;
+    const selected = probe();
+    expect((await runToolCommand(selected.deps, { ...command({ argv: ['aws-time-left'] }), renewal })).ran).toBe(true);
+    for (const pkg of [
+      manifest({ timeLeft: { command: ['new-time-left'] } }),
+      manifest({ timeLeft: undefined }),
+      manifest({ expiry: 'never' }),
+      manifest({ selfMaintaining: true }),
+    ]) {
+      const p = probe({ pkg });
+      expect((await runToolCommand(p.deps, { ...command({ argv: ['aws-time-left'] }), renewal })).ran).toBe(false);
+      expect(p.asked).toEqual([]);
+      expect(p.spawned).toEqual([]);
+    }
+  });
+});
 
 describe('the shared run: one install, argv only, the kernel opens the values', () => {
   test('a run asks the Vault for the install’s pointers only, starts the built program with the arguments and the handle, and masks what comes back', async () => {
@@ -398,6 +507,7 @@ describe('the run service: which project, which folder', () => {
       ran,
       deps: {
         projects: async () => [{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }],
+        projectOf: ownerByPath([{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }]),
         packages: {
           read: async tool => (tool === 'aws' ? { package: manifest({ bin: 'aws2' }), skillFiles: 1 } : undefined),
         },
@@ -542,12 +652,12 @@ describe('the wrappers on a ferret’s path', () => {
     const published: unknown[] = [];
     const spec = { ferret: 'f1', harness: 'codex', folder: '/work/ferretry' } as never;
     const source = toolLaunchSource({
-      toolsFor: async () => ['aws'],
-      tree: async tool => ({ tree: tool }) as never,
-      wrappersFor: async folder =>
-        folder === '/work/ferretry'
-          ? { project: ID_A, wrappers: [{ name: 'aws', tool: 'aws' }] }
-          : { project: ID_A, wrappers: [] },
+      launchFor: async folder => ({
+        project: ID_A,
+        tools: ['aws'],
+        tree: async tool => ({ tree: tool }) as never,
+        wrappers: folder === '/work/ferretry' ? [{ name: 'aws', tool: 'aws' }] : [],
+      }),
       publish: async (project, wrappers) => {
         published.push([project, wrappers]);
         return '/home/shims/p';
@@ -565,9 +675,7 @@ describe('the wrappers on a ferret’s path', () => {
     ]);
     expect(published).toHaveLength(1);
     const outside = toolLaunchSource({
-      toolsFor: async () => [],
-      tree: async () => undefined,
-      wrappersFor: async () => undefined,
+      launchFor: async () => undefined,
       publish: async () => '',
       warn: () => {},
     });
@@ -577,9 +685,12 @@ describe('the wrappers on a ferret’s path', () => {
   test('a folder that cannot take the wrappers starts the ferret without them and says so', async () => {
     const warned: string[] = [];
     const source = toolLaunchSource({
-      toolsFor: async () => [],
-      tree: async () => undefined,
-      wrappersFor: async () => ({ project: ID_A, wrappers: [{ name: 'aws', tool: 'aws' }] }),
+      launchFor: async () => ({
+        project: ID_A,
+        tools: [],
+        tree: async () => undefined,
+        wrappers: [{ name: 'aws', tool: 'aws' }],
+      }),
       publish: async () => {
         throw new Error('the wrapper folder cannot be used');
       },
@@ -598,12 +709,12 @@ describe('the service answers which wrappers a folder gets', () => {
     await service.add(
       addRequest({ package: { manifest: manifest({ bin: 'aws2' }), skill: [{ path: 'SKILL.md', content: '# x' }] } }),
     );
-    expect(await service.wrappersForFolder('/work/ferretry/src')).toEqual({
+    expect(await service.launchFor('/work/ferretry/src')).toMatchObject({
       project: ID_A,
       wrappers: [{ name: 'aws2', tool: 'aws' }],
     });
-    expect(await service.wrappersForFolder('/nowhere')).toBeUndefined();
-    expect(await service.wrappersForFolder('/work/liftoff')).toEqual({ project: expect.any(String), wrappers: [] });
+    expect(await service.launchFor('/nowhere')).toBeUndefined();
+    expect(await service.launchFor('/work/liftoff')).toMatchObject({ project: expect.any(String), wrappers: [] });
   });
 });
 

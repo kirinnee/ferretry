@@ -92,6 +92,12 @@ const EXPECTED = {
     textBytes: 23632,
     codeBytes: 29616,
   },
+  paint: {
+    text: ['inter|wght-normal', 'averia-serif-libre|700-normal'],
+    code: ['jetbrains-mono|400-normal', 'jetbrains-mono|700-normal'],
+    textBytes: 86968,
+    codeBytes: 43076,
+  },
   genz: {
     text: ['bagel-fat-one|400-normal', 'bricolage-grotesque|wght-normal'],
     code: ['jetbrains-mono|400-normal', 'jetbrains-mono|700-normal'],
@@ -108,7 +114,7 @@ const EXPECTED = {
 
 describe('the font packs', () => {
   it('are one folder per family, with the licence text and every face file beside the pack', () => {
-    expect(FONT_PACKS.length).toBe(18);
+    expect(FONT_PACKS.length).toBe(19);
     for (const pack of FONT_PACKS) {
       expect(existsSync(join(fontsDir, pack.id, 'LICENSE.txt'))).toBe(true);
       expect(pack.licence).toBe('OFL-1.1');
@@ -136,6 +142,7 @@ describe('the font packs', () => {
     const names = FONT_PACKS.flatMap(pack => pack.faces.map(face => face.file.slice(2))).sort();
     const before = [
       'archivo-black|400-normal',
+      'averia-serif-libre|700-normal',
       'bagel-fat-one|400-normal',
       'barlow-condensed|400-normal',
       'barlow-condensed|600-normal',

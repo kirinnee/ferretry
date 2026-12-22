@@ -6,6 +6,7 @@
  * Nothing is cached at module scope, because an account belongs to a machine. Every answer is parsed by its schema, as
  * today's `request(path, schema)` did.
  */
+import { type GitAccountsView, GitAccountsViewSchema } from '../../../contract/git-view.ts';
 import { AccountsHealthSchema, type AccountsHealth } from '../../../contract/routes/health.ts';
 import { z } from 'zod';
 
@@ -13,6 +14,15 @@ const DroppedCodesSchema = z.strictObject({ account: z.string(), codes: z.litera
 import {
   type AccountHistoryView,
   AccountHistoryViewSchema,
+  CommitImportRequestSchema,
+  type CommitImportRequest,
+  type ImportId,
+  type ImportPreview,
+  ImportPreviewSchema,
+  ImportListSchema,
+  type ImportResult,
+  ImportResultSchema,
+  StageImportRequestSchema,
   type AccountId,
   type AccountList,
   AccountListSchema,
@@ -21,6 +31,17 @@ import {
   AccountPairRequestSchema,
   type AccountSummary,
   AccountSummarySchema,
+  AddSshServerRequestSchema,
+  AnswerSshGrantRequestSchema,
+  PinHostKeyRequestSchema,
+  type PutSshKeyRequest,
+  PutSshKeyRequestSchema,
+  type SshGrantAnswerView,
+  SshGrantAnswerSchema,
+  type SshGrantList,
+  SshGrantListSchema,
+  type SshHostKeysSeen,
+  SshHostKeysSeenSchema,
   type AddSignInRequest,
   AddSignInRequestSchema,
   type GeneratedPassword,
@@ -298,6 +319,36 @@ export async function readAccountHistory(client: AccountsClient, id: AccountId):
   return await ask(client, 'GET /v1/accounts/:id/history', AccountHistoryViewSchema, { params: { id } });
 }
 
+/** Sends the export file's text to the daemon (held in its memory only) and reads the preview: names, hosts and flags. */
+export async function stageImport(client: AccountsClient, text: string): Promise<ImportPreview> {
+  return await ask(client, 'POST /v1/accounts/imports', ImportPreviewSchema, {
+    body: StageImportRequestSchema.parse({ text }),
+  });
+}
+
+/** Waiting imports include files staged on the host by fy; a paired phone needs no second copy of the file. */
+export async function listImports(client: AccountsClient): Promise<readonly ImportPreview[]> {
+  return (await ask(client, 'GET /v1/accounts/imports', ImportListSchema)).imports;
+}
+
+export async function cancelImport(client: AccountsClient, id: ImportId): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/imports/:id', z.object({ cancelled: z.boolean() }).passthrough(), {
+    params: { id },
+  });
+}
+
+/** Saves the picked rows. The daemon asks for the passkey bound to exactly this selection; the client runs it and sends this again. */
+export async function commitImport(
+  client: AccountsClient,
+  id: ImportId,
+  body: CommitImportRequest,
+): Promise<ImportResult> {
+  return await ask(client, 'POST /v1/accounts/imports/:id/commit', ImportResultSchema, {
+    params: { id },
+    body: CommitImportRequestSchema.parse(body),
+  });
+}
+
 /** Seals a pasted key in the daemon's memory until a passkey commits it (S89); the value goes in once, never back. */
 export async function stageSeed(
   client: AccountsClient,
@@ -407,5 +458,74 @@ export async function declineCopySave(client: AccountsClient, id: string): Promi
   return await ask(client, 'POST /v1/copy-saves/:saveId/decline', CopySaveViewSchema, {
     params: { saveId: id },
     body: {},
+  });
+}
+
+/** The Git accounts Ferretry holds, as public facts (W4-5): `available: false` when Git accounts is off. */
+export async function readGitAccounts(client: AccountsClient, read: ReadMode = {}): Promise<GitAccountsView> {
+  return await ask(client, 'GET /v1/accounts/git-accounts', GitAccountsViewSchema, quietInit(read));
+}
+
+// ── SSH key accounts (W3-3b): the private key goes in only; the owner reads the public half and pins a host key ──────────
+
+/** Pastes a private key, or has the daemon make one. Nothing answers the private half. */
+export async function putSshKey(
+  client: AccountsClient,
+  id: AccountId,
+  body: PutSshKeyRequest,
+): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/ssh-key', AccountSummarySchema, {
+    params: { id },
+    body: PutSshKeyRequestSchema.parse(body),
+  });
+}
+
+/** `user@host[:port]`: the server is added with no host key pinned. */
+export async function addSshServer(client: AccountsClient, id: AccountId, target: string): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/ssh-servers', AccountSummarySchema, {
+    params: { id },
+    body: AddSshServerRequestSchema.parse({ target }),
+  });
+}
+
+export async function removeSshServer(client: AccountsClient, id: AccountId, server: string): Promise<AccountSummary> {
+  return await ask(client, 'DELETE /v1/accounts/:id/ssh-servers/:server', AccountSummarySchema, {
+    params: { id, server },
+  });
+}
+
+/** The host keys the server shows now, to compare. Pins nothing. */
+export async function lookAtHostKeys(client: AccountsClient, id: AccountId, server: string): Promise<SshHostKeysSeen> {
+  return await ask(client, 'GET /v1/accounts/:id/ssh-servers/:server/host-key', SshHostKeysSeenSchema, {
+    params: { id, server },
+  });
+}
+
+/** The owner pins the host key whose fingerprint they confirmed. */
+export async function pinHostKey(
+  client: AccountsClient,
+  id: AccountId,
+  server: string,
+  fingerprint: string,
+): Promise<AccountSummary> {
+  return await ask(client, 'PUT /v1/accounts/:id/ssh-servers/:server/pin', AccountSummarySchema, {
+    params: { id, server },
+    body: PinHostKeyRequestSchema.parse({ fingerprint }),
+  });
+}
+
+/** The open requests of ferrets that want to use an SSH key (Ask first), and the owner's answer to one. */
+export async function listSshGrants(client: AccountsClient, mode: ReadMode = {}): Promise<SshGrantList> {
+  return await ask(client, 'GET /v1/ssh-grants', SshGrantListSchema, quietInit(mode));
+}
+
+export async function answerSshGrant(
+  client: AccountsClient,
+  body: { readonly ask: string; readonly revision: number; readonly yes: boolean },
+): Promise<SshGrantAnswerView> {
+  const request = AnswerSshGrantRequestSchema.parse(body);
+  return await ask(client, 'POST /v1/ssh-grants/:ask/answer', SshGrantAnswerSchema, {
+    params: { ask: request.ask },
+    body: request,
   });
 }

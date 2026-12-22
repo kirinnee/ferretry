@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
@@ -83,12 +84,14 @@ const rig = () => {
 const until = async (ready: () => boolean): Promise<void> => {
   for (let waited = 0; !ready(); waited += 10) {
     if (waited >= 2_000) throw new Error('waited 2s');
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await clock.wait(10);
   }
 };
 
 const texts = (chat: ConversationAboveComposerProps | undefined): readonly string[] =>
   chat?.rows.map(row => row.text) ?? [];
+
+const clock = pageClock({ dom: false });
 
 describe('following a ferret with no page', () => {
   test('reads the transcript and turn, never an empty first look, and no send ledger or queue', async () => {
@@ -115,7 +118,7 @@ describe('following a ferret with no page', () => {
     r.said.log = [...r.said.log, 'second'];
     const reads = r.client.callsTo(LOG_PAGE).length;
     r.client.emit(FerretsChanged.name, { ferret: 'other' });
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await clock.wait(250);
     expect(r.client.callsTo(LOG_PAGE).length).toBe(reads);
     r.client.emit(FerretsChanged.name, { ferret: 'F1' });
     await until(() => texts(latest).includes('second'));
@@ -169,6 +172,7 @@ describe('following a ferret with no page', () => {
       },
     } as unknown as DeviceSync;
     let latest: ConversationAboveComposerProps | undefined;
+    const ticks = new Set<() => void>();
     const stop = followFerret(
       r.client,
       'F1',
@@ -176,7 +180,14 @@ describe('following a ferret with no page', () => {
         latest = chat;
       },
       undefined,
-      browserChatCompanionEnvironment,
+      {
+        ...browserChatCompanionEnvironment,
+        setInterval: tick => {
+          ticks.add(tick);
+          return tick;
+        },
+        clearInterval: tick => void ticks.delete(tick as () => void),
+      },
       () => sync,
     );
     await until(() => texts(latest).includes('synced'));
@@ -186,8 +197,16 @@ describe('following a ferret with no page', () => {
     for (const listener of listeners) listener();
     await until(() => texts(latest).includes('next'));
     expect(r.client.callsTo(LOG_PAGE)).toHaveLength(0);
+    // A log the machine cannot give now is asked for again; a live one is not.
+    for (const tick of ticks) tick();
+    expect(held.follows).toHaveLength(1);
+    object = { ...object, status: 'gone', value: undefined, version: undefined };
+    for (const tick of ticks) tick();
+    expect(held.follows).toHaveLength(2);
+    expect(held.left).toBe(1);
     stop();
-    expect(held).toMatchObject({ released: 1, left: 1, cancelled: 1 });
+    expect(ticks.size).toBe(0);
+    expect(held).toMatchObject({ released: 1, left: 2, cancelled: 1 });
   });
 
   test('a question asked of this ferret reads the question again, and a failed read of it is tried again', async () => {
@@ -203,7 +222,7 @@ describe('following a ferret with no page', () => {
     const asked = r.client.callsTo(QUESTION).length;
     r.said.noQuestion = false;
     r.client.emit(QuestionAsked.name, { ferret: 'other' });
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await clock.wait(50);
     expect(r.client.callsTo(QUESTION).length).toBe(asked);
     r.client.emit(QuestionAsked.name, { ferret: 'F1' });
     await until(() => r.client.callsTo(QUESTION).length > asked);
@@ -226,7 +245,7 @@ describe('following a ferret with no page', () => {
     const count = heard.length;
     r.said.failing = false;
     r.client.emit(FerretsChanged.name, { ferret: 'F1' });
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await clock.wait(250);
     expect(heard).toHaveLength(count);
   });
 
@@ -246,7 +265,7 @@ describe('following a ferret with no page', () => {
     /** A wake-up, then long enough for the reads it brings. */
     const wake = async (payload: { readonly ferret: string; readonly gone?: true } = { ferret: 'F1' }) => {
       r.client.emit(FerretsChanged.name, payload);
-      await new Promise(resolve => setTimeout(resolve, 300));
+      await clock.wait(300);
     };
     return { r, told, wake };
   };
@@ -290,7 +309,7 @@ describe('following a ferret with no page', () => {
     expect(CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_FOLLOW_FERRET_HOOK](action)).toBe(true);
     expect(CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_FOLLOW_FERRET_HOOK]({})).toBe(false);
     action.follow('F1', () => undefined)();
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await clock.wait(50);
     expect(r.client.calls).toEqual([]);
     let latest: ConversationAboveComposerProps | undefined;
     stops.push(

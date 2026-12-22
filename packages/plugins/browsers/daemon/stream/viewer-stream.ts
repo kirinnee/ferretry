@@ -1,5 +1,9 @@
 import { BROWSER_MAX_PAGE_ID_LENGTH } from '../../contract/wire.ts';
-import { type BrowserInputEvent, type BrowserScreencastFrame } from '../../contract/wire/browser.ts';
+import type {
+  BrowserInputEvent,
+  BrowserScreencastFrame,
+  BrowserStreamPictureStopped,
+} from '../../contract/wire/browser.ts';
 import { encodeBrowserStreamChunks, nextBrowserStreamSerial } from '../../contract/wire/stream.ts';
 import type { FrameClock, FrameTimer } from './contracts.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
@@ -80,6 +84,8 @@ export class BrowserViewerStream {
   private pendingFrame?: Uint8Array;
   /** What the delivery guard stamped when the pending frame arrived. */
   private pendingStamp?: unknown;
+  /** The word that the picture stopped, until the transport takes it or a newer frame makes it untrue. */
+  private pendingNotice?: string;
   private readonly delivery: ViewerDeliveryGuard | undefined;
   /** The last envelope every chunk of which the transport took: what the viewer is showing. */
   private deliveredFrame?: Uint8Array;
@@ -121,21 +127,27 @@ export class BrowserViewerStream {
     let stream: BrowserViewerStream | undefined;
     let earlyFrame: BrowserScreencastFrame | undefined;
     let earlyTerminal: ViewerTerminalSignal | undefined;
+    let earlyStopped: string | undefined;
     const attachment = await host.attachViewer(
       sessionId,
       frame => {
         if (stream) stream.acceptFrame(frame);
-        else earlyFrame = frame;
+        else [earlyFrame, earlyStopped] = [frame, undefined];
       },
       terminal => {
         if (stream) stream.acceptTerminal(terminal);
         else earlyTerminal = terminal;
+      },
+      pageId => {
+        if (stream) stream.acceptPictureStopped(pageId);
+        else [earlyFrame, earlyStopped] = [undefined, pageId];
       },
     );
     stream = new BrowserViewerStream(host, sessionId, downstream, clock, attachment, options);
     // A session that already ended supersedes any frame it produced on the way out.
     if (earlyTerminal) stream.acceptTerminal(earlyTerminal);
     else if (earlyFrame) stream.acceptFrame(earlyFrame);
+    else if (earlyStopped !== undefined) stream.acceptPictureStopped(earlyStopped);
     return stream;
   }
 
@@ -232,8 +244,9 @@ export class BrowserViewerStream {
       this.finish(VIEWER_CLOSE_TOO_LARGE, 'browser frame exceeded');
       return;
     }
-    const envelope = encodeFrameEnvelope(frame.pageId, bytes);
+    const envelope = encodeFrameEnvelope(frame.pageId, bytes, frame.scale);
     if (!envelope.ok) return;
+    this.pendingNotice = undefined;
     // Replace, never queue: a viewer that fell behind wants the current pixels. Pixels it already
     // holds are not sent again — and supersede a different frame still waiting, which is now stale.
     if (this.deliveredFrame !== undefined && sameBytes(this.deliveredFrame, envelope.value)) {
@@ -242,7 +255,20 @@ export class BrowserViewerStream {
     }
     this.pendingFrame = envelope.value;
     this.pendingStamp = this.delivery?.stamp(frame.pageId);
-    this.flushPendingFrame();
+    this.flushPending();
+  }
+
+  /**
+   * The page's picture stopped. A frame still held back is older than that and would look like a new one, so it goes; and what the viewer
+   * holds is forgotten, because the picture that ends this may be the very same one (a page that did not change) and must be sent.
+   */
+  private acceptPictureStopped(pageId: string): void {
+    if (this.closed) return;
+    this.pendingFrame = undefined;
+    this.pendingStamp = undefined;
+    this.deliveredFrame = undefined;
+    this.pendingNotice = JSON.stringify({ pictureStopped: pageId } satisfies BrowserStreamPictureStopped);
+    this.flushPending();
   }
 
   /** Asked right before bytes leave: false ends the stream with the guard's sentence, and nothing more is sent. */
@@ -251,6 +277,24 @@ export class BrowserViewerStream {
     if (guard === undefined || guard.mayDeliver(this.pendingStamp)) return true;
     this.finish(VIEWER_CLOSE_POLICY, guard.refusal);
     return false;
+  }
+
+  private flushPending(): void {
+    if (this.pendingNotice !== undefined) this.flushNotice(this.pendingNotice);
+    else this.flushPendingFrame();
+  }
+
+  private flushNotice(notice: string): void {
+    if (this.closed) return;
+    let sent: number | void;
+    try {
+      sent = this.downstream.send(notice);
+    } catch {
+      this.finish(VIEWER_CLOSE_INTERNAL, 'browser display send failed');
+      return;
+    }
+    if (sent === 0) this.scheduleRecovery();
+    else this.pendingNotice = undefined;
   }
 
   private flushPendingFrame(): void {
@@ -306,10 +350,11 @@ export class BrowserViewerStream {
   }
 
   private scheduleRecovery(): void {
-    if (this.closed || this.pendingFrame === undefined || this.recoveryTimer !== undefined) return;
+    if (this.closed || this.recoveryTimer !== undefined) return;
+    if (this.pendingFrame === undefined && this.pendingNotice === undefined) return;
     this.recoveryTimer = this.clock.schedule(() => {
       this.recoveryTimer = undefined;
-      this.flushPendingFrame();
+      this.flushPending();
     }, this.recoveryPollMs);
   }
 
@@ -320,6 +365,7 @@ export class BrowserViewerStream {
   private finish(code: number, reason: string, closeDownstream = true): void {
     if (this.closed) return;
     this.closed = true;
+    this.pendingNotice = undefined;
     this.pendingFrame = undefined;
     this.pendingStamp = undefined;
     this.deliveredFrame = undefined;

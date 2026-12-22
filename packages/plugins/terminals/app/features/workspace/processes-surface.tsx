@@ -11,7 +11,7 @@
  * through a confirmation that says plainly what will happen to what the process started.
  */
 
-import type { SessionProcess } from '../../lib/protocol/session-processes.ts';
+import type { SessionProcess } from '../../../contract/index.ts';
 import { browserClipboardWriter, type ClipboardWriter, Loading, useDialogFocus } from '@ferretry/app/ui';
 import type { DaemonConnection, DaemonSessionScope } from '../../shell.ts';
 import './processes.css';

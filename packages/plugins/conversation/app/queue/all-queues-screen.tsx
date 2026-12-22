@@ -24,6 +24,7 @@ import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { NO_OUTBOX, POLL_MS, QueuePageView, type QueueRowHandlers } from './queue-page.tsx';
 import { type QueueGroup, ferretRows, queueGroups } from './queue-view.ts';
 import { queueActions, readFerretQueuePage } from './send-queue.ts';
+import { sendRetrier } from '../chat/chat-send-actions.ts';
 
 /** Ferrets' `GET /v1/ferrets`: every ferret's summary. */
 const readFerrets = async (client: Pick<PluginClient, 'call'>): Promise<readonly FerretSummary[]> =>
@@ -41,7 +42,7 @@ export function AllQueuesScreen() {
 }
 
 /** The screen's body, for a daemon it is told (the screen reads it from the client; a scene names it). */
-export function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly daemon: string }) {
+function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly daemon: string }) {
   const router = useOptionalRouter();
   const href = useScreenHref();
   const outboxStore = useSendOutbox();
@@ -169,6 +170,9 @@ export function AllQueues({ client, daemon }: { readonly client: PluginClient; r
       },
       cancel: async row => {
         await queueActions(client, row.ferretId, refresh, outboxStore ?? undefined).cancel({ sendId: row.id });
+      },
+      sendAgain: async row => {
+        await sendRetrier(client, row.ferretId, refresh)({ sendId: row.id }, true);
       },
     }),
     [client, outboxStore, refresh],

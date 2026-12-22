@@ -514,3 +514,76 @@ test('a handle read that throws while the Mailbox settles is a stopped ferret, n
   };
   expect(await f.service.allow(id)).toMatchObject({ told: true, standing: 'stopped' });
 });
+
+test('r1-2 an unused grant is restored exactly once with its original deadline', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  await f.service.allow(id);
+  const allowed = structuredClone(f.rows()[id]);
+  expect(await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin')).toBe(true);
+  f.advance(10_000);
+  await f.service.restore(id);
+  expect(f.rows()[id]).toEqual(allowed);
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
+  expect(await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin')).toBe(true);
+  await f.service.pressed(id);
+  await f.service.restore(id);
+  expect(f.rows()[id]!.state).toBe('pressed');
+});
+for (const why of ['expired', 'relaunched', 'dropped', 'restart'] as const)
+  test('r1-2 never restores an unused allowance after ' + why, async () => {
+    const f = fixture();
+    const id = (await f.remember())!;
+    await f.service.allow(id);
+    await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin');
+    if (why === 'expired') f.advance(15 * 60_000);
+    if (why === 'relaunched') f.launch('launch-2');
+    if (why === 'dropped') f.service.dropFerret('ferret-1');
+    await (why === 'restart' ? new CommandOverrules(f.ports) : f.service).restore(id);
+    expect(f.rows()[id]!.state).toBe('used');
+    expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
+  });
+
+test('a failed give-back write stays a silent pending release, finished before the grant is matched, with its exact deadline', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  await f.service.allow(id);
+  const allowed = structuredClone(f.rows()[id]);
+  await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin');
+  const write = f.ports.store.write;
+  let refuse = 2;
+  f.ports.store.write = async rows => {
+    if (refuse-- > 0) throw new Error('state unavailable');
+    await write(rows);
+  };
+  f.advance(10_000);
+  await f.service.restore(id);
+  expect(f.rows()[id]!.state).toBe('used');
+  // A second failed write is still pending, and the grant is not offered while the row is spent.
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
+  expect(f.rows()[id]).toEqual(allowed);
+  expect(await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin')).toBe(true);
+});
+
+test('a pending release is dropped when the grant ends, the ferret relaunches, or the key was sent', async () => {
+  for (const why of ['expired', 'relaunched', 'pressed'] as const) {
+    const f = fixture();
+    const id = (await f.remember())!;
+    await f.service.allow(id);
+    await f.service.take(id, 'ferret-1', 'launch-1', 'git push origin');
+    const write = f.ports.store.write;
+    let refuse = true;
+    f.ports.store.write = async rows => {
+      if (refuse) throw new Error('state unavailable');
+      await write(rows);
+    };
+    await f.service.restore(id);
+    refuse = false;
+    if (why === 'expired') f.advance(15 * 60_000);
+    if (why === 'relaunched') f.launch('launch-2');
+    if (why === 'pressed') await f.service.pressed(id);
+    expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
+    expect(f.rows()[id]!.state).toBe(why === 'pressed' ? 'pressed' : 'used');
+  }
+});

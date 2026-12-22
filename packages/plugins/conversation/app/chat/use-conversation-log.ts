@@ -7,6 +7,9 @@ import { ConversationBodies } from './conversation-bodies.ts';
 import { readConversationRows } from './conversation-rows.ts';
 import { ConversationProjection } from './conversation-projection.ts';
 
+/** How often a log the machine cannot give now is asked for again: its reader rests some minutes and comes back by itself. */
+export const GONE_RETRY_MS = 15_000;
+
 /** The shell owns the connection and resume/cache. This chat owns only its separately requested older pages. */
 export function useConversationLog(sync: DeviceSync | undefined, client: PluginClient, ferretId: string) {
   const id = `conversation:${ferretId}`;
@@ -14,7 +17,7 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
     () =>
       new ConversationHistory({
         page: (query, press) => readConversationPage(client, ferretId, query, press),
-        around: (identity, offset) => readConversationAround(client, ferretId, identity, offset),
+        around: place => readConversationAround(client, ferretId, place),
       }),
     [client, ferretId],
   );
@@ -48,6 +51,13 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
       history.stop();
     };
   }, [sync, history, id]);
+  const gone = view.status === 'gone';
+  useEffect(() => {
+    if (sync === undefined || !gone) return;
+    // A second follow of an object that is gone subscribes again; the first one still holds it.
+    const timer = setInterval(() => sync.store.follow(id)(), GONE_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [sync, id, gone]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different conversation owns a new projection cache.
   const projection = useMemo(() => new ConversationProjection(), [history]);
   const entries = useMemo(

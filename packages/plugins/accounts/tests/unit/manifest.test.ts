@@ -5,6 +5,7 @@ import {
   type CapabilityGrants,
   decideCapability,
   type GrantEvaluation,
+  CAPABILITIES,
   STEP_UP_ACTS,
 } from '@ferretry/core-gate/contract';
 import manifest from '../../manifest.ts';
@@ -14,8 +15,29 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route and the four copy-save routes", () => {
-    expect(routes).toHaveLength(73);
+  test('the combined Git listing is a person-only secrets.use read, like the existing listings', () => {
+    expect(routes.find(entry => entry.key === 'GET /v1/accounts/git-accounts')).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: USE.secrets,
+      noStore: true,
+      audit: SKIP_READ,
+    });
+  });
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the SSH key grant and plan routes, the six password-change routes, the owner reveal and export routes, the four import routes and the registry-run route, and the Git accounts view route", () => {
+    expect(routes).toHaveLength(95);
+  });
+  test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
+    for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {
+      const read = routes.find(entry => entry.key === key);
+      expect(read).toMatchObject({
+        minimum: 'operator',
+        caller: 'person',
+        noStore: true,
+        capability: { capability: CAPABILITIES.fleet, axis: 'configure', boundProof: true },
+      });
+      expect(read?.audit).toHaveProperty('skip');
+    }
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -32,15 +54,17 @@ describe('accounts manifest', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
     expect(manifest.actions.cli.some(entry => entry.verb.startsWith('secret'))).toBe(false);
   });
-  test('only the hint is a ferret route; every other account route is a person on the operator minimum', () => {
+  test('only the hint, the ssh plan and the registry-run route (W3-3a) are ferret routes; every other account route is a person on the operator minimum', () => {
     const ferretRoutes = routes.filter(entry => entry.caller === 'any').map(entry => entry.key);
-    expect(ferretRoutes).toEqual(['GET /v1/accounts/hint']);
+    expect(ferretRoutes).toEqual(['POST /v1/ssh-plan', 'GET /v1/accounts/hint', 'POST /v1/account-run']);
     for (const entry of routes) expect(entry.minimum).toBe('operator');
   });
   test('I178 login routes need secrets use to list and secrets configure to change, and each change is a kept secrets.changed', () => {
     const login = routes.filter(
       entry =>
         entry.key.includes(' /v1/accounts') &&
+        entry.key !== 'POST /v1/accounts/:id/reveal' &&
+        entry.key !== 'POST /v1/accounts/export' &&
         !entry.key.includes('/sign-in-rules/') &&
         !entry.key.includes('/switch/stage') &&
         !entry.key.includes('/switch/codes'),
@@ -66,6 +90,7 @@ describe('accounts manifest', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
       'sign_in',
+      'change_password',
       'secure_copy',
       'secure_list',
       'secure_discard',
@@ -74,16 +99,18 @@ describe('accounts manifest', () => {
     ]);
     for (const entry of manifest.actions.agentTools) expect(entry.guard).not.toBe('secrets');
   });
-  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login and three step-up stage hooks (no ask source: v2 asks have none)', () => {
+  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login, copy-accounts, three step-up stage hooks and launch parts (no ask source: v2 asks have none)', () => {
     expect(Object.keys(manifest.needs ?? {}).sort()).toEqual(['asks', 'gate', 'sealed', 'vault']);
-    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual([
+    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : ''}`)).toEqual([
       'redaction.sources:source',
       'input.phone-approval:phone',
       'input.secure-copy:copy',
       'input.saved:saved',
+      'secrets.clone-parts:accounts',
       'step-up.stages:add-2fa-key',
       'step-up.stages:approve-sign-in-rule',
       'step-up.stages:approve-paste-rule',
+      'launch.parts:',
     ]);
   });
 });

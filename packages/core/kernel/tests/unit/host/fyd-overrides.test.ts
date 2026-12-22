@@ -1,9 +1,8 @@
 import { expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { answerArguments } from '../../../host/arguments.ts';
 import type { LogRecord } from '../../../host/log.ts';
-import { filterByLevel, resolveSettings } from '../../../host/settings.ts';
+import { filterByLevel, renderSettings, resolveSettings } from '../../../host/settings.ts';
 
-const FYD = join(import.meta.dir, '../../../host/fyd.ts');
 const record = (level: LogRecord['level']): LogRecord => ({ level, scope: 'kernel', message: level });
 
 test('V-0509 --host replaces the default bind host for one run and says so in --print-config', () => {
@@ -13,8 +12,10 @@ test('V-0509 --host replaces the default bind host for one run and says so in --
     origin: 'flag',
     source: '--host',
   });
-  const child = Bun.spawnSync(['bun', FYD, '--print-config', '--host', '0.0.0.0'], { timeout: 20_000 });
-  expect(child.stdout.toString()).toMatch(/host\s+0\.0\.0\.0\s+flag \(--host\)/);
+  // What the real `fyd --print-config --host` prints is `tests/integration/host/fyd-command-line.test.ts`'s.
+  expect(settings.kind === 'settings' && renderSettings(settings.settings).join('\n')).toMatch(
+    /host\s+0\.0\.0\.0\s+flag \(--host\)/,
+  );
 });
 
 test('V-0510 --log-level drops records below it; debug selects the same records as info', () => {
@@ -32,10 +33,10 @@ test('V-0510 --log-level drops records below it; debug selects the same records 
   expect(same).toEqual(['debug', 'info', 'warn', 'error']);
 });
 
-test('V-0507 --config is refused 64 by name, saying 5.0 reads configuration from $FY_HOME/config/, and touches nothing', () => {
-  const child = Bun.spawnSync(['bun', FYD, '--config', '/nonexistent/daemon.json'], { timeout: 20_000 });
-  expect(child.exitCode).toBe(64);
-  const err = child.stderr.toString();
-  expect(err).toContain('--config is not an option in 5.0');
-  expect(err).toContain('$FY_HOME/config/');
+test('V-0507 --config is read as an override that fyd then refuses by name (the refusal itself is the real process)', () => {
+  const usage = { daemonName: 'fyd', clientName: 'fy', version: '5.0.0' };
+  expect(answerArguments(['--config', '/nonexistent/daemon.json'], usage)).toEqual({
+    kind: 'boot',
+    overrides: { configFile: '/nonexistent/daemon.json' },
+  });
 });

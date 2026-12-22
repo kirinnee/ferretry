@@ -15,8 +15,6 @@ import type {
 import type { DraftEdit, DraftEditResult, DraftSlot, DraftSnapshot } from './wire-draft.ts';
 import type { KeepRequest, KeepResult, LinkListing, LinkPreview, LinkQuery } from './wire-link.ts';
 import type {
-  LogSearch,
-  LogSearchOptions,
   MessagesTailOptions,
   PendingToolUse,
   OwnerWords,
@@ -77,7 +75,8 @@ export interface ConversationApi extends MailboxApi {
    * The ONE shell tool call the ferret is waiting on (its Claude permission prompt), read from the tail of its own
    * transcript: id, tool and `command`, masked. `undefined` when none is waiting, when it cannot be told which one (two
    * waiting, or the waiting one is not the newest call) or when the transcript cannot be read. The Warden's alone
-   * (`conversationFor`); the only way Warden reads a tool call's input, and never a whole tail. Optional (additive).
+   * (`conversationFor`); the only way Warden reads a tool call's input, and never a whole tail. Optional (additive). A Codex PANE
+   * ferret is answered too (by turn, for an `exec_command` call; `pendingToolUseIn`); a protocol ferret is not read from here.
    */
   pendingToolUse?(ferret: FerretId): Promise<PendingToolUse | undefined>;
   /**
@@ -91,11 +90,6 @@ export interface ConversationApi extends MailboxApi {
    * `unsupported` when the harness offers no transcript bytes.
    */
   events?(ferret: FerretId, options?: ContextEventsOptions): Promise<Result<ContextEventPage, ConversationRefusal>>;
-  logSearch(
-    ferret: FerretId,
-    query: string,
-    options?: LogSearchOptions,
-  ): Promise<Result<LogSearch, ConversationRefusal>>;
 
   // questions
   /** The question the ferret is waiting on, as the harness asked it; none when it asks nothing. */

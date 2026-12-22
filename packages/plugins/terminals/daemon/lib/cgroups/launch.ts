@@ -27,6 +27,7 @@ import type { EnforcementState } from './enforcement.ts';
 import { launchIsExempt, resolveFleetExemption } from './exemption.ts';
 import { ferretScopeProperties, fleetSliceProperties } from './limits.ts';
 import type { CgroupCommandPort, CgroupHostFacts, SessionSpawnFactsPort } from './ports.ts';
+import type { FerretLocks } from './reaper.ts';
 import type { EnforcementRuntime } from './runtime.ts';
 import {
   agentScopeCommand,
@@ -59,6 +60,12 @@ export interface CgroupLaunchPorts {
    * them (`env NAME=value systemd-run …`), whatever the pane, the tmux server or the caller's environment holds.
    */
   readonly managerEnvironment?: () => Readonly<Record<string, string>>;
+  /**
+   * The per-ferret lock the slice reaper also takes, and the clock that dates a launch against it (both or neither): while a
+   * launch prepares a ferret's slice, that slice cannot be removed, and it is not removed in the minutes after.
+   */
+  readonly locks?: FerretLocks;
+  readonly now?: () => number;
 }
 
 /** What kind of process a launch is, so the scope it gets says so. */
@@ -119,6 +126,23 @@ export class CgroupLaunchPlanner {
     interactive: boolean,
     kind: LaunchKind | undefined,
   ): Promise<readonly string[]> {
+    const { locks, now } = this.ports;
+    if (locks === undefined || now === undefined)
+      return await this.prepared(sessionId, command, config, resolved, interactive, kind);
+    return await locks.run(sessionId, async () => {
+      locks.markLaunch(sessionId, now());
+      return await this.prepared(sessionId, command, config, resolved, interactive, kind);
+    });
+  }
+
+  private async prepared(
+    sessionId: string,
+    command: readonly string[],
+    config: LimitsConfig,
+    resolved: ResolvedLimits,
+    interactive: boolean,
+    kind: LaunchKind | undefined,
+  ): Promise<readonly string[]> {
     const explicit = config.enabled === true;
     const state = await this.ports.enforcement.current();
     if (state.kind === 'priority') return await this.onMac(state, command);
@@ -154,7 +178,7 @@ export class CgroupLaunchPlanner {
     } catch (error) {
       // The manager may have gone away since boot: ask again (rate limited) so the status says so.
       const reason = failureText(error);
-      this.ports.enforcement.recordLaunchFailure(reason);
+      this.ports.enforcement.recordLaunchFailure(reason, kind === undefined ? undefined : sessionId);
       await this.ports.enforcement.afterFailure();
       if (explicit) throw error instanceof CgroupError ? error : new CgroupError('failed', reason);
       this.ports.warn?.(`starting ${sessionId} without ferret limits: ${reason}`);

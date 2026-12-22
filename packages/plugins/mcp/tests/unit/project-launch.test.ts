@@ -22,6 +22,7 @@ import {
   type McpCatalogStateFile,
   MCP_OAUTH_SECRETS,
   MCP_OAUTH_STATE,
+  MCP_TOKEN_BINDINGS_STATE,
   mcpOAuthSecretNames,
   mcpProjectSubject,
 } from '../../contract/index.ts';
@@ -30,6 +31,7 @@ import { definitionDigest } from '../../daemon/lib/catalog/digest.ts';
 import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
 import { mcpProjectKey } from '../../daemon/lib/inventory/folders.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
+import { tokenBindingSubject } from '../../daemon/lib/token-bindings.ts';
 import manifest from '../../manifest.ts';
 import { repoApproved } from '../support/trust.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
@@ -223,6 +225,21 @@ async function setup(
   const flow = await w.service.start(subject, { redirectUri: PWA_REDIRECT });
   await w.service.complete(flow.flowId, { callback: await w.provider.approve(flow.authorizeUrl) });
   const names = mcpOAuthSecretNames(subject, w.provider.serverUrl);
+  // This running direct-token launch predates the read: helper authorization comes from its durable receipt.
+  const at = new Date(w.clock.at).toISOString();
+  const runner = 'project-test-runner';
+  const tokenBindings = {
+    format: 2,
+    evidence: [
+      {
+        ferret: WORKER,
+        attempt: 'project-test',
+        at: w.clock.at - 1,
+        subject: tokenBindingSubject({ ferret: WORKER, harness: 'claude-code', folder: SUBFOLDER } as never),
+        bindings: { [names.variable]: names.access },
+      },
+    ],
+  };
   const carried = w.state.document;
   const record = carried.connections[subject];
   const refreshToken = w.internal.entries.get(names.refresh);
@@ -242,7 +259,15 @@ async function setup(
         });
   const state = {
     read: async (file: { readonly path: string }) =>
-      ok(file.path === MCP_OAUTH_STATE.path ? carried : file.path === MCP_CATALOG_STATE.path ? catalog : undefined),
+      ok(
+        file.path === MCP_OAUTH_STATE.path
+          ? carried
+          : file.path === MCP_CATALOG_STATE.path
+            ? catalog
+            : file.path === MCP_TOKEN_BINDINGS_STATE.path
+              ? tokenBindings
+              : undefined,
+      ),
     write: async (file: { readonly path: string }, value: unknown) => {
       if (file.path === MCP_CATALOG_STATE.path) catalog = value as McpCatalogStateFile;
     },
@@ -255,7 +280,8 @@ async function setup(
     [ferretId('f2'), WORKTREE],
     ...(options.more ?? []),
   ]);
-  const ferrets = new FakeFerrets();
+  const ferrets = Object.assign(new FakeFerrets(), { launchRecord: async () => ({ at }) });
+  ferrets.handle = async () => runner as never;
   // Codex reads its servers from a TOML document; the fake gives every harness Claude's JSON one.
   const plain = ferrets.harnessFacts.bind(ferrets);
   ferrets.harnessFacts = key => {
@@ -278,7 +304,7 @@ async function setup(
     manifest,
     needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
-    hooks: {} as never,
+    hooks: { contributions: () => [] },
     kernel: {
       hosted: NO_HOSTED_PORT,
       jobs: { add: () => undefined },
@@ -345,6 +371,7 @@ const project = (path: string, commonDirectory: string): ProjectInfo => ({
 const projectsWith = (list: readonly ProjectInfo[]): ProjectsApi => ({
   list: async () => list,
   find: async id => list.find(entry => entry.id === id),
+  ownershipOfFolder: async () => ({ project: undefined, commonDirectory: undefined }),
   register: async () => {
     throw new Error('a launch registers no project');
   },
@@ -412,18 +439,17 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
     },
   );
 
-  test('a Codex ferret in that project gets the repository’s Claude server in Codex’s own format, signed in by variable', async () => {
-    // Arrange — the repository's file is Claude's; the ferret runs Codex.
+  test('a Codex ferret in that project is not given the repository’s signed-in legacy /sse server: Codex speaks no SSE and reads a token variable once', async () => {
+    // Arrange — the repository's file is Claude's (its `docs` server is an /sse address); the ferret runs Codex.
     const s = await setup({ projects: await registered() });
 
     // Act
     const parts = await s.launch.parts(spec(SUBFOLDER, 'codex'));
 
-    // Assert — the `[mcp_servers.docs]` table Codex's home writes: an address and the variable its token is read from.
-    expect(serverParts(parts)).toEqual([
-      { name: 'docs', config: { url: s.w.provider.serverUrl, bearer_token_env_var: s.variable } },
-    ]);
-    expect(envOf(parts)).toEqual({ [s.variable]: optionalSecretReference(s.access) });
+    // Assert — left out, with no variable bound for it.
+    expect(serverParts(parts)).toEqual([]);
+    expect(envOf(parts)).toEqual({});
+    expect(JSON.stringify(parts)).not.toContain(s.variable);
   });
 
   test('a server nobody approved is not written, and nothing is renewed or bound for it', async () => {
@@ -478,7 +504,7 @@ describe('a repository server’s sign-in, from a worktree or a subfolder (Proje
     const off = serverParts(parts).filter(part => part.config.enabled === false);
     expect(off.map(part => part.name)).toEqual(['sneaky', 'hollow', 'loud']);
     const pinned = parts.flatMap(part => (part.kind === 'mcp' && part.pin === true ? [part.name] : []));
-    expect(pinned).toEqual(['docs', 'sneaky', 'hollow', 'loud']);
+    expect(pinned).toEqual(['sneaky', 'hollow', 'loud']);
     expect(JSON.stringify(parts)).not.toContain('MY_KEY');
   });
 

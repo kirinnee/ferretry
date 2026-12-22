@@ -646,7 +646,9 @@ describe('streams', () => {
     const fx = await fixture();
     const { handler } = streamFixture(fx);
     const client = await streaming(fx);
+    await client.pumpUntil(() => client.last('stream-opened') !== undefined);
     handler.downstream?.close(1011, 'the terminal crashed');
+    await client.pumpUntil(() => client.last('stream-close') !== undefined);
     await client.pump();
     expect(client.last('stream-close')).toMatchObject({ code: 1011, reason: 'the terminal crashed' });
     expect(client.end).toEqual({
@@ -660,6 +662,8 @@ describe('streams', () => {
     const refusing = await fixture();
     streamFixture(refusing, jsonResponse({ error: 'no' }, 403));
     const refused = await streaming(refusing);
+    await refused.pumpUntil(() => refused.last('stream-refused') !== undefined);
+    await refused.pump();
     expect(refused.records.at(-1)?.['t']).toBe('stream-refused');
     expect(refused.end?.code).toBe(4440);
     const pairing = TestClient.open(fx, 'tunnel');
@@ -672,6 +676,7 @@ describe('streams', () => {
       deviceKey: 'k',
       proof: 'p',
     });
+    await pairing.pumpUntil(() => pairing.last('pair-refused') !== undefined);
     await pairing.pump();
     expect(pairing.records.at(-1)?.['t']).toBe('pair-refused');
     expect(pairing.end).toEqual({ code: 4440, reason: 'the session concluded' });
@@ -771,7 +776,9 @@ describe('pairing, the whole protocol, and the written contract', () => {
         deviceKey: 'k',
         proof: 'p',
       });
-      await client.pump();
+      // Wait on the RESULT (the refusal ends the session), not on a count of quiet rounds: the daemon seals its answer on a worker thread, which
+      // on a loaded box outlasts `pump()`'s quiet spell (pairing-slow-daemon.test.ts makes that slowness deterministic).
+      await client.pumpUntil(() => client.end !== undefined);
       expect(client.last('pair-refused')).toMatchObject({ reason: 'pairing_refused' });
       expect(client.end?.code).toBe(4440);
     }

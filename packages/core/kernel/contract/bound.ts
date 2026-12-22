@@ -114,8 +114,11 @@ export interface SecretSendNote {
   readonly outcome: string;
 }
 
-/** What the caller does to one config file (`Admission.judgeConfigAccess`). */
-export type ConfigAct = 'read' | 'write' | 'confirm';
+/**
+ * What the caller does to one config file (`Admission.judgeConfigAccess`). `discard` drops a held edit (it only
+ * tightens): judged like `confirm`, without the passkey that putting a loosening into effect needs.
+ */
+export type ConfigAct = 'read' | 'write' | 'confirm' | 'discard';
 
 /** What Gate is asked before the kernel's config routes touch one file. */
 export interface ConfigAccessJudgement {
@@ -354,6 +357,12 @@ export type AgentControlKind = (typeof AGENT_CONTROL_KINDS)[number];
  */
 export interface AgentControlReader {
   allows(ferret: FerretId, kind: AgentControlKind): Promise<boolean>;
+  /**
+   * The callsign a reference proves a ferret by (`:callsign`, docs/reference-standard.md), from Ferrets' registry; `undefined`
+   * for a ferret it does not hold. A sentence that names a ferret to the owner (the held-change Request) names it by this, never
+   * by its id. Absent on a reader that cannot say (a stand-in): the sentence then names the id with no link.
+   */
+  callsignOf?(ferret: FerretId): string | undefined;
 }
 
 export const AgentControlPort = defineBoundPort<AgentControlReader>('agent-control', 'ferrets');

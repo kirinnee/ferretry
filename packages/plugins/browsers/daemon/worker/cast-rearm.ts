@@ -12,6 +12,8 @@ export interface CastRearmPorts {
   readonly epoch: (id: string) => number | undefined;
   /** The page's own work queue: a restart runs in order with the start, stop and resize requests of the same page. */
   readonly queue: (id: string, work: () => Promise<void>) => Promise<unknown>;
+  /** Every ask was used and the page still has no fresh picture: said once, and nothing more is asked for by itself. */
+  readonly usedUp: (id: string) => void;
   /** The worker's timers: the worker is a process of its own, with no kernel clock to ask. */
   readonly timers: {
     readonly set: (work: () => void, milliseconds: number) => unknown;
@@ -26,6 +28,8 @@ interface Asks {
   timer: unknown;
   /** A restart of these asks is running on the page queue, so the cast it is starting is still theirs. */
   restarting: boolean;
+  /** Said that they are used up. */
+  told: boolean;
 }
 
 /**
@@ -44,6 +48,9 @@ interface Asks {
  * still the one that was withheld is judged INSIDE the queue, after every start, stop and resize ahead of it has finished, so a
  * restart can neither outlive the last viewer nor race a resize into a second listener.
  *
+ * A RESTART THAT IS REFUSED (the page could not be resized, Chrome did not start the cast) is asked for again in the same way and
+ * within the same limit: somebody still watches, and nothing else would ever start the picture again.
+ *
  * ASKS BELONG TO ONE CAST. A cast that replaced it from outside (a resize, a viewer joining) gets asks of its own, bounded
  * afresh, and the old cast's pending ask is cancelled: it could only judge itself stale and leave the new cast's withheld
  * first frame with nobody asking again.
@@ -53,12 +60,17 @@ export class CastRearm {
 
   constructor(private readonly ports: CastRearmPorts) {}
 
-  /** A frame of this cast was withheld. */
+  /** A frame of this cast was withheld, or the cast that was to replace it could not be started. */
   withheld(page: Page, id: string, epoch: number): void {
     // A frame of a cast already stopped or replaced: whatever replaced it reports its own frames.
     if (this.ports.epoch(id) !== epoch) return;
     const asks = this.asksFor(id, epoch);
-    if (asks.timer !== undefined || asks.attempts >= MAX_CAST_REARMS) return;
+    if (asks.timer !== undefined) return;
+    if (asks.attempts >= MAX_CAST_REARMS) {
+      if (!asks.told) this.ports.usedUp(id);
+      asks.told = true;
+      return;
+    }
     asks.attempts += 1;
     asks.timer = this.ports.timers.set(() => {
       asks.timer = undefined;
@@ -85,7 +97,7 @@ export class CastRearm {
       return current;
     }
     this.settled(id);
-    const asks: Asks = { epoch, attempts: 0, timer: undefined, restarting: false };
+    const asks: Asks = { epoch, attempts: 0, timer: undefined, restarting: false, told: false };
     this.asks.set(id, asks);
     return asks;
   }

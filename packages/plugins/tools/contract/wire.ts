@@ -53,6 +53,12 @@ export const ToolInstallRowSchema = z.strictObject({
   setup: SetupSchema.shape.kind,
   expiry: ExpiryRuleSchema,
   selfMaintaining: z.boolean(),
+  /** Renewal facts belong to this project's selected package, which can differ from the global summary. */
+  timeLeft: z.strictObject({ command: z.array(z.string()) }).optional(),
+  packageRevision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
   /** Slot, pointer and whether the package needs it. Pointers only. */
   secrets: z.array(z.strictObject({ slot: SecretNameSchema, reference: SecretReferenceSchema, required: z.boolean() })),
 });
@@ -124,27 +130,6 @@ export const ToolUseAnswerSchema = z.strictObject({
   install: InstallNameSchema,
 });
 export type ToolUseAnswer = z.infer<typeof ToolUseAnswerSchema>;
-
-/**
- * The seam for the sign-in list (wave 3's `SignInRow`, `kind: 'tool' | 'mcp'`). Wave 3 had not merged when this was written, so
- * the row is this plugin's own shape; when it merges, Settings › Sign-ins reads `GET /v1/tools/sign-ins` and maps these fields
- * (`id`, `name`, `state`, `renewable`) onto its row without reading anything else of this plugin.
- */
-export const ToolSignInRowSchema = z.strictObject({
-  kind: z.literal('tool'),
-  /** `<project id>/<tool>/<install>`: unique and stable. */
-  id: z.string().min(1),
-  /** `aws · work` */
-  name: z.string().min(1),
-  project: ProjectRefSchema,
-  state: SignInStateSchema,
-  expiry: ExpiryRuleSchema,
-  /** The tool renews itself, so Ferretry only watches it. */
-  renewable: z.boolean(),
-});
-export type ToolSignInRow = z.infer<typeof ToolSignInRowSchema>;
-export const ToolSignInsAnswerSchema = z.strictObject({ rows: z.array(ToolSignInRowSchema) });
-export type ToolSignInsAnswer = z.infer<typeof ToolSignInsAnswerSchema>;
 
 /** `fy tool need <tool> --why …`: a ferret names a tool and the reason. Who and which project are the daemon's, never the body's. */
 export const ToolNeedRequestSchema = z.strictObject({

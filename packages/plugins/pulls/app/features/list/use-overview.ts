@@ -10,14 +10,15 @@ import { useDocumentVisible } from '@ferretry/app';
 import { readPress } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PullsChanged } from '../../../contract/index.ts';
-import { type ListClient, readOverview, readProjects } from './api.ts';
+import type { PullsClient } from '../../lib/client.ts';
+import { readOverview, readProjects } from './read-overview.ts';
 import { REFRESH_MS, type Reading } from './overview-store.ts';
 
 export type { Reading } from './overview-store.ts';
 
 const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
-export function useOverview(client: ListClient): { reading: Reading; reload: () => void; refresh: () => void } {
+export function useOverview(client: PullsClient): { reading: Reading; reload: () => void; refresh: () => void } {
   const [reading, setReading] = useState<Reading>({ status: 'loading' });
   const [round, setRound] = useState(0);
   // Set by Try again, spent by the very next read: only that one is the person's press.

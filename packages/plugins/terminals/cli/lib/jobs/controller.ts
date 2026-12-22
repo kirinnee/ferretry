@@ -1,31 +1,18 @@
-import type { TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import type { EndpointsClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   claudeTaskId,
   JOB_EXIT_DETACHED,
   JOB_EXIT_LOST,
   JOB_EXIT_TIMED_OUT,
   type JobAttachmentView,
-  JobAttachmentViewSchema,
   type JobListView,
-  JobListViewSchema,
   type JobOutputView,
-  JobOutputViewSchema,
   type JobView,
-  JobViewSchema,
+  type TerminalsEndpoints,
 } from '../../../contract/index.ts';
 import { UsageError, Words, wholeNumber } from '../args.ts';
-import type { IJobGateway, IJobProcess, IJobSignals, IJobTimers } from './ports.ts';
+import type { IJobProcess, IJobSignals, IJobTimers } from './ports.ts';
 import { commandFromWords, parseDuration } from './words.ts';
-
-const ROUTES = {
-  list: 'GET /v1/ferrets/:ferretId/jobs',
-  start: 'POST /v1/ferrets/:ferretId/jobs',
-  get: 'GET /v1/ferrets/:ferretId/jobs/:jobId',
-  output: 'GET /v1/ferrets/:ferretId/jobs/:jobId/output',
-  stop: 'POST /v1/ferrets/:ferretId/jobs/:jobId/stop',
-  register: 'POST /v1/ferrets/:ferretId/job-attachments',
-  unregister: 'DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId',
-} as const;
 
 /** How often an attachment asks for more log. */
 const JOB_POLL_MS = 300;
@@ -55,7 +42,7 @@ interface Heard {
  */
 export class JobVerbs {
   constructor(
-    private readonly gateway: IJobGateway,
+    private readonly api: EndpointsClient<typeof TerminalsEndpoints>,
     private readonly io: TerminalIo,
     private readonly host: {
       readonly self: IJobProcess;
@@ -78,19 +65,17 @@ export class JobVerbs {
       const heard = this.hear();
       let job: JobView;
       try {
-        job = JobViewSchema.parse(
-          await this.raced(
-            heard,
-            this.gateway.call(ROUTES.start, {
-              params: { ferretId: session },
-              body: {
-                command: commandFromWords(words.args),
-                cwd: this.host.self.cwd(),
-                ...(name === undefined ? {} : { name }),
-              },
-              signal: heard.signal,
-            }),
-          ),
+        job = await this.raced(
+          heard,
+          this.api.startJob({
+            params: { ferretId: session },
+            body: {
+              command: commandFromWords(words.args),
+              cwd: this.host.self.cwd(),
+              ...(name === undefined ? {} : { name }),
+            },
+            signal: heard.signal,
+          }),
         );
       } catch (error) {
         heard.release();
@@ -181,9 +166,7 @@ export class JobVerbs {
     return await this.guard(async () => {
       const words = new Words(invocation);
       const session = this.session(words);
-      const job = JobViewSchema.parse(
-        await this.gateway.call(ROUTES.stop, { params: { ferretId: session, jobId: this.key(words) } }),
-      );
+      const job = await this.api.stopJob({ params: { ferretId: session, jobId: this.key(words) } });
       if (job.state === 'running') {
         this.io.err(`job ${job.id} (${job.name}) is still running; it did not stop in time\n`);
         return 1;
@@ -197,9 +180,7 @@ export class JobVerbs {
     return await this.guard(async () => {
       const words = new Words(invocation);
       const session = this.session(words);
-      const view: JobListView = JobListViewSchema.parse(
-        await this.gateway.call(ROUTES.list, { params: { ferretId: session } }),
-      );
+      const view: JobListView = await this.api.jobs({ params: { ferretId: session } });
       const running = view.jobs.filter(job => job.state === 'running');
       const finished = view.jobs.filter(job => job.state !== 'running');
       const shown = words.on('all') ? view.jobs : [...running, ...finished.slice(0, JOB_LS_FINISHED)];
@@ -279,8 +260,8 @@ export class JobVerbs {
       // Keep hearing signals through the unregister below: a TERM now still ends the verb as detached (75), never as 143.
       // Told, but only for a moment: the daemon may not be answering, and nothing may keep this process past its deadline.
       if (attachment !== undefined) {
-        const told = this.gateway
-          .call(ROUTES.unregister, {
+        const told = this.api
+          .unregisterAttachment({
             params: { ferretId: session, attachmentId: attachment.id },
             signal: this.host.timers.deadline(JOB_UNREGISTER_MS),
           })
@@ -328,13 +309,11 @@ export class JobVerbs {
     const file = this.host.self.stdoutFile();
     const task = file === undefined ? undefined : claudeTaskId(file);
     try {
-      return JobAttachmentViewSchema.parse(
-        await this.gateway.call(ROUTES.register, {
-          params: { ferretId: session },
-          body: { jobId: job.id, pid: this.host.self.pid, ...(task === undefined ? {} : { claudeTaskId: task }) },
-          signal,
-        }),
-      );
+      return await this.api.registerAttachment({
+        params: { ferretId: session },
+        body: { jobId: job.id, pid: this.host.self.pid, ...(task === undefined ? {} : { claudeTaskId: task }) },
+        signal,
+      });
     } catch {
       return undefined;
     }
@@ -367,26 +346,22 @@ export class JobVerbs {
     attachment?: string,
     signal?: AbortSignal,
   ): Promise<JobOutputView> {
-    return JobOutputViewSchema.parse(
-      await this.gateway.call(ROUTES.output, {
-        params: { ferretId: session, jobId },
-        query: {
-          ...(request.from === undefined ? {} : { from: String(request.from) }),
-          ...(request.tail === undefined ? {} : { tail: String(request.tail) }),
-          ...(attachment === undefined ? {} : { attachment }),
-        },
-        ...(signal === undefined ? {} : { signal }),
-      }),
-    );
+    return await this.api.jobOutput({
+      params: { ferretId: session, jobId },
+      query: {
+        ...(request.from === undefined ? {} : { from: String(request.from) }),
+        ...(request.tail === undefined ? {} : { tail: String(request.tail) }),
+        ...(attachment === undefined ? {} : { attachment }),
+      },
+      ...(signal === undefined ? {} : { signal }),
+    });
   }
 
   private async job(session: string, key: string, signal?: AbortSignal): Promise<JobView> {
-    return JobViewSchema.parse(
-      await this.gateway.call(ROUTES.get, {
-        params: { ferretId: session, jobId: key },
-        ...(signal === undefined ? {} : { signal }),
-      }),
-    );
+    return await this.api.job({
+      params: { ferretId: session, jobId: key },
+      ...(signal === undefined ? {} : { signal }),
+    });
   }
 
   private exitCodeOf(job: JobView): number {

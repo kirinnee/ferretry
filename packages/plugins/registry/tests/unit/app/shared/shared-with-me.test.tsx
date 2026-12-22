@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { SharedWithMe } from '../../../../app/features/shared/shared-with-me.tsx';
 import type { ChooseInstall } from '../../../../app/features/shared/shared-item-sheet.tsx';
 import {
@@ -19,7 +19,7 @@ import { fingerprintHead, type MemberSubscription } from '../../../../app/lib/me
 import { installRecord } from '../support/registry-views.ts';
 import { testSubscription } from '../support/member-keys.ts';
 import { byText, click, settle, typeInto } from '../support/dom-form.ts';
-import { interact, mount } from '@ferretry/app/testing';
+import { installManualClock, interact, type ManualClock, mount } from '@ferretry/app/testing';
 import {
   deferred,
   failedAttempt,
@@ -30,6 +30,12 @@ import {
   type SharedItemFixture,
   sharedItemFixture,
 } from '../support/shared-screens.ts';
+
+let clock: ManualClock | undefined;
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
 beforeEach(() => {
@@ -246,6 +252,41 @@ describe('Access refused', () => {
     expect(text()).toContain(REFUSED_SENTENCE);
     expect(q('[data-publisher-leave]')).toBeNull();
     expect(calls).toEqual(['list']);
+    await view.unmount();
+  });
+
+  it('says the publisher ended access for what a paired machine installed from it, and offers Remove', async () => {
+    const record = installRecord('skill', 'pdf-tools');
+    const calls: string[] = [];
+    const client = {
+      request: async (_path: string, _schema: unknown, init?: { method?: string }) => {
+        calls.push(init?.method ?? 'GET');
+        return {
+          installs: [{ ...record, provenance: { ...record.provenance, publisher: studioId, itemId: 'item_one' } }],
+        };
+      },
+    };
+    const fake = fakeMembers({ list: refusedList });
+    const view = await mount(
+      <SharedWithMe
+        members={fake.members}
+        machines={[{ connection: alpha, name: 'Studio laptop' }]}
+        installHost={{ createClient: async () => client as never }}
+        onHome={() => undefined}
+      />,
+    );
+    await settle();
+    const row = q('[data-ended-access-install="item_one"]');
+    expect(row?.textContent).toContain('pdf-tools: The publisher ended your access. No more updates.');
+    expect(q('[data-withdrawn-remove]')).not.toBeNull();
+    // It keeps working until the person removes it, and nothing was removed by showing the line.
+    expect(calls).not.toContain('DELETE');
+    await view.unmount();
+  });
+
+  it('shows no ended-access line when nothing was installed from that publisher', async () => {
+    const { view } = await open({ list: refusedList }, { machines: true });
+    expect(q('[data-ended-access-install]')).toBeNull();
     await view.unmount();
   });
 
@@ -668,11 +709,12 @@ describe('the store page', () => {
 });
 
 describe('waiting actions show a spinner (B5-24)', () => {
+  beforeEach(() => {
+    clock = installManualClock();
+  });
   /** A spinner draws only after 150 ms, so an action that answers at once never flickers one. */
   const pastSpinnerDelay = async (): Promise<void> => {
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 200));
-    });
+    await interact(() => clock?.advance(200));
   };
   const opened = async () => {
     const entry = shared.entries.find(candidate => candidate.itemId === shared.skill.itemId);

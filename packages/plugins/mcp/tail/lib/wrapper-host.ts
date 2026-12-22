@@ -5,6 +5,7 @@ import {
   MCP_TAIL_QUEUE_BYTES,
   MCP_TAIL_QUEUE_MAX,
   McpTailKillSchema,
+  McpTailResetSchema,
   type McpTailEventBody,
   type McpTailExitBody,
   McpTailSendSchema,
@@ -86,11 +87,14 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
   const unended = new Set<string>();
 
   const guarded =
-    <S extends z.ZodType>(schema: S, run: (body: z.infer<S>) => BusResult<null>): HostedHandler =>
+    <S extends z.ZodType>(
+      schema: S,
+      run: (body: z.infer<S>) => BusResult<null> | Promise<BusResult<null>>,
+    ): HostedHandler =>
     async (body, context) => {
       if (context.from !== 'host' || context.caller !== 'mcp') return refused('not-the-daemon', NOT_THE_DAEMON);
       const parsed = schema.safeParse(body);
-      return parsed.success ? run(parsed.data) : refused('bad-request', BAD_REQUEST);
+      return parsed.success ? await run(parsed.data) : refused('bad-request', BAD_REQUEST);
     };
 
   const end = (wrapper: string, entry: Held, code: number | null): void => {
@@ -142,6 +146,17 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
       entry.queue.push({ command, size });
       entry.queued += size;
       void flush(entry);
+      return { ok: true, value: null };
+    }),
+    // A daemon that restarted holds none of the wrappers this host still runs for the one it replaced: all end, and the answer waits for it.
+    'mcp.wrapper.reset': guarded(McpTailResetSchema, async () => {
+      const ending = [...held.values()];
+      for (const entry of ending) {
+        entry.queue.length = 0;
+        entry.queued = 0;
+        if (!entry.child.kill()) return refused('not-ended', NOT_ENDED);
+      }
+      await Promise.all(ending.map(entry => entry.child.exited));
       return { ok: true, value: null };
     }),
     'mcp.wrapper.kill': guarded(McpTailKillSchema, ({ wrapper }) => {

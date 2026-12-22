@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  CARRY_OVER_PROMPT,
+  OLDER_HOME_REMEDY,
   closeAck,
   decideHome,
   insideFence,
@@ -52,12 +52,11 @@ describe('decideHome (§9.3)', () => {
     const text = JSON.stringify({ format: 1, createdBy: 'fyd 5.0.0', createdAt: '2026-11-06T09:00:00Z' });
     expect(decideHome('/h', { kind: 'home-json', text }).kind).toBe('start');
   });
-  test('a non-empty folder with no home.json is refused, naming the carry-over prompt', () => {
+  test('a non-empty folder with no home.json is refused, saying Ferretry 5 starts empty', () => {
     const decision = decideHome('/h', { kind: 'no-home-json' });
     expect(decision.kind).toBe('refuse');
-    expect(decision.kind === 'refuse' && decision.sentence).toContain(CARRY_OVER_PROMPT);
-    expect(decision.kind === 'refuse' && decision.sentence).toContain('reinstall 4.291.10 or later');
-    expect(decision.kind === 'refuse' && decision.sentence).toContain('this folder is unchanged');
+    expect(decision.kind === 'refuse' && decision.sentence).toContain(OLDER_HOME_REMEDY);
+    expect(decision.kind === 'refuse' && decision.sentence).toContain('will not use or change it');
   });
   test('a lower, higher or unreadable home.json is refused', () => {
     const at = '2026-11-06T09:00:00Z';

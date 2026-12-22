@@ -76,6 +76,7 @@ import {
 import type {
   AutoResumeReport,
   FerretIngestEvidence,
+  FerretLoginTimeline,
   FerretPaneLimit,
   FerretRuntimeRecord,
   FerretRuntimeRename,
@@ -92,6 +93,7 @@ import type {
   StopOnly,
 } from '../port.ts';
 import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
+import type { AgentJob } from '../move.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
 
 /** 2026-11-07T12:00:00Z. */
@@ -296,13 +298,15 @@ export class FakeRunner implements Runner {
     handle: RunnerHandle,
     key: FormKey,
     ferret?: FerretId,
-    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+    options?: Pick<RunnerStop, 'refuseOverPrompt'> & { readonly last?: () => boolean },
   ): Promise<void> {
     this.#named('formKey', ferret);
     this.#fail();
     if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
     // This fake has no live screen to prove safe for an unattended stop.
     if (options?.refuseOverPrompt === true) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'dialog' });
+    // The caller's synchronous last look, right before the key lands.
+    if (options?.last?.() === false) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'busy' });
     this.formKeys.push({ handle, key });
     this.onFormWrite({ key });
   }
@@ -1136,6 +1140,18 @@ export class FakeFerrets implements FerretsApi {
     }
     this.setState(ferret, 'stopped');
   }
+  /** The ferret's own background jobs, by ferret (TEST ONLY: see {@link setBackgroundJobs}). */
+  readonly #jobs = new Map<FerretId, readonly AgentJob[]>();
+  /** TEST ONLY: a ferret whose jobs cannot be read answers this rejection instead. */
+  unreadableJobs: Error | undefined;
+  /** TEST ONLY: the jobs the ferret's tool shell left running. */
+  setBackgroundJobs(ferret: FerretId, jobs: readonly AgentJob[]): void {
+    this.#jobs.set(ferret, jobs);
+  }
+  async backgroundJobs(ferret: FerretId): Promise<readonly AgentJob[]> {
+    if (this.unreadableJobs !== undefined) throw this.unreadableJobs;
+    return this.#jobs.get(ferret) ?? [];
+  }
   async resume(
     ferret: FerretId,
     message: string | undefined,
@@ -1296,6 +1312,7 @@ export class FakeFerrets implements FerretsApi {
   }
   readonly #unreadable = new Set<FerretId>();
   readonly #evidence = new Map<FerretId, FerretIngestEvidence>();
+  readonly #logins = new Map<FerretId, FerretLoginTimeline>();
   /** TEST ONLY: what one ferret's own documents say for the insights index (its selected model, its send counter). */
   setIngestEvidence(ferret: FerretId, evidence: Partial<FerretIngestEvidence>): void {
     this.#evidence.set(ferret, {
@@ -1310,6 +1327,15 @@ export class FakeFerrets implements FerretsApi {
   }
   async ingestEvidence(ferret: FerretId): Promise<FerretIngestEvidence | undefined> {
     return this.#evidence.get(ferret);
+  }
+  /** TEST ONLY: the sign-in timeline one ferret's session document yields; unset, the ferret stayed on the login it holds. */
+  setLoginTimeline(ferret: FerretId, timeline: FerretLoginTimeline): void {
+    this.#logins.set(ferret, timeline);
+  }
+  async loginTimeline(ferret: FerretId): Promise<FerretLoginTimeline | undefined> {
+    const summary = this.#ferrets.get(ferret);
+    if (summary === undefined || this.#unreadable.has(ferret)) return undefined;
+    return this.#logins.get(ferret) ?? { first: summary.login, changes: [], transcripts: 1, launches: 0 };
   }
   async turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined> {
     if (!this.#ferrets.has(ferret) || this.#unreadable.has(ferret)) return undefined;

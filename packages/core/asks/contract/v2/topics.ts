@@ -283,6 +283,11 @@ export const RequestRaiseSchema = z.strictObject({
   request: RequestInputSchema.extend({ place: RequestInputSchema.shape.place.default('request') }),
   /** Who waits on it (a ferret id), when one does; the raiser itself otherwise. */
   waiting: z.string().min(1).max(256).optional(),
+  /**
+   * The raiser's own key for this Request: it names ONE Request for life (per raiser), so a producer finds it again after a restart with
+   * `find({ key })` or `find({ keyPrefix })`. A raise that JOINS an open Request makes nothing, so the key is only set on a new one.
+   */
+  raiseKey: RaiseKeySchema.optional(),
 });
 export type RequestRaise = z.infer<typeof RequestRaiseSchema>;
 export type RequestRaiseInput = z.input<typeof RequestRaiseSchema>;

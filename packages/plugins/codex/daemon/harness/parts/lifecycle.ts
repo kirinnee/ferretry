@@ -19,8 +19,15 @@ import {
   remoteAddress,
 } from '../../lib/app-server/launch.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
-import { settingsDocument, settingsFlags } from '../../lib/settings.ts';
-import { CODEX_LAUNCH_SETTINGS, type CodexLaunchSettingsRecord, type HarnessConfig } from '../../../contract/index.ts';
+import {
+  finishLaunchSettings,
+  mcpPartsForSettings,
+  omittedMcpNames,
+  settingsDocument,
+  settingsFlags,
+  settingsForLaunch,
+} from '../../lib/settings.ts';
+import type { CodexLaunchSettingsRecord, HarnessConfig, SettingsItem } from '../../../contract/index.ts';
 import {
   CODEX_QUESTIONS_OFF,
   codexFixedArguments,
@@ -30,15 +37,19 @@ import {
 import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
 import { codexSignalArguments } from '../../lib/signal-hook.ts';
 import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
+import { type CodexLaunchRollout, commitLaunchRecord, rolloutPosition } from '../launch-record.ts';
 import type { HarnessPart } from './context.ts';
 
 /**
  * The servers the launch decides completely (`pin`), by name, as the config each is written with. Never the reserved
  * `ferretry` name: that server is the launch's own (`codexToolsServerArguments`), and a profile cannot supply one.
  */
-export function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unknown> {
+export function pinnedMcpServers(
+  parts: LaunchSpec['parts'],
+  items: ReadonlyMap<string, SettingsItem> = new Map(),
+): Record<string, unknown> {
   return Object.fromEntries(
-    parts.flatMap(part =>
+    mcpPartsForSettings(parts, items).flatMap(part =>
       part.kind === 'mcp' && part.pin === true && part.name !== FERRETRY_MCP_SERVER
         ? [[part.name, part.config] as const]
         : [],
@@ -53,18 +64,19 @@ type ChildEnvironment = RunSpec['env'];
 type LaunchChannel = NonNullable<CodexLaunchSettingsRecord['channel']>;
 
 /** Starting, resuming and stopping a ferret through whichever runner Ferrets hands over. */
-export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
-  kernel,
-  locate,
-  probe,
-  permissionModeNow,
-  settingsNow,
-  hooksNow,
-  rollouts,
-  ensureHome,
-  poolHistory,
-  options,
-}) => {
+export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context => {
+  const {
+    kernel,
+    locate,
+    probe,
+    permissionModeNow,
+    hooksNow,
+    rollouts,
+    uncommitted,
+    ensureHome,
+    poolHistory,
+    options,
+  } = context;
   /**
    * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
    * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
@@ -78,7 +90,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     channel: LaunchChannel,
     resume?: string,
   ): Promise<readonly string[]> => {
-    const items = await settingsNow(spec.runtime);
+    const items = await settingsForLaunch(context, spec);
     // Priority is the paid tier: it goes on the argv only for a model the held catalog says has it. `false` (the default
     // tier) costs nothing extra, so it is passed as asked.
     const fast =
@@ -94,7 +106,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     const argv = buildCodexLaunchArgv({
       executable,
       settingsFlags: settingsFlags(items),
-      mcpServers: pinnedMcpServers(spec.parts),
+      mcpServers: pinnedMcpServers(spec.parts, items),
       compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
       harnessFlags: [
         ...codexPermissionArguments(permissionMode),
@@ -176,13 +188,21 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       harnessConversation,
     );
     const execChain = codexExecChain(location.path);
-    await rollouts.launched(spec, harnessConversation);
+    // Until this launch's record is committed no earlier launch's record may speak for the process about to start.
+    uncommitted.add(spec.ferret);
+    // The binding names this launch (the record below carries the same id), so a record of an earlier launch can never pass
+    // for it, even when this launch's own record cannot be written and the daemon restarts.
+    const launchId = randomUUID();
+    const baselineComplete = await rollouts.launched(spec, harnessConversation, launchId);
+    // Measured BEFORE the process starts, so everything it appends lands after the position.
+    const rollout = await rolloutPosition(rollouts, spec.ferret, harnessConversation, baselineComplete);
     await recordLaunchSettings(
-      spec.ferret,
+      spec,
       permissionMode,
-      spec.runtime,
       pooledSqlite === undefined ? 'own' : 'pooled',
       channel,
+      rollout,
+      launchId,
     );
     const running =
       harnessConversation === undefined
@@ -203,40 +223,53 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
    * launch's (an `inject` then types the message instead of queueing it into a database it cannot name).
    */
   const recordLaunchSettings = async (
-    ferret: FerretId,
+    spec: LaunchSpec,
     permissionMode: HarnessConfig['permissionMode'],
-    runtime: string | undefined,
     sqlite: 'pooled' | 'own',
     channel: LaunchChannel,
+    rollout: CodexLaunchRollout | undefined,
+    launchId: string,
   ): Promise<void> => {
+    const items = await settingsForLaunch(context, spec);
     const settings = codexLaunchSettingsRecord(
       permissionMode,
-      await settingsNow(runtime),
-      await hooksNow(runtime),
-      runtime,
+      items,
+      await hooksNow(spec.runtime),
+      spec.runtime,
       sqlite,
       channel,
     );
-    const record = { ...settings, launchId: randomUUID() };
-    try {
-      await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);
-    } catch {
-      try {
-        await kernel.state.remove(CODEX_LAUNCH_SETTINGS, ferret);
-        // A damaged record fails the write above (the kernel guard refuses to write over it) and the remove clears it:
-        // write once more, so this launch is recorded and the answer is current now, not unknown until the next launch.
-        await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret).catch(() => undefined);
-      } catch {
-        // Nothing more can be done: the read then finds whatever is left, and a damaged record reads as unknown.
-      }
-    }
+    // `rollout` is the proof a rollout record was written by THIS process, taken before it starts: no clock is in it.
+    const record = {
+      ...settings,
+      launchId,
+      omittedMcpNames: [...omittedMcpNames(spec.parts, items)],
+      ...(rollout === undefined ? {} : { rollout }),
+    };
+    if (await commitLaunchRecord(kernel.state, record, spec.ferret)) uncommitted.delete(spec.ferret);
   };
 
   return {
-    start: async (spec, runner, env) => await launch(spec, runner, env),
-    resume: async (spec, runner, env, harnessConversation) => await launch(spec, runner, env, harnessConversation),
+    start: async (spec, runner, env) => {
+      try {
+        return await launch(spec, runner, env);
+      } finally {
+        finishLaunchSettings(context, spec);
+      }
+    },
+    resume: async (spec, runner, env, harnessConversation) => {
+      try {
+        return await launch(spec, runner, env, harnessConversation);
+      } finally {
+        finishLaunchSettings(context, spec);
+      }
+    },
 
     async stop(ferret: FerretId, handle: RunnerHandle, runner: Runner, how: 'polite' | 'now'): Promise<void> {
+      // Ferrets publishes `stopped` only AFTER the pane is killed, so until then it still says working or idle while the
+      // conversation file holds a call nobody waits on. The launch proves nothing from here on (before the kill, whether or
+      // not it then succeeds); a later launch that commits its record proves again.
+      uncommitted.add(ferret);
       try {
         // The handle is a pane id, which names another ferret's pane once the server has restarted: stop only THIS ferret's.
         await runner.stop(handle, how, ferret);

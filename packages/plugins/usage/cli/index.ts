@@ -1,7 +1,9 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { terminalLine } from '@ferretry/kernel/contract';
 import {
   type AnalyticsResponse,
   type BudgetsView,
+  type LiveCost,
   isTimeZone,
   PERFORMANCE_PROFILE_DEFAULT_SECONDS,
   PERFORMANCE_PROFILE_MAX_SECONDS,
@@ -23,6 +25,7 @@ import {
   withLoginBudget,
   withTimeZone,
 } from './lib/budget.ts';
+import { liveCostSummary, renderLiveCost } from './lib/cost-render.ts';
 import { renderAnalytics } from './lib/render.ts';
 
 const OK = 0;
@@ -41,6 +44,8 @@ interface ConfigFileView {
   readonly exists: boolean;
   readonly text: string;
   readonly etag: string;
+  /** `pending` while an edit of the file waits for the owner: the text is then the waiting one, not what is in effect. */
+  readonly state?: string;
 }
 interface ConfigPutResult {
   readonly outcome: 'applied' | 'pending';
@@ -71,11 +76,23 @@ export default implementCli(manifest, {
       return USAGE;
     };
 
+    /** What waits in the file, then the commands: look first (`fy config confirm`), confirming puts ALL of it into effect. */
+    const waitingInUsage = (sentences: readonly string[]): string =>
+      `Written, but not in effect yet${sentences.length === 0 ? ': something in it waits for the owner' : `: ${sentences.map(terminalLine).join('; ')}`}. See what waits: \`fy config confirm\`.`;
+
+    /** What waits in `usage.yaml`, from the daemon's status; empty when it cannot say. */
+    const waitingSentences = async (): Promise<readonly string[]> =>
+      await client
+        .call<{ readonly pending: readonly { readonly path: string; readonly changes: readonly string[] }[] }>(
+          'GET /v1/config/status',
+          {},
+        )
+        .then(status => status.pending.find(item => item.path === USAGE_FILE)?.changes ?? [])
+        .catch(() => []);
+
     /** What one write did, in words, and whether it waits for the owner. */
     const writeWords = (result: ConfigPutResult, applied: string): string =>
-      result.outcome === 'applied'
-        ? applied
-        : `Written, but held for the owner (${result.pending?.changes.join('; ') ?? 'it loosens spending'}); the tighter version stays in effect until they confirm it with \`fy config confirm ${USAGE_FILE}\`.`;
+      result.outcome === 'applied' ? applied : waitingInUsage(result.pending?.changes ?? []);
 
     return {
       verbs: {
@@ -84,8 +101,30 @@ export default implementCli(manifest, {
           const response = await client.call<AnalyticsResponse>('GET /v1/usage/insights', {
             ...(query === '' ? {} : { query: { q: query } }),
           });
-          io.out(wantsJson(invocation) ? JSON.stringify(response, null, 2) : renderAnalytics(response));
+          if (wantsJson(invocation)) {
+            io.out(JSON.stringify(response, null, 2));
+            return OK;
+          }
+          io.out(renderAnalytics(response));
+          // Live sessions are not in the index until they end: one more line, from the same folds the Context view reads. It
+          // is left out, not guessed, when the daemon cannot say.
+          const live = await client.call<LiveCost>('GET /v1/usage/cost').catch(() => undefined);
+          if (live !== undefined) io.out(`\n${liveCostSummary(live)}\n`);
           return OK;
+        },
+
+        'usage spend': async invocation => {
+          const under = optionText(invocation, 'under');
+          try {
+            const cost = await client.call<LiveCost>('GET /v1/usage/cost', {
+              ...(under === undefined ? {} : { query: { under } }),
+            });
+            io.out(wantsJson(invocation) ? JSON.stringify(cost, null, 2) : `${renderLiveCost(cost).join('\n')}\n`);
+            return OK;
+          } catch (error) {
+            io.err(`could not read the live spend: ${error instanceof Error ? error.message : String(error)}\n`);
+            return FAILED;
+          }
         },
 
         'login budget': async invocation => {
@@ -152,6 +191,7 @@ export default implementCli(manifest, {
             const result: Record<string, unknown> = { login: id, budget: next ?? null };
             let etag = file.etag;
             let body = text;
+            let waits = false;
             if (!sameBudget(current, next)) {
               body = withLoginBudget(body, id, next);
               if (dryRun) lines.push(`Would set ${id}'s budget to ${budgetWords(next)}.`);
@@ -162,7 +202,13 @@ export default implementCli(manifest, {
                 etag = written.etag;
                 lines.push(writeWords(written, `${id}'s budget is now ${budgetWords(next)}.`));
                 result.outcome = written.outcome;
+                waits ||= written.outcome === 'pending';
               }
+            } else if (file.state === 'pending') {
+              waits = true;
+              lines.push(
+                `${id}'s budget is written as ${budgetWords(next)}. ${waitingInUsage(await waitingSentences())}`,
+              );
             } else lines.push(`${id}'s budget is already ${budgetWords(next)}.`);
 
             if (zone !== undefined) {
@@ -175,10 +221,12 @@ export default implementCli(manifest, {
                 lines.push(writeWords(written, `Budgets now count days in ${zone}.`));
                 result.timeZone = zone;
                 result.timeZoneOutcome = written.outcome;
+                waits ||= written.outcome === 'pending';
               }
             }
             io.out(`${wantsJson(invocation) ? JSON.stringify(result, null, 2) : lines.join('\n')}\n`);
-            return OK;
+            // A budget that waits for the owner is not in effect: the exit code says so.
+            return waits ? FAILED : OK;
           } catch (error) {
             if (!(error instanceof BudgetEditError)) throw error;
             io.err(`${error.message}\n`);

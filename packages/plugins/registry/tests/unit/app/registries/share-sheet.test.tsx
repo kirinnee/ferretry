@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { SHARE_LINK_RELAYED_NOTICE } from '../../../../contract/wire/index.ts';
 import { DaemonCallError } from '@ferretry/app';
 import { ShareSheet } from '../../../../app/features/registries/share-sheet.tsx';
@@ -15,9 +15,15 @@ import {
   T0_MS,
 } from '../support/registry-sharing.ts';
 import { ownedRegistry } from '../support/registry-views.ts';
-import { mount, must } from '@ferretry/app/testing';
+import { installManualClock, type ManualClock, interact, mount, must } from '@ferretry/app/testing';
 import { choose as chooseOption, labelsOf } from '../support/select-box.ts';
 import { click, settle, typeInto } from '../support/dom-form.ts';
+
+let clock: ManualClock | undefined;
+afterEach(() => {
+  clock?.restore();
+  clock = undefined;
+});
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
 beforeEach(() => {
@@ -175,21 +181,74 @@ describe('ShareSheet form', () => {
     await view.unmount();
   });
 
-  it('asks for a cap when many people may join, and sends the choices', async () => {
-    const response = mintResponse({ share: shareView({ uses: { kind: 'multi', cap: 30 } }) });
+  it('turns into a sharing code that names itself, with a cap that may be left empty', async () => {
+    const response = mintResponse({
+      share: shareView({ uses: { kind: 'multi' }, expiresAt: '2026-11-30T09:00:00.000Z' }),
+    });
     const { view, fake } = await open({ 'POST /v1/registry-shares': () => response });
     await typeInto(q('[data-share-user-id]'), 'crew');
     await choose('[data-share-uses-multi]');
+    const field = q('[data-share-user-id]') as HTMLInputElement;
+    expect(document.querySelector(`label[for="${field.id}"]`)?.textContent).toBe('Name for this code');
+    expect(q('[data-share-user-id-help]')?.textContent).toContain('named after it, like "workshop 1"');
+    // A sharing code is never "for" a person who happens to have that name.
+    expect(q('[data-share-user-id-line]')?.textContent).toBe('');
+    expect(q('[data-share-suggestions]')).toBeNull();
     expect((q('[data-share-cap]') as HTMLInputElement).value).toBe('50');
     await typeInto(q('[data-share-cap]'), '1');
     expect(q('[data-share-problem]')?.textContent).toContain('2 to 200');
-    await typeInto(q('[data-share-cap]'), '30');
+    await typeInto(q('[data-share-cap]'), '');
+    expect(q('[data-share-problem]')).toBeNull();
     const expiry = must(q('[data-share-expiry]'), 'the expiry box');
-    expect(await labelsOf(expiry)).toEqual(['15 minutes', '1 hour', '3 hours', '8 hours', '1 day']);
-    await chooseOption(expiry, '3 hours');
+    expect(await labelsOf(expiry)).toEqual([
+      '15 minutes',
+      '1 hour',
+      '3 hours',
+      '8 hours',
+      '1 day',
+      '7 days',
+      '30 days',
+      'No time limit',
+    ]);
+    // No time limit and no cap would never end: the sheet says so and will not go on.
+    await chooseOption(expiry, 'No time limit');
+    expect(q('[data-share-problem]')?.textContent).toContain('With no time limit');
+    expect(q('[data-share-confirm]')?.hasAttribute('disabled')).toBe(true);
+    await chooseOption(expiry, '30 days');
     await choose('[data-share-confirm]');
     const minted = fake.calls.find(call => call.method === 'POST');
-    expect(minted?.body).toMatchObject({ member: { name: 'crew' }, expiresIn: '3h', uses: { kind: 'multi', cap: 30 } });
+    expect(minted?.body).toEqual({
+      registryIds: [expect.any(String)],
+      member: { name: 'crew' },
+      expiresIn: '30d',
+      uses: { kind: 'multi' },
+    });
+    await view.unmount();
+  });
+
+  it('sends a cap with no time limit, and takes the time limit out again for a single invite', async () => {
+    const response = mintResponse({ share: shareView({ uses: { kind: 'multi', cap: 25 }, expiresAt: undefined }) });
+    const { view, fake } = await open({ 'POST /v1/registry-shares': () => response });
+    await typeInto(q('[data-share-user-id]'), 'crew');
+    await choose('[data-share-uses-multi]');
+    const expiry = must(q('[data-share-expiry]'), 'the expiry box');
+    await chooseOption(expiry, 'No time limit');
+    await typeInto(q('[data-share-cap]'), '25');
+    expect(q('[data-share-confirm]')?.hasAttribute('disabled')).toBe(false);
+    // Back to one person: "No time limit" is not offered, and the form falls back to the shortest.
+    await choose('[data-share-uses-single]');
+    expect(await labelsOf(must(q('[data-share-expiry]'), 'the expiry box'))).not.toContain('No time limit');
+    await choose('[data-share-uses-multi]');
+    await chooseOption(must(q('[data-share-expiry]'), 'the expiry box'), 'No time limit');
+    await typeInto(q('[data-share-cap]'), '25');
+    await choose('[data-share-confirm]');
+    const minted = fake.calls.find(call => call.method === 'POST');
+    expect(minted?.body).toEqual({
+      registryIds: [expect.any(String)],
+      member: { name: 'crew' },
+      uses: { kind: 'multi', cap: 25 },
+    });
+    expect(q('[data-share-countdown]')?.textContent).toBe('No time limit · up to 25 people');
     await view.unmount();
   });
 
@@ -347,10 +406,11 @@ describe('ShareSheet result', () => {
 
   it('drops the link when the clock passes the expiry', async () => {
     let at = T0_MS;
+    clock = installManualClock();
     const { view } = await makeLink({ now: () => at });
     expect(q('[data-share-link]')).not.toBeNull();
     at = T0_MS + 2 * 3_600_000;
-    await new Promise(resolve => setTimeout(resolve, 1_100));
+    await interact(() => clock?.advance(1_100));
     await settle();
     expect(q('[data-share-link]')).toBeNull();
     expect(q('[data-share-gone]')?.textContent).toContain('expired');
@@ -385,14 +445,13 @@ describe('ShareSheet result', () => {
     await view.unmount();
   });
 
-  it('says plainly that a user ID is taken when a multi-use invite names a reserved one', async () => {
+  it('says plainly that a user ID is taken when an invite names a reserved one', async () => {
     const { view } = await open({
       'POST /v1/registry-shares': () => {
         throw new DaemonCallError(409, 'member_exists', 'Someone here already has the user ID sam. Pick another.');
       },
     });
     await typeInto(q('[data-share-user-id]'), 'sam');
-    await choose('[data-share-uses-multi]');
     expect(q('[data-share-user-id-line]')?.textContent).toContain('New user ID');
     await choose('[data-share-confirm]');
     expect(q('[data-registry-failure]')?.textContent).toContain('Someone here already has the user ID sam.');

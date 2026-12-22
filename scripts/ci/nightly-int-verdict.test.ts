@@ -471,9 +471,13 @@ test('the workflow has no Full-CI cover left: the gate sets the 2 h window and r
   expect(readFileSync(SCRIPT, 'utf8')).not.toMatch(/full_ci_cover|covered_kind|check-runs/u);
 });
 
-test('int-after.yaml has no schedule: GitHub fires it only from the default branch, so the lane lead dispatches the morning run', () => {
+test('int-after.yaml schedules the night at 3 AM Pacific (inert until the file is on main) and Full Counts never runs on a push', () => {
   const root = join(import.meta.dir, '..', '..', '.github', 'workflows');
-  expect(/\n {2}schedule:/u.test(readFileSync(join(root, 'int-after.yaml'), 'utf8'))).toBe(false);
+  const workflow = readFileSync(join(root, 'int-after.yaml'), 'utf8');
+  expect(workflow).toMatch(/\n {2}schedule:\n {4}- cron: '0 11 \* \* \*'/u);
+  const full = workflow.slice(workflow.indexOf('\n  full-counts:'), workflow.indexOf('\n  int:'));
+  expect(full).toContain("github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'");
+  expect(full).not.toContain("'push'");
 });
 
 test('gate: a gated dispatch is skipped when a run has a green or still-going full set from the last 2 hours, and names it', () => {
@@ -750,4 +754,78 @@ test('guard: a train proof never rescues a gate that failed, said run=true, or a
       GITHUB_EVENT_NAME: 'push',
     }).status,
   ).toBe(1);
+});
+
+const greenNight = (t: ReturnType<typeof setup>) => {
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+};
+
+test('a red perf tier makes an otherwise green night red, and says so in the issue', () => {
+  const t = setup();
+  greenNight(t);
+  const result = t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_PERF_RESULT: 'failure' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('performance tests: failure');
+  expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
+});
+
+test('a red full-counts job makes an otherwise green night red, and says so in the issue', () => {
+  const t = setup();
+  greenNight(t);
+  const result = t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_FULL_RESULT: 'failure' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('full-count tests: failure');
+  expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
+});
+
+test('a green or skipped full-counts job changes nothing', () => {
+  for (const full of ['success', 'skipped', '']) {
+    const t = setup();
+    greenNight(t);
+    expect(t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_FULL_RESULT: full }).status).toBe(0);
+  }
+});
+
+test('a green or skipped perf tier changes nothing', () => {
+  for (const perf of ['success', 'skipped', '']) {
+    const t = setup();
+    greenNight(t);
+    expect(t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_PERF_RESULT: perf }).status).toBe(0);
+  }
+});
+
+test('a red night is assigned to the named owner: on a new issue and on one already open', () => {
+  const fresh = setup();
+  writeFileSync(join(fresh.parts, 'shard-1.log'), '');
+  fresh.run(['verdict', fresh.parts, 'failure'], { FY_NIGHTLY_OWNER: 'night-owner' });
+  expect(fresh.calls().find(call => call.startsWith('issue create'))).toContain('--assignee night-owner');
+  const open = setup();
+  writeFileSync(join(open.parts, 'shard-1.log'), '');
+  writeFileSync(join(open.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  open.run(['verdict', open.parts, 'failure'], { FY_NIGHTLY_OWNER: 'night-owner' });
+  expect(open.calls().some(call => call.startsWith('issue edit 7 --add-assignee night-owner'))).toBe(true);
+});
+
+test('a covering run whose integration is green but whose performance tests failed does not vouch for a skipped push', () => {
+  for (const [perf, status] of [
+    ['failure', 1],
+    ['timed_out', 1],
+    ['success', 0],
+    ['skipped', 0],
+  ] as const) {
+    const t = setup();
+    writeFileSync(
+      join(t.dir, 'jobs.json'),
+      JSON.stringify({
+        jobs: [
+          { name: 'Integration Tests', conclusion: 'success' },
+          { name: 'Performance Tests', conclusion: perf },
+        ],
+      }),
+    );
+    const result = t.run(['guard', 'success', 'skipped', 'false', '5'], { GITHUB_EVENT_NAME: 'push', ...GUARD_FAST });
+    expect(result.status, `${perf}: ${result.stderr}`).toBe(status);
+  }
 });

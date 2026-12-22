@@ -1,4 +1,9 @@
-import { harnessFallbackDirectories, liveRepliesOn, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
+import {
+  harnessFallbackDirectories,
+  liveRepliesOn,
+  type FerretId,
+  type RuntimeModelChoice,
+} from '@ferretry/core-ferrets/contract';
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
@@ -10,6 +15,7 @@ import {
   CODEX_FAST_CATALOG,
   CODEX_HOOKS,
   CODEX_LAUNCH_SETTINGS,
+  CODEX_ROLLOUTS,
   CODEX_SETTINGS,
   type HooksItem,
   type SettingsItem,
@@ -17,6 +23,7 @@ import {
   type CodexApi,
   type Discovery,
   type HarnessConfig,
+  type RecordedLaunch,
   HarnessConfigSchema,
 } from '../contract/index.ts';
 import { codexHarness } from './adapters/codex-harness.ts';
@@ -52,6 +59,7 @@ import { codexRuntimesKit } from './lib/runtimes-kit/index.ts';
 import { codexInstallKit } from './lib/runtimes-kit/install.ts';
 import { codexProjectApprovals } from './lib/project-approvals.ts';
 import { codexSettingsPut } from './features/host-import/index.ts';
+import { selectedSettings, settingsMcpNames, settingsOmittedNames } from './lib/settings.ts';
 
 /** The one job that reads the held catalog: once at boot, then each time a fast start finds it missing or stale. */
 const CATALOG_JOB = 'codex-fast-catalog';
@@ -259,8 +267,12 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(() => protocolThreads.close());
 
+    // Ferrets whose current launch proves nothing (its record could not be committed, or its pane is being stopped): the
+    // harness adds them, `recordedLaunch` answers nothing for them.
+    const uncommitted = new Set<string>();
     const harness = codexHarness({
       kernel,
+      uncommitted,
       protocol: {
         threads: protocolThreads,
         liveReplies: () => liveRepliesOn(kernel),
@@ -312,16 +324,56 @@ export default implementDaemon(manifest, {
       update: { view, start, settled: () => service.settled() },
     });
 
+    // Ids and numbers only: the route, the launch's identity and where in its conversation file it began. Never settings, paths
+    // or fingerprints. A launch whose own record could not be committed answers nothing, whatever record is still on disk.
+    const recordedLaunch = async (ferret: FerretId): Promise<RecordedLaunch | undefined> => {
+      if (uncommitted.has(ferret)) return undefined;
+      const record = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+      if (!record.ok || record.value === undefined || uncommitted.has(ferret)) return undefined;
+      const { channel, launchId, rollout } = record.value;
+      // The launch the rollout binding was written for is the newest one (it is written first). A record of another launch
+      // is an earlier one's left behind by a commit that failed, and a daemon restart forgets the in-memory mark for it.
+      const binding = await kernel.state.read(CODEX_ROLLOUTS, ferret);
+      if (!binding.ok || launchId === undefined || binding.value?.launchId !== launchId) return undefined;
+      return {
+        ...(channel === undefined ? {} : { channel }),
+        ...(launchId === undefined ? {} : { launchId }),
+        ...(rollout === undefined ? {} : { rollout }),
+      };
+    };
+
     return {
       routes,
       // Which `codex` this host runs and by which rule (today's `codex` row), by the same location every start uses.
       doctor: { 'codex-paths': codexDoctor(locate) },
       // `approvedProjectServers` is always `not-taken` (Codex takes no `.mcp.json` server's sign-in, as today); MCP
       // answers `not-taken` for a Codex launch without asking, so this is the contract's answer, not MCP's gate.
-      provides: { codex: { view, discovery, approvedProjectServers: codexProjectApprovals } },
+      provides: { codex: { view, discovery, approvedProjectServers: codexProjectApprovals, recordedLaunch } },
       hooks: {
+        // MCP allocates wrapper aliases against every launch writer's names, never the private setting values.
+        'mcp.launch-names': () => [
+          {
+            id: 'codex',
+            item: {
+              omittedNames: (key: string, ferret: string) =>
+                key === 'codex' ? settingsOmittedNames(harness, ferret) : new Set<string>(),
+              reservedNames: async (harness: string, runtime: string | undefined) => {
+                if (harness !== 'codex') return new Set<string>();
+                const { settings } = await selectedComponents(ctx.uses.runtimes.current(), runtime);
+                return settingsMcpNames(
+                  selectedSettings(
+                    kernel.config.collection(CODEX_SETTINGS as ConfigCollectionDef<SettingsItem>),
+                    settings,
+                  ),
+                );
+              },
+            },
+          },
+        ],
         // The Warden's read of the screens this plugin draws (it has no nudge to add: a declined Codex screen says nothing).
         'warden.dialog-rules.codex:dialog-rules': { rules: CODEX_DIALOG_RULES },
+        // Conversation's read of this launch's record (a pane ferret's pending call is live only if this launch wrote it).
+        'conversation.launch-record:codex': { recordedLaunch },
         // Runtimes' read of the `settings` components a profile names for Codex: this plugin's own items, live, no cache.
         'runtimes.components.settings.codex:components': {
           ...codexSettingsSource(

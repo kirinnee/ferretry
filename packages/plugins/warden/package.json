@@ -17,6 +17,7 @@
     "./cli": "./cli/index.ts"
   },
   "dependencies": {
+    "@ferretry/plugin-mcp": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
@@ -29,6 +30,7 @@
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/core-vault": "workspace:*",
     "@ferretry/plugin-board": "workspace:*",
+    "@ferretry/plugin-tidy": "workspace:*",
     "@ferretry/plugin-pulls": "workspace:*",
     "@ferretry/plugin-terminals": "workspace:*",
     "@ferretry/plugin-browsers": "workspace:*",

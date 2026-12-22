@@ -131,7 +131,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     const { target, upcoming, toSettle } = flow;
     return (
       <div className="fy-sf-root" ref={root} data-setup-flow="" data-journey={flow.journey}>
-        <LivingBackground />
+        <LivingBackground grid={false} stars={false} />
         {body}
         {target === undefined || toSettle.length === 0 ? null : (
           // The steps the setup never asks answer themselves here, with their own defaults, where nobody sees them.

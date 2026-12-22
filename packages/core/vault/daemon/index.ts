@@ -1,4 +1,5 @@
-import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
+import type { FerretId, KernelPorts, SecretResolver } from '@ferretry/kernel/contract';
+import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { implementDaemon, type Needer, neederMayReach, perNeeder } from '@ferretry/kernel/manifest';
@@ -19,12 +20,16 @@ import {
   OutboundHttpRequestSchema,
   RedactionSources,
   ProfileSecrets,
+  type DaemonId,
+  SecretCloneParts,
+  type SecretCloneAccounts,
   SecretScopes,
   SecretsChanged,
   type SecretName,
   type SecretScope,
   SecretUseRequestSchema,
   type SecretUseCommand,
+  type SecretUseBoundary,
   type SecretUseRefusal,
   type SecretUseResult,
   type VaultApi,
@@ -52,6 +57,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { createOnlyFor } from './lib/secrets/create-only.ts';
 import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
 import { admitUse, hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
@@ -69,7 +75,13 @@ import {
   UndeclaredSecretError,
 } from './lib/secrets/reach.ts';
 import { ChildEnvironments, namesSecret } from './lib/secrets/child-environments.ts';
-import { type SecretCloneIdentitySource, SecretExportService, SecretImportService } from './lib/secrets/clone.ts';
+import {
+  type CloneAudit,
+  type SecretCloneIdentitySource,
+  SecretExportService,
+  SecretImportService,
+} from './lib/secrets/clone.ts';
+import { cloneAuditDrafts } from './lib/secrets/clone-audit.ts';
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
@@ -83,11 +95,16 @@ import { allowedDestination, optionalSecretReferenceOf, secretReferencesIn } fro
 import { SecretDirectory, SecretVault } from './lib/secrets/vault.ts';
 
 /**
- * The machine's own identity, for copying secrets between machines. GAP (for the lead): the kernel holds the
- * identity key (spine D17) and offers no port to sign with it, so a copy answers `identity_unavailable` (503) until
- * one exists; nothing here reads `state/kernel/identity.json` around the kernel.
+ * The machine's own identity, for copying secrets between machines: the kernel keeps the key and signs an offer's fields
+ * under the secret-offer label (`kernel.signer.signSecretOffer`, allowed to the Vault alone) — nothing reads the key.
  */
-const IDENTITY_NOT_OFFERED: SecretCloneIdentitySource = { load: async () => undefined };
+const kernelCloneIdentity = (kernel: Pick<KernelPorts, 'identity' | 'signer'>): SecretCloneIdentitySource => ({
+  daemonId: async () => kernel.identity.daemonId as DaemonId,
+  signOffer: async fields => {
+    const signed = await kernel.signer.signSecretOffer({ ...fields });
+    return { ...signed, daemonId: signed.daemonId as DaemonId };
+  },
+});
 
 /** The one plugin that looks at a page's number and a terminal's prompt for a phone approval, and may ask whether a ferret steered. */
 const PHONE_APPROVAL_LOOKER = 'accounts';
@@ -258,8 +275,33 @@ export default implementDaemon(manifest, {
       limitRefusals,
     );
     const crypto = new WebCryptoCloneCrypto();
-    const imports = new SecretImportService({ crypto, identity: IDENTITY_NOT_OFFERED, directory, clock: kernel.clock });
-    const exports = new SecretExportService({ crypto, identity: IDENTITY_NOT_OFFERED, vault, clock: kernel.clock });
+    // The accounts part of a copy is Accounts' (the `secrets.clone-parts` hook): absent or unavailable, a copy of accounts is refused.
+    const cloneAccounts = (): SecretCloneAccounts | undefined => {
+      if (ctx.hooks.declaredProvider(SecretCloneParts, 'accounts') === undefined) return undefined;
+      const provider = ctx.hooks.provider(SecretCloneParts, 'accounts');
+      return provider === 'unavailable' ? undefined : provider;
+    };
+    // A copy leaves one summary record by import id, and one per account by handle (`cloneAuditDrafts`): names and counts only.
+    const auditClone: CloneAudit = record => {
+      for (const draft of cloneAuditDrafts(record)) void ctx.needs.gate.audit(draft).catch(() => undefined);
+    };
+    const imports = new SecretImportService({
+      crypto,
+      identity: kernelCloneIdentity(kernel),
+      directory,
+      clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
+    });
+    const exports = new SecretExportService({
+      crypto,
+      identity: kernelCloneIdentity(kernel),
+      vault,
+      directory,
+      clock: kernel.clock,
+      accounts: cloneAccounts,
+      audit: auditClone,
+    });
 
     let generation = 0;
     const changed = (): void => {
@@ -307,9 +349,12 @@ export default implementDaemon(manifest, {
     const run = async (
       command: SecretUseCommand,
       ferret?: FerretId,
+      boundary?: SecretUseBoundary,
     ): Promise<Result<SecretUseResult, SecretUseRefusal>> => {
       try {
-        return ok(await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used', ferret)));
+        return ok(
+          await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used', ferret), boundary),
+        );
       } catch (error) {
         if (error instanceof SecretUseError) return err(error.refusal);
         if (error instanceof UnknownSecretError) return err('unknown_secret');
@@ -402,6 +447,7 @@ export default implementDaemon(manifest, {
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
     const copyRunner = new KernelSecretChildRunner(kernel.spawn, kernel.clock, undefined, true);
     const full: VaultApi = {
+      maskOwnerCode: code => values.hold('owner-reveal', code, 'owner reveal', 120),
       names: async () => await directory.list(),
       has: async name => (await directory.list()).some(secret => secret.name === name),
       put: async (name, value) => {
@@ -657,6 +703,7 @@ export default implementDaemon(manifest, {
         raisePhoneApproval,
         captureCommand,
         maskCopy,
+        maskOwnerCode,
         pageTakenOver,
         pageNoticed,
         inputOpen,
@@ -665,7 +712,7 @@ export default implementDaemon(manifest, {
       } = full;
       return {
         ...rest,
-        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
+        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy, maskOwnerCode } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
         // Terminals alone opens terminals and jobs, so it alone is handed the marked secrets' environment.
@@ -703,37 +750,28 @@ export default implementDaemon(manifest, {
         // does not hold yet, recorded as this plugin's write; a held name answers `exists` and nothing is touched.
         ...(needer.permissions.createSecrets === true && putNew !== undefined
           ? {
-              putNew: async (name: SecretName, value: string) => {
-                const secret = String(name);
-                // A stored key is never a name: refused before anything is created or recorded as this plugin's mint.
-                if (!isPlainName(secret)) throw new UndeclaredSecretError(needer, secret, 'write');
-                const written = await directory.putNewIdentified(secret as SecretName, value);
-                if (written.kind === 'exists') {
-                  await auditCreate(needer.id, secret, 'refused');
-                  return 'exists' as const;
-                }
-                await mints.record(needer.id, secret as SecretName, written.write);
-                changed();
-                await auditCreate(needer.id, secret, 'succeeded');
-                return 'stored' as const;
-              },
-              // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
-              // and grants no read of the name, which stays outside the plugin's minted names.
-              takeBackNew: async (name: SecretName) => {
-                if ((await openOwnMint(needer.id, name)) === undefined) return false;
-                const removed = await full.remove(name);
-                await mints.forget(name).catch(() => undefined);
-                if (removed) {
-                  changed();
-                  await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
-                }
-                return removed;
-              },
-              // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
-              filedSame: async (name: SecretName, value: string) => {
-                const opened = await openOwnMint(needer.id, name);
-                return opened !== undefined && sameText(opened.value, value);
-              },
+              ...createOnlyFor(needer, { directory, mints, changed, auditCreate }),
+              ...(needer.permissions.createSecretPrefixes === undefined
+                ? {
+                    // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
+                    // and grants no read of the name, which stays outside the plugin's minted names.
+                    takeBackNew: async (name: SecretName) => {
+                      if ((await openOwnMint(needer.id, name)) === undefined) return false;
+                      const removed = await full.remove(name);
+                      await mints.forget(name).catch(() => undefined);
+                      if (removed) {
+                        changed();
+                        await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
+                      }
+                      return removed;
+                    },
+                    // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
+                    filedSame: async (name: SecretName, value: string) => {
+                      const opened = await openOwnMint(needer.id, name);
+                      return opened !== undefined && sameText(opened.value, value);
+                    },
+                  }
+                : {}),
             }
           : {}),
         remove: async name => {
@@ -754,13 +792,13 @@ export default implementDaemon(manifest, {
           : {}),
         // Every narrowed call reads what the caller passed ONCE, into plain data of its own, checks that copy and uses
         // only that copy: a getter on the caller's object cannot show a declared value to the check and another to the use.
-        run: async (asked, ferret) => {
+        run: async (asked, ferret, boundary) => {
           const command = SecretUseRequestSchema.parse(asked);
           const program = command.command[0];
           if (program === undefined || !mayRunProgram(needer, program))
             throw new UndeclaredProgramError(needer, program ?? '');
           if (!secretsNamedBy(command).every(name => mayUseSecret(needer, name))) return err('unknown_secret');
-          return await full.run(command, ferret);
+          return await full.run(command, ferret, boundary);
         },
         authorizeFetch: async (name, hostAllowlist, request, placement) => {
           const secret = String(name);
@@ -805,6 +843,7 @@ export default implementDaemon(manifest, {
     return {
       doctor: { 'vault-key': keyDoctor(() => placement.report()) },
       routes: {
+        'POST /v1/secrets/reveal': secretRevealRoute(ctx.needs.gate, new SecretOwnerReveal(store, cipher)),
         ...secretRouteHandlers({
           directory,
           references: recipes,

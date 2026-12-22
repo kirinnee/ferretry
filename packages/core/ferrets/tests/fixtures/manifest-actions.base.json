@@ -208,11 +208,6 @@
           "hidden": true
         },
         {
-          "flag": "--card <id>",
-          "help": "the former name of --task",
-          "hidden": true
-        },
-        {
           "flag": "-a, --agent <agent>",
           "help": "the runtime to run it on, such as claude-default (--runtime also works); leave it out to use this machine’s default runtime for new agents"
         },
@@ -361,11 +356,6 @@
         {
           "flag": "-a, --agent <agent>",
           "help": "the same as --runtime",
-          "hidden": true
-        },
-        {
-          "flag": "--card <id>",
-          "help": "the former name of --task",
           "hidden": true
         },
         {
@@ -1384,62 +1374,6 @@
   "routes": [
     {
       "audit": {
-        "skip": "drives an existing session; its journal records it"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "configure",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "POST /v1/ferrets/:ferretId/handover",
-      "method": "POST",
-      "minimum": "operator",
-      "naturallyIdempotent": "the handler requires x-fy-request-id and keys the handover plan on (ferret, request id): a repeat follows the same handover",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover"
-    },
-    {
-      "audit": {
-        "skip": "a read of the handover receipt records nothing"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "use",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "GET /v1/ferrets/:ferretId/handover",
-      "method": "GET",
-      "minimum": "authenticated",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover"
-    },
-    {
-      "audit": {
-        "skip": "drives an existing session; its journal records it"
-      },
-      "caller": "any",
-      "capability": {
-        "axis": "configure",
-        "capability": "fleet"
-      },
-      "guard": {
-        "none": "the handover receipt: ids, phases and accounts, no transcript text"
-      },
-      "key": "POST /v1/ferrets/:ferretId/handover/cancel",
-      "method": "POST",
-      "minimum": "operator",
-      "naturallyIdempotent": "the cancel is keyed on its request id: a repeat drives the same handover receipt, never a second cancel",
-      "noStore": true,
-      "path": "/v1/ferrets/:ferretId/handover/cancel"
-    },
-    {
-      "audit": {
         "skip": "a read records nothing"
       },
       "caller": "any",
@@ -1853,6 +1787,23 @@
       "key": "GET /v1/ferrets/:ferretId/fs/file",
       "method": "GET",
       "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/fs/file"
+    },
+    {
+      "audit": {
+        "record": "file.saved"
+      },
+      "caller": "person",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": "secrets",
+      "key": "PUT /v1/ferrets/:ferretId/fs/file",
+      "method": "PUT",
+      "minimum": "operator",
+      "naturallyIdempotent": "a save made from a version the file no longer has is refused (409 changed); one whose text is already on disk answers 200 and writes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/fs/file"
     },

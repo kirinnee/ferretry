@@ -13,7 +13,19 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
-import { isReadOnlyCommand, namesPlaceOutright } from './read-only-command.ts';
+import { commandKindOf } from './command-kind.ts';
+import { isReadOnlyCommand, isStableAbsolute, namesPlaceOutright } from './read-only-command.ts';
+import {
+  endedBy,
+  endReport,
+  leftRunning,
+  messageFrom,
+  namesExecCommand,
+  polledHandles,
+  startsNoCommand,
+  shellCommandOf,
+  scriptOutcome,
+} from './time-facts.ts';
 import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor, TranscriptReadScrub } from './reads.ts';
@@ -151,8 +163,10 @@ async function folderOf(
   for (const key of FOLDER_KEYS) {
     const value = source[key];
     if (typeof value !== 'string') continue;
-    const masked = await scrub.text(value.trim());
-    if (masked.startsWith('/') || masked.startsWith('~')) return masked;
+    // Exactly as recorded: a trailing space names another folder.
+    const masked = await scrub.text(value);
+    // Only a stable absolute path says which folder it is: `/proc/self/cwd` and `..` walk back to wherever the call ran.
+    if (isStableAbsolute(masked)) return masked;
   }
   return undefined;
 }
@@ -166,16 +180,24 @@ async function labelOf(
   const source = object(call.input);
   if (source === undefined) return { name };
   const safe: Record<string, TranscriptJsonValue> = {};
+  /** What identifies the call: an argv list keeps its argument boundaries (each part masked alone, kept as a JSON array). */
+  const exact: Record<string, string> = {};
+  let argv = false;
   for (const key of IDENTITY_KEYS) {
     const value = source[key];
-    if (typeof value === 'string') safe[key] = await scrub.text(value);
-    else if (Array.isArray(value) && value.every(part => typeof part === 'string'))
+    if (typeof value === 'string') safe[key] = exact[key] = await scrub.text(value);
+    else if (Array.isArray(value) && value.every(part => typeof part === 'string')) {
       safe[key] = await scrub.text(value.join(' '));
+      const parts: string[] = [];
+      for (const part of value) parts.push(await scrub.text(part));
+      exact[key] = JSON.stringify(parts);
+      argv = true;
+    }
   }
   const skill =
     name.toLowerCase() === SKILL_TOOL && typeof source.skill === 'string' ? await scrub.text(source.skill) : undefined;
   const target = skill !== undefined && SKILL_NAME.test(skill) ? skill : targetOf(safe);
-  const place = IDENTITY_KEYS.flatMap(key => (typeof safe[key] === 'string' ? [safe[key]] : [])).join('\u0000');
+  const place = IDENTITY_KEYS.flatMap(key => exact[key] ?? []).join('\u0000');
   const range: string[] = [];
   for (const key of RANGE_KEYS) {
     const value = source[key];
@@ -188,9 +210,10 @@ async function labelOf(
   const command = typeof safe.command === 'string' ? safe.command : typeof safe.cmd === 'string' ? safe.cmd : undefined;
   // A command reads what is in the folder it runs in: the same text run in two folders is two reads, so the folder is
   // part of its identity. Only an absolute folder says which one it is (a relative one is relative to a folder we do not know).
-  const shell = SHELL_TOOLS.has(lower) && command !== undefined;
+  // An argv call is never classified: joining its parts would erase which words were one argument.
+  const shell = SHELL_TOOLS.has(lower) && command !== undefined && !argv;
   const folder = shell ? await folderOf(source, scrub) : undefined;
-  const readsOnly = shell && isReadOnlyCommand(command);
+  const readsOnly = shell && isReadOnlyCommand(command, folder);
   // With no folder named the command is only the same read when every place it reads is named outright.
   const placed = readsOnly && (folder !== undefined || namesPlaceOutright(command));
   const access =
@@ -409,6 +432,78 @@ export class ContextEventReads {
             },
           };
         }
+        // What the timeline needs: what a shell call is for, the command it polls, how a command was left running or ended,
+        // and who wrote a user message. Each is a fixed word or an opaque handle; none carries text.
+        // The fixed KIND word (session, cell, task) stays in front of the opaque part: the fold needs to tell a session, which
+        // goes on after a restart of nothing, from a cell number, which starts again. The number itself never leaves.
+        const handle = (raw: string): string =>
+          `${raw.slice(0, raw.indexOf(':'))}:${this.#opaque(namespace, 'task', raw)}`;
+        if (kept.event.kind === 'tool-call' && item.kind === 'tool-call') {
+          const raw = shellCommandOf(item.call.name, item.call.input);
+          const command = raw === undefined ? undefined : commandKindOf(await scrub.text(raw.slice(0, 20_000)));
+          const [polled, ...alsoPolled] = polledHandles(item.call.name, item.call.input);
+          kept = {
+            ...kept,
+            event: {
+              ...kept.event,
+              ...(command === undefined ? {} : { command }),
+              ...(polled === undefined ? {} : { polls: handle(polled) }),
+              ...(alsoPolled.length === 0 ? {} : { alsoPolls: alsoPolled.map(handle) }),
+              // A script that polls one command may start others in the same breath.
+              ...(polled !== undefined && (raw !== undefined || namesExecCommand(item.call.input))
+                ? { starts: true as const }
+                : {}),
+              ...(startsNoCommand(item.call.name, item.call.input) ? { noCommand: true as const } : {}),
+            },
+          };
+        } else if (kept.event.kind === 'tool-result' && item.kind === 'tool-result') {
+          const body = item.result.text ?? '';
+          // A Codex script's result carries its commands' own JSON: which sessions still run and which ended. Where that says
+          // nothing (plain text, an older shape) the headline words decide, as before.
+          const outcome = scriptOutcome(item.result.content, item.result.text);
+          const left = outcome === undefined ? leftRunning(body) : undefined;
+          const ended = outcome === undefined ? endedBy(body) : outcome.ended;
+          kept = {
+            ...kept,
+            event: {
+              ...kept.event,
+              ...(left?.kind === 'background' ? { background: handle(left.handle) } : {}),
+              ...(left?.kind === 'running' ? { running: handle(left.handle) } : {}),
+              ...(outcome === undefined || outcome.running.length === 0
+                ? {}
+                : { running: handle(outcome.running[0] as string) }),
+              ...(outcome === undefined || outcome.running.length < 2
+                ? {}
+                : { alsoRunning: outcome.running.slice(1).map(handle) }),
+              ...(outcome?.exitFailed === true ? { exitFailed: true as const } : {}),
+              ...(outcome?.cut === true ? { endUnrecorded: true as const } : {}),
+              ...(ended === undefined ? {} : { ended }),
+            },
+          };
+        } else if (kept.event.kind === 'message' && item.kind === 'message') {
+          const report = item.role === 'user' ? endReport(item.text) : undefined;
+          kept = {
+            ...kept,
+            event: {
+              ...kept.event,
+              ...(item.role === 'user'
+                ? {
+                    from:
+                      report === undefined ? messageFrom({ text: item.text, harness: kept.event.harness }) : 'harness',
+                  }
+                : {}),
+              ...(report === undefined
+                ? {}
+                : {
+                    ended: {
+                      task: handle(report.handle),
+                      failed: report.failed,
+                      ...(item.inputSource === 'native-queue' ? { queued: true as const } : {}),
+                    },
+                  }),
+            },
+          };
+        }
         if (kept.target === undefined || kept.event.kind !== 'tool-call') {
           out.push(
             raw.kind === 'usage' &&
@@ -422,6 +517,8 @@ export class ContextEventReads {
         }
         out.push({ ...kept.event, target: kept.target });
       }
+      // The scans above ran over UNMASKED text: reset the engine's `RegExp` statics so none keeps a piece of it.
+      /(?:)/u.exec('');
       return out;
     });
     await this.yieldToLoop();

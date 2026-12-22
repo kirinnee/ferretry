@@ -13,6 +13,7 @@ import { realAdapters, stateOpener } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { silentLog } from './fixtures.ts';
+import { noWorkers } from './no-workers.ts';
 
 const parents: string[] = [];
 const hosts: RunningHost[] = [];
@@ -49,6 +50,7 @@ async function bootFresh(
   const real = realAdapters(home, () => {}, { binary: 'fy' });
   const adapters: HostOptions['adapters'] = {
     ...real,
+    workers: noWorkers,
     logSink: record => records.push(record),
     clock,
     homeLock: async () => ({ release: async () => {} }),
@@ -178,6 +180,7 @@ describe('S42 an existing base that is not a private folder of the home is refus
     const real = f.fs;
     const fs = {
       ...real,
+      workers: noWorkers,
       identity: async (path: string) => {
         const found = await real.identity(path);
         return path.endsWith('/agent-homes') && found !== undefined ? { ...found, owner: found.owner + 1 } : found;
@@ -397,6 +400,7 @@ describe('S41 a link swapped in at state/<plugin> between the boot walk and the 
     // The boot walk reads identities only; the first lstat is the creation step starting.
     const fs = {
       ...real,
+      workers: noWorkers,
       lstat: async (path: string) => {
         if (!swapped) {
           swapped = true;

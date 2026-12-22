@@ -65,6 +65,7 @@ export const totpKey = (id: string, addedAt: string, verified?: boolean): TwoFac
 
 export const account = (overrides: Partial<AccountSummary> = {}): AccountSummary =>
   ({
+    kind: 'login',
     id: 'GITHUB_WORK' as AccountId,
     label: 'GitHub work',
     username: USERNAME,

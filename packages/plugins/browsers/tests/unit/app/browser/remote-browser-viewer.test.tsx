@@ -3,10 +3,11 @@ import type { BrowserInputEvent, BrowserStatus } from '../../../../contract/wire
 import { encodeBrowserStreamChunks } from '../../../../contract/wire/stream.ts';
 import type { ReactNode } from 'react';
 import { useLayoutEffect } from 'react';
-import type { TestRendererOptions } from 'react-test-renderer';
+import type { ReactTestInstance, TestRendererOptions } from 'react-test-renderer';
 import {
   type RemoteBrowserSocket,
   RemoteBrowserViewer,
+  type RemoteBrowserViewerHandle,
 } from '../../../../app/features/browser/remote-browser-viewer.tsx';
 import type { BrowserDaemon as DaemonConnection } from '../../../../app/lib/scope.ts';
 import { daemonConnection, socketClient } from '../../../support/app/client.ts';
@@ -83,6 +84,20 @@ const frame = (pageId: string): ArrayBuffer => {
   bytes.set([1, 2], 7 + id.length);
   return bytes.buffer;
 };
+
+/** A key pressed with nothing held. */
+const plainKey = {
+  location: 0,
+  repeat: false,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  altGraph: false,
+} as const;
+
+const text = (node: ReactTestInstance): string =>
+  node.children.map(child => (typeof child === 'string' ? child : text(child))).join('');
 
 /** The browser finishing loading the frame it was given: the moment that frame is on screen, which is later than when it arrived. */
 const painted = (renderer: ReturnType<typeof render>, url = 'blob:frame'): void =>
@@ -1005,6 +1020,102 @@ describe('RemoteBrowserViewer input', () => {
     expect(canvas.props.style).toMatchObject({ height: 480, maxHeight: 'none', maxWidth: 'none', width: 640 });
   });
 
+  /** A version-2 frame: how sharp it is, in quarters, in the byte after the page id's length. */
+  const sharpFrame = (scale: number): ArrayBuffer => {
+    const sharp = new Uint8Array(8 + 6 + 2);
+    sharp.set([0x46, 0x59, 0x42, 0x46, 2, 0, 6, scale * 4]);
+    sharp.set(new TextEncoder().encode('page-a'), 8);
+    sharp.set([1, 2], 14);
+    return sharp.buffer;
+  };
+
+  /** Pictures numbered in the order they arrive, a preload the test settles when it likes, and every URL given up. */
+  const decoding = () => {
+    let made = 0;
+    const revoked: string[] = [];
+    const preloads: { url: string; scale: number; settle: (ok: boolean) => void }[] = [];
+    return {
+      revoked,
+      preloads,
+      props: {
+        createObjectUrl: () => {
+          made += 1;
+          return `blob:frame-${String(made)}`;
+        },
+        revokeObjectUrl: (url: string) => revoked.push(url),
+        preloadFrame: (url: string, scale: number) =>
+          new Promise<void>((resolve, reject) => {
+            preloads.push({ url, scale, settle: ok => (ok ? resolve() : reject(new Error('could not decode'))) });
+          }),
+      },
+    };
+  };
+  const settled = async () => await Promise.resolve().then(() => Promise.resolve());
+
+  it('describes a picture drawn sharper than 1 by its scale, and shows it only once it is decoded, so the box never takes another size', async () => {
+    const pictures = decoding();
+    const { renderer, socket } = interactive({ fit: false, ...pictures.props });
+    const image = () => renderer.root.findByType('img');
+    // A frame at the ordinary scale needs no description and no wait: the picture is shown at its own size, as it always was.
+    expect(image().props.srcSet).toBeUndefined();
+    expect(pictures.preloads).toHaveLength(0);
+
+    // A version-2 frame says how sharp it is. Until it is decoded the picture on screen is left exactly as it is.
+    run(() => socket.emit('message', new MessageEvent('message', { data: sharpFrame(2) })));
+    expect(pictures.preloads.map(each => [each.url, each.scale])).toEqual([['blob:frame-2', 2]]);
+    expect(image().props.src).toBe('blob:frame-1');
+    expect(image().props.srcSet).toBeUndefined();
+
+    // Decoded: the image and its description change in the same render, never apart.
+    await runAsync(async () => {
+      pictures.preloads[0]?.settle(true);
+      await settled();
+    });
+    expect(image().props.src).toBe('blob:frame-2');
+    expect(image().props.srcSet).toBe('blob:frame-2 2x');
+
+    // The next ordinary frame takes it back, decoded first like any change of scale.
+    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+    expect(pictures.preloads).toHaveLength(2);
+    await runAsync(async () => {
+      pictures.preloads[1]?.settle(true);
+      await settled();
+    });
+    expect(image().props.src).toBe('blob:frame-3');
+    expect(image().props.srcSet).toBeUndefined();
+  });
+
+  it('never shows a sharp picture after a newer frame, and gives its URL up', async () => {
+    const pictures = decoding();
+    const { renderer, socket } = interactive({ fit: false, ...pictures.props });
+    const image = () => renderer.root.findByType('img');
+
+    // The sharp picture is still being decoded when the next ordinary frame arrives and is shown at once
+    run(() => socket.emit('message', new MessageEvent('message', { data: sharpFrame(2) })));
+    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+    expect(image().props.src).toBe('blob:frame-3');
+    await runAsync(async () => {
+      pictures.preloads[0]?.settle(true);
+      await settled();
+    });
+
+    // Assert: still the newer one, and the old sharp one's URL is released
+    expect(image().props.src).toBe('blob:frame-3');
+    expect(image().props.srcSet).toBeUndefined();
+    expect(pictures.revoked).toContain('blob:frame-2');
+  });
+
+  it('shows a picture whose decoding failed rather than hold the screen back', async () => {
+    const pictures = decoding();
+    const { renderer, socket } = interactive({ fit: false, ...pictures.props });
+    run(() => socket.emit('message', new MessageEvent('message', { data: sharpFrame(2) })));
+    await runAsync(async () => {
+      pictures.preloads[0]?.settle(false);
+      await settled();
+    });
+    expect(renderer.root.findByType('img').props.srcSet).toBe('blob:frame-2 2x');
+  });
+
   it('maps Fit clicks from the displayed image rectangle, never the letterboxed container', async () => {
     const globals = globalThis as typeof globalThis & { ResizeObserver?: unknown };
     const previousResizeObserver = globals.ResizeObserver;
@@ -1203,5 +1314,270 @@ describe('RemoteBrowserViewer while the page is hidden', () => {
       Reflect.deleteProperty(document, 'visibilityState');
     }
     run(() => renderer.unmount());
+  });
+});
+
+/**
+ * A picture that is still being decoded when the page, the socket or the viewer it belongs to ends can no longer draw, bind input, set
+ * "live" or clear an error; and pictures that arrive faster than they decode keep advancing the screen. Every case holds a decode open
+ * across the change and goes through the viewer's own message path.
+ */
+describe('RemoteBrowserViewer pictures that wait to be decoded', () => {
+  /** A version-2 frame of `pageId` at `scale` (in quarters, after the page id's length byte). */
+  const pictureOf = (pageId: string, scale: number): ArrayBuffer => {
+    const id = new TextEncoder().encode(pageId);
+    const bytes = new Uint8Array(8 + id.length + 2);
+    bytes.set([0x46, 0x59, 0x42, 0x46, 2, 0, id.length, scale * 4]);
+    bytes.set(id, 8);
+    bytes.set([1, 2], 8 + id.length);
+    return bytes.buffer;
+  };
+  const arrive = (socket: FakeSocket, data: ArrayBuffer) =>
+    run(() => socket.emit('message', new MessageEvent('message', { data })));
+  const settled = async () => await Promise.resolve().then(() => Promise.resolve());
+
+  /** Pictures numbered in arrival order, a preload each test settles when it likes, every URL created and every URL given up. */
+  function rig(overrides: Record<string, unknown> = {}) {
+    const sockets: FakeSocket[] = [];
+    const created: string[] = [];
+    const revoked: string[] = [];
+    const preloads: { url: string; settle: (ok: boolean) => void }[] = [];
+    const states: string[] = [];
+    // Stable across renders: a new function each time would be a new transport and reconnect the display
+    const socketFactory = () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    };
+    const createObjectUrl = () => {
+      created.push(`blob:p${String(created.length + 1)}`);
+      return created.at(-1) ?? '';
+    };
+    const revokeObjectUrl = (url: string) => revoked.push(url);
+    const preloadFrame = async (url: string) =>
+      await new Promise<void>(resolve => {
+        preloads.push({ url, settle: () => resolve() });
+      });
+    const onDisplayStateChange = (state: string) => states.push(state);
+    const element = (pageId: string, daemon: DaemonConnection = daemonA) => (
+      <RemoteBrowserViewer
+        daemon={daemon}
+        scope={daemonSessionScope(daemon, 'session-a')}
+        status={running('session-a', pageId)}
+        interactive
+        measureFrame={() => frameRect}
+        reconnectAfterMs={60_000}
+        socketFactory={socketFactory}
+        createObjectUrl={createObjectUrl}
+        revokeObjectUrl={revokeObjectUrl}
+        preloadFrame={preloadFrame}
+        onDisplayStateChange={onDisplayStateChange}
+        {...overrides}
+      />
+    );
+    const renderer = render(element('page-a'));
+    const socket = sockets[0];
+    if (socket === undefined) throw new Error('no socket was opened');
+    run(() => {
+      socket.readyState = 1;
+      socket.emit('open', new Event('open'));
+    });
+    arrive(socket, frame('page-a'));
+    const image = () => renderer.root.findAllByType('img')[0];
+    const settle = async (index: number) =>
+      await runAsync(async () => {
+        preloads[index]?.settle(true);
+        await settled();
+      });
+    return { renderer, socket, sockets, created, revoked, preloads, states, element, image, settle };
+  }
+
+  it('draws nothing of the old page, binds no input to it and gives its URL up at once when the page switches under a decode', async () => {
+    const { renderer, socket, element, image, preloads, revoked, settle } = rig();
+    arrive(socket, pictureOf('page-a', 2));
+    expect(preloads.map(each => each.url)).toEqual(['blob:p2']);
+
+    // The page switches on the same socket while page A's sharp picture is still decoding
+    run(() => renderer.update(element('page-b')));
+    expect(revoked).toContain('blob:p2');
+    await settle(0);
+
+    // It neither draws under B nor binds input to A: nothing is painted until B's own first frame
+    expect(JSON.stringify(renderer.toJSON())).not.toContain('blob:p2');
+    expect(image()).toBeUndefined();
+    arrive(socket, frame('page-b'));
+    expect(image()?.props.src).toBe('blob:p3');
+    expect(revoked.filter(url => url === 'blob:p2')).toHaveLength(1);
+  });
+
+  it('cannot set "live" or clear the reason after the socket closed under a decode', async () => {
+    const { renderer, socket, states, preloads, revoked, settle } = rig();
+    arrive(socket, pictureOf('page-a', 2));
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1006 })));
+    expect(states.at(-1)).toBe('disconnected');
+    expect(revoked).toContain('blob:p2');
+
+    await settle(0);
+
+    expect(preloads).toHaveLength(1);
+    expect(states.at(-1)).toBe('disconnected');
+    expect(JSON.stringify(renderer.toJSON())).toContain('Remote display disconnected; reconnecting…');
+    expect(JSON.stringify(renderer.toJSON())).not.toContain('blob:p2');
+  });
+
+  it('gives a decode up when the viewer is re-scoped to another connection, and when it unmounts', async () => {
+    const { renderer, socket, sockets, element, revoked, settle } = rig();
+    arrive(socket, pictureOf('page-a', 2));
+
+    // Re-scoped: the old socket's picture is released at once and a late finish draws nothing under the new connection
+    run(() => renderer.update(element('page-a', daemonB)));
+    expect(revoked).toContain('blob:p2');
+    await settle(0);
+    expect(JSON.stringify(renderer.toJSON())).not.toContain('blob:p2');
+
+    // Unmounted with a decode held open: its URL is given up then, and exactly once
+    const next = sockets[1];
+    if (next === undefined) throw new Error('no second socket');
+    run(() => {
+      next.readyState = 1;
+      next.emit('open', new Event('open'));
+    });
+    arrive(next, pictureOf('page-a', 2));
+    const before = revoked.filter(url => url === 'blob:p3').length;
+    run(() => renderer.unmount());
+    expect(before).toBe(0);
+    expect(revoked.filter(url => url === 'blob:p3')).toHaveLength(1);
+    await settle(1);
+    expect(revoked.filter(url => url === 'blob:p3')).toHaveLength(1);
+  });
+
+  it('keeps advancing the picture when frames arrive faster than they decode, with one decode running and nothing leaked', async () => {
+    const { socket, created, revoked, preloads, image, settle } = rig();
+    // The page is sharp (2x) on screen
+    arrive(socket, pictureOf('page-a', 2));
+    await settle(0);
+    expect(image()?.props.src).toBe('blob:p2');
+
+    // The page moves: a 1x frame every "tick", each decode takes three ticks
+    let done = 1;
+    const shown: string[] = [];
+    for (let tick = 0; tick < 30; tick += 1) {
+      arrive(socket, frame('page-a'));
+      // At most one decode is ever running; the others wait as ONE picture
+      expect(preloads.length - done).toBeLessThanOrEqual(1);
+      if (tick % 3 === 2 && preloads.length > done) {
+        await settle(done);
+        done += 1;
+      }
+      shown.push(String(image()?.props.src));
+      // Nothing leaks: the picture on screen, the one decoding and the one waiting are the only live URLs
+      expect(created.length - revoked.length).toBeLessThanOrEqual(3);
+    }
+
+    // The screen moved on from the sharp picture (it did not freeze on it) and kept changing
+    expect(shown.at(-1)).not.toBe('blob:p2');
+    expect(new Set(shown).size).toBeGreaterThan(5);
+  });
+
+  /** The daemon says that a page's live picture stopped. */
+  const stops = (socket: FakeSocket, pageId = 'page-a') =>
+    run(() =>
+      socket.emit('message', new MessageEvent('message', { data: JSON.stringify({ pictureStopped: pageId }) })),
+    );
+  const cover = (renderer: ReturnType<typeof render>) =>
+    renderer.root.findAll(node => node.type === 'div' && node.props['data-remote-browser-stopped'] !== undefined)[0];
+  const surface = (renderer: ReturnType<typeof render>) =>
+    renderer.root.findAll(node => node.props.className === 'fy-remote-browser-input');
+
+  it('covers the picture and says that it stopped, lets no input through, and takes it back when a picture comes', async () => {
+    const handle: { current: RemoteBrowserViewerHandle | null } = { current: null };
+    const { renderer, socket, states, image, settle } = rig({ ref: handle, onReloadPicture: async () => true });
+    painted(renderer, 'blob:p1');
+    run(() => handle.current?.sendKey({ ...plainKey, key: 'Shift', code: 'ShiftLeft', keyCode: 16 }, 'keyDown'));
+    arrive(socket, pictureOf('page-a', 2));
+    expect(cover(renderer)).toBeUndefined();
+    expect(surface(renderer)).toHaveLength(1);
+
+    stops(socket);
+
+    // What was held is let go of; after that nothing is typed into or clicked on a page nobody can see
+    expect(socket.inputs().map(input => ('type' in input ? input.type : input.kind))).toEqual(['keyDown', 'keyUp']);
+    expect(text(must(cover(renderer), 'the cover'))).toBe('The live picture stopped.Reload it');
+    expect(states.at(-1)).toBe('stopped');
+    expect(surface(renderer)).toHaveLength(0);
+    // The picture that was still being decoded is older than the word, and an old image loading late paints nothing
+    await settle(0);
+    painted(renderer, 'blob:p1');
+    expect(cover(renderer)).toBeDefined();
+    run(() => expect(handle.current?.insertText('secret')).toBe(false));
+    expect(socket.sent).toHaveLength(2);
+
+    arrive(socket, frame('page-a'));
+    expect(cover(renderer)).toBeUndefined();
+    expect(states.at(-1)).toBe('live');
+    painted(renderer, String(image()?.props.src));
+    run(() => expect(handle.current?.insertText('again')).toBe(true));
+  });
+
+  it('asks once for a press, and offers the button again when it stopped again or the ask did not get there', async () => {
+    const asked: ((there: boolean) => void)[] = [];
+    const { renderer, socket } = rig({
+      onReloadPicture: async () => await new Promise<boolean>(resolve => asked.push(resolve)),
+    });
+    stops(socket);
+    const button = () => must(cover(renderer), 'the cover').findByType('button');
+    const press = () => run(() => button().props.onClick());
+
+    // It is being asked for: a second press asks nothing, and the answer alone does not bring the button back
+    press();
+    press();
+    expect(asked).toHaveLength(1);
+    expect(button().props.disabled).toBe(true);
+    await runAsync(async () => asked[0]?.(true));
+    expect(button().props.disabled).toBe(true);
+
+    // The word that it stopped again does
+    stops(socket);
+    expect(button().props.disabled).toBe(false);
+
+    // And so does an ask that did not get there
+    press();
+    await runAsync(async () => asked[1]?.(false));
+    expect(button().props.disabled).toBe(false);
+    expect(asked).toHaveLength(2);
+  });
+
+  it('says it to a viewer who has no picture yet, only for the page on screen, and never over a lost stream', async () => {
+    const { renderer, socket, sockets, element } = rig({ reconnectAfterMs: 1 });
+    // Another page's picture stopped: this one goes on, input too
+    painted(renderer, 'blob:p1');
+    stops(socket, 'page-b');
+    expect(cover(renderer)).toBeUndefined();
+    expect(surface(renderer)).toHaveLength(1);
+    // A picture of the page on screen does not take the other page's word back
+    arrive(socket, frame('page-a'));
+    run(() => renderer.update(element('page-b')));
+    expect(cover(renderer)).toBeDefined();
+    run(() => renderer.update(element('page-a')));
+    arrive(socket, frame('page-b'));
+    run(() => renderer.update(element('page-b')));
+    expect(cover(renderer)).toBeUndefined();
+
+    // The stream is lost: that is what is said, and the next stream starts with a clean slate
+    stops(socket, 'page-b');
+    expect(cover(renderer)).toBeDefined();
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1006 })));
+    expect(cover(renderer)).toBeUndefined();
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 5)));
+    const next = must(sockets[1], 'the next stream');
+    run(() => {
+      next.readyState = 1;
+      next.emit('open', new Event('open'));
+    });
+    expect(cover(renderer)).toBeUndefined();
+    stops(next, 'page-b');
+    expect(cover(renderer)).toBeDefined();
+    // Without a way to ask there is no button to press
+    expect(must(cover(renderer), 'the cover').findAllByType('button')).toHaveLength(0);
   });
 });

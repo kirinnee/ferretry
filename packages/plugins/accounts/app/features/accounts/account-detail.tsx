@@ -1,8 +1,10 @@
+import { OwnerReveal } from '@ferretry/app/ui';
+import { RevealedAccountValueSchema } from '../../../contract/routes/reveal.ts';
 /**
  * ONE ACCOUNT: Details (username, a write-only password), 2FA keys and Sign-ins.
  *
- * Nothing here can show a value. The password box is a fresh empty field every time and the page only says whether one
- * is saved; a 2FA key is listed by its label and plain facts. A seed is set up by the SAME panel the code card uses,
+ * The password replacement box is a fresh empty field every time. Reveals use their own passkey-bound,
+ * 30-second sheet; ordinary detail responses only say whether a value is saved; a 2FA key is listed by its label and plain facts. A seed is set up by the SAME panel the code card uses,
  * so the passkey that binds the save is asked in one place only.
  */
 
@@ -46,9 +48,11 @@ import { AutomaticCodesPanel } from '../two-factor/automatic-codes.tsx';
 import { type AccountOps, INPUT, Refusal, SelectField, Tabs, useSubmitAction } from './accounts-parts.tsx';
 import { AccountLivesIn } from './account-lives-in.tsx';
 import { AccountHistory, AccountPassword } from './account-password.tsx';
+import { AccountPendingChange } from './account-pending-change.tsx';
 import { AccountSwitchPanel, OneFactorLine } from './account-switch.tsx';
 import { AccountKeepPanel } from './account-keep-panel.tsx';
 import { AccountKindPanel } from './account-kind-panel.tsx';
+import { AccountSshPanel } from './account-ssh-panel.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
@@ -185,11 +189,27 @@ function DetailsTab({
           <SecretInput className={INPUT} data-accounts-password="" disabled={busy} field={password} id={passwordId} />
           <span className="text-meta font-normal text-muted" data-accounts-password-state="">
             {account.fields.password
-              ? 'A password is saved. It is write-only: nobody can read it back, ferrets included.'
+              ? 'A password is saved. Reveal it with your passkey; ferrets cannot read it.'
               : 'No password saved.'}
           </span>
           {problem === undefined ? null : <span className="text-meta font-normal text-err">{problem}</span>}
         </label>
+        {account.fields.password ? (
+          <OwnerReveal
+            key={`${account.id}:password`}
+            title="password"
+            context={`${account.label} (${account.id})`}
+            reveal={async () =>
+              RevealedAccountValueSchema.parse(
+                await client.call('POST /v1/accounts/:id/reveal', {
+                  params: { id: account.id },
+                  body: { field: 'password' },
+                  quiet: false,
+                }),
+              ).value
+            }
+          />
+        ) : null}
         <Refusal error={error} />
         <div className="flex flex-wrap gap-2">
           <Button
@@ -237,8 +257,37 @@ function DetailsTab({
         </div>
       </form>
       <AccountPassword account={account} busy={busy} client={client} onSaved={onSaved} signIns={signIns} />
+      <AccountPendingChange account={account} busy={busy} client={client} key={account.updatedAt} onSaved={onSaved} />
       <AccountHistory account={account} client={client} key={account.updatedAt} />
       <AccountKindPanel account={account} busy={busy} ops={ops} />
+      {account.kind === 'ssh-key' && account.archived !== true ? (
+        <AccountSshPanel account={account} busy={busy} client={client} onChanged={onSaved} />
+      ) : null}
+      <fieldset className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0" aria-label="Reveal saved fields">
+        {[
+          ...(account.note?.sealed ? [{ id: 'note', label: 'private note' }] : []),
+          ...(account.recoveryCodes === undefined ? [] : [{ id: 'recovery-codes', label: 'recovery codes' }]),
+          ...(account.factors.some(each => each.automatic) ? [{ id: 'totp-code-now', label: 'current 2FA code' }] : []),
+          ...(account.extras ?? [])
+            .filter(each => each.sealed)
+            .map(each => ({ id: `extra:${each.id}`, label: each.label })),
+        ].map(field => (
+          <OwnerReveal
+            key={`${account.id}:${field.id}`}
+            title={field.label}
+            context={`${account.label} (${account.id})`}
+            reveal={async () =>
+              RevealedAccountValueSchema.parse(
+                await client.call('POST /v1/accounts/:id/reveal', {
+                  params: { id: account.id },
+                  body: { field: field.id },
+                  quiet: false,
+                }),
+              ).value
+            }
+          />
+        ))}
+      </fieldset>
       <AccountKeepPanel account={account} busy={busy} ops={ops} />
       {account.archived === true ? (
         <p className="m-0 text-ui text-muted" data-accounts-archived-note="">
@@ -249,6 +298,7 @@ function DetailsTab({
           account={account.id}
           client={client}
           seeds={account.factors.filter(key => key.automatic).length}
+          sshKey={account.kind === 'ssh-key'}
         />
       )}
       <AccountLivesIn account={account} client={client} signIns={signIns} />

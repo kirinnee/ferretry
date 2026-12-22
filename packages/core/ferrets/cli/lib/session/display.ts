@@ -103,8 +103,8 @@ function stateCell(view: FerretSummary): string {
   if (view.finishedAt !== undefined) return `${view.state} (completed)`;
   if (cause === undefined) return view.state;
   switch (cause.kind) {
-    // The daemon stamps this cause on an auto-mode ferret that failed by asking for a person, with no `finishedAt`: only
-    // the done signal (`finishedAt`, above) is evidence of a finish, so without it the honest word is the bare state.
+    // Only `signal done` stamps this cause, and a failure by `signal help` is a plain `stopped`. A `completed` cause with no
+    // `finishedAt` is a done whose write was interrupted: only `finishedAt` (above) is evidence of a finish, so the bare state.
     case 'completed':
       return view.state;
     case 'start_failed':

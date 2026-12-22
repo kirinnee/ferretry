@@ -14,6 +14,7 @@ import type {
   SecretName,
   SecretSummary,
   SecretUseCommand,
+  SecretUseBoundary,
   SecretUseRefusal,
   SecretUseResult,
 } from './secrets.ts';
@@ -85,6 +86,8 @@ export const mintedValueOf = (api: VaultApi): MintedValueReader | undefined =>
  * `authorizeFetch` places ONE named secret on ONE request to an allowlisted host and returns only what came back.
  */
 export interface VaultApi {
+  /** Accounts only: masks a just-revealed current TOTP code from every other read for two minutes. */
+  maskOwnerCode?(code: string): void;
   names(): Promise<readonly SecretSummary[]>;
   /** Whether a secret of this name is held. Never its value. */
   has(name: SecretName): Promise<boolean>;
@@ -104,24 +107,30 @@ export interface VaultApi {
    * core caller and to a non-core plugin whose manifest declares `permissions.createSecrets` (Runtimes' import of a
    * machine's own keys): such a plugin may add a name, never replace, remove or read one. A store that cannot be read or is
    * full raises. The caller names the secret by NAME and the answer carries no value.
+   * An optional filing receipt is a request UUID: stored may acknowledge this caller's exact current write recorded
+   * under that same receipt, inside the write turn. Submitted values are never compared on this path.
    */
-  putNew?(name: SecretName, value: string): Promise<PutNewOutcome>;
+  putNew?(name: SecretName, value: string, receipt?: string): Promise<PutNewOutcome>;
   /**
    * Whether `name` still holds EXACTLY `value` AND that entry is one this caller's own create-only write filed (the mint
    * ledger says the entry's current write is this caller's): what a retried import asks to reuse a key it already filed
    * instead of filing `NAME_2`. The comparison happens inside the Vault; the answer is one boolean, never a value or a
    * digest. A name the owner or another plugin wrote, a value the owner replaced since, and a name not held all answer `false`, so
    * it cannot be used to test a guess at somebody else's secret. A store that cannot be read raises. Handed only with
-   * {@link putNew}, to a non-core plugin that declares `permissions.createSecrets`.
+   * unrestricted import grants only; prefix-restricted filing grants receive no equality member.
    */
   filedSame?(name: SecretName, value: string): Promise<boolean>;
   /**
    * Takes back what THIS caller's own {@link putNew} filed, by name: removes the entry only while its current write is
    * still this caller's, and answers whether it did. No value is read out, and it grants no read of the name. Handed
-   * only with {@link putNew}.
+   * only with unrestricted import grants; prefix-restricted filing grants receive no deletion member.
    */
   takeBackNew?(name: SecretName): Promise<boolean>;
-  run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;
+  run(
+    command: SecretUseCommand,
+    ferret?: FerretId,
+    boundary?: SecretUseBoundary,
+  ): Promise<Result<SecretUseResult, SecretUseRefusal>>;
   authorizeFetch(
     name: SecretName,
     hostAllowlist: readonly string[],

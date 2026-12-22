@@ -7,9 +7,10 @@
  * owner's act (`PUT /v1/web-search/setup`, the whole ordered list): in effect when this device may confirm it,
  * otherwise held, and the screen says so. Reordering is plain buttons, so it works by keyboard and by touch.
  */
-import { SettingGroup, SettingRow } from '@ferretry/app';
+import { SettingGroup, SettingRow, useRead, useAction } from '@ferretry/app';
 import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { waitingChangeWords } from '@ferretry/kernel/contract';
+import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import {
   ArrowDown,
   ArrowUp,
@@ -21,7 +22,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useMemo, useRef, useState } from 'react';
 import {
   SEARCH_PROVIDER_IDS,
   SEARCH_PROVIDERS,
@@ -29,7 +30,7 @@ import {
   type SearchProviderView,
   type SearchSetupResult,
   type SearchTestResult,
-  type SearchView,
+  SearchEndpoints,
 } from '../contract/index.ts';
 
 /** The shortest value the Vault keeps as a secret; a shorter one is refused there. */
@@ -45,9 +46,7 @@ const testLine = (test: SearchTestResult | undefined): string | undefined =>
 
 /** What a setup that did not take effect says, in the owner's words. */
 const heldLine = (result: SearchSetupResult): string | undefined =>
-  result.outcome === 'applied' && result.held.length === 0
-    ? undefined
-    : `Saved, but not in effect until you confirm it: ${result.held.join('; ')}.`;
+  result.outcome === 'applied' && result.held.length === 0 ? undefined : waitingChangeWords(result.held);
 
 const KEY_LINK_CLASS = '[overflow-wrap:anywhere] text-accent underline';
 const INPUT_CLASS =
@@ -203,27 +202,23 @@ const ordinal = (n: number): string =>
   ['', '', 'second', 'third', 'fourth', 'fifth', 'sixth'][n] ?? `number ${String(n)}`;
 
 export function SearchSettings({ client }: { readonly client: Client }) {
-  const [view, setView] = useState<SearchView | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const api = useMemo(() => endpointsClient(SearchEndpoints, client), [client]);
+  const read = useRead(call => api.view({ ...call, quiet: true }), [api]);
+  const view = read.value ?? null;
+  const failure = read.error === undefined ? null : reason(read.error);
   const [picked, setPicked] = useState<SearchProviderId | null>(null);
   const [capDraft, setCapDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** The work of the press being started: handed over here because the hook keeps its arguments in state, and a key's work holds the key. */
+  const starting = useRef<(() => Promise<string | null>) | undefined>(undefined);
+  const action = useAction(async (_kind: string) => {
+    const note = (await starting.current?.()) ?? null;
+    await read.refresh();
+    return note;
+  });
+  const busy = action.pending?.[0] ?? null;
+  const note = action.answer ?? null;
+  const error = action.error === undefined ? null : reason(action.error);
   const addKey = useSecretField(typed => typed.trim().length);
-
-  const read = useCallback(async () => {
-    try {
-      setView(await client.call<SearchView>('GET /v1/web-search', { quiet: true }));
-      setFailure(null);
-    } catch (cause) {
-      setFailure(reason(cause));
-    }
-  }, [client]);
-
-  useEffect(() => {
-    void read();
-  }, [read]);
 
   if (failure !== null)
     return (
@@ -239,23 +234,16 @@ export function SearchSettings({ client }: { readonly client: Client }) {
   const addTyped = addKey.length >= MIN_KEY_LENGTH;
   const info = picked === null ? null : SEARCH_PROVIDERS[picked];
 
-  const act = async (kind: string, work: () => Promise<string | null>) => {
-    setBusy(kind);
-    setError(null);
-    setNote(null);
-    try {
-      setNote(await work());
-      await read();
-    } catch (cause) {
-      setError(reason(cause));
-    } finally {
-      setBusy(null);
-    }
+  const act = (kind: string, work: () => Promise<string | null>) => {
+    starting.current = work;
+    const pressed = action.run(kind);
+    starting.current = undefined;
+    return pressed;
   };
 
   /** The whole ordered list, as one setup: the order is what the daemon tries. */
   const putList = async (ids: readonly SearchProviderId[]): Promise<string | null> =>
-    heldLine(await client.call<SearchSetupResult>('PUT /v1/web-search/setup', { body: { providers: ids } })) ?? null;
+    heldLine(await api.setup({ body: { providers: [...ids] } })) ?? null;
 
   const add = (event: FormEvent) => {
     event.preventDefault();
@@ -289,7 +277,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
 
   const test = (provider: SearchProviderId) =>
     void act(`test:${provider}`, async () => {
-      await client.call<SearchTestResult>('POST /v1/web-search/test', { body: { provider } });
+      await api.test({ body: { provider } });
       return null;
     });
 
@@ -298,7 +286,7 @@ export function SearchSettings({ client }: { readonly client: Client }) {
     const value = Number(capDraft);
     if (capDraft === null || !Number.isInteger(value) || value < 1 || !idle) return;
     void act('limit', async () => {
-      const result = await client.call<SearchSetupResult>('PUT /v1/web-search/setup', { body: { dailyCap: value } });
+      const result = await api.setup({ body: { dailyCap: value } });
       setCapDraft(null);
       return heldLine(result) ?? null;
     });

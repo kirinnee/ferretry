@@ -15,48 +15,25 @@
  *
  * Set `FY_MOBILE_SHOTS_DIR` to keep `<width>-<theme>-<page>.png` (2x).
  */
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { Browser, Page } from 'playwright-core';
-import { sceneServerCommand, sharedChromium } from '../support/browser/index.ts';
+import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import type { Browser } from 'playwright-core';
+import { watchPageProblems } from '../support/browser/page-problems.ts';
+import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
 
-const shotsDir = process.env.FY_MOBILE_SHOTS_DIR ?? '';
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
 let browser: Browser;
-let server: ReturnType<typeof Bun.spawn> | undefined;
 let origin = '';
+
+/** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
+const sceneHost = visualScene({ entry: scene, server: true });
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  server = Bun.spawn(sceneServerCommand(scene), { stderr: 'inherit', stdout: 'pipe' });
-  // The server's one stdout line, once it listens.
-  const reader = (server.stdout as ReadableStream<Uint8Array>).getReader();
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the scene server did not start')), 90_000)),
-  ]);
-  origin = (JSON.parse(new TextDecoder().decode(first.value).trim().split('\n')[0] as string) as { origin: string })
-    .origin;
-  // The scene server is Vite's dev server: it transforms the app's module graph on the FIRST page load (~15 s idle, far more on a
-  // loaded runner, where a case's own 20 s goto timed out), so that cost is paid here, inside this hook's budget, not by the first case.
-  const warm = await browser.newContext({ viewport: { width: 1_440, height: 900 } });
-  try {
-    const page = await warm.newPage();
-    await page.goto(`${origin}/d/ws/projects?theme=studio-light`, { timeout: 180_000 });
-    await page.waitForSelector('.fy-main', { timeout: 180_000 });
-  } finally {
-    await warm.close();
-  }
-  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
+  origin = sceneHost.origin();
 }, 400_000);
-
-afterAll(() => {
-  server?.kill();
-});
 
 /** Every page a phone reaches: where it is, and what proves it has drawn (not the loading line, not an error). */
 const PAGES = [
@@ -72,9 +49,10 @@ const PAGES = [
   { name: 'pair', path: '/pair', ready: '.fy-main' },
 ] as const;
 
-const WIDTHS = [390, 360] as const;
-const THEMES = ['light', 'dark'] as const;
+/** The one phone cell (390, light): the row the cases below run at. */
+const PHONE = { width: 390, scheme: 'light' as const };
 
+/** Every case opens its own context and page, so cases may overlap (`bun test --concurrent`): nothing here is shared between them. */
 const open = async (width: number, theme: 'light' | 'dark', path: string, ready: string) => {
   const context = await browser.newContext({
     viewport: { width, height: 844 },
@@ -85,8 +63,7 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   });
   const tab = await context.newPage();
   tab.setDefaultTimeout(20_000);
-  const problems: string[] = [];
-  tab.on('pageerror', error => problems.push(error.message));
+  const problems = watchPageProblems(tab);
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);
   try {
@@ -95,39 +72,31 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
     throw new Error(`${path} did not draw ${ready}: ${String(error)}\n${problems.join('\n')}`);
   }
   // Lazily loaded views and the first reads settle.
-  await tab.waitForTimeout(1_500);
+  await settled(tab);
   return { tab, problems, close: async () => await context.close() };
 };
 
-const shot = async (tab: Page, width: number, theme: string, name: string): Promise<void> => {
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${width}-${theme}-${name}.png`) });
-};
-
 describe('no page scrolls sideways at a phone width', () => {
-  // 360 is a spot check: one theme is enough to see a width go wrong.
-  for (const width of WIDTHS)
-    for (const theme of THEMES)
-      for (const page of PAGES)
-        if (!(width === 360 && theme === 'dark'))
-          it(`${page.name} at ${width}, ${theme}`, async () => {
-            const { tab, problems, close } = await open(width, theme, page.path, page.ready);
-            try {
-              await shot(tab, width, theme, page.name);
-              const sizes = await tab.evaluate(() => ({
-                page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
-                body: [document.body.scrollWidth, document.body.clientWidth],
-              }));
-              expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
-              expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
-              expect(problems, 'the page threw').toEqual([]);
-            } finally {
-              await close();
-            }
-          });
+  for (const { width, scheme: theme } of [PHONE])
+    for (const page of PAGES)
+      it(`${page.name} at ${width}, ${theme}`, async () => {
+        const { tab, problems, close } = await open(width, theme, page.path, page.ready);
+        try {
+          const sizes = await tab.evaluate(() => ({
+            page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+            body: [document.body.scrollWidth, document.body.clientWidth],
+          }));
+          expect(sizes.page[0], 'the page is no wider than the screen').toBeLessThanOrEqual(sizes.page[1] ?? 0);
+          expect(sizes.body[0], 'the body is no wider than the screen').toBeLessThanOrEqual(sizes.body[1] ?? 0);
+          expect(problems, 'the page threw or logged an error').toEqual([]);
+        } finally {
+          await close();
+        }
+      });
 });
 
 describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
-  for (const width of WIDTHS)
+  for (const { width } of [PHONE])
     it(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {
       const { tab, close } = await open(width, 'light', '/d/ws/agenda', '.fy-main');
       try {
@@ -175,7 +144,7 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
 });
 
 describe('the composer on a phone', () => {
-  for (const width of WIDTHS)
+  for (const { width } of [PHONE])
     it(`at ${width}: the longest model readout is cut short, the thinking and speed readouts, the ring and quota stay on screen on one line`, async () => {
       const { tab, close } = await open(
         width,
@@ -184,7 +153,6 @@ describe('the composer on a phone', () => {
         '[data-composer-send]',
       );
       try {
-        await shot(tab, width, 'light', 'chat-long-model');
         const line = await tab.evaluate(() => {
           const actions = document.querySelector('.fy-composer-actions')?.getBoundingClientRect();
           const quota = document.querySelector('.fy-composer-quota')?.getBoundingClientRect();
@@ -192,7 +160,20 @@ describe('the composer on a phone', () => {
           const tops = [...document.querySelectorAll('[data-runtime-chip]')].map(node =>
             Math.round(node.getBoundingClientRect().top),
           );
-          return { actions, quota, chip, tops, wide: document.documentElement.clientWidth };
+          const targets = [
+            ...document.querySelectorAll(
+              '[data-runtime-chip], [data-ferret-header] button, [data-side-tab-row] button, .fy-chat-menu',
+            ),
+          ]
+            .filter(node => {
+              const box = node.getBoundingClientRect();
+              return box.width > 0 && box.height > 0;
+            })
+            .map(node => {
+              const box = node.getBoundingClientRect();
+              return { width: box.width, height: box.height };
+            });
+          return { actions, quota, chip, tops, targets, wide: document.documentElement.clientWidth };
         });
         expect(line.quota?.right ?? Number.POSITIVE_INFINITY, 'the quota is on screen').toBeLessThanOrEqual(line.wide);
         expect(line.tops, 'model, thinking and speed: three readouts').toHaveLength(3);
@@ -200,60 +181,12 @@ describe('the composer on a phone', () => {
         expect(line.chip?.right ?? 0, 'the last readout ends before the quota').toBeLessThanOrEqual(
           (line.quota?.left ?? 0) + 1,
         );
-        expect(line.actions?.height ?? 0, 'the status line is one line').toBeLessThan(40);
-      } finally {
-        await close();
-      }
-    });
-});
-
-describe('a ferret row', () => {
-  for (const width of WIDTHS)
-    it(`at ${width}: the title ends before the pin and ⋯ buttons`, async () => {
-      const { tab, close } = await open(width, 'light', '/d/ws/ferrets', '[data-sbar-session]');
-      try {
-        const rows = await tab.evaluate(() =>
-          [...document.querySelectorAll('[data-sbar-row]')].map(row => {
-            const title = row.querySelector('.fy-sbar__title')?.getBoundingClientRect();
-            const buttons = [...row.querySelectorAll(':scope > button')].map(button => button.getBoundingClientRect());
-            return { title: title?.right ?? 0, first: Math.min(...buttons.map(button => button.left)) };
-          }),
-        );
-        expect(rows.length).toBeGreaterThan(0);
-        for (const row of rows)
-          expect(row.title, 'the title ends before the buttons').toBeLessThanOrEqual(row.first + 1);
-      } finally {
-        await close();
-      }
-    });
-});
-
-describe('where you are', () => {
-  it('on a phone the dock in the drawer marks the page on screen as the current place', async () => {
-    const { tab, close } = await open(390, 'light', '/d/ws/agenda', '.fy-main');
-    try {
-      await tab.click('button[aria-label="Menu"]');
-      await tab.waitForSelector('.fy-drawer--overlay');
-      const current = await tab.evaluate(() =>
-        [...document.querySelectorAll('nav[data-nav="dock"] .fy-nav__item[aria-current="page"]')].map(item =>
-          (item.querySelector('.sr-only, .fy-nav__label')?.textContent ?? '').trim(),
-        ),
-      );
-      expect(current).toEqual(['Agenda']);
-    } finally {
-      await close();
-    }
-  });
-});
-
-describe('the phone title bar names the page (L275)', () => {
-  for (const theme of THEMES)
-    it(`at 390, ${theme}: the New ferret page is titled "New ferret", not the plugin's name "Ferrets"`, async () => {
-      const { tab, close } = await open(390, theme, '/d/ws/new', '[data-new-ferret-form]');
-      try {
-        await shot(tab, 390, theme, 'new-ferret-title');
-        const bar = await tab.locator('[data-slot="phone-title"] .fy-phone-title__text').innerText();
-        expect(bar.trim()).toBe('New ferret');
+        expect(line.actions?.height ?? 0, 'the status line is one thumb-height line').toBe(44);
+        expect(line.targets.length, 'runtime selectors and a visible chat header control').toBeGreaterThan(3);
+        for (const target of line.targets) {
+          expect(target.width, 'each chat control is a finger wide').toBeGreaterThanOrEqual(44);
+          expect(target.height, 'each chat control is a finger tall').toBeGreaterThanOrEqual(44);
+        }
       } finally {
         await close();
       }

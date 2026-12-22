@@ -21,6 +21,7 @@ export interface PhoneTab {
   readonly status?: PanelInstanceStatus;
   readonly glyph?: PanelInstanceGlyph;
   readonly favicon?: string;
+  readonly iconNote?: string;
 }
 
 /** What a tab says besides its name, as one line for its tooltip and the grid: "Opened by Kit · in use · ended". */
@@ -29,6 +30,7 @@ export function tabNote(tab: PhoneTab): string {
   if (tab.opener !== undefined) parts.push(`Opened by ${tab.opener}`);
   if (tab.inUse === true) parts.push('in use');
   if (tab.state === 'ended') parts.push('ended');
+  if (tab.iconNote !== undefined) parts.push(tab.iconNote);
   return parts.join(' · ');
 }
 
@@ -250,7 +252,7 @@ const GROUPS: readonly { readonly label: string; readonly panels: readonly strin
     label: 'Setup',
     panels: ['ferret-info', 'ferret-runtime', 'ferret-warden', 'mcp-servers', 'skills', 'instructions'],
   },
-  { label: 'Stats', panels: ['usage', 'context', 'insights'] },
+  { label: 'Stats', panels: ['usage', 'context', 'time', 'insights'] },
 ];
 const OTHER_GROUP = 'Other';
 

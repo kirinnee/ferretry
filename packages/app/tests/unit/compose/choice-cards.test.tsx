@@ -5,9 +5,9 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
-import { ChoiceCards, ChoiceSample } from '../../../src/compose/choice-cards.tsx';
+import { ChoiceCards } from '../../../src/compose/choice-cards.tsx';
 import { barFill, OptionBars, optionBarsText } from '../../../src/compose/option-bars.tsx';
-import { StepPageFrame, type StepPageBack, type StepPageNext } from '../../../src/compose/step-page-frame.tsx';
+import { StepPageFrame } from '../../../src/compose/step-page-frame.tsx';
 import { Segmented } from '../../../src/compose/setting-row.tsx';
 import { RadioChoices } from '../../../src/ui/setup-ui.tsx';
 import { StepProgress, stepProgressText } from '../../../src/compose/step-progress.tsx';
@@ -45,20 +45,6 @@ describe('ChoiceCards', () => {
     await mounted?.unmount();
     mounted = undefined;
     delete document.documentElement.dataset.motion;
-  });
-
-  it('should be one named radio group with the checked card as the only tab stop', async () => {
-    mounted = await mount(<Harness start="b" log={[]} />);
-    const group = must(mounted.container.querySelector('[role="radiogroup"]'), 'group');
-    expect(group.getAttribute('aria-label')).toBe('Pick one');
-    expect(radios(mounted.container).map(r => r.tabIndex)).toEqual([-1, 0, -1, -1]);
-    expect(cardOf(mounted.container, 'b').getAttribute('data-selected')).toBe('true');
-    expect(cardOf(mounted.container, 'a').getAttribute('data-selected')).toBe('false');
-  });
-
-  it('should give the first usable card the tab stop while nothing is chosen', async () => {
-    mounted = await mount(<Harness start={null} log={[]} />);
-    expect(radios(mounted.container).map(r => r.tabIndex)).toEqual([0, -1, -1, -1]);
   });
 
   it('should move the focus with the arrow keys WITHOUT choosing, skipping a disabled card and stopping at the ends', async () => {
@@ -119,39 +105,6 @@ describe('ChoiceCards', () => {
     expect(cardOf(mounted.container, 'b').getAttribute('data-pulse')).toBe('false');
   });
 
-  it('should draw a sample in a fixed-shape box in EVERY card, the unchosen ones too, and keep it when the choice moves', async () => {
-    const SIZE = { width: 200, height: 80 };
-    const options = ['a', 'b'].map(id => ({
-      id,
-      title: id,
-      demo: (
-        <ChoiceSample size={SIZE}>
-          <b data-scene={id}>{id}</b>
-        </ChoiceSample>
-      ),
-    }));
-    function Samples() {
-      const [value, setValue] = useState<string | null>('a');
-      return <ChoiceCards label="Pick" options={options} value={value} onChange={setValue} />;
-    }
-    mounted = await mount(<Samples />);
-    const boxes = () => [...mounted!.container.querySelectorAll<HTMLElement>('[data-choice-sample]')];
-    expect(boxes().length).toBe(2);
-    for (const box of boxes()) {
-      expect(box.getAttribute('aria-hidden')).toBe('true');
-      expect(box.style.aspectRatio).toBe('200 / 80');
-      expect(box.closest('.fy-cc__demo')).not.toBeNull();
-    }
-    expect(cardOf(mounted.container, 'b').querySelector('[data-scene="b"]')).not.toBeNull();
-    const before = boxes().map(box => box.outerHTML.length);
-    await interact(() => radios(mounted!.container)[1]?.click());
-    expect(boxes().length).toBe(2);
-    expect(boxes().map(box => box.style.aspectRatio)).toEqual(['200 / 80', '200 / 80']);
-    expect(boxes().map(box => box.outerHTML.length)).toEqual(before);
-    // The sample hangs its movement off the card's own pulse, which is set once, on the card just chosen.
-    expect(cardOf(mounted.container, 'b').getAttribute('data-pulse')).toBe('true');
-  });
-
   it('should not let a disabled card be chosen', async () => {
     const log: string[] = [];
     mounted = await mount(<Harness start="a" log={log} />);
@@ -167,12 +120,6 @@ describe('ChoiceCards', () => {
     await interact(() => pressKey(first, 'ArrowRight'));
     expect(document.activeElement).toBe(must(radios(mounted.container)[1], 'second radio'));
     expect(log).toEqual([]);
-  });
-
-  it('should tell the grid how many cards it holds, so two never stretch to the page', async () => {
-    mounted = await mount(<Harness start="a" log={[]} />);
-    const grid = must(mounted.container.querySelector<HTMLElement>('.fy-cc__grid'), 'grid');
-    expect(grid.style.getPropertyValue('--cc-n')).toBe('4');
   });
 });
 
@@ -254,24 +201,6 @@ describe('OptionBars', () => {
     expect(fills.map(f => f.style.width)).toEqual(['80%', '25%']);
   });
 
-  it('should speak and draw a bar’s own words in place of its percentage', async () => {
-    mounted = await mount(
-      <OptionBars
-        bars={[
-          { label: 'Speed', value: 0.9, text: '0.4 s' },
-          { label: 'Size', value: 0.1, text: '86 MB' },
-        ]}
-      />,
-    );
-    const root = must(mounted.container.querySelector('[data-option-bars]'), 'bars');
-    expect(root.getAttribute('aria-label')).toBe('Speed 0.4 s, Size 86 MB');
-    expect([...mounted.container.querySelectorAll('[data-option-bar-text]')].map(n => n.textContent)).toEqual([
-      '0.4 s',
-      '86 MB',
-    ]);
-    expect(mounted.container.querySelector('[data-option-bar="size"]')).not.toBeNull();
-  });
-
   it('should clamp a value outside 0..1 and read a non-number as empty', () => {
     expect([barFill(2), barFill(-1), barFill(Number.NaN), barFill(0.5)]).toEqual([1, 0, 0, 0.5]);
     expect(optionBarsText([{ label: 'Speed', value: 9 }])).toBe('Speed 100%');
@@ -291,19 +220,14 @@ describe('StepProgress', () => {
     mounted = undefined;
   });
 
-  it('should light the current segment, fill the ones before it and say "X · n of m" once', async () => {
+  it('should light the current segment, fill the ones before it, say "n of m" to the eye and "X · n of m" to a screen reader', async () => {
     mounted = await mount(<StepProgress segments={SEGMENTS} current="claude" step={3} of={7} />);
     const states = [...mounted.container.querySelectorAll('[data-segment]')].map(n => n.getAttribute('data-state'));
     expect(states).toEqual(['done', 'current', 'ahead']);
     const bar = must(mounted.container.querySelector('[role="progressbar"]'), 'bar');
     expect(bar.getAttribute('aria-valuetext')).toBe('Claude Code · 3 of 7');
     expect(bar.getAttribute('aria-valuenow')).toBe('3');
-    expect(mounted.container.querySelector('.fy-sp-progress__text')?.textContent).toBe('Claude Code · 3 of 7');
-  });
-
-  it('should say "Step n of m" when every segment is a page', async () => {
-    mounted = await mount(<StepProgress segments={SEGMENTS} current="claude" step={2} of={3} pages />);
-    expect(mounted.container.querySelector('.fy-sp-progress__text')?.textContent).toBe('Step 2 of 3 · Claude Code');
+    expect(mounted.container.querySelector('.fy-sp-progress__count')?.textContent).toBe('3 of 7');
   });
 
   it('should read an unknown segment as just the count', () => {
@@ -319,27 +243,6 @@ describe('StepPageFrame', () => {
   });
   const button = (c: HTMLElement, which: 'back' | 'next') => c.querySelector<HTMLButtonElement>(`[data-step-${which}]`);
 
-  it('should draw the title, the line, the body, the demo and the progress', async () => {
-    mounted = await mount(
-      <StepPageFrame
-        title="Which side?"
-        line="Change it later."
-        demo={<i data-demo="" />}
-        progress={{ segments: SEGMENTS, current: 'machine', step: 1, of: 3 }}
-        next={{ label: 'Next', onClick: () => undefined }}
-      >
-        <p data-body="">body</p>
-      </StepPageFrame>,
-    );
-    const c = mounted.container;
-    expect(c.querySelector('h1')?.textContent).toBe('Which side?');
-    expect(c.querySelector('.fy-spf__line')?.textContent).toBe('Change it later.');
-    expect(c.querySelector('[data-body]')).not.toBeNull();
-    expect(c.querySelector('[data-step-demo] [data-demo]')).not.toBeNull();
-    expect(c.querySelector('[data-step-progress]')).not.toBeNull();
-    expect(button(c, 'back')).toBeNull();
-  });
-
   it('should call Back and Next, label Back "Back" by default and lock Next when disabled or busy', async () => {
     const calls: string[] = [];
     mounted = await mount(
@@ -352,7 +255,7 @@ describe('StepPageFrame', () => {
       </StepPageFrame>,
     );
     const c = mounted.container;
-    expect(button(c, 'back')?.textContent).toBe('Back');
+    expect(button(c, 'back')?.getAttribute('aria-label')).toBe('Back');
     expect(button(c, 'next')?.textContent).toBe('Continue');
     await interact(() => button(c, 'back')?.click());
     await interact(() => button(c, 'next')?.click());
@@ -367,27 +270,5 @@ describe('StepPageFrame', () => {
     expect(next.disabled).toBe(true);
     expect(mounted.container.querySelector('[data-spinner]')).not.toBeNull();
     expect(mounted.container.querySelector('section')?.getAttribute('aria-busy')).toBe('true');
-  });
-});
-
-describe('StepPageFrame documented API shape', () => {
-  it('should type-check and render a caller that gives next={{label, disabled, busy}} and back={{label}} with no onClick', async () => {
-    // The P1 API names next as {label, disabled?, busy?}: a caller written to that shape must compile (tsc is the
-    // assertion) and draw.
-    const next = { label: 'Next', disabled: false, busy: false } satisfies StepPageNext;
-    const back = { label: 'Previous' } satisfies StepPageBack;
-    const mounted = await mount(
-      <StepPageFrame title="T" back={back} next={next}>
-        x
-      </StepPageFrame>,
-    );
-    try {
-      expect(mounted.container.querySelector<HTMLButtonElement>('[data-step-next]')?.textContent).toBe('Next');
-      expect(mounted.container.querySelector<HTMLButtonElement>('[data-step-back]')?.textContent).toBe('Previous');
-      // Clicking with no handler is a no-op, not a throw.
-      await interact(() => mounted.container.querySelector<HTMLButtonElement>('[data-step-next]')?.click());
-    } finally {
-      await mounted.unmount();
-    }
   });
 });

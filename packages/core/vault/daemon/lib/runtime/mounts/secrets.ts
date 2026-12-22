@@ -1,8 +1,10 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import {
+  claimEveryCallerProof,
   ferretOf,
   isFerretCall,
   openLooseningAct,
+  ownerValueDevice,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
@@ -21,6 +23,12 @@ import {
   type SecretSummary,
   SecretUseRequestSchema,
 } from '../../../../contract/index.ts';
+import {
+  cloneImportSubject,
+  cloneImportWords,
+  copyAccountsSubject,
+  copyAccountsWords,
+} from '../../secrets/copy-accounts-subject.ts';
 import type { SecretCaller } from '../../secrets/resolve.ts';
 import { parseBody } from '../../api/body.ts';
 import { SecretCloneError, type SecretExportService, type SecretImportService } from '../../secrets/clone.ts';
@@ -41,6 +49,7 @@ import {
   type SecretImportId,
   SecretImportIdSchema,
   SecretImportOfferSchema,
+  SecretImportOpenRequestSchema,
   SecretImportResultSchema,
 } from '../../../../contract/index.ts';
 
@@ -95,13 +104,24 @@ const CLONE_STATUS: Readonly<Record<SecretCloneRefusal, number>> = {
   import_unknown: 404,
   import_spent: 409,
   bundle_invalid: 400,
+  accounts_unavailable: 409,
+  accounts_refused: 400,
+  unknown_account: 404,
+  copy_incomplete: 500,
 };
 
 /** Re-raises a domain failure as its HTTP answer, and anything else as itself so a genuine bug is still a 500. */
 function reraise(error: unknown): never {
   if (error instanceof UnknownSecretError)
     throw new ApiError(404, `this daemon holds no secret named ${error.names.join(', ')}`, 'unknown_secret');
-  if (error instanceof SecretCloneError) throw new ApiError(CLONE_STATUS[error.refusal], error.message, error.refusal);
+  if (error instanceof SecretCloneError)
+    throw new ApiError(
+      CLONE_STATUS[error.refusal],
+      error.message,
+      error.refusal,
+      undefined,
+      error.facts === undefined ? undefined : { incomplete: error.facts },
+    );
   if (error instanceof SecretUseError) throw new ApiError(USE_STATUS[error.refusal], error.message, error.refusal);
   if (error instanceof SecretStoreError) throw new ApiError(STORE_STATUS[error.failure], error.message, error.failure);
   throw error;
@@ -191,6 +211,49 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
     throw new ApiError(500, 'this daemon cannot say who is asking, so it is refusing', 'internal_error');
   const importId = pathImportId(call);
   const request = await parseBody(call.request, SecretExportRequestSchema);
+  // A COPY THAT CARRIES ACCOUNTS HANDS THE TARGET EVERY ACCOUNT VALUE, so it is the owner's value-returning act and not "copy
+  // secrets" (docs/grants.md, `copy-accounts`). The "target" is whoever signed the offer and any identity can mint one: no
+  // check here can tell the owner's machine from a made-up one, so the PASSKEY IS THE PROOF — bound to the machine's whole
+  // daemon id (read from the one offer that verified), the key, the names, the accounts and the seeds. Only a governed paired
+  // device holding BOTH secrets.configure and fleet.configure may ask; the admin token and every ferret are refused, and no
+  // build skips the passkey.
+  if (request.accounts !== undefined) {
+    ownerValueDevice(call, 'secrets');
+    ownerValueDevice(call, 'fleet');
+    try {
+      const verified = await exports.verifiedTarget(importId, request);
+      const copy = {
+        importId,
+        targetDaemonId: verified.daemonId,
+        publicKey: verified.publicKey,
+        names: request.names,
+        accounts: request.accounts.ids,
+        seeds: request.accounts.seeds,
+      };
+      const subject = copyAccountsSubject(copy);
+      // CLAIMED before anything is sealed: of two requests on one proof exactly one seals, and a seal that then fails has used it up.
+      if (call.claimFreshStepUp?.(STEP_UP_ACTS.copyAccounts, subject) !== true)
+        return jsonResponse(
+          {
+            error:
+              'copying these accounts to that machine needs a passkey confirmation for exactly this copy, from this device',
+            code: STEP_UP_REQUIRED_CODE,
+            demand: {
+              capability: 'secrets',
+              axis: 'configure',
+              act: 'copy-accounts',
+              subject,
+              summary: copyAccountsWords(copy),
+            },
+          } satisfies StepUpRequiredBody,
+          403,
+          { 'Cache-Control': 'no-store' },
+        );
+      return jsonResponse(SecretExportResponseSchema.parse(await exports.seal(importId, request)));
+    } catch (error) {
+      return reraise(error);
+    }
+  }
   // ONE PROOF, ONE ACT: a governed caller's proof is CLAIMED here, before anything is sealed, never read off the
   // admission snapshot and spent after — of two requests admitted on one proof exactly one seals. No restore: a seal
   // that then fails has used the proof up, and the person confirms again. The owner at the machine claims nothing.
@@ -368,8 +431,9 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
     // answers a value — the export answers ciphertext only the target opens.
     'POST /v1/secrets/imports': async (call: CallContext): Promise<ApiResponse> => {
       ownerOnly(call, 'open a secret import');
+      const request = await parseBody(call.request, SecretImportOpenRequestSchema);
       try {
-        return jsonResponse(SecretImportOfferSchema.parse(await imports.open()), 201);
+        return jsonResponse(SecretImportOfferSchema.parse(await imports.open(request)), 201);
       } catch (error) {
         return reraise(error);
       }
@@ -379,6 +443,37 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       ownerOnly(call, 'file secrets into the store');
       const importId = pathImportId(call);
       const { bundle } = await parseBody(call.request, SecretImportCompleteRequestSchema);
+      // ACCOUNTS AND 2FA SEEDS ARE FILED ONLY WITH THIS MACHINE'S OWN PASSKEY (`import-accounts`, every caller, no exception):
+      // the source's passkey is not evidence here, since anyone can seal a bundle of their own to an offer's public key. It is
+      // claimed BEFORE the import is spent, bound to the import, the accounts the bundle names and the seeds flag, so a refused
+      // or cancelled passkey leaves the import usable until it expires. A copy of secrets alone is unchanged.
+      const pending = bundle.accounts === undefined ? undefined : imports.pending(importId);
+      if (bundle.accounts !== undefined && pending !== undefined) {
+        if (call.governance?.governed !== true)
+          throw new ApiError(
+            403,
+            'filing accounts needs a passkey, which this machine cannot prove: finish the copy from the app on a paired device, where you confirm it with your passkey',
+            'forbidden',
+          );
+        const filing = { accounts: bundle.accounts.ids, seeds: bundle.accounts.seeds };
+        const subject = cloneImportSubject({ importId, ...filing });
+        if (!claimEveryCallerProof(call, STEP_UP_ACTS.importAccounts, subject))
+          return jsonResponse(
+            {
+              error: 'filing these accounts needs a passkey confirmation for exactly this copy, from this device',
+              code: STEP_UP_REQUIRED_CODE,
+              demand: {
+                capability: 'secrets',
+                axis: 'configure',
+                act: 'import-accounts',
+                subject,
+                summary: cloneImportWords({ ...filing, sourceDaemonId: pending.sourceDaemonId }),
+              },
+            } satisfies StepUpRequiredBody,
+            403,
+            { 'Cache-Control': 'no-store' },
+          );
+      }
       try {
         const result = SecretImportResultSchema.parse(await imports.complete(importId, bundle));
         if (result.imported.length > 0) changed();
