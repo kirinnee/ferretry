@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { InstallOutcome, InstallPrompt } from '@ferretry/app';
-import { deviceViewHarness, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { deviceViewHarness, installManualClock, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { renderToStaticMarkup } from 'react-dom/server';
 import half from '../../../app/index.ts';
 import {
@@ -162,6 +162,8 @@ describe('the Install app row', () => {
   });
 
   it('Install spins while the browser’s dialog is open, asks once, and is free again after (B5-24)', async () => {
+    // The spinner waits out a delay on the page's timers: a manual clock passes it with no real time.
+    const clock = installManualClock();
     let answer: (outcome: InstallOutcome) => void = () => undefined;
     let asked = 0;
     const prompt: InstallPrompt = {
@@ -183,11 +185,18 @@ describe('the Install app row', () => {
     expect(asked).toBe(1);
     expect(install.getAttribute('aria-busy')).toBe('true');
     expect(install.getAttribute('aria-disabled')).toBe('true');
-    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 250)));
+    await interact(async () => {
+      clock.advance(250);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    });
     expect(install.textContent).toBe('Installing…');
     expect(install.querySelector('.kt-btn__lead')).not.toBeNull();
     await interact(async () => answer('dismissed'));
-    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+    await interact(async () => {
+      clock.advance(20);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    });
+    clock.restore();
     expect(install.getAttribute('aria-busy')).toBeNull();
     expect(install.hasAttribute('disabled')).toBe(false);
     expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain('Not installed.');
