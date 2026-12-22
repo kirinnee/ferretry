@@ -1,0 +1,4 @@
+# path<TAB>reason: a file another open change is making serial; it holds no settled() until that lands.
+packages/core/ferrets/tests/integration/daemon/worktrees/project-move.test.ts	PR 4251 makes it serial; delete this line when it lands
+packages/core/ferrets/tests/integration/daemon/worktrees/quarantine.test.ts	PR 4251 makes it serial; delete this line when it lands
+packages/core/ferrets/tests/integration/daemon/worktrees/tidy-safety.test.ts	PR 4251 makes it serial; delete this line when it lands

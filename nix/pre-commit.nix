@@ -286,6 +286,18 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # A test file that runs cases concurrently never hands a pending promise to `.rejects` / `.resolves`: Bun 1.4.4 spins the
+    # event loop inside those matchers and loses a child's pipe close. `settled()` waits first. See
+    # scripts/validate/settle-before-match.ts; goes with the Bun 1.5.0 bump.
+    a-settle-before-match = {
+      enable = true;
+      name = "Settle before match in concurrent tests";
+      entry = validator "scripts/validate/settle-before-match.sh";
+      files = "(\\.test\\.tsx?$|^scripts/validate/settle-before-match[^/]*$|^packages/core/kernel/testing/settled\\.ts$)";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # Integration and SIT tests never name a fixed port: five parallel streams per CI job collided on 7489, and a literal
     # 7431/7457/7458/7461/7616/7617 can name a real daemon on a dev box. They serve on port 0 and read the port back; see
     # scripts/validate/integration-fixed-ports.sh and its allow list.
