@@ -8,6 +8,7 @@
  * A box that only DREW what it loaded changed nothing, and a flush or the timer must not write it back: a second view of the
  * same ferret (another tab) may have saved newer words under that key, and an untouched box would delete or replace them.
  */
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
@@ -64,7 +65,9 @@ const draw = async (store: Store, text: string, to = scope): Promise<Mounted> =>
 const typed = async (view: Mounted, store: Store, text: string, to = scope): Promise<void> =>
   view.render(<Box store={store} text={text} to={to} />);
 
-const wait = (ms: number) => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+const wait = (ms: number): Promise<void> => clock.wait(ms);
+
+const clock = pageClock();
 
 describe('useSavedDraft flushes before the page goes', () => {
   test('pagehide writes the words typed inside the 400 ms window', async () => {

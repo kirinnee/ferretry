@@ -4,6 +4,7 @@
  * proves is what the parent DOES: the attributes it renders, the order it works in, whose messages it believes, and
  * that the wall-clock watchdog fires and tells the app first.
  */
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, test } from 'bun:test';
 import type { ReactElement } from 'react';
 import type { ReactTestRenderer } from 'react-test-renderer';
@@ -128,9 +129,11 @@ const handshake = (node: FrameNode): { port: MessagePort; received: unknown[] } 
 
 const settle = async (ms: number): Promise<void> => {
   await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
+    await clock.wait(ms);
   });
 };
+
+const clock = pageClock();
 
 describe('McpAppFrame element', () => {
   test('should render an opaque-origin frame with nothing but allow-scripts, pointed at the shell after its listener', () => {

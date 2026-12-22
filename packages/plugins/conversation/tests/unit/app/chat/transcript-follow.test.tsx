@@ -1,3 +1,4 @@
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { ChatScrollSlot } from '@ferretry/app';
@@ -32,6 +33,8 @@ const selection = (anchorNode: Node | null, focusNode: Node | null, isCollapsed 
   anchorNode,
   focusNode,
 });
+
+const clock = pageClock();
 
 describe('follow decisions', () => {
   test('a held selection blocks a pin only when it reaches into the transcript', () => {
@@ -183,7 +186,7 @@ const readerScroll = async (element: HTMLElement, top: number): Promise<void> =>
   await interact(() => element.dispatchEvent(new Event('wheel')));
   await scrollTo(element, top);
 };
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const wait = (ms: number) => clock.wait(ms);
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

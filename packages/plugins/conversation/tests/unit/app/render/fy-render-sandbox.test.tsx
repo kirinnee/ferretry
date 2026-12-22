@@ -9,6 +9,7 @@
  * does things in, whose messages it believes, and that the hard watchdog fires
  * even when the frame says everything is fine.
  */
+import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, test } from 'bun:test';
 import type { ReactElement } from 'react';
 import type { ReactTestRenderer } from 'react-test-renderer';
@@ -103,7 +104,7 @@ const render = (element: ReactElement, node: ReturnType<typeof frameMock>): Reac
 
 const settle = async (ms: number): Promise<void> => {
   await runAsync(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
+    await clock.wait(ms);
   });
 };
 
@@ -168,6 +169,8 @@ afterEach(() => {
     }
   }
 });
+
+const clock = pageClock();
 
 describe('FyRenderSandbox frame element', () => {
   test('should render an opaque-origin frame that is not yet pointed anywhere', () => {

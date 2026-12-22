@@ -7,15 +7,9 @@ import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import { fullJitter, JITTER_FLOOR_MS } from '../../../src/client/link-patience.ts';
 import { CORE, FakeTransport, inventoryOf, json } from './fixtures.ts';
+import { holdPageTime } from '../../support/page-time.ts';
 
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, what: string, limit = 2_000): Promise<void> => {
-  const deadline = Date.now() + limit;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`waited ${limit} ms for ${what}`);
-    await wait(2);
-  }
-};
+const { wait, until } = holdPageTime();
 
 /** A daemon whose plugin list fails `failures` times and then answers. */
 function flaky(failures: number) {
@@ -121,7 +115,9 @@ describe('the bootstrap deadline in the link class', () => {
       rereadAfterMs: [],
       linkClass: () => 'clean',
     });
-    await client.start();
+    const started = client.start();
+    await wait(60); // the deadline runs out on the page clock
+    await started;
     expect(client.inventory?.kind).toBe('unreadable');
     client.stop();
   });
