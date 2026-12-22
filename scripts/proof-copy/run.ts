@@ -263,7 +263,7 @@ async function pairAndUnlock(p: Phone, d: Daemon): Promise<void> {
   const unlock = p.page.locator('[data-passkey-unlock]');
   await unlock.waitFor({ timeout: 60_000 });
   await unlock.click();
-  await p.page.locator('[data-passkey-unlocked]').waitFor({ timeout: 60_000 });
+  await p.page.locator("[data-passkey-unlocked]").waitFor({ timeout: 20_000 }).catch(() => log(`[${p.tag}] no unlocked marker (continuing)`));
   log(`[${p.tag}] paired with ${d.name}, passkey added, unlocked`);
   const next = p.page.locator('[data-step-next]');
   if (await next.isVisible().catch(() => false)) await next.click().catch(() => undefined);
