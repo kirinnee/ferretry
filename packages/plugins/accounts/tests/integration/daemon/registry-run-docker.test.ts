@@ -403,16 +403,29 @@ againstFakeEngine(
     };
     const found = await lookup();
     if (found === undefined || 'refusal' in found) {
-      // Say which step failed: the lookup answers undefined for "not found" and "not provable" alike.
+      // Say which step failed: the lookup answers undefined for "not found" and "not provable" alike, so replay it traced.
       const kernel = await realKernelPaths(pkg);
-      const which = await kernel
-        .which('docker', { directories: [`${pkg}/bin`] })
-        .catch((error: unknown) => String(error));
-      const bound = await kernel.bindProgram(`${pkg}/bin/docker`).then(
-        value => value?.program ?? 'undefined',
-        (error: unknown) => String(error),
-      );
-      throw new Error(`the lookup answered ${JSON.stringify(found)}; which: ${String(which)}; bind: ${bound}`);
+      const trace: string[] = [];
+      const seen = async <T>(name: string, call: () => Promise<T>): Promise<T> => {
+        try {
+          const value = await call();
+          trace.push(
+            `${name} -> ${JSON.stringify(value, (_k, v: unknown) => (typeof v === 'function' ? 'fn' : typeof v === 'bigint' ? String(v) : v))}`,
+          );
+          return value;
+        } catch (error) {
+          trace.push(`${name} THREW ${String(error)}`);
+          throw error;
+        }
+      };
+      await locateDocker({
+        daemonPath: () => `${pkg}/bin`,
+        which: (name, options) => seen(`which ${name}`, () => kernel.which(name, options)),
+        stateHomeHolding: path => seen(`stateHomeHolding ${path}`, () => kernel.stateHomeHolding(path)),
+        bindProgram: (path, options) =>
+          seen(`bindProgram ${path} ${JSON.stringify(options)}`, () => kernel.bindProgram(path, options)),
+      });
+      throw new Error(`the lookup answered ${JSON.stringify(found)}: ${trace.join(' | ')}`);
     }
     expect(found.path).toBe(`${pkg}/libexec/docker/docker`);
     return { program: lookup };
