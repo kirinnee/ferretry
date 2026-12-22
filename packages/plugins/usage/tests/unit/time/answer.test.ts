@@ -336,20 +336,26 @@ describe('the window', () => {
 });
 
 describe('the cache', () => {
-  test('keeps at most 16 ferrets and 32 MB, the least recently read going first', () => {
-    const cache = new TimeFoldCache();
-    for (let n = 0; n < 40; n += 1) cache.set(`f${String(n)}`, emptyTime());
+  test('keeps at most 64 ferrets and 64 MB, the least recently read going first, and drops one nobody asked for in 15 minutes', () => {
+    let now = 0;
+    const cache = new TimeFoldCache(() => now);
+    for (let n = 0; n < 80; n += 1) cache.set(`f${String(n)}`, emptyTime());
     expect(cache.size).toBe(TIME_CACHE_LIMITS.ferrets);
     expect(cache.get('f0')).toBeUndefined();
-    expect(cache.get('f39')).toBeDefined();
-    // A fold at its limits still fits sixteen times over, by the estimate.
+    expect(cache.get('f79')).toBeDefined();
+    now += TIME_CACHE_LIMITS.idleMs + 1;
+    cache.get('f79');
+    cache.set('new', emptyTime());
+    expect([cache.size, cache.get('f79') !== undefined, cache.get('f78')]).toEqual([2, true, undefined]);
+    // A fold at its limits is bounded by the bytes, whatever the count.
     const full = emptyTime();
     full.spans = Array.from(
       { length: 6_000 },
       (_, n) => ({ kind: 'model', waiting: false, from: n, to: n + 1, tool: 'Bash', target: 'x.ts' }) as never,
     );
     full.closedBeside = Array.from({ length: 1_200 }, () => ({}) as never);
-    expect(estimatedTimeBytes(full) * TIME_CACHE_LIMITS.ferrets).toBeLessThan(TIME_CACHE_LIMITS.bytes);
+    for (let n = 0; n < 80; n += 1) cache.set(`full${String(n)}`, full);
+    expect(cache.bytes).toBeLessThanOrEqual(TIME_CACHE_LIMITS.bytes);
     // …and the estimate is not below what the fold really holds (two bytes a character, as a string).
     expect(estimatedTimeBytes(full)).toBeGreaterThan(2 * JSON.stringify(full.spans).length);
   });

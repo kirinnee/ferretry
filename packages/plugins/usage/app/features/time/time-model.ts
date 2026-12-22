@@ -99,7 +99,7 @@ const withShares = (rows: readonly Omit<BreakdownRow, 'share'>[]): readonly Brea
 const failuresOf = (analysis: TimeAnalysis): ReadonlyMap<TimeKind, number> => {
   const failures = new Map<TimeKind, number>();
   for (const span of [...analysis.main, ...analysis.beside])
-    if (span.failed === true) failures.set(span.kind, (failures.get(span.kind) ?? 0) + 1);
+    if (span.failed === true) failures.set(span.kind, (failures.get(span.kind) ?? 0) + (span.failures ?? 1));
   return failures;
 };
 
@@ -284,7 +284,7 @@ function spanBar(span: TimeSpan | TimeBeside, lane: string, wall: number, clock:
   const open = 'endKnown' in span && !span.endKnown;
   const first =
     span.folded === undefined
-      ? `${label} · ${formatDuration(length)}, ${when}${span.failed === true ? ' · 1 failed' : ''}${open ? ' · end not recorded' : ''}`
+      ? `${label} · ${formatDuration(length)}, ${when}${span.failed === true ? ` · ${String(span.failures ?? 1)} failed` : ''}${open ? ' · end not recorded' : ''}`
       : `${label} of ${KIND_WORD[span.kind]} · together ${formatDuration(length)}, ${when}`;
   const second =
     span.folded === undefined
