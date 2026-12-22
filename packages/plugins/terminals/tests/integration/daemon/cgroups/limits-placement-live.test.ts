@@ -1,5 +1,7 @@
 import { afterAll, describe, it } from 'bun:test';
 import { randomBytes } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { LimitsPlacement } from '../../../../daemon/adapters/cgroups/index.ts';
 import { hostCgroupFacts, SpawnCgroupCommands } from '../../../../daemon/adapters/cgroups/index.ts';
 import {
@@ -16,7 +18,8 @@ import should from 'should';
 /**
  * THE REAL PATH, on a Linux host with a user systemd manager: the argv Placement answers, run for real, puts the child in the ferret's
  * own slice (its `/proc/<pid>/cgroup` names it). The fleet slice is a THROWAWAY unit (the planner's own `slice` override), so
- * a real fleet's limits are never touched; it is stopped afterwards. Where there is no user manager (a container, macOS) it
+ * a real fleet's limits are never touched; it is stopped afterwards and the runtime drop-ins `set-property --runtime` wrote for
+ * its two slices are deleted (nothing else: its own names, no `revert`, no reload). Where there is no user manager (a container, macOS) it
  * says so and passes: that host is the planner's `direct` answer, which the unit tests cover.
  */
 const clock = systemClock();
@@ -37,8 +40,19 @@ function pick(names: readonly string[]): Record<string, string> {
 const manager =
   process.platform === 'linux' ? await commands.execute(USER_MANAGER_PROBE).catch(() => undefined) : undefined;
 
+/** The runtime drop-in folders of exactly the two slices this file made: `set-property --runtime` writes them and a stop leaves them behind. */
+const ownDropIns = (): readonly string[] => {
+  const runtime = process.env['XDG_RUNTIME_DIR'];
+  if (runtime === undefined || runtime === '') return [];
+  return [slice, ferretSliceName('f-live', slice)]
+    .filter(name => name.startsWith('fytest'))
+    .map(name => join(runtime, 'systemd', 'user.control', `${name}.d`));
+};
+
 afterAll(async () => {
-  if (manager?.code === 0) await commands.execute(['systemctl', '--user', 'stop', slice]).catch(() => undefined);
+  if (manager?.code !== 0) return;
+  await commands.execute(['systemctl', '--user', 'stop', slice]).catch(() => undefined);
+  for (const folder of ownDropIns()) await rm(folder, { recursive: true, force: true });
 });
 
 describe('placing a child in the ferret slice on a real user manager', () => {

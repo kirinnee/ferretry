@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type Fixture, fixture, LEAF } from '../gen/tests/fixture.ts';
+import { warmReads, workerCount } from './scope-pool.ts';
 import {
   checkDeclarations,
   type Decision,
@@ -936,4 +937,82 @@ test('a file-system binding that only writes or makes temp folders is still no r
   const source =
     "import { mkdtempSync, writeFileSync as put, readFileSync as get } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\nconst dir = mkdtempSync(join(tmpdir(), 'x-'));\nput(join(dir, 'a'), 'a');\nget(join(dir, 'a'), 'utf8');\n";
   expect(readsOf('packages/plugins/b/tests/unit/pure.test.ts', source, true)).toEqual([]);
+});
+
+// ─── the pool (scope-pool.ts): a graph read on workers is the graph read serially ────────────────────────────────
+
+test('the graph of a workspace large enough for the pool is the same with workers, with one, and with none', async () => {
+  const files: Record<string, string> = {};
+  for (let index = 0; index < 450; index++) {
+    files[`daemon/lib/f${index}.ts`] =
+      index % 3 === 0 ? "import '@ferretry/plugin-target/contract';\nexport const x = 1;\n" : 'export const x = 1;\n';
+    files[`tests/unit/t${index}.test.ts`] =
+      index % 5 === 0
+        ? "import { readFileSync } from 'node:fs';\nimport { join } from 'node:path';\nreadFileSync(join(import.meta.dir, '../../app/x.ts'));\n"
+        : "import { test } from 'bun:test';\ntest('x', () => {});\n";
+  }
+  // One file that cannot be parsed would fail every run alike; one that changes between pool and graph is not simulated here.
+  const fx = fixture([{ id: 'big', files }, { id: 'target' }, { id: 'other' }]);
+  fixtures.push(fx);
+  const read = async (workers: string): Promise<string> => {
+    const before = process.env.FY_SCOPE_WORKERS;
+    process.env.FY_SCOPE_WORKERS = workers;
+    try {
+      const result = await readGraph(fx.root);
+      return JSON.stringify({
+        dependsOn: [...result.dependsOn].map(([name, set]) => [name, [...set].sort()]).sort(),
+        opaque: [...result.opaque].sort(),
+        readers: [...result.readers].sort(),
+      });
+    } finally {
+      if (before === undefined) delete process.env.FY_SCOPE_WORKERS;
+      else process.env.FY_SCOPE_WORKERS = before;
+    }
+  };
+  // The workers really answer: every test that may read the tree comes back with its reasons and the hash of its bytes.
+  const tests = Array.from({ length: 450 }, (_, index) =>
+    join(fx.root, `packages/plugins/big/tests/unit/t${index}.test.ts`),
+  );
+  const before = process.env.FY_SCOPE_WORKERS;
+  process.env.FY_SCOPE_WORKERS = '3';
+  try {
+    const answered = await warmReads(tests);
+    expect(answered.size).toBe(90);
+    expect([...answered.values()].every(answer => answer.reasons.length > 0 && answer.hash.length === 64)).toBe(true);
+  } finally {
+    if (before === undefined) delete process.env.FY_SCOPE_WORKERS;
+    else process.env.FY_SCOPE_WORKERS = before;
+  }
+  const serial = await read('0');
+  expect(JSON.parse(serial).readers.length).toBe(90);
+  expect(await read('3')).toBe(serial);
+  expect(await read('1')).toBe(serial);
+  // A pool whose workers are never waited for is given up on at the deadline, and the graph is the serial one.
+  const was = process.env.FY_SCOPE_POOL_DEADLINE_MS;
+  process.env.FY_SCOPE_POOL_DEADLINE_MS = '1';
+  try {
+    expect(await read('3')).toBe(serial);
+  } finally {
+    if (was === undefined) delete process.env.FY_SCOPE_POOL_DEADLINE_MS;
+    else process.env.FY_SCOPE_POOL_DEADLINE_MS = was;
+  }
+  expect(workerCount(10)).toBe(0);
+  expect(workerCount(450, { FY_SCOPE_WORKERS: '0' })).toBe(0);
+  expect(workerCount(450, { FY_SCOPE_WORKERS: '3' })).toBe(3);
+  expect(workerCount(450, { FY_SCOPE_WORKERS: '99' })).toBe(8);
+});
+
+test('a test that imports a broken helper outside every package still has its reason', async () => {
+  const fx = fixture([
+    {
+      id: 'user',
+      files: {
+        'tests/unit/needs-help.test.ts': "import '../../../../../scripts/tests/help.ts';\nexport {};\n",
+      },
+    },
+  ]);
+  fixtures.push(fx);
+  fx.write('scripts/tests/help.ts', 'const = ;\n');
+  const result = await readGraph(fx.root);
+  expect(result.readers.get('packages/plugins/user/tests/unit/needs-help.test.ts')).toContain('could not be parsed');
 });
