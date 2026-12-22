@@ -1684,4 +1684,48 @@ describe('RemoteBrowserViewer a picture that arrives before the status names its
     expect(waiting()).toBe(true);
     expect(created).toEqual([]);
   });
+  it('a held picture does not take back “the picture stopped” for its page', () => {
+    const { renderer, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() =>
+      socket.emit('message', new MessageEvent('message', { data: JSON.stringify({ pictureStopped: 'page-b' }) })),
+    );
+    run(() => renderer.update(tree('page-b')));
+    expect(text(renderer.root)).toContain('The live picture stopped.');
+  });
+
+  it('a held picture does not mark a stream the daemon refused (1008) live, nor take its reason and passkey button away', () => {
+    const { renderer, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1008, reason: 'grant_step_up_required' })));
+    expect(renderer.root.findAll(node => node.props['data-remote-browser-confirm'] === '').length).toBeGreaterThan(0);
+    run(() => renderer.update(tree('page-b')));
+    expect(renderer.root.findAll(node => node.props['data-remote-browser-confirm'] === '').length).toBeGreaterThan(0);
+    expect(renderer.root.findAll(node => node.props['data-display-state'] === 'disconnected').length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('a held picture is not drawn as live after the page closed (1000)', () => {
+    const { renderer, created, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1000, reason: 'the page closed' })));
+    run(() => renderer.update(tree('page-b')));
+    expect(created).toEqual([]);
+    expect(renderer.root.findAll(node => node.props['data-display-state'] === 'disconnected').length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('a held picture is not shown on a dropped stream (1006), nor after the reconnect', () => {
+    const { renderer, created, tree, open, arrive } = early();
+    const socket = open(0);
+    arrive(socket, 'page-b');
+    run(() => socket.emit('close', new CloseEvent('close', { code: 1006 })));
+    run(() => renderer.update(tree('page-b')));
+    expect(created).toEqual([]);
+  });
 });
