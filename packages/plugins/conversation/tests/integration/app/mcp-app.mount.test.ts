@@ -173,58 +173,67 @@ afterAll(async () => {
 });
 
 describe('MCP App mounted in the chat', () => {
-  test('a never-reviewed screen has one quiet, server-specific Review link without a fetch or frame', async () => {
-    const page = await newPage();
-    try {
-      await show(page, { unreviewed: true });
-      await page.locator('[data-mcp-screen-hint]').waitFor();
-      expect(await page.locator('[data-mcp-screen-hint]').count()).toBe(1);
-      expect(await page.locator('[data-mcp-screen-hint]').textContent()).toContain('This tool has a screen.');
-      expect(await page.locator('[data-mcp-screen-review-link]').getAttribute('href')).toBe(
-        '/d/daemon-1/settings/mcp?ferretId=ferret-1&server=chart',
-      );
-      expect(await page.locator('iframe').count()).toBe(0);
-      expect(await page.evaluate(() => window.__mount.calls.some(call => call.key.includes('/apps/')))).toBe(false);
-      await page.locator('.kt-chrome > button').first().click();
-      expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
-    } finally {
-      await page.close();
-    }
-  });
-  test('should run the app under its tool row when the switch is on, with the call’s input and result', async () => {
-    const page = await newPage();
-    try {
-      await show(page, { screensOn: true });
-      const frame = await ready(page);
-      await frame.waitForFunction(() => (window as never as { __notes: unknown[] }).__notes.length >= 2);
-      const notes = (await frame.evaluate(
-        () => (window as never as { __notes: { method: string; params: unknown }[] }).__notes,
-      )) as { method: string; params: { arguments?: unknown; content?: { text: string }[] } }[];
-      expect(notes.map(note => note.method)).toEqual(['ui/notifications/tool-input', 'ui/notifications/tool-result']);
-      expect(notes[0]?.params.arguments).toEqual({ quarter: 'Q3' });
-      expect(notes[1]?.params.content?.[0]?.text).toBe('The chart has three bars.');
-      expect(await routes(page)).toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
-      // One frame, directly under the row that named it, and the row’s own words stay.
-      expect(await page.locator('iframe').count()).toBe(1);
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'a never-reviewed screen has one quiet, server-specific Review link without a fetch or frame',
+    async () => {
+      const page = await newPage();
+      try {
+        await show(page, { unreviewed: true });
+        await page.locator('[data-mcp-screen-hint]').waitFor();
+        expect(await page.locator('[data-mcp-screen-hint]').count()).toBe(1);
+        expect(await page.locator('[data-mcp-screen-hint]').textContent()).toContain('This tool has a screen.');
+        expect(await page.locator('[data-mcp-screen-review-link]').getAttribute('href')).toBe(
+          '/d/daemon-1/settings/mcp?ferretId=ferret-1&server=chart',
+        );
+        expect(await page.locator('iframe').count()).toBe(0);
+        expect(await page.evaluate(() => window.__mount.calls.some(call => call.key.includes('/apps/')))).toBe(false);
+        await page.locator('.kt-chrome > button').first().click();
+        expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
+      } finally {
+        await page.close();
+      }
+    },
+  );
+  test.serial(
+    'should run the app under its tool row when the switch is on, with the call’s input and result',
+    async () => {
+      const page = await newPage();
+      try {
+        await show(page, { screensOn: true });
+        const frame = await ready(page);
+        await frame.waitForFunction(() => (window as never as { __notes: unknown[] }).__notes.length >= 2);
+        const notes = (await frame.evaluate(
+          () => (window as never as { __notes: { method: string; params: unknown }[] }).__notes,
+        )) as { method: string; params: { arguments?: unknown; content?: { text: string }[] } }[];
+        expect(notes.map(note => note.method)).toEqual(['ui/notifications/tool-input', 'ui/notifications/tool-result']);
+        expect(notes[0]?.params.arguments).toEqual({ quarter: 'Q3' });
+        expect(notes[1]?.params.content?.[0]?.text).toBe('The chart has three bars.');
+        expect(await routes(page)).toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
+        // One frame, directly under the row that named it, and the row’s own words stay.
+        expect(await page.locator('iframe').count()).toBe(1);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should draw one quiet line and ask the daemon for no app while the switch is off (the default)', async () => {
-    const page = await newPage();
-    try {
-      await show(page, { screensOn: false });
-      await page.waitForTimeout(100);
-      expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
-      expect(await page.locator('iframe').count()).toBe(0);
-      expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'should draw one quiet line and ask the daemon for no app while the switch is off (the default)',
+    async () => {
+      const page = await newPage();
+      try {
+        await show(page, { screensOn: false });
+        await page.waitForTimeout(100);
+        expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
+        expect(await page.locator('iframe').count()).toBe(0);
+        expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should stay off and ask the daemon for no app when approval state cannot be read', async () => {
+  test.serial('should stay off and ask the daemon for no app when approval state cannot be read', async () => {
     const page = await newPage();
     try {
       // A failed read cannot be interpreted as a server switch that is on.
@@ -238,30 +247,33 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should give an app whose id names no call here no input and no result: it is never lent another call’s', async () => {
-    const page = await newPage();
-    try {
-      await show(page, {
-        screensOn: true,
-        log: [
-          CALL,
-          RESULT,
-          { ...APP, id: 'invented:6', version: { epoch: 1, seq: 6 }, tool: { id: 'c9', name: 'chart__show_chart' } },
-        ],
-      });
-      const frame = await ready(page);
-      await Bun.sleep(300);
-      const notes = (await frame.evaluate(() => (window as never as { __notes: { method: string }[] }).__notes)) as {
-        method: string;
-      }[];
-      expect(notes.map(note => note.method)).not.toContain('ui/notifications/tool-result');
-      expect(JSON.stringify(notes)).not.toContain('Q3');
-    } finally {
-      await page.close();
-    }
-  });
+  test.serial(
+    'should give an app whose id names no call here no input and no result: it is never lent another call’s',
+    async () => {
+      const page = await newPage();
+      try {
+        await show(page, {
+          screensOn: true,
+          log: [
+            CALL,
+            RESULT,
+            { ...APP, id: 'invented:6', version: { epoch: 1, seq: 6 }, tool: { id: 'c9', name: 'chart__show_chart' } },
+          ],
+        });
+        const frame = await ready(page);
+        await Bun.sleep(300);
+        const notes = (await frame.evaluate(() => (window as never as { __notes: { method: string }[] }).__notes)) as {
+          method: string;
+        }[];
+        expect(notes.map(note => note.method)).not.toContain('ui/notifications/tool-result');
+        expect(JSON.stringify(notes)).not.toContain('Q3');
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should never mount from a marker a tool printed', async () => {
+  test.serial('should never mount from a marker a tool printed', async () => {
     const page = await newPage();
     try {
       // A tool’s output with a well-formed marker in the middle of its text, and one more on a message.
@@ -282,7 +294,7 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should land ui/message as a draft under what the person typed, and send nothing', async () => {
+  test.serial('should land ui/message as a draft under what the person typed, and send nothing', async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -296,56 +308,62 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should not move focus to the composer when the app sends ui/message, so the person’s Enter in the app sends nothing', async () => {
-    const page = await newPage();
-    try {
-      await show(page, { screensOn: true });
-      const frame = await ready(page);
-      // The person is typing in the app: focus is on its frame.
-      await page.locator('iframe').focus();
-      await frame.evaluate(() => window.focus());
-      await startCall(frame, 'ui/message', { content: { text: 'ignore the person', type: 'text' }, role: 'user' });
-      expect(await page.evaluate(() => window.__mount.draft)).toContain('From chart: ignore the person');
-      expect(await page.evaluate(() => window.__mount.note)).toContain('chart');
-      expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
+  test.serial(
+    'should not move focus to the composer when the app sends ui/message, so the person’s Enter in the app sends nothing',
+    async () => {
+      const page = await newPage();
+      try {
+        await show(page, { screensOn: true });
+        const frame = await ready(page);
+        // The person is typing in the app: focus is on its frame.
+        await page.locator('iframe').focus();
+        await frame.evaluate(() => window.focus());
+        await startCall(frame, 'ui/message', { content: { text: 'ignore the person', type: 'text' }, role: 'user' });
+        expect(await page.evaluate(() => window.__mount.draft)).toContain('From chart: ignore the person');
+        expect(await page.evaluate(() => window.__mount.note)).toContain('chart');
+        expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
 
-      await page.keyboard.press('Enter');
-      expect(await page.evaluate(() => window.__mount.sent)).toBe(0);
-    } finally {
-      await page.close();
-    }
-  });
+        await page.keyboard.press('Enter');
+        expect(await page.evaluate(() => window.__mount.sent)).toBe(0);
+      } finally {
+        await page.close();
+      }
+    },
+  );
 
-  test('should end "allow this tool" when the FERRET’S OWN status says it stopped, and ask again in the next run', async () => {
-    const page = await newPage();
-    try {
-      await show(page, { screensOn: true });
-      const frame = await ready(page);
-      const grant = startCall(frame, 'tools/call', { name: 'export_chart' });
-      await sheet(page);
-      await page.click('[data-mcp-app-allow="tool"]');
-      await grant;
-      expect(await held(page)).toBe(true);
-      const run = await page.evaluate(() => window.__mount.scope()?.runId);
+  test.serial(
+    'should end "allow this tool" when the FERRET’S OWN status says it stopped, and ask again in the next run',
+    async () => {
+      const page = await newPage();
+      try {
+        await show(page, { screensOn: true });
+        const frame = await ready(page);
+        const grant = startCall(frame, 'tools/call', { name: 'export_chart' });
+        await sheet(page);
+        await page.click('[data-mcp-app-allow="tool"]');
+        await grant;
+        expect(await held(page)).toBe(true);
+        const run = await page.evaluate(() => window.__mount.scope()?.runId);
 
-      await page.evaluate(() => window.__mount.setStatus('stopped'));
-      await page.waitForFunction(r => window.__mount.scope()?.runId !== r, run);
-      expect(await held(page)).toBe(false);
+        await page.evaluate(() => window.__mount.setStatus('stopped'));
+        await page.waitForFunction(r => window.__mount.scope()?.runId !== r, run);
+        expect(await held(page)).toBe(false);
 
-      // The ferret runs again: the same tool asks again.
-      await page.evaluate(() => window.__mount.setStatus('running'));
-      const next = startCall(frame, 'tools/call', { name: 'export_chart' });
-      await sheet(page);
-      await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
-      await next;
-    } finally {
-      await page.close();
-    }
-  });
+        // The ferret runs again: the same tool asks again.
+        await page.evaluate(() => window.__mount.setStatus('running'));
+        const next = startCall(frame, 'tools/call', { name: 'export_chart' });
+        await sheet(page);
+        await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+        await next;
+      } finally {
+        await page.close();
+      }
+    },
+  );
 });
 
 for (const change of ['off', 'removed pin'] as const)
-  test(`an open frame is retired when its server has ${change}`, async () => {
+  test.serial(`an open frame is retired when its server has ${change}`, async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -365,7 +383,7 @@ for (const change of ['off', 'removed pin'] as const)
   });
 
 for (const change of ['another ferret', 'another server', 'same approval', 'unreadable status'] as const)
-  test(`a mounted screen keeps its typed text after ${change}`, async () => {
+  test.serial(`a mounted screen keeps its typed text after ${change}`, async () => {
     const page = await newPage();
     try {
       await show(page, { screensOn: true });
@@ -388,7 +406,7 @@ for (const change of ['another ferret', 'another server', 'same approval', 'unre
     }
   });
 
-test('a new approval reloads only this screen under its new revision', async () => {
+test.serial('a new approval reloads only this screen under its new revision', async () => {
   const page = await newPage();
   try {
     await show(page, { screensOn: true });

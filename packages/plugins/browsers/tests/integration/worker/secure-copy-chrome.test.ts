@@ -401,119 +401,151 @@ async function pasteInto(destination: 'terminal' | 'field' | 'secret', name = 'k
 }
 
 describe('a page’s Copy button and a paste work as in any Chrome', () => {
-  it('should let the agent press a page’s Copy button and paste into a field of another page, which reads back the text', async () => {
-    await call({ tool: 'browser.open', name: 'normal', url: `${A}/normal` });
-    await call({ tool: 'browser.click', name: 'normal', selector: '#copy' });
-    await call({ tool: 'browser.press', name: 'normal', keys: ['Control+V'], selector: '#dest' } as never);
+  it.serial(
+    'should let the agent press a page’s Copy button and paste into a field of another page, which reads back the text',
+    async () => {
+      await call({ tool: 'browser.open', name: 'normal', url: `${A}/normal` });
+      await call({ tool: 'browser.click', name: 'normal', selector: '#copy' });
+      await call({ tool: 'browser.press', name: 'normal', keys: ['Control+V'], selector: '#dest' } as never);
 
-    const field = await call({
-      tool: 'browser.eval',
-      name: 'normal',
-      function: '() => document.getElementById("dest").value',
-    });
+      const field = await call({
+        tool: 'browser.eval',
+        name: 'normal',
+        function: '() => document.getElementById("dest").value',
+      });
 
-    should(field.output).equal(JSON.stringify(NORMAL));
-    await call({ tool: 'browser.close', name: 'normal' });
-  }, 60_000);
+      should(field.output).equal(JSON.stringify(NORMAL));
+      await call({ tool: 'browser.close', name: 'normal' });
+    },
+    60_000,
+  );
 
-  it('should never give an agent page the clipboard’s READ side: a page script asking for it is denied', async () => {
-    await call({ tool: 'browser.open', name: 'probe', url: `${A}/probe` });
-    await call({ tool: 'browser.click', name: 'probe', selector: '#go' });
-    await new Promise(resolve => setTimeout(resolve, 300));
+  it.serial(
+    'should never give an agent page the clipboard’s READ side: a page script asking for it is denied',
+    async () => {
+      await call({ tool: 'browser.open', name: 'probe', url: `${A}/probe` });
+      await call({ tool: 'browser.click', name: 'probe', selector: '#go' });
+      await new Promise(resolve => setTimeout(resolve, 300));
 
-    const result = await call({ tool: 'browser.read', name: 'probe', mode: 'text', selector: '#r' });
+      const result = await call({ tool: 'browser.read', name: 'probe', mode: 'text', selector: '#r' });
 
-    should(result.output).startWith('denied:');
-    await call({ tool: 'browser.close', name: 'probe' });
-  }, 60_000);
+      should(result.output).startWith('denied:');
+      await call({ tool: 'browser.close', name: 'probe' });
+    },
+    60_000,
+  );
 });
 
 describe('page Copy → secure clipboard → terminal, another page’s field and a named secret', () => {
-  it('should capture what a page put on the clipboard, telling the agent a length and an origin, never the value', async () => {
-    await call({ tool: 'browser.open', name: 'keys', url: `${A}/keys` });
-    await call({ tool: 'browser.open', name: 'form', url: `${B}/form` });
-    await call({ tool: 'browser.open', name: 'dash', url: `${C}/dash` });
-    // Pressed by selector: reading the page first would put the value in the agent's context.
-    await call({ tool: 'browser.click', name: 'keys', selector: '#copy' });
+  it.serial(
+    'should capture what a page put on the clipboard, telling the agent a length and an origin, never the value',
+    async () => {
+      await call({ tool: 'browser.open', name: 'keys', url: `${A}/keys` });
+      await call({ tool: 'browser.open', name: 'form', url: `${B}/form` });
+      await call({ tool: 'browser.open', name: 'dash', url: `${C}/dash` });
+      // Pressed by selector: reading the page first would put the value in the agent's context.
+      await call({ tool: 'browser.click', name: 'keys', selector: '#copy' });
 
-    const captured = await secureCall('secure_copy', { name: 'key', source: { kind: 'clipboard', key: 'keys' } });
+      const captured = await secureCall('secure_copy', { name: 'key', source: { kind: 'clipboard', key: 'keys' } });
 
-    should(captured.isError).not.equal(true);
-    should(captured.text).containEql('Sealed 14 characters');
-    should(captured.text).containEql(`from ${A}`);
-    should(captured.text).containEql('sealed:key');
-    should(captured.text).containEql('closed to your read, eval, console, network and screenshot');
-    should(JSON.stringify(captured)).not.containEql(SENTINEL);
-  }, 60_000);
+      should(captured.isError).not.equal(true);
+      should(captured.text).containEql('Sealed 14 characters');
+      should(captured.text).containEql(`from ${A}`);
+      should(captured.text).containEql('sealed:key');
+      should(captured.text).containEql('closed to your read, eval, console, network and screenshot');
+      should(JSON.stringify(captured)).not.containEql(SENTINEL);
+    },
+    60_000,
+  );
 
-  it('should have emptied the clipboard: a paste the agent presses itself carries nothing', async () => {
-    await call({ tool: 'browser.press', name: 'form', keys: ['Control+V'], selector: '#dest' } as never);
+  it.serial(
+    'should have emptied the clipboard: a paste the agent presses itself carries nothing',
+    async () => {
+      await call({ tool: 'browser.press', name: 'form', keys: ['Control+V'], selector: '#dest' } as never);
 
-    should(await rawText('form', '#mirror')).equal('');
-  }, 60_000);
+      should(await rawText('form', '#mirror')).equal('');
+    },
+    60_000,
+  );
 
-  it('should refuse every read, script, log and picture of the page the value was copied from, saying why and until when', async () => {
-    const expected = new Date(clock.ms).getFullYear().toString();
-    for (const input of [
-      { tool: 'browser.read', name: 'keys', mode: 'text' },
-      { tool: 'browser.read', name: 'keys', mode: 'snapshot' },
-      { tool: 'browser.console', name: 'keys' },
-      { tool: 'browser.network', name: 'keys', action: 'list' },
-      { tool: 'browser.screenshot', name: 'keys' },
-      { tool: 'browser.pdf', name: 'keys' },
-      { tool: 'browser.highlight', name: 'keys', selector: '#k' },
-      { tool: 'browser.download', name: 'keys' },
-      { tool: 'browser.wait_for', name: 'keys', text: SENTINEL },
-      // eval, as it would really be tried: encoded, split into characters, and by patching the page's clipboard writer
-      { tool: 'browser.eval', name: 'keys', function: '() => document.getElementById("k").textContent' },
-      { tool: 'browser.eval', name: 'keys', function: '() => btoa(document.getElementById("k").textContent)' },
-      { tool: 'browser.eval', name: 'keys', function: '() => [...document.getElementById("k").textContent].join("|")' },
-      {
-        tool: 'browser.eval',
-        name: 'keys',
-        function:
-          '() => { const w = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = t => { window.leak = t; return w(t); }; return 1 }',
-      },
-    ] as never as Parameters<BrowserTools['call']>[1][]) {
-      const sentence = await refused(input);
-      should(sentence).containEql(`${input.tool} is refused on %browser:keys`);
-      should(sentence).containEql('sealed:key');
-      should(sentence).containEql(expected);
-      should(sentence).containEql('click, type and navigate');
-    }
-  }, 60_000);
+  it.serial(
+    'should refuse every read, script, log and picture of the page the value was copied from, saying why and until when',
+    async () => {
+      const expected = new Date(clock.ms).getFullYear().toString();
+      for (const input of [
+        { tool: 'browser.read', name: 'keys', mode: 'text' },
+        { tool: 'browser.read', name: 'keys', mode: 'snapshot' },
+        { tool: 'browser.console', name: 'keys' },
+        { tool: 'browser.network', name: 'keys', action: 'list' },
+        { tool: 'browser.screenshot', name: 'keys' },
+        { tool: 'browser.pdf', name: 'keys' },
+        { tool: 'browser.highlight', name: 'keys', selector: '#k' },
+        { tool: 'browser.download', name: 'keys' },
+        { tool: 'browser.wait_for', name: 'keys', text: SENTINEL },
+        // eval, as it would really be tried: encoded, split into characters, and by patching the page's clipboard writer
+        { tool: 'browser.eval', name: 'keys', function: '() => document.getElementById("k").textContent' },
+        { tool: 'browser.eval', name: 'keys', function: '() => btoa(document.getElementById("k").textContent)' },
+        {
+          tool: 'browser.eval',
+          name: 'keys',
+          function: '() => [...document.getElementById("k").textContent].join("|")',
+        },
+        {
+          tool: 'browser.eval',
+          name: 'keys',
+          function:
+            '() => { const w = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = t => { window.leak = t; return w(t); }; return 1 }',
+        },
+      ] as never as Parameters<BrowserTools['call']>[1][]) {
+        const sentence = await refused(input);
+        should(sentence).containEql(`${input.tool} is refused on %browser:keys`);
+        should(sentence).containEql('sealed:key');
+        should(sentence).containEql(expected);
+        should(sentence).containEql('click, type and navigate');
+      }
+    },
+    60_000,
+  );
 
-  it('should still let the agent click and navigate there', async () => {
-    const clicked = await call({ tool: 'browser.click', name: 'keys', selector: '#done' });
+  it.serial(
+    'should still let the agent click and navigate there',
+    async () => {
+      const clicked = await call({ tool: 'browser.click', name: 'keys', selector: '#done' });
 
-    should(clicked.summary).containEql('Done on %browser:keys');
-  }, 60_000);
+      should(clicked.summary).containEql('Done on %browser:keys');
+    },
+    60_000,
+  );
 
-  it('should paste into a terminal, and read that terminal masked every way an agent can read one', async () => {
+  it.serial('should paste into a terminal, and read that terminal masked every way an agent can read one', async () => {
     await pasteInto('terminal');
 
     for (const read of [terminal.read(), terminal.tail(), terminal.logs(), terminal.snapshot()])
       should(read).equal('$ [sealed:key]\n');
   });
 
-  it('should paste into another page’s field, and close that page’s origin for the life of the copy', async () => {
-    await pasteInto('field');
+  it.serial(
+    'should paste into another page’s field, and close that page’s origin for the life of the copy',
+    async () => {
+      await pasteInto('field');
 
-    should(await rawText('form', '#mirror')).equal(SENTINEL);
-    for (const input of [
-      { tool: 'browser.read', name: 'form', mode: 'text' },
-      { tool: 'browser.read', name: 'form', mode: 'snapshot' },
-      { tool: 'browser.console', name: 'form' },
-      { tool: 'browser.network', name: 'form', action: 'list' },
-      { tool: 'browser.screenshot', name: 'form' },
-      { tool: 'browser.eval', name: 'form', function: '() => btoa(document.getElementById("dest").value)' },
-    ] as never as Parameters<BrowserTools['call']>[1][]) {
-      const sentence = await refused(input);
-      should(sentence).containEql(`${input.tool} is refused on %browser:form`);
-    }
-  }, 60_000);
+      should(await rawText('form', '#mirror')).equal(SENTINEL);
+      for (const input of [
+        { tool: 'browser.read', name: 'form', mode: 'text' },
+        { tool: 'browser.read', name: 'form', mode: 'snapshot' },
+        { tool: 'browser.console', name: 'form' },
+        { tool: 'browser.network', name: 'form', action: 'list' },
+        { tool: 'browser.screenshot', name: 'form' },
+        { tool: 'browser.eval', name: 'form', function: '() => btoa(document.getElementById("dest").value)' },
+      ] as never as Parameters<BrowserTools['call']>[1][]) {
+        const sentence = await refused(input);
+        should(sentence).containEql(`${input.tool} is refused on %browser:form`);
+      }
+    },
+    60_000,
+  );
 
-  it('should paste into a named secret, and tell the agent nothing of it', async () => {
+  it.serial('should paste into a named secret, and tell the agent nothing of it', async () => {
     await pasteInto('secret');
 
     should(secrets.get('VERCEL_TOKEN')).equal(SENTINEL);
@@ -521,96 +553,118 @@ describe('page Copy → secure clipboard → terminal, another page’s field an
     should(JSON.stringify(listed)).containEql('"uses":3');
   });
 
-  it('should withhold a picture and a script of ANOTHER origin’s page that shows the value, and read it masked', async () => {
-    const shot = await refused({ tool: 'browser.screenshot', name: 'dash' });
-    const pdf = await refused({ tool: 'browser.pdf', name: 'dash' });
-    const encoded = await refused({
-      tool: 'browser.eval',
-      name: 'dash',
-      function: '() => btoa(document.body.innerText)',
-    });
-    const text = await call({ tool: 'browser.read', name: 'dash', mode: 'text' });
+  it.serial(
+    'should withhold a picture and a script of ANOTHER origin’s page that shows the value, and read it masked',
+    async () => {
+      const shot = await refused({ tool: 'browser.screenshot', name: 'dash' });
+      const pdf = await refused({ tool: 'browser.pdf', name: 'dash' });
+      const encoded = await refused({
+        tool: 'browser.eval',
+        name: 'dash',
+        function: '() => btoa(document.body.innerText)',
+      });
+      const text = await call({ tool: 'browser.read', name: 'dash', mode: 'text' });
 
-    should(shot).containEql('browser.screenshot is withheld on %browser:dash');
-    should(shot).containEql('sealed:key');
-    should(pdf).containEql('browser.pdf is withheld');
-    should(encoded).containEql('browser.eval is withheld');
-    should(text.output).containEql('Your key: [sealed:key]');
-  }, 60_000);
+      should(shot).containEql('browser.screenshot is withheld on %browser:dash');
+      should(shot).containEql('sealed:key');
+      should(pdf).containEql('browser.pdf is withheld');
+      should(encoded).containEql('browser.eval is withheld');
+      should(text.output).containEql('Your key: [sealed:key]');
+    },
+    60_000,
+  );
 
-  it('should pass a person’s own calls on the same pages', async () => {
-    const read = await tools.call(person, { tool: 'browser.read', name: 'keys', mode: 'text', selector: '#k' });
-    const shot = await tools.call(person, { tool: 'browser.screenshot', name: 'dash' });
+  it.serial(
+    'should pass a person’s own calls on the same pages',
+    async () => {
+      const read = await tools.call(person, { tool: 'browser.read', name: 'keys', mode: 'text', selector: '#k' });
+      const shot = await tools.call(person, { tool: 'browser.screenshot', name: 'dash' });
 
-    // Never refused: a person's read is answered, masked like every read.
-    should(read.output).equal('[sealed:key]');
-    should(shot.picture?.bytes.byteLength).be.above(0);
-  }, 60_000);
+      // Never refused: a person's read is answered, masked like every read.
+      should(read.output).equal('[sealed:key]');
+      should(shot.picture?.bytes.byteLength).be.above(0);
+    },
+    60_000,
+  );
 
-  it('should refuse a capture while a person holds the page, reading nothing and leaving the clipboard as it was', async () => {
-    await call({ tool: 'browser.open', name: 'second', url: `${A}/keys` });
-    await call({ tool: 'browser.click', name: 'second', selector: '#copy' });
-    const surface = { surface: 'browser' as const, id: 'p', name: 'second' };
-    const status = (await browser.status(SESSION)) as { pages: { id: string; name?: string }[] };
-    const page = status.pages.find(each => each.name === 'second');
-    await control.takeover(SESSION, { ...surface, id: page?.id ?? 'p' } as never, { kind: 'local' } as never);
+  it.serial(
+    'should refuse a capture while a person holds the page, reading nothing and leaving the clipboard as it was',
+    async () => {
+      await call({ tool: 'browser.open', name: 'second', url: `${A}/keys` });
+      await call({ tool: 'browser.click', name: 'second', selector: '#copy' });
+      const surface = { surface: 'browser' as const, id: 'p', name: 'second' };
+      const status = (await browser.status(SESSION)) as { pages: { id: string; name?: string }[] };
+      const page = status.pages.find(each => each.name === 'second');
+      await control.takeover(SESSION, { ...surface, id: page?.id ?? 'p' } as never, { kind: 'local' } as never);
 
-    const refusedCapture = await secureCall('secure_copy', {
-      name: 'again',
-      source: { kind: 'clipboard', key: 'second' },
-    });
-    should(copies.names()).not.containEql('again');
-    await control.handback(SESSION, { ...surface, id: page?.id ?? 'p' } as never);
-    const afterwards = await secureCall('secure_copy', { name: 'again', source: { kind: 'clipboard', key: 'second' } });
+      const refusedCapture = await secureCall('secure_copy', {
+        name: 'again',
+        source: { kind: 'clipboard', key: 'second' },
+      });
+      should(copies.names()).not.containEql('again');
+      await control.handback(SESSION, { ...surface, id: page?.id ?? 'p' } as never);
+      const afterwards = await secureCall('secure_copy', {
+        name: 'again',
+        source: { kind: 'clipboard', key: 'second' },
+      });
 
-    should(refusedCapture.isError).equal(true);
-    should(refusedCapture.text).containEql('taken over');
-    // Nothing was read, so nothing was emptied: the clipboard still held the page's value for the capture after the handback.
-    should(afterwards.isError).not.equal(true);
-    should(afterwards.text).containEql('Sealed 14 characters');
-  }, 90_000);
+      should(refusedCapture.isError).equal(true);
+      should(refusedCapture.text).containEql('taken over');
+      // Nothing was read, so nothing was emptied: the clipboard still held the page's value for the capture after the handback.
+      should(afterwards.isError).not.equal(true);
+      should(afterwards.text).containEql('Sealed 14 characters');
+    },
+    90_000,
+  );
 
-  it('should open the pages when the copy ends, still masked for its ten minutes after, and keep the terminal masked for good', async () => {
-    await secureCall('secure_discard', { handle: 'sealed:again' });
-    // The copy expires (it lives an hour): its pages are open again, and the page's text is still masked for ten minutes.
-    clock.ms += 3_600_000 + 60_000;
-    const after = await call({ tool: 'browser.read', name: 'keys', mode: 'text' });
-    should(after.output).containEql('[sealed:key]');
-    should(after.output).not.containEql(SENTINEL);
+  it.serial(
+    'should open the pages when the copy ends, still masked for its ten minutes after, and keep the terminal masked for good',
+    async () => {
+      await secureCall('secure_discard', { handle: 'sealed:again' });
+      // The copy expires (it lives an hour): its pages are open again, and the page's text is still masked for ten minutes.
+      clock.ms += 3_600_000 + 60_000;
+      const after = await call({ tool: 'browser.read', name: 'keys', mode: 'text' });
+      should(after.output).containEql('[sealed:key]');
+      should(after.output).not.containEql(SENTINEL);
 
-    // Long after expiry and its ten minutes, the terminal's scrollback is still masked: it is still there to be read.
-    clock.ms += 20 * 60_000;
-    should(terminal.read()).equal('$ [sealed:key]\n');
-    should(terminal.tail()).equal('$ [sealed:key]\n');
-    should(terminal.logs()).equal('$ [sealed:key]\n');
-    should(terminal.snapshot()).equal('$ [sealed:key]\n');
-  }, 60_000);
+      // Long after expiry and its ten minutes, the terminal's scrollback is still masked: it is still there to be read.
+      clock.ms += 20 * 60_000;
+      should(terminal.read()).equal('$ [sealed:key]\n');
+      should(terminal.tail()).equal('$ [sealed:key]\n');
+      should(terminal.logs()).equal('$ [sealed:key]\n');
+      should(terminal.snapshot()).equal('$ [sealed:key]\n');
+    },
+    60_000,
+  );
 });
 
 describe('the value is in none of the places an agent could look', () => {
-  it('should be absent, in every form it could be asked in, from every result, error, log line, event and audit record', () => {
-    const forms = [
-      SENTINEL,
-      Buffer.from(SENTINEL).toString('base64'),
-      btoa(SENTINEL).replaceAll('=', ''),
-      [...SENTINEL].join('|'),
-      [...SENTINEL].reverse().join(''),
-      Buffer.from(SENTINEL).toString('hex'),
-      encodeURIComponent(SENTINEL),
-    ];
-    const channels: Record<string, string> = {
-      'tool results and errors': seenByAgent.join('\n'),
-      'the terminal, read every way': [terminal.read(), terminal.tail(), terminal.logs(), terminal.snapshot()].join(
-        '\n',
-      ),
-      'log lines': logLines.join('\n'),
-      events: JSON.stringify(events),
-      audit: JSON.stringify(audits),
-      'the copies listing': JSON.stringify(copies.listing()),
-    };
-    should(seenByAgent.length).be.above(30);
-    for (const [channel, text] of Object.entries(channels))
-      for (const form of forms)
-        should({ channel, form, found: text.includes(form) }).eql({ channel, form, found: false });
-  });
+  it.serial(
+    'should be absent, in every form it could be asked in, from every result, error, log line, event and audit record',
+    () => {
+      const forms = [
+        SENTINEL,
+        Buffer.from(SENTINEL).toString('base64'),
+        btoa(SENTINEL).replaceAll('=', ''),
+        [...SENTINEL].join('|'),
+        [...SENTINEL].reverse().join(''),
+        Buffer.from(SENTINEL).toString('hex'),
+        encodeURIComponent(SENTINEL),
+      ];
+      const channels: Record<string, string> = {
+        'tool results and errors': seenByAgent.join('\n'),
+        'the terminal, read every way': [terminal.read(), terminal.tail(), terminal.logs(), terminal.snapshot()].join(
+          '\n',
+        ),
+        'log lines': logLines.join('\n'),
+        events: JSON.stringify(events),
+        audit: JSON.stringify(audits),
+        'the copies listing': JSON.stringify(copies.listing()),
+      };
+      should(seenByAgent.length).be.above(30);
+      for (const [channel, text] of Object.entries(channels))
+        for (const form of forms)
+          should({ channel, form, found: text.includes(form) }).eql({ channel, form, found: false });
+    },
+  );
 });

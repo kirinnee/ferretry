@@ -170,50 +170,70 @@ async function told(name: string, url: string): Promise<Told> {
 }
 
 describe('a sub-request challenge on a real page', () => {
-  it('should tell the agent, on open and on read alike, that a blank page with a challenged first-party script is a human check', async () => {
-    const said = await told('blocked', `${first}/blocked`);
+  it.serial(
+    'should tell the agent, on open and on read alike, that a blank page with a challenged first-party script is a human check',
+    async () => {
+      const said = await told('blocked', `${first}/blocked`);
 
-    should(said.opened).containEql(NOTE);
-    should(said.read).containEql(NOTE);
-    should(said.challenge).deepEqual({ provider: 'cloudflare' });
-  }, 60_000);
+      should(said.opened).containEql(NOTE);
+      should(said.read).containEql(NOTE);
+      should(said.challenge).deepEqual({ provider: 'cloudflare' });
+    },
+    60_000,
+  );
 
-  it('should say nothing of a plain 403 script that carries no challenge header', async () => {
-    const said = await told('plain', `${first}/plain`);
+  it.serial(
+    'should say nothing of a plain 403 script that carries no challenge header',
+    async () => {
+      const said = await told('plain', `${first}/plain`);
 
-    should(said.opened).not.containEql(NOTE);
-    should(said.read).not.containEql(NOTE);
-    should(said.challenge).be.undefined();
-  }, 60_000);
+      should(said.opened).not.containEql(NOTE);
+      should(said.read).not.containEql(NOTE);
+      should(said.challenge).be.undefined();
+    },
+    60_000,
+  );
 
-  it('should say nothing of a page with text and one blocked third-party tracker', async () => {
-    const said = await told('tracked', `${first}/tracked`);
+  it.serial(
+    'should say nothing of a page with text and one blocked third-party tracker',
+    async () => {
+      const said = await told('tracked', `${first}/tracked`);
 
-    should(said.opened).not.containEql(NOTE);
-    should(said.read).not.containEql(NOTE);
-    should(said.challenge).be.undefined();
-  }, 60_000);
+      should(said.opened).not.containEql(NOTE);
+      should(said.read).not.containEql(NOTE);
+      should(said.challenge).be.undefined();
+    },
+    60_000,
+  );
 
-  it('should still see a first-party challenge that comes after more challenged trackers than the record holds', async () => {
-    const said = await told('flood', `${first}/flood`);
+  it.serial(
+    'should still see a first-party challenge that comes after more challenged trackers than the record holds',
+    async () => {
+      const said = await told('flood', `${first}/flood`);
 
-    should(said.read).containEql(NOTE);
-    should(said.challenge).deepEqual({ provider: 'cloudflare' });
-  }, 60_000);
+      should(said.read).containEql(NOTE);
+      should(said.challenge).deepEqual({ provider: 'cloudflare' });
+    },
+    60_000,
+  );
 
-  it('should keep the current page’s evidence through a navigation that commits nothing, and drop it when one commits', async () => {
-    await tools.call(agent, { tool: 'browser.open', name: 'stay', url: `${first}/blocked` });
+  it.serial(
+    'should keep the current page’s evidence through a navigation that commits nothing, and drop it when one commits',
+    async () => {
+      await tools.call(agent, { tool: 'browser.open', name: 'stay', url: `${first}/blocked` });
 
-    // Chrome aborts a navigation that answers 204, so the tool reports a failure and the page stays where it was.
-    await tools
-      .call(agent, { tool: 'browser.navigate', name: 'stay', url: `${first}/nothing` } as never)
-      .catch(() => undefined);
-    const stayed = await hintOf('stay');
-    await tools.call(agent, { tool: 'browser.navigate', name: 'stay', url: `${first}/text` } as never);
-    const moved = await hintOf('stay');
-    await tools.call(agent, { tool: 'browser.close', name: 'stay' });
+      // Chrome aborts a navigation that answers 204, so the tool reports a failure and the page stays where it was.
+      await tools
+        .call(agent, { tool: 'browser.navigate', name: 'stay', url: `${first}/nothing` } as never)
+        .catch(() => undefined);
+      const stayed = await hintOf('stay');
+      await tools.call(agent, { tool: 'browser.navigate', name: 'stay', url: `${first}/text` } as never);
+      const moved = await hintOf('stay');
+      await tools.call(agent, { tool: 'browser.close', name: 'stay' });
 
-    should(stayed).deepEqual({ provider: 'cloudflare' });
-    should(moved).be.undefined();
-  }, 60_000);
+      should(stayed).deepEqual({ provider: 'cloudflare' });
+      should(moved).be.undefined();
+    },
+    60_000,
+  );
 });
