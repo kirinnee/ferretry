@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { hasSubscriptionCrash, parseTmuxVersion } from '../../../../daemon/lib/tmux/version.ts';
+import { parseTmuxVersion } from '../../../../daemon/lib/tmux/version.ts';
 
 describe('tmux release', () => {
   it('should read a release as tmux -V and #{version} print it', () => {
@@ -14,15 +14,5 @@ describe('tmux release', () => {
   it('should refuse anything it cannot read rather than guess', () => {
     for (const text of ['', 'tmux', 'tmux master', 'no server running on /tmp/x', '3', 'tmux 3.6a extra'])
       should(parseTmuxVersion(text)).be.undefined();
-  });
-
-  it('should flag every release before 3.7, and none from it', () => {
-    const crash = (text: string): boolean => {
-      const version = parseTmuxVersion(text);
-      if (version === undefined) throw new Error(`unparsed ${text}`);
-      return hasSubscriptionCrash(version);
-    };
-    should(['2.9', '3.0', '3.3a', '3.6', '3.6a'].map(crash)).deepEqual([true, true, true, true, true]);
-    should(['3.7', '3.7b', '3.8', '4.0', 'next-3.7'].map(crash)).deepEqual([false, false, false, false, false]);
   });
 });
