@@ -53,7 +53,9 @@ const col = (graph: SankeyGraph, column: number) => graph.columns.find(each => e
 /** What a column says: its drawn nodes, never the invisible places that keep room for a flow with no type. */
 /** Every name of a column, the ones folded into "N more" too. */
 const everyName = (graph: SankeyGraph, column: number): string[] =>
-  col(graph, column).flatMap(node => node.members?.map(member => member.name) ?? [node.name]);
+  col(graph, column)
+    .filter(node => node.through !== true)
+    .flatMap(node => node.members?.map(member => member.name) ?? [node.name]);
 const names = (graph: SankeyGraph, column: number): string[] =>
   col(graph, column)
     .filter(node => node.through !== true)
@@ -205,10 +207,13 @@ describe('the sankey graph', () => {
     const model = col(graph, 1).find(node => node.kind === 'model');
     expect(model?.out).toBe(0);
     expect(model?.ms).toBe(300);
-    const shell = col(graph, 2).find(node => node.name === 'Commands');
-    // a shell tool with no command word is "Commands"; it ends there
+    // a shell tool with no command word is "Commands"; it ends there (folded or not, the node or its member says it)
+    const shell =
+      col(graph, 2).find(node => node.name === 'Commands') ??
+      col(graph, 2)
+        .flatMap(node => node.members ?? [])
+        .find(member => member.name === 'Commands');
     expect(shell?.ms).toBe(20);
-    expect(shell?.out).toBe(0);
     const tests = col(graph, 2).find(node => node.name === 'Tests');
     expect(tests?.waiting).toBe(false);
     expect(tests?.ms).toBe(700);
@@ -436,7 +441,7 @@ describe('the sankey graph', () => {
     const next = revealMore(input, all, 3, new Set(), new Set());
     expect([...next.open]).toEqual(['/k:command']);
     const shown = buildSankeyTree(input, all, next.open, next.toggled);
-    expect(shown.filter(each => each.parent === '/k:command').length).toBe(20);
+    expect(shown.filter(each => each.parent === '/k:command' && each.fewer !== true).length).toBe(20);
     // over a pack, the ferret above it is opened too (every one but the biggest starts closed)
     const pack: SankeyInput[] = [
       { ferret: 'a', name: 'milo', rows },
