@@ -214,7 +214,7 @@ describe('Next: write what is not in effect, read everything again, say only wha
     const first = await pressNext();
     expect(first).toBeInstanceOf(HeldSave);
     expect((first as Error).message).toBe(
-      `Claude Code waits for your OK. Codex waits for your OK. ${HELD_SAVE_WORDS} Next goes on; until then nothing changes for your ferrets.`,
+      `The change for Claude Code and Codex waits for your OK. Until then both keep acting without asking. ${HELD_SAVE_WORDS} Next goes on; until then nothing changes for your ferrets.`,
     );
     expect(writes.length).toBe(2);
     expect(radio('auto').checked).toBe(true);
@@ -234,7 +234,7 @@ describe('Next: write what is not in effect, read everything again, say only wha
     await choose('skip');
     const first = await pressNext();
     expect(first).toBeInstanceOf(HeldSave);
-    expect((first as Error).message).toContain('Claude Code waits for your OK.');
+    expect((first as Error).message).toContain('The change for Claude Code waits for your OK.');
     expect((first as Error).message).toContain('Codex is set.');
     // The person changes their mind: limits. Claude's waiting change is replaced, Codex is written. Both end in effect.
     texts[CLAUDE] = file('permissionMode: auto\n', { pending: true });
@@ -253,7 +253,7 @@ describe('Next: write what is not in effect, read everything again, say only wha
     const first = await pressNext();
     expect(first).not.toBeInstanceOf(HeldSave);
     expect((first as Error).message).toBe(
-      'Claude Code is set. Codex was not changed: The daemon answered 500. Try Next again.',
+      'Claude Code is set. Codex was not changed: The machine had a problem on its side. Try Next again.',
     );
     expect(radio('auto').checked).toBe(true);
     // The daemon is well again: Claude is already in effect and is not written again, Codex is.

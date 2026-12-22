@@ -10,6 +10,7 @@ import { WaitLine } from '../setup-flow/wait-line.tsx';
 import {
   coveredBy,
   factsPending,
+  plainWords,
   rowOf,
   type StandingRow,
   standingOf,
@@ -56,7 +57,7 @@ const refusalWords = (cause: unknown): string =>
     : failureOf(cause).status === 403
       ? 'this device may not change how your AI tools are set up'
       : cause instanceof Error && cause.message.trim() !== ''
-        ? cause.message
+        ? plainWords(cause.message)
         : 'the machine refused it';
 
 /** The writes still out per machine client (a page left with a write out leaves it here), so every read and the closing row wait for them. */

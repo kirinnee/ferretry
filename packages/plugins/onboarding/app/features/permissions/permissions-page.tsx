@@ -30,6 +30,7 @@ import {
   optionsOf,
   outcomeOf,
   planFor,
+  plainWords,
   standingLine,
   standingOf,
   verdictOf,
@@ -84,7 +85,7 @@ type Reads = Readonly<Record<string, Read>>;
 
 const sentenceOf = (cause: unknown): string => {
   const said = cause instanceof Error ? cause.message.trim() : '';
-  return said === '' ? 'This machine did not answer.' : said;
+  return said === '' ? 'This machine did not answer.' : plainWords(said);
 };
 
 /**

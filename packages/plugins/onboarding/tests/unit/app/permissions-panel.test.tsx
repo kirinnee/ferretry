@@ -161,7 +161,9 @@ describe('what the panel puts on the wire', () => {
     await interact(async () => radio('auto').click());
     const out = await press();
     expect(out).toBeInstanceOf(HeldSave);
-    expect((out as Error).message).toContain('Claude Code waits for your OK. Codex waits for your OK.');
+    expect((out as Error).message).toContain(
+      'The change for Claude Code and Codex waits for your OK. Until then both keep acting without asking.',
+    );
     // The same pick that already waits is not sent again; Next goes on later.
     expect(await press()).toBeInstanceOf(GoOnLater);
     expect(w.puts.length).toBe(2);
@@ -196,6 +198,15 @@ describe('what the panel puts on the wire', () => {
     expect(await press()).toBeInstanceOf(GoOnLater);
   });
 
+  it("a 404 is a refusal in plain words: the machine refused it, with the number, not the shell's bare sentence", async () => {
+    const w = world({ put: { status: 404, message: 'The daemon answered 404.' } });
+    await open(w, 'claude-code');
+    await interact(async () => radio('auto').click());
+    const out = await press();
+    expect(out).toBeInstanceOf(HeldSave);
+    expect((out as Error).message).toContain('Claude Code was not changed: The machine refused it (404).');
+  });
+
   it('a list that cannot be read is NOT "no tools": the page says so and offers Try again, and is not passed over', async () => {
     const w = world({ listFails: true });
     await open(w, undefined);
@@ -217,7 +228,8 @@ describe('what the panel puts on the wire', () => {
       },
     });
     expect(await readStandingWithin(clientOf(w), 1000)).toEqual({
-      words: 'Claude Code stays within limits. Codex waits for your OK. Until then the old setting applies.',
+      words:
+        'Claude Code stays within limits. The change for Codex waits for your OK. Until then the old setting applies.',
       inEffect: false,
     });
     const fine = world({
