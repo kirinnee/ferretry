@@ -94,6 +94,7 @@ export const uiDoubles = {
   /** Whether the page is visible: a test flips it to prove a hidden page reads nothing. */
   useDocumentVisible: (): boolean => pageVisible.value,
   useOptionalRouter: realUiModule.useOptionalRouter,
+  useAskBeforeLeaving: realUiModule.useAskBeforeLeaving,
   requestSidePanel: (request: { daemon?: string | undefined; ferret: string; panelId: string }): void => {
     sidePanelRequests.push(request);
   },
@@ -109,13 +110,14 @@ export const uiDoubles = {
     </button>
   ),
   // As the real one: a plain primary click asks the host to navigate; a modified or non-primary click is left to the browser.
-  RouteLink: ({ to, onNavigate, children, ...rest }: Props): ReactNode => (
+  RouteLink: ({ to, onNavigate, onClick, children, ...rest }: Props): ReactNode => (
     <a
       href={String(to)}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
         event.preventDefault();
         (onNavigate as ((to: string) => void) | undefined)?.(String(to));
+        (onClick as ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined)?.(event);
       }}
       {...rest}
     >
