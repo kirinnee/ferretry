@@ -195,13 +195,3 @@ export const restartWithResume = async (
     throw reason;
   }
 };
-
-/**
- * The repair for a ferret an earlier Restart moved onto a new, empty conversation: restart it on the conversation it
- * had before. Refusals are the Restart's own, so the same panel answers them.
- */
-export const restartOnEarlierConversation = async (
-  client: FerretsClient,
-  ferret: Pick<FerretSummary, 'id' | 'runtime'>,
-  requestId: string,
-): Promise<FerretSummary> => await restartWithResume(client, ferret, requestId, { conversation: 'previous' });

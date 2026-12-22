@@ -352,7 +352,7 @@ describe('the row actions host', () => {
     );
   });
 
-  it('Restart CLI, and going back to the earlier conversation, are moves onto the login it is on', async () => {
+  it('Restart CLI is a move onto the login it is on, and there is no way back to an earlier conversation', async () => {
     const h = harness();
     h.answers.set('POST /v1/ferrets/:ferretId/move', ferretA);
     const root = await mountHost(hostProps(h));
@@ -362,10 +362,8 @@ describe('the row actions host', () => {
     expect(h.bodies[0]).toMatchObject({ agent: 'claude-main' });
     expect(root.querySelector('[data-ferret-alert]')).toBeNull();
 
-    await click(root, '[data-ferret-action-item="earlier-conversation"]');
-    await click(root, '[data-menu-confirm-yes]');
-    expect(h.calls).toHaveLength(2);
-    expect(h.bodies[1]).toMatchObject({ agent: 'claude-main', conversation: 'previous' });
+    // The daemon refuses it every time (not built), so the menu does not offer it.
+    expect(root.querySelector('[data-ferret-action-item="earlier-conversation"]')).toBeNull();
   });
 
   it('Pin to top, Unpin and Resume are the core acts, each a daemon call for this ferret', async () => {
