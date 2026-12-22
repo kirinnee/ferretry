@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { readWaitList, StateWaitList } from '../adapters/wait-list.ts';
-import { OfflineSend, sendToLead } from '../lib/lead-teller.ts';
+import { sendToLead } from '../lib/lead-teller.ts';
+import { OfflineRefusedError } from '../lib/offline-guard.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { WardenWaitList } from '../lib/wait-list-service.ts';
 import { scalars } from './shared.ts';
@@ -42,8 +43,7 @@ export default {
               journal,
               nudge: async () => {
                 const held = stopping() || (await boundedHold(ladderHeld(lead))) !== undefined;
-                if ((await late.outage?.offlineNow().catch(() => false)) === true)
-                  throw new OfflineSend('internet offline');
+                if ((await late.outage?.offlineNow().catch(() => false)) === true) throw new OfflineRefusedError();
                 if (held) {
                   // Warden's own refusal, before Mailbox is asked: nothing was sent.
                   refused = true;
@@ -61,7 +61,7 @@ export default {
             { sessionId: lead, lead, message, sendId, anomalyKind: 'wait_list' },
           );
         } catch (error) {
-          if (error instanceof OfflineSend) return 'offline';
+          if (error instanceof OfflineRefusedError) return 'offline';
           throw error;
         }
         return sent ? 'sent' : refused ? 'refused' : 'unknown';

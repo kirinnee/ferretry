@@ -38,6 +38,7 @@ import {
   FerretOnlySchema,
   AfterSchema,
   AroundSchema,
+  SearchSchema,
   type HeadWire,
   LOOK_MAX_AGE_MS,
   LookSchema,
@@ -293,9 +294,14 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         channel: routeChannels(delivery.channels(ferret, deps.channelsOf?.(harness, format) ?? [])),
         clock: deps.clock,
         ...(resume.value === undefined ? {} : { resumeAt: resume.value.sourceOffset }),
+        // The log's own head anchors the gap row of every incident of a rows source: it only goes up and outlives a lost checkpoint entry.
         ...(head.value === undefined
           ? {}
-          : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
+          : {
+              head: head.value.version,
+              cursor: head.value.cursors,
+              restored: parseSavedRegisters(head.value.registers),
+            }),
       });
       restoredFile = rows === undefined ? runtime.currentFile() : undefined;
       const saved = rows === undefined ? runtime.currentReads() : undefined;
@@ -549,7 +555,18 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     // The rows around the line of a transcript that STARTS at a place: found by (identity, start), never by an offset alone.
     'tails.around': handle(AroundSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
-      const found = await sync.around(body.ferretId, body.identity, body.offset, body.before, body.after);
+      const place = 'recordId' in body ? { recordId: body.recordId } : { identity: body.identity, offset: body.offset };
+      const found = await sync.around(body.ferretId, place, body.before, body.after);
+      return found === undefined ? refused('log-unreadable') : { ok: true, value: found };
+    }),
+    // One bounded look through the log for rows that may hold the words (newest first); the daemon masks them and decides.
+    'tails.search': handle(SearchSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const found = await sync.search(body.ferretId, {
+        text: body.query,
+        kinds: body.kinds,
+        before: body.before ?? undefined,
+      });
       return found === undefined ? refused('log-unreadable') : { ok: true, value: found };
     }),
     'tails.record': handle(RecordRequestSchema, async body => {

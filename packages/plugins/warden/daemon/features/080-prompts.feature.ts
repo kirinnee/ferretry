@@ -166,18 +166,26 @@ function register({
     },
     record: (type, data) => kernel.log.info(type, data),
   });
+  // The ferrets on the hooks review screen this look: not this feature's to clear, so their receipts are kept (200 honours them).
+  let onHooksReview: readonly string[] = [];
   const dialogWatch = new WardenDialogWatch({
     offlineNow,
     // Codex's hooks review screen is the hooks trust feature's alone (`200-hooks-trust.feature.ts`): neither cleared nor told here.
-    dialogs: async () => apartFromHooksReview(await watchableDialogs(ferrets, fleetNow)),
+    dialogs: async () => {
+      const all = await watchableDialogs(ferrets, fleetNow);
+      const rest = apartFromHooksReview(all);
+      const kept = new Set(rest.dialogs);
+      onHooksReview = all.dialogs.filter(each => !kept.has(each)).map(each => each.sessionId);
+      return rest;
+    },
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
     wait: dialogWait(agenda),
     openNotices: async () => await agenda.openDialogNotices(),
     clear: {
-      clear: async dialogs => {
+      clear: async (dialogs, standing = dialogs, unreadable = []) => {
         const first = await mechanical.clear(dialogs);
-        const remaining = await dialogClear.clear(first.toTell);
+        const remaining = await dialogClear.clear(first.toTell, standing, [...unreadable, ...onHooksReview]);
         return { toTell: remaining.toTell, cleared: first.cleared + remaining.cleared };
       },
     },

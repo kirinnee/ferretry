@@ -52,6 +52,11 @@ function register({
     async () => (await ferrets.paneLimits?.()) ?? [],
     () => kernel.clock.now() as string,
     async () => parseStoredWardenConfig(await configStore.read()).config.staleAfterMs,
+    // The logins of the ferrets working now are the busy ones: Usage reads those every 15 s, the rest hourly.
+    async () =>
+      (await ferrets.list({ live: true }))
+        .filter(ferret => ferret.state === 'working')
+        .map(ferret => ferret.runtime ?? ferret.harness),
   );
   const moveLedger = new StateAutoMoveLedger(kernel.state, late.leadMemory);
   /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */

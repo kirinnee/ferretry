@@ -18,6 +18,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { OfflineRefusedError } from './offline-guard.ts';
 import { isTerminalStatus } from './types.ts';
 import {
   type LeadCause,
@@ -211,9 +212,6 @@ export type LeadOutcome = 'lead' | 'owner' | 'already' | 'unsent' | 'pending' | 
 /** The way a service reaches the teller: one request, nothing thrown. */
 export type TellLead = (request: LeadRequest) => Promise<LeadOutcome>;
 
-/** Warden refused a send before handing anything to Mailbox. */
-export class OfflineSend extends Error {}
-
 /**
  * Type one message to a lead through the ordinary send path, and journal who was told (or that they could not be).
  * The sweep's stuck-queue notices and this teller's reports share it, so a lead is told the same way whichever it is.
@@ -230,14 +228,14 @@ export async function sendToLead(
   },
 ): Promise<boolean> {
   const { sessionId, lead, anomalyKind } = told;
-  let typed: boolean;
-  try {
-    await ports.nudge(lead, told.message, told.sendId);
-    typed = true;
-  } catch (error) {
-    if (error instanceof OfflineSend) throw error;
-    typed = false;
-  }
+  const typed = await ports.nudge(lead, told.message, told.sendId).then(
+    () => true,
+    (error: unknown) => {
+      // Refused at the call because the internet went: nothing was sent and nothing was tried, so it is no failure to journal or fall back on.
+      if (error instanceof OfflineRefusedError) throw error;
+      return false;
+    },
+  );
   ports.journal.record(typed ? 'fleet.warden_lead_told' : 'fleet.warden_lead_unreached', {
     sessionId,
     lead,
@@ -595,7 +593,8 @@ export class WardenLeadTeller {
           sendId,
         });
       } catch (error) {
-        if (!(error instanceof OfflineSend)) throw error;
+        if (!(error instanceof OfflineRefusedError)) throw error;
+        // Nothing was sent: the claim goes back exactly as it was, so no attempt is counted and the owner's list never stands in for the lead.
         await release();
         return 'unsent';
       }
