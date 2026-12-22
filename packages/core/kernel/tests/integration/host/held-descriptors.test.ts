@@ -9,12 +9,17 @@ import {
   constants,
   fstatSync,
   ftruncateSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
+  writeFileSync,
   writeSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { holdProgram, sealedMemory } from '../../../host/adapters/held-descriptors.ts';
 
 type Calls = NonNullable<Parameters<typeof sealedMemory>[1]>;
@@ -57,6 +62,37 @@ describe.skipIf(process.platform !== 'linux')('Linux', () => {
     expect(() => holdProgram('/', identity)).toThrow(/not the file/u);
     expect(() => holdProgram('/nonexistent/helper', identity)).toThrow();
     expect(() => holdProgram('/proc/self/exe', identity)).toThrow();
+  });
+
+  test('ROUND 3: a name that became a named pipe is refused at once, never waited for (tried in a child that is killed after 3 s)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fy-hd-'));
+    try {
+      const fifo = join(dir, 'pipe');
+      expect(Bun.spawnSync(['mkfifo', fifo]).exitCode).toBe(0);
+      const script = join(dir, 'child.ts');
+      const module = new URL('../../../host/adapters/held-descriptors.ts', import.meta.url).pathname;
+      // The open is synchronous: a bare call in the test runner would stop it. The child tries, and says what happened.
+      writeFileSync(
+        script,
+        `import { holdProgram } from '${module}';
+try {
+  holdProgram(process.env.FIFO!, { device: 0n, inode: 0n });
+  console.log('opened');
+} catch (error) {
+  console.log((error as Error).message);
+}
+`,
+      );
+      const child = Bun.spawn([process.execPath, script], { env: { FIFO: fifo }, stdout: 'pipe', stderr: 'ignore' });
+      const killer = setTimeout(() => child.kill(9), 3000);
+      const said = await new Response(child.stdout).text();
+      clearTimeout(killer);
+      await child.exited;
+      expect(child.signalCode).toBeNull();
+      expect(said).toMatch(/not the file/u);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('holdProgram: a descriptor a child could inherit is refused and closed', () => {

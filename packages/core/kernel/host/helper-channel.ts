@@ -256,6 +256,8 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         const again = await look(peer, [first]);
         if ('refusal' in again) return again.refusal;
         const second = again.facts;
+        // A connection that ended during that look (its time ran out, or the channel closed) reserves no delivery and asks for no answer.
+        if (connection.ended) return undefined;
         const request = judgeRequest(line === undefined ? undefined : parseRequest(line), {
           server: spec.server,
           delivered,
@@ -277,8 +279,16 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
         if (given === undefined) return undefined;
         try {
           // 3. Looked at a third time, right before the write: the peer, its parent, the folder seal and the channel.
-          const last = closed ? undefined : await look(peer, [first, second]);
+          const looking = closed ? undefined : look(peer, [first, second]);
+          // A look nobody waits for any more settles on its own; its outcome is dropped.
+          looking?.catch(() => undefined);
+          const last = looking === undefined ? undefined : await Promise.race([looking, connection.stopped]);
           if (last === undefined) return 'closed';
+          if (last === 'expired' || last === 'closed') {
+            // The connection stopped while the look was stuck: the answer's bytes are wiped NOW, not when the look settles.
+            given.fill(0);
+            return undefined;
+          }
           if ('refusal' in last) return last.refusal;
           // Nothing is written to a connection that ended while it was looked at: its descriptor number may be another's now.
           return (await writeAll(connection, given)) ? undefined : 'timeout';
@@ -339,25 +349,32 @@ export function helperChannelPort(host: HelperChannelHost): HelperChannelPort {
       }, POLL_MS);
 
       /** Stops listening and delivering: every open connection ends and the socket goes. Nothing the caller handed to docker moves. */
-      const halt = async (): Promise<void> => {
-        if (closed) return;
+      const stopListening = async (): Promise<void> => {
         closed = true;
         clearInterval(poll);
         clearTimeout(deadline);
         for (const connection of [...connections]) end(connection);
         await listener.close();
       };
+      /** Once: whoever asks later gets the same outcome, a failure to remove the socket file included. */
+      let halting: Promise<void> | undefined;
+      const halt = (): Promise<void> => (halting ??= stopListening());
       /**
        * The CALLER's end, after docker has ended: the descriptors of the program and of every sealed file go only now. At the
        * deadline they stay open, because docker may still be running and a number that was closed could be handed to
        * another file, which docker would then start or read through the old path.
        */
       const close = async (): Promise<void> => {
-        await halt();
-        held.close();
-        for (const memory of memories) memory.close();
+        try {
+          await halt();
+        } finally {
+          // Whatever stopping did (it may have failed to remove the socket file), the descriptors go, and the caller is still told.
+          held.close();
+          for (const memory of memories) memory.close();
+        }
       };
-      const deadline = setTimeout(() => void halt(), spec.deadlineMs);
+      // At the deadline nobody is waiting: a failure is not lost (the caller's close() reports it) and is no unhandled rejection.
+      const deadline = setTimeout(() => void halt().catch(() => undefined), spec.deadlineMs);
 
       const seal = async (what: HelperSeal): Promise<void> => {
         if (closed) throw new Error('the helper channel is closed');

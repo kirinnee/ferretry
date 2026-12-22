@@ -14,6 +14,7 @@ import {
   constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   ftruncateSync,
   openSync,
   readlinkSync,
@@ -1020,5 +1021,85 @@ describe('protections that no other test held (each fails without its line in he
     expect(await dockerWith(waiting).got).toBe('');
     expect(performance.now() - waitingStart).toBeLessThan(8000);
     expect(waiting.refused).toEqual(['timeout']);
+  });
+});
+
+describe('ROUND 3', () => {
+  test('a socket that cannot be removed is no unhandled rejection at the deadline, and close() closes every descriptor and then still tells its caller', async () => {
+    const stray: unknown[] = [];
+    const note = (reason: unknown): void => void stray.push(reason);
+    process.on('unhandledRejection', note);
+    const r = await rig({ deadlineMs: 150 });
+    // The run folder can no longer be written to, so the socket file cannot be unlinked.
+    chmodSync(r.folder.path, 0o500);
+    try {
+      await Bun.sleep(600);
+      expect(stray).toEqual([]);
+      const program = String(r.channel.program);
+      const fd = Number(program.slice(program.lastIndexOf('/') + 1));
+      await expect(r.channel.close()).rejects.toThrow();
+      expect(() => fstatSync(fd)).toThrow();
+      // Told once, here: the test's own cleanup must not ask the same closed channel again.
+      channels.splice(channels.indexOf(r.channel), 1);
+    } finally {
+      chmodSync(r.folder.path, 0o700);
+      process.off('unhandledRejection', note);
+    }
+  });
+
+  /** A reader that holds the n-th FULL look at the helper (a child of docker) for `holdMs`, or for ever when `holdMs` is `undefined`. */
+  const holding = (nth: number, holdMs: number | undefined, docker: () => number): ProcessFactsReader => {
+    let fulls = 0;
+    return {
+      read: async (pid, depth) => {
+        const found = await facts.read(pid, depth);
+        if (found !== undefined && found.parent === docker() && (depth ?? 'full') === 'full') {
+          fulls += 1;
+          if (fulls === nth) {
+            if (holdMs === undefined) return await new Promise<never>(() => undefined);
+            await Bun.sleep(holdMs);
+          }
+        }
+        return found;
+      },
+    };
+  };
+
+  test('a connection that timed out during its second look uses up no delivery, and answer() is not called', async () => {
+    let docker = -1;
+    const r = await rig({ reader: holding(2, 900, () => docker), connectionMs: 400 });
+    const run = dockerWith(r);
+    docker = run.docker;
+    expect(await run.got).toBe('');
+    await Bun.sleep(1200);
+    expect(r.answered).toEqual([]);
+    expect(r.refused).toEqual(['timeout']);
+  });
+
+  test('when the connection stops while the third look is stuck, the answer is wiped then, not when the look settles', async () => {
+    let docker = -1;
+    const bytes = new TextEncoder().encode(REPLY);
+    const r = await rig({ reader: holding(3, undefined, () => docker), connectionMs: 400 }, async () => bytes);
+    const run = dockerWith(r);
+    docker = run.docker;
+    await eventually(() => r.refused.length > 0, 8000);
+    await Bun.sleep(200);
+    expect(r.answered).toEqual([SERVER]);
+    expect(r.refused).toEqual(['timeout']);
+    expect([...bytes].every(byte => byte === 0)).toBe(true);
+    await run.got;
+  });
+
+  test('an answer that arrives AFTER the limit is wiped and never written', async () => {
+    const bytes = new TextEncoder().encode(REPLY);
+    const r = await rig({ connectionMs: 400 }, async () => {
+      await Bun.sleep(900);
+      return bytes;
+    });
+    expect(await dockerWith(r).got).toBe('');
+    await eventually(() => bytes.every(byte => byte === 0), 4000);
+    expect([...bytes].every(byte => byte === 0)).toBe(true);
+    expect(r.answered).toEqual([SERVER]);
+    expect(r.refused).toEqual(['timeout']);
   });
 });

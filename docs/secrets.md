@@ -841,10 +841,18 @@ back moves a change time and is refused.
 13. **The arguments and environment read from `/proc` are not the proof.** They are the process's own memory, and a process can
     rewrite them after it started. The argument above does not need them to be read-only: it rests on the program being the genuine
     file from its first instruction (the held descriptor and the seal), and the arguments and environment are a further check.
+14. **The helper's loader and system libraries are root's.** The helper is started through the held descriptor, but the dynamic
+    loader and the libraries it loads come from root-owned system folders.
+15. **`h.sock` is not compared with the daemon's own socket.** It is allowed by name, so a socket put there before the seal gets no
+    token from this channel (a connection is judged like any other) but could give docker a false answer.
+16. **After the helper, docker sends the sign-in to `DOCKER_HOST`**, and an exact value for it does not prove who listens there (a
+    rootless docker's daemon is the user's own process).
 
-**What is proved, and what is not.** A docker **client** 29.6.2 (the repo's pinned nixpkgs, no Engine) on Linux read a
-`config.json` through a link to a sealed memory file by `/proc/<pid>/fd/<dir>/docker-config/config.json`, and started the
-compiled `fy` through a link whose text was `/proc/<pid>/fd/<m>` with the folder above `fy` swapped for a look-alike. **Not proved with a real Docker Engine:** no test server has one and none is installed. Accounts proves the rest with the same docker client against a small finite fake Engine (it records the registry login of a pull and of a push, and the run must show no refusal: no extra environment name and no name written into a sealed folder); the real-Engine case is kept as a test that skips when no Engine answers, and the PR body says where and on which commit it last ran.
+**What is proved, and what is not.** On a Linux test server, in a spike (branch `test/spike-4237`): **a shell** started the compiled
+`fy` through a link whose text was `/proc/<pid>/fd/<m>` while the folder above `fy` was swapped for a look-alike (the plain path ran
+the look-alike; the link ran `fy`). **The docker client** 29.6.2 (the repo's pinned nixpkgs, no Engine) read a `config.json` through a
+link to a sealed memory file by `/proc/<pid>/fd/<dir>/docker-config/config.json`, and started the compiled `fy` through the link, with
+the folder in its place (docker was **not** run with the folder swapped). **Not proved with a real Docker Engine:** no test server has one and none is installed. Accounts proves the rest with the same docker client against a small finite fake Engine (it records the registry login of a pull and of a push, and the run must show no refusal: no extra environment name and no name written into a sealed folder); the real-Engine case is kept as a test that skips when no Engine answers, and the PR body says where and on which commit it last ran.
 
 A check that fails, **or cannot be made**, refuses: nothing falls back, the peer gets nothing, and the refusal is told by
 **reason code only** (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `arguments`, `environment`, `folder`,
