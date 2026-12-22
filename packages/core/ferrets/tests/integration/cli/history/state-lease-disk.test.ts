@@ -17,6 +17,7 @@ import {
   MAX_LEASE_BYTES,
 } from '../../../../contract/conversation-lease.ts';
 import manifest from '../../../../manifest.ts';
+import { runLeaseSweepScenario } from '../../../support/daemon/lease-sweep-scenario.ts';
 
 const CONVERSATION = ConversationIdSchema.parse('0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21');
 const folders: string[] = [];
@@ -537,5 +538,16 @@ describe('ConversationLeaseStore over real files', () => {
     // Assert
     should(released).eql([CONVERSATION]);
     should(await disk.list('claude')).eql([other]);
+  });
+});
+
+describe('StateLeaseDisk sweep and release on real files', () => {
+  it('should sweep stale leases and release a session while a claim gets in, in short holds of the lock', async () => {
+    // Arrange
+    const { port, pool } = await home();
+    const disk = new StateLeaseDisk(port, real);
+
+    // Act + Assert
+    await runLeaseSweepScenario(disk, pool);
   });
 });
