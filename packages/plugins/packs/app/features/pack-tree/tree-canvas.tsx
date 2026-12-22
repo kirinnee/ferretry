@@ -31,6 +31,7 @@ import { isDrag, type Pair, type Point, twoFingerStep } from '../../lib/touch-ge
 import { Button } from '../../ui.ts';
 import {
   belowOf,
+  cardInView,
   DOWN_BELOW,
   type Direction,
   fitView,
@@ -47,6 +48,17 @@ import {
 
 type Member = PackRow | PackSelfRow;
 
+/** How long after a gesture a click is still taken to be its tail, in ms (a touch drag sends none, so the flag must not stay). */
+const SWALLOW_MS = 60;
+/** Whether the browser shows a focus ring on this element, which is when the focus came from the keyboard. */
+const focusVisible = (element: HTMLElement): boolean => {
+  try {
+    return element.matches(':focus-visible');
+  } catch {
+    return false;
+  }
+};
+
 /** What the page needs to draw a card's insides. */
 export interface CardInfo {
   /** Everyone under this card at any depth. */
@@ -57,7 +69,7 @@ export interface CardInfo {
   /** A ferret ABOVE "you are here": drawn as a small chip (name, dot, a link), no figures, no fold button. */
   readonly chip: boolean;
   /** This node folds a long row of waiting ferrets into one chip ('+6 waiting'): the whole node is the control; a press calls `onToggle`. */
-  readonly more: { readonly count: number; readonly word: string } | undefined;
+  readonly more: { readonly count: number; readonly word: string; readonly open: boolean } | undefined;
 }
 
 export function TreeCanvas({
@@ -96,6 +108,8 @@ export function TreeCanvas({
   const bar = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(420);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   const size = useCallback((): Size => {
@@ -109,10 +123,17 @@ export function TreeCanvas({
     const measure = (): void => {
       const top = (frame.current?.getBoundingClientRect().top ?? 0) + window.scrollY;
       const window_ = window.innerHeight;
-      const phone = window.innerWidth < 600;
+      const touch = window.matchMedia?.('(pointer: coarse)').matches === true;
+      const phone = window.innerWidth < 600 || touch;
       const width = frame.current?.getBoundingClientRect().width ?? 0;
-      setDirection(width > 0 && width < DOWN_BELOW ? 'down' : 'across');
-      setTouch(window.matchMedia?.('(pointer: coarse)').matches === true);
+      const next: Direction = width > 0 && width < DOWN_BELOW ? 'down' : 'across';
+      if (next !== measuredDirection.current) {
+        // The view of the other drawing means nothing in this one: open again.
+        measuredDirection.current = next;
+        opened.current = false;
+        setDirection(next);
+      }
+      setTouch(touch);
       setHeight(
         Math.round(
           phone ? Math.min(treeHeight, window_ * 0.6) : Math.min(treeHeight, Math.max(420, window_ - top - 56)),
@@ -130,19 +151,20 @@ export function TreeCanvas({
     [size],
   );
   const opened = useRef(false);
+  const measuredDirection = useRef<Direction>('across');
   // Open once when the tree first has a size; later reads keep wherever the reader moved to.
   useEffect(() => {
-    if (opened.current || layout.nodes.length === 0) return;
+    // Not for a drawing the measuring has already outdated (across, drawn before the canvas was found to be narrow): the next one is opened.
+    if (opened.current || layout.nodes.length === 0 || measuredDirection.current !== direction) return;
     opened.current = true;
     setView(openView(layout, size(), here, direction));
   }, [layout, size, here, direction]);
-  // A canvas that turns from across to down (or back) opens again: the old view means nothing in the new drawing.
-  const drawnDirection = useRef(direction);
-  useEffect(() => {
-    if (drawnDirection.current === direction) return;
-    drawnDirection.current = direction;
-    opened.current = false;
-  }, [direction]);
+  // A fresh drawing that leaves no card in the window (a read with fewer ferrets, Fold all after a long drag) opens again.
+  useLayoutEffect(() => {
+    const box = size();
+    if (box.width <= 0 || layout.nodes.length === 0 || !opened.current) return;
+    setView(current => (cardInView(layout, current, box) ? current : openView(layout, box, here, direction)));
+  }, [layout, size, here, direction]);
   const back = useCallback(
     () => setView(openView(layoutRef.current, size(), here, direction)),
     [size, here, direction],
@@ -154,13 +176,20 @@ export function TreeCanvas({
   };
 
   // FOLDING keeps the pressed card where it is on the screen.
-  const hold = useRef<{ id: string; x: number; y: number } | undefined>(undefined);
+  const hold = useRef<{ id: string; x: number; y: number; before?: ReadonlySet<string> } | undefined>(undefined);
   const toggle = useCallback(
     (id: string): void => {
       // Unfolding the waiting ones holds the parent they hang from, not the chip that is about to go.
       const holding = nodes.get(id)?.more?.parent ?? id;
       const node = layoutRef.current.nodes.find(candidate => candidate.id === holding);
-      if (node !== undefined) hold.current = { id: holding, x: node.x, y: node.y };
+      // Unfolding the waiting ones reveals (and focuses) the first ferret that was folded in the chip, not the parent's first child.
+      const folded = nodes.get(id)?.more;
+      const before =
+        holding === id || folded?.open === true
+          ? undefined
+          : new Set(layoutRef.current.nodes.map(candidate => candidate.id));
+      if (node !== undefined)
+        hold.current = { id: holding, x: node.x, y: node.y, ...(before === undefined ? {} : { before }) };
       onToggle(id);
     },
     [onToggle, nodes],
@@ -171,7 +200,14 @@ export function TreeCanvas({
     hold.current = undefined;
     const node = layout.nodes.find(candidate => candidate.id === held.id);
     if (node === undefined) return;
-    const child = layout.links.find(link => link.from === held.id)?.to;
+    const child = layout.links.find(
+      link => link.from === held.id && (held.before === undefined || !held.before.has(link.to)),
+    )?.to;
+    // The chip that had the focus is gone: the first ferret it folded in has it now.
+    if (held.before !== undefined && child !== undefined)
+      frame.current
+        ?.querySelector<HTMLElement>(`[data-pack-node="${CSS.escape(child)}"]`)
+        ?.focus({ preventScroll: true });
     setView(current => {
       const holding = holdCard(current, held, node);
       return child === undefined ? holding : viewRevealing(layout, holding, size(), child, held.id);
@@ -212,6 +248,7 @@ export function TreeCanvas({
   }, [move]);
 
   // POINTERS. One moves the tree (a drag once it is past the slop), two zoom it; a press that never became a drag is a click.
+  const pressView = useRef<View | undefined>(undefined);
   const pointers = useRef(new Map<number, { at: Point; from: Point }>());
   const dragged = useRef(false);
   const pair = (): Pair | undefined => {
@@ -223,13 +260,21 @@ export function TreeCanvas({
   const onPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     lastInput.current = 'pointer';
-    if (pointers.current.size === 0) dragged.current = false;
+    if (pointers.current.size === 0) {
+      dragged.current = false;
+      pressView.current = viewRef.current;
+    }
     const at = { x: event.clientX, y: event.clientY };
     pointers.current.set(event.pointerId, { at, from: at });
   };
   const onPointerMove = (event: PointerEvent): void => {
     const known = pointers.current.get(event.pointerId);
     if (known === undefined) return;
+    // A mouse that has been let go somewhere we never heard of (outside the window, before the capture began) is not dragging.
+    if (event.pointerType === 'mouse' && event.buttons === 0) {
+      pointers.current.delete(event.pointerId);
+      return;
+    }
     const before = pair();
     const at = { x: event.clientX, y: event.clientY };
     pointers.current.set(event.pointerId, { ...known, at });
@@ -253,6 +298,14 @@ export function TreeCanvas({
   };
   const onPointerEnd = (event: PointerEvent): void => {
     pointers.current.delete(event.pointerId);
+    // A touch drag sends no click after it: the flag that swallows one must not outlive the gesture.
+    if (pointers.current.size === 0) setTimeout(() => (dragged.current = false), SWALLOW_MS);
+  };
+  // A finger that began a page scroll (the browser took the gesture and cancelled it) leaves the tree where the press began.
+  const onPointerCancel = (event: PointerEvent): void => {
+    const start = pressView.current;
+    if (event.pointerType === 'touch' && pointers.current.size === 1 && start !== undefined) setView(start);
+    onPointerEnd(event);
   };
   // A drag is never a click, on a card, a link or a button inside it, or on the +N. The card BOX has no press of its own: the page's card
   // carries its own name link and details button; Enter on a focused card is the one select the canvas makes.
@@ -264,23 +317,27 @@ export function TreeCanvas({
       return;
     }
     // The '+6 waiting' node has no controls inside it: a press anywhere on it unfolds them.
-    const more = (event.target as HTMLElement).closest('[data-pack-more]')?.getAttribute('data-pack-node');
+    // The canvas's own node carries both attributes; a page's card may mark its insides too, so ask for the pair.
+    const more = (event.target as HTMLElement)
+      .closest('[data-pack-more][data-pack-node]')
+      ?.getAttribute('data-pack-node');
     if (more !== null && more !== undefined) toggle(more);
   };
 
   // KEYBOARD. The view follows a focus that came from the keyboard, not one a press gave.
-  const lastInput = useRef<'key' | 'pointer'>('pointer');
+  const lastInput = useRef<'key' | 'pointer'>('key');
   const focusCard = (id: string | undefined): void => {
     if (id === undefined) return;
     frame.current?.querySelector<HTMLElement>(`[data-pack-node="${CSS.escape(id)}"]`)?.focus();
   };
   const onFocus = (event: React.FocusEvent): void => {
     const id = (event.target as HTMLElement).getAttribute('data-pack-node');
-    if (id === null || lastInput.current !== 'key') return;
+    if (id === null || (lastInput.current !== 'key' && !focusVisible(event.target as HTMLElement))) return;
     setView(current => viewFollowing(layoutRef.current, current, size(), id));
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     lastInput.current = 'key';
+    dragged.current = false;
     const card = (event.target as HTMLElement).closest('[data-pack-node]') as HTMLElement | null;
     const onCard = card !== null && event.target === card;
     const id = card?.getAttribute('data-pack-node') ?? undefined;
@@ -381,7 +438,7 @@ export function TreeCanvas({
                 needsYou: more === undefined && info.needsYou,
                 isOpen: more === undefined && isOpen,
                 chip: node.chip,
-                more: more === undefined ? undefined : { count: more.count, word: more.word },
+                more: more === undefined ? undefined : { count: more.count, word: more.word, open: more.open === true },
               })}
               {by === undefined ? null : <span className="fy-pk-sr">started by {by}</span>}
               {!foldable ? null : (
@@ -424,7 +481,8 @@ export function TreeCanvas({
           onClickCapture={onClickCapture}
           onFocus={onFocus}
           onKeyDown={onKeyDown}
-          onPointerCancel={onPointerEnd}
+          onDragStart={event => event.preventDefault()}
+          onPointerCancel={onPointerCancel}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerEnd}

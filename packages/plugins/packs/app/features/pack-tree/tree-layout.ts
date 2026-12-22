@@ -84,7 +84,8 @@ export function belowOf(nodes: ReadonlyMap<string, PackNode>): ReadonlyMap<strin
         const under = out.get(child);
         const more = nodes.get(child)?.more;
         // The node that folds the waiting ones stands for `count` ferrets, and never for one that needs you.
-        below += more === undefined ? 1 + (under?.below ?? 0) : more.count;
+        // Open, the ferrets it folded are real nodes and count themselves; folded, it stands for them.
+        below += more === undefined ? 1 + (under?.below ?? 0) : more.open === true ? 0 : more.count;
         if (more !== undefined) continue;
         const member = nodes.get(child)?.member;
         needsYou ||= (member !== undefined && toneOf(member) === 'needs') || under?.needsYou === true;
@@ -390,14 +391,17 @@ export function zoomAt(view: View, anchor: { readonly x: number; readonly y: num
 
 export const panBy = (view: View, dx: number, dy: number): View => ({ ...view, x: view.x + dx, y: view.y + dy });
 
-/** Whether any card of `layout` is at least partly inside the window at `view`. */
+/** How much of a card must stand inside the window, each way, for the tree not to be lost: a real piece, not a pixel. */
+export const MIN_VISIBLE = 48;
+
+/** Whether any card of `layout` shows at least a real piece (`MIN_VISIBLE` px each way, or all of a smaller card) at `view`. */
 export function cardInView(layout: TreeLayout, view: View, viewport: Size): boolean {
+  const overlap = (start: number, length: number, offset: number, room: number): number =>
+    Math.min(offset + (start + length) * view.scale, room) - Math.max(offset + start * view.scale, 0);
   return layout.nodes.some(
     node =>
-      view.x + (node.x + node.w) * view.scale > 0 &&
-      view.x + node.x * view.scale < viewport.width &&
-      view.y + (node.y + node.h) * view.scale > 0 &&
-      view.y + node.y * view.scale < viewport.height,
+      overlap(node.x, node.w, view.x, viewport.width) >= Math.min(MIN_VISIBLE, node.w * view.scale) &&
+      overlap(node.y, node.h, view.y, viewport.height) >= Math.min(MIN_VISIBLE, node.h * view.scale),
   );
 }
 

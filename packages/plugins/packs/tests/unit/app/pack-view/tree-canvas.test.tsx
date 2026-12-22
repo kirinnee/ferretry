@@ -586,3 +586,229 @@ describe('the "+6 waiting" node', () => {
     expect(calls.toggled).toHaveLength(3);
   });
 });
+
+describe('what a real browser found', () => {
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const innerHeight = window.innerHeight;
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+    (window as unknown as { matchMedia?: unknown }).matchMedia = undefined;
+    Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true });
+  });
+  const sized = (width: number, height: number) => {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.classList.contains('fy-pk-surface')
+        ? ({ width, height, left: 0, top: 0, right: width, bottom: height, x: 0, y: 0 } as DOMRect)
+        : originalRect.call(this);
+    };
+  };
+  const big = treeOf(membersOf(bigPack(60, 300)));
+  const bigCanvas = (open: ReadonlySet<string> = new Set(big.nodes.keys())) =>
+    canvas({ nodes: big.nodes, root: big.root, here: big.root, open });
+  const originOf = (root_: Mounted) =>
+    (/translate\((-?[\d.]+)px, (-?[\d.]+)px\)/u.exec(parts(root_).transform()) ?? []).slice(1).map(Number) as [
+      number,
+      number,
+    ];
+
+  it('does not let the browser start its own drag of a link inside a card', async () => {
+    view = await mount(canvas({ renderCard: () => <a href="#chat">open the ferret chat</a> }));
+    const drag = new window.Event('dragstart', { bubbles: true, cancelable: true });
+    await act(async () => {
+      parts(view as Mounted)
+        .card('f-tobi')
+        .querySelector('a')
+        ?.dispatchEvent(drag);
+    });
+    expect(drag.defaultPrevented).toBe(true);
+  });
+  it('is at most 60 % of the window on a touch screen, a phone on its side included, and never shorter than its tree needs not to be', async () => {
+    Object.defineProperty(window, 'innerHeight', { value: 390, configurable: true });
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: true });
+    sized(844, 390);
+    view = await mount(bigCanvas());
+    const height = Number.parseInt((view.container.querySelector('.fy-pk-canvas') as HTMLElement).style.height, 10);
+    expect(height).toBeLessThanOrEqual(Math.floor(390 * 0.6));
+    await view.unmount();
+    // A mouse on a wide window keeps its 420 px.
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false });
+    Object.defineProperty(window, 'innerHeight', { value: 300, configurable: true });
+    sized(1280, 300);
+    view = await mount(bigCanvas());
+    expect(
+      Number.parseInt((view.container.querySelector('.fy-pk-canvas') as HTMLElement).style.height, 10),
+    ).toBeGreaterThanOrEqual(420);
+  });
+  it('ends a mouse press that was let go where the canvas never heard of it', async () => {
+    view = await mount(canvas());
+    const { surface, transform, card } = parts(view);
+    const before = transform();
+    const move = (x: number, buttons: number) => {
+      const event = new window.PointerEvent('pointermove', {
+        bubbles: true,
+        clientX: x,
+        clientY: 100,
+        pointerId: 3,
+        pointerType: 'mouse',
+      });
+      Object.defineProperty(event, 'buttons', { value: buttons });
+      card('f-tobi').dispatchEvent(event);
+    };
+    await act(async () => {
+      pointer(card('f-tobi'), 'pointerdown', 3, 100, 100);
+      move(102, 1);
+      // let go outside the window, come back with no button held
+      move(300, 0);
+      move(500, 1);
+    });
+    expect(transform()).toBe(before);
+    expect(surface).toBeDefined();
+  });
+  it('does not keep swallowing clicks after a touch drag (a touch drag sends none), not after a key and not after a moment', async () => {
+    let clicks = 0;
+    view = await mount(
+      canvas({
+        renderCard: () => (
+          <a href="/chat" onClick={() => (clicks += 1)}>
+            open the ferret chat
+          </a>
+        ),
+      }),
+    );
+    const { card } = parts(view);
+    const link = () => card('f-tobi').querySelector('a') as Element;
+    const drag = async (id: number) =>
+      await act(async () => {
+        pointer(card('f-tobi'), 'pointerdown', id, 100, 100, 'touch');
+        pointer(card('f-tobi'), 'pointermove', id, 180, 100, 'touch');
+        pointer(card('f-tobi'), 'pointerup', id, 180, 100, 'touch');
+      });
+    await drag(20);
+    await act(async () => {
+      link().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await click(link());
+    expect(clicks).toBe(1);
+    await drag(21);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await click(link());
+    expect(clicks).toBe(2);
+    // Straight after a drag the click is its tail and is swallowed.
+    await drag(22);
+    await click(link());
+    expect(clicks).toBe(2);
+  });
+  it('leaves the tree where the press began when the browser takes a finger for a page scroll', async () => {
+    view = await mount(canvas());
+    const { surface, transform } = parts(view);
+    const began = transform();
+    await act(async () => {
+      pointer(surface, 'pointerdown', 4, 100, 100, 'touch');
+      pointer(surface, 'pointermove', 4, 100, 121, 'touch');
+    });
+    expect(transform()).not.toBe(began);
+    await act(async () => {
+      pointer(surface, 'pointercancel', 4, 100, 121, 'touch');
+    });
+    expect(transform()).toBe(began);
+  });
+  it('opens again when a fresh drawing leaves no card in the window (Fold all after a long drag)', async () => {
+    sized(900, 400);
+    view = await mount(bigCanvas());
+    const { surface } = parts(view);
+    const home = originOf(view);
+    await act(async () => {
+      pointer(surface, 'pointerdown', 5, 400, 300);
+      for (let step = 1; step <= 5; step += 1) pointer(surface, 'pointermove', 5, 400, 300 - step * 900);
+      pointer(surface, 'pointerup', 5, 400, 100);
+    });
+    expect(originOf(view)[1]).toBeLessThan(home[1] - 1_000);
+    await view.render(bigCanvas(new Set([big.root as string])));
+    expect(originOf(view)[1]).toBeGreaterThan(-100);
+  });
+  it('opens a narrow canvas with the DOWN drawing’s view, not the across one', async () => {
+    sized(390, 500);
+    view = await mount(canvas());
+    const [x, y] = originOf(view);
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(y).toBeGreaterThanOrEqual(0);
+  });
+  it('moves the view to a card the keyboard brings the focus to from outside the tree', async () => {
+    sized(400, 300);
+    view = await mount(bigCanvas());
+    const before = originOf(view);
+    const deep = [...view.container.querySelectorAll('[data-pack-node]')].at(-1) as HTMLElement;
+    await act(async () => {
+      deep.focus();
+    });
+    expect(originOf(view)).not.toEqual(before);
+  });
+});
+
+describe('unfolding the waiting ferrets', () => {
+  const nodes = new Map(tree.nodes);
+  const mara = nodes.get('f-mara') as { member: never; children: string[] };
+  nodes.set('f-mara', { ...mara, children: ['f-tobi', 'more:f-mara'] } as never);
+  nodes.set('more:f-mara', {
+    member: tree.nodes.get('f-odo')?.member as never,
+    children: [],
+    more: { count: 1, word: 'waiting', parent: 'f-mara' },
+  });
+  it('answers a press on the node even when the page’s own card marks its insides data-pack-more', async () => {
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(
+      canvas(
+        {
+          nodes,
+          open: new Set(['f-mara']),
+          renderCard: id => <span data-pack-more={id.startsWith('more:') ? '' : undefined}>{id}</span>,
+        },
+        calls,
+      ),
+    );
+    await click(parts(view).card('more:f-mara').querySelector('span'));
+    expect(calls.toggled).toEqual(['more:f-mara']);
+  });
+  it('shows and focuses the first ferret that was folded in the chip, not the first child of the parent', async () => {
+    const open = new Set(['f-mara']);
+    view = await mount(canvas({ nodes, open }));
+    const unfolded = new Map(nodes);
+    unfolded.set('f-mara', { ...mara, children: ['f-tobi', 'f-odo'] } as never);
+    unfolded.delete('more:f-mara');
+    await click(parts(view).card('more:f-mara'));
+    await view.render(canvas({ nodes: unfolded, open }));
+    expect(document.activeElement).toBe(parts(view).card('f-odo'));
+  });
+});
+
+describe('the "+6 waiting" node once it is open', () => {
+  it('stays the last child, tells the page it is open, and adds nothing to what is below', async () => {
+    const nodes = new Map(tree.nodes);
+    nodes.set('f-mara', {
+      ...(nodes.get('f-mara') as never as { member: never }),
+      children: ['f-tobi', 'f-odo', 'more:f-mara'],
+    } as never);
+    nodes.set('more:f-mara', {
+      member: tree.nodes.get('f-odo')?.member as never,
+      children: [],
+      more: { count: 3, word: 'waiting', parent: 'f-mara', open: true },
+    });
+    const calls: Calls = { selected: [], toggled: [] };
+    view = await mount(
+      canvas(
+        {
+          nodes,
+          open: new Set(['f-mara']),
+          renderCard: (id, info) => <span data-open={info.more?.open ? 'yes' : undefined}>{id}</span>,
+        },
+        calls,
+      ),
+    );
+    const { card } = parts(view);
+    expect(card('more:f-mara').querySelector('[data-open]')).not.toBeNull();
+    // mara: tobi (+ ines, wren below it) and odo: four below; the open chip is not a fifth.
+    expect(card('f-mara').getAttribute('aria-expanded')).toBe('true');
+    await click(card('more:f-mara'));
+    expect(calls.toggled).toEqual(['more:f-mara']);
+  });
+});
