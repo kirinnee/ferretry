@@ -1,4 +1,5 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import { MAX_WHY, NOTICE_BUZZ_URGENCY, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   type ApiResponse,
@@ -73,6 +74,9 @@ import { buildContext } from './routes/context.ts';
 import { buildTime } from './routes/time.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
+import { systemHandler } from './routes/system.ts';
+import { systemHistoryJob } from './jobs/system-history.ts';
+import { SystemHistory } from './lib/system/history.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort, wantsRunning } from './routes/insights.ts';
@@ -249,7 +253,7 @@ export default implementDaemon(manifest, {
         published = holds;
       },
       liveSessions: async logins => await sessions.live(logins),
-      stop: async session => await sessions.stop(session),
+      stop: async (session, reason) => await sessions.stop(session, reason),
       recentSession: async logins => await sessions.recent(logins),
       alternative: async (login, holds) => {
         const list = await needs.logins.list().catch(() => undefined);
@@ -265,6 +269,20 @@ export default implementDaemon(manifest, {
           'fy',
           (await needs.logins.list().catch(() => undefined))?.machine ?? 'this machine',
         );
+        // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
+        // (a failed raise throws: nothing is told yet, and the next tick tries again). Asks is a core piece: only a bare test
+        // host has none, and then there is no agenda to put it on.
+        await uses.asks.current()?.raise(
+          {
+            kind: 'notice',
+            title: text.title,
+            why: text.body.slice(0, MAX_WHY),
+            urgency: NOTICE_BUZZ_URGENCY,
+            about: { kind: 'machine' },
+            raisedBy: 'daemon',
+          },
+          { requestId: `usage.budget:${text.ref}`, raiseKey: RaiseKeySchema.parse(text.ref) },
+        );
         kernel.events.publish(BudgetReached, {
           ref: text.ref,
           login: notice.login,
@@ -273,6 +291,9 @@ export default implementDaemon(manifest, {
           title: text.title,
           summary: text.summary,
           body: text.body,
+          limit: text.limit,
+          resets: text.resets,
+          stopped: notice.stopped.map(({ id, name }) => ({ id, name })),
         });
       },
       remember: async holds => {
@@ -541,6 +562,10 @@ export default implementDaemon(manifest, {
     });
     commandCostJob(kernel, commandFiller, () => ingestion.idle);
 
+    // The last hour of the machine, one row every 30 seconds, in memory only (gone at a restart).
+    const systemHistory = new SystemHistory();
+    systemHistoryJob(kernel, systemHistory);
+
     const time = buildTime({
       kernel,
       ferrets: needs.ferrets,
@@ -561,6 +586,13 @@ export default implementDaemon(manifest, {
         'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
         'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
         'GET /v1/usage/cost': context.cost,
+        'GET /v1/usage/system': systemHandler({
+          nowMs,
+          loop: kernel.loop,
+          terminals: () => uses.terminals.current(),
+          ferrets: needs.ferrets,
+          history: systemHistory,
+        }),
         'POST /v1/usage/time-zone': deviceTimeZoneHandler(reminderZone),
         'GET /usage': async call =>
           publicFeed()

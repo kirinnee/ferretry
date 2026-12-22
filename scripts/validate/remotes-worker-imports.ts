@@ -27,17 +27,24 @@ const FIXTURES: Readonly<Record<string, Readonly<Record<string, readonly string[
 
 /**
  * The phone screen's proof runs the REAL Remotes link under the Devices plugin (a fake worker over the real W3 socket), so that one
- * test file may load Remotes' daemon half. No product half gains an edge: Devices reaches Remotes only through its contract.
+ * test file may load Remotes' daemon half. The worker-phones proof runs the real worker's phones lane (`phones-worker`, the one export
+ * that composes it) on that same real link, so that one support file (used by the worker-phones tests) may load it too. No product half gains an edge: Devices reaches Remotes
+ * only through its contract.
  */
-const DEVICES_PROOF = 'tests/integration/phone-link.test.ts';
+const DEVICES_PROOFS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['tests/integration/phone-link.test.ts', new Set(['@ferretry/plugin-remotes/daemon'])],
+  [
+    'tests/support/worker-lane.ts',
+    new Set(['@ferretry/plugin-remotes/daemon', '@ferretry/plugin-remotes/phones-worker']),
+  ],
+]);
 
 export function isRemotesWorkerImport(edge: ImportEdge): boolean {
   if (edge.fromPkg.name === '@ferretry/plugin-devices')
     return (
       edge.fromArea === 'tests' &&
       edge.toPkg?.name === '@ferretry/plugin-remotes' &&
-      edge.specifier === '@ferretry/plugin-remotes/daemon' &&
-      edge.from.slice(edge.fromPkg.dir.length + 1) === DEVICES_PROOF
+      DEVICES_PROOFS.get(edge.from.slice(edge.fromPkg.dir.length + 1))?.has(edge.specifier) === true
     );
   if (edge.fromPkg.name !== '@ferretry/plugin-remotes') return false;
   const from = edge.from.slice(edge.fromPkg.dir.length + 1);

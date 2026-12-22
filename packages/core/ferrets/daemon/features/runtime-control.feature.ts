@@ -33,6 +33,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       return resolveFerret(reference);
     },
     seam: async (ferret: FerretId, caller) => await service.harness(ferret, caller),
+    currentHandleOf: ferret => {
+      const record = registry.get(ferret);
+      return record?.state === 'stopped' ? undefined : record?.handle;
+    },
     runtimeSwitchOf: ferret => {
       const key = registry.get(ferret)?.harness;
       const found = key === undefined ? undefined : harnessFrom(hooks, key);
@@ -62,6 +66,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     sleeper: { sleep: async delay => await kernel.clock.sleep(milliseconds(delay)) },
     clientName: CLIENT_NAME,
   });
+  // The ferret-settings feature changes a ferret through this same control (and asks it what the harness can express).
+  f.late.runtimeControl = control;
   return { port: { runtimeControl: control } };
 }
 

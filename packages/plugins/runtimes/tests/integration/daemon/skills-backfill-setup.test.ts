@@ -14,6 +14,7 @@ import { afterAll, expect, it } from 'bun:test';
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Log } from '@ferretry/kernel/contract';
+import { settled } from '@ferretry/kernel/testing';
 import { fakeLoginChanges, fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { createConfigFiles } from '../../../../../core/kernel/host/config/service.ts';
 import { createNodeHostFs } from '../../../../../core/kernel/host/state/host-fs.ts';
@@ -359,8 +360,12 @@ for (const variant of ['named', 'forgotten'] as const) {
 
     // The same thing again adds nothing, and says so.
     const handedBefore = handed.length;
-    await expect(setup.executors.setup.describe(change)).rejects.toThrow(/Nothing new to import/u);
-    await expect(setup.executors.setup.execute(change)).rejects.toThrow(/Nothing new to import/u);
+    await expect((await settled(setup.executors.setup.describe(change))).promise).rejects.toThrow(
+      /Nothing new to import/u,
+    );
+    await expect((await settled(setup.executors.setup.execute(change))).promise).rejects.toThrow(
+      /Nothing new to import/u,
+    );
     expect(handed).toHaveLength(handedBefore);
     expect(await snapshot()).toEqual(afterFirst);
   }, 120_000);
