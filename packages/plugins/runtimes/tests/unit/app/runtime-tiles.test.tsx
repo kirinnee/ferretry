@@ -50,6 +50,7 @@ function Host({
   usageAt = NOW - 60_000,
   usageSettled = true,
   harness,
+  preferred,
   settledTold,
   now = NOW,
   seen,
@@ -65,6 +66,8 @@ function Host({
   readonly usageSettled?: boolean;
   /** Narrow the offer to one harness (a conversation picked on New ferret). */
   readonly harness?: 'claude-code' | 'codex';
+  /** The runtime a Launch button named (`?agent=`). */
+  readonly preferred?: string;
   /** Told when the picker says its first read is over. */
   readonly settledTold?: () => void;
   readonly seen: Seen;
@@ -97,6 +100,7 @@ function Host({
         usageSettled={usageSettled}
         usageError={null}
         {...(harness === undefined ? {} : { harness })}
+        {...(preferred === undefined ? {} : { preferred })}
         {...(settledTold === undefined ? {} : { onSettled: settledTold })}
         value={value}
       />
@@ -105,6 +109,7 @@ function Host({
 }
 
 interface DrawExtra {
+  preferred?: string;
   usageSettled?: boolean;
   settledTold?: () => void;
   start?: string;
@@ -425,5 +430,26 @@ describe('the runtime tiles', () => {
     await again([], { harness: 'claude-code' });
     expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).not.toContain('codex-c');
     expect(seen.value).toBe('claude-a');
+  });
+
+  it('counts pressing the tile that is already filled in as the person’s pick', async () => {
+    const { view, seen, again } = await draw(storeOf(...ROSTER), []);
+    expect(seen.value, 'filled in by the picker').toBe('claude-a');
+    await interact(() => tile(view, 'claude-a').click());
+    await again([{ agent: 'login-claude-a', atLimit: true, retryAt: NOW + 2 * HOUR }]);
+    expect(tile(view, 'claude-a').disabled).toBe(true);
+    expect(seen.value, 'not moved to another login').toBe('');
+    await again([]);
+    expect(seen.value).toBe('claude-a');
+  });
+
+  it('counts a runtime a Launch button named as the person’s pick: it is not moved when it runs out', async () => {
+    const { view, seen, again } = await draw(storeOf(...ROSTER), [], { preferred: 'codex-c' });
+    expect(seen.value, 'filled in from the hint').toBe('codex-c');
+    await again([{ agent: 'login-codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }], { preferred: 'codex-c' });
+    expect(tile(view, 'codex-c').disabled).toBe(true);
+    expect(seen.value, 'left empty, not moved to the first usable one').toBe('');
+    await again([], { preferred: 'codex-c' });
+    expect(seen.value).toBe('codex-c');
   });
 });
