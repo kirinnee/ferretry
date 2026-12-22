@@ -6,10 +6,12 @@ import type {
   HelperRequest,
   HelperSeal,
   ScratchDirectory,
+  ScratchPort,
 } from '../contract/ports.ts';
 import { hostProcessFacts } from '../host/adapters/process-facts.ts';
 import { helperChannelPort } from '../host/helper-channel.ts';
 import { judgeRequest, parseRequest } from '../host/lib/helper-attest.ts';
+import { scratchPort } from '../host/scratch.ts';
 
 /** One channel the fake opened, and what the plugin did with it. */
 export interface FakeChannel {
@@ -88,6 +90,11 @@ export function fakeHelperChannel(): FakeHelperChannel {
  * The REAL channel (a real socket, real `/proc` or `ps` reads) for a test that runs real processes against it: a plugin's
  * installed-program fixture, not its unit tests (those take {@link fakeHelperChannel}).
  */
+/** The kernel's REAL scratch port (private `0700` folders under the OS temp root, held by descriptor), for a plugin's installed-program fixture. */
+export function realScratch(prefix = 'fy-test-'): ScratchPort {
+  return scratchPort(prefix);
+}
+
 export function realHelperChannel(options: { readonly parentWaitMs?: number } = {}): HelperChannelPort {
   return helperChannelPort({
     uid: process.getuid?.() ?? -1,

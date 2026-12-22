@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { SecretUseBoundary, SecretUseCommand } from '@ferretry/core-vault/contract';
-import type { HelperChannel, HelperChannelSpec, HelperRefusal } from '@ferretry/kernel/contract';
+import type { HelperChannel, HelperChannelSpec, HelperRefusal, HelperSeal } from '@ferretry/kernel/contract';
 import { type DockerSignInState, DOCKER_SIGN_IN_WORDS } from '../../../contract/docker-sign-in.ts';
 import { AccountListSchema } from '../../../contract/routes/index.ts';
 import { RegistryRunRequestSchema } from '../../../contract/registry-run.ts';
@@ -19,6 +19,7 @@ import {
 
 const TOKEN = 'DUMMY-DOCKER-TOKEN-77c1e0';
 const AT = '2026-12-22T09:00:00.000Z';
+const ANCHOR = '/proc/4242/fd/9';
 const HUB = 'https://index.docker.io/v1/';
 const listing = (registry: string) =>
   AccountListSchema.parse({
@@ -55,6 +56,7 @@ function world(
     overrides?: Partial<RegistryRunDeps>;
     username?: string;
     noUsername?: true;
+    sealFails?: true;
     noHelper?: true;
   } = {},
 ) {
@@ -67,6 +69,7 @@ function world(
   const boundaries: SecretUseBoundary[] = [];
   const specs: HelperChannelSpec[] = [];
   const events: string[] = [];
+  const seals: HelperSeal[] = [];
   let answer: Answer | undefined;
   let parent: number | undefined;
   let closedChannel = 0;
@@ -88,12 +91,18 @@ function world(
       if (text === undefined) throw new Error('absent');
       return new TextEncoder().encode(text);
     },
+    anchored: (rel = '') => `${ANCHOR}${rel === '' ? '' : `/${rel}`}`,
     close: async () => {
       closedFolder += 1;
     },
   };
   const channel: HelperChannel = {
-    path: '/scratch/run7/h.sock' as HelperChannel['path'],
+    path: `${ANCHOR}/h.sock` as HelperChannel['path'],
+    seal: async sealed => {
+      events.push('seal');
+      seals.push(sealed);
+      if (options.sealFails === true) throw new Error('the folder differs');
+    },
     parent: child => {
       parent = child.pid;
       events.push('parent');
@@ -123,6 +132,7 @@ function world(
       if (!(await boundary.verify()) || !boundary.holds()) return undefined;
       commands.push(command);
       boundaries.push(boundary);
+      events.push('spawn');
       boundary.started?.({ pid: 4242 });
       return { outcome: 'exited', exitCode: 0, stdout: 'pushed', stderr: '', truncated: false, used: [] };
     },
@@ -160,6 +170,7 @@ function world(
     boundaries,
     specs,
     events,
+    seals,
     ask: async () => await answer?.({ verb: 'get', server: HUB }),
     parent: () => parent,
     closed: () => ({ channel: closedChannel, folder: closedFolder }),
@@ -270,14 +281,14 @@ describe('a docker run', () => {
     });
     expect(w.commands[0]).toMatchObject({
       command: ['/usr/bin/docker', 'push', 'alice/app:1'],
-      cwd: '/scratch/run7',
+      cwd: ANCHOR,
       secrets: [],
       env: {
-        PATH: '/scratch/run7/bin',
-        HOME: '/scratch/run7/home',
-        DOCKER_CONFIG: '/scratch/run7/docker-config',
+        PATH: `${ANCHOR}/bin`,
+        HOME: `${ANCHOR}/home`,
+        DOCKER_CONFIG: `${ANCHOR}/docker-config`,
         DOCKER_HOST: 'unix:///var/run/docker.sock',
-        FY_HELPER_SOCKET: '/scratch/run7/h.sock',
+        FY_HELPER_SOCKET: `${ANCHOR}/h.sock`,
       },
     });
     expect(JSON.stringify([w.commands, w.files, w.audits])).not.toContain(TOKEN);
@@ -292,6 +303,31 @@ describe('a docker run', () => {
     expect(w.links).toEqual({ 'bin/docker-credential-fy': '/home/u/.local/bin/fy' });
     expect(JSON.parse(w.files['docker-config/config.json'] ?? '')).toEqual({ credHelpers: { [HUB]: 'fy' } });
     expect(w.specs[0]).toMatchObject({ server: HUB, maxDeliveries: 4, deadlineMs: 125_000 });
+    expect(w.specs[0]?.arguments).toEqual(['docker-credential-fy', 'get']);
+    expect(w.specs[0]?.environment).toEqual([
+      { name: 'PATH', value: `${ANCHOR}/bin` },
+      { name: 'HOME', value: `${ANCHOR}/home` },
+      { name: 'DOCKER_CONFIG', value: `${ANCHOR}/docker-config` },
+      { name: 'DOCKER_HOST', value: 'unix:///var/run/docker.sock' },
+      { name: 'FY_HELPER_SOCKET', value: `${ANCHOR}/h.sock` },
+    ]);
+    // Every name carries an exact value: none may accept anything.
+    for (const each of w.specs[0]?.environment ?? []) expect(typeof each.value).toBe('string');
+    // Docker is given the daemon's descriptor path for everything, never the folder's own name.
+    expect(JSON.stringify([w.commands, w.specs[0]?.environment])).not.toContain('/scratch/run7');
+    expect(w.seals).toEqual([
+      {
+        directories: ['home', 'bin', 'docker-config'],
+        helper: 'bin/docker-credential-fy',
+        files: [
+          {
+            rel: 'docker-config/config.json',
+            bytes: new TextEncoder().encode(w.files['docker-config/config.json'] ?? ''),
+          },
+        ],
+      },
+    ]);
+    expect(w.events.indexOf('seal')).toBeLessThan(w.events.indexOf('spawn'));
     expect(w.boundaries[0]).toMatchObject({ program: '/usr/bin/docker', secretVariables: [], masks: [TOKEN] });
     expect(w.parent()).toBe(4242);
     expect(w.closed()).toEqual({ channel: 1, folder: 1 });
@@ -333,13 +369,23 @@ describe('a docker run', () => {
     const w = world({
       overrides: {
         use: async () => {
-          for (const reason of refusals) w.specs[0]?.refused?.(reason);
+          for (const reason of refusals) w.specs[0]?.refused(reason, 1);
           return { outcome: 'exited', exitCode: 0, stdout: '', stderr: '', truncated: false, used: [] };
         },
       },
     });
     await w.service.run('f1', run(['pull', 'alpine']));
-    expect(w.audits[0]).toMatchObject({ deliveries: 0, helperRefusals: 'parent,executable' });
+    expect(w.audits[0]).toMatchObject({ deliveries: 0, helperRefusals: 'parent:1,executable:1' });
+  });
+
+  test('a seal that fails means docker is never started, and the channel and the folder are closed', async () => {
+    const w = world({ sealFails: true });
+    const answer = await w.service.run('f1', run(['pull', 'alpine']));
+    expect(answer.status).toBe('refused');
+    expect(w.commands).toEqual([]);
+    expect(w.events).not.toContain('spawn');
+    expect(w.closed()).toEqual({ channel: 1, folder: 1 });
+    expect(JSON.stringify(answer)).not.toContain(TOKEN);
   });
 
   test('a revoke between opening the channel and the spawn means nothing ran', async () => {
@@ -480,40 +526,51 @@ describe('every refusal code reaches the agent.tool record', () => {
     parent: true,
     reused: true,
     executable: true,
-    loader: true,
+    arguments: true,
+    environment: true,
+    folder: true,
     request: true,
     server: true,
     deliveries: true,
     closed: true,
+    busy: true,
+    timeout: true,
+    unserved: true,
   };
   for (const code of Object.keys(CODES) as HelperRefusal[])
     test(`${code}: the run's audit entry names it and the record detail carries it`, async () => {
       const w = world({
         overrides: {
           use: async () => {
-            w.specs[0]?.refused?.(code);
+            w.specs[0]?.refused(code, 1);
             return { outcome: 'exited', exitCode: 0, stdout: '', stderr: '', truncated: false, used: [] };
           },
         },
       });
       await w.service.run('f1', run(['pull', 'alpine']));
-      expect(w.audits[0]).toMatchObject({ helperRefusals: code });
+      expect(w.audits[0]).toMatchObject({ helperRefusals: `${code}:1` });
       const detail = agentToolDetail(w.audits[0] as never);
-      expect(detail).toMatchObject({ helperRefusals: code, deliveries: 0 });
+      expect(detail).toMatchObject({ helperRefusals: `${code}:1`, deliveries: 0 });
       expect(JSON.stringify(detail)).not.toContain(TOKEN);
     });
 
-  test('repeated refusals of one code are recorded once, in first-seen order', async () => {
+  test('a code is recorded once with the running count of the kernel, in first-seen order', async () => {
     const w = world({
       overrides: {
         use: async () => {
-          for (const code of ['parent', 'uid', 'parent', 'uid', 'parent'] as const) w.specs[0]?.refused?.(code);
+          for (const [code, count] of [
+            ['parent', 1],
+            ['uid', 1],
+            ['parent', 2],
+            ['parent', 4],
+          ] as const)
+            w.specs[0]?.refused(code, count);
           return { outcome: 'exited', exitCode: 0, stdout: '', stderr: '', truncated: false, used: [] };
         },
       },
     });
     await w.service.run('f1', run(['pull', 'alpine']));
-    expect(w.audits[0]).toMatchObject({ helperRefusals: 'parent,uid' });
+    expect(w.audits[0]).toMatchObject({ helperRefusals: 'parent:4,uid:1' });
   });
 
   test('a record without a docker run carries neither field', () => {
@@ -586,5 +643,67 @@ describe('docker sign-in is off unless the owner turned it on', () => {
     w.setSignIn('off');
     const answer = await w.service.run('f1', RegistryRunRequestSchema.parse({ tool: 'npm', args: ['whoami'] }));
     expect(answer).not.toEqual({ status: 'refused', why: DOCKER_SIGN_IN_WORDS.refusedOff });
+  });
+});
+
+describe('what docker is given: exact values, the anchored folder, never a terminal', () => {
+  test('every environment name the channel allows carries an exact value, and the child gets those same values', async () => {
+    const w = world();
+    await w.service.run('f1', run(['pull', 'alpine']));
+    const allowed = w.specs[0]?.environment ?? [];
+    expect(allowed.map(each => each.name).sort()).toEqual(
+      ['DOCKER_CONFIG', 'DOCKER_HOST', 'FY_HELPER_SOCKET', 'HOME', 'PATH'].sort(),
+    );
+    for (const each of allowed) {
+      expect(each.value).toBeDefined();
+      expect(w.commands[0]?.env?.[each.name]).toBe(each.value as string);
+    }
+  });
+  test('docker starts in the anchored run folder, so a helper name with a slash is resolved from it and nowhere else', async () => {
+    const w = world();
+    await w.service.run('f1', run(['push', 'alice/app']));
+    expect(w.commands[0]?.cwd).toBe(ANCHOR);
+    expect(w.commands[0]?.cwd).not.toContain('/scratch/run7');
+  });
+  test('a channel that is not at the folder’s own socket means nothing ran', async () => {
+    const w = world({
+      overrides: {
+        docker: {
+          engine: 'unix:///var/run/docker.sock',
+          client: 'fy',
+          helper: async () => ({
+            program: '/home/u/.local/bin/fy',
+            check: { argv: [], expected: '' },
+            verify: async () => true,
+          }),
+          username: async () => 'octocat',
+          enabled: () => 'on' as const,
+          channel: async () => ({
+            path: '/elsewhere/h.sock' as never,
+            seal: async () => {},
+            parent: () => {},
+            serve: () => {},
+            close: async () => {},
+          }),
+        },
+      },
+    });
+    expect((await w.service.run('f1', run(['pull', 'alpine']))).status).toBe('refused');
+    expect(w.commands).toEqual([]);
+  });
+  test('no spelling that would give docker a terminal is accepted: a tty, interactive input, plain progress or a raw log', () => {
+    for (const option of [
+      '-t',
+      '--tty',
+      '-i',
+      '--interactive',
+      '-it',
+      '--progress=tty',
+      '--progress',
+      '--log-level=debug',
+      '-D',
+      '--debug',
+    ])
+      expect(refusedArgument('docker', ['pull', option, 'alpine'], 'index.docker.io')).toBeDefined();
   });
 });

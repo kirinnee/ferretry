@@ -250,4 +250,16 @@ describe('a constrained use is rechecked after the final locator await', () => {
     expect(refused).toEqual(SPAWN_FAILED);
     expect(second.killed).toEqual(['SIGKILL']);
   });
+  test('the child of a use never gets a terminal: stdin is empty, stdout and stderr are read through pipes, and the spawn options name no terminal', async () => {
+    const { runner, started } = machine({ stdout: stream('out'), stderr: stream('err') });
+    const done = await runner.run({
+      ...SPEC,
+      boundary: { verify: async () => true, holds: () => true, secretVariables: [] },
+    });
+    expect(done).toMatchObject({ outcome: 'exited', stdout: 'out', stderr: 'err' });
+    const options = started[0]?.options as Record<string, unknown>;
+    expect(options.stdin).toBe('');
+    expect(Object.keys(options).sort()).toEqual(['cwd', 'env', 'inheritEnv', 'sealed', 'stdin']);
+    for (const word of ['tty', 'pty', 'terminal', 'stdout', 'stderr']) expect(options).not.toHaveProperty(word);
+  });
 });

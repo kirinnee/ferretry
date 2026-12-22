@@ -9,28 +9,14 @@
  * `skipIf` names what is missing, so a machine without docker runs none of it and says so.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { realHelperChannel } from '@ferretry/kernel/testing';
+import { realHelperChannel, realScratch } from '@ferretry/kernel/testing';
 import type { HelperChannel } from '@ferretry/kernel/contract';
 import { AccountListSchema } from '../../../contract/routes/index.ts';
 import { RegistryRunRequestSchema } from '../../../contract/registry-run.ts';
-import {
-  RegistryRunService,
-  type RegistryRunDeps,
-  type RunFolder,
-} from '../../../daemon/features/registry-run/lib/service.ts';
+import { RegistryRunService, type RegistryRunDeps } from '../../../daemon/features/registry-run/lib/service.ts';
 
 const TOKEN = 'DUMMY-DOCKER-TOKEN-fixture-91ab';
 const USER = 'octocat';
@@ -99,20 +85,6 @@ const listing = (registry: string) =>
     ],
   });
 
-/** A real folder with the scratch folder's shape, so the channel's socket lands in a private place. */
-function runFolder(): RunFolder {
-  const path = mkdtempSync(join(tmpdir(), 'fy-dockerrun-'));
-  chmodSync(path, 0o700);
-  return {
-    path,
-    makeDirectory: async (rel, mode) => void mkdirSync(join(path, rel), { recursive: true, mode: mode ?? 0o700 }),
-    writeFile: async (rel, data, mode) => void writeFileSync(join(path, rel), data, { mode: mode ?? 0o600 }),
-    symlink: async (rel, target) => void symlinkSync(target, join(path, rel)),
-    readFile: async rel => new Uint8Array(readFileSync(join(path, rel))),
-    close: async () => void rmSync(path, { recursive: true, force: true }),
-  };
-}
-
 interface Hooks {
   /** Runs right after the child started, with the helper socket's path (a sibling of the helper connects here). */
   readonly afterStart?: (socket: string) => Promise<void> | void;
@@ -137,7 +109,7 @@ function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
     program: async () => ({ path: realpathSync(DOCKER as string), args: [], searchPath: '', verify: async () => true }),
     archive: async () => undefined,
     transport: () => '',
-    folder: async () => runFolder(),
+    folder: async () => await realScratch('fy-dockerrun-').open(),
     use: async (_ferret, command, boundary) => {
       if (!(await boundary.verify()) || !boundary.holds()) return undefined;
       hooks.beforeSpawn?.(command.cwd);
@@ -176,9 +148,9 @@ function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
       channel: async (folder, spec) => {
         const opened: HelperChannel = await realHelperChannel().open(folder as never, {
           ...spec,
-          refused: reason => {
+          refused: (reason, count) => {
             refusals.push(reason);
-            spec.refused?.(reason);
+            spec.refused(reason, count);
           },
         });
         return opened;
@@ -237,7 +209,7 @@ describe.skipIf(DOCKER === null)(
       expect(f.audits[0]).toMatchObject({ deliveries: 1, helperRefusals: expect.stringContaining('parent') });
     }, 60_000);
 
-    test('a helper link swapped for another file by a same-user writer is given nothing, and docker reports a credential error', async () => {
+    test('a helper link swapped by a same-user writer after the seal is given nothing (the folder differs from its seal), and docker reports a credential error', async () => {
       const swapped = join(work, 'fy-swapped');
       copyFileSync(fy, swapped);
       chmodSync(swapped, 0o755);
@@ -252,8 +224,9 @@ describe.skipIf(DOCKER === null)(
       if (answer.status !== 'ran') throw new Error('did not run');
       expect(answer.exitCode).not.toBe(0);
       expect(answer.stderr).toMatch(/credential|not found/u);
-      expect(f.refusals).toEqual(['executable']);
-      expect(f.audits[0]).toMatchObject({ deliveries: 0, helperRefusals: 'executable' });
+      // The link was changed after the seal, so the kernel refuses the folder before it even looks at the program.
+      expect(f.refusals).toEqual(['folder']);
+      expect(f.audits[0]).toMatchObject({ deliveries: 0, helperRefusals: 'folder:1' });
       expect(JSON.stringify([answer, f.audits])).not.toContain(TOKEN);
     }, 60_000);
 

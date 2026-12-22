@@ -29,6 +29,8 @@ export interface RunFolder {
   writeFile(rel: string, data: string | Uint8Array, mode?: number): Promise<void>;
   symlink(rel: string, target: string): Promise<void>;
   readFile(rel: string): Promise<Uint8Array>;
+  /** `rel` (or the folder) named through the daemon's own descriptor of it: what a child is given, never `path`. */
+  anchored(rel?: string): string;
   close(): Promise<void>;
 }
 interface DockerDeps {
@@ -71,7 +73,7 @@ export interface RegistryRunDeps {
     readonly outcome: 'succeeded' | 'failed';
     /** Docker only: how many times the helper was given the credential (a count, never a value). */
     readonly deliveries?: number;
-    /** Docker only: the distinct reason CODES of connections the channel refused (first seen first), comma-joined. */
+    /** Docker only: each reason CODE the channel refused with its running count (`parent:3`), first seen first, comma-joined. */
     readonly helperRefusals?: string;
   }) => Promise<void>;
 }
@@ -219,7 +221,7 @@ export class RegistryRunService {
     if (helper === undefined)
       return refused('The product client was not found in a trusted place on this machine, so nothing ran.');
     const folder = await this.deps.folder();
-    const refusals = new Set<HelperRefusal>();
+    const refusals = new Map<HelperRefusal, number>();
     let deliveries = 0;
     let succeeded = false;
     let channel: HelperChannel | undefined;
@@ -244,15 +246,29 @@ export class RegistryRunService {
         return refused(`${label} has no usable registry token saved. Ask the owner to add one.`);
       if (username === undefined || username === '')
         return refused(`${label} has no username saved, and Docker sends one with the token. Ask the owner to add it.`);
+      // Every name has an EXACT value (a name without one would accept anything): the socket is the folder's own `h.sock`, named
+      // through the daemon's descriptor like every other path docker is given.
+      const socketPath = folder.anchored('h.sock');
       const timeoutMs = request.timeoutMs ?? 120_000;
       const opened = await docker.channel(folder, {
         helper,
         server: dockerServerKey(registry),
         maxDeliveries: 4,
         deadlineMs: timeoutMs + 5_000,
-        refused: reason => void refusals.add(reason),
+        // The exact argument list and the only names docker's environment may hold: anything else is refused by the kernel.
+        arguments: [`docker-credential-${docker.client}`, 'get'],
+        environment: [
+          { name: 'PATH', value: folder.anchored('bin') },
+          { name: 'HOME', value: folder.anchored('home') },
+          { name: 'DOCKER_CONFIG', value: folder.anchored('docker-config') },
+          { name: 'DOCKER_HOST', value: docker.engine },
+          { name: 'FY_HELPER_SOCKET', value: socketPath },
+        ],
+        refused: (reason, count) => void refusals.set(reason, count),
       });
       channel = opened;
+      if (opened.path !== socketPath)
+        return refused('The helper channel is not where this run expects it, so nothing ran.');
       opened.serve(async () => {
         // The approval is read again right before each delivery; a revoke or a ferret stop is "not found" to docker.
         if (
@@ -265,6 +281,12 @@ export class RegistryRunService {
           return undefined;
         deliveries += 1;
         return new TextEncoder().encode(dockerCredential(registry, username, token));
+      });
+      // The last write is done: the kernel records the folder, checks what is there and waits out the clock tick. Docker starts only after.
+      await opened.seal({
+        directories: ['home', 'bin', 'docker-config'],
+        helper: `bin/docker-credential-${docker.client}`,
+        files: [{ rel: 'docker-config/config.json', bytes: new TextEncoder().encode(config) }],
       });
       const boundary: SecretUseBoundary = {
         program: program.path,
@@ -286,14 +308,14 @@ export class RegistryRunService {
         ferret,
         {
           command: [program.path, ...program.args, ...request.args],
-          cwd: folder.path,
+          cwd: folder.anchored(),
           secrets: [],
           env: {
-            PATH: `${folder.path}/bin`,
-            HOME: `${folder.path}/home`,
-            DOCKER_CONFIG: `${folder.path}/docker-config`,
+            PATH: folder.anchored('bin'),
+            HOME: folder.anchored('home'),
+            DOCKER_CONFIG: folder.anchored('docker-config'),
             DOCKER_HOST: docker.engine,
-            FY_HELPER_SOCKET: opened.path,
+            FY_HELPER_SOCKET: socketPath,
           },
           timeoutMs,
         },
@@ -323,7 +345,9 @@ export class RegistryRunService {
           registry,
           outcome: succeeded ? 'succeeded' : 'failed',
           deliveries,
-          ...(refusals.size === 0 ? {} : { helperRefusals: [...refusals].join(',') }),
+          ...(refusals.size === 0
+            ? {}
+            : { helperRefusals: [...refusals].map(([code, count]) => `${code}:${String(count)}`).join(',') }),
         })
         .catch(() => undefined);
     }

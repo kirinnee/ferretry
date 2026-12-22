@@ -213,6 +213,7 @@ beforeAll(async () => {
           await symlink(target, join(folder, rel));
         },
         readFile: async rel => new Uint8Array(await readFile(join(folder, rel))),
+        anchored: (rel = '') => join(folder, rel),
         close: async () => {
           await rm(folder, { recursive: true, force: true });
         },
