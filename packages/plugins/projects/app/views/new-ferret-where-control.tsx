@@ -11,6 +11,13 @@ import type { ReactNode } from 'react';
 export const WHERE_LINK =
   'min-h-[var(--target-floor)] whitespace-nowrap text-meta font-medium leading-base text-muted underline hover:text-fg';
 
+/**
+ * The room round the line of links under a control, which follows the LINK'S OWN touch floor and not the width: a 44px target
+ * (a finger) is pulled up and in by 12px so the fields keep one visible gap; with no floor (a mouse) the line is one text line
+ * with the 6px a text line gets. Same visible gap at 390 touch, 390 mouse and 1280. (floor 44px: -12px / 0, floor 0: 0 / 6px.)
+ */
+export const LINK_GAP = 'mb-[calc(var(--target-floor)*-0.27)] mt-[calc(6px_-_var(--target-floor)*0.136)]';
+
 export interface WhereControlProps {
   readonly id: string;
   readonly open: boolean;
@@ -51,7 +58,7 @@ export function WhereControl({ id, open, onPress, name, detail, placeholder, pat
         )}
         <ChevronDown aria-hidden="true" className="fy-sb__chev" size={16} />
       </button>
-      <div className="-mb-3 flex flex-wrap items-center gap-x-4 sm:mb-0 sm:mt-1.5">{links}</div>
+      <div className={`flex flex-wrap items-center gap-x-4 ${LINK_GAP}`}>{links}</div>
     </>
   );
 }

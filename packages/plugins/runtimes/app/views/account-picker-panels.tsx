@@ -94,7 +94,7 @@ interface FieldProps {
 
 function AccountField({ client, store, slot, moving }: FieldProps): ReactNode {
   const now = useNow();
-  const { rows, error } = useUsageRows(client);
+  const { rows, at, error } = useUsageRows(client);
   const move = moving && isMoveAccountSlotProps(slot) ? slot : null;
   const preferred = 'preferred' in slot ? slot.preferred : undefined;
   // RuntimeSelect proposes the choice from an effect keyed on this callback. A page keeps the proposal in state and draws the
@@ -142,6 +142,7 @@ function AccountField({ client, store, slot, moving }: FieldProps): ReactNode {
       onValueChange={slot.onValueChange}
       store={store}
       usage={rows}
+      usageAt={at}
       usageError={error}
       value={slot.value}
       tiles={!moving}

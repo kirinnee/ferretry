@@ -34,7 +34,7 @@ import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
 import { quotaParts } from '../lib/quota-text.ts';
-import { blockedReason, tileOrder } from '../lib/runtime-tile-model.ts';
+import { blockedReason, noneCanStartLine, readingIsOld, tileOrder } from '../lib/runtime-tile-model.ts';
 import { currentDaemon, followInApp } from '../features/fleet/shell/machine-route.ts';
 import { supportedHarnessKeys } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
@@ -77,6 +77,8 @@ export interface RuntimeSelectProps {
   readonly now: number;
   /** Usage's quota rows for this daemon, joined by wrapper (empty when Usage is off). */
   readonly usage: readonly UsageAccountView[];
+  /** When those rows were collected (epoch ms); `null` when unknown, stale or unread. Tiles are blocked by them only while fresh. */
+  readonly usageAt?: number | null;
   /** Why the cached quota feed is missing, if it is. Never fails the roster. */
   readonly usageError: string | null;
   /** The typed draft: the wrapper a session would start on. */
@@ -223,6 +225,7 @@ export function RuntimeSelect({
   client,
   now,
   usage,
+  usageAt = null,
   usageError,
   value,
   onValueChange,
@@ -250,7 +253,9 @@ export function RuntimeSelect({
   // Tiles also refuse a runtime whose login is spent or signed out. Held as one string, so the clock's tick changes the
   // offer only when a reason does.
   const held = JSON.stringify(
-    tiles && rostered !== null ? rostered.map(option => blockedReason(option, now, at => liftTime(at, now))) : [],
+    tiles && rostered !== null
+      ? rostered.map(option => blockedReason(option, now, at => liftTime(at, now), usageAt))
+      : [],
   );
   const offered = useMemo(() => {
     if (!tiles || rostered === null) return rostered;
@@ -261,6 +266,14 @@ export function RuntimeSelect({
     });
   }, [tiles, rostered, held]);
   const order = useRef<readonly string[]>([]);
+  // Which runtimes carry a reading too old to block them (the daemon's own refusal is not one): their line says so.
+  const old = new Set(
+    tiles && rostered !== null
+      ? rostered
+          .filter(option => readingIsOld(option, now, at => liftTime(at, now), usageAt))
+          .map(option => option.wrapper)
+      : [],
+  );
   const suggested = hintedAccountOption(offered, preferred) ?? firstUsableAccountOption(offered);
   const selected = useMemo(
     () => offered?.find(option => option.available && option.wrapper === value) ?? null,
@@ -319,6 +332,11 @@ export function RuntimeSelect({
 
   return (
     <div className="grid gap-xs">
+      {tiles && offered.every(option => !option.available) ? (
+        <p className="m-0 text-ui leading-base text-fg-soft" data-runtime-none-can-start="" role="status">
+          {noneCanStartLine(offered, now, at => liftTime(at, now))}
+        </p>
+      ) : null}
       {tiles ? (
         <RuntimeTiles
           id={fallbackId}
@@ -327,7 +345,9 @@ export function RuntimeSelect({
           onChange={onValueChange}
           tiles={order.current.flatMap(wrapper => {
             const option = offered.find(candidate => candidate.wrapper === wrapper);
-            return option === undefined ? [] : [{ option, blocked: option.unavailableReason }];
+            return option === undefined
+              ? []
+              : [{ option, blocked: option.unavailableReason, old: old.has(option.wrapper) }];
           })}
           value={selected?.wrapper ?? ''}
         />

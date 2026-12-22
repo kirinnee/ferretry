@@ -22,8 +22,8 @@ const RUNTIME = '#fy-new-ferret-runtime';
 const PHONE_HEIGHT = 844;
 
 describe('New ferret with projects and no ferret history (phone)', () => {
-  it('lists the projects, picking one fills the Folder box, and the start sends it exactly', () =>
-    scene.open(phone, async (page, run) => {
+  it('lists the projects, picking one fills the Folder box, and the start sends it exactly', async () => {
+    await scene.open(phone, async (page, run) => {
       await run.goto('/?theme=studio-light');
       await page.waitForSelector(FOLDER);
       await settled(page);
@@ -76,6 +76,9 @@ describe('New ferret with projects and no ferret history (phone)', () => {
       expect(await page.locator(FOLDER).inputValue()).toBe('/fake/p2 ');
       await page.fill('#fy-new-ferret-runtime', 'claude-auto-loge');
       await page.fill('#fy-new-ferret-prompt', 'Port the page');
+      // The runtime named a login with a model catalog: its select box and ONE quiet line (never a second row) now stand there.
+      await page.waitForSelector('[data-live-model-list]');
+      expect(await page.locator('[data-live-model-list]').count(), 'one quiet line under the model').toBe(1);
       await page.getByRole('button', { name: 'Start ferret' }).click();
       await page.waitForFunction(() => (window as unknown as { __navigated: string[] }).__navigated.length > 0);
       const starts = await page.evaluate(() =>
@@ -89,5 +92,26 @@ describe('New ferret with projects and no ferret history (phone)', () => {
       expect(starts[0]?.body.folder, 'the registered path, untrimmed').toBe('/fake/p2 ');
       expect(starts[0]?.headers?.['x-fy-request-id'] ?? '', 'a request id travels with the start').not.toBe('');
       expect(run.errors).toEqual([]);
-    }));
+    });
+    // The same page at the same width with a MOUSE (no 44px touch floor): the quiet lines must not pull the fields together. The pull
+    // follows the link's own floor, not the width, so the gap from a quiet line to the next label is the same as with a finger.
+    await scene.open(
+      phone,
+      async (page, run) => {
+        await run.goto('/?theme=studio-light');
+        await page.waitForSelector(FOLDER);
+        await settled(page);
+        await page.fill('#fy-new-ferret-runtime', 'claude-auto-loge');
+        await page.waitForSelector('[data-live-model-list]');
+        const line = must(await page.locator('[data-live-model-list]').boundingBox(), 'the model line');
+        const next = must(await page.locator('label[for="fy-new-ferret-mode"]').boundingBox(), 'the Mode label');
+        expect(
+          next.y - (line.y + line.height),
+          'from the quiet line to the next label, at least 12px',
+        ).toBeGreaterThanOrEqual(12);
+        expect(run.errors).toEqual([]);
+      },
+      { context: { hasTouch: false, isMobile: false } },
+    );
+  });
 });

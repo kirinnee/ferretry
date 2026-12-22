@@ -1,12 +1,30 @@
 import { describe, expect, it } from 'bun:test';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { type AccountPickerOption, accountPickerOptions } from '../../../app/lib/daemon-picker-model.ts';
-import { blockedReason, limitLiftsAt, tileFacts, tileOrder } from '../../../app/lib/runtime-tile-model.ts';
+import {
+  blockedReason as reasonAt,
+  limitLiftsAt,
+  noneCanStartLine,
+  OLD_READING,
+  readingIsOld,
+  tileFacts,
+  tileOrder,
+  usageIsFresh,
+} from '../../../app/lib/runtime-tile-model.ts';
 import { pickerAccount } from './support/picker.ts';
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
 const HOUR = 3_600_000;
 const timeOf = (instant: number): string => `<${new Date(instant).toISOString().slice(11, 16)}>`;
+/** A reading collected a minute ago: fresh. */
+const FRESH = NOW - 60_000;
+/** The same, with a fresh reading unless the test says otherwise. */
+const blockedReason = (
+  option: AccountPickerOption,
+  now: number,
+  words: (instant: number) => string,
+  usageAt: number | null = FRESH,
+): string | null => reasonAt(option, now, words, usageAt);
 
 /** One option, as the picker builds it from the daemon's roster and Usage's row. */
 const optionOf = (
@@ -15,7 +33,7 @@ const optionOf = (
 ): AccountPickerOption => {
   const options = accountPickerOptions(
     [pickerAccount({ wrapper: 'claude-a', ...account })],
-    quota === null ? [] : [{ agent: 'claude-a', ...quota }],
+    quota === null ? [] : [{ agent: account.wrapper ?? 'claude-a', ...quota }],
     null,
   );
   const [option] = options ?? [];
@@ -62,6 +80,87 @@ describe('blockedReason', () => {
       blockedReason(optionOf({ atLimit: true, retryAt: NOW }), NOW, timeOf),
       'the very instant it lifts',
     ).toBeNull();
+  });
+});
+
+describe('a usage reading blocks a tile only while it is fresh', () => {
+  const limited = optionOf({ atLimit: true, retryAt: NOW + 3 * HOUR });
+  const signedOut = optionOf({ authOk: false });
+
+  it('is fresh for 15 minutes (three missed collections of the daemon’s 5-minute refresh), and never when its time is unknown', () => {
+    expect(usageIsFresh(NOW - 15 * 60_000, NOW)).toBe(true);
+    expect(usageIsFresh(NOW - 15 * 60_000 - 1, NOW)).toBe(false);
+    expect(usageIsFresh(null, NOW)).toBe(false);
+  });
+
+  it('blocks on a fresh limit and a fresh sign-out', () => {
+    expect(blockedReason(limited, NOW, timeOf, NOW - 60_000)).toStartWith('Out of quota until ');
+    expect(blockedReason(signedOut, NOW, timeOf, NOW - 60_000)).toBe('Not signed in.');
+  });
+
+  it('leaves a tile pickable on an old reading, and says the reading is old instead of the figures', () => {
+    const old = NOW - 20 * 60_000;
+    for (const option of [limited, signedOut]) {
+      expect(blockedReason(option, NOW, timeOf, old)).toBeNull();
+      expect(readingIsOld(option, NOW, timeOf, old)).toBe(true);
+      expect(tileFacts(option, NOW, true).map(part => [part.text, part.tone])).toEqual([[OLD_READING, 'muted']]);
+    }
+  });
+
+  it('leaves a tile pickable when the read failed, or Usage has no row for it, and says nothing about quota', () => {
+    // A failed or stale read has no time: the picker then holds no row either, but even a row with no time blocks nothing.
+    expect(blockedReason(limited, NOW, timeOf, null)).toBeNull();
+    const missing = optionOf(null);
+    expect(blockedReason(missing, NOW, timeOf, FRESH)).toBeNull();
+    expect(readingIsOld(missing, NOW, timeOf, null), 'no reading at all: no words').toBe(false);
+    expect(tileFacts(missing, NOW)).toEqual([]);
+  });
+
+  it('never says a reading is old when it would not have blocked anything', () => {
+    expect(readingIsOld(optionOf({ fiveHourPercent: 10 }), NOW, timeOf, null)).toBe(false);
+    expect(readingIsOld(optionOf({ atLimit: true, retryAt: NOW - HOUR }), NOW, timeOf, null), 'a passed reset').toBe(
+      false,
+    );
+  });
+
+  it('leaves a tile pickable once the limit’s own time has passed, with a fresh reading', () => {
+    expect(blockedReason(limited, NOW + 3 * HOUR, timeOf, NOW + 3 * HOUR - 1_000)).toBeNull();
+  });
+
+  it('blocks on the daemon’s own reason whatever the reading says, old or missing', () => {
+    const cannot = optionOf({ atLimit: true }, { available: false, unavailableReason: 'Claude is not installed' });
+    expect(blockedReason(cannot, NOW, timeOf, NOW - 20 * 60_000)).toBe('Claude is not installed');
+    expect(blockedReason(cannot, NOW, timeOf, null)).toBe('Claude is not installed');
+    expect(
+      readingIsOld(cannot, NOW, timeOf, null),
+      'a tile the daemon blocks says why, not that a reading is old',
+    ).toBe(false);
+  });
+
+  it('lets the clock alone unblock a tile: the reading ages past 15 minutes, or the reset time passes', () => {
+    const at = NOW - 60_000;
+    expect(blockedReason(limited, NOW, timeOf, at)).not.toBeNull();
+    expect(blockedReason(limited, at + 16 * 60_000, timeOf, at), 'the same reading, 16 minutes on').toBeNull();
+    const lifts = NOW + 10 * 60_000;
+    const soon = optionOf({ atLimit: true, retryAt: lifts });
+    expect(blockedReason(soon, lifts - 1, timeOf, at)).not.toBeNull();
+    expect(blockedReason(soon, lifts, timeOf, at)).toBeNull();
+  });
+});
+
+describe('noneCanStartLine', () => {
+  it('names the earliest known time one is back, among the blocked ones', () => {
+    const soon = optionOf({ atLimit: true, retryAt: NOW + 2 * HOUR }, { wrapper: 'a' });
+    const later = optionOf({ atLimit: true, retryAt: NOW + 9 * HOUR }, { wrapper: 'b' });
+    const none = optionOf(null, { wrapper: 'c', available: false, unavailableReason: 'Claude is not installed' });
+    expect(noneCanStartLine([later, none, soon], NOW, timeOf)).toBe(
+      `No runtime can start now. The first one is back at ${timeOf(NOW + 2 * HOUR)}.`,
+    );
+  });
+
+  it('says only that none can start when no time is known', () => {
+    const none = optionOf(null, { available: false, unavailableReason: 'Claude is not installed' });
+    expect(noneCanStartLine([none, optionOf({ authOk: false })], NOW, timeOf)).toBe('No runtime can start now.');
   });
 });
 

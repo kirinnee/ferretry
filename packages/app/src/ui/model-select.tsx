@@ -234,9 +234,8 @@ export function ModelSelect({
  * provider could not be asked again) and "Refresh list" when this browser may press it. Nothing at all when there is no
  * list, no way to ask for one and no `idleNote`.
  *
- * The line is as tall with the link as without it (the link's touch target is the line's own minimum, pulled up on a phone the
- * way the links under Works in are), so the field below
- * never moves when the list answers.
+ * The line is as tall with the link as without it (the link's touch target is the line's own minimum, pulled up by the touch
+ * floor the way the links under Works in are), so the field below never moves when the list answers.
  */
 function LiveListLine({
   live,
@@ -257,7 +256,7 @@ function LiveListLine({
         : `List read ${picker.readAgo}.`;
   return (
     <div
-      className="-mb-3 flex min-h-[var(--target-floor)] min-w-0 flex-wrap items-center gap-x-2 text-meta leading-base text-muted sm:mb-0 sm:mt-1.5"
+      className="mb-[calc(var(--target-floor)*-0.27)] mt-[calc(6px_-_var(--target-floor)*0.136)] flex min-h-[var(--target-floor)] min-w-0 flex-wrap items-center gap-x-2 text-meta leading-base text-muted"
       data-live-model-list={live === undefined || picker === undefined ? 'none' : picker.stale ? 'stale' : 'fresh'}
     >
       <span className={picker?.stale === true ? 'text-warn' : undefined}>{words}</span>

@@ -47,12 +47,17 @@ interface Seen {
 function Host({
   store,
   usage,
+  usageAt = NOW - 60_000,
+  now = NOW,
   seen,
   start = '',
   noAccounts,
 }: {
   readonly store: AccountPickerStore;
   readonly usage: readonly UsageAccountView[];
+  /** When the rows were collected; a minute ago unless the test says otherwise. */
+  readonly usageAt?: number | null;
+  readonly now?: number;
   readonly seen: Seen;
   readonly start?: string;
   readonly noAccounts?: boolean;
@@ -68,7 +73,7 @@ function Host({
         fallbackPlaceholder="runtime"
         labelId="the-label"
         noAccounts={noAccounts === true ? <p data-none="">No runtime on this machine can run ferrets yet.</p> : null}
-        now={NOW}
+        now={now}
         onChosen={chosen => {
           seen.chosen = chosen;
         }}
@@ -79,6 +84,7 @@ function Host({
         store={store}
         tiles
         usage={usage}
+        usageAt={usageAt}
         usageError={null}
         value={value}
       />
@@ -86,17 +92,19 @@ function Host({
   );
 }
 
-const draw = async (
-  store: AccountPickerStore,
-  usage: readonly UsageAccountView[] = [],
-  extra: { start?: string; noAccounts?: boolean } = {},
-) => {
+interface DrawExtra {
+  start?: string;
+  noAccounts?: boolean;
+  usageAt?: number | null;
+}
+
+const draw = async (store: AccountPickerStore, usage: readonly UsageAccountView[] = [], extra: DrawExtra = {}) => {
   const seen: Seen = { value: '', chosen: undefined, offered: undefined };
   const view = await mount(<Host seen={seen} store={store} usage={usage} {...extra} />);
   mounted.push(view);
   await settle();
-  const again = async (next: readonly UsageAccountView[]) => {
-    await view.render(<Host seen={seen} store={store} usage={next} {...extra} />);
+  const again = async (next: readonly UsageAccountView[], over: { now?: number; usageAt?: number | null } = {}) => {
+    await view.render(<Host seen={seen} store={store} usage={next} {...extra} {...over} />);
     await settle();
   };
   return { view, seen, again };
@@ -267,5 +275,76 @@ describe('the runtime tiles', () => {
     expect(seen.value).toBe('');
     expect(seen.chosen).toBeNull();
     expect(seen.offered).toEqual([]);
+  });
+
+  it('say above the tiles, once, that none can start and when the first is back, and prefill nothing', async () => {
+    const { view, seen } = await draw(
+      storeOf(
+        { wrapper: 'claude-a', displayName: 'Claude A' },
+        { wrapper: 'codex-c', displayName: 'Codex C' },
+        {
+          wrapper: 'claude-b',
+          displayName: 'Claude B',
+          available: false,
+          unavailableReason: 'Claude is not installed',
+        },
+      ),
+      [
+        { agent: 'claude-a', atLimit: true, retryAt: NOW + 5 * HOUR },
+        { agent: 'codex-c', atLimit: true, retryAt: NOW + 2 * HOUR },
+      ],
+    );
+    const lines = view.container.querySelectorAll('[data-runtime-none-can-start][role="status"]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.textContent).toStartWith('No runtime can start now. The first one is back at ');
+    expect(tiles(view).every(candidate => candidate.disabled)).toBe(true);
+    expect(seen.value).toBe('');
+  });
+
+  it('say only that none can start when no time is known, and say nothing while any can', async () => {
+    const none = await draw(
+      storeOf({
+        wrapper: 'claude-a',
+        displayName: 'Claude A',
+        available: false,
+        unavailableReason: 'Claude is not installed',
+      }),
+    );
+    expect(none.view.container.querySelector('[data-runtime-none-can-start]')?.textContent).toBe(
+      'No runtime can start now.',
+    );
+    const some = await draw(storeOf(...ROSTER));
+    expect(some.view.container.querySelector('[data-runtime-none-can-start]')).toBeNull();
+  });
+
+  it('keep a runtime pickable on an old reading, with "Quota reading is old" in place of its figures', async () => {
+    const usage: UsageAccountView[] = [
+      { agent: 'claude-a', atLimit: true, retryAt: NOW + 3 * HOUR, fiveHourPercent: 100 },
+    ];
+    const { view, seen } = await draw(storeOf(...ROSTER), usage, { usageAt: NOW - 20 * 60_000 });
+    expect(tile(view, 'claude-a').disabled).toBe(false);
+    expect(tile(view, 'claude-a').textContent).toContain('Quota reading is old');
+    expect(tile(view, 'claude-a').textContent).not.toContain('at limit');
+    expect(tile(view, 'claude-a').textContent).not.toContain('%');
+    expect(seen.value, 'and it is the one prefilled').toBe('claude-a');
+  });
+
+  it('leave a runtime pickable when the usage read failed or has no row for it, and say nothing about quota', async () => {
+    const failed = await draw(storeOf(...ROSTER), [], { usageAt: null });
+    expect(tiles(failed.view).filter(candidate => !candidate.disabled)).toHaveLength(3);
+    expect(failed.view.container.textContent).not.toContain('Quota reading');
+    const missing = await draw(storeOf(...ROSTER), [{ agent: 'codex-c', fiveHourPercent: 5 }]);
+    expect(tile(missing.view, 'claude-a').disabled).toBe(false);
+    expect(tile(missing.view, 'claude-a').textContent).not.toContain('Quota reading');
+  });
+
+  it('let the clock alone unblock a tile: the reading ages, with no new read', async () => {
+    const usage: UsageAccountView[] = [{ agent: 'claude-a', atLimit: true, retryAt: NOW + 5 * HOUR }];
+    const { view, seen, again } = await draw(storeOf(...ROSTER), usage);
+    expect(tile(view, 'claude-a').disabled).toBe(true);
+    expect(seen.value, 'the next usable one is chosen').toBe('codex-c');
+    await again(usage, { now: NOW + 16 * 60_000 });
+    expect(tile(view, 'claude-a').disabled).toBe(false);
+    expect(tile(view, 'claude-a').textContent).toContain('Quota reading is old');
   });
 });

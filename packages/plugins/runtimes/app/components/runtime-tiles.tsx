@@ -22,6 +22,8 @@ export interface RuntimeTile {
   readonly option: AccountPickerOption;
   /** Why it cannot be chosen now; `null` when it can. */
   readonly blocked: string | null;
+  /** Its usage reading is too old to trust: it can be chosen, and says so in place of its figures. */
+  readonly old: boolean;
 }
 
 export interface RuntimeTilesProps {
@@ -69,10 +71,10 @@ export function RuntimeTiles({ id, labelId, tiles, value, now, onChange }: Runti
       id={id}
       role="radiogroup"
     >
-      {tiles.map(({ option, blocked }) => {
+      {tiles.map(({ option, blocked, old }) => {
         const on = option.wrapper === value;
         const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
-        const facts = tileFacts(option, now);
+        const facts = tileFacts(option, now, old);
         return (
           // biome-ignore lint/a11y/useSemanticElements: the APG radio pattern on buttons, as SegmentedChoice: a native radio cannot be drawn as a tile and keep this focus ring
           <button
