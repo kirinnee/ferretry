@@ -87,7 +87,7 @@ describe('the docker sign-in switch', () => {
     const shown = await draw({ enabled: false, supported: true });
     expect(shown.box().getAttribute('role')).toBe('switch');
     expect(shown.box().getAttribute('aria-describedby')).toBe(
-      'docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings',
+      'docker-sign-in-limit docker-sign-in-linux docker-sign-in-settings docker-sign-in-program',
     );
     expect(shown.box().className).toContain('min-h-[44px]');
   });

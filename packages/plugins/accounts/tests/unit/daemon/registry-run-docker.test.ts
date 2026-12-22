@@ -58,6 +58,7 @@ function world(
     username?: string;
     noUsername?: true;
     sealFails?: true;
+    closeFails?: true;
     noHelper?: true;
   } = {},
 ) {
@@ -115,8 +116,10 @@ function world(
     },
     close: async () => {
       closedChannel += 1;
+      if (options.closeFails === true) throw new Error('the socket file could not be removed: /scratch/run7/h.sock');
     },
   };
+  const logged: string[] = [];
   const service = new RegistryRunService({
     accounts: { listing: async () => listing(registry) },
     choice: { of: async () => ({ defaults: {} }) },
@@ -151,6 +154,7 @@ function world(
         enabledReads += 1;
         return signIn;
       },
+      log: code => void logged.push(code),
       username: async () => {
         if (options.noUsername === true) throw new Error('none');
         return options.username ?? 'octocat';
@@ -175,6 +179,7 @@ function world(
     specs,
     events,
     seals,
+    logged,
     ask: async () => await answer?.({ verb: 'get', server: HUB }),
     parent: () => parent,
     closed: () => ({ channel: closedChannel, folder: closedFolder }),
@@ -434,6 +439,31 @@ describe('a docker run', () => {
     expect(w.commands).toEqual([]);
     expect(w.events).toEqual([]);
     expect(w.directories).toEqual([]);
+  });
+
+  test('a channel whose close() rejects (the socket file stayed) changes nothing: docker’s own result is the answer, the folder is closed, the login is not in the answer or the audit, and the code is logged', async () => {
+    const w = world({ closeFails: true });
+    const answer = await w.service.run('f1', run(['push', 'alice/app']));
+    expect(answer).toMatchObject({ status: 'ran', outcome: 'exited', exitCode: 0, stdout: 'pushed' });
+    expect(w.closed()).toEqual({ channel: 1, folder: 1 });
+    expect(w.audits).toHaveLength(1);
+    expect(w.audits[0]).toMatchObject({ outcome: 'succeeded' });
+    // By code only: never the path the error carried, the registry or any value.
+    expect(w.logged).toEqual(['channel_close_failed']);
+    expect(JSON.stringify([answer, w.audits, w.logged])).not.toContain(TOKEN);
+    expect(JSON.stringify([answer, w.audits, w.logged])).not.toContain('h.sock');
+  });
+  test('a close() that rejects after a run that failed still leaves the failure as the answer', async () => {
+    const w = world({
+      closeFails: true,
+      overrides: {
+        use: async () => ({ outcome: 'exited', exitCode: 1, stdout: '', stderr: 'denied', truncated: false, used: [] }),
+      },
+    });
+    const answer = await w.service.run('f1', run(['pull', 'alpine']));
+    expect(answer).toMatchObject({ status: 'ran', exitCode: 1, stderr: 'denied' });
+    expect(w.audits[0]).toMatchObject({ outcome: 'failed' });
+    expect(w.closed()).toEqual({ channel: 1, folder: 1 });
   });
 
   test('a seal that fails means docker is never started, and the channel and the folder are closed', async () => {

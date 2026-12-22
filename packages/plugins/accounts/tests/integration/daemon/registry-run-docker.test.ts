@@ -21,17 +21,21 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { realHelperChannel, realScratch } from '@ferretry/kernel/testing';
-import type { HelperChannel } from '@ferretry/kernel/contract';
+import { realHelperChannel, realScratch, testHost } from '@ferretry/kernel/testing';
+import type { HelperChannel, PathsPort } from '@ferretry/kernel/contract';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { AccountListSchema } from '../../../contract/routes/index.ts';
 import { DOCKER_SIGN_IN_WORDS } from '../../../contract/docker-sign-in.ts';
 import { RegistryRunRequestSchema } from '../../../contract/registry-run.ts';
+import { locateDocker, type DockerLookup } from '../../../daemon/features/registry-run/adapters/program.ts';
 import { RegistryRunService, type RegistryRunDeps } from '../../../daemon/features/registry-run/lib/service.ts';
 
 const TOKEN = 'DUMMY-DOCKER-TOKEN-fixture-91ab';
 const USER = 'octocat';
 const AT = '2026-12-22T09:00:00.000Z';
 const DOCKER = Bun.which('docker');
+/** The owner's computer's docker package (a Nix store folder), realised on the test server; absent elsewhere. */
+const OWNER_PACKAGE = process.env.FY_TEST_NIX_DOCKER;
 const NO_ENGINE = 'unix:///nonexistent/fy-docker.sock';
 const ENGINE = 'unix:///var/run/docker.sock';
 
@@ -49,7 +53,7 @@ const repo = resolve(import.meta.dir, '../../../../../..');
 
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'fy-dockerfx-'));
-  if (DOCKER === null) return;
+  if (DOCKER === null && OWNER_PACKAGE === undefined) return;
   // The product client as the RELEASE builds it (`scripts/release/compile-executable.ts`, the one place every channel turns a
   // bin entry into a binary): `bin/fy.ts` picks the helper by the name it is started under, `docker-credential-fy`.
   fy = join(work, 'fy');
@@ -104,6 +108,8 @@ interface Hooks {
   readonly beforeSpawn?: (folder: string) => void;
   /** The docker program to run instead of the one on PATH (a wrapper that adds settings of its own). */
   readonly docker?: string;
+  /** The whole program lookup, instead of the docker on PATH (the daemon's real lookup over the owner's package). */
+  readonly program?: () => Promise<DockerLookup>;
 }
 
 function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
@@ -120,12 +126,14 @@ function fixture(registry: string, engineAddress: string, hooks: Hooks = {}) {
       }),
     },
     token: async () => TOKEN,
-    program: async () => ({
-      path: hooks.docker ?? realpathSync(DOCKER as string),
-      args: [],
-      searchPath: '',
-      verify: async () => true,
-    }),
+    program:
+      hooks.program ??
+      (async () => ({
+        path: hooks.docker ?? realpathSync(DOCKER as string),
+        args: [],
+        searchPath: '',
+        verify: async () => true,
+      })),
     archive: async () => undefined,
     transport: () => '',
     folder: async () => await realScratch('fy-dockerrun-').open(),
@@ -282,9 +290,8 @@ describe.skipIf(DOCKER === null)(
  * environment name it was not told, that docker adds NO name beyond the five the channel allows. No Engine is needed, so it runs
  * wherever a docker client is on PATH (a server puts the pinned nixpkgs `docker-client` there; see the PR body).
  */
-describe.skipIf(DOCKER === null)(
-  'the installed docker CLI against a fake Engine that records the registry login',
-  () => {
+function againstFakeEngine(name: string, skip: boolean, hooksFor: () => Promise<Hooks>): void {
+  describe.skipIf(skip)(name, () => {
     const push = (registry: string) =>
       RegistryRunRequestSchema.parse({ tool: 'docker', registry, args: ['push', `${registry}/test/img`] });
     /** The reference's image as an Engine reports it, so `push` gets as far as sending its login. */
@@ -306,6 +313,7 @@ describe.skipIf(DOCKER === null)(
       'docker %s asks the helper once, adds no environment name, writes nothing into the sealed folders, and sends the login',
       async (verb, request) => {
         const registry = 'fixture.invalid:5000';
+        const hooks = await hooksFor();
         const seen: { method: string; path: string; auth: string | null }[] = [];
         const socket = join(work, `engine-${verb}.sock`);
         const engineServer = Bun.serve({
@@ -339,7 +347,7 @@ describe.skipIf(DOCKER === null)(
           },
         });
         try {
-          const f = fixture(registry, `unix://${socket}`);
+          const f = fixture(registry, `unix://${socket}`, hooks);
           const answer = await f.service.run('f1', request(registry));
           if (answer.status !== 'ran') throw new Error('did not run');
           // The kernel refuses a helper whose environment holds a name it was not told, and a seal that saw a new name in a
@@ -365,6 +373,38 @@ describe.skipIf(DOCKER === null)(
       },
       60_000,
     );
+  });
+}
+
+againstFakeEngine(
+  'the installed docker CLI against a fake Engine that records the registry login',
+  DOCKER === null,
+  async () => ({}),
+);
+
+/**
+ * The owner's own computer's docker, found through the daemon's lookup of plain `docker` over the REAL kernel binding (a stub
+ * plugin on the kernel's test host hands out its `paths`): the Nix package whose wrapper adds names, and whose plain client sits
+ * beside it. Needs `FY_TEST_NIX_DOCKER=/nix/store/<hash>-docker-29.9.1` (realised by `nix build`); skipped, and said so, without it.
+ */
+againstFakeEngine(
+  'the owner’s Nix docker package, found by the lookup of plain docker, against a fake Engine that records the registry login',
+  OWNER_PACKAGE === undefined,
+  async () => {
+    const pkg = OWNER_PACKAGE as string;
+    const lookup = async () => {
+      const kernel = await realKernelPaths(pkg);
+      return await locateDocker({
+        daemonPath: () => `${pkg}/bin`,
+        which: (name, options) => kernel.which(name, options),
+        stateHomeHolding: path => kernel.stateHomeHolding(path),
+        bindProgram: (path, options) => kernel.bindProgram(path, options),
+      });
+    };
+    const found = await lookup();
+    if (found === undefined || 'refusal' in found) throw new Error(`the lookup answered ${JSON.stringify(found)}`);
+    expect(found.path).toBe(`${pkg}/libexec/docker/docker`);
+    return { program: lookup };
   },
 );
 
@@ -415,3 +455,28 @@ describe.skipIf(!engine)('the installed docker CLI against a reachable Engine an
     }
   }, 120_000);
 });
+
+/** The kernel's real `paths` (its real binding of programs over the real disk), handed out by a stub plugin on the kernel's test host. */
+async function realKernelPaths(pkg: string): Promise<PathsPort> {
+  let paths: PathsPort | undefined;
+  const probe = implementDaemon(
+    definePlugin({
+      id: 'vault',
+      title: 'Paths probe',
+      version: '1.0.0',
+      api: 5,
+      core: true,
+      kinds: [],
+      permissions: { which: true },
+    }),
+    {
+      build: ctx => {
+        paths = ctx.kernel.paths;
+        return {};
+      },
+    },
+  );
+  await testHost({ plugins: [probe], searchPath: `${pkg}/bin`, executables: [`${pkg}/bin/docker`] });
+  if (paths === undefined) throw new Error('the stub plugin was not built');
+  return paths;
+}

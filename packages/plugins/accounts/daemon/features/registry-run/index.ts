@@ -7,7 +7,7 @@ import { stampedProjectOfFerret } from '../../adapters/pending-reads.ts';
 import type { AuditSink } from '../../lib/local-ports.ts';
 import type { JustInTimeGrants } from '../../lib/just-in-time/service.ts';
 import type { SignInRuleService } from '../../lib/sign-in-rules/service.ts';
-import { locateProgram } from './adapters/program.ts';
+import { locateDocker, locateProgram } from './adapters/program.ts';
 import { agentToolDetail } from './lib/audit-detail.ts';
 import { RegistryAuthority } from './lib/authority.ts';
 import { RegistryRunService } from './lib/service.ts';
@@ -49,7 +49,7 @@ export function buildRegistryRun(
       if (core.vault === undefined) throw new Error('no vault');
       return await core.vault.fill(account, 'password', kernel.clock.nowMs());
     },
-    program: async tool => await locateProgram(tool, ports),
+    program: async tool => (tool === 'docker' ? await locateDocker(ports) : await locateProgram(tool, ports)),
     archive: async absolute => await readArchive(kernel.roots, absolute),
     transport: npmTransportGuard,
     folder: async () => await kernel.scratch.open(),
@@ -69,6 +69,7 @@ export function buildRegistryRun(
       },
       channel: async (folder, spec) => await kernel.helperChannel.open(folder as ScratchDirectory, spec),
       enabled: () => core.dockerSignIn(),
+      log: code => kernel.log.warn('accounts: a docker run could not finish closing its helper channel', { code }),
     },
     use: async (ferret, command, boundary) => {
       const result = await ctx.needs.vault.run(command, ferret as FerretId, boundary);

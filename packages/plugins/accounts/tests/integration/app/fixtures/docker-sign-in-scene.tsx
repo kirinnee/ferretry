@@ -13,14 +13,15 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const state = params.get('state') ?? 'off';
 
 let enabled = state === 'on';
+const program = { found: true as const, path: '/usr/bin/docker' };
 const client = {
   call: async (route: string, init?: { body?: { enabled: boolean } }) => {
-    if (route === 'GET /v1/accounts/docker-sign-in') return { enabled, supported: state !== 'mac' };
+    if (route === 'GET /v1/accounts/docker-sign-in') return { enabled, supported: state !== 'mac', program };
     if (route === 'PUT /v1/accounts/docker-sign-in') {
       if (state === 'held' && init?.body?.enabled === true)
         throw Object.assign(new Error('waits for the owner'), { code: 'held_for_owner', status: 409 });
       enabled = init?.body?.enabled === true;
-      return { enabled, supported: state !== 'mac' };
+      return { enabled, supported: state !== 'mac', program };
     }
     throw new Error(`the picture asks nothing of ${route}`);
   },

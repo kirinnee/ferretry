@@ -45,6 +45,8 @@ interface DockerDeps {
   readonly channel: (folder: RunFolder, spec: HelperChannelSpec) => Promise<HelperChannel>;
   /** Docker sign-in as the owner left it, read each time (never cached): anything but `on` makes nothing and refuses. */
   readonly enabled: () => DockerSignInState;
+  /** Where a failure that must not change a run's answer is written, by CODE only (never a path, a name or a value). */
+  readonly log?: (code: 'channel_close_failed') => void;
 }
 
 export interface RegistryRunDeps {
@@ -55,7 +57,8 @@ export interface RegistryRunDeps {
   readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
   readonly authority: Pick<RegistryAuthority, 'acquire'>;
   readonly token: (account: AccountId) => Promise<string>;
-  readonly program: (tool: RegistryTool) => Promise<RegistryProgram | undefined>;
+  /** The program for a tool: found, refused with a sentence (nothing ran, no fallback), or not found. */
+  readonly program: (tool: RegistryTool) => Promise<RegistryProgram | { readonly refusal: string } | undefined>;
   readonly archive: (absolute: string) => Promise<Uint8Array | undefined>;
   readonly transport: (registry: string) => string;
   readonly folder: () => Promise<RunFolder>;
@@ -106,6 +109,7 @@ export class RegistryRunService {
     if (request.tool === 'docker')
       return await this.#runDocker(ferret, request, registry, signIn, label, authorization.lease);
     const program = await this.deps.program('npm');
+    if (program !== undefined && 'refusal' in program) return refused(program.refusal);
     if (program === undefined) return refused('npm was not found in a trusted place on this machine, so nothing ran.');
     const folder = await this.deps.folder();
     let succeeded = false;
@@ -215,6 +219,7 @@ export class RegistryRunService {
   ): Promise<RegistryRunResult> {
     const docker = this.deps.docker as DockerDeps;
     const program = await this.deps.program('docker');
+    if (program !== undefined && 'refusal' in program) return refused(program.refusal);
     if (program === undefined)
       return refused('docker was not found in a trusted place on this machine, so nothing ran.');
     const helper = await docker.helper();
@@ -323,7 +328,9 @@ export class RegistryRunService {
     } catch {
       return refused('The registry use could not be completed. No credential or internal error is returned.');
     } finally {
-      await channel?.close().catch(() => undefined);
+      // A close that rejects (the socket file could not be removed, after every descriptor was closed) never hides or replaces
+      // docker's own result and never skips the folder below: it is written to the log by code.
+      await channel?.close().catch(() => docker.log?.('channel_close_failed'));
       await folder.close().catch(() => undefined);
       await this.deps
         .audit({

@@ -645,7 +645,10 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     'GET /v1/accounts/docker-sign-in':
       defaults === undefined
         ? unavailable('cannot read docker sign-in yet')
-        : owned('see whether docker sign-in is on', async () => defaults.dockerSignInView() satisfies DockerSignInView),
+        : owned(
+            'see whether docker sign-in is on',
+            async () => (await defaults.dockerSignInView()) satisfies DockerSignInView,
+          ),
     'PUT /v1/accounts/docker-sign-in':
       defaults === undefined
         ? unavailable('cannot write docker sign-in yet')

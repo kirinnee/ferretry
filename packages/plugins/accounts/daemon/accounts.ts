@@ -48,6 +48,7 @@ import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
 import { type DockerSignInState, dockerSignInState } from '../contract/docker-sign-in.ts';
+import { dockerProgramView, programPorts } from './features/registry-run/adapters/program.ts';
 import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
@@ -162,6 +163,7 @@ export function buildAccounts(
   const defaults: AccountDefaults = new AccountDefaults({
     inEffect,
     dockerSignIn: dockerSignInNow,
+    dockerProgram: async () => await dockerProgramView(programPorts(kernel)),
     writer: new KernelAccountDefaultsWriter(kernel.config, configDef),
     listing: async () => await logins.accounts.list(),
     archived: async () =>

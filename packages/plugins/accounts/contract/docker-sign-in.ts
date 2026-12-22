@@ -47,7 +47,10 @@ export const DOCKER_SIGN_IN_WORDS = {
   addsSettings: 'Some dockers add settings of their own (the Nix package does). Ferretry gives those no login.',
   /** Added to a run's error text when the kernel refused the helper because docker added settings of its own. */
   refusedAddsSettings:
-    "Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Sign in with docker's own login in a terminal on this machine instead.",
+    "Ferretry gave this docker no login: it adds settings of its own when it starts (the Nix package of docker does). Install your system's docker client package (on Ubuntu: docker.io) and put it first on Ferretry’s path, or sign in with docker's own login in a terminal on this machine.",
+  /** The screen's label for the docker that would run, and what it says when none can. */
+  usedLabel: 'Docker used',
+  noDocker: 'No docker was found in a trusted place on this machine.',
   waiting: 'Waiting for your OK. Confirm it to turn docker sign-in on.',
 } as const;
 
@@ -56,6 +59,11 @@ export const DockerSignInViewSchema = z.strictObject({
   enabled: z.boolean(),
   /** False off Linux: the switch is shown disabled with the Linux-only sentence. */
   supported: z.boolean(),
+  /** Which docker would run, by path, found without starting anything; or why none can. */
+  program: z.discriminatedUnion('found', [
+    z.strictObject({ found: z.literal(true), path: z.string() }),
+    z.strictObject({ found: z.literal(false), why: z.string() }),
+  ]),
 });
 export type DockerSignInView = z.infer<typeof DockerSignInViewSchema>;
 

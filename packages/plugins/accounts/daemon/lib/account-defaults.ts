@@ -144,6 +144,8 @@ export interface AccountDefaultsDeps {
   readonly projects?: () => Promise<readonly ProjectInfo[]>;
   /** Docker sign-in now: `on`, `off`, or `linux-only` (a broken file reads off). */
   readonly dockerSignIn?: () => DockerSignInState;
+  /** Which docker would run, by path, found without starting anything; absent: none is known. */
+  readonly dockerProgram?: () => Promise<DockerSignInView['program']>;
   /** The handles of ARCHIVED accounts (W3-1): they read as Never whatever the file says. Absent: none is archived. */
   readonly archived?: () => Promise<ReadonlySet<AccountId>>;
 }
@@ -191,9 +193,14 @@ export class AccountDefaults {
   }
 
   /** What the screen draws for docker sign-in. */
-  dockerSignInView(): DockerSignInView {
+  async dockerSignInView(): Promise<DockerSignInView> {
     const state = this.deps.dockerSignIn?.() ?? 'off';
-    return { enabled: state === 'on', supported: state !== 'linux-only' };
+    const program = await this.deps.dockerProgram?.().catch(() => undefined);
+    return {
+      enabled: state === 'on',
+      supported: state !== 'linux-only',
+      program: program ?? { found: false, why: DOCKER_SIGN_IN_WORDS.noDocker },
+    };
   }
 
   /**
@@ -203,7 +210,7 @@ export class AccountDefaults {
   async setDockerSignIn(enabled: boolean): Promise<DockerSignInView> {
     if (enabled && this.deps.dockerSignIn?.() === 'linux-only') throw new DockerSignInUnsupported();
     await this.deps.writer.amend(file => ({ ...file, dockerSignIn: enabled }), 'refuse');
-    return this.dockerSignInView();
+    return await this.dockerSignInView();
   }
 
   /** Ends an account's rule with no change to the file: the switch already reads what was asked (a paused rule left behind). */

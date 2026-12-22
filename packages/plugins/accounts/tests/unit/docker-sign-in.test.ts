@@ -91,6 +91,9 @@ describe('the docs say what the screen says', () => {
     expect(gaps).toContain('/proc/<pid>/fd');
     expect(gaps).toContain('adds settings of its own');
     expect(gaps).toContain('The Nix package of docker');
+    expect(gaps).toContain('libexec/docker/docker');
+    expect(gaps).toContain('no fallback');
+    expect(gaps).toContain('docker.io');
     expect(gaps).toContain('sealed memory file');
     expect(gaps).toContain('exact value for every environment name');
     expect(gaps).toContain("channel's read-only descriptor of the bound program");
