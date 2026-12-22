@@ -94,3 +94,20 @@ describe('the header of a ferret somebody started', () => {
     expect(root.querySelector('[data-ferret-started-by]')).toBeNull();
   });
 });
+
+describe('the line on a phone', () => {
+  it('is a short form that can shrink: an arrow and the parent’s title, with the words as its label', async () => {
+    const { StartedBy } = await import('../../../../app/features/header/started-by.tsx');
+    mounted = await mount(
+      <RouterProvider>
+        <StartedBy auto={true} compact={true} href="/d/alpha/ferrets/lead-1/chat" name="Ship the pack graph" />
+      </RouterProvider>,
+    );
+    const line = mounted.container.querySelector('[data-ferret-started-by]');
+    expect(line?.hasAttribute('data-compact')).toBe(true);
+    expect(line?.textContent).toBe('↑Ship the pack graph');
+    const link = mounted.container.querySelector('[data-ferret-started-by-link]');
+    expect(link?.getAttribute('aria-label')).toBe('Auto ferret, started by Ship the pack graph');
+    expect(mounted.container.querySelector('.fy-ferret-startedby__auto')).toBeNull();
+  });
+});

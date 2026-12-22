@@ -31,7 +31,7 @@ const NO_CONTROL = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u;
 const label = (max: number) => z.string().max(max).regex(NO_CONTROL);
 
 /** What a phone is: the worker capability that offers it names the kind, and a worker cannot list a kind it did not offer. */
-export const PHONE_KINDS = ['android', 'ios', 'watchos'] as const satisfies readonly RemoteCapability[];
+export const PHONE_KINDS = ['android', 'ios', 'ipados', 'watchos'] as const satisfies readonly RemoteCapability[];
 export type PhoneKind = (typeof PHONE_KINDS)[number];
 
 /** A phone id is the worker's own handle (an adb serial, a simulator UDID): printable ASCII, no spaces, bounded. */

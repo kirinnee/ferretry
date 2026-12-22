@@ -1506,6 +1506,9 @@ its toggles follow the remote column below — a toggle it may not turn on says 
 Permissive **defaults** settle what an operator's _silence_ meant. They say nothing about damage.
 
 - A document with no `grants` key is a **complete** answer: every axis takes the product default.
+- A `security` block of `gate.yaml` follows the same rule: a field it leaves out takes the product value in the
+  table above (`DEFAULT_SECURITY_SETTINGS`), and a missing block is the six product values. A field that is there but
+  wrong is damage, as below.
 - A document whose `grants` key is **wrong** — an unknown capability, a string where a boolean
   belongs — fails to parse, and the boot refuses rather than falling back to anything.
 - A grant document that becomes unreadable at runtime sets the enforced answer to `undetermined`, and

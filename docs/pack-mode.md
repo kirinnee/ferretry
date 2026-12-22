@@ -50,9 +50,10 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   rest — name, model, state, task, PR, spend and context — but it is not a member of the pack: it is not in `rows`, and the pack's
   totals leave it out. **What a ferret above said is never sent** (no `last`): names, ids, states and figures only. A caller sees an
   ancestor only under the very test that let it ask for the pack (it may touch the ancestor, or the ancestor may touch it); the
-  line is cut at the first ferret it may not see, so it is always one unbroken chain down to the asked ferret. Its spend follows
+  line is cut at the first ferret it may not see, so it is always one unbroken chain down to the asked ferret. Its spend (cost, turns, tokens) follows
   Usage's own per-ferret rule like every member's, so a ferret reading its parent sees the parent's name and state and
-  "Not shown to this device." for the figures. The walk stops at a parent no longer held and at a loop. Absent when there are none.
+  "Not shown to this device." for those; its context fullness is read like every member's context and is shown (a ferret may already
+  read its lead's own pack, context and last report included). The walk stops at a parent no longer held and at a loop. Absent when there are none.
 - **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens
   from "+" and the ferret menu's "Open Pack", never from a fixed tab. It makes the two reads above for the whole pack, never one per
   ferret. In a column of 560 px or more it draws a pannable, zoomable tree, a ledger, "Last reported" and "State changes"; in a

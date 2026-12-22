@@ -415,8 +415,12 @@ export async function readPackTable(
   });
   const [self, ...rest] = built;
   const rows = rest.slice(0, facts.members.length - 1);
-  const ancestors = rest.slice(facts.members.length - 1).map(({ depth: _depth, ...row }, index) => ({
+  // A ferret above names its own parent only when that parent is in the line too: the oldest one the caller may see must not
+  // leak the id of one it may not.
+  const shownAbove = new Set<string>(above.map(ferret => ferret.id));
+  const ancestors = rest.slice(facts.members.length - 1).map(({ depth: _depth, parent, ...row }, index) => ({
     ...row,
+    ...(parent !== undefined && shownAbove.has(parent) ? { parent } : {}),
     above: above.length - index,
   })) as PackAncestorRow[];
   return {

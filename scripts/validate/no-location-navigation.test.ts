@@ -13,6 +13,10 @@ import { join } from 'node:path';
  * listed here, file by file with HOW MANY places and why each is one. A new place, in a listed file too, fails this test
  * until somebody writes why it must be a page load. (A plain `<a href>` to one of our own pages is the shell's in-app link
  * handler's to route, not this test's.)
+ *
+ * WHAT IT DOES NOT SEE (a line count, not a proof): `globalThis.location =`, `document.location =`, a line break after `href =`,
+ * `location.assign.bind(...)`, `open(f(x), '_self')`, `history.go(0)`, and a second place on the SAME line. It also goes red on a
+ * comment that spells `location.assign(`, and it counts places, not reasons: a listed fallback flipped to run WITH a router passes.
  */
 const root = join(import.meta.dir, '../..');
 

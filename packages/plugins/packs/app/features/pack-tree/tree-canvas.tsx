@@ -225,7 +225,7 @@ export function TreeCanvas({
                 onOpen={open}
                 describedBy={node.id === tip && tipped?.last !== undefined ? tipId : undefined}
                 onTip={setTip}
-                root={node.id === here}
+                here={node.id === here}
                 startedBy={startedByName(node.id)}
                 style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}
               />

@@ -32,6 +32,8 @@ interface World {
   live: BudgetSession[];
   republished: number;
   stopped: string[];
+  /** The reason each stop was given, in order: it is what the ferret's cause record says. */
+  reasons: string[];
   failing: Set<string>;
   notices: BudgetNotice[];
   told: string[];
@@ -41,6 +43,8 @@ interface World {
   unreadable?: boolean;
   /** A told record that can be neither read nor written. */
   toldBroken?: boolean;
+  /** How many of the next notices fail to go (Asks refused the raise): each is tried again at the next tick. */
+  notifyFails?: number;
   /** Sessions the Warden moves to another login instead of their being stopped. Absent: no mover is wired. */
   movable?: Set<string>;
   relocated?: string[];
@@ -82,13 +86,18 @@ function serviceOver(
             return true;
           },
         }),
-    stop: async session => {
+    stop: async (session, reason) => {
       if (world.failing.has(session.id)) throw new Error('pane refused to die');
       world.stopped.push(session.id);
+      world.reasons.push(reason);
       world.live = world.live.filter(entry => entry.id !== session.id);
     },
     alternative: async () => 'home',
     notify: async notice => {
+      if ((world.notifyFails ?? 0) > 0) {
+        world.notifyFails = (world.notifyFails ?? 0) - 1;
+        throw new Error('asks refused the raise');
+      }
       world.notices.push(notice);
     },
     told: {
@@ -121,6 +130,7 @@ const freshWorld = (): World => ({
   ],
   republished: 0,
   stopped: [],
+  reasons: [],
   failing: new Set(),
   notices: [],
   told: [],
@@ -224,6 +234,10 @@ describe('BudgetService', () => {
     ledger.spend('2026-10-30T09:00:00Z', 61);
     await service.tick();
     should(world.stopped).eql(['s1', 's2']);
+    // The cause record says WHY: the login's spend cap, naming the login and the limit.
+    should(world.reasons).eql(
+      Array(2).fill('login spend limit: "liftoff" spent $61.00 this day on this machine, past its $60.00 hard limit'),
+    );
     should(world.notices).have.length(1);
     should(world.notices[0]).match({
       login: 'liftoff',
@@ -242,6 +256,29 @@ describe('BudgetService', () => {
     world.live.push({ id: 's4', name: 'late', agent: 'liftoff' });
     await service.tick();
     should(world.stopped).eql(['s1', 's2', 's4']);
+    should(world.notices).have.length(1);
+  });
+
+  it('should still name the ferrets it stopped when the first notice could not go, and tell once it can', async () => {
+    const world = { ...freshWorld(), notifyFails: 1 };
+    const ledger = new Ledger();
+    const service = serviceOver(world, ledger);
+    ledger.spend('2026-10-30T09:00:00Z', 61);
+
+    // The first tick stops both ferrets; its notice is refused, so nothing is told and nothing is recorded as told.
+    await service.tick();
+    should(world.stopped).eql(['s1', 's2']);
+    should(world.notices).have.length(0);
+    should(world.told).eql([]);
+
+    // The next tick finds nothing running, yet the notice still names what was stopped (never "no ferret was running").
+    await service.tick();
+    should(world.notices).have.length(1);
+    should(world.notices[0]?.stopped.map(session => session.name)).eql(['hadi', 'marin']);
+    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+
+    // And once it went, it is not said again.
+    await service.tick();
     should(world.notices).have.length(1);
   });
 
@@ -411,7 +448,9 @@ describe('budgetNoticeText', () => {
   it('should name the spend on this machine, the ferrets stopped and the way forward', () => {
     const text = budgetNoticeText(notice, 'fy', 'Liftoff EC2');
     should(text.ref).equal(budgetNoticeRef(notice));
-    should(text.title).equal('liftoff hit its hard limit');
+    should(text.title).equal('liftoff hit its $60.00 daily spend limit');
+    should([text.limit, text.resets]).eql(['$60.00', 'Sat 00:00 (America/Los_Angeles)']);
+    should(text.body).match(/raise the limit: `fy login budget liftoff --daily-hard <amount>`/u);
     should(text.summary).match(/\$61\.23 today on Liftoff EC2, past its \$60\.00 hard limit/u);
     should(text.body).match(/Stopped, with their turns saved: :hadi, :marin\./u);
     should(text.body).match(/such as home\. Ferretry does not move them for you/u);

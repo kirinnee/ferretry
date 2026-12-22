@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { UnsavedChangesGuard, useReportUnsaved } from '@ferretry/app';
 import { act, type ComponentType } from 'react';
 import { type Mounted, mount } from '../support/dom.ts';
 import { ChatShell as Shell, chatRoutes as routes } from '../support/chat-shell.tsx';
@@ -99,5 +100,39 @@ describe('the clean-up run’s ferret link', () => {
       </Shell>,
     );
     expect(view.container.querySelector('[data-clean-up-ferret]')).toBeNull();
+  });
+});
+
+/** A form on the page that holds typed words: it reports itself unsaved, as the routing card does. */
+function DirtyForm() {
+  useReportUnsaved(true);
+  return <p>typed words</p>;
+}
+
+describe('leaving with unsaved words', () => {
+  it('asks before a helper row leaves, and Stay keeps the page; Leave goes', async () => {
+    view = await mount(
+      <UnsavedChangesGuard>
+        <DirtyForm />
+        {draw()}
+      </UnsavedChangesGuard>,
+    );
+    await settle();
+    await act(async () => {
+      view?.container.querySelector<HTMLElement>('[data-helper-open="f-tobi"]')?.click();
+    });
+    expect(document.body.textContent).toContain('Leave without saving?');
+    expect(window.location.pathname, 'nothing left yet').toBe('/');
+    const press = async (word: string) =>
+      act(async () => {
+        [...document.body.querySelectorAll<HTMLElement>('button')].find(button => button.textContent === word)?.click();
+      });
+    await press('Stay');
+    expect(window.location.pathname).toBe('/');
+    await act(async () => {
+      view?.container.querySelector<HTMLElement>('[data-helper-open="f-tobi"]')?.click();
+    });
+    await press('Leave');
+    expect(window.location.pathname).toBe('/d/laptop/ferrets/f-tobi/chat');
   });
 });

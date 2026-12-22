@@ -347,7 +347,7 @@ export function sinceWords(at: string, nowMs: number): string {
  * A ferret above the asked one as a member the tree can draw. It sits at depth 0 like the asked ferret: how far above it is
  * is its place in the chain, which the tree reads from the chain itself.
  */
-export const aboveMember = (row: PackAncestorRow): PackSelfRow => {
+const aboveMember = (row: PackAncestorRow): PackSelfRow => {
   const { above: _above, ...rest } = row;
   return { ...rest, depth: 0 };
 };

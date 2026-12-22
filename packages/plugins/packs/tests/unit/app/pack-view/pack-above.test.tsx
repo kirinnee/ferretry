@@ -128,7 +128,14 @@ describe('the phone list with ferrets above', () => {
     expect(by('f-ada')).toBeUndefined();
     expect(by('f-bea')).toContain('started by ada');
     expect(by('f-mara')).toContain('started by bea');
-    expect(by('f-mara')).toContain('you are here');
+    const chip = (id: string) => view?.container.querySelector(`[data-pack-row="${id}"] [data-pack-here]`)?.textContent;
+    expect(chip('f-mara')).toBe('You are here');
+    expect(chip('f-bea')).toBeUndefined();
+    // Every row says its turns, tokens and context in plain words, or that they are not shown.
+    const figures = (id: string) =>
+      view?.container.querySelector(`[data-pack-row="${id}"] [data-pack-figures]`)?.textContent;
+    expect(figures('f-mara')).toBe('9 turns · 7.97M in · 70.2k out · context 81% now');
+    expect(figures('f-bea')).toBe('turns not shown · tokens not shown · context not shown');
     expect(by('f-tobi')).toContain('started by mara');
   });
 });
@@ -139,5 +146,22 @@ describe('the tree without ancestors', () => {
     const same = treeWithAbove([], membersOf(mockupPack()));
     expect(same.root).toBe(plain.root);
     expect([...same.nodes.keys()]).toEqual([...plain.nodes.keys()]);
+  });
+});
+
+describe('the list with nothing above', () => {
+  it('still says "You are here" on the asked ferret, and shows each row’s figures', async () => {
+    const members = membersOf(mockupPack());
+    view = await mount(
+      <PhoneList
+        depths={new Map(members.map(member => [member.id, member.depth] as const))}
+        members={members}
+        onOpen={() => {}}
+        onReport={() => {}}
+      />,
+    );
+    expect(view.container.querySelectorAll('[data-pack-here]')).toHaveLength(1);
+    expect(view.container.querySelector('[data-pack-row="f-mara"] [data-pack-here]')).not.toBeNull();
+    expect(view.container.querySelectorAll('[data-pack-figures]')).toHaveLength(5);
   });
 });

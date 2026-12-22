@@ -31,6 +31,7 @@ export const createNamePanel =
       parentId !== undefined && daemon !== undefined && parent.kind === 'ready' ? (
         <StartedBy
           auto={read.ferret.mode === 'auto'}
+          compact={compact}
           href={ferretChatHref(daemon, parentId)}
           name={ferretLabel(parent.ferret)}
         />

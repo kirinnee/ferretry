@@ -77,6 +77,7 @@ async function owner() {
   const deps: FerretRuntimeControlDeps = {
     resolve: async () => FERRET,
     seam: async () => seam,
+    currentHandleOf: () => undefined,
     runtimeSwitchOf: () => claudeRuntimeSwitchFor,
     // The ferret as every surface reads it: on the new model once the confirm is gone, on the old one while it stands.
     view: async () => {

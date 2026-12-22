@@ -6,7 +6,7 @@ import { Cost, ModelName, PrChip, StateDot, StateWord, TaskRef } from './pack-pa
 
 export function NodeCard({
   member,
-  root,
+  here,
   startedBy,
   style,
   onOpen,
@@ -15,7 +15,7 @@ export function NodeCard({
 }: {
   readonly member: PackRow | PackSelfRow;
   /** This is the ferret the pack was opened for: the card says "You are here". */
-  readonly root: boolean;
+  readonly here: boolean;
   /** The name of the ferret that started this one, when the table names it: the card says so in words, not only by its arrow. */
   readonly startedBy?: string | undefined;
   readonly style: CSSProperties;
@@ -30,10 +30,10 @@ export function NodeCard({
   return (
     <button
       aria-describedby={describedBy}
-      aria-label={`${member.name}, ${toneOf(member)}${root ? ', you are here' : ''}${startedBy === undefined ? '' : `, started by ${startedBy}`}. ${figures.turns}, ${figures.tokens}, ${figures.context}. Open its chat`}
+      aria-label={`${member.name}, ${toneOf(member)}${here ? ', you are here' : ''}${startedBy === undefined ? '' : `, started by ${startedBy}`}. ${figures.turns}, ${figures.tokens}, ${figures.context}. Open its chat`}
       className="fy-pk-node"
       data-pack-node={member.id}
-      data-root={root ? '' : undefined}
+      data-here={here ? '' : undefined}
       data-tone={toneOf(member)}
       onBlur={() => onTip(undefined)}
       onClick={() => onOpen(member.id)}
@@ -64,7 +64,7 @@ export function NodeCard({
         <span>{figures.context}</span>
         {startedBy === undefined ? null : <span className="fy-pk-by">started by {startedBy}</span>}
       </span>
-      {root ? (
+      {here ? (
         <span aria-hidden="true" className="fy-pk-here" data-pack-here="">
           You are here
         </span>
