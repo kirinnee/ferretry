@@ -99,8 +99,15 @@ async function clean(page: Page): Promise<void> {
   if (transparencyEmulated.delete(page)) await emulateTransparency(page, 'no-preference');
 }
 
+/**
+ * The look a control read last asked for, per page. A read of many swatches on one page style needs the page switched ONCE; `look()`
+ * forgets it, so a page that anything else restyled is always switched again.
+ */
+export const controlLook = new WeakMap<Page, string>();
+
 /** One style on a palette (its own unless named), in a scheme, with the real motion running; transitions finished. */
 export async function look(page: Page, wanted: Look): Promise<void> {
+  controlLook.delete(page);
   await clean(page);
   await page.emulateMedia({ colorScheme: wanted.mode });
   await page.evaluate(

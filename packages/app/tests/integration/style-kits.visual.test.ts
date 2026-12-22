@@ -30,6 +30,7 @@ import {
   addCss,
   type Cell,
   cellRows,
+  controlLook,
   type Controls,
   type ControlSet,
   differing,
@@ -515,12 +516,25 @@ const controlsOn = async (
   swatch?: { style: string; palette: string; css?: string },
 ): Promise<Controls> => {
   const page = on.cell === undefined ? await desktopPage() : await pageOf(on.cell);
-  await look(page, { style: on.page, palette: on.pagePalette, mode: on.mode });
+  const key = `${on.page}|${on.pagePalette ?? ''}|${on.mode}`;
+  if (controlLook.get(page) === key) {
+    // The same page look as the last read: only the previous mount goes (a swatch is a node this file added).
+    await page.evaluate(() => document.querySelector('#swatch-controls')?.remove());
+  } else {
+    await look(page, { style: on.page, palette: on.pagePalette, mode: on.mode });
+    controlLook.set(page, key);
+  }
   const scope =
     swatch === undefined
       ? await mountPlain(page, set.html, 'swatch-controls')
       : await mountSwatch(page, { ...swatch, mode: on.mode, html: set.html, id: 'swatch-controls' });
-  await settled(page);
+  // A node just mounted has no transition to wait for, but a finite entrance animation (a card's pop) is run to its end before it is read.
+  await page.evaluate(() => {
+    for (const animation of document.getAnimations()) {
+      const end = animation.effect?.getComputedTiming().endTime;
+      if (typeof end === 'number' && Number.isFinite(end)) animation.finish();
+    }
+  });
   return await readControlSet(page, scope, set);
 };
 
@@ -534,8 +548,8 @@ describe('a swatch keeps its own control paint on a page of another style', () =
         controlsOn(GENZ_CONTROLS, { page: pageStyle, mode }, { style: swatch, palette: 'studio', css: HOLDER });
       const own: Record<string, Controls> = {};
       for (const swatch of ['studio', 'genz', 'antiposh']) own[swatch] = await read(swatch, swatch);
-      for (const swatch of ['studio', 'genz', 'antiposh'] as const)
-        for (const pageStyle of ['studio', 'genz', 'antiposh'] as const) {
+      for (const pageStyle of ['studio', 'genz', 'antiposh'] as const)
+        for (const swatch of ['studio', 'genz', 'antiposh'] as const) {
           if (pageStyle === swatch) continue;
           const got = await read(pageStyle, swatch);
           const drifted = differing(own[swatch] as Controls, got);
