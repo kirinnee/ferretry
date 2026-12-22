@@ -26,8 +26,6 @@
     "@ferretry/core-vault": "workspace:*",
     "@ferretry/plugin-browsers": "workspace:*",
     "@ferretry/plugin-feed": "workspace:*",
-    "@ferretry/plugin-tools": "workspace:*",
-    "@ferretry/plugin-agenda": "workspace:*",
     "@ferretry/app": "workspace:*",
     "react": "^19.0.0",
     "lucide-react": "^0.468.0"

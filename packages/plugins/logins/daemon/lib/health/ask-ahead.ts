@@ -30,9 +30,15 @@ import {
   signInProblemKey,
 } from '@ferretry/core-asks/contract/v2';
 import type { Clock } from '@ferretry/kernel/contract';
-import { instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds } from '@ferretry/std';
+import { ReminderOutcomeSchema } from '../../../contract/index.ts';
 import type { ExpiringLogin, RenewalGroup } from './health.ts';
 import { type AskItem, askWords, buzzKey, planAsk } from './ask-ahead-plan.ts';
+
+/** The reminder sender is given this long to answer; a pass never waits longer for it. */
+export const REMINDER_DEADLINE_MS = 10_000;
+/** What a warning calls the reminder sender: never what it answered. */
+const SENDER = 'agenda';
 
 /** The one Request's problem key: one per machine, whatever the number of sign-ins it lists. */
 export const ASK_AHEAD_PROBLEM = signInProblemKey('renewals', 'machine');
@@ -101,7 +107,10 @@ export interface AskAheadFlows {
 
 export interface AskAheadPorts {
   readonly daemonId: string;
-  /** The real notification path; called only after Asks permits this Request's reminder. */
+  /**
+   * The reminder sender's path (the slot Agenda fills); called only after Asks permits this Request's reminder. It may answer
+   * anything, hang or throw: the group bounds it, reads the answer strictly and says what went wrong by name only.
+   */
   readonly push: (ref: AskRef) => Promise<unknown>;
   readonly asks: () => AskAheadAsks | undefined;
   /** Agent logins that need a person, with their expiry. */
@@ -111,7 +120,7 @@ export interface AskAheadPorts {
   /** Tools that need a person (a cache read). */
   readonly tools: () => readonly AskItem[];
   readonly flows: () => AskAheadFlows | undefined;
-  readonly clock: Pick<Clock, 'nowMs'>;
+  readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   /** Names only. */
   warn(message: string, fields?: Record<string, string | number>): void;
 }
@@ -183,11 +192,36 @@ export class AskAhead implements RenewalGroup {
     await asks
       .requestPush(open.ref)
       .then(async verdict => {
-        if (verdict.push) await this.ports.push(open.ref);
+        if (verdict.push) await this.#remind(open.ref);
       })
       .catch(() => {
         this.#warnOnce('push', 'the Request’s push could not be asked for');
       });
+  }
+
+  /** One reminder, within its deadline; a late, wrong-shaped or thrown answer is named (never shown) and costs nothing else. */
+  async #remind(ref: AskRef): Promise<void> {
+    let cancel: () => void = () => undefined;
+    const late = new Promise<'late'>(resolve => {
+      cancel = this.ports.clock.after(milliseconds(REMINDER_DEADLINE_MS), () => resolve('late'));
+    });
+    const sending = (async () => await this.ports.push(ref))();
+    // A sender that settles after its deadline must not become an unhandled rejection.
+    sending.catch(() => undefined);
+    try {
+      const answer = await Promise.race([sending, late]);
+      if (answer === 'late') {
+        this.#warnOnce('push-late', 'the reminder sender did not answer in time', { source: SENDER });
+        return;
+      }
+      // No sender in the slot answers nothing; anything else must be the yes or no it owes.
+      if (answer !== undefined && !ReminderOutcomeSchema.safeParse(answer).success)
+        this.#warnOnce('push-shape', 'the reminder sender answered something Logins does not accept', {
+          source: SENDER,
+        });
+    } finally {
+      cancel();
+    }
   }
 
   async #agentItems(): Promise<readonly AskItem[]> {

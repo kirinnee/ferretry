@@ -1,9 +1,13 @@
-import type { HarnessLoginFlow, LoginId } from '../../contract/index.ts';
+import {
+  LoginsRequestReminders,
+  LoginsToolRenewals,
+  type HarnessLoginFlow,
+  type LoginId,
+} from '../../contract/index.ts';
 import { StateLoginHealth } from '../adapters/credentials/state-login-health.ts';
 import { AskAhead, type AskAheadFlows, askAheadAsks, type FlowSeen } from '../lib/health/ask-ahead.ts';
 import { registerHealth } from '../lib/health/index.ts';
 import { ToolRenewals } from '../lib/health/tools.ts';
-import { REQUEST_PUSH_TITLE, REQUEST_PUSH_BODY } from '@ferretry/core-asks/contract/v2';
 import { type LoginsFeature, built } from './types.ts';
 
 /** A flow's state, as far as keeping it ready needs it. */
@@ -24,18 +28,23 @@ export default {
   register: f => {
     const credentials = built(f.late.credentials, 'credentials service');
     const tools = new ToolRenewals({
-      tools: () => f.uses.tools.current(),
+      // Looked up on every pass: with nothing in the slot (no Tools) there is no tool to renew.
+      tools: () => {
+        const source = f.hooks.provider(LoginsToolRenewals, 'tools');
+        return source === 'unavailable' ? undefined : source;
+      },
       clock: f.kernel.clock,
       warn: (message, fields) => f.kernel.log.warn(message, fields),
     });
     const askAhead = new AskAhead({
       daemonId: f.kernel.identity.daemonId,
-      push: async ref =>
-        await f.uses.agenda.current()?.buzz(`signin:renewals:${ref}`, 'deadline', {
-          title: REQUEST_PUSH_TITLE,
-          body: REQUEST_PUSH_BODY,
-          request: ref,
-        }),
+      // The reminder is the sender's (Agenda fills the slot), looked up when one is due: none there, none sent.
+      push: async ref => {
+        const sender = f.hooks.provider(LoginsRequestReminders, 'agenda');
+        return sender === 'unavailable'
+          ? undefined
+          : await sender.remind({ key: `signin:renewals:${ref}`, request: ref });
+      },
       asks: () => askAheadAsks(f.uses.asks.current()),
       agent: async () => await built(f.late.health, 'health job').health.needsYouSoon(),
       labelOf: async id => (await credentials.list()).logins.find(login => login.id === id)?.label,

@@ -14,6 +14,7 @@ import {
   askAheadAsks,
   ASK_AHEAD_PROBLEM,
   type FlowSeen,
+  REMINDER_DEADLINE_MS,
 } from '../../../daemon/lib/health/ask-ahead.ts';
 import {
   ASK_AHEAD_MS,
@@ -123,6 +124,8 @@ interface Fake {
     durable: string[];
     pushAllowed: boolean;
     failPending: boolean;
+    /** What the reminder sender does: answers yes, no or nothing (no sender), answers the wrong thing, throws or never answers. */
+    sender: 'sent' | 'already' | 'none' | 'wrong' | 'throw' | 'hang';
   };
   pass(): Promise<void>;
 }
@@ -148,6 +151,7 @@ function fake(): Fake {
     durable: [] as string[],
     pushAllowed: true,
     failPending: false,
+    sender: 'sent' as 'sent' | 'already' | 'none' | 'wrong' | 'throw' | 'hang',
   };
   let nextAsk = 1;
   let nextFlow = 1;
@@ -192,6 +196,20 @@ function fake(): Fake {
     daemonId: 'machine',
     push: async ref => {
       delivered.push(ref);
+      switch (state.sender) {
+        case 'already':
+          return false;
+        case 'none':
+          return undefined;
+        case 'wrong':
+          return { token: 'sk-ant-THE-SENDERS-ANSWER' };
+        case 'throw':
+          throw new Error('sk-ant-THE-SENDERS-ERROR');
+        case 'hang':
+          return await new Promise<never>(() => undefined);
+        default:
+          return true;
+      }
     },
     asks: () => (state.asks ? asks : undefined),
     agent: async () => logins,
@@ -655,5 +673,67 @@ describe('askAheadAsks', () => {
     await asks?.endRequest('A1' as never, 'resolved', { requestId: 'r' });
     await asks?.requestPush('A1' as never);
     should(seen).eql(['raise', 'end', 'push']);
+  });
+});
+
+describe('AskAhead: the reminder sender is bounded and read strictly', () => {
+  const tick = async (): Promise<void> => {
+    for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  };
+  const due = (): Fake => {
+    const f = fake();
+    f.logins.push(expiring('a', 9 * MIN));
+    return f;
+  };
+  const said = (f: Fake, part: string) => f.warns.filter(warn => warn.includes(part));
+
+  it('a yes, a no (this key was already sent) and no sender at all are all quiet', async () => {
+    for (const sender of ['sent', 'already', 'none'] as const) {
+      const f = due();
+      f.state.sender = sender;
+      await f.pass();
+      should(f.delivered).have.length(1);
+      should(f.warns).eql([]);
+    }
+  });
+
+  it('a sender that never answers costs the pass its deadline and nothing more, and is named once', async () => {
+    const f = due();
+    f.state.sender = 'hang';
+    let done = false;
+    const pass = f.pass().then(() => {
+      done = true;
+    });
+    await tick();
+    should(done).be.false();
+    await f.clock.advance(REMINDER_DEADLINE_MS);
+    await tick();
+    should(done).be.true();
+    await pass;
+    should(said(f, 'did not answer in time')).have.length(1);
+    should(said(f, 'did not answer in time')[0]).containEql('"source":"agenda"');
+    // the Request itself was raised and the group is still usable
+    should(f.raised).have.length(1);
+    await f.pass();
+    should(said(f, 'did not answer in time')).have.length(1);
+  });
+
+  it('a sender that answers anything but a yes or a no is named once and its answer is never said', async () => {
+    const f = due();
+    f.state.sender = 'wrong';
+    await f.pass();
+    await f.pass();
+    should(said(f, 'answered something Logins does not accept')).have.length(1);
+    should(said(f, 'answered something')[0]).containEql('"source":"agenda"');
+    should(f.warns.join('\n')).not.containEql('sk-ant');
+  });
+
+  it('a sender that throws is said as before, once, and never with what it threw', async () => {
+    const f = due();
+    f.state.sender = 'throw';
+    await f.pass();
+    should(said(f, 'push could not be asked for')).have.length(1);
+    should(f.warns.join('\n')).not.containEql('sk-ant');
+    should(f.raised).have.length(1);
   });
 });

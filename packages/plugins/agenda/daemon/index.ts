@@ -4,10 +4,13 @@ import {
   askBuzzPath,
   buzzBody,
   buzzTitle,
+  REQUEST_PUSH_BODY,
+  REQUEST_PUSH_TITLE,
   requestBuzzWords,
 } from '@ferretry/core-asks/contract/v2';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import { RequestReminderSchema } from '@ferretry/plugin-logins/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   AGENDA_CONFIG,
@@ -301,6 +304,14 @@ export default implementDaemon(manifest, {
       hooks: {
         // The composer's `^` menu (reference.catalog): the ferret's open asks. Asked only while Conversation is on.
         [REFERENCE_MENU_HOOK]: new AgendaReferenceMenu(asks),
+        // Logins' asking ahead (W1-21): ONE reminder about an open Request, through the same notification path as any other buzz. What
+        // arrives is checked here; the owner's phone reads the generic Request notice, never a login's name or a time.
+        'logins.request-reminders:agenda': {
+          remind: async (reminder: unknown) => {
+            const { key, request } = RequestReminderSchema.parse(reminder);
+            return await api.buzz(key, 'deadline', { title: REQUEST_PUSH_TITLE, body: REQUEST_PUSH_BODY, request });
+          },
+        },
         // The session archive (Ferrets): whether a ferret's own board holds an open item. Off until the owner names an
         // age; a board that cannot be read keeps that ferret live.
         'session.archive-keeps': () => [{ id: 'agenda', item: agendaArchiveKeeps(asks) }],
