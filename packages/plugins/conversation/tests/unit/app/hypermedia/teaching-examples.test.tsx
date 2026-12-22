@@ -5,13 +5,12 @@
  * (Durian's `chart`, the `codewalk`) is never taught.
  *
  * The guide is read the way the binary ships it (`RENDER_GUIDE_SECTION`); `guide-drift.test.ts` pins that to the doc.
- * Drawn for real in happy-dom over the fake reference surface; the animation engine is a lazy chunk, so it is loaded first.
+ * Drawn for real in happy-dom over the fake reference surface. Held animation examples retain their source fallback.
  */
 import { describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
-import { loadedAnimationEngine } from './fresh-animation-engine.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 import { checkMessage } from '../../../../cli/reading/check.ts';
@@ -139,10 +138,7 @@ describe('every example of the guide passes `fy render check` and draws', () => 
     });
 
     it(`${label}: is read as the part it teaches, with no problem and no error block`, async () => {
-      expect((await loadedAnimationEngine()).animationEngineReady()).toBe(true);
-      // The parser is asked as a page that HAS the scene compiler would ask it; the product's own reader (the Durian worker)
-      // has none, so the next test is what the page draws for an animation (r12 H11).
-      const read = readMessage(messageOf(example), 'teach-', false, true);
+      const read = readMessage(messageOf(example), 'teach-');
       if (read === null) throw new Error('a teaching example is over the message cap');
       const { doc } = read;
       expect(doc.problems).toEqual([]);
@@ -155,7 +151,6 @@ describe('every example of the guide passes `fy render check` and draws', () => 
     });
 
     it(`${label}: draws in the app, not as source and not as an error`, async () => {
-      await loadedAnimationEngine();
       const { container, unmount } = await draw(messageOf(example));
       expect(container.querySelector('.dh-doc')).not.toBeNull();
       expect(container.querySelector('.dh-error, [data-dh-missing]')).toBeNull();

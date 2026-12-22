@@ -2,7 +2,7 @@ import { afterEach } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle } from '@ferretry/kernel/contract';
-import { diskPaths, diskSessionsRoot, type MemoryStateFolder } from '@ferretry/kernel/testing';
+import { diskSessionsRoot, type MemoryStateFolder } from '@ferretry/kernel/testing';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   PERSON_ORIGIN,
@@ -121,7 +121,6 @@ export async function world(
     storage,
     clock: { now: () => NOW },
     sleep: async () => undefined,
-    paths: diskPaths(),
     fleet: () =>
       registry
         .list()

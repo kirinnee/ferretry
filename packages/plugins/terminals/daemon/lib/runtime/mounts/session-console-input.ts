@@ -1,23 +1,12 @@
-import { ApiError, type ApiResponse, type CallContext, jsonResponse } from '@ferretry/kernel/contract';
-import { parseBody } from '../../api/body.ts';
-import { SessionConsoleInputRequestSchema, type SessionConsoleInputResult } from '../../protocol/session-processes.ts';
-import { SessionAttachError } from '../../session/attach/index.ts';
-import { SessionConsoleError } from '../../session/console/index.ts';
-import { type FerretDirectory, paneFerret, pathFerret } from './ferret-path.ts';
-import { ATTACH_REFUSALS } from './session-attach.ts';
+import { serveEndpoints } from '@ferretry/kernel/manifest';
+import { TerminalsEndpoints } from '../../../../contract/index.ts';
+import { type FerretDirectory, paneFerret } from './ferret-path.ts';
+import { restate } from './refusals.ts';
+import { rowsOf } from './rows.ts';
 
 /** Typing into one ferret's own pane; the pane is proved the way an attach proves it. */
 export interface SessionConsoleSubsystem {
   write(sessionId: string, bytes: Uint8Array): Promise<number>;
-}
-
-function refuse(error: unknown): never {
-  if (error instanceof SessionAttachError) {
-    const refusal = ATTACH_REFUSALS[error.failure];
-    throw new ApiError(refusal.status, error.message, refusal.code);
-  }
-  if (error instanceof SessionConsoleError) throw new ApiError(409, error.message, 'console_input_failed');
-  throw error;
 }
 
 /**
@@ -28,16 +17,15 @@ function refuse(error: unknown): never {
  * is a byte count. Audited as `terminal.input` (`detail.mode: 'console'`) by the descriptor, folded per window, and
  * never with what was typed (G30).
  */
-export function consoleInputHandler(
-  pane: SessionConsoleSubsystem,
-  ferrets: FerretDirectory,
-): (call: CallContext) => Promise<ApiResponse> {
-  return async call => {
-    const id = pathFerret(call);
-    const request = await parseBody(call.request, SessionConsoleInputRequestSchema);
-    await paneFerret(ferrets, id);
-    const written = await pane.write(id, new TextEncoder().encode(request.data)).catch(refuse);
-    const response: SessionConsoleInputResult = { written };
-    return jsonResponse(response);
-  };
+export function consoleInputRoutes(pane: SessionConsoleSubsystem, ferrets: FerretDirectory) {
+  return serveEndpoints(
+    rowsOf(TerminalsEndpoints, 'consoleInput'),
+    {
+      consoleInput: async ({ params, body }) => {
+        await paneFerret(ferrets, params.ferretId);
+        return { written: await pane.write(params.ferretId, new TextEncoder().encode(body.data)) };
+      },
+    },
+    restate,
+  );
 }

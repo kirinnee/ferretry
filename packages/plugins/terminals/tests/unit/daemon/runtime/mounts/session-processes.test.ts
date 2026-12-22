@@ -8,17 +8,14 @@ import {
   SessionProcessOutputSchema,
   type SessionProcessStopResult,
   SessionProcessStopResultSchema,
-} from '../../../../../daemon/lib/protocol/session-processes.ts';
-import {
-  processHandlers,
-  type SessionProcessSubsystem,
-} from '../../../../../daemon/lib/runtime/mounts/session-processes.ts';
+} from '../../../../../contract/index.ts';
+import type { SessionProcessSubsystem } from '../../../../../daemon/lib/runtime/mounts/session-processes.ts';
 import { SessionAttachError, type SessionAttachFailure } from '../../../../../daemon/lib/session/attach/index.ts';
 import {
   SessionProcessError,
   type SessionProcessFailure,
 } from '../../../../../daemon/lib/session/processes/service.ts';
-import { type Answer, answer, type CallInit, ferretDirectory } from './processes-support.ts';
+import { type Answer, answer, type CallInit, ferretDirectory, processHandlers } from './processes-support.ts';
 
 /**
  * THE PROCESSES TAB'S THREE ROUTES, with only the processes subsystem replaced.
@@ -212,9 +209,9 @@ describe('the ferret processes routes', () => {
 
     // Assert — the ferret id is checked first, so a bad process id behind it is not what is reported.
     should(responses.map(response => [response.status, response.code])).deepEqual([
-      [400, 'invalid_session_id'],
-      [400, 'invalid_session_id'],
-      [400, 'invalid_session_id'],
+      [400, 'invalid_ferret_id'],
+      [400, 'invalid_ferret_id'],
+      [400, 'invalid_ferret_id'],
     ]);
     should(processes.calls).deepEqual([]);
   });

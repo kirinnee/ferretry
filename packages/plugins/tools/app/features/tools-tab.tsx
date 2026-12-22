@@ -3,13 +3,14 @@
  * Nix list. The page installs nothing and approves nothing: it sends one fixed message to the ferret the person picks, that
  * ferret raises the ordinary `fy tool need` request, and the request is answered on the ask itself, which the page links to.
  */
-import { daemonHomeHref, SettingGroup, useOptionalRouter } from '@ferretry/app';
+import { daemonHomeHref, SettingGroup, useAction, useOptionalRouter } from '@ferretry/app';
+import { endpointsClient } from '@ferretry/kernel/manifest';
 import { newFerretHandoff } from '@ferretry/core-ferrets/contract';
 import { Badge, Button, ConfirmToSee, ExternalLink, RouteLink, SelectBox, Spinner } from '@ferretry/app/ui';
 import { Search } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import type { ToolNeedRow, ToolSearchAnswer } from '../../contract/index.ts';
-import { reasonOf, searchPackages, sendToFerret, type ToolsClient, type ToolsProject } from '../lib/tools-api.ts';
+import { ToolsEndpoints, type ToolNeedRow, type ToolSearchAnswer } from '../../contract/index.ts';
+import { reasonOf, sendToFerret, type ToolsClient, type ToolsProject } from '../lib/tools-api.ts';
 import {
   type Ask,
   askForEntry,
@@ -50,9 +51,12 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
   const [chosenFerret, setFerret] = useState('');
   const [sent, setSent] = useState<readonly Sent[]>([]);
   const [words, setWords] = useState('');
-  const [searching, setSearching] = useState(false);
   const [answer, setAnswer] = useState<ToolSearchAnswer>();
-  const [searchError, setSearchError] = useState<string>();
+  const searchRequest = useAction(async (wanted: string) => {
+    setAnswer(await endpointsClient(ToolsEndpoints, client).search({ query: { q: wanted } }));
+  });
+  const searching = searchRequest.busy;
+  const searchError = searchRequest.error === undefined ? undefined : reasonOf(searchRequest.error);
   const picker = useRef<HTMLDivElement>(null);
 
   // What has been seen is forgotten for good, so it cannot come back once the request is answered.
@@ -212,15 +216,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
     event.preventDefault();
     const wanted = words.trim();
     if (wanted === '' || searching) return;
-    setSearching(true);
-    setSearchError(undefined);
-    try {
-      setAnswer(await searchPackages(client, wanted));
-    } catch (reason) {
-      setSearchError(reasonOf(reason));
-    } finally {
-      setSearching(false);
-    }
+    await searchRequest.run(wanted);
   };
 
   return (

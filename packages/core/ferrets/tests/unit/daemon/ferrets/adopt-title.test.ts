@@ -29,7 +29,7 @@ test('an auto title is replaced by a better one, and the same one is kept', asyn
   expect((await f.service.get(f.id))?.title).toBe('A Better Title');
 });
 
-test("an owner's title is never replaced, whatever source stored it", async () => {
+test("an owner's title is never replaced", async () => {
   const f = fixture();
   const renamed = await f.service.rename(f.id, { title: 'Mine' });
   expect(renamed.ok).toBe(true);
@@ -38,10 +38,6 @@ test("an owner's title is never replaced, whatever source stored it", async () =
   const summary = await f.service.get(f.id);
   expect(summary?.title).toBe('Mine');
   expect(summary?.titleSource).toBe('owner');
-  // A title stored before `titleSource` existed is the owner's too.
-  f.registry.putDetails(f.id, { title: 'Old' });
-  expect(await f.service.adoptTitle(f.id, 'Auto Title')).toBe('kept');
-  expect((await f.service.get(f.id))?.titleSource).toBe('owner');
 });
 
 test('a rename after an auto title makes it the owner’s; an emptied title clears it', async () => {

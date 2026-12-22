@@ -3,8 +3,9 @@
  * off, and — one tap away — each hook, variable, command and rule IN FULL, what changed since the last approval, and the
  * approve button. Nothing here is a second gate: the daemon refused the start and approves only the digest the person saw.
  */
-import { Button, cn, type PlainFailure, plainFailure, useContextRead } from '@ferretry/app/ui';
-import { useCallback, useState } from 'react';
+import { useRead } from '@ferretry/app';
+import { Button, cn, type PlainFailure, plainFailure } from '@ferretry/app/ui';
+import { useState } from 'react';
 import {
   REPO_FILES_CONTENT_BOUNDARY,
   type RepoFileEntry,
@@ -78,12 +79,11 @@ export function RepoFilesBanner({
   machineName = 'This machine',
   onApproved,
 }: RepoFilesBannerProps) {
-  const loader = useCallback(
-    async (_signal: AbortSignal, press: Parameters<typeof readRepoFiles>[2]) =>
-      await readRepoFiles(client, ferretId, press),
-    [client, ferretId],
-  );
-  const { load, refresh } = useContextRead(loader, true);
+  const {
+    value: read,
+    error: unread,
+    refresh,
+  } = useRead(call => readRepoFiles(client, ferretId, call), [client, ferretId]);
   const [open, setOpen] = useState(false);
   const [writing, setWriting] = useState(false);
   const [failure, setFailure] = useState<PlainFailure | undefined>(undefined);
@@ -96,8 +96,7 @@ export function RepoFilesBanner({
       </p>
     );
   // Nothing to decide, or not read yet: the panel draws no banner (a failed read is the servers list's to report).
-  if (load.kind !== 'ready' || !repoFilesNeedsYou(load.value)) return null;
-  const read = load.value;
+  if (unread !== undefined || read === undefined || !repoFilesNeedsYou(read)) return null;
   const approve = async (): Promise<void> => {
     if (read.digest === undefined) return;
     setWriting(true);
@@ -114,7 +113,7 @@ export function RepoFilesBanner({
           'approve these files',
         ),
       );
-      refresh();
+      void refresh();
     } finally {
       setWriting(false);
     }

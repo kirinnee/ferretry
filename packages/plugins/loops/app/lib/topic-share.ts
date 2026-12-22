@@ -20,6 +20,7 @@ const TOPIC_WATCH_REFRESH_MS = 30_000;
 
 const READING: TopicWatchesState = { kind: 'reading' };
 
+/** Stays a store, not `useRead`: two panels (Watches, Log) join ONE read per topic, and it re-reads when the window regains focus. */
 class SharedWatchRead {
   state: TopicWatchesState = READING;
   private readonly listeners = new Set<() => void>();

@@ -917,6 +917,7 @@ describe('the helper’s ask, from the pushed ref to the daemon and back', () =>
     expect(seen).toEqual([[undefined, { ...PUSH, ...change }]]);
     expect((await routes['POST /v1/git-accounts/ssh/check'](call(JSON.stringify(PUSH)))).status).toBe(200);
     expect((await routes['POST /v1/git-accounts/ssh/pushed'](call(JSON.stringify(PUSH)))).status).toBe(200);
-    for (const bad of ['{', JSON.stringify(PUSH)]) await expect(ask(call(bad))).rejects.toThrow('the SSH check needs');
+    await expect(ask(call('{'))).rejects.toThrow('not valid JSON');
+    await expect(ask(call(JSON.stringify(PUSH)))).rejects.toThrow('is invalid');
   });
 });

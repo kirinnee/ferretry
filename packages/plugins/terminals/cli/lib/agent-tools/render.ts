@@ -1,4 +1,4 @@
-import type { SurfaceControlView } from '../protocol/surface-control.ts';
+import type { SurfaceControlView } from '../../../contract/index.ts';
 import type { ToolReport } from './client.ts';
 
 /** A terminal as a reader writes it. */

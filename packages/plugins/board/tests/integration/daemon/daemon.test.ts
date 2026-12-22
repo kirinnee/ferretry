@@ -85,12 +85,12 @@ describe('board daemon half', () => {
     expect(refused.status).toBe(400);
   });
 
-  test('the task_progress tool writes the parts it names and keeps the rest; card_progress is its old name, on the same handler', async () => {
+  test('the task_progress tool writes the parts it names and keeps the rest', async () => {
     const { host } = await boot();
     const made = await makeTask(host, { assignee: 'f1' });
     const id = made.id;
     const first = await host.tool('task_progress', { task: id, now: 'writing it', next: 'test it' });
-    const second = await host.tool('card_progress', { card: id, doneSoFar: 'wrote it' });
+    const second = await host.tool('task_progress', { task: id, doneSoFar: 'wrote it' });
     expect(first.isError).not.toBe(true);
     expect(second.isError).not.toBe(true);
     expect(first.text).toBe(`${id} progress written`);
@@ -100,24 +100,6 @@ describe('board daemon half', () => {
     ).toEqual({ now: 'writing it', doneSoFar: 'wrote it', next: 'test it' });
     const neither = await host.tool('task_progress', { now: 'no id' });
     expect(neither.isError).toBe(true);
-  });
-
-  test('the card_progress tool writes the parts it names and keeps the rest', async () => {
-    const { host } = await boot();
-    const made = await makeTask(host, { assignee: 'f1' });
-    const id = made.id;
-    const first = await host.tool('card_progress', { card: id, now: 'writing it', next: 'test it' });
-    const second = await host.tool('card_progress', { card: id, doneSoFar: 'wrote it' });
-    expect(first.isError).not.toBe(true);
-    expect(second.isError).not.toBe(true);
-    const read = await host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') });
-    expect(
-      read.json<{ task: { progress?: { now: string; doneSoFar: string; next: string } } }>().task.progress,
-    ).toEqual({
-      now: 'writing it',
-      doneSoFar: 'wrote it',
-      next: 'test it',
-    });
   });
 
   test('a board is off until the owner switches it, and only the owner switches it', async () => {

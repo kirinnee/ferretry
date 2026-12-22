@@ -152,7 +152,7 @@ describe('the subtree table', () => {
     expect(a).toMatchObject({ id: 'a', model: 'default', task: { ref: '&F7', lane: 'Implement' }, pr });
     expect(a?.last).toBeUndefined();
     expect(b?.task).toBeUndefined();
-    expect(b?.card).toBeUndefined();
+    expect(b).not.toHaveProperty('card');
     expect(b?.pr).toBeUndefined();
   });
 
@@ -172,7 +172,7 @@ describe('the subtree table', () => {
     const [a, b] = view?.rows ?? [];
     expect(a?.task).toEqual({ ref: '&F7', lane: 'Implement' });
     expect(b?.task).toEqual({ ref: '&F8' });
-    expect(a?.card).toBeUndefined();
+    expect(a).not.toHaveProperty('card');
   });
 
   it('should show the model each ferret is actually running: observed over requested, and an observed one for a default launch', async () => {
