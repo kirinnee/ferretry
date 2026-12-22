@@ -4,7 +4,7 @@ import type { FerretId, StartFailure } from '../../../contract/index.ts';
 import { type LeftLine, type StartLine, waitingForWords } from './start-line.ts';
 
 /** What a release answers the tick: who left the line, and how its start went. */
-export interface Released {
+interface Released {
   readonly left: LeftLine;
   readonly result: Result<FerretId, StartFailure>;
 }
@@ -43,7 +43,7 @@ export interface StartQueueTickPorts {
 }
 
 /** `6 min`, or `under a minute`. Pure. */
-export function waitedWords(left: LeftLine, nowMs: number): string {
+function waitedWords(left: LeftLine, nowMs: number): string {
   const minutes = Math.max(0, Math.round((nowMs - Date.parse(left.since)) / 60_000));
   return minutes < 1 ? 'under a minute' : `${String(minutes)} min`;
 }
