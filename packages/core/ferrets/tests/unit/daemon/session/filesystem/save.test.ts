@@ -133,6 +133,21 @@ describe('SessionFilesystem.saveFile', () => {
     should(writer.calls).eql([]);
   });
 
+  it('should refuse a name that cannot be walked at the last look (gone, or a link now), and write nothing', async () => {
+    const tree = treeOf(['a.txt', textFile(OLD)]);
+    const { filesystem, writer } = saver(tree);
+    const hooks = hooksOf(false, {
+      afterEarlyLook: async () => {
+        tree.set('a.txt', { type: 'file', error: new FsError('not_a_file', 'a link now') });
+      },
+    });
+    const error = await refusal(SaveRefusal, async () => {
+      await filesystem.saveFile(CWD, 'a.txt', { content: 'mine', version: sha(OLD) }, hooks);
+    });
+    should(error.code).eql('changed');
+    should(writer.calls).eql([]);
+  });
+
   it('should refuse a file that holds a vault value before saying anything about versions', async () => {
     const { filesystem, writer } = saver(treeOf(['a.txt', textFile(OLD)]));
     const error = await refusal(SaveRefusal, async () => {
