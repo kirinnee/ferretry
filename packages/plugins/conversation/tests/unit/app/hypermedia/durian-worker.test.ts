@@ -26,7 +26,7 @@ import { mustRead } from './must-read.ts';
 
 const FENCE = '`'.repeat(3);
 /** Durian's parser, as `readMessage` takes it: the one thing a test replaces. */
-type Parser = NonNullable<Parameters<typeof readMessage>[4]>;
+type Parser = NonNullable<Parameters<typeof readMessage>[3]>;
 const request = (source: string, patch: Partial<ReadRequest> = {}): ReadRequest => ({
   kind: 'read',
   id: 7,

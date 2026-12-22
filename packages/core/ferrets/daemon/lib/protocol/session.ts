@@ -674,7 +674,7 @@ export const SignalSessionRequestSchema = z.discriminatedUnion('kind', [
 export type SignalSessionRequest = z.infer<typeof SignalSessionRequestSchema>;
 
 /** The name an interactive session carries until it has a card or a first message to be titled from. */
-export const INTERACTIVE_PLACEHOLDER_NAME = 'interactive';
+const INTERACTIVE_PLACEHOLDER_NAME = 'interactive';
 
 /** Whether a session name is only the placeholder — it says the mode, not the work, so no surface may print it. */
 export const isPlaceholderSessionName = (name: string): boolean =>

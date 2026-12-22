@@ -7,7 +7,6 @@ import type { Log, LogFields, StatePort } from '@ferretry/kernel/contract';
 import { state as hostState } from '@ferretry/kernel/host';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { FerretHistoryFiles, FerretIndexFile, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
-import type { SessionConfig } from '../../../daemon/lib/protocol/session.ts';
 import { ListedSessionIndex } from '../../../daemon/adapters/storage/listed-session-index.ts';
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
 import { StateSqliteIndex } from '../../../daemon/adapters/storage/sqlite-index.ts';
@@ -160,36 +159,6 @@ export function sessionConfig(id: string, fields: Record<string, unknown> = {}):
 /** Everything `SessionStateSchema` demands. */
 export function sessionState(id: string, fields: Record<string, unknown> = {}): Record<string, unknown> {
   return { id, status: 'running', turn: 0, ...fields };
-}
-
-/**
- * The common session configuration fields, beside the identity and working directory each fixture supplies.
- */
-type SessionProtocolEnvelope = Omit<
-  SessionConfig,
-  'id' | 'name' | 'cwd' | 'mode' | 'parent' | 'createdAt' | 'updatedAt'
->;
-
-export function sessionEnvelope(overrides: Record<string, unknown> = {}): SessionProtocolEnvelope {
-  return {
-    incarnation: 'envelope-1',
-    runtimeGeneration: 1,
-    agent: 'claude-auto-loge',
-    harness: 'claude',
-    modelHint: '',
-    remoteControl: false,
-    harnessFlags: [],
-    turn: 0,
-    intervalSeconds: 30,
-    timeoutSeconds: 600,
-    nudgeAfterSeconds: 120,
-    killAfterSeconds: 900,
-    directSendMaxChars: 4000,
-    resumeMenuChoice: 'full',
-    maxSnapshots: 5,
-    retry: { transientAttempts: 2, stalledAttempts: 1, waitForQuotaReset: true, allowAccountFailover: false },
-    ...overrides,
-  } as SessionProtocolEnvelope;
 }
 
 /**

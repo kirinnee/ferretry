@@ -288,9 +288,9 @@ describe('&B153: a delivered pointer the harness took back into the box', () => 
     });
 
     should(stuckInput.boxRead).be.empty();
-    should(first.stuckInput ?? []).be.empty();
+    should(first.anomalies.filter(anomaly => anomaly.kind === 'input_stuck')).be.empty();
     should(quiet.boxRead).eql(['annabeth']);
-    should(second.stuckInput ?? []).be.empty();
+    should(second.anomalies.filter(anomaly => anomaly.kind === 'input_stuck')).be.empty();
     should(quiet.pressed).be.empty();
   });
 });

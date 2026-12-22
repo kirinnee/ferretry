@@ -65,14 +65,14 @@ interface PaneMetadata {
   readonly width?: number;
 }
 
-export interface PaneState extends PaneMetadata {
+interface PaneState extends PaneMetadata {
   readonly alive: boolean;
   readonly promptReady: boolean;
   readonly history: string;
   readonly visible: string;
 }
 
-export interface TmuxLaunch {
+interface TmuxLaunch {
   readonly session: string;
   readonly cwd: string;
   readonly command: readonly [string, ...string[]];
@@ -211,7 +211,7 @@ export function resolveSessionTarget(target: string, names: Iterable<string>): s
 }
 
 /** A pane's tmux id and the pid of the process it runs. */
-export interface PaneIdentity {
+interface PaneIdentity {
   readonly paneId: string;
   readonly pid: number;
 }
@@ -261,7 +261,7 @@ export type InjectionOutcome = 'turn-started' | 'handled-local';
 
 // --- lib/tmux/startup.ts ----------------------------------------------------------------------------------------
 
-export interface StartupDialogOptions {
+interface StartupDialogOptions {
   /**
    * How to answer Claude Code's large-session resume gate. `full` keeps the session's fidelity and is the
    * default; `summary` saves quota. Option 3 is NEVER selected.
@@ -275,7 +275,7 @@ export interface StartupDialogOptions {
  * INJECTED: the methods of today's `TmuxController` class the session code calls. The class stays the terminals
  * plugin's; the host hands its instance in.
  */
-export interface TmuxController {
+interface TmuxController {
   alive(session: string): Promise<boolean>;
   state(session: string, options?: { readonly history?: boolean }): Promise<PaneState>;
   paneIdentities(): Promise<ReadonlyMap<string, PaneIdentity> | undefined>;
@@ -292,7 +292,7 @@ export interface TmuxController {
  * INJECTED: the methods of today's `TmuxPaneDelivery` adapter the session launchers call. The adapter stays the
  * terminals plugin's; the host hands its instance in.
  */
-export interface TmuxPaneDelivery {
+interface TmuxPaneDelivery {
   waitReady(session: string, options?: StartupDialogOptions): Promise<void>;
   deliver(
     session: string,

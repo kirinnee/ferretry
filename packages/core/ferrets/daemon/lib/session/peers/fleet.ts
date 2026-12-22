@@ -21,12 +21,10 @@ export type HarnessKind = RecordedFamily;
  * How each harness is named to a person, everywhere. EXPORTED because several surfaces put it in front of somebody.
  * Private copies of one label is how "Claude" and "Claude Code" end up on one screen describing the same thing.
  */
-export const HARNESS_LABEL: Readonly<Record<HarnessKind, string>> = { claude: 'Claude', codex: 'Codex' };
 
 // --- packages/fleet/src/lib/account/pane-contract.ts ------------------------------------------------------------
 
 /** The launch variable naming a ferret's mode (`interactive` or `auto`). */
-export const SESSION_MODE_ENV = 'FY_SESSION_MODE';
 
 /**
  * The ONE owner of "a ferret with no mode is `auto`" (`LaunchSpec.mode`). A record from before the mode was a per-launch
@@ -46,7 +44,6 @@ export const HYPERMEDIA_ENV = 'FY_HYPERMEDIA';
  * The launch variable naming the file a ferret's question hook writes, set by the daemon per session
  * (its own state folder). Unset — a person's own terminal — the hook writes nothing.
  */
-export const QUESTION_ASKED_FILE_ENV = 'FY_QUESTION_FILE';
 
 /** One section every agent runtime is told, whatever its switches: its id and its exact text. */
 export interface AlwaysOnSection {
@@ -76,7 +73,6 @@ export function instructionDigest(text: string): string {
  * size, never the text. It reads every instruction text the wrapper renders, so it stays the runtimes plugin's and
  * the launchers take it as a dependency.
  */
-export type LaunchInstructionsPort = (fy: string, env: Readonly<Record<string, string>>) => SessionLaunchInstructions;
 
 // --- packages/fleet/src/lib/state-home-guard.ts -----------------------------------------------------------------
 
@@ -91,7 +87,7 @@ declare const stateHomesBrand: unique symbol;
  * absolute published path a session record carries; the name is derived from it the one sanctioned
  * way, so an account is never located by a string somebody assembled.
  */
-export interface AccountLaunchEnvironment {
+interface AccountLaunchEnvironment {
   /**
    * Empty when this executable is not a published account, binds no secret, and — given the folder the
    * pane starts in — that folder's project has signed in to none of its own MCP servers.
@@ -131,8 +127,5 @@ export function launchEnvironment(
  * It answers nothing. A launcher cannot branch on this, which is the point: there is no outcome here that
  * a launch is allowed to act on.
  */
-export interface AccountLaunchRenewal {
-  beforeLaunch(wrapper: string): Promise<void>;
-}
 
 // --- packages/daemon/src/lib/fleet/codex-runtime.ts -------------------------------------------------------------
