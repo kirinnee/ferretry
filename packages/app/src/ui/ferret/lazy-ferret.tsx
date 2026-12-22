@@ -8,7 +8,7 @@
  */
 import { type ComponentType, lazy, Suspense } from 'react';
 import { cn } from '../lib/class-names.ts';
-import { BOX_VIEW, sizeStyle } from './box.ts';
+import { BOX_VIEW, emptyBoxStyle } from './box.ts';
 import type { FerretProps } from './ferret.tsx';
 
 /** The empty drawing: the Suspense fallback while loading and the whole answer when the load failed. */
@@ -18,7 +18,7 @@ function EmptyFerret({ className, size }: FerretProps) {
       aria-hidden="true"
       className={cn('fy-mascot', className)}
       focusable="false"
-      style={{ display: 'block', overflow: 'visible', ...sizeStyle(size) }}
+      style={{ display: 'block', overflow: 'visible', ...emptyBoxStyle(size) }}
       viewBox={BOX_VIEW}
     />
   );

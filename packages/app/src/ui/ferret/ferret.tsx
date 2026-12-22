@@ -26,10 +26,11 @@ import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { useDocumentVisible } from '../hooks/use-document-visible.ts';
 import { cn } from '../lib/class-names.ts';
 import { useMotionAllowed } from '../use-motion-allowed.ts';
-import { BOX_VIEW, sizeStyle } from './box.ts';
+import { BOX_VIEW, HEAD_ONLY_UP_TO, sizeStyle } from './box.ts';
 import './ferret.css';
 import { HeadMark, markSizeFor } from './marks.tsx';
-import { Arm, Defs, Head, Joint, ledgeClip, Mirror, type Paint, Paw, ThinkArm, Tail, Torso } from './parts.tsx';
+import { Mirror } from './mirror.tsx';
+import { Arm, Defs, Head, Joint, ledgeClip, type Paint, Paw, ThinkArm, Tail, Torso } from './parts.tsx';
 import { type PoseName, POSES } from './poses.ts';
 
 export interface FerretProps {
@@ -43,8 +44,6 @@ export interface FerretProps {
 
 /** At this height and over, the paper grain is drawn. */
 const PAPER_FROM = 200;
-/** At this height and under, the head drawing replaces the whole ferret. */
-const HEAD_ONLY_UP_TO = 72;
 
 /** How far the pupils may travel, in picture units, and where the face sits in the box (a fraction of it). */
 const LOOK = { x: 11, y: 8 } as const;
