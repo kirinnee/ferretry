@@ -76,6 +76,11 @@ it('a tap opens the sheet inside the window, and a pick is sent', async () => {
     await tab.waitForSelector('[data-runtime-chip]');
     await tab.click('[data-runtime-chip="model"]');
     await tab.waitForSelector('[data-runtime-popover] [role="menuitemradio"]');
+    // The sheet slides up: wait until it has come to rest at the bottom edge (its own animation), then measure it.
+    await tab.waitForFunction(() => {
+      const sheet = document.querySelector('[data-bottom-sheet] [role="dialog"]')?.getBoundingClientRect();
+      return sheet !== undefined && Math.abs(sheet.bottom - window.innerHeight) <= 2;
+    });
     const seen = await tab.evaluate(() => {
       const sheet = document.querySelector('[data-bottom-sheet] [role="dialog"]')?.getBoundingClientRect();
       return {
