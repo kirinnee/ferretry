@@ -8,45 +8,31 @@
  * change the daemon holds for the owner (it would loosen something) is shown as the daemon worded it, never as done.
  */
 import { Info } from 'lucide-react';
-import { useState } from 'react';
-import type { WatchEvent, WatchProjectView } from '../../../contract/index.ts';
-import { type ListClient, patchWatch } from './api.ts';
+import { useAction } from '@ferretry/app';
+import type { WatchEvent, WatchPatch, WatchProjectView } from '../../../contract/index.ts';
+import { type PullsClient, pullsApi, reasonOf } from '../../lib/client.ts';
 import { EVENT_ORDER, EVENT_WORDS, EMPTY_WORDS, STOP_WATCHING_TIP } from './model.ts';
-
-const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 /** A quiet text button: no border, no fill, never a full row. */
 const QUIET =
   'inline-flex min-h-[44px] w-fit cursor-pointer items-center gap-1 border-0 bg-transparent px-0 text-meta text-muted underline hover:text-fg';
 
 export interface WatchControlsProps {
-  readonly client: ListClient;
+  readonly client: PullsClient;
   readonly view: WatchProjectView;
   /** Called after the daemon took a change, so the screen reads the truth again. */
   readonly onChanged: () => void;
 }
 
 export function WatchControls({ client, view, onChanged }: WatchControlsProps) {
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>();
-  const [held, setHeld] = useState<readonly string[]>([]);
-
-  const change = (patch: Parameters<typeof patchWatch>[2]): void => {
-    setBusy(true);
-    setProblem(undefined);
-    setHeld([]);
-    patchWatch(client, view.project, patch).then(
-      result => {
-        setBusy(false);
-        setHeld(result.held);
-        onChanged();
-      },
-      (cause: unknown) => {
-        setBusy(false);
-        setProblem(reasonOf(cause));
-      },
-    );
-  };
+  const save = useAction((patch: WatchPatch) =>
+    pullsApi(client).patch({ params: { project: view.project }, body: patch }),
+  );
+  const busy = save.busy;
+  const problem = save.error === undefined ? undefined : reasonOf(save.error);
+  const held = save.answer?.held ?? [];
+  // The screen reads the truth again once the daemon took the change.
+  const change = (patch: WatchPatch): void => void save.run(patch).then(answer => answer !== undefined && onChanged());
 
   const tipId = `pulls-watch-tip-${view.project}`;
   return (

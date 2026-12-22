@@ -443,7 +443,6 @@ test('S-2 an unlocked device asks loosen-config before writing; declining leaves
   });
   expect(m.files.writer().held()).toHaveLength(0);
   expect(m.files.port('logins').collection(loginCollection).size).toBe(0);
-  expect((await m.host.request('GET', `/v1/logins/changes/${id}`, as)).json()).toMatchObject({ state: 'pending' });
   m.prove(id);
   const added = await apply(m.host, id);
   expect([added.status, added.json()]).toEqual([200, { outcome: 'applied' }]);

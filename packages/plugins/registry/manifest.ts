@@ -1,6 +1,5 @@
 import { ACTIONS_ROW_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GITHUB_HOSTS } from './contract/github.ts';
-import { githubRoutesDeclaration } from './manifest/github.ts';
 import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
 import { siteRoutesDeclaration } from './manifest/sites.ts';
 import { linkOpenRoutesDeclaration } from './manifest/link-open.ts';
@@ -118,7 +117,6 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      ...githubRoutesDeclaration,
       ...publicInstallRoutesDeclaration,
       ...siteRoutesDeclaration,
       ...linkOpenRoutesDeclaration,

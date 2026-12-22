@@ -67,7 +67,6 @@ export function revivingService<Service extends object>(
 ): Service {
   const writes = new Set([
     'resume',
-    'launchHeld',
     'stop',
     'stopHeld',
     'rename',

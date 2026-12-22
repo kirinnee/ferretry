@@ -31,7 +31,7 @@ afterEach(async () => {
 
 const OWNER_CONFIG = {
   'logins/claude-you.yaml': 'harness: claude-code\nstore: ferretry\n',
-  'runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\nagent: true\n',
+  'runtimes/claude-default.yaml': 'login: claude-you\nprofile: default\n',
   'profiles/default.yaml': 'contents:\n  - mcp/acme\n',
   'mcp/acme.yaml': 'command: npx\nargs:\n  - acme-mcp\n',
 } as const;

@@ -10,7 +10,7 @@
  */
 import { ScreenHrefProvider } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
-import type { ListClient } from '../../../../app/features/list/api.ts';
+import type { PullsClient } from '../../../../app/lib/client.ts';
 import { ProjectPulls } from '../../../../app/features/list/project-section.tsx';
 import { PullsList } from '../../../../app/features/list/pulls-list.tsx';
 import {
@@ -192,7 +192,7 @@ const defaultOverview = () => ({
   }),
 });
 
-const defaultClient: ListClient = {
+const defaultClient: PullsClient = {
   call: (async (route: string, init?: { params?: { project?: string }; body?: WatchPatch }) => {
     if (route === 'GET /v1/pulls/watch') return WatchOverviewSchema.parse(defaultOverview());
     if (route === 'GET /v1/pulls/:project/releases') return RELEASES;
@@ -205,10 +205,10 @@ const defaultClient: ListClient = {
       return { view: {} };
     }
     return { view: {} };
-  }) as ListClient['call'],
+  }) as PullsClient['call'],
 };
 
-const client: ListClient = {
+const client: PullsClient = {
   call: (async (route: string) => {
     if (route === 'GET /v1/pulls/watch') return WatchOverviewSchema.parse(cases[kind]);
     if (route === 'GET /v1/pulls/:project/releases') return RELEASES;
@@ -218,7 +218,7 @@ const client: ListClient = {
         { id: B, name: 'notes' },
       ];
     return { view: {} };
-  }) as ListClient['call'],
+  }) as PullsClient['call'],
 };
 
 const root = document.getElementById('root');

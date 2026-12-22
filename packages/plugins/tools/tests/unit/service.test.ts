@@ -423,22 +423,6 @@ describe('reading', () => {
     packages.stored.clear();
     expect((await service.list()).installs).toEqual([]);
   });
-
-  test('the sign-in list gets one row per install', async () => {
-    const { service } = world();
-    await service.add(addRequest());
-    expect(await service.signInRows()).toEqual([
-      {
-        kind: 'tool',
-        id: `${ID_A}/aws/personal`,
-        name: 'aws · personal',
-        project: { id: ID_A, name: 'ferretry' },
-        state: 'needed',
-        expiry: { every: '12h' },
-        renewable: false,
-      },
-    ]);
-  });
 });
 
 describe('use and remove', () => {

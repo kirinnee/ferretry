@@ -56,36 +56,6 @@ export interface TmuxCommandPort {
   execute(arguments_: readonly string[], stdin?: string): Promise<TmuxCommandResult>;
 }
 
-interface PaneMetadata {
-  readonly dead: boolean;
-  readonly exitCode?: number;
-  readonly cursorX?: number;
-  readonly cursorY?: number;
-  readonly height?: number;
-  readonly width?: number;
-}
-
-export interface PaneState extends PaneMetadata {
-  readonly alive: boolean;
-  readonly promptReady: boolean;
-  readonly history: string;
-  readonly visible: string;
-}
-
-export interface TmuxLaunch {
-  readonly session: string;
-  readonly cwd: string;
-  readonly command: readonly [string, ...string[]];
-  readonly width?: number;
-  readonly height?: number;
-  /**
-   * Environment set on the tmux session itself, for values the launched program must read from its
-   * ENVIRONMENT rather than its argv. Every entry becomes one `-e NAME=VALUE` on `new-session`, sent as a
-   * script on stdin so the values are in no process's argv.
-   */
-  readonly env?: Readonly<Record<string, string>>;
-}
-
 // --- lib/tmux/server-absent.ts ----------------------------------------------------------------------------------
 
 /**
@@ -211,10 +181,6 @@ export function resolveSessionTarget(target: string, names: Iterable<string>): s
 }
 
 /** A pane's tmux id and the pid of the process it runs. */
-export interface PaneIdentity {
-  readonly paneId: string;
-  readonly pid: number;
-}
 
 // --- lib/tmux/delivery.ts ---------------------------------------------------------------------------------------
 
@@ -261,44 +227,6 @@ export type InjectionOutcome = 'turn-started' | 'handled-local';
 
 // --- lib/tmux/startup.ts ----------------------------------------------------------------------------------------
 
-export interface StartupDialogOptions {
-  /**
-   * How to answer Claude Code's large-session resume gate. `full` keeps the session's fidelity and is the
-   * default; `summary` saves quota. Option 3 is NEVER selected.
-   */
-  readonly resumeMenuChoice?: 'full' | 'summary';
-}
-
 // --- lib/tmux/controller.ts (INJECTED) --------------------------------------------------------------------------
 
-/**
- * INJECTED: the methods of today's `TmuxController` class the session code calls. The class stays the terminals
- * plugin's; the host hands its instance in.
- */
-export interface TmuxController {
-  alive(session: string): Promise<boolean>;
-  state(session: string, options?: { readonly history?: boolean }): Promise<PaneState>;
-  paneIdentities(): Promise<ReadonlyMap<string, PaneIdentity> | undefined>;
-  paneIdentity(session: string): Promise<PaneIdentity | undefined>;
-  paneSighting(session: string): Promise<PaneSighting | undefined>;
-  killPaneExact(paneId: string): Promise<void>;
-  launch(launch: TmuxLaunch): Promise<void>;
-  stop(session: string): Promise<void>;
-}
-
 // --- adapters/tmux/pane-delivery.ts (INJECTED) ------------------------------------------------------------------
-
-/**
- * INJECTED: the methods of today's `TmuxPaneDelivery` adapter the session launchers call. The adapter stays the
- * terminals plugin's; the host hands its instance in.
- */
-export interface TmuxPaneDelivery {
-  waitReady(session: string, options?: StartupDialogOptions): Promise<void>;
-  deliver(
-    session: string,
-    text: string,
-    options?: StartupDialogOptions,
-    beforeWrite?: () => Promise<void>,
-  ): Promise<InjectionOutcome>;
-  waitStartupSettled(session: string): Promise<'settled' | 'timed-out'>;
-}

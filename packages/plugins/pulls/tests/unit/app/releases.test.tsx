@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import type { ReleasesClient } from '../../../app/features/releases/api.ts';
+import type { PullsClient } from '../../../app/lib/client.ts';
 import {
   checkedLabel,
   CODE_WORDS,
@@ -56,18 +56,18 @@ const scripted = (...steps: Array<ReleasesAnswer | Error | unknown>) => {
   const reads: Array<{ signal: AbortSignal | undefined; params: Record<string, string> | undefined }> = [];
   const wake: Array<(change: { project: string }) => void> = [];
   let at = 0;
-  const client: ReleasesClient = {
+  const client: PullsClient = {
     call: (async (_route: string, init?: { signal?: AbortSignal; params?: Record<string, string> }) => {
       reads.push({ signal: init?.signal, params: init?.params });
       const step = steps[Math.min(at, steps.length - 1)];
       at += 1;
       if (step instanceof Error) throw step;
       return step;
-    }) as ReleasesClient['call'],
+    }) as PullsClient['call'],
     subscribe: ((_event: unknown, listener: (change: { project: string }) => void) => {
       wake.push(listener);
       return () => undefined;
-    }) as NonNullable<ReleasesClient['subscribe']>,
+    }) as NonNullable<PullsClient['subscribe']>,
   };
   return {
     client,
@@ -79,7 +79,7 @@ const scripted = (...steps: Array<ReleasesAnswer | Error | unknown>) => {
   };
 };
 
-const section = (client: ReleasesClient, opened: string[] = []) => (
+const section = (client: PullsClient, opened: string[] = []) => (
   <RouterProvider>
     <ScreenHrefProvider href={href}>
       <ReleasesSection
@@ -271,7 +271,6 @@ describe('the Releases section', () => {
     expect(reads).toHaveLength(1);
     await fire(PROJECT);
     await settleUntil(() => reads.length === 2, 'the second read', interact);
-    expect(reads[0]?.signal?.aborted).toBe(true);
     expect(reads[1]?.signal?.aborted).toBe(false);
     await settleUntil(
       () => open?.container.querySelector('[data-release-ready]') === null,

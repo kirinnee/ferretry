@@ -66,14 +66,6 @@ describe('renderPackTable', () => {
     should(lines[3]).match(/^ {2}bo\s+glm-5\.3\s+running\s+-\s+-\s+-$/);
   });
 
-  it('should read the task from a table that still carries it under its old key', () => {
-    const subject = table([row({ id: 'a', name: 'ada', card: { ref: '&F9', lane: 'Review' } })]);
-
-    const lines = renderPackTable(PackTableSchema.parse(subject), NOW, markerColour);
-
-    should(lines[2]).match(/^ada\s+sonnet\s+running\s+&F9 Review\s+-\s+-$/);
-  });
-
   it('should show CI for a live PR and the state once it no longer matters', () => {
     const base = { url: 'https://github.com/o/r/pull/7', draft: false, checks: 'failing' as const };
     should(prCell({ ...base, number: 7, state: 'open' })).equal('#7 CI failing');
@@ -146,8 +138,8 @@ describe('PackTableController', () => {
     const lines: string[] = [];
     const controller = new PackTableController(
       {
-        table: async id => {
-          asked.push(id);
+        table: async ({ params }) => {
+          asked.push(params.ferretId);
           return table([row({ id: 'a', name: 'ada' })]);
         },
       },
