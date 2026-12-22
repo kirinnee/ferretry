@@ -4,7 +4,7 @@ import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
 import { err, ok } from '@ferretry/std';
 import type { SessionSpend } from '../../../contract/index.ts';
 import { ContextAnalyzer } from '../../../daemon/lib/context/analyzer.ts';
-import { FoldReads, type FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
+import { FoldReads, type FoldStore, generationKey } from '../../../daemon/lib/context/fold-reads.ts';
 import { emptyFold, type FerretFold } from '../../../daemon/lib/context/fold-state.ts';
 import { SessionSpendReader, SPEND_LIMITS } from '../../../daemon/lib/context/session-spend.ts';
 import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
@@ -68,7 +68,7 @@ class World {
     nowMs: () => this.now,
     yieldToLoop: async () => {
       this.log.push('yield');
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setImmediate(resolve));
     },
     pageBytes: 4 * MiB,
   });
@@ -86,13 +86,27 @@ class World {
     nowMs: () => this.now,
     yieldToLoop: async () => {
       this.log.push('yield');
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setImmediate(resolve));
     },
   });
 
+  /**
+   * Waits until the reader is idle. The reader gives way once per session it reads, and a hop on a timer costs a whole
+   * millisecond whatever the machine does (4.5 s of hops for 2,001 sessions on a loaded one, past Bun's 5 s limit for a test), so
+   * the hops here are `setImmediate`. It never gives up quietly: a reader still busy after far more rounds than any read needs
+   * is stuck, and says so.
+   */
   async settle(): Promise<void> {
-    for (let rounds = 0; rounds < 4_000 && this.reader.busy; rounds += 1)
-      await new Promise(resolve => setTimeout(resolve, 0));
+    const ceiling = 50_000;
+    let rounds = 0;
+    while (this.reader.busy) {
+      if (rounds >= ceiling)
+        throw new Error(
+          `the background reader was still busy after ${String(rounds)} rounds (${String(this.log.filter(line => line.startsWith('read:')).length)} reads, ${String(this.log.filter(line => line === 'yield').length)} yields): it is stuck, not slow`,
+        );
+      await new Promise(resolve => setImmediate(resolve));
+      rounds += 1;
+    }
   }
   spendOf(session: string): SessionSpend {
     return this.reader.spend([session]).get(session) as SessionSpend;
@@ -161,6 +175,7 @@ describe('session spend, answered from memory', () => {
       // usage(): 100 uncached + 9 000 cache read, no write: gross 9 100, cached 9 000, out 200
       inputTokens: 9_100,
       cachedInputTokens: 9_000,
+      cacheWriteInputTokens: 0,
       outputTokens: 200,
     });
     expect((spend as { cost: unknown }).cost).toMatchObject({ unpricedCalls: expect.any(Number) });
@@ -514,4 +529,44 @@ test('a late pre-rewrite read cannot restore old spend after invalidation', asyn
   expect(reader.spend(['rewritten']).get('rewritten')).toMatchObject({ status: 'pending' });
   for (let n = 0; n < 200 && reader.busy; n++) await new Promise(resolve => setTimeout(resolve, 0));
   expect(reader.spend(['rewritten']).get('rewritten')).toMatchObject({ status: 'read', outputTokens: 2 });
+});
+
+describe('session spend, peeked without a read', () => {
+  test('answers what was last read and asks for nothing: no queue, no transcript read, nothing remembered', async () => {
+    // Arrange: one session read, one never asked for.
+    const w = new World();
+    w.sizes.set('read', 4 * MiB);
+    w.sizes.set('cold', 4 * MiB);
+    w.reader.spend(['read']);
+    await w.settle();
+    const reads = w.log.filter(line => line.startsWith('read:')).length;
+
+    // Act
+    const peeked = w.reader.peek(['read', 'cold', 'read']);
+
+    // Assert
+    expect(peeked.size).toBe(2);
+    expect(peeked.get('read')).toMatchObject({ status: 'read', calls: 1 });
+    expect(peeked.get('cold')).toMatchObject({ status: 'pending', note: expect.stringContaining('Not read yet') });
+    expect(w.reader.busy).toBe(false);
+    expect(w.log.filter(line => line.startsWith('read:'))).toHaveLength(reads);
+    // Peeking again still reads nothing: the cold session was not queued by being looked at.
+    w.reader.peek(['cold']);
+    expect(w.reader.busy).toBe(false);
+  });
+
+  test('never serves figures read under another launch than the one named', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+
+    // A fold read with no launch history is booked under the one generation that says so.
+    const same = new Map([['a', generationKey(undefined)]]);
+    expect(w.reader.peek(['a'], same).get('a')?.status).toBe('read');
+    expect(w.reader.peek(['a']).get('a')?.status).toBe('read');
+    const again = w.reader.peek(['a'], new Map([['a', 'launch-2']])).get('a');
+    expect(again).toMatchObject({ status: 'pending', note: expect.stringContaining('launched again') });
+    expect(w.reader.busy).toBe(false);
+  });
 });

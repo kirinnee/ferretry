@@ -79,17 +79,20 @@ describe('a Ferretry 4 daemon (no plugin list, health says 4.x)', () => {
     if (facts === undefined) return;
     const stop = describeStop(facts);
     inOrder(`${stop.headline} ${stop.why}`, ['runs Ferretry 4', 'needs Ferretry 5.0', 'starts fresh']);
-    inOrder(stop.why, [
+    // Two short paragraphs: what is going on (`why`), then what to do (`next`).
+    expect(stop.next).toBeDefined();
+    expect(stop.why).not.toContain('install Ferretry 5.0 on that machine');
+    inOrder(stop.next ?? '', [
       'install Ferretry 5.0 on that machine',
-      'the button below',
+      'The button below',
       "Ferretry isn't on that computer yet",
       'Ferretry 4 app or CLI',
     ]);
-    expect(stop.why).not.toContain('Connect page');
+    expect(stop.next).not.toContain('Connect page');
     expect(stop.primary.label).toBe('See how to install 5.0');
-    expect(stop.why).not.toContain('keeps trying');
+    expect(`${stop.why} ${stop.next}`).not.toContain('keeps trying');
     expect(stop.primary.action).toBe('pair-new');
-    expect(stop.why).not.toMatch(/https?:/u);
+    expect(`${stop.why} ${stop.next}`).not.toMatch(/https?:/u);
   });
 
   test('the same 404 with health unreadable keeps today’s sentence', async () => {

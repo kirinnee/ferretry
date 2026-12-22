@@ -1,14 +1,20 @@
-import type { PhoneKey, PhoneKind } from '@ferretry/plugin-remotes/contract';
+import { type PhoneKey, type PhoneKind, keyAbility } from '@ferretry/plugin-remotes/contract';
 import type { ViewerInput } from '../../contract/index.ts';
 
-/** One button of the tab's top row. `key` is what the phone is sent; the order is the row's order. */
+/**
+ * One button of the tab's top row. `key` is what the phone is sent; the order is the row's order. A button the phone's driver
+ * cannot press is still drawn, greyed, with `reason`: what each kind can press is named once, in the remotes contract
+ * (`PHONE_ABILITIES`), so this row can never offer something no driver can do without saying so.
+ */
 export interface PhoneControl {
   readonly key: PhoneKey;
   readonly label: string;
+  /** Set exactly when the button cannot be pressed on this kind of phone: a sentence a person can read. */
+  readonly reason?: string;
 }
 
-/** The row for each kind of phone (design: Android Back, Home, Recents, Rotate; Apple Home, Rotate, Shake; Watch Crown, side). */
-const CONTROLS: Readonly<Record<PhoneKind, readonly PhoneControl[]>> = {
+/** The buttons each kind of phone is drawn with, in order (design: Android Back, Home, Recents, Rotate; Apple Home, Side, Rotate, Shake; Watch Crown, Side). */
+const ROWS: Readonly<Record<PhoneKind, readonly { readonly key: PhoneKey; readonly label: string }[]>> = {
   android: [
     { key: 'back', label: 'Back' },
     { key: 'home', label: 'Home' },
@@ -17,6 +23,13 @@ const CONTROLS: Readonly<Record<PhoneKind, readonly PhoneControl[]>> = {
   ],
   ios: [
     { key: 'home', label: 'Home' },
+    { key: 'side', label: 'Side button' },
+    { key: 'rotate', label: 'Rotate' },
+    { key: 'shake', label: 'Shake' },
+  ],
+  ipados: [
+    { key: 'home', label: 'Home' },
+    { key: 'side', label: 'Top button' },
     { key: 'rotate', label: 'Rotate' },
     { key: 'shake', label: 'Shake' },
   ],
@@ -25,12 +38,17 @@ const CONTROLS: Readonly<Record<PhoneKind, readonly PhoneControl[]>> = {
     { key: 'side', label: 'Side button' },
   ],
 };
-export const controlsFor = (kind: PhoneKind): readonly PhoneControl[] => CONTROLS[kind];
+export const controlsFor = (kind: PhoneKind): readonly PhoneControl[] =>
+  ROWS[kind].map(button => {
+    const ability = keyAbility(kind, button.key);
+    return ability.can ? button : { ...button, reason: ability.reason };
+  });
 
 /** What the phone is, in a person's words. */
 export const KIND_WORDS: Readonly<Record<PhoneKind, string>> = {
   android: 'Android',
-  ios: 'iPhone or iPad',
+  ios: 'iPhone',
+  ipados: 'iPad',
   watchos: 'Apple Watch',
 };
 

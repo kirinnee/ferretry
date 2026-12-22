@@ -97,6 +97,8 @@ describe('the browser host on a worker machine', () => {
     expect(shown.started[0]?.env.LANGUAGE).toBe('de_DE');
     expect(shown.workers[0]?.env.FY_BROWSER_WORKER_STEALTH).toBe('1');
     expect(shown.workers[0]?.env.FY_BROWSER_PAGE_PREFIX).toBe('work-');
+    // The worker is told where Chrome keeps the profile, to read the icons Chrome stores there.
+    expect(shown.workers[0]?.env.FY_BROWSER_PROFILE).toBeString();
     shown.workers[0]?.child.exit(0);
     await running?.ended;
   });

@@ -48,6 +48,7 @@ const half = implementApp(manifest, {
       screens: {
         insights: () => createElement(InsightsScreen, { client, view: 'overview' }),
         'insights-query': () => createElement(InsightsScreen, { client, view: 'query' }),
+        'insights-system': () => createElement(InsightsScreen, { client, view: 'system' }),
       },
       panels: {
         // `props` are Ferrets' (`ferrets.list-row-mark`): narrowed here, a row that hands none draws nothing.

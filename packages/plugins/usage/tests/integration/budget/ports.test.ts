@@ -73,12 +73,16 @@ describe('FerretBudgetSessions', () => {
     should(await sessions.recent(new Set(['nobody']))).be.undefined();
   });
 
-  it('should stop a ferret politely, through Ferrets, so its turn is saved, and give the reason it is stopped for', async () => {
+  it('should stop a ferret politely, through Ferrets, with the spend cap as its reason', async () => {
     const ferrets = new FakeFerrets(fleet);
 
-    await new FerretBudgetSessions(ferrets).stop({ id: 'a', name: 'hadi', agent: 'liftoff' }, 'past its hard limit');
+    await new FerretBudgetSessions(ferrets).stop(
+      { id: 'a', name: 'hadi', agent: 'liftoff' },
+      'login spend limit: "liftoff"',
+    );
 
-    should(ferrets.stopped).eql([['a', 'polite', 'past its hard limit']]);
+    // The reason reaches Ferrets, so the cause record reads the cap and not "stopped by client".
+    should(ferrets.stopped).eql([['a', 'polite', 'login spend limit: "liftoff"']]);
   });
 });
 

@@ -23,6 +23,7 @@ import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -83,6 +84,7 @@ const daemonCalled = (name: string) =>
   });
 
 const storage = memoryStore();
+startOnStudio(storage);
 const list = new DaemonList({ storage, now: () => 1 });
 list.add({ daemon: 'ws', machine: 'Work Mac', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
 list.add({ daemon: 'lap', machine: 'Home Linux', deviceId: 'dev2', address: 'http://127.0.0.1:40246' });

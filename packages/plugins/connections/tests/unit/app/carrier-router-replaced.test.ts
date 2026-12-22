@@ -87,16 +87,19 @@ describe('C-80 a replaced daemon identity at the paired address', () => {
       test(`a relay ${closeOnly ? 'close' : 'control message'} carrying ${code} keeps the backoff, never refused or replaced`, async () => {
         const w = await world({ [RELAY_HOST]: { kind: 'absent', code, closeOnly } }, [{ kind: 'relay', url: RELAY }]);
         const transport = await w.r.connect();
+        let client: DaemonClient | undefined;
         try {
           if (transport === undefined) throw new Error('no transport');
           const refused: string[] = [];
-          const client = new DaemonClient({ transport, surfaces: [] });
+          client = new DaemonClient({ transport, surfaces: [] });
           client.onRefused(reason => refused.push(reason));
           await client.start();
           expect(refused).toEqual([]);
           expect(w.health.state(w.r.fx.daemonId).kind).toBe('reconnecting');
           expect(w.held.pending().length).toBeGreaterThan(0);
         } finally {
+          // A client that is not stopped dials its event feed again and again, into the tests of later files.
+          client?.stop();
           transport?.close?.();
           w.r.fx.layer.close();
         }
@@ -145,15 +148,18 @@ describe('C-80 a replaced daemon identity at the paired address', () => {
   test('the opened direct 4404 proof reaches the client as an internal replacement verdict', async () => {
     const w = await world({ [DIRECT_HOST]: { kind: 'absent', code: 4404 } }, [{ kind: 'direct', url: DIRECT }]);
     const transport = await w.r.connect();
+    let client: DaemonClient | undefined;
     try {
       if (transport === undefined) throw new Error('no transport');
       const refused: string[] = [];
-      const client = new DaemonClient({ transport, surfaces: [] });
+      client = new DaemonClient({ transport, surfaces: [] });
       client.onRefused(reason => refused.push(reason));
       await client.start();
       expect(refused).toEqual(['replaced']);
       expect(w.held.pending()).toEqual([]);
     } finally {
+      // A client that is not stopped dials its event feed again and again, into the tests of later files.
+      client?.stop();
       transport?.close?.();
       w.r.fx.layer.close();
     }

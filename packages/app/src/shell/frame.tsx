@@ -18,6 +18,7 @@ import { isChatRoute, routeDaemon } from './nav-targets.ts';
 import type { Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
+import { InAppLinks } from './in-app-links.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { DaemonHomePage, DaemonListPage, DaemonSettingsPage, DeviceSettingsPage, NotFoundPage } from './pages.tsx';
 import { PageScrollRegion } from '../scroll/page-scroll-region.tsx';
@@ -235,6 +236,8 @@ export function Frame() {
           {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
       raises it, and only the machine on screen may raise a background one (G95, G105). */}
           <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
+          {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
+          <InAppLinks />
         </div>
       </UnsavedChangesGuard>
     </FrameRootContext.Provider>

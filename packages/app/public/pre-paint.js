@@ -23,8 +23,8 @@
   var MODES = ['system', 'light', 'dark'];
   var TEXT_SCALES = { default: 1, large: 1.125, larger: 1.25 };
 
-  var style = 'studio';
-  var palette = 'studio';
+  var style = 'paint';
+  var palette = 'watercolour';
   var mode = 'system';
   var textScale = 'default';
 

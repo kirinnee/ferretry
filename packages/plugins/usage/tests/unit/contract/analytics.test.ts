@@ -161,6 +161,11 @@ const analyticsCases: SchemaCase[] = [
   { name: 'metric', schema: analytics.AnalyticsMetricSchema, value: 'cost_usd' },
   { name: 'relative range', schema: analytics.AnalyticsRangeSchema, value: { kind: 'relative', seconds: 604_800 } },
   { name: 'index status', schema: analytics.AnalyticsIndexStatusSchema, value: indexStatus },
+  {
+    name: 'running ferrets',
+    schema: analytics.AnalyticsRunningSchema,
+    value: { running: 3, counted: 1, partlyRead: 1, notCounted: 1, ending: 0 },
+  },
   { name: 'response', schema: analytics.AnalyticsResponseSchema, value: rawResponse },
 ];
 
@@ -199,6 +204,7 @@ describe('analytics schemas', () => {
       'project',
       'session',
       'machine',
+      'state',
     ];
 
     // Act

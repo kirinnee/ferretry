@@ -274,7 +274,8 @@ export type ToolInstallOutcome =
     };
 
 /** One step of a running install, for a surface that shows progress. */
-type ToolInstallProgress =
+export type ToolInstallProgress =
+  | { readonly harness: HarnessKind; readonly stage: 'waiting'; readonly command: string; readonly pinned: boolean }
   | { readonly harness: HarnessKind; readonly stage: 'running'; readonly command: string }
   | { readonly harness: HarnessKind; readonly stage: 'finished'; readonly outcome: ToolInstallOutcome };
 
@@ -439,9 +440,7 @@ export class ToolInstallService {
     const harnesses = [...new Set(request.harnesses)];
     if (harnesses.length === 0)
       throw new ToolInstallRefusal('tool_install_invalid', 'name at least one tool to install');
-    this.#assertIdle();
-    this.#running = true;
-    try {
+    return await this.exclusive(async () => {
       await this.options.refresh?.();
       // ONE plan per harness, decided here: the plans the person's shown commands are checked against ARE the plans
       // that run. Nothing below plans again, so a refresh after an earlier install cannot change what a later one spawns.
@@ -454,6 +453,15 @@ export class ToolInstallService {
         );
       this.#assertShownPlans(request.shown ?? [], checked);
       const outcomes: ToolInstallOutcome[] = [];
+      // Each tool that is not here waits its turn, with the command it will run, so a page can say so while the first one runs.
+      for (const preview of checked)
+        if (!preview.installed && preview.plan.kind === 'runnable')
+          onProgress({
+            harness: preview.harness,
+            stage: 'waiting',
+            command: preview.plan.command,
+            pinned: preview.plan.pinned === true,
+          });
       for (const preview of checked) {
         const harness = preview.harness;
         const outcome = await this.#installOne(preview, onProgress);
@@ -461,6 +469,18 @@ export class ToolInstallService {
         outcomes.push(outcome);
       }
       return outcomes;
+    });
+  }
+
+  /**
+   * Runs `work` holding THE install lock: the one every install takes, Claude Code and Codex or any other tool. Refused with
+   * `tool_install_in_progress` while another install runs; let go when `work` ends, fails or throws.
+   */
+  async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    this.#assertIdle();
+    this.#running = true;
+    try {
+      return await work();
     } finally {
       this.#running = false;
     }

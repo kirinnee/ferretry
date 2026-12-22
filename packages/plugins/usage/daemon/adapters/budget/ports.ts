@@ -44,9 +44,8 @@ export class FerretBudgetSessions {
     return newest === undefined ? undefined : { id: newest.id, name: newest.name, agent: newest.login as string };
   }
 
-  /** Stops a ferret at its hard limit: politely, so its turn is saved. Ferrets' own stop; nothing here ends a process. */
-  /** Stops the ferret politely, and tells it why: the lead reads the reason (the spend, the limit, and "at least" when some requests had no price). */
-  async stop(session: BudgetSession, reason?: string): Promise<void> {
+  /** Stops a ferret at its hard limit: politely, so its turn is saved. Ferrets' own stop; nothing here ends a process. `reason` is what its cause record says. */
+  async stop(session: BudgetSession, reason: string): Promise<void> {
     await this.ferrets.stop(session.id as FerretSummary['id'], 'polite', reason);
   }
 }

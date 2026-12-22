@@ -633,3 +633,34 @@ test('copied calls and their replacements never enter the billed-input source to
   expect(Object.values(subject.sources).reduce((total, n) => total + n, 0)).toBe(9100);
   expect(subject.totals.inCache + subject.totals.inNew).toBe(9100);
 });
+
+describe('the cache writes a fold keeps apart from uncached input', () => {
+  test('counts every write in the totals, and takes back a replaced request’s', () => {
+    const fold = run([
+      usage(1, { messageId: 'w1', input: 100, cacheRead: 0, cacheWrite: 900, contextTokens: 1_000, output: 5 }),
+      usage(2, { messageId: 'w2', input: 10, cacheRead: 900, cacheWrite: 40, contextTokens: 950, output: 5 }),
+    ]);
+    expect(fold.totals).toMatchObject({ calls: 2, inNew: 1_050, inWrite: 940 });
+
+    run([usage(3, { messageId: 'w2', input: 10, cacheRead: 900, cacheWrite: 0, contextTokens: 910, output: 5 })], fold);
+    expect(fold.totals).toMatchObject({ calls: 2, inNew: 1_010, inWrite: 900 });
+  });
+
+  test('stays unknown on a fold kept before the field, rather than counting only the calls read since', () => {
+    const fold = emptyFold();
+    delete fold.totals.inWrite;
+    run(
+      [usage(1, { messageId: 'w1', input: 100, cacheRead: 0, cacheWrite: 900, contextTokens: 1_000, output: 5 })],
+      fold,
+    );
+
+    expect(fold.totals.inWrite).toBeUndefined();
+    expect(fold.totals.inNew).toBe(1_000);
+  });
+
+  test('is on no turn row: a turn keeps its own figures as before', () => {
+    const fold = run([message(0, 'user', 10), usage(1, { messageId: 'w1', cacheWrite: 900 })]);
+
+    expect(fold.turns[0]).not.toHaveProperty('inWrite');
+  });
+});

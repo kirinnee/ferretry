@@ -340,7 +340,7 @@ export const FilesTab = ({
   if (!stateMatchesScope)
     return (
       <div className="kt-fs rounded-md border border-border bg-surface">
-        <Loading what="ferret files" kind="page" />
+        <Loading what="ferret files" kind="panel" />
       </div>
     );
 
@@ -486,7 +486,7 @@ export const FilesTab = ({
           ) : listing.error ? (
             <Failed what={dir || 'the ferret’s root'} error={listing.error} onRetry={listing.reload} />
           ) : (
-            <Loading what={dir || 'the ferret’s root'} kind="bar" />
+            <Loading what={dir || 'the ferret’s root'} kind="panel" />
           )}
         </div>
       </div>

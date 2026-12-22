@@ -2,8 +2,8 @@
  * The one notice a hard limit sends the owner (docs/budgets.md): which login, what it spent against which limit, which
  * ferrets were stopped, and the way forward. Ferretry never moves a ferret itself. Pure.
  *
- * It is said as text plus a stable reference and published as an event (`usage.budget-reached`); whoever shows the owner
- * what needs them (Agenda) subscribes. Usage raises nothing on anyone's list itself.
+ * It is said as text plus a stable reference: Usage raises it as ONE Asks notice under that reference (a ping) and publishes
+ * it as an event (`usage.budget-reached`), which the Warden hears to tell each stopped ferret's lead.
  */
 import { budgetFloorWords, budgetResetWords, usdWords } from '../../../contract/index.ts';
 import type { BudgetNotice } from './service.ts';
@@ -17,6 +17,9 @@ export interface BudgetNoticeText {
   readonly title: string;
   readonly summary: string;
   readonly body: string;
+  /** The hard limit and the reset in words, for the lead's line. */
+  readonly limit: string;
+  readonly resets: string;
 }
 
 /** The notice for `notice`, in the words of `cli` (the binary's name) on `machine`. */
@@ -48,7 +51,9 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
       : `To carry on now, start the same work on another login${notice.alternative === undefined ? '' : `, such as ${notice.alternative}`}. Ferretry does not move them for you.`;
   return {
     ref: budgetNoticeRef(notice),
-    title: `${notice.login} hit its hard limit`,
+    title: `${notice.login} hit its ${usdWords(notice.hardUsd)} ${notice.period} spend limit`,
+    limit: usdWords(notice.hardUsd),
+    resets: reset,
     summary: `${notice.login} spent ${spent}.`,
     body: [
       `Login "${notice.login}" spent ${spent}. ${stoppedWords}`,
@@ -56,7 +61,7 @@ export function budgetNoticeText(notice: BudgetNotice, cli: string, machine: str
       `The budget resets ${reset}.`,
       next,
       `Or wait for the reset and resume them with \`${cli} resume <id>\`.`,
-      'Or raise the limit in usage.yaml (a raise waits for your confirmation).',
+      `Or raise the limit: \`${cli} login budget ${notice.login} --${notice.period}-hard <amount>\` (a raise waits for your confirmation).`,
     ].join('\n'),
   };
 }

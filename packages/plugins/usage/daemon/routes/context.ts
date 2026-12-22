@@ -74,6 +74,8 @@ export function buildContext(deps: {
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
   /** What the background reader holds for each of these ferrets, for the budget meter (memory only; it queues what is missing). */
   readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
+  /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
+  readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -155,5 +157,6 @@ export function buildContext(deps: {
         }),
       );
     },
+    peekSpend: async sessions => spend.peek(sessions, await generationsOf(sessions, generationOf)),
   };
 }

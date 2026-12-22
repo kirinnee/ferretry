@@ -174,7 +174,8 @@ const ROWS: readonly Row[] = [
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
   // These exact composition proofs read real Conversation records for accounting, bounded cold reads, and the Time timeline
-  // (a Claude and a Codex transcript through the real reader; a 60 MB fold; the budget counting a Claude and a Codex conversation).
+  // (a Claude and a Codex transcript through the real reader; a 60 MB fold; what one read of each usage page costs; the budget
+  // counting a Claude and a Codex conversation).
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-usage' &&
@@ -182,7 +183,8 @@ const ROWS: readonly Row[] = [
       edge.from === `${edge.fromPkg.dir}/tests/integration/time-route.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/time/fold-60mb.test.ts` ||
       edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts` ||
-      edge.from === `${edge.fromPkg.dir}/tests/integration/budget/budget-counts-real-shapes.test.ts`) &&
+      edge.from === `${edge.fromPkg.dir}/tests/integration/budget/budget-counts-real-shapes.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/pages/page-read-cost.test.ts`) &&
     toPkg.name === '@ferretry/plugin-conversation' &&
     to === 'daemon' &&
     edge.specifier === '@ferretry/plugin-conversation/daemon',

@@ -2,7 +2,8 @@ import { dirname, resolve } from 'node:path';
 import type { ImportEdge } from '../gen/lib/imports.ts';
 
 /**
- * Warden's one approval-race integration test needs the real Asks queue, database and archive transition.
+ * Warden's named integration tests that reach into another package: the spend-cap proof (the real Usage half) and the
+ * approval-race test, which needs the real Asks queue, database and archive transition.
  * Only that named test may import these two Asks files; production halves and neighboring tests stay contract-only.
  */
 export function wardenMoveApprovalExemption(edge: ImportEdge): boolean {
@@ -15,6 +16,17 @@ export function wardenMoveApprovalExemption(edge: ImportEdge): boolean {
     edge.toArea === 'tests' &&
     resolve(dirname(edge.from), edge.specifier) ===
       resolve(edge.toPkg.dir, 'tests/unit/daemon/ferrets/route-fixture.ts')
+  )
+    return true;
+  // The spend-cap proof composes the REAL Usage daemon half with the real Warden: a fake of Usage could not prove that what Usage
+  // publishes is what the Warden hears. Only that named test may import that one file.
+  if (
+    edge.fromArea === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    edge.from === resolve(edge.fromPkg.dir, 'tests/integration/spend-cap-composed.test.ts') &&
+    edge.toPkg?.name === '@ferretry/plugin-usage' &&
+    edge.toArea === 'daemon' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(edge.toPkg.dir, 'daemon/index.ts')
   )
     return true;
   if (

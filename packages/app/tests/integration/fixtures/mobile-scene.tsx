@@ -13,6 +13,7 @@
  *   ?busy=<ferret>          that ferret's turn is running (its composer is the busy one: Interrupt & send)
  *   ?title=<text>           the ferret page's ferret carries that task name (the header's name panel)
  *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?longProject=1 (one project named by a single long word)
+ *   ?look=default           a fresh browser's own look (Paint); every other scene starts on Studio by name (support/browser/studio-start.ts)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).
  */
@@ -33,6 +34,7 @@ import { THEME_PREFERENCES_KEY, ThemePreferenceStore } from '../../../src/theme/
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 import { answerFor, CONVERSATION_ROWS } from './mobile-fake-daemon.ts';
 import { conversationSync } from './conversation-sync.ts';
+import { startOnStudio } from '../../support/browser/studio-start.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -148,6 +150,7 @@ const runtime: ShellRuntime = new ShellRuntime({
 conversationSync(runtime, CONVERSATION_ROWS);
 
 const storage = memoryStore();
+startOnStudio(storage);
 if (params.get('style') !== null)
   writeRecord(storage, THEME_PREFERENCES_KEY, {
     style: params.get('style'),

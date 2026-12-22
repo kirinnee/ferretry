@@ -84,7 +84,7 @@ const hostToolsCheck: StepCheck = {
         line:
           gaps.length === 0
             ? 'Every tool Ferretry runs on is on this machine.'
-            : `Everything needed is here. ${gaps.map(row => row.line).join(' ')}`,
+            : `Everything needed is here. ${gaps.map(row => (row.fix === undefined ? row.line : `${row.line} ${row.fix}`)).join(' ')}`,
       };
     return {
       kind: 'missing',
