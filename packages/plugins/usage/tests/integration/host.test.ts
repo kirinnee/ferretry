@@ -23,7 +23,7 @@ describe('the usage daemon half on the test host', () => {
     const h = await host();
     const answer = await h.request('GET', '/v1/usage/budgets');
     expect(answer.status).toBe(200);
-    expect(answer.json()).toEqual({ budgets: [] });
+    expect(answer.json()).toMatchObject({ budgets: [], limits: {}, etag: expect.any(String) });
     await h.stop();
   });
 

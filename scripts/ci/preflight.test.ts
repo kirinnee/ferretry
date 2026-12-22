@@ -173,6 +173,8 @@ test('plan: tooling tests run (a changed one, and the one beside a changed scrip
     groups,
   );
   expect(p.scriptTests).toEqual(['scripts/ci/a.test.ts', 'scripts/ci/b.test.ts']);
+  // The tiers gate reads test-groups.json and ci.yaml but judges neither completely (the ledger's one-group rule, action pins and job ceilings are other gates).
+  expect(p.tiers).toBe(true);
   expect(p.unjudged).toEqual([
     '.github/workflows/ci.yaml',
     'config/test-groups.json',
@@ -186,4 +188,34 @@ test('plan: a changed test with no owner group is a gap, not a skip', () => {
   const bare = [{ name: 'only', prefixes: ['packages/plugins/other/'], job: 'a' }];
   const p = plan(['packages/plugins/x/tests/unit/a.test.ts'], [], finder([]), { unit: bare, int: [] } as never);
   expect(p.gaps.join('\n')).toContain('no unit test group owns this path');
+});
+
+test('plan: any non-doc change, a deleted file or a config edit runs the test tiers gate; a docs-only diff does not; the line says so', () => {
+  const config = plan(['config/test-seconds.tsv'], [], finder([]), groups);
+  expect(config.tiers).toBe(true);
+  expect(render(config)).toContain('test tiers gate (scripts/validate/test-tiers.sh): yes');
+  expect(plan(['packages/plugins/x/tests/unit/a.test.ts'], [], finder([]), groups).tiers).toBe(true);
+  expect(plan([], ['packages/plugins/x/daemon/lib/old.ts'], finder([]), groups).tiers).toBe(true);
+  const docs = plan(['docs/standards/ci-cd/index.md', 'README.md'], [], finder([]), groups);
+  expect(docs.tiers).toBe(false);
+  expect(render(docs)).toContain(
+    'test tiers gate (scripts/validate/test-tiers.sh): no (docs only, or nothing changed)',
+  );
+  // The gate scans every file under packages/ and scripts/ (a README there is read for a probe-port helper): only docs/ and a root *.md are exempt.
+  expect(plan(['packages/plugins/board/tests/unit/README.md'], [], finder([]), groups).tiers).toBe(true);
+  expect(plan(['scripts/local/try/README.md'], [], finder([]), groups).tiers).toBe(true);
+  // A table or budget the gate checks end to end is judged by it when it runs; a workflow, a quarantine list or a file it only reads is still named.
+  const read = plan(
+    [
+      'config/test-seconds.tsv',
+      'config/browser-tests.tsv',
+      '.github/workflows/int-after.yaml',
+      'config/test-quarantine.json',
+    ],
+    [],
+    finder([]),
+    groups,
+  );
+  expect(read.unjudged).toEqual(['.github/workflows/int-after.yaml', 'config/test-quarantine.json']);
+  expect(plan(['config/test-seconds.tsv'], [], finder([]), groups).unjudged).toEqual([]);
 });

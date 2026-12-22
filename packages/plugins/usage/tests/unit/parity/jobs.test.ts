@@ -28,13 +28,18 @@ describe('the jobs the kernel arms', () => {
 
   test('J-0082 a change to usage.yaml measures the budgets now, not at the next minute', async () => {
     const { host } = await usageHost();
-    expect((await host.request('GET', '/v1/usage/budgets')).json()).toEqual({ budgets: [] });
+    expect((await host.request('GET', '/v1/usage/budgets')).json()).toMatchObject({ budgets: [], limits: {} });
 
     host.setConfig('usage.yaml', { budgets: { work: { daily: { trigger: 5, hard: 9 } } } });
     await host.settle();
 
-    const view = (await host.request('GET', '/v1/usage/budgets')).json<{ budgets: { login: string }[] }>();
+    const view = (await host.request('GET', '/v1/usage/budgets')).json<{
+      budgets: { login: string }[];
+      limits: object;
+    }>();
     expect(view.budgets.map(entry => entry.login)).toEqual(['work']);
+    // The limits in effect are the file's, not the meter's: they are there whether or not a measurement has run.
+    expect(view.limits).toEqual({ work: { daily: { trigger: 5, hard: 9 } } });
     await host.stop();
   });
 

@@ -119,19 +119,22 @@ function deleteByDaemon(store: IDBObjectStore, daemonId: string): void {
  * The browser's backing. Operations that WRITE run one after another (`#serial`), so a write that was asked for before
  * a wipe is finished before the wipe starts, and nothing it wrote can outlive it.
  */
-class IndexedDbHeldBacking implements HeldBacking {
+export class IndexedDbHeldBacking implements HeldBacking {
   readonly #factory: IDBFactory;
+  readonly #name: string;
   #database: Promise<IDBDatabase> | null = null;
   #chain: Promise<unknown> = Promise.resolve();
 
-  constructor(factory: IDBFactory) {
+  /** `name` is the database: the read cache's by default; the device's drafts keep their own (`held-drafts.ts`). */
+  constructor(factory: IDBFactory, name: string = DATABASE) {
+    this.#name = name;
     this.#factory = factory;
   }
 
   #open(): Promise<IDBDatabase> {
     if (this.#database !== null) return this.#database;
     const opening = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = this.#factory.open(DATABASE, 1);
+      const request = this.#factory.open(this.#name, 1);
       request.onupgradeneeded = () => {
         const database = request.result;
         const names = database.objectStoreNames;
@@ -248,7 +251,7 @@ class IndexedDbHeldBacking implements HeldBacking {
       database.close();
       this.#database = null;
       await new Promise<void>(resolve => {
-        const request = this.#factory.deleteDatabase(DATABASE);
+        const request = this.#factory.deleteDatabase(this.#name);
         request.onsuccess = () => resolve();
         request.onerror = () => resolve();
         request.onblocked = () => resolve();
@@ -533,17 +536,23 @@ export class DeviceHeldStore implements HeldStore, HeldVault {
 export class HeldStores {
   readonly #backing: HeldBacking;
   readonly #now: () => number;
+  readonly #cap: HeldCap | undefined;
   readonly #stores = new Map<string, DeviceHeldStore>();
 
-  constructor(backing: HeldBacking, now: () => number) {
+  /** `cap`: what each daemon's store may hold; the read cache's own when absent (the drafts' store names its own, `held-drafts.ts`). */
+  constructor(backing: HeldBacking, now: () => number, cap?: HeldCap) {
     this.#backing = backing;
     this.#now = now;
+    this.#cap = cap;
   }
 
   for(daemonId: string): DeviceHeldStore {
     let store = this.#stores.get(daemonId);
     if (store === undefined) {
-      store = new DeviceHeldStore(daemonId, this.#backing, { now: this.#now });
+      store = new DeviceHeldStore(daemonId, this.#backing, {
+        now: this.#now,
+        ...(this.#cap === undefined ? {} : { cap: this.#cap }),
+      });
       this.#stores.set(daemonId, store);
     }
     return store;
