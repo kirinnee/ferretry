@@ -555,12 +555,46 @@ describe('an edit through a YAML alias changes the named key alone', () => {
 
   it('should keep the value of a key that aliases the edited one, and the comments of both', () => {
     const actual = edited('# top\na: &x true # first\nb: *x # second\n', { a: false });
-    should(actual).equal('# top\na: false # first\nb: true # second\n');
+    should(actual).equal('# top\na: &x false # first\nb: true # second\n');
   });
 
   it('should write out only what the edit needs: an edit that touches no anchor keeps every alias', () => {
     const actual = edited('a: &x [1, 2]\nb: *x\nc: 1\n', { c: 2 });
     should(actual).equal('a: &x [ 1, 2 ]\nb: *x\nc: 2\n');
+  });
+
+  it('should write an aliased mapping out in flow style, and leave the aliases of every other anchor', () => {
+    const actual = edited('a: &x\n  k: 1\n  l: [2]\nb: *x # mine\nc: &y 5\nd: *y\n', { a: { k: 9, l: [2] } });
+    should(actual).equal('a: &x\n  k: 9\n  l: [ 2 ]\nb: { k: 1, l: [ 2 ] } # mine\nc: &y 5\nd: *y\n');
+  });
+
+  it('should treat an alias used as a key as the key it names, and refuse one that repeats a key', () => {
+    should(meaningOf(edited('a: &k name\n*k : 1\n', { name: 2 }))).deepEqual({ a: 'name', name: 2 });
+    should(meaningOf(edited('a: &k name\n*k : 1\n', { name: undefined }))).deepEqual({ a: 'name' });
+    should(meaningOf(setConfigKey('a: &k name\n*k : 1\n', 'name', undefined))).deepEqual({ a: 'name' });
+    const twice = readConfigText('t: { &k use: true, *k : true }\n');
+    should(twice.ok).be.false();
+    if (!twice.ok) should(twice.errors[0]?.message).containEql('written twice');
+  });
+
+  it('should refuse to write out aliases nested past the depth a file may have, never overflow', () => {
+    const deep = (inner: string) => `${'['.repeat(200)}${inner}${']'.repeat(200)}`;
+    const text = `a: &x ${deep('1')}\nb: &y ${deep('*x')}\nc: *y\n`;
+    const now = meaningOf(text) as Record<string, unknown>;
+    should(() => editConfigText(text, { ...now, b: 1 }, now, undefined)).throw();
+  });
+
+  it('should cost about what the edit costs in a file that aliases a long list far down (it once took seconds)', () => {
+    // Arrange: 5,000 items aliased twice, 240 levels down; written out in block style that was 5 MB of indentation.
+    const nest = Array.from({ length: 240 }, (_, level) => `${' '.repeat(level + 1)}k:\n`).join('');
+    const text = `z: 1\na: &x\n${'  - 1\n'.repeat(5_000)}q:\n${nest}${' '.repeat(241)}l: *x\n${' '.repeat(241)}m: *x\n`;
+    // Act: an edit that meets no anchor, and one that does.
+    const apart = edited(text, { z: 2 });
+    const through = edited(text, { a: [1] });
+    // Assert: by size, never by a clock.
+    should(apart).containEql('l: *x\n').and.containEql('m: *x\n');
+    should(apart.length).be.below(2 * text.length);
+    should(through.length).be.below(2 * text.length);
   });
 
   it('should survive an anchor the edit replaces or removes, one nested in another, and one name set twice', () => {

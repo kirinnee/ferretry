@@ -276,6 +276,19 @@ describe('a YAML alias ties two keys together, and a patch of one never changes 
   });
 });
 
+describe('a file the YAML editor cannot write', () => {
+  const deep = (inner: string) => `${'['.repeat(200)}${inner}${']'.repeat(200)}`;
+  const text = `capA: 50\ncapB: &x ${deep('1')}\nwindow: &y ${deep('*x')}\nnope: *y\n`;
+
+  test('is left as it is, and a tightening is still in effect at once', async () => {
+    const h = harness();
+    await h.over(text);
+    expect((await h.port.write(capsDef, undefined, { patch: { capB: 1, window: undefined } })).kind).toBe('written');
+    expect(h.caps()).toMatchObject({ capA: 5, capB: 1 });
+    expect(h.disk()).toBe(text);
+  });
+});
+
 describe('a set over a file that does not check', () => {
   test('what still loosens may be the broken text’s own line: the set is refused, nobody is asked, nothing is written', async () => {
     const h = harness();

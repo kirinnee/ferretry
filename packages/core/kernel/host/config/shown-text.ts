@@ -222,7 +222,13 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
   if (findFlagSecrets(value).length > 0) return { kind: 'withheld', reason: 'unmaskable' };
   if (cuts.length === 0) return { kind: 'shown', text, hidden: [] };
   if (!isPlainObject(value)) return { kind: 'withheld', reason: 'unmaskable' };
-  const shown = editConfigText(text, value, written, undefined);
+  let shown: string;
+  try {
+    shown = editConfigText(text, value, written, undefined);
+  } catch {
+    // A text the editor cannot write (aliases nested past every bound) cannot be shown without what it hides.
+    return { kind: 'withheld', reason: 'unmaskable' };
+  }
   const searched = new Set(
     cuts
       .flatMap(cut => removedParts(cut.original, cut.shown))

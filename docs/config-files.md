@@ -148,8 +148,8 @@ that is not there). Three rules, in order:
      text that is not YAML (`yaml`): fix the file first.
 
    **An edit changes the key it names and no other, YAML aliases included.** `&a` and `*a` make two keys one value, so
-   turning one off would turn the other off with it. Where that would happen the edit writes the aliases out in full;
-   otherwise the file keeps them.
+   turning one off would turn the other off with it. Where that would happen the edit writes those aliases out in full;
+   every other alias stays. A key written as an alias that repeats a key is refused, like any key written twice.
 
    **A WHOLE text saved over a file with a change waiting in it is held whole, whoever saves.**
    Waiting means one of three things: an edit held for the owner, a held removal,

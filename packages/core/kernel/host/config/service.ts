@@ -911,7 +911,12 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const meaning = def.schema.safeParse(written);
     const current = (meaning.success ? meaning.data : written) as Record<string, unknown>;
     const target = patchedValue(current, patch, within, written as Record<string, unknown>);
-    return editConfigText(existing === undefined ? undefined : base, target, current, schemaModeline(def, slot.path));
+    try {
+      return editConfigText(existing === undefined ? undefined : base, target, current, schemaModeline(def, slot.path));
+    } catch {
+      // A text the editor cannot write (aliases nested past every bound): it cannot carry the patch, as a list cannot.
+      return undefined;
+    }
   };
 
   const askJudge = (writeOptions: ConfigWriteOptions, sentences: readonly string[], removal: boolean): boolean => {

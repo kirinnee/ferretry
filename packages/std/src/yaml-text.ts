@@ -25,9 +25,9 @@ import {
   isSeq,
   LineCounter,
   type Node,
+  Pair,
   Parser,
   stringify,
-  visit,
   type YAMLMap,
   YAMLParseError,
   type YAMLSeq,
@@ -364,6 +364,8 @@ function resolveAliases(
         total += sizeOf(item);
         if (total > budget) return { ok: false, fault: { message: ALIAS_EXCESSIVE, at: firstNodeOf(item) } };
       }
+      const twice = isMap(step.node) ? repeatedAliasKey(step.node, targets) : undefined;
+      if (twice !== undefined) return { ok: false, fault: { message: SYNTAX_SENTENCES.DUPLICATE_KEY, at: twice } };
       expanded.set(step.node, total);
       open.delete(step.node);
       continue;
@@ -398,6 +400,23 @@ function resolveAliases(
     }
   }
   return { ok: true, targets };
+}
+
+/**
+ * A key written as an alias that says a key its mapping already has: written twice as surely as {@link duplicateKeys}
+ * means it, but seen only once the aliases are resolved. The library lets the last one win, so an edit of the other would
+ * change nothing.
+ */
+function repeatedAliasKey(map: YAMLMap, targets: ReadonlyMap<Alias, Node>): Node | undefined {
+  if (!map.items.some(({ key }) => isAlias(key))) return undefined;
+  const seen = new Set<unknown>();
+  for (const { key } of map.items) {
+    const name = isAlias(key) ? targets.get(key) : key;
+    if (!isScalar(name)) continue;
+    if (seen.has(name.value)) return key as Node;
+    seen.add(name.value);
+  }
+  return undefined;
 }
 
 /** An item's first node, for a position: a pair's key when it is written, else its value. */
@@ -612,73 +631,163 @@ export function sameConfigValue(left: unknown, right: unknown): boolean {
  * mapping is edited key by key, a sequence item by item and a scalar in place, so a comment beside —
  * or on the same line as — anything that is kept stays exactly where it was.
  */
-function editValue(document: Document, path: readonly (string | number)[], target: unknown, current: unknown): void {
+function editValue(
+  document: Document,
+  path: readonly (string | number)[],
+  target: unknown,
+  current: unknown,
+  aliases: AliasGuard,
+): void {
   const existing = path.length === 0 ? document.contents : document.getIn(path, true);
   if (isPlainObject(target) && isMap(existing)) {
     const now = isPlainObject(current) ? current : {};
+    aliases.changing(existing);
     for (const item of [...existing.items]) {
       const key = isScalar(item.key) ? item.key.value : item.key;
-      if (typeof key === 'string' && target[key] === undefined) existing.delete(key);
+      if (typeof key !== 'string' || target[key] !== undefined) continue;
+      aliases.leaving(item);
+      existing.delete(key);
     }
     for (const [key, value] of Object.entries(target)) {
       if (value === undefined || sameConfigValue(now[key], value)) continue;
-      editValue(document, [...path, key], value, now[key]);
+      editValue(document, [...path, key], value, now[key], aliases);
     }
     return;
   }
   if (Array.isArray(target) && isSeq(existing)) {
     const now = Array.isArray(current) ? current : [];
+    aliases.changing(existing);
+    for (const item of existing.items.slice(target.length)) aliases.leaving(item);
     target.forEach((value, index) => {
       if (index >= existing.items.length) existing.add(document.createNode(value));
-      else if (!sameConfigValue(now[index], value)) editValue(document, [...path, index], value, now[index]);
+      else if (!sameConfigValue(now[index], value)) editValue(document, [...path, index], value, now[index], aliases);
     });
     existing.items.splice(target.length);
     return;
   }
   if (isScalar(existing) && !isPlainObject(target) && !Array.isArray(target)) {
+    aliases.changing(existing);
     existing.value = target;
     return;
   }
+  aliases.leaving(existing);
   document.setIn(path, document.createNode(target));
 }
 
+/** What an edit tells {@link aliasGuard} just before it changes a document. */
+interface AliasGuard {
+  /** The value of `node` itself is about to change (a scalar set, a mapping or list edited inside). */
+  readonly changing: (node: unknown) => void;
+  /** `item` (a node, or a pair with its key) and everything in it is about to leave the document. */
+  readonly leaving: (item: unknown) => void;
+}
+
+const NO_ALIASES: AliasGuard = { changing: () => undefined, leaving: () => undefined };
+
 /**
- * One edit of a document that may hold aliases, as the text it leaves.
+ * Keeps an edit to the key it names in a document that holds aliases.
  *
  * An alias (`*name`) is the SAME node as its anchor (`&name`), so an edit of an anchored value also changes every key that
  * aliases it, and one that replaces the anchor leaves the alias naming nothing, or an earlier anchor of the same name. A
- * person who turned one switch off would turn another off with it and be told of one. So the edit is also made to the
- * document with every alias written out in full, where a key is only itself: when both texts mean the same, the one that
- * keeps the owner's aliases is the answer; otherwise the written-out one is. Without an alias it is one edit, as ever.
+ * person who turned one switch off would turn another off with it and be told of one. So just before an anchored node
+ * changes or leaves, every alias to it is written out as the value it has now: the aliases of nothing else are touched,
+ * and an edit that meets no anchor keeps them all.
+ *
+ * The cost stays that of the edit: each alias is written out at most once, what they all come to is inside the expansion
+ * budget the read already holds, and a written-out mapping or list is in flow style (`{ a: 1 }`), so a deep place costs
+ * no indentation. Aliases that cannot be read have no meaning to keep, so such a document is edited as it is.
  */
-function editedText(document: Document, characters: number, edit: (document: Document) => string): string {
-  const aliases = resolveAliases(document, characters);
-  // Aliases that cannot be read out have no meaning to keep: the text does not read, before the edit or after it.
-  if (!aliases.ok || aliases.targets.size === 0) return edit(document);
-  const plain = document.clone();
-  const own = resolveAliases(plain, characters);
-  // In document order, so an anchor's own aliases are written out by the time an alias to it is.
-  if (own.ok)
-    visit(plain, {
-      Alias: (_key, alias) => {
-        const copy = own.targets.get(alias)?.clone() as Node | undefined;
-        if (copy === undefined) return undefined;
-        copy.comment = alias.comment;
-        copy.commentBefore = alias.commentBefore;
-        return copy;
-      },
-    });
-  visit(plain, { Value: (_key, node) => void delete node.anchor });
-  const written = edit(plain);
-  try {
-    const kept = edit(document);
-    // The written-out text may pass the file cap that the kept one is under; it is only compared here.
-    const [left, right] = [readConfigText(kept), readConfigText(written, Number.POSITIVE_INFINITY)];
-    if (left.ok && right.ok && sameConfigValue(left.read.value, right.read.value)) return kept;
-  } catch {
-    // The edit replaced an anchor something still names: the library refuses to write that document.
+function aliasGuard(document: Document, characters: number): AliasGuard {
+  const resolved = resolveAliases(document, characters);
+  if (!resolved.ok || resolved.targets.size === 0) return NO_ALIASES;
+  const { targets } = resolved;
+  const writers = new Map<Node, (() => void)[]>();
+  const writesOut = (alias: Alias, put: (copy: Node) => void): void => {
+    const target = targets.get(alias);
+    if (target === undefined) return;
+    const write = (): void => {
+      const copy = writtenOut(target, targets, 0);
+      copy.comment = alias.comment;
+      copy.commentBefore = alias.commentBefore;
+      put(copy);
+    };
+    const known = writers.get(target);
+    if (known === undefined) writers.set(target, [write]);
+    else known.push(write);
+  };
+  for (const item of itemsIn(document.contents)) {
+    if (isPair(item)) {
+      const pair = item;
+      // An alias as a KEY is a name nothing here finds a key by: written out first, whatever the edit is.
+      if (isAlias(pair.key)) {
+        const name = targets.get(pair.key);
+        if (name !== undefined) pair.key = writtenOut(name, targets, 0);
+      }
+      const { value } = pair;
+      if (isAlias(value))
+        writesOut(value, copy => {
+          if (pair.value === value) pair.value = copy;
+        });
+    } else if (isSeq(item)) {
+      const { items } = item;
+      items.forEach((value, index) => {
+        if (isAlias(value))
+          writesOut(value, copy => {
+            if (items[index] === value) items[index] = copy;
+          });
+      });
+    }
   }
-  return written;
+  const changing = (node: unknown): void => {
+    const waiting = isNode(node) ? writers.get(node) : undefined;
+    if (waiting === undefined) return;
+    writers.delete(node as Node);
+    for (const write of waiting) write();
+  };
+  return {
+    changing,
+    leaving: item => {
+      for (const each of itemsIn(item)) changing(each);
+    },
+  };
+}
+
+/** `root` and everything in it (nodes and pairs), each once, in no promised order. An alias is not followed. */
+function itemsIn(root: unknown): readonly unknown[] {
+  const found: unknown[] = [root];
+  // The list grows while it is walked: each item adds what it holds.
+  for (const item of found) {
+    if (isPair(item)) found.push(item.key, item.value);
+    else if (isCollection(item)) for (const each of item.items) found.push(each);
+  }
+  return found;
+}
+
+/** A copy of a value with every alias in it read out: no anchor, no comment, and flow style. */
+function writtenOut(node: Node, targets: ReadonlyMap<Alias, Node>, depth: number): Node {
+  // A text nested this deep is refused when it is read, so it is never built.
+  if (depth > MAX_NESTING_DEPTH) throw new Error(ALIAS_EXCESSIVE);
+  if (isAlias(node)) return writtenOut(targets.get(node) as Node, targets, depth + 1);
+  const copy = (isCollection(node) ? shallow(node) : node.clone()) as Exclude<Node, Alias>;
+  delete copy.anchor;
+  delete copy.comment;
+  delete copy.commentBefore;
+  delete copy.spaceBefore;
+  if (!isCollection(node) || !isCollection(copy)) return copy;
+  const inner = (item: unknown): unknown => (isNode(item) ? writtenOut(item, targets, depth + 1) : item);
+  copy.flow = true;
+  for (const item of node.items)
+    (copy.items as unknown[]).push(isPair(item) ? new Pair(inner(item.key), inner(item.value)) : inner(item));
+  return copy;
+}
+
+/** The same mapping or list with nothing in it: cloning it whole would copy every level once per level above it. */
+function shallow(node: Collection): Collection {
+  const items = node.items;
+  node.items = [];
+  const copy = node.clone() as Collection;
+  node.items = items as never;
+  return copy;
 }
 
 /** The modeline every file starts with, and how to tell one is already there. */
@@ -713,14 +822,7 @@ export function editConfigText(
   let document: Document = 'document' in parsed ? parsed.document : emptyDocument();
   if (document.errors.length > 0 || duplicateKeys(document).length > 0) document = emptyDocument();
   if (!isMap(document.contents)) document.contents = document.createNode({});
-  return editedText(document, existing?.length ?? 0, each => {
-    editValue(each, [], target, current);
-    return withModeline(each, modeline);
-  });
-}
-
-/** The document as text, its modeline added or refreshed as {@link editConfigText} says. */
-function withModeline(document: Document, modeline: string | undefined): string {
+  editValue(document, [], target, current, aliasGuard(document, existing?.length ?? 0));
   // The parser attaches a comment directly above the first key to that key, not to the document, so
   // the text itself is what says whether the file starts with a modeline — the EDITED text, because
   // an edit that removes that first key removes the comment with it.
@@ -759,11 +861,14 @@ export function setConfigKey(text: string, key: string, value: unknown): string 
   if (duplicateKeys(document).length > 0) throw new Error(`the file does not parse: ${SYNTAX_SENTENCES.DUPLICATE_KEY}`);
   if (document.contents === null) document.contents = document.createNode({});
   if (!isMap(document.contents)) throw new Error('the file is not a mapping of keys');
-  return editedText(document, text.length, each => {
-    if (value === undefined) each.delete(key);
-    else each.set(key, each.createNode(value));
-    return each.toString({ lineWidth: 0 });
-  });
+  const { items } = document.contents;
+  const aliases = aliasGuard(document, text.length);
+  const pair = items.find(({ key: name }) => isScalar(name) && name.value === key);
+  // A value set leaves the key where it is; a key removed takes both.
+  aliases.leaving(value === undefined ? pair : pair?.value);
+  if (value === undefined) document.delete(key);
+  else document.set(key, document.createNode(value));
+  return document.toString({ lineWidth: 0 });
 }
 
 /**
