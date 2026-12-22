@@ -2,9 +2,18 @@
 import { describe, expect, it } from 'bun:test';
 import { PALETTE_PACKS } from '../../src/generated/theme-packs.ts';
 import { DEFAULT_PALETTE, PALETTE_IDS, PALETTES } from '../../src/theme/catalog.ts';
-import { readPaletteCss } from '../../src/testing/theme-css.ts';
+import { readPaletteCss, readStyleFile } from '../../src/testing/theme-css.ts';
 
-const NEW_PALETTES = ['vaporwave', 'hacker', 'vintage', 'mesh', 'aurora', 'afterglow', 'briefing'] as const;
+const NEW_PALETTES = [
+  'vaporwave',
+  'hacker',
+  'vintage',
+  'mesh',
+  'aurora',
+  'afterglow',
+  'briefing',
+  'watercolour',
+] as const;
 const MODES = ['light', 'dark'] as const;
 
 const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//gu, '');
@@ -82,6 +91,39 @@ for (const id of NEW_PALETTES)
           expect(ratio(hexOf(`tool-${tool}`), hexOf('surface')), `tool ${tool}`).toBeGreaterThanOrEqual(3);
       });
     });
+
+describe('text stays readable where a page scrolls it over a style’s hills, in every palette', () => {
+  /** The light default palette lives in the base sheet, so its pack leaves these out. */
+  const base = Object.fromEntries(
+    [
+      ...withoutComments(readStyleFile('tokens/base-palette.css').split('[data-mode=')[0] as string).matchAll(
+        /(--[\w-]+)\s*:\s*([^;]+);/gu,
+      ),
+    ].map(match => [match[1] as string, (match[2] as string).trim()]),
+  );
+  const HEX = /^#[0-9a-f]{6}$/u;
+  for (const id of PALETTE_IDS)
+    for (const mode of MODES)
+      it(`${id} ${mode}: every ink is 4.5:1 on each hill`, () => {
+        const own = block(id, mode);
+        const read = (name: string): string => {
+          const value = own[name] ?? base[name] ?? '';
+          const inner = /^var\((--[\w-]+)\)$/u.exec(value)?.[1];
+          return inner === undefined ? value : read(inner);
+        };
+        let judged = 0;
+        for (const hill of ['--hill-far', '--hill-mid', '--hill-near']) {
+          expect(read(hill), hill).toMatch(HEX);
+          for (const ink of ['fg', 'fg-soft', 'muted', 'faint', 'chrome-fg', 'accent', 'ok', 'warn', 'err', 'pend']) {
+            const value = read(`--${ink}`);
+            if (!HEX.test(value)) continue; // a mixed ink (Mission, Pop Art) has no literal to judge here
+            judged += 1;
+            expect(ratio(value, read(hill)), `${ink} on ${hill}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+        expect(judged).toBeGreaterThanOrEqual(24);
+      });
+});
 
 describe('palettes are packs: one folder each, discovered, nothing listed by hand (G2 U3)', () => {
   it('discovers every palette from its folder, in picker order, with exactly one default', () => {
