@@ -10,6 +10,8 @@ import { formatDuration } from './format.ts';
 import { KIND_TONE, KIND_WORD, type Headline } from './time-model.ts';
 
 const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'] as const;
+/** A duration never breaks across lines in a headline ("2" at the end of one, "h 10 min" at the start of the next). */
+const NBSP = '\u00a0';
 export const countWord = (count: number): string => COUNT_WORDS[count] ?? String(count);
 
 export interface PackCost {
@@ -51,7 +53,7 @@ export function durationHeadline(pack: TimePack): Headline {
   const waited =
     waits.length === 0
       ? 'Nobody waited for another ferret.'
-      : `${countWord(waits.length)} waited ${some}${formatDuration(total)} for other ferrets.`;
+      : `${countWord(waits.length)} waited ${some}${formatDuration(total).replaceAll(' ', NBSP)} for other ferrets.`;
   return {
     say: `${String(pack.lanesTotal)} ferrets. ${waited}`,
     sub: 'Each row is one ferret; a helper sits under the ferret that started it.',

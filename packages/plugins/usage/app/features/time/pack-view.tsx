@@ -35,6 +35,7 @@ function Section({ title, children }: { readonly title: string; readonly childre
 
 const costText = (cost: PackCost, own: boolean): string => {
   if (own) return cost.own === null ? 'not known' : usdText(cost.own);
+  if (cost.own === null && cost.withHelpers === 0) return 'not known';
   return `${cost.atLeast ? 'at least ' : ''}${usdText(cost.withHelpers)}`;
 };
 

@@ -18,8 +18,12 @@ const click = (container: HTMLElement, selector: string) =>
 
 describe('usage#0 Time: the pack', () => {
   it('says the headline from the numbers: how many ferrets, and how many waited for other ferrets, for how long', () => {
-    expect(durationHeadline(timePack()).say).toBe('6 ferrets. Three waited 2 h 10 min for other ferrets.');
-    expect(durationHeadline(timePack({ cut: ['time'] })).say).toContain('waited at least 2 h 10 min');
+    expect(durationHeadline(timePack()).say.replaceAll('\u00a0', ' ')).toBe(
+      '6 ferrets. Three waited 2 h 10 min for other ferrets.',
+    );
+    expect(durationHeadline(timePack({ cut: ['time'] })).say.replaceAll('\u00a0', ' ')).toContain(
+      'waited at least 2 h 10 min',
+    );
     expect(countWord(2)).toBe('Two');
     expect(countWord(12)).toBe('12');
   });
@@ -73,7 +77,7 @@ describe('usage#0 Time: the pack', () => {
     );
     await interact(() => (pack as HTMLElement).click());
     await pause(20);
-    expect(view.container.querySelector('[data-time-say]')?.textContent).toBe(
+    expect(view.container.querySelector('[data-time-say]')?.textContent?.replaceAll('\u00a0', ' ')).toBe(
       '6 ferrets. Three waited 2 h 10 min for other ferrets.',
     );
     expect(view.container.querySelectorAll('[data-pack-table] tbody tr')).toHaveLength(6);
