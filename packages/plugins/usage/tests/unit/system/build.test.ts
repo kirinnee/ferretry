@@ -74,8 +74,23 @@ describe('the headline, worst thing first', () => {
     );
     should(build({ memory, names }).headline).containEql({
       kind: 'ferrets-slowed',
-      text: '1 ferret is slowed: it reached the memory limit.',
+      text: 'alpha is slowed: it reached its memory limit.',
     });
+    const slowed = (...ferrets: string[]) => ({
+      ...memory,
+      rows: ferrets.map(ferret => ({ ferret, bytes: 1, capBytes: 2, slowed: true })),
+    });
+    const many = new Map([
+      ['a', 'alpha'],
+      ['b', 'beta'],
+      ['c', 'gamma'],
+    ]);
+    should(build({ memory: slowed('a', 'b'), names: many }).headline.text).equal(
+      'alpha and beta are slowed: they reached their memory limit.',
+    );
+    should(build({ memory: slowed('a', 'b', 'c'), names: many }).headline.text).equal(
+      '3 ferrets are slowed: they reached their memory limit.',
+    );
   });
 });
 

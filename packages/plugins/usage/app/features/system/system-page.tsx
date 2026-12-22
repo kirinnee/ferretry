@@ -72,7 +72,13 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
   const { hold, waiting } = view;
   const at = (iso: string): string => clockText(Date.parse(iso), zone, { seconds: false, day: true });
   const held = hold !== null && (hold.holdStarts || hold.shedOptional);
-  const nothing = !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
+  const unknown = [
+    ...(hold === null ? ['Not known: whether new ferrets are being held.'] : []),
+    ...(waiting.restarts === null ? ['Not known: which ferrets wait to restart.'] : []),
+    ...(waiting.stopped === null ? ['Not known: which ferrets were stopped for too much memory.'] : []),
+  ];
+  const nothing =
+    unknown.length === 0 && !held && (waiting.restarts ?? []).length === 0 && (waiting.stopped ?? []).length === 0;
   return (
     <Section title="What is waiting">
       {nothing ? <p className="tm-cap">Nothing is waiting.</p> : null}
@@ -107,7 +113,11 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
           </li>
         ))}
       </ul>
-      {waiting.restarts === null ? <p className="tm-cap">Waiting restarts: not known.</p> : null}
+      {unknown.map(line => (
+        <p className="tm-cap" key={line}>
+          {line}
+        </p>
+      ))}
     </Section>
   );
 }
@@ -170,9 +180,6 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
           </div>
         ))}
       </div>
-      <Section title="Last hour">
-        <LastHour rows={view.history} zone={zone} />
-      </Section>
       <Section title="Each ferret now">
         {!view.ferrets.known ? (
           <p className="tm-cap" data-system-ferrets-unknown="">
@@ -193,25 +200,30 @@ export function SystemPage({ connection, client, onNavigate, pollMs }: SystemPag
         ) : null}
       </Section>
       <Waiting view={view} zone={zone} />
-      <Section title="More">
+      <Section title="Last hour">
+        <LastHour rows={view.history} zone={zone} />
+      </Section>
+      <Section title="Settings and tools">
         <div className="sy-links">
           {(
             [
-              ['Ferret limits', daemonLimitsPath(daemon)],
-              ['Warden', daemonWardenPath(daemon)],
-              ['Performance', daemonPerformancePath(daemon)],
+              ['Ferret limits', 'change the memory caps', daemonLimitsPath(daemon)],
+              ['Warden', 'what it is watching', daemonWardenPath(daemon)],
+              ['Performance', 'profile the daemon', daemonPerformancePath(daemon)],
             ] as const
-          ).map(([label, path]) => (
-            <a
-              href={path}
-              key={label}
-              onClick={event => {
-                event.preventDefault();
-                onNavigate(path);
-              }}
-            >
-              {label}
-            </a>
+          ).map(([label, use, path]) => (
+            <span key={label}>
+              <a
+                href={path}
+                onClick={event => {
+                  event.preventDefault();
+                  onNavigate(path);
+                }}
+              >
+                {label}
+              </a>
+              <span className="tm-mut">: {use}</span>
+            </span>
           ))}
         </div>
       </Section>

@@ -30,8 +30,8 @@ describe('usage#0 System page', () => {
       'Ferretry itself: 620 MB',
     ]);
     const rows = [...view.container.querySelectorAll('[data-system-ferrets] tbody tr')].map(row => row.textContent);
-    expect(rows.map(row => row?.slice(0, 4))).toEqual(['nora', 'tess', 'milo', 'juno']);
-    expect(rows[3]).toContain('Not known');
+    expect(rows.map(row => row?.slice(0, 4))).toEqual(['nora', 'tess', 'milo', 'iris', 'well', 'juno']);
+    expect(rows[5]).toContain('Not known');
     expect(shown).toContain('Memory is read every 30 seconds.');
     expect(shown).toContain('Memory includes files kept in memory for the ferret.');
     expect(shown).toContain('Nothing is waiting.');
@@ -49,13 +49,14 @@ describe('usage#0 System page', () => {
     expect(view.container.querySelector('[data-tile="memory"]')?.textContent).toContain('low');
     expect(shown).toContain('Slowed');
     expect(shown).toContain('tess waits to restart');
-    expect(shown).toContain('iris was stopped for too much memory');
+    expect(shown).toContain('juno was stopped for too much memory');
     expect(shown).toContain('since Ferretry last started');
     expect(shown).not.toContain('Nothing is waiting.');
   });
 
   it('draws the last hour with the shared chart, says since when it is short, and hatches a reading that was not there', async () => {
-    const { view } = await open(() => systemView());
+    const unread = hour().map((row, index) => (index === 60 ? { ...row, diskFree: null } : row));
+    const { view } = await open(() => systemView({ history: unread }));
     expect(view.container.querySelectorAll('[data-system-history] [data-analytics-chart]')).toHaveLength(3);
     expect(text(view.container)).toContain('The last hour, one point every 30 seconds.');
     const disk = view.container.querySelectorAll('[data-system-history] [data-analytics-chart]')[2] as HTMLElement;
@@ -64,6 +65,28 @@ describe('usage#0 System page', () => {
     expect(text(short.view.container)).toMatch(/Since \d{1,2}:\d{2} [AP]M: the daemon keeps the last hour in memory/);
     const none = await open(() => systemView({ history: [] }));
     expect(text(none.view.container)).toContain('fills in as the daemon reads');
+  });
+
+  it('says "Nothing is waiting." only when every source was read, and names the one that was not', async () => {
+    const unknown = await open(() =>
+      systemView({ hold: null, waiting: { restarts: null, stopped: null }, ferrets: { known: false, why: 'macos' } }),
+    );
+    const shown = text(unknown.view.container);
+    expect(shown).not.toContain('Nothing is waiting.');
+    expect(shown).toContain('Not known: whether new ferrets are being held.');
+    expect(shown).toContain('Not known: which ferrets wait to restart.');
+    expect(shown).toContain('Not known: which ferrets were stopped for too much memory.');
+    const read = await open(() => systemView());
+    expect(text(read.view.container)).toContain('Nothing is waiting.');
+  });
+
+  it('puts what is happening now before the last hour', async () => {
+    const { view } = await open(() => systemView());
+    const order = ['Each ferret now', 'What is waiting', 'Last hour', 'Settings and tools'].map(title =>
+      text(view.container).indexOf(title),
+    );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order.every(at => at > 0)).toBe(true);
   });
 
   it('shows ten ferrets and the rest behind Show all', async () => {

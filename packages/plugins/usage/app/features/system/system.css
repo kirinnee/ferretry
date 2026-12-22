@@ -107,7 +107,11 @@
   gap: var(--gap-md);
   min-width: 0;
 }
-.sy-links {
-  grid-auto-flow: column;
-  justify-content: start;
+@container (min-width: 720px) {
+  .sy-charts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.sy-charts > .tm-cap {
+  grid-column: 1 / -1;
 }

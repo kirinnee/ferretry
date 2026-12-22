@@ -74,7 +74,7 @@ export function buildSystem(sources: SystemSources): SystemView {
       loadPercent: load === null ? undefined : Math.round(load * 100),
       daemonRssBytes: rss,
       p99Ms: p99,
-      slowed: ferrets.known ? ferrets.rows.filter(row => row.slowed).length : 0,
+      slowed: ferrets.known ? ferrets.rows.filter(row => row.slowed).map(row => row.name) : [],
     }),
     load: { perCpu: load, cpus: finite(health?.cpus), problem: reason === 'load' },
     memory: { freeBytes: memoryFree, totalBytes: total, problem: reason === 'memory' },

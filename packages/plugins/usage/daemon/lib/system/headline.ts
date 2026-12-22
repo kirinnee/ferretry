@@ -20,7 +20,8 @@ export interface HeadlineFacts {
   readonly loadPercent: number | undefined;
   readonly daemonRssBytes: number | null;
   readonly p99Ms: number | null;
-  readonly slowed: number;
+  /** The names of the ferrets the kernel slowed. */
+  readonly slowed: readonly string[];
 }
 
 const START_HOLD = 'New automatic ferrets wait: ';
@@ -52,12 +53,16 @@ export function headlineOf(facts: HeadlineFacts): SystemView['headline'] {
       ? { kind: 'start-hold', tone: 'problem', text: `${START_HOLD}${cause}`, also: SELF_START }
       : { kind: 'optional-paused', tone: 'problem', text: `Optional background work is paused: ${cause}` };
   }
-  if (facts.slowed > 0)
-    return {
-      kind: 'ferrets-slowed',
-      tone: 'problem',
-      text: `${facts.slowed} ${facts.slowed === 1 ? 'ferret is' : 'ferrets are'} slowed: ${facts.slowed === 1 ? 'it' : 'they'} reached the memory limit.`,
-    };
+  if (facts.slowed.length > 0) {
+    const [first, second] = facts.slowed;
+    const who =
+      facts.slowed.length === 1
+        ? `${first} is slowed: it reached its memory limit.`
+        : facts.slowed.length === 2
+          ? `${first} and ${second} are slowed: they reached their memory limit.`
+          : `${String(facts.slowed.length)} ferrets are slowed: they reached their memory limit.`;
+    return { kind: 'ferrets-slowed', tone: 'problem', text: who };
+  }
   return {
     kind: 'ok',
     tone: 'ok',
