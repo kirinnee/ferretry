@@ -48,6 +48,9 @@ function Host({
   store,
   usage,
   usageAt = NOW - 60_000,
+  usageSettled = true,
+  harness,
+  settledTold,
   now = NOW,
   seen,
   start = '',
@@ -58,6 +61,12 @@ function Host({
   /** When the rows were collected; a minute ago unless the test says otherwise. */
   readonly usageAt?: number | null;
   readonly now?: number;
+  /** Whether the first usage read has finished. */
+  readonly usageSettled?: boolean;
+  /** Narrow the offer to one harness (a conversation picked on New ferret). */
+  readonly harness?: 'claude-code' | 'codex';
+  /** Told when the picker says its first read is over. */
+  readonly settledTold?: () => void;
   readonly seen: Seen;
   readonly start?: string;
   readonly noAccounts?: boolean;
@@ -85,7 +94,10 @@ function Host({
         tiles
         usage={usage}
         usageAt={usageAt}
+        usageSettled={usageSettled}
         usageError={null}
+        {...(harness === undefined ? {} : { harness })}
+        {...(settledTold === undefined ? {} : { onSettled: settledTold })}
         value={value}
       />
     </>
@@ -93,6 +105,8 @@ function Host({
 }
 
 interface DrawExtra {
+  usageSettled?: boolean;
+  settledTold?: () => void;
   start?: string;
   noAccounts?: boolean;
   usageAt?: number | null;
@@ -103,7 +117,10 @@ const draw = async (store: AccountPickerStore, usage: readonly UsageAccountView[
   const view = await mount(<Host seen={seen} store={store} usage={usage} {...extra} />);
   mounted.push(view);
   await settle();
-  const again = async (next: readonly UsageAccountView[], over: { now?: number; usageAt?: number | null } = {}) => {
+  const again = async (
+    next: readonly UsageAccountView[],
+    over: { now?: number; usageAt?: number | null; usageSettled?: boolean; harness?: 'claude-code' | 'codex' } = {},
+  ) => {
     await view.render(<Host seen={seen} store={store} usage={next} {...extra} {...over} />);
     await settle();
   };
@@ -246,7 +263,7 @@ describe('the runtime tiles', () => {
     expect(view.container.querySelector('[role="radiogroup"]')).toBeNull();
   });
 
-  it('grey a runtime that runs out while it is chosen in place, and never keep it chosen', async () => {
+  it('grey a runtime nobody picked (the page’s own start) that runs out in place, and move to one that can start', async () => {
     const { view, seen, again } = await draw(storeOf(...ROSTER), [], { start: 'codex-c' });
     expect(seen.value).toBe('codex-c');
     expect(seen.chosen?.account.wrapper).toBe('codex-c');
@@ -262,7 +279,7 @@ describe('the runtime tiles', () => {
     expect(tile(view, 'codex-c').querySelector('[data-runtime-blocked]')?.textContent).toStartWith(
       'Out of quota until ',
     );
-    // The choice leaves it for the first runtime that can still start, so a start never names a runtime drawn as blocked.
+    // A choice nobody made is filled in again, so a start never names a runtime drawn as blocked.
     expect(seen.value).toBe('claude-a');
     expect(seen.chosen?.account.wrapper).toBe('claude-a');
     expect(tile(view, 'codex-c').getAttribute('aria-checked')).toBe('false');
@@ -346,5 +363,67 @@ describe('the runtime tiles', () => {
     await again(usage, { now: NOW + 16 * 60_000 });
     expect(tile(view, 'claude-a').disabled).toBe(false);
     expect(tile(view, 'claude-a').textContent).toContain('Quota reading is old');
+  });
+
+  it('draw nothing, order nothing and fill nothing until the first usage read has finished, then put the usable first', async () => {
+    let told = 0;
+    const usage: UsageAccountView[] = [{ agent: 'claude-a', atLimit: true, retryAt: NOW + 5 * HOUR }];
+    // The roster answers first (a store that already holds it): Usage has not, so nothing can be said of who is out of quota.
+    const { view, seen, again } = await draw(storeOf(...ROSTER), [], {
+      usageSettled: false,
+      settledTold: () => (told += 1),
+    });
+    expect(tiles(view), 'no tile is drawn from nothing').toHaveLength(0);
+    expect(seen.value, 'nothing is filled in from nothing').toBe('');
+    expect(told, 'the page is not told the field is read').toBe(0);
+
+    await again(usage, { usageSettled: true });
+    // Claude A is the daemon's first runtime and is out of quota: it is last, not first-then-greyed-in-place at the top.
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual([
+      'codex-c',
+      'claude-d',
+      'claude-a',
+      'claude-b',
+    ]);
+    expect(seen.value).toBe('codex-c');
+    expect(told).toBeGreaterThan(0);
+  });
+
+  it('count a failed or absent usage read as read: the tiles are drawn by the daemon’s own facts', async () => {
+    const { view, seen } = await draw(storeOf(...ROSTER), [], { usageSettled: true, usageAt: null });
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).toEqual([
+      'claude-a',
+      'codex-c',
+      'claude-d',
+      'claude-b',
+    ]);
+    expect(seen.value).toBe('claude-a');
+  });
+
+  it('never move a runtime the person picked to another login: it empties the choice, and takes it back when usable again', async () => {
+    const { view, seen, again } = await draw(storeOf(...ROSTER), []);
+    await interact(() => tile(view, 'codex-c').click());
+    expect(seen.value).toBe('codex-c');
+
+    await again([{ agent: 'codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }]);
+    expect(tile(view, 'codex-c').disabled, 'the picked one greys in place').toBe(true);
+    expect(seen.value, 'and Start is left to say "Choose a runtime first", not moved to another login').toBe('');
+    expect(seen.chosen).toBeNull();
+    expect(tiles(view).filter(candidate => candidate.getAttribute('aria-checked') === 'true')).toHaveLength(0);
+
+    await again([]);
+    expect(tile(view, 'codex-c').disabled).toBe(false);
+    expect(seen.value, 'back on the one they picked').toBe('codex-c');
+    expect(seen.chosen?.account.wrapper).toBe('codex-c');
+  });
+
+  it('still fills in for a pick that is gone from the offer (Continue with another harness)', async () => {
+    const { view, seen, again } = await draw(storeOf(...ROSTER), []);
+    await interact(() => tile(view, 'codex-c').click());
+    expect(seen.value).toBe('codex-c');
+    // The page now names the harness of a picked conversation: the pick is not in the offer any more, so the best one that is gets filled.
+    await again([], { harness: 'claude-code' });
+    expect(tiles(view).map(candidate => candidate.dataset.runtimeTile)).not.toContain('codex-c');
+    expect(seen.value).toBe('claude-a');
   });
 });

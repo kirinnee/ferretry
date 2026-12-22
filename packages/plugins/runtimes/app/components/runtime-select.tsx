@@ -79,6 +79,11 @@ export interface RuntimeSelectProps {
   readonly usage: readonly UsageAccountView[];
   /** When those rows were collected (epoch ms); `null` when unknown, stale or unread. Tiles are blocked by them only while fresh. */
   readonly usageAt?: number | null;
+  /**
+   * Whether the first usage read has finished (answered, failed or Usage is off). Tiles hold their order, the first fill and the
+   * page's `onSettled` until it has: a tile is drawn once, in its place, and a reading that arrives later must not move it.
+   */
+  readonly usageSettled?: boolean;
   /** Why the cached quota feed is missing, if it is. Never fails the roster. */
   readonly usageError: string | null;
   /** The typed draft: the wrapper a session would start on. */
@@ -226,6 +231,7 @@ export function RuntimeSelect({
   now,
   usage,
   usageAt = null,
+  usageSettled = true,
   usageError,
   value,
   onValueChange,
@@ -266,6 +272,14 @@ export function RuntimeSelect({
     });
   }, [tiles, rostered, held]);
   const order = useRef<readonly string[]>([]);
+  const ready = !tiles || usageSettled;
+  // The runtime the PERSON chose (a tile pressed or an arrow). It is never moved to another login for them: while it cannot be
+  // chosen the draft is emptied instead, so Start says "Choose a runtime first", and it is taken back when it can be again.
+  const person = useRef<string | null>(null);
+  const choose = (wrapper: string): void => {
+    person.current = wrapper;
+    onValueChange(wrapper);
+  };
   // Which runtimes carry a reading too old to block them (the daemon's own refusal is not one): their line says so.
   const old = new Set(
     tiles && rostered !== null
@@ -280,12 +294,26 @@ export function RuntimeSelect({
     [offered, value],
   );
 
-  // The draft names no runtime this machine offers: fill in the best one, or empty it.
+  // The draft names no runtime this machine offers: fill in the best one, or empty it. Not for the one a person chose.
   useEffect(() => {
-    if (offered === null || selected !== null) return;
+    if (offered === null || !ready) return;
+    const mine =
+      tiles && person.current !== null ? offered.find(option => option.wrapper === person.current) : undefined;
+    if (mine !== undefined) {
+      if (mine.available) {
+        if (value === '') {
+          onValueChange(mine.wrapper);
+          return;
+        }
+      } else if (value === mine.wrapper) {
+        onValueChange('');
+        return;
+      } else if (value === '') return;
+    }
+    if (selected !== null) return;
     const next = suggested?.wrapper ?? '';
     if (next !== value) onValueChange(next);
-  }, [offered, selected, suggested, value, onValueChange]);
+  }, [offered, ready, tiles, selected, suggested, value, onValueChange]);
 
   useEffect(() => {
     onChosen(selected === null ? null : { account: selected });
@@ -297,7 +325,9 @@ export function RuntimeSelect({
   // stale list a page could act on as if it were the machine's current runtimes.
   const settled = slice.status === 'ready';
   const usable =
-    offered === null || !settled ? null : offered.filter(option => option.available).map(option => option.wrapper);
+    offered === null || !settled || !ready
+      ? null
+      : offered.filter(option => option.available).map(option => option.wrapper);
   const usableKey = usable === null ? null : JSON.stringify(usable);
   useEffect(() => {
     onOffered?.(usableKey === null ? null : (JSON.parse(usableKey) as string[]));
@@ -305,8 +335,8 @@ export function RuntimeSelect({
 
   const read = slice.status === 'ready' || slice.status === 'error';
   useEffect(() => {
-    if (read) onSettled?.();
-  }, [read, onSettled]);
+    if (read && ready) onSettled?.();
+  }, [read, ready, onSettled]);
 
   if (offered === null) {
     if (slice.status !== 'error') {
@@ -328,6 +358,7 @@ export function RuntimeSelect({
     );
   }
   if (offered.length === 0) return noAccounts;
+  if (!ready) return <Loading kind="bar" label="Reading this machine’s runtimes…" />;
   if (tiles) order.current = tileOrder(offered, option => option.available, order.current);
 
   return (
@@ -342,7 +373,7 @@ export function RuntimeSelect({
           id={fallbackId}
           labelId={labelId}
           now={now}
-          onChange={onValueChange}
+          onChange={choose}
           tiles={order.current.flatMap(wrapper => {
             const option = offered.find(candidate => candidate.wrapper === wrapper);
             return option === undefined
