@@ -1,4 +1,4 @@
-import { describe, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import should from 'should';
 import { ApiError } from '@ferretry/kernel/contract';
 import {
@@ -157,6 +157,12 @@ interface World {
   readonly switched: { planned: unknown[]; built: number };
   readonly views: { reads: number };
   screen: Screen;
+  handle: string | undefined;
+  state: string;
+  onInspect?: () => Promise<void>;
+  readonly serial: RecordingSerial;
+  readonly effects: FakeSessionEffectLedger;
+  effectsBegun: number;
 }
 
 const world = (
@@ -172,6 +178,11 @@ const world = (
   } = {},
 ): World => {
   const state: World = {
+    handle: 'pane-1',
+    state: 'idle',
+    serial: new RecordingSerial(),
+    effects: new FakeSessionEffectLedger(),
+    effectsBegun: 0,
     typed: [],
     pressed: [],
     seamCallers: [],
@@ -185,7 +196,17 @@ const world = (
     screen: IDLE,
     control: undefined as never,
   };
-  const effects = new FakeSessionEffectLedger();
+  const effects = state.effects;
+  const begin = effects.begin.bind(effects);
+  effects.begin = async (...args) => {
+    state.effectsBegun += 1;
+    return await begin(...args);
+  };
+  const inspect = effects.inspect.bind(effects);
+  effects.inspect = async (...args) => {
+    await state.onInspect?.();
+    return await inspect(...args);
+  };
   const seam = seamOf(() => state.screen, state.typed, state.pressed, options.outcome ?? 'handled-local');
   const deps: FerretRuntimeControlDeps = {
     resolve: async reference => (reference === 's1' || reference === 'alice' ? FERRET : undefined),
@@ -215,7 +236,11 @@ const world = (
     stopHeld: async ferret => {
       state.stopped.push(ferret);
     },
-    serial: new RecordingSerial(),
+    serial: state.serial,
+    currentHandleOf: () => {
+      expect(state.serial.depth).toBe(1);
+      return state.state === 'stopped' ? undefined : state.handle;
+    },
     served: async () => {
       if (options.served === 'fails') throw new Error('the runtime could not be read');
       return options.served;
@@ -242,6 +267,97 @@ async function refusal(call: Promise<unknown>): Promise<unknown> {
 }
 
 const MODEL: RuntimeControlRequest = { action: 'model' };
+
+it('checks a pinned fast-on request under the lifecycle lock before raising an owner hold', async () => {
+  const stale = world({ claude: true });
+  const refused = await refusal(
+    stale.control.control(FERRET, 's1', { action: 'fast', fast: true, expectedHandle: 'old-pane' }, 'stale'),
+  );
+  expect(refused).toBeInstanceOf(RuntimeControlError);
+  expect((refused as Error).message).toContain('stopped');
+  expect(stale.held).toEqual([]);
+  expect(stale.effectsBegun).toBe(0);
+  expect(stale.typed).toEqual([]);
+
+  const matching = world({ claude: true });
+  const held = await refusal(
+    matching.control.control(FERRET, 's1', { action: 'fast', fast: true, expectedHandle: 'pane-1' }, 'held'),
+  );
+  expect((held as Error).message).toContain('they have been told');
+  expect(matching.held).toHaveLength(1);
+  expect(matching.typed).toEqual([]);
+});
+
+it('refuses a stale pinned request even when no stop event reached settings', async () => {
+  const w = world();
+  w.onInspect = async () => {
+    w.onInspect = undefined;
+    await w.serial.run(FERRET, async () => {
+      w.handle = 'pane-2';
+    });
+  };
+  const error = await refusal(w.control.control(undefined, 's1', { ...MODEL, expectedHandle: 'pane-1' }, 'stale'));
+  expect((error as Error).message).toContain('stopped');
+  expect(w.typed).toEqual([]);
+  expect(w.effectsBegun).toBe(0);
+});
+
+for (const transition of ['resume', 'stopped', 'matching'] as const) {
+  it(`settings pins the admitted pane through the pre-lock ledger await: ${transition}`, async () => {
+    // Arrange: real settings feature, worker and runtime control; only runner/ledger are doubles.
+    const { default: feature } = await import('../../../../../daemon/features/ferret-settings.feature.ts');
+    const w = world({
+      claude: true,
+      served: {
+        harness: 'claude',
+        source: 'wrapper-inventory',
+        choices: [{ value: 'haiku', label: 'Haiku', reasoningEfforts: [{ value: 'low' }] }],
+      },
+    });
+    const late: Record<string, unknown> = { runtimeControl: w.control };
+    feature.register({
+      kernel: { identity: { binaries: { client: 'fy' } }, clock: { sleep: async () => undefined } },
+      log: { warn: () => undefined },
+      late,
+      ready: async () => undefined,
+      resolveFerret: () => FERRET,
+      appendHistory: async () => undefined,
+      registry: { get: () => ({ state: w.state, handle: w.handle }) },
+    } as never);
+    const changed = late.ferretChanged as (payload: { ferret: FerretId; state: string }) => void;
+    let paused = 0;
+    w.onInspect = async () => {
+      // Admission probes first; pause at the control's actual pre-lock ledger read.
+      paused += 1;
+      if (paused !== 2) return;
+      expect(w.serial.depth).toBe(0);
+      if (transition === 'matching') return;
+      await w.serial.run(FERRET, async () => {
+        w.state = 'stopped';
+        changed({ ferret: FERRET, state: 'stopped' });
+        if (transition === 'resume') {
+          w.handle = 'pane-2';
+          w.state = 'idle';
+          changed({ ferret: FERRET, state: 'idle' });
+        }
+      });
+    };
+    const tool = late.settingsTool as (call: unknown, input: unknown) => Promise<{ text: string; isError?: boolean }>;
+
+    // Act: count delivery AFTER the pause, not entry into the settings port.
+    const result = await tool({}, { effort: 'low', ferret: 's1' });
+
+    // Assert: a stale step never reaches the runner; a matching pane still applies.
+    expect(paused).toBeGreaterThanOrEqual(2);
+    expect(w.typed).toEqual(transition === 'matching' ? ['/model'] : []);
+    if (transition === 'matching') expect(result.text).toContain('Applied');
+    else {
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('the ferret stopped before this change was applied');
+      expect(w.effectsBegun).toBe(0);
+    }
+  });
+}
 
 describe('the runtime control over a ferret', () => {
   describe('who may switch whose ferret', () => {

@@ -322,6 +322,25 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
     ]);
   });
 
+  test('a wake taken while working resets the earlier idle-prompt backoff', async () => {
+    const { rig, service, clock } = world();
+    rig.busyFor = 3;
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await clock.advance(1_000);
+    expect(clock.requested).toEqual([1_000, 2_000]);
+    rig.state = 'working';
+    await clock.advance(2_000);
+    expect(clock.requested.at(-1)).toBe(BACKSTOP_MS);
+    service.wake(SELF);
+    await flush();
+    rig.state = 'idle';
+    service.wake(SELF);
+    await flush();
+    expect(clock.requested.at(-1)).toBe(1_000);
+    await clock.advance(1_000);
+    expect(rig.controlled).toHaveLength(1);
+  });
+
   test('a person’s waiting change is applied as a person', async () => {
     rig.state = 'working';
     await service.change(undefined, 'f1', { effort: 'high' }, 'r1');
