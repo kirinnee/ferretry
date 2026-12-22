@@ -115,7 +115,7 @@ export function PackGraph({
   readonly empty: React.ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  // The two ferrets nearest above are drawn; further ones are counted in the page's own note.
+  // The two ferrets nearest above are drawn; the line over them says how many more there are.
   const near = above.slice(-2);
   // What the lines depend on besides the width: who is in the chain and how many cards sit in the band.
   const chainIds = `${[...near.map(member => member.id), 'here'].join(',')}|${first.length}`;
@@ -126,6 +126,11 @@ export function PackGraph({
         {view === 'graph' ? <Lines ids={chainIds} root={root} /> : null}
         {near.length === 0 ? null : (
           <section aria-label="Started by" className="fy-pg-ancestors">
+            {above.length > near.length ? (
+              <span className="fy-pg-more-above" data-pack-more-above="">
+                {above.length - near.length} more above
+              </span>
+            ) : null}
             {near.map((member, index) => (
               <Above key={member.id} member={member} next={near[index + 1]?.name ?? 'this ferret'} />
             ))}

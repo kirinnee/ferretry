@@ -1,7 +1,7 @@
 /** The order and the folding of the one Pack page, as pure functions: no DOM, no clock. */
 import { describe, expect, it } from 'bun:test';
 import type { PackRow, PackSelfRow } from '../../../../contract/index.ts';
-import { branchesOf, EACH_LINE_MAX, lineModeOf, withToggled } from '../../../../app/lib/pack-fold.ts';
+import { branchesOf, openAll, withToggled } from '../../../../app/lib/pack-fold.ts';
 
 const lead: PackSelfRow = {
   id: 'lead',
@@ -90,13 +90,26 @@ describe('opening a branch', () => {
   });
 });
 
-describe('the lines to the first row', () => {
-  it('draws one arrow to each card up to the limit, and one line to the frame beyond it', () => {
-    expect(lineModeOf(0)).toBe('none');
-    expect(lineModeOf(1)).toBe('each');
-    expect(lineModeOf(EACH_LINE_MAX)).toBe('each');
-    expect(lineModeOf(EACH_LINE_MAX + 1)).toBe('frame');
-    expect(lineModeOf(20)).toBe('frame');
+describe('how many are below a card', () => {
+  const rows = [lead, row('a', 'lead'), row('b', 'a'), row('c', 'b'), row('d', 'b'), row('e', 'lead')];
+  it('counts every ferret under it at any depth, and the ferrets it started itself', () => {
+    const { first } = branchesOf(rows, new Set());
+    expect(first.map(b => [b.member.id, b.count, b.below])).toEqual([
+      ['a', 1, 3],
+      ['e', 0, 0],
+    ]);
+  });
+  it('opens exactly the branches that have ferrets under them, never the lead', () => {
+    expect([...openAll(rows)].sort()).toEqual(['a', 'b']);
+  });
+  it('says how many it left out when only some cards are drawn, counting what an open branch would have drawn', () => {
+    const open = withToggled(withToggled(new Set(), 'a'), 'b');
+    const all = branchesOf(rows, open);
+    expect(all.drawn).toBe(5);
+    expect(all.held).toBe(0);
+    const cut = branchesOf(rows, open, 3);
+    expect(cut.drawn).toBe(3);
+    expect(cut.held).toBe(2);
   });
 });
 

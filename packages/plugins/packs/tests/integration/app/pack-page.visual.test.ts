@@ -16,7 +16,13 @@ const nothingCut = (page: Page) =>
     const clipped = [
       ...document.querySelectorAll<HTMLElement>('.fy-pg-card, .fy-pg-mini, .fy-pg-me, .fy-pg-fold'),
     ].filter(el => el.scrollWidth > el.clientWidth + 1).length;
-    return { wide, clipped };
+    // A quoted line is whole lines high: no top of a second line shows under a one-line quote.
+    const partial = [...document.querySelectorAll<HTMLElement>('.fy-pg-said')].filter(el => {
+      const line = Number.parseFloat(getComputedStyle(el).lineHeight);
+      const rest = el.clientHeight % line;
+      return rest > 1 && line - rest > 1;
+    }).length;
+    return { wide, clipped, partial };
   });
 /** No connector line crosses a word of the band's title. */
 const lineClearOfTitle = (page: Page) =>
@@ -46,6 +52,8 @@ const SHOTS: readonly { name: string; width: number; query: string; scheme: 'lig
   { name: 'column-700-light', width: 700, query: 'n=7&view=graph', scheme: 'light' },
   { name: 'phone-390-light', width: 390, query: 'n=4&deep=1', scheme: 'light' },
   { name: 'few-1280-dark', width: 1280, query: 'n=4&deep=1&mode=dark', scheme: 'dark' },
+  { name: 'long-names-390-light', width: 390, query: 'n=4&deep=1&long=1', scheme: 'light' },
+  { name: 'long-names-1280-light', width: 1280, query: 'n=4&deep=1&long=1', scheme: 'light' },
   { name: 'empty-1280-light', width: 1280, query: 'empty=1', scheme: 'light' },
   { name: 'empty-390-dark', width: 390, query: 'empty=1&mode=dark', scheme: 'dark' },
 ];
@@ -64,7 +72,7 @@ describe('the Pack page, built', () => {
           await page.waitForTimeout(200);
           await run.shot(page, `${shot.name}-open`, { fullPage: true });
         }
-        expect(await nothingCut(page)).toEqual({ wide: 0, clipped: 0 });
+        expect(await nothingCut(page)).toEqual({ wide: 0, clipped: 0, partial: 0 });
         expect(await lineClearOfTitle(page)).toBe(true);
         expect(run.errors).toEqual([]);
       }),

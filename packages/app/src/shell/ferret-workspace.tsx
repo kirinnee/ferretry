@@ -331,7 +331,8 @@ function PhoneWorkspace({
 
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(
-    (panelId: string): void => {
+    (asked: string): void => {
+      const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
       if (panel !== undefined) setChosen(panelKey(panel));
     },

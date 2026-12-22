@@ -2,7 +2,7 @@
  * The browser entry for the Pack page's shots and its speed numbers: the REAL `createPanel` over a SCRIPTED machine and FAKE data
  * (invented names, no daemon, no real ferret).
  *
- *   ?n=<own helpers>  ?deep=1 (helpers with their own helpers, one three levels down)  ?above=<0..2>  ?empty=1
+ *   ?long=1 (very long names)  ?n=<own helpers>  ?deep=1 (helpers with their own helpers, one three levels down)  ?above=<0..2>  ?empty=1
  *   ?big=<members> (a pack of that many ferrets under six leads: the speed scene)  ?col=<px> (the column the page is drawn in)
  *   ?view=graph|list  ?open=all  ?theme=<family>-<mode>  ?style=<id>  ?palette=<id>  ?mode=light|dark
  */
@@ -95,6 +95,11 @@ function makePack(): PackTable {
       const c = rows.find(r => r.parent === a.id && r.state === 'running') as PackRow;
       rows.push(row(60, c.id, 'running', { depth: 3 }), row(61, c.id, 'needs-you', { depth: 3 }));
     }
+  }
+  // A very long name with no space in it, on a helper and on a ferret four levels down.
+  if (params.get('long') === '1') {
+    for (const r of rows)
+      if (r.depth >= 2 || r === rows[0]) r.name = r.depth >= 3 ? 'longnamewithnospace' : 'x'.repeat(49);
   }
   const aboveCount = params.get('empty') === '1' ? 2 : Number(params.get('above') ?? 2);
   const ancestors: PackAncestorRow[] = [];

@@ -150,6 +150,23 @@ describe('folding', () => {
     expect(fold.getAttribute('aria-expanded')).toBe('false');
     expect(view?.container.querySelectorAll('.fy-pg-mini')).toHaveLength(0);
   });
+  it('counts every ferret under a card, not only the ones it started itself', async () => {
+    const deep = (id: string, parent: string): PackRow => ({
+      id,
+      name: id,
+      depth: 1,
+      parent,
+      model: 'claude-haiku-5-5',
+      state: 'running',
+      ferretState: 'working',
+    });
+    state.table = {
+      ...mockupPack(),
+      rows: [deep('a', 'f-mara'), deep('b', 'a'), ...Array.from({ length: 20 }, (_, i) => deep(`k${i}`, 'b'))],
+    };
+    await page();
+    expect(view?.container.querySelector('[data-pack-fold="a"]')?.textContent).toContain('21 more below');
+  });
   it('opens on a press, in the same order, and says Hide 2; a second press folds it again', async () => {
     await page();
     await click(view?.container.querySelector('[data-pack-fold="f-tobi"]'));
@@ -228,6 +245,64 @@ describe('folding', () => {
     const cards = view?.container.querySelectorAll('.fy-pg-card, .fy-pg-mini').length ?? 0;
     expect(cards).toBe(150);
     expect(text('[data-pack-held]')).toContain('210 more ferrets are not drawn here');
+  });
+});
+
+describe('when every ferret it started has ended', () => {
+  const endedRows = (n: number): PackRow[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `e${i}`,
+      name: `e${i}`,
+      depth: 1,
+      parent: 'f-mara',
+      model: 'claude-haiku-5-5',
+      state: 'ended' as const,
+      ferretState: 'stopped' as const,
+    }));
+  it('a lead with fourteen ended helpers says so, never "No helpers yet", and offers to show them', async () => {
+    state.table = { ...mockupPack(), rows: endedRows(14) };
+    await page();
+    expect(view?.container.querySelector('[data-pack-empty]')).toBeNull();
+    expect(text('[data-pack-all-ended]')).toContain('All 14 helpers it started have ended');
+    expect(view?.container.querySelectorAll('[data-pack-here]')).toHaveLength(1);
+    await click(view?.container.querySelector('[data-pack-all-ended] [data-pack-hide-ended]'));
+    expect(view?.container.querySelectorAll('.fy-pg-card')).toHaveLength(14);
+  });
+  it('pressing Hide ended in a small pack says the same', async () => {
+    state.table = { ...mockupPack(), rows: endedRows(3) };
+    await page();
+    expect(view?.container.querySelectorAll('.fy-pg-card')).toHaveLength(3);
+    await click(view?.container.querySelector('[data-pack-hide-ended]'));
+    expect(text('[data-pack-all-ended]')).toContain('All 3 helpers it started have ended');
+    expect(view?.container.querySelector('[data-pack-empty]')).toBeNull();
+  });
+  it('the lead itself having ended does not take "You are here" or the page away', async () => {
+    state.table = {
+      ...mockupPack(),
+      self: { ...(mockupPack().self as NonNullable<PackTable['self']>), state: 'ended', ferretState: 'stopped' },
+      rows: endedRows(14),
+    };
+    await page();
+    expect(view?.container.querySelectorAll('[data-pack-here]')).toHaveLength(1);
+    expect(text('[data-node="here"]')).toContain('mara');
+    expect(text('[data-pack-summary]')).toContain('1 ferret');
+  });
+});
+
+describe('who is above, past two', () => {
+  it('says how many more there are above the two nearest', async () => {
+    const table = abovePack();
+    const more = {
+      id: 'f-cy',
+      name: 'cy',
+      above: 3,
+      model: 'claude-opus-5-5',
+      state: 'running' as const,
+      ferretState: 'working' as const,
+    };
+    state.table = { ...table, ancestors: [more, ...(table.ancestors ?? []).map(a => ({ ...a, above: a.above }))] };
+    await page();
+    expect(text('[data-pack-more-above]')).toBe('1 more above');
   });
 });
 

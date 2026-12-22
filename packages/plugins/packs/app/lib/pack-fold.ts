@@ -21,6 +21,8 @@ export interface Branch {
   readonly kids: readonly Branch[];
   /** How many ferrets this one started itself, folded or not. */
   readonly count: number;
+  /** How many ferrets are under this one at any depth: what "N more below" says, and "Hide N" once it is open. */
+  readonly below: number;
   readonly open: boolean;
   /** Some ferret below this one, at any depth, needs you: the fold button carries a dot. */
   readonly needsBelow: boolean;
@@ -57,16 +59,22 @@ export function branchesOf(
   let held = 0;
   // Whether any ferret below a node needs you, for every node, in one walk (children before parents).
   const needsBelow = new Map<string, boolean>();
+  const belowCount = new Map<string, number>();
   const order: string[] = [root];
   for (let index = 0; index < order.length; index += 1)
     for (const child of nodes.get(order[index] as string)?.children ?? []) order.push(child);
-  for (const id of order.reverse())
+  for (const id of order.reverse()) {
+    belowCount.set(
+      id,
+      (nodes.get(id)?.children ?? []).reduce((sum, child) => sum + 1 + (belowCount.get(child) ?? 0), 0),
+    );
     needsBelow.set(
       id,
       (nodes.get(id)?.children ?? []).some(
         child => needsBelow.get(child) === true || toneOf(nodes.get(child)?.member as Member) === 'needs',
       ),
     );
+  }
   const membersOfIds = (ids: readonly string[]): readonly Member[] =>
     inOrder(ids.map(child => (nodes.get(child) as { member: Member }).member));
   /** The branches of `ids`, in order, while the limit allows; the rest are counted as held back. */
@@ -89,6 +97,7 @@ export function branchesOf(
     return {
       member: node?.member as Member,
       count: children.length,
+      below: belowCount.get(id) ?? 0,
       open: isOpen,
       needsBelow: needsBelow.get(id) === true,
       kids: isOpen ? buildAll(children) : [],
@@ -108,9 +117,6 @@ export function withToggled(open: ReadonlySet<string>, id: string): ReadonlySet<
 
 /** Up to this many cards in the first row each get their own arrow; more are joined by one line to the band's frame. */
 export const EACH_LINE_MAX = 6;
-
-export const lineModeOf = (cards: number): 'none' | 'each' | 'frame' =>
-  cards === 0 ? 'none' : cards <= EACH_LINE_MAX ? 'each' : 'frame';
 
 /** Every branch that has ferrets under it: "Open all" opens exactly these. */
 export function openAll(members: readonly Member[]): ReadonlySet<string> {

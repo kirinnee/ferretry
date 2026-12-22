@@ -128,7 +128,7 @@ function Fold({ branch }: { readonly branch: Branch }) {
           strokeWidth="1.8"
         />
       </svg>
-      {branch.open ? `Hide ${branch.count}` : `${branch.count} more below`}
+      {branch.open ? `Hide ${branch.below}` : `${branch.below} more below`}
       {!branch.open && branch.needsBelow ? <i className="fy-pg-flag" title="One of them needs you" /> : null}
     </button>
   );

@@ -237,7 +237,15 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
                     <CardActionsContext.Provider value={actions}>
                       <PackGraph
                         above={above}
-                        empty={<NoHelpers />}
+                        empty={
+                          table.rows.length === 0 ? (
+                            <NoHelpers />
+                          ) : (
+                            <AllEnded count={hidden}>
+                              <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
+                            </AllEnded>
+                          )
+                        }
                         first={folded.first}
                         here={folded.here}
                         view={asGraph ? 'graph' : 'list'}
@@ -291,6 +299,16 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> => {
     );
   };
 };
+
+/** Every ferret it started has ended, and the page hides ended ones: say so, with the way to see them. */
+function AllEnded({ count, children }: { readonly count: number; readonly children: React.ReactNode }) {
+  return (
+    <div className="fy-pg-empty" data-pack-all-ended="">
+      <b>{count === 1 ? 'The helper it started has ended' : `All ${count} helpers it started have ended`}</b>
+      {children}
+    </div>
+  );
+}
 
 /** What a Pack is for, in the band where the ferrets it started would be. */
 function NoHelpers() {

@@ -1,6 +1,6 @@
 /**
  * HOW ONE HELPER IS DOING, as a dot and a word (and the reason when it needs you or has ended). The "Started helper" card in
- * the lead's chat draws it (`pack-call.tsx`); the Pack page's List has its own rows (`features/pack-tree/phone-list.tsx`).
+ * the lead's chat draws it (`pack-call.tsx`); the Pack page has its own cards (`features/pack-graph/helper-card.tsx`).
  * Both read the state through `lib/helper-state.ts`, so they never disagree about the same ferret.
  */
 

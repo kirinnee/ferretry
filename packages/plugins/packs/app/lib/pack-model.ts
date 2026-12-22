@@ -38,8 +38,8 @@ export const toneOf = (row: Member): PackTone => {
 const WORDS: Readonly<Record<PackTone, string>> = {
   working: 'Working',
   needs: 'Needs you',
-  idle: 'At its prompt',
-  done: 'Done',
+  idle: 'Waiting',
+  done: 'Ended',
   starting: 'Starting',
 };
 export const stateWord = (row: Member): string => WORDS[toneOf(row)];
@@ -251,7 +251,7 @@ export const defaultHideEnded = (table: PackTable): boolean =>
 
 /**
  * The members to draw. With `hideEnded` an ended ferret is left out unless a live ferret sits below it (the tree must stay
- * connected). `hidden` is how many were left out, so the screen can say so.
+ * connected); the first member, the ferret the page is for, is never left out. `hidden` is how many were left out, so the screen can say so.
  */
 export function visibleMembers(
   members: readonly Member[],
@@ -259,8 +259,9 @@ export function visibleMembers(
 ): { readonly shown: readonly Member[]; readonly hidden: number } {
   if (!hideEnded) return { shown: members, hidden: 0 };
   const parentOf = new Map(members.map(member => [member.id, member.parent] as const));
-  const keep = new Set<string>();
-  for (const member of members) {
+  // The first member is the ferret the page was opened for: it is always drawn, ended or not.
+  const keep = new Set<string>(members[0] === undefined ? [] : [members[0].id]);
+  for (const member of members.slice(1)) {
     if (member.state === 'ended') continue;
     for (let id: string | undefined = member.id; id !== undefined && !keep.has(id); id = parentOf.get(id)) keep.add(id);
   }
