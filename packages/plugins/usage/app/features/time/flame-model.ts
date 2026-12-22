@@ -91,6 +91,10 @@ export interface Frame {
   readonly offset?: number;
   /** A folded span stands for several short stretches. */
   readonly folded?: number;
+  /** A name whose kind has an "other" cell: what was poured into it is not counted here, so its time is a floor ("at least"). */
+  readonly atLeast?: true;
+  /** A zoom cut it: some of it is outside the window drawn, so its time here is the part in view, not all of it. */
+  readonly clipped?: true;
   readonly children: readonly string[];
 }
 
@@ -135,6 +139,8 @@ interface Draft {
   failed: number;
   offset?: number;
   folded?: number;
+  atLeast?: true;
+  clipped?: true;
   children: Draft[];
 }
 
@@ -164,9 +170,10 @@ const draftOf = (
 /** Puts `ms` of one stretch into a frame and every one above it. */
 function charge(
   chain: readonly Draft[],
-  stretch: { ms: number; waiting: boolean; failed: number; count: number; to: number },
+  stretch: { ms: number; waiting: boolean; failed: number; count: number; to: number; clipped?: boolean },
 ): void {
   for (const draft of chain) {
+    if (stretch.clipped === true) draft.clipped = true;
     draft.ms += stretch.ms;
     if (stretch.waiting) draft.waitingMs += stretch.ms;
     draft.failed += stretch.failed;
@@ -195,6 +202,8 @@ function seal(drafts: readonly Draft[]): Frame[] {
       failed: draft.failed,
       ...(draft.offset === undefined ? {} : { offset: draft.offset }),
       ...(draft.folded === undefined ? {} : { folded: draft.folded }),
+      ...(draft.atLeast === true ? { atLeast: true as const } : {}),
+      ...(draft.clipped === true ? { clipped: true as const } : {}),
       children: draft.children.map(child => child.id),
     });
     for (const child of draft.children) visit(child);
@@ -256,6 +265,7 @@ export function buildInOrder(
   let kindWaiting = false;
   let turnKey: number | undefined;
   let lastTo: number | undefined;
+  const turnCount = new Map<number, number>();
   let extentFrom = window.to;
   let extentTo = window.from;
   for (const span of spans) {
@@ -263,6 +273,10 @@ export function buildInOrder(
     if (ms <= 0) continue;
     const from = Math.max(span.from, window.from);
     const to = Math.min(span.to, window.to);
+    // Ids are made of the span's TRUE start, not the part in view: a zoom changes the window, and a bar tapped in the whole picture must be
+    // the same bar (the same id) in the finer one, or its focus and its readout are lost.
+    const trueFrom = span.from;
+    const clipped = span.from < window.from || span.to > window.to;
     extentFrom = Math.min(extentFrom, from);
     extentTo = Math.max(extentTo, to);
     if (isLeftOut(left, span)) {
@@ -277,23 +291,32 @@ export function buildInOrder(
       continue;
     }
     const key = span.turn !== undefined && span.turn > 0 ? span.turn : undefined;
+    const turnsSeen = turnCount.get(key ?? -1) ?? 0;
     const named =
       span.tool !== undefined || span.target !== undefined || span.command !== undefined || span.folded !== undefined;
     const broke = lastTo !== undefined && lastTo !== from;
     if (turn === undefined || key === undefined || key !== turnKey || broke) {
       turnKey = key;
       kind = undefined;
+      if (key !== undefined) turnCount.set(key, turnsSeen + 1);
       turn =
         key === undefined
           ? draftOf(
-              `g:${String(from)}`,
+              `g:${String(trueFrom)}`,
               undefined,
               'kind',
               named ? spanName(span) : KIND_WORD[span.kind],
               span.kind,
               from,
             )
-          : draftOf(`t:${String(key)}:${String(from)}`, undefined, 'turn', `Turn ${String(key)}`, undefined, from);
+          : draftOf(
+              turnsSeen === 0 ? `t:${String(key)}` : `t:${String(key)}:${String(turnsSeen)}`,
+              undefined,
+              'turn',
+              `Turn ${String(key)}`,
+              undefined,
+              from,
+            );
       roots.push(turn);
     }
     const stretch = {
@@ -302,6 +325,7 @@ export function buildInOrder(
       failed: span.failed === true ? (span.failures ?? 1) : 0,
       count: span.folded ?? 1,
       to,
+      clipped,
     };
     lastTo = to;
     if (turn.role === 'kind') {
@@ -315,7 +339,7 @@ export function buildInOrder(
     if (!sameRun) {
       kindWaiting = span.waiting;
       kind = draftOf(
-        `${turn.id}/k:${span.kind}:${String(from)}:${span.waiting ? 'w' : 'x'}`,
+        `${turn.id}/k:${span.kind}:${String(trueFrom)}:${span.waiting ? 'w' : 'x'}`,
         turn,
         'kind',
         KIND_WORD[span.kind],
@@ -326,7 +350,7 @@ export function buildInOrder(
     }
     const run = kind as Draft;
     if (named) {
-      const leaf = draftOf(`${run.id}/s:${String(from)}`, run, 'name', spanName(span), span.kind, from);
+      const leaf = draftOf(`${run.id}/s:${String(trueFrom)}`, run, 'name', spanName(span), span.kind, from);
       if (span.offset !== undefined) leaf.offset = span.offset;
       if (span.folded !== undefined) leaf.folded = span.folded;
       run.children.push(leaf);
@@ -381,6 +405,8 @@ function addedLevels(
   offset: number,
 ): Draft[] {
   const kept = rows.filter(row => !isLeftOut(left, row));
+  // a kind with an "other" cell holds names the daemon poured away: every name of it is "at least" what it shows
+  const floor = kindsWithOther(rows);
   const byKind = new Map<TimeKind, TimeBreakdownRow[]>();
   for (const row of kept) byKind.set(row.kind, [...(byKind.get(row.kind) ?? []), row]);
   const kinds = [...byKind.entries()]
@@ -415,6 +441,7 @@ function addedLevels(
         kind,
         whatAt,
       );
+      if (what.key !== 'other' && floor.has(kind)) middle.atLeast = true;
       middle.ms = what.ms;
       middle.waitingMs = what.rows.filter(row => row.waiting).reduce((sum, row) => sum + row.ms, 0);
       middle.count = what.rows.reduce((sum, row) => sum + row.count, 0);
@@ -437,6 +464,7 @@ function addedLevels(
         (a, b) => b[1].ms - a[1].ms || a[0].localeCompare(b[0]),
       )) {
         const leaf = draftOf(`${middle.id}/n:${target}`, holder, 'name', target, kind, nameAt);
+        if (floor.has(kind)) leaf.atLeast = true;
         leaf.ms = held.ms;
         leaf.waitingMs = held.waiting;
         leaf.count = held.count;
@@ -453,6 +481,10 @@ function addedLevels(
   // a frame's `to` of the last kind row has to be the end of its own share (set above); nothing else is carried.
   return out;
 }
+
+/** The kinds that have an "other" cell in these rows: the names of those kinds are a floor, not exact. */
+export const kindsWithOther = (rows: readonly TimeBreakdownRow[]): ReadonlySet<TimeKind> =>
+  new Set(rows.filter(row => row.other === true).map(row => row.kind));
 
 /** THE "ADDED UP" TREE of one ferret: the exact sum, equal stacks merged, widest first. */
 export function buildAddedUp(rows: readonly TimeBreakdownRow[], left: Filters): FlameTree {
@@ -757,7 +789,10 @@ export function frameReadout(tree: FlameTree, frame: Frame, scope: string): stri
   const word = frame.kind === undefined || frame.role === 'kind' ? '' : ` · ${KIND_WORD[frame.kind]}`;
   const wait = frame.waiting ? ' · waiting' : '';
   const short = frame.folded === undefined ? '' : ` · ${String(frame.folded)} short stretches together`;
-  return `${frame.name}${word}${wait}${short} · ${own}total ${formatDuration(frame.ms)}, ${String(percentOf(frame.ms, tree.total))}% of ${scope}${stretches}${failed}`;
+  const floor = frame.atLeast === true ? 'at least ' : '';
+  // a zoom cut it: this is the part in view, never told as the frame's whole time
+  const total = frame.clipped === true ? 'in view' : 'total';
+  return `${frame.name}${word}${wait}${short} · ${own}${total} ${floor}${formatDuration(frame.ms)}, ${String(percentOf(frame.ms, tree.total))}% of ${scope}${stretches}${failed}`;
 }
 
 /** The readout of several thin frames folded into one. */
@@ -910,4 +945,94 @@ export function keepLaneNames(
     const kept = keepNames(lane.breakdown, before, frameId.slice(prefix.length));
     return kept === lane.breakdown ? lane : { ...lane, breakdown: [...kept] };
   });
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the way back
+
+/** What was tapped, as the page holds it: the frame (its id), or a group of thin neighbours (its first and last id), and the range it shows. */
+export interface ZoomTarget {
+  readonly ids: readonly string[];
+  readonly view: { readonly lo: number; readonly hi: number };
+  /** How many bars a group stands for. */
+  readonly count?: number;
+}
+
+/** One step of the way back: its words, and where it goes. */
+export interface Crumb {
+  readonly id: string;
+  readonly name: string;
+  readonly target: ZoomTarget;
+}
+
+export const targetOfFrame = (frame: Frame): ZoomTarget => ({ ids: [frame.id], view: viewOf(frame) });
+
+/** What a tap on a drawn bar zooms to: the bar's frame, or the group of frames a folded bar stands for. */
+export function targetOfRect(tree: FlameTree, rect: Rect): ZoomTarget | undefined {
+  if (rect.folded !== undefined) {
+    const ids = rect.folded.ids;
+    return {
+      ids: [ids[0] as string, ids.at(-1) as string],
+      view: { lo: rect.folded.from, hi: rect.folded.to },
+      count: ids.length,
+    };
+  }
+  const frame = tree.byId.get(rect.id);
+  return frame === undefined ? undefined : targetOfFrame(frame);
+}
+
+/** The frames the zoom is still made of in `tree` (a frame that went away, as a name poured into "other" or a kind ticked off, has none). */
+export function zoomFrames(tree: FlameTree, target: ZoomTarget | undefined): readonly Frame[] | undefined {
+  if (target === undefined) return undefined;
+  const frames = target.ids.map(id => tree.byId.get(id));
+  return frames.every((frame): frame is Frame => frame !== undefined) ? frames : undefined;
+}
+
+/** The range a zoom shows NOW: its frames' own range, which moves when a live read adds time before it. */
+export function zoomView(tree: FlameTree, target: ZoomTarget | undefined): { lo: number; hi: number } | undefined {
+  const frames = zoomFrames(tree, target);
+  const first = frames?.[0];
+  const last = frames?.at(-1);
+  return first === undefined || last === undefined ? undefined : { lo: first.from, hi: last.to };
+}
+
+/** The way back from a zoom, top first: the frames above what was tapped, then the tapped frame (or the group, as "N short bars"). */
+export function crumbsOfZoom(tree: FlameTree, target: ZoomTarget | undefined): readonly Crumb[] {
+  const frames = zoomFrames(tree, target);
+  const first = frames?.[0];
+  if (target === undefined || first === undefined) return [];
+  const above: Frame[] = [];
+  for (let up = first.parent === undefined ? undefined : tree.byId.get(first.parent); up !== undefined; ) {
+    above.unshift(up);
+    up = up.parent === undefined ? undefined : tree.byId.get(up.parent);
+  }
+  const crumbs: Crumb[] = above.map(frame => ({ id: frame.id, name: frame.name, target: targetOfFrame(frame) }));
+  if (target.ids.length === 1) crumbs.push({ id: first.id, name: first.name, target: targetOfFrame(first) });
+  else
+    crumbs.push({
+      id: `${first.id}+`,
+      name: `${String(target.count ?? target.ids.length)} short bars`,
+      target: { ...target, view: zoomView(tree, target) ?? target.view },
+    });
+  return crumbs;
+}
+
+/** The way back in order: the frames of the WHOLE picture that hold the window (a zoom cuts the frames it draws, so their ranges are not the whole). */
+export function crumbsOfWindow(
+  whole: FlameTree,
+  window: { readonly lo: number; readonly hi: number },
+): readonly Crumb[] {
+  return chainOf(whole, window).map(frame => ({ id: frame.id, name: frame.name, target: targetOfFrame(frame) }));
+}
+
+/** Where Escape goes: the nearest step back that shows MORE than the view does (a child as wide as its parent is no step back), or all of it. */
+export function stepBack(
+  crumbs: readonly Crumb[],
+  view: { readonly lo: number; readonly hi: number },
+): ZoomTarget | undefined {
+  const span = view.hi - view.lo;
+  for (let at = crumbs.length - 1; at >= 0; at -= 1) {
+    const crumb = crumbs[at] as Crumb;
+    if (crumb.target.view.hi - crumb.target.view.lo > span + 1) return crumb.target;
+  }
+  return undefined;
 }

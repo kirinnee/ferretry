@@ -15,6 +15,8 @@ export function FlameFilters({
   kindMs,
   commands,
   commandMs,
+  atLeast,
+  shortMayHold,
 }: {
   readonly left: Filters;
   readonly onChange: (next: Filters) => void;
@@ -23,6 +25,10 @@ export function FlameFilters({
   /** The command words that appear, and their time. */
   readonly commands: readonly string[];
   readonly commandMs: ReadonlyMap<string, number>;
+  /** The command words whose time is a floor (their kind has an "other" cell). */
+  readonly atLeast?: ReadonlySet<string>;
+  /** Short or unnamed stretches exist in the picture (an "other" cell, a folded span): a command left out may still be partly in them. */
+  readonly shortMayHold?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
@@ -43,9 +49,11 @@ export function FlameFilters({
       </button>
       {open ? (
         <Ticks
+          atLeast={atLeast ?? new Set<string>()}
           commandMs={commandMs}
           commands={commands}
           id={panel}
+          note={shortMayHold === true && left.commands.size > 0}
           kindMs={kindMs}
           kinds={kinds}
           left={left}
@@ -64,7 +72,11 @@ function Ticks({
   kindMs,
   commands,
   commandMs,
+  atLeast,
+  note,
 }: {
+  readonly atLeast: ReadonlySet<string>;
+  readonly note: boolean;
   readonly id: string;
   readonly left: Filters;
   readonly onChange: (next: Filters) => void;
@@ -108,12 +120,20 @@ function Ticks({
                   />
                   <span>{commandWord(command)}</span>
                   {commandMs.has(command) ? (
-                    <span className="tm-mut">{formatDuration(commandMs.get(command) ?? 0)}</span>
+                    <span className="tm-mut">
+                      {atLeast.has(command) ? 'at least ' : ''}
+                      {formatDuration(commandMs.get(command) ?? 0)}
+                    </span>
                   ) : null}
                 </label>
               </li>
             ))}
           </ul>
+          {note ? (
+            <p className="tm-cap" data-flame-command-note="">
+              Short or unnamed stretches may still hold some of it.
+            </p>
+          ) : null}
         </>
       )}
     </fieldset>

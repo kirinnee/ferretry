@@ -15,8 +15,11 @@ import {
   type BesideBar,
   type Frame,
   type FlameTree,
-  chainOf,
   cutWords,
+  type Crumb,
+  stepBack,
+  targetOfRect,
+  type ZoomTarget,
   foldedReadout,
   frameReadout,
   layoutFrames,
@@ -28,7 +31,6 @@ import {
   kindTone,
   toneOf,
   topFrames,
-  viewOf,
   CUT_PX,
 } from './flame-model.ts';
 import { KIND_TONE, KIND_WORD } from './time-model.ts';
@@ -48,7 +50,10 @@ export interface FlameChartProps {
   readonly tree: FlameTree;
   /** The part of the axis on screen. The caller owns it: a zoom is a request to change it. */
   readonly view: FlameView;
-  readonly onView: (view: FlameView | undefined) => void;
+  /** What a tap, a crumb or Escape asks for: a frame (its id) or a group of thin ones (its first and last id); nothing is all of it. */
+  readonly onZoom: (target: ZoomTarget | undefined) => void;
+  /** The way back from the view, top first: the caller holds it, because a zoom may cut the frames drawn here. */
+  readonly crumbs: readonly Crumb[];
   /** What a share is "of": `the whole time`, `this pack`. */
   readonly scope: string;
   readonly title: string;
@@ -101,7 +106,8 @@ export function FlameChart(props: FlameChartProps) {
   const {
     tree,
     view,
-    onView,
+    onZoom,
+    crumbs,
     scope,
     title,
     formatAxis,
@@ -131,7 +137,6 @@ export function FlameChart(props: FlameChartProps) {
   const axisPx = down ? downH : Math.max(120, width);
   const axis: Axis = useMemo(() => makeAxis(view.lo, view.hi, tree.cuts, axisPx), [view, tree.cuts, axisPx]);
   const rects = useMemo(() => layoutFrames(tree, view, axis), [tree, view, axis]);
-  const chain = useMemo(() => chainOf(tree, view), [tree, view]);
   const found = useMemo(() => searchFrames(tree, query), [tree, query]);
   const byId = useMemo(() => new Map(rects.map(rect => [rect.id, rect])), [rects]);
   const shownLevels = useMemo(() => rects.reduce((most, rect) => Math.max(most, rect.depth + 1), 0), [rects]);
@@ -139,36 +144,38 @@ export function FlameChart(props: FlameChartProps) {
   const chartH = down ? downH : Math.max(1, shownLevels) * pitch + 2;
 
   const zoomTo = useCallback(
-    (next: FlameView | undefined): void => {
-      if (next === undefined) return onView(undefined);
+    (next: ZoomTarget | undefined): void => {
+      if (next === undefined) return onZoom(undefined);
       // never thinner than the finest view a read can answer
-      const span = next.hi - next.lo;
-      if (span >= minSpan) return onView(next);
-      const middle = (next.lo + next.hi) / 2;
-      onView({ lo: middle - minSpan / 2, hi: middle + minSpan / 2 });
+      const span = next.view.hi - next.view.lo;
+      if (span >= minSpan) return onZoom(next);
+      const middle = (next.view.lo + next.view.hi) / 2;
+      onZoom({ ...next, view: { lo: middle - minSpan / 2, hi: middle + minSpan / 2 } });
     },
-    [onView, minSpan],
+    [onZoom, minSpan],
   );
   const zoomFrame = (rect: Rect): void => {
-    if (rect.folded !== undefined) return zoomTo({ lo: rect.folded.from, hi: rect.folded.to });
-    const frame = tree.byId.get(rect.id);
-    if (frame !== undefined) zoomTo(viewOf(frame));
+    const target = targetOfRect(tree, rect);
+    if (target !== undefined) zoomTo(target);
   };
 
-  // A jump from Calls or Longest waits: the panel has zoomed to the bar; its frame is lit and holds the focus.
+  // A jump from Calls or Longest waits: the panel has zoomed to the bar; its frame is lit and holds the focus. ONCE per jump: a live
+  // read draws the tree again, and that must not pull the focus out of the search box (or scroll) every few seconds.
+  const jumped = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (reveal === undefined) return;
+    if (reveal === undefined || jumped.current === reveal.n) return;
     const frame = findRevealed(tree, reveal.key);
     if (frame === undefined) return;
+    jumped.current = reveal.n;
     setRevealed(frame.id);
     setFocusId(frame.id);
     setActive(frame.id);
+    requestAnimationFrame(() =>
+      host.current
+        ?.querySelector<SVGElement>(`[data-frame="${CSS.escape(frame.id)}"]`)
+        ?.focus?.({ preventScroll: false }),
+    );
   }, [reveal, tree]);
-  useEffect(() => {
-    if (revealed === undefined) return;
-    const node = host.current?.querySelector<SVGElement>(`[data-frame="${CSS.escape(revealed)}"]`);
-    node?.focus?.({ preventScroll: false });
-  }, [revealed, rects]);
 
   const moveFocus = (to: string | undefined): void => {
     if (to === undefined) return;
@@ -180,7 +187,6 @@ export function FlameChart(props: FlameChartProps) {
     const id = (event.target as Element).closest('[data-frame]')?.getAttribute('data-frame');
     if (id === null || id === undefined) return;
     const rect = byId.get(id);
-    const frame = tree.byId.get(id);
     if (rect === undefined) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -188,36 +194,28 @@ export function FlameChart(props: FlameChartProps) {
       return;
     }
     if (event.key === 'Escape' || event.key === 'Backspace') {
-      if (chain.length > 0) {
+      if (crumbs.length > 0) {
         event.preventDefault();
-        const up = chain.at(-2);
-        zoomTo(up === undefined ? undefined : viewOf(up));
+        zoomTo(stepBack(crumbs, view));
       }
       return;
     }
-    if (frame === undefined) return;
-    const siblings = (frame.parent === undefined ? tree.roots : (tree.byId.get(frame.parent)?.children ?? [])).filter(
-      sibling => byId.has(sibling) || rects.some(other => other.folded?.ids.includes(sibling)),
-    );
+    // The arrows walk what is DRAWN: a group of thin bars is one stop, and the next stop is the next bar after it, never one of its own.
+    const parentOf = (rect_: Rect): string | undefined => tree.byId.get(rect_.id)?.parent;
+    const siblings = rects.filter(other => parentOf(other) === parentOf(rect)).map(other => other.id);
     const at = siblings.indexOf(id);
     // the arrows follow what is on screen: along the axis to the next frame, across it to the parent or the first child
     const [back, forward, parentKey, childKey] = down
       ? ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
       : ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
-    const visible = (candidate: string | undefined): string | undefined =>
-      candidate === undefined
-        ? undefined
-        : byId.has(candidate)
-          ? candidate
-          : rects.find(r => r.folded?.ids.includes(candidate))?.id;
     let to: string | undefined;
     if (event.key === forward) to = siblings[Math.min(siblings.length - 1, at + 1)];
     else if (event.key === back) to = siblings[Math.max(0, at - 1)];
-    else if (event.key === parentKey) to = frame.parent ?? id;
-    else if (event.key === childKey) to = frame.children.find(child => visible(child) !== undefined) ?? id;
+    else if (event.key === parentKey) to = parentOf(rect) ?? id;
+    else if (event.key === childKey) to = rects.find(other => parentOf(other) === rect.id)?.id ?? id;
     else return;
     event.preventDefault();
-    moveFocus(visible(to));
+    moveFocus(to);
   };
 
   const shown = active === undefined ? undefined : byId.get(active);
@@ -236,14 +234,16 @@ export function FlameChart(props: FlameChartProps) {
   const tabbable = focusId !== undefined && byId.has(focusId) ? focusId : first;
   const stripe = `fl-stripe-${chartId}`;
 
+  // Nothing to draw: the box stays (it is measured once, and a chart drawn later must find its width), and so does the bar, or the filter panel
+  // would close under the hand that is ticking a kind back.
   if (tree.frames.length === 0)
     return (
-      <>
+      <div className="fy-fl" data-flame="" ref={host}>
         {filters === undefined ? null : <div className="fy-fl-bar">{filters}</div>}
         <p className="tm-cap" data-flame-empty="">
           {empty}
         </p>
-      </>
+      </div>
     );
 
   const coordinates = (rect: Rect): { x: number; y: number; w: number; h: number } =>
@@ -256,20 +256,20 @@ export function FlameChart(props: FlameChartProps) {
       <div className="fy-fl-bar">
         {filters}
         {/* the way back is shown only once there is somewhere to go back from */}
-        {chain.length === 0 ? null : (
+        {crumbs.length === 0 ? null : (
           <nav aria-label="Zoomed to" className="fy-fl-crumbs" data-flame-crumbs="">
             <button onClick={() => zoomTo(undefined)} type="button">
               All
             </button>
-            {chain.map((frame, index) => (
-              <span className="fy-fl-crumb" key={frame.id}>
+            {crumbs.map((crumb, index) => (
+              <span className="fy-fl-crumb" key={crumb.id}>
                 <span aria-hidden="true">›</span>
                 <button
-                  aria-current={index === chain.length - 1 ? 'true' : undefined}
-                  onClick={() => zoomTo(viewOf(frame))}
+                  aria-current={index === crumbs.length - 1 ? 'true' : undefined}
+                  onClick={() => zoomTo(crumb.target)}
                   type="button"
                 >
-                  {frame.name}
+                  {crumb.name}
                 </button>
               </span>
             ))}
@@ -323,10 +323,13 @@ export function FlameChart(props: FlameChartProps) {
             const folded = rect.folded !== undefined;
             const failed = !folded && frame.failed > 0;
             const along = down ? place.h : place.w;
+            // a match inside a group of thin bars lights the group: the bar that holds it is the one drawn
+            const holdsMatch =
+              rect.folded === undefined ? found.ids.has(frame.id) : rect.folded.ids.some(each => found.ids.has(each));
             const dim =
               (dimKind !== null && frame.kind !== undefined && frame.kind !== dimKind) ||
-              (found.ids.size > 0 && !found.ids.has(frame.id));
-            const lit = found.ids.has(frame.id);
+              (found.ids.size > 0 && !holdsMatch);
+            const lit = holdsMatch;
             const tone = folded ? kindTone(rect.folded?.kind) : toneOf(frame);
             const turn = !folded && frame.kind === undefined;
             const label = folded
@@ -425,7 +428,10 @@ export function FlameChart(props: FlameChartProps) {
                 <tr key={frame.id}>
                   <th scope="row">{pathOf(tree, frame)}</th>
                   <td>{formatDuration(frame.self)}</td>
-                  <td>{formatDuration(frame.ms)}</td>
+                  <td>
+                    {frame.atLeast === true ? 'at least ' : ''}
+                    {formatDuration(frame.ms)}
+                  </td>
                   <td>{String(percentOf(frame.ms, tree.total))}%</td>
                 </tr>
               ))}

@@ -12,6 +12,11 @@ import {
   type FlameMode,
   type Filters,
   keepNames,
+  kindsWithOther,
+  crumbsOfWindow,
+  crumbsOfZoom,
+  zoomView,
+  type ZoomTarget,
 } from './flame-model.ts';
 import { useKeptNames } from './use-kept-names.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
@@ -76,7 +81,9 @@ export function TimeTimeline({
   readonly left: Filters;
   readonly onLeft: (next: Filters) => void;
 }) {
-  const [zoomId, setZoomId] = useState<string | undefined>(undefined);
+  // What was tapped in Added up: a frame (its id) or a group of thin bars (its first and last id), never a range that is found again.
+  const [zoom, setZoom] = useState<ZoomTarget | undefined>(undefined);
+  const zoomId = zoom?.ids.length === 1 ? zoom.ids[0] : undefined;
   const startMs = analysis.startedAt === null ? 0 : Date.parse(analysis.startedAt);
   const clockAt = useCallback(
     (offset: number, seconds: boolean): string =>
@@ -110,13 +117,24 @@ export function TimeTimeline({
     () => (isTime && mode === 'added' && breakdown !== undefined ? buildAddedUp(breakdown, left) : undefined),
     [isTime, mode, breakdown, left],
   );
-  const addedFrame = zoomId === undefined ? undefined : added?.byId.get(zoomId);
+  // a zoom whose frame has gone (its kind ticked off, its name poured into "other") is no zoom: all of it is shown and said
+  const addedZoomView = added === undefined ? undefined : zoomView(added, zoom);
   const addedView: FlameView | undefined =
-    added === undefined
-      ? undefined
-      : addedFrame === undefined
-        ? { lo: added.from, hi: added.to }
-        : { lo: addedFrame.from, hi: addedFrame.to };
+    added === undefined ? undefined : (addedZoomView ?? { lo: added.from, hi: added.to });
+  const addedCrumbs = useMemo(() => (added === undefined ? [] : crumbsOfZoom(added, zoom)), [added, zoom]);
+  // In order, the way back is made of the frames of the WHOLE picture: the ones drawn are cut to the window, so every parent has its range.
+  const whole = useMemo(() => ({ from: 0, to: analysis.wallMs }), [analysis.wallMs]);
+  const wholeOrder = useMemo(
+    () =>
+      isTime && mode === 'order' && !isWhole(window, analysis.wallMs)
+        ? buildInOrder(analysis.main, left, whole)
+        : undefined,
+    [isTime, mode, window, analysis.wallMs, analysis.main, left, whole],
+  );
+  const orderCrumbs = useMemo(
+    () => (wholeOrder === undefined ? [] : crumbsOfWindow(wholeOrder, { lo: window.from, hi: window.to })),
+    [wholeOrder, window],
+  );
   const beside = useMemo(() => buildBeside(picture.beside, left, part), [picture.beside, left, part]);
   const kindMs = useMemo(
     () => (mode === 'added' && breakdown !== undefined ? sumBy(breakdown) : sumBy(picture.totals)),
@@ -134,8 +152,30 @@ export function TimeTimeline({
         if (row.command !== undefined) out.set(row.command, (out.get(row.command) ?? 0) + row.ms);
     return out;
   }, [mode, breakdown]);
+  // a command whose kind has an "other" cell is a floor; short stretches (an "other" cell, a folded span) may hold some of a command left out
+  const floorKinds = useMemo(() => kindsWithOther(mode === 'added' ? (breakdown ?? []) : []), [mode, breakdown]);
+  const atLeast = useMemo(
+    () =>
+      new Set(
+        mode === 'added'
+          ? (breakdown ?? []).flatMap(row =>
+              row.command !== undefined && floorKinds.has(row.kind) ? [row.command] : [],
+            )
+          : [],
+      ),
+    [mode, breakdown, floorKinds],
+  );
+  const shortMayHold = mode === 'added' ? floorKinds.size > 0 : picture.main.some(span => span.folded !== undefined);
   const filters = (
-    <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
+    <FlameFilters
+      atLeast={atLeast}
+      commandMs={commandMs}
+      commands={commands}
+      kindMs={kindMs}
+      left={left}
+      onChange={onLeft}
+      shortMayHold={shortMayHold}
+    />
   );
   // The strip is drawn from the last WHOLE read, never from a finer one, so it stays full while the chart is zoomed.
   const strip = useMemo(() => (isTime ? overviewOf(analysis) : undefined), [isTime, analysis]);
@@ -166,8 +206,9 @@ export function TimeTimeline({
             formatAxis={at => axis(at)}
             minSpan={MIN_SPAN_MS}
             range={isWhole(window, analysis.wallMs) ? (partial ? 'Read so far' : 'All of it') : 'Zoomed in'}
-            onView={next =>
-              onWindow(next === undefined ? { from: 0, to: analysis.wallMs } : { from: next.lo, to: next.hi })
+            crumbs={orderCrumbs}
+            onZoom={next =>
+              onWindow(next === undefined ? { from: 0, to: analysis.wallMs } : { from: next.view.lo, to: next.view.hi })
             }
             reveal={reveal}
             scope="the time shown"
@@ -181,12 +222,9 @@ export function TimeTimeline({
             empty="Everything is left out. Tick a kind to see it."
             filters={filters}
             minSpan={1}
-            range={zoomId === undefined ? 'All of it' : 'Zoomed in'}
-            onView={next => {
-              if (next === undefined) return setZoomId(undefined);
-              const frame = added.frames.filter(each => each.from === next.lo && each.to === next.hi).at(-1);
-              setZoomId(frame?.id);
-            }}
+            crumbs={addedCrumbs}
+            range={addedZoomView !== undefined ? 'Zoomed in' : partial ? 'Read so far' : 'All of it'}
+            onZoom={setZoom}
             reveal={undefined}
             scope="the whole time"
             title="What the ferret was doing, added up"

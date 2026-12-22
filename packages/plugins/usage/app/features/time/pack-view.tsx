@@ -22,7 +22,16 @@ import { usdText } from '../context/format.ts';
 import type { UsageClient } from '../../shell.ts';
 import { FlameChart, type FlameView } from './flame-chart.tsx';
 import { FlameFilters } from './flame-filters.tsx';
-import { buildPackAddedUp, commandsPresent, type Filters, keepLaneNames } from './flame-model.ts';
+import {
+  buildPackAddedUp,
+  commandsPresent,
+  crumbsOfZoom,
+  type Filters,
+  keepLaneNames,
+  kindsWithOther,
+  type ZoomTarget,
+  zoomView,
+} from './flame-model.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { packHow } from './time-preferences.ts';
 import {
@@ -172,7 +181,9 @@ export function PackView({
 }) {
   const how = packHow.use();
   const setHow = packHow.write;
-  const [zoomId, setZoomId] = useState<string | undefined>(undefined);
+  // What was tapped: a frame (its id) or a group of thin bars (its first and last id), never a range that is found again.
+  const [zoom, setZoom] = useState<ZoomTarget | undefined>(undefined);
+  const zoomId = zoom?.ids.length === 1 ? zoom.ids[0] : undefined;
   // Each lane's exact sum is the biggest part of the answer: asked for only while the section that draws it is open.
   const lanesDrawn = useFoldDrawn(PACK_FOLD_PAGE, 'lanes');
   const { read, reload } = usePackAnalysis(
@@ -209,9 +220,11 @@ export function PackView({
     () => (lanes === undefined || how !== 'added' ? undefined : buildPackAddedUp(lanes, left)),
     [lanes, how, left],
   );
-  const addedFrame = zoomId === undefined ? undefined : added?.byId.get(zoomId);
+  // a zoom whose frame has gone is no zoom: all of it is shown, and said
+  const addedZoomView = added === undefined ? undefined : zoomView(added, zoom);
   const addedView: FlameView | undefined =
-    added === undefined ? undefined : { lo: addedFrame?.from ?? added.from, hi: addedFrame?.to ?? added.to };
+    added === undefined ? undefined : (addedZoomView ?? { lo: added.from, hi: added.to });
+  const addedCrumbs = useMemo(() => (added === undefined ? [] : crumbsOfZoom(added, zoom)), [added, zoom]);
   const cells = useMemo(() => lanes?.flatMap(lane => lane.breakdown ?? []) ?? [], [lanes]);
   const kindMs = useMemo(() => {
     const out = new Map<TimeKind, number>();
@@ -223,8 +236,13 @@ export function PackView({
     for (const row of cells) if (row.command !== undefined) out.set(row.command, (out.get(row.command) ?? 0) + row.ms);
     return out;
   }, [cells]);
+  const floorKinds = useMemo(() => kindsWithOther(cells), [cells]);
   const packFilters = (
     <FlameFilters
+      atLeast={
+        new Set(cells.flatMap(row => (row.command !== undefined && floorKinds.has(row.kind) ? [row.command] : [])))
+      }
+      shortMayHold={floorKinds.size > 0}
       commandMs={commandMs}
       commands={commandsPresent(cells)}
       kindMs={kindMs}
@@ -322,12 +340,10 @@ export function PackView({
                 dimKind={null}
                 empty="Everything is left out. Tick a kind to see it."
                 filters={packFilters}
+                crumbs={addedCrumbs}
                 minSpan={1}
-                onView={next => {
-                  if (next === undefined) return setZoomId(undefined);
-                  setZoomId(added.frames.filter(each => each.from === next.lo && each.to === next.hi).at(-1)?.id);
-                }}
-                range={zoomId === undefined ? 'All of it' : 'Zoomed in'}
+                onZoom={setZoom}
+                range={addedZoomView === undefined ? 'All of it' : 'Zoomed in'}
                 reveal={undefined}
                 scope="the whole pack"
                 title="What the lead and its helpers did, added up"

@@ -4,6 +4,7 @@ import { FlameChart, findRevealed, labelFor, leftOutSentence } from '../../../ap
 import {
   buildAddedUp,
   buildInOrder,
+  crumbsOfWindow,
   type FlameTree,
   startFilters,
   withKind,
@@ -37,7 +38,8 @@ const chart = async (
       dimKind={null}
       empty="Nothing to show."
       minSpan={1_000}
-      onView={next => views.push(next)}
+      crumbs={crumbsOfWindow(tree, view)}
+      onZoom={next => views.push(next?.view)}
       range="All of it"
       reveal={undefined}
       scope="the time shown"
