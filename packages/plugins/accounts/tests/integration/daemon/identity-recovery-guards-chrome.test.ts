@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, it } from 'bun:test';
 import should from 'should';
-import type { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
 import type { AccountKey } from '../../../contract/routes/index.ts';
 import { identityOf } from '../../../daemon/lib/vault-inputs.ts';
 import {
@@ -177,7 +176,7 @@ describe.if(process.platform === 'linux')('a sign-in recovery stops where it mus
     const key = (await logins.accounts.seedTarget('ALICE')).key as AccountKey;
     const rule = aliceRule(['password'], [identityOf(scheme(observed.facts, 'https'), fixture.idpHost) as string]);
     state.ruleRecords = [{ ...rule, body: { ...rule.body, pins: { ...rule.body.pins, accountKey: key } } }];
-    const request: Parameters<InputRequestService['raise']>[1] = {
+    const request: Parameters<typeof inputs.raise>[1] = {
       prompt: 'Synthetic provider',
       submit: 'agent',
       target,
