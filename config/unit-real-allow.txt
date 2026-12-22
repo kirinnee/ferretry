@@ -9,14 +9,8 @@ wait	packages/plugins/agenda/tests/unit/app/features/places-page.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
 wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
 wait	packages/plugins/board/tests/unit/app/topic-tasks.test.tsx
-wait	packages/plugins/browsers/tests/unit/app/browser/unified-browser-surface.test.tsx
 server	packages/plugins/browsers/tests/unit/worker/host.test.ts
-wait	packages/plugins/browsers/tests/unit/worker/launcher.test.ts
-wait	packages/plugins/connections/tests/unit/app/carrier-drops-card.test.ts
 wait	packages/plugins/connections/tests/unit/webrtc/session-kernel.test.ts
-wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/bash.test.ts
-wait	packages/plugins/ferretry-harness/tests/unit/agent-tools/mask.test.ts
-wait	packages/plugins/ferretry-harness/tests/unit/bench-harness.test.ts
 wait	packages/plugins/lessons/tests/unit/app/panel.test.tsx
 wait	packages/plugins/onboarding/tests/unit/app/agents-page.test.tsx
 wait	packages/plugins/onboarding/tests/unit/app/setup-flow.test.tsx

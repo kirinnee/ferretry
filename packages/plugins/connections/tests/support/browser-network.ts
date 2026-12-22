@@ -34,7 +34,13 @@ export type ScriptedHost =
   /** Opens like a rendezvous, says `ready`, answers each frame with `answer`'s reply, and hangs up on one it cannot. */
   | { readonly kind: 'impostor'; readonly answer: (bytes: Uint8Array) => Promise<Uint8Array | undefined> };
 
-const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+/** How the scripted network lets a turn pass: a 0 ms timer (the default) or an event-loop turn (a suite that waits on no timer at all). */
+let byImmediate = false;
+export const driveNetworkByImmediates = (on: boolean): void => {
+  byImmediate = on;
+};
+const tick = (): Promise<void> =>
+  new Promise(resolve => (byImmediate ? setImmediate(resolve) : setTimeout(resolve, 0)));
 
 export class BrowserNetwork {
   /** Every URL dialled, in order. */

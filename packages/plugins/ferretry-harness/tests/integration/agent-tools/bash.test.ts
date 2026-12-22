@@ -4,7 +4,7 @@ import { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bashEnvironment } from '../../../agent/tools/bash.ts';
-import { cleanupRigs, makeRig } from './support.ts';
+import { cleanupRigs, makeRig } from '../../unit/agent-tools/support.ts';
 
 afterEach(cleanupRigs);
 
