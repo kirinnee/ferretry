@@ -92,6 +92,8 @@ interface ContextToolCallEvent extends ContextEventPlace {
   readonly starts?: true;
   /** The opaque handle of the background command this call polls (Codex `wait` / `write_stdin`, Claude `TaskOutput`). */
   readonly polls?: string;
+  /** The other commands the same call polls, in the order it names them (a script can poll several); `polls` is the first. */
+  readonly alsoPolls?: readonly string[];
 }
 
 interface ContextToolResultEvent extends ContextEventPlace {

@@ -80,23 +80,31 @@ const text = (value: TranscriptJsonValue | undefined): string | undefined =>
  * from a script, and Claude's `TaskOutput` (`task_id`). The kind is part of the handle so a cell and a session never collide.
  */
 export function polledHandle(tool: string, input: TranscriptJsonValue): string | undefined {
+  return polledHandles(tool, input)[0];
+}
+
+/** Every command a call polls, in the order its script names them (a script can poll several), at most {@link MAX_SESSIONS}. */
+export function polledHandles(tool: string, input: TranscriptJsonValue): string[] {
   const name = tool.toLowerCase();
   if (typeof input === 'string') {
-    if (name !== 'exec') return undefined;
+    if (name !== 'exec') return [];
     const body = input.slice(0, SCRIPT_MAX);
-    const session = /tools\.write_stdin\s*\(\s*\{[^}]*?session_id["']?\s*:\s*"?(\d+)/u.exec(body)?.[1];
-    if (session !== undefined) return `session:${session}`;
-    const cell = /tools\.wait\s*\(\s*\{[^}]*?cell_id["']?\s*:\s*"?(\d+)/u.exec(body)?.[1];
-    return cell === undefined ? undefined : `cell:${cell}`;
+    const found: { at: number; handle: string }[] = [];
+    for (const m of body.matchAll(/tools\.write_stdin\s*\(\s*\{[^}]*?session_id["']?\s*:\s*"?(\d+)/gu))
+      found.push({ at: m.index, handle: `session:${m[1] as string}` });
+    for (const m of body.matchAll(/tools\.wait\s*\(\s*\{[^}]*?cell_id["']?\s*:\s*"?(\d+)/gu))
+      found.push({ at: m.index, handle: `cell:${m[1] as string}` });
+    const handles = found.sort((x, y) => x.at - y.at).map(({ handle }) => handle);
+    return [...new Set(handles)].slice(0, MAX_SESSIONS);
   }
   const fields = object(input);
-  if (fields === undefined) return undefined;
-  if (name === 'wait') return text(fields.cell_id) === undefined ? undefined : `cell:${String(text(fields.cell_id))}`;
-  if (name === 'write_stdin')
-    return text(fields.session_id) === undefined ? undefined : `session:${String(text(fields.session_id))}`;
-  if (name === 'taskoutput')
-    return text(fields.task_id) === undefined ? undefined : `task:${String(text(fields.task_id))}`;
-  return undefined;
+  if (fields === undefined) return [];
+  const one = (key: string, kind: string): string[] =>
+    text(fields[key]) === undefined ? [] : [`${kind}:${String(text(fields[key]))}`];
+  if (name === 'wait') return one('cell_id', 'cell');
+  if (name === 'write_stdin') return one('session_id', 'session');
+  if (name === 'taskoutput') return one('task_id', 'task');
+  return [];
 }
 
 /** How far into a result the "left running" headline sits (Codex writes it after two header lines). */
@@ -158,10 +166,11 @@ function collect(
   value: TranscriptJsonValue | undefined,
   depth: number,
   into: { running: string[]; exits: number[]; records: number },
+  mapped = false,
 ): void {
   if (depth > MAX_DEPTH || into.records >= MAX_RECORDS) return;
   if (Array.isArray(value)) {
-    for (const item of value) collect(item, depth + 1, into);
+    for (const item of value) collect(item, depth + 1, into, mapped);
     return;
   }
   const record = object(value);
@@ -178,6 +187,10 @@ function collect(
     return;
   }
   if ('value' in record) collect(record.value, depth + 1, into);
+  // A named map {"a": record, "b": record}: one level into an unmarked object's values, no deeper (what a command printed is a string).
+  else if (!mapped)
+    for (const inner of Object.values(record))
+      if (typeof inner === 'object' && inner !== null) collect(inner, depth + 1, into, true);
 }
 
 /** The keys the harness writes into a command's record: seen in a part that is no JSON they mean a record that was not read whole. */
@@ -223,7 +236,8 @@ export function scriptOutcome(
     try {
       collect(JSON.parse(trimmed) as TranscriptJsonValue, 0, into);
     } catch {
-      whole = false;
+      // Plain text that merely starts with a bracket is no cut record: only the harness's own keys make it one.
+      if (HARNESS_MARKS.test(trimmed)) whole = false;
     }
   }
   if (into.records === 0 && whole) return undefined;

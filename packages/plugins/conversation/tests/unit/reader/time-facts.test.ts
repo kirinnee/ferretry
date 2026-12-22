@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerReader } from '../../../daemon/reader/index.ts';
 import { commandKindOf } from '../../../daemon/reader/lib/command-kind.ts';
 import { ClaudeTranscriptParser } from '../../../daemon/reader/lib/transcript/claude.ts';
-import { messageFrom, scriptOutcome } from '../../../daemon/reader/lib/time-facts.ts';
+import { messageFrom, polledHandles, scriptOutcome } from '../../../daemon/reader/lib/time-facts.ts';
 import { peerEnvelopePreamble } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -362,6 +362,61 @@ describe('what a Codex script’s result says about its commands', () => {
     expect(outcomeOf(cut)).toEqual({ running: [], exitFailed: false, cut: true });
     expect(outcomeOf(cut, record({ session_id: 6 }))).toEqual({ running: ['session:6'], exitFailed: false, cut: true });
     expect(outcomeOf(cut, record({ exit_code: 0 }))).toEqual({ running: [], exitFailed: false, cut: true });
+  });
+
+  test('a part that starts like JSON but is plain text (no mark of the harness in it) is no cut result', () => {
+    expect(outcomeOf('[1, 2, 3] is the answer, not JSON')).toBeUndefined();
+    expect(outcomeOf('{ not json at all')).toBeUndefined();
+    // the same words WITH a mark: a record that was cut
+    expect(outcomeOf(record({ session_id: 5 }).slice(0, 60))).toEqual({ running: [], exitFailed: false, cut: true });
+  });
+
+  test('a named map of records is read one level in: {"a": record, "b": record}', () => {
+    const map = JSON.stringify({ a: JSON.parse(record({ session_id: 8 })), b: JSON.parse(record({ exit_code: 1 })) });
+    expect(outcomeOf(map)).toEqual({ running: ['session:8'], exitFailed: true, cut: false });
+    // only one level: a map of maps, or records that the command printed inside a string, are not read
+    expect(outcomeOf(JSON.stringify({ a: { b: JSON.parse(record({ session_id: 8 })) } }))).toBeUndefined();
+    expect(outcomeOf(JSON.stringify({ a: { output: record({ session_id: 8 }) } }))).toBeUndefined();
+  });
+
+  test('a script that polls several sessions names them all, in order, apart from the first', () => {
+    const body =
+      'const a = await tools.write_stdin({"session_id": 4}); const b = await tools.write_stdin({session_id: 9, chars: ""}); await tools.wait({cell_id: "7"});';
+    expect(polledHandles('exec', body)).toEqual(['session:4', 'session:9', 'cell:7']);
+    expect(polledHandles('wait', { cell_id: 3 })).toEqual(['cell:3']);
+    expect(polledHandles('exec', 'tools.exec_command({cmd: "ls"})')).toEqual([]);
+    expect(
+      polledHandles(
+        'exec',
+        Array.from({ length: 40 }, (_, at) => `tools.write_stdin({session_id: ${String(at)}});`).join('\n'),
+      ),
+    ).toHaveLength(16);
+  });
+
+  test('the reader says every polled session of a call: polls is the first, alsoPolls the rest', async () => {
+    const fixture = readFileSync(
+      new URL('../../fixtures/transcript/codex-rollouts/codex-0.163.0.jsonl', import.meta.url),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(0, 14);
+    const line = JSON.stringify({
+      timestamp: stamp(300),
+      ordinal: 300,
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        status: 'completed',
+        call_id: 'p1',
+        name: 'exec',
+        input: 'tools.write_stdin({session_id: 4}); tools.write_stdin({session_id: 9});',
+      },
+    });
+    const page = await readerOver('codex', [...fixture, line]).page('lead', {});
+    const call = page.events.filter(event => event.kind === 'tool-call').at(-1);
+    expect(call).toMatchObject({ polls: expect.any(String), alsoPolls: [expect.any(String)] });
+    expect(call?.kind === 'tool-call' && call.alsoPolls?.[0]).not.toBe(call?.kind === 'tool-call' && call.polls);
   });
 
   test('a part that is no JSON but holds the harness’s own marks is a record read wrongly: the end is not recorded, nothing is read from it', () => {
