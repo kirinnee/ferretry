@@ -8,8 +8,8 @@
  * Exported for onboarding: the new-machine flow sets the Warden up with this same form.
  */
 
+import { NOT_ACTIVE_TRIGGERS } from '../../../contract/index.ts';
 import {
-  NOT_ACTIVE_TRIGGERS,
   WARDEN_AUTO_MOVE_HEADROOM_RANGE,
   WARDEN_AUTO_MOVE_MOVES_RANGE,
   WARDEN_AUTO_MOVE_WAIT_RANGE,

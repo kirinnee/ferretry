@@ -11,7 +11,6 @@ import type { FerretState } from '@ferretry/core-ferrets/contract';
 import type { z } from 'zod';
 import {
   DEFAULT_WARDEN_CONFIG,
-  NOT_ACTIVE_TRIGGERS,
   WARDEN_AUTO_MOVE_TRIGGERS,
   WARDEN_GUARD_THRESHOLD_RANGE,
   WARDEN_LEAVE_DURATIONS,
@@ -46,13 +45,7 @@ import {
   type WardenStatActionSchema,
 } from '../contract/index.ts';
 
-export {
-  DEFAULT_WARDEN_CONFIG,
-  NOT_ACTIVE_TRIGGERS,
-  WARDEN_GUARD_THRESHOLD_RANGE,
-  WARDEN_LEAVE_DURATIONS,
-  WARDEN_SWEEP_INTERVALS,
-};
+export { DEFAULT_WARDEN_CONFIG, WARDEN_GUARD_THRESHOLD_RANGE, WARDEN_LEAVE_DURATIONS, WARDEN_SWEEP_INTERVALS };
 export type { WardenConfig, WardenConfigView };
 export type WardenAnomalyKind = z.infer<typeof WardenAnomalyKindSchema>;
 

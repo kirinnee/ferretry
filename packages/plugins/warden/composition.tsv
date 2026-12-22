@@ -1,4 +1,8 @@
 kind	path	limit	expires	reason
-oversize	daemon/index.ts	171	2027-01-29	MCP behind subscribes to its server event and reads MCP connections in this hot daemon composition root; exact existing ceiling, split by feature when next touched
+oversize	contract/wire.ts	816	2027-01-29	spend-cap notices (the cap cause, the not-active trigger, the capListeners seam) edit this hot file; exact existing ceiling, split by feature when next touched
+oversize	daemon/index.ts	182	2027-01-29	MCP behind subscribes to its server event and reads MCP connections in this hot daemon composition root; exact existing ceiling, split by feature when next touched
+oversize	daemon/lib/lead-report.ts	761	2027-01-29	spend-cap notices (the cap cause, the not-active trigger, the capListeners seam) edit this hot file; exact existing ceiling, split by feature when next touched
+oversize	daemon/lib/lead-teller.ts	732	2027-01-29	spend-cap notices (the cap cause, the not-active trigger, the capListeners seam) edit this hot file; exact existing ceiling, split by feature when next touched
 oversize	daemon/lib/sweep.ts	4100	2026-12-31	54 declarations and 3 classes; cold, split by sweep when next touched (renewed 2026-12-17 by the quiet-phone slice)
-oversize	manifest.ts	259	2027-01-29	MCP behind declares its contract dependency in this hot plugin composition root; exact existing ceiling, split by feature when next touched
+oversize	daemon/subsystem-types.ts	130	2027-01-29	spend-cap notices (the cap cause, the not-active trigger, the capListeners seam) edit this hot file; exact existing ceiling, split by feature when next touched
+oversize	manifest.ts	260	2027-01-29	MCP behind declares its contract dependency in this hot plugin composition root; exact existing ceiling, split by feature when next touched
