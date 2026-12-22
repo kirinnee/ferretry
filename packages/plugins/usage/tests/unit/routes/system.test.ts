@@ -18,6 +18,7 @@ const deps = (over: Record<string, unknown> = {}) =>
     ferrets: {
       list: async () => (reads.push('list'), [{ id: 'f1', name: 'alpha', state: 'running' }]),
       waitingRestarts: async () => (reads.push('waitingRestarts'), []),
+      rosterComplete: async () => (reads.push('rosterComplete'), true),
     },
     ...over,
   }) as never;
@@ -31,7 +32,7 @@ test('a ferret is refused: the answer names every other ferret and the machine t
 test('a person is answered from the kernel, the watcher and the queue only', async () => {
   const response = await systemHandler(deps())(call({ tokenClass: 'owner' }));
   expect(response.status).toBe(200);
-  expect(reads.sort()).toEqual(['list', 'waitingRestarts']);
+  expect(reads.sort()).toEqual(['list', 'rosterComplete', 'waitingRestarts']);
 });
 
 test('a source that throws is "not known", not a failed page', async () => {
@@ -61,4 +62,20 @@ test('the route awaits no disk: it reads the kernel’s last disk reading and an
   )(call({ tokenClass: 'owner' }));
   expect(response.status).toBe(200);
   expect(asked).toBe(1);
+});
+
+test('a roster that is not complete (records still loading) is "not known", never a short list of ferrets', async () => {
+  for (const rosterComplete of [async () => false, undefined]) {
+    const response = await systemHandler(
+      deps({
+        ferrets: {
+          list: async () => [{ id: 'f1', name: 'alpha', state: 'running' }],
+          waitingRestarts: async () => [],
+          ...(rosterComplete === undefined ? {} : { rosterComplete }),
+        },
+      }),
+    )(call({ tokenClass: 'owner' }));
+    const view = JSON.parse(String(response.body)) as { ferrets: unknown };
+    expect(view.ferrets).toEqual({ known: false, why: 'unavailable' });
+  }
 });

@@ -14,6 +14,7 @@ async function boot() {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('nora'), state: 'working', name: 'nora' });
   const withQueue = Object.assign(ferrets, {
+    rosterComplete: async () => true,
     waitingRestarts: async () => [{ id: 'nora', since: AT, reason: 'mid-turn' as const, onlyIfOutdated: false }],
   });
   const terminals = {

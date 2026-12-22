@@ -34,12 +34,14 @@ export function systemHandler(deps: SystemDeps): RouteHandler {
   return async call => {
     if (ferretOf(call) !== undefined)
       throw new ApiError(403, 'machine totals and other ferrets’ names are not for a ferret', 'forbidden');
-    const [memory, restarts, list] = await Promise.all([
+    const [memory, restarts, list, complete] = await Promise.all([
       attempt(() => deps.terminals()?.ferretMemory?.()),
       attempt(() => deps.ferrets.waitingRestarts?.()),
       attempt(() => deps.ferrets.list()),
+      attempt(() => deps.ferrets.rosterComplete?.()),
     ]);
-    const ferrets = list?.map(ferret => ({
+    // A list that is empty or partial while the records load is not the roster: only a complete one is read as the ferrets.
+    const ferrets = (complete === true ? list : undefined)?.map(ferret => ({
       id: ferret.id as string,
       name: ferret.name,
       running: ferret.state !== 'stopped',

@@ -50,13 +50,23 @@ function FerretTable({ rows, open }: { readonly rows: Ferrets; readonly open: (i
                   {row.name}
                 </button>
               </td>
-              <td data-label="Memory now">{row.memoryBytes === null ? 'Not known' : bytesText(row.memoryBytes)}</td>
-              <td data-label="Its cap">
+              <td className="sy-wide" data-label="Memory now">
+                {row.memoryBytes === null ? 'Not known' : bytesText(row.memoryBytes)}
+              </td>
+              <td className="sy-wide" data-label="Its cap">
                 {row.capBytes === undefined
                   ? 'Not known'
                   : row.capBytes === null
                     ? 'No limit'
                     : bytesText(row.capBytes)}
+              </td>
+              <td className="sy-line">
+                {row.memoryBytes === null ? 'Not known' : bytesText(row.memoryBytes)}
+                {row.capBytes === undefined
+                  ? ''
+                  : row.capBytes === null
+                    ? ', no limit'
+                    : ` of ${bytesText(row.capBytes)}`}
               </td>
               <td data-empty={row.slowed ? undefined : ''} data-label="State" data-slowed={row.slowed ? '' : undefined}>
                 {row.slowed ? 'Slowed' : ''}
@@ -93,10 +103,7 @@ function Waiting({ view, zone }: { readonly view: SystemView; readonly zone: str
           <li>
             <span>
               {hold.holdStarts ? 'New automatic ferrets are held' : 'Optional background work is paused'}
-              <small>
-                {HOLD_WHY[hold.reason]}
-                {hold.holdStarts ? '. Ferrets you start yourself still start.' : ''}
-              </small>
+              <small>{HOLD_WHY[hold.reason]}</small>
             </span>
           </li>
         ) : null}

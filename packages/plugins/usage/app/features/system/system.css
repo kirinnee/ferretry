@@ -96,9 +96,35 @@
 .sy .tm-pt td:first-child {
   width: 40%;
 }
+.sy .tm-pt .sy-line {
+  display: none;
+}
+/* A phone reads one line per ferret: its name on the left, "2.5 GB of 12 GB" on the right, and "Slowed" under that only when it is. */
 @container (max-width: 559px) {
-  .sy .tm-pt td[data-empty] {
+  .sy .tm-pt td[data-empty],
+  .sy .tm-pt .sy-wide {
     display: none;
+  }
+  .sy .tm-pt tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+  }
+  .sy .tm-pt td:first-child {
+    grid-column: 1;
+    padding-bottom: 0;
+  }
+  .sy .tm-pt .sy-line {
+    display: block;
+    grid-column: 2;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .sy .tm-pt td[data-slowed] {
+    grid-column: 2;
+    text-align: right;
+  }
+  .sy .tm-pt td[data-label]::before {
+    content: none;
   }
 }
 .sy-links,

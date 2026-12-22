@@ -37,10 +37,8 @@ const ALSO: Readonly<Record<Cause | 'slowed', string>> = {
   slowed: 'ferrets are slowed',
 };
 
-const sentence = (parts: readonly string[]): string => {
-  const joined = parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
-  return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}`;
-};
+const listed = (parts: readonly string[]): string =>
+  parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 
 /**
  * The worst thing first, one sentence with one number and one consequence. The order is the weight: a start hold the kernel
@@ -55,6 +53,7 @@ export function headlineOf(facts: HeadlineFacts): SystemView['headline'] {
       kind: 'unknown',
       tone: 'unknown',
       text: 'Not known: this machine’s load and memory could not be read.',
+      ...(facts.slowed.length > 0 || facts.fleetSlowed ? { also: `Also: ${ALSO.slowed}.` } : {}),
     };
   if (hold.holdStarts || hold.shedOptional || facts.causes.length > 0) {
     const winner = facts.causes.includes(hold.reason as Cause) ? (hold.reason as Cause) : facts.causes[0];
@@ -104,7 +103,7 @@ export function headlineOf(facts: HeadlineFacts): SystemView['headline'] {
     return {
       kind: 'partly-unknown',
       tone: 'unknown',
-      text: `Nothing is wrong in what could be read. ${sentence(facts.unread)} ${facts.unread.length > 1 ? 'are' : 'is'} not known.`,
+      text: `Nothing is wrong in what could be read. Not known: ${listed(facts.unread)}.`,
     };
   return {
     kind: 'ok',

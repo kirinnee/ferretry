@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import type { MachineHealth, MachineHold, MachinePressure, MachineStrain } from '@ferretry/kernel/contract';
 import type { FerretMemoryView } from '@ferretry/plugin-terminals/contract';
 import should from 'should';
+import { MachineLoadGuard } from '../../../../../core/kernel/host/lib/machine-load-guard.ts';
 import { SystemViewSchema } from '../../../contract/index.ts';
 import { buildSystem, type SystemSources } from '../../../daemon/lib/system/build.ts';
 
@@ -159,7 +160,7 @@ describe('what is not known is null', () => {
     should(view.waiting.stopped).be.null();
     should(view.headline).containEql({ kind: 'partly-unknown', tone: 'unknown' });
     should(view.headline.text).equal(
-      'Nothing is wrong in what could be read. Free memory, free disk space and each ferret’s memory are not known.',
+      'Nothing is wrong in what could be read. Not known: free memory, free disk space and each ferret’s memory.',
     );
   });
 
@@ -242,73 +243,117 @@ describe('which tile is a problem', () => {
   });
 });
 
-describe('"All fine" only when every reading is fine', () => {
-  type Reading = 'fine' | 'bad' | 'unread';
-  const readings: Reading[] = ['fine', 'bad', 'unread'];
-  const scene = (load: Reading, memory: Reading, disk: Reading, daemon: Reading, ferrets: Reading) => {
-    const over: { -readonly [K in keyof SystemSources]?: SystemSources[K] } = {};
-    const strain: { -readonly [K in keyof MachineStrain]: MachineStrain[K] } = {};
-    let p = { ...pressure };
-    let h = { ...health };
-    if (load === 'unread') p = { ...p, loadPerCpu: Number.NaN };
-    if (load === 'bad') {
-      p = { ...p, loadPerCpu: 3 };
-      strain.load = 3;
+describe('"All fine" only when every reading was read and is fine (each hold made by the kernel’s real guard)', () => {
+  type Pressure = 'fine' | 'load' | 'memory' | 'rss' | 'all' | 'unread';
+  type Disk = 'fine' | 'bad' | 'unread';
+  type Ferrets = 'fine' | 'slowed' | 'unread-row' | 'fleet' | 'roster' | 'old-look';
+  const PRESSURES: Pressure[] = ['fine', 'load', 'memory', 'rss', 'all', 'unread'];
+  const DISKS: Disk[] = ['fine', 'bad', 'unread'];
+  const FERRETS: Ferrets[] = ['fine', 'slowed', 'unread-row', 'fleet', 'roster', 'old-look'];
+
+  const pressureOf = (kind: Pressure): MachinePressure | undefined => {
+    if (kind === 'unread') return undefined;
+    return {
+      loadPerCpu: kind === 'load' || kind === 'all' ? 3 : 0.4,
+      freeMemoryRatio: kind === 'memory' || kind === 'all' ? 0.01 : 0.3,
+      daemonRssBytes: kind === 'rss' || kind === 'all' ? 5 * GB : GB,
+    };
+  };
+  const diskOf = (kind: Disk): number | undefined => (kind === 'fine' ? 0.4 : kind === 'bad' ? 0.02 : undefined);
+  const ferretsOf = (kind: Ferrets): Partial<SystemSources> => {
+    switch (kind) {
+      case 'slowed':
+        return { memory: slowed('a') };
+      case 'unread-row':
+        return {
+          memory: read([
+            { ferret: 'a', bytes: null },
+            { ferret: 'b', bytes: GB },
+            { ferret: 'c', bytes: GB },
+          ]),
+        };
+      case 'fleet':
+        return {
+          memory: read(
+            list.map(f => ({ ferret: f.id, bytes: GB })),
+            { fleetSlowed: true },
+          ),
+        };
+      case 'roster':
+        return { ferrets: undefined };
+      case 'old-look':
+        return { memory: { known: false, why: 'no-look' } };
+      default:
+        return {};
     }
-    if (memory === 'bad') {
-      p = { ...p, freeMemoryRatio: 0.01 };
-      strain.memory = 0.01;
-    }
-    if (memory === 'unread') p = { loadPerCpu: p.loadPerCpu, daemonRssBytes: p.daemonRssBytes };
-    if (disk === 'bad') strain.disk = 0.01;
-    if (disk === 'unread') strain.diskUnread = true;
-    if (daemon === 'bad') {
-      strain.delayed = true;
-      h = { ...h, p99Ms: 4800 };
-    }
-    if (daemon === 'unread') over.strain = undefined;
-    if (ferrets === 'bad') over.memory = slowed('a');
-    if (ferrets === 'unread') over.memory = { known: false, why: 'macos' };
-    // The kernel's winner is the heaviest bad reading; the others are named only by its strain.
-    const winner =
-      memory === 'bad'
-        ? 'memory'
-        : load === 'bad'
-          ? 'load'
-          : disk === 'bad'
-            ? 'disk'
-            : daemon === 'bad'
-              ? 'delay'
-              : undefined;
-    const hold: MachineHold = winner === undefined ? healthyHold : held(winner);
-    return { ...over, pressure: p, health: h, hold, strain: 'strain' in over ? over.strain : strain };
+  };
+
+  /** One scene: the guard is driven exactly as the kernel drives it, and the page is built from what it says. */
+  const scene = (pressure: Pressure, disk: Disk, lagMs: number, ferrets: Ferrets, restartsRead: boolean) => {
+    const guard = new MachineLoadGuard();
+    guard.sample(0, lagMs, pressureOf(pressure), diskOf(disk));
+    const input = sources({
+      ...ferretsOf(ferrets),
+      pressure: guard.pressure(),
+      hold: guard.view(),
+      strain: guard.strain(),
+      health: { ...health, disk: { freeBytes: disk === 'bad' ? 2 : 40, totalBytes: 100 } },
+      restarts: restartsRead ? [] : undefined,
+    });
+    return { view: build(input), hold: guard.view() };
   };
 
   it('should say "All fine" for exactly the one combination where nothing is bad or unread, and mark every bad tile', () => {
     let fine = 0;
-    for (const load of readings)
-      for (const memory of readings)
-        for (const disk of readings)
-          for (const daemon of readings)
-            for (const ferrets of readings) {
-              const input = scene(load, memory, disk, daemon, ferrets);
-              const view = build(input);
-              const all = [load, memory, disk, daemon, ferrets];
-              const label = all.join(',');
+    for (const pressure of PRESSURES)
+      for (const disk of DISKS)
+        for (const lag of [0, 3_000])
+          for (const ferrets of FERRETS)
+            for (const restartsRead of [true, false]) {
+              const label = [pressure, disk, lag, ferrets, restartsRead ? 'restarts' : 'no-restarts'].join(',');
+              const { view } = scene(pressure, disk, lag, ferrets, restartsRead);
+              const allFine = pressure === 'fine' && disk === 'fine' && lag === 0 && ferrets === 'fine' && restartsRead;
               if (view.headline.text.startsWith('All fine')) fine += 1;
-              should([label, view.headline.text.startsWith('All fine')]).deepEqual([
+              should([label, view.headline.text.startsWith('All fine')]).deepEqual([label, allFine]);
+              // An unread pressure reading leaves the kernel no opinion on load, memory, the daemon or delay: only the disk speaks.
+              const seen = pressure !== 'unread';
+              should([label, view.load.problem]).deepEqual([
                 label,
-                all.every(each => each === 'fine'),
+                seen && (pressure === 'load' || pressure === 'all'),
               ]);
-              // With no strain from the kernel (daemon unread) only the winner's own tile can be named.
-              const named = (reading: Reading, own: string) =>
-                reading === 'bad' && (daemon !== 'unread' || input.hold.reason === own);
-              should([label, view.load.problem]).deepEqual([label, named(load, 'load')]);
-              should([label, view.memory.problem]).deepEqual([label, named(memory, 'memory')]);
-              should([label, view.disk.problem]).deepEqual([label, named(disk, 'disk')]);
-              should([label, view.daemon.problem]).deepEqual([label, daemon === 'bad']);
+              should([label, view.memory.problem]).deepEqual([
+                label,
+                seen && (pressure === 'memory' || pressure === 'all'),
+              ]);
+              should([label, view.disk.problem]).deepEqual([label, disk === 'bad']);
+              should([label, view.daemon.problem]).deepEqual([
+                label,
+                seen && (pressure === 'rss' || pressure === 'all' || lag > 2_000),
+              ]);
+              // Whether Ferretry keeps up is said only when the kernel judged it with every reading.
+              should([label, view.daemon.keepingUp]).deepEqual([
+                label,
+                !seen
+                  ? null
+                  : !(pressure === 'rss' || pressure === 'all') && lag <= 2_000
+                    ? true
+                    : lag > 2_000
+                      ? false
+                      : true,
+              ]);
+              // A page that is not all fine and has nothing bad names what it could not read, or says the problem.
+              if (!allFine) should(view.headline.kind).not.equal('ok');
             }
     should(fine).equal(1);
+  });
+
+  it('should say a fleet slowdown in "also" when the load could not be read, and a ferret with no memory by name', () => {
+    const { view } = scene('unread', 'fine', 0, 'fleet', true);
+    should(view.headline).containEql({ kind: 'unknown', also: 'Also: ferrets are slowed.' });
+    const unreadRow = scene('fine', 'fine', 0, 'unread-row', true).view.headline;
+    should(unreadRow).containEql({ kind: 'partly-unknown' });
+    should(unreadRow.text).equal('Nothing is wrong in what could be read. Not known: alpha’s memory.');
+    should(scene('fine', 'fine', 0, 'old-look', true).view.ferrets).deepEqual({ known: false, why: 'no-look' });
   });
 });
 

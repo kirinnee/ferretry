@@ -103,12 +103,21 @@ export function buildSystem(sources: SystemSources): SystemView {
             at: entry.at,
           }));
 
-  const keepingUp = hold === null || strain === undefined ? null : !active.delay;
+  // No decision, no strain, or a decision made without the load and memory readings: whether it keeps up is not known.
+  const keepingUp = hold === null || strain === undefined || decision?.pressureMissing === true ? null : !active.delay;
+  const unreadFerrets = ferrets.known ? ferrets.rows.filter(row => row.memoryBytes === null) : [];
   const unread = [
     ...(load === null ? ['the load'] : []),
     ...(memoryFree === null ? ['free memory'] : []),
     ...(disk === undefined ? ['free disk space'] : []),
     ...(ferrets.known ? [] : ['each ferret’s memory']),
+    ...(unreadFerrets.length === 0
+      ? []
+      : [
+          unreadFerrets.length === 1
+            ? `${unreadFerrets[0]?.name}’s memory`
+            : `${String(unreadFerrets.length)} ferrets’ memory`,
+        ]),
     ...(restarts === null ? ['which ferrets wait to restart'] : []),
     ...(keepingUp === null ? ['whether Ferretry keeps up'] : []),
   ];

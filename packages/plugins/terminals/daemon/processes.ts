@@ -391,6 +391,7 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       unifiedHierarchy: host.unifiedHierarchy,
       kept: watcher.memoryNow(),
       watchedMs: nowMs() - builtAt,
+      nowMs: nowMs(),
     });
   };
   return {
