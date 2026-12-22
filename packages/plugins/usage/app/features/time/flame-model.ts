@@ -799,6 +799,21 @@ export function frameReadout(tree: FlameTree, frame: Frame, scope: string): stri
 export const foldedReadout = (tree: FlameTree, ms: number, count: number, scope: string): string =>
   `${String(count)} short bars together · ${formatDuration(ms)}, ${String(percentOf(ms, tree.total))}% of ${scope} · zoom in to see each one`;
 
+/**
+ * Marks the frames of a zoomed picture whose whole is bigger than what is drawn: a zoom cuts the window, so a turn whose other half is out
+ * of view would be told as if it were the whole turn. `whole` is the same picture made from the whole read, with ids that do not move.
+ */
+export function markClipped(tree: FlameTree, whole: FlameTree | undefined): FlameTree {
+  if (whole === undefined) return tree;
+  const frames = tree.frames.map(frame => {
+    const all = whole.byId.get(frame.id);
+    return frame.clipped === true || all === undefined || all.ms <= frame.ms + 1
+      ? frame
+      : { ...frame, clipped: true as const };
+  });
+  return { ...tree, frames, byId: new Map(frames.map(frame => [frame.id, frame])) };
+}
+
 /** The words for a search. A frame matches by its name or the word of its kind. */
 export function searchFrames(tree: FlameTree, query: string): { ids: ReadonlySet<string>; ms: number } {
   const needle = query.trim().toLowerCase();

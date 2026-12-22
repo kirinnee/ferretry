@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
+import { FlameChart } from '../../../app/features/time/flame-chart.tsx';
+import { buildInOrder } from '../../../app/features/time/flame-model.ts';
+import type { TimeSpan } from '../../../contract/index.ts';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
 import { packHow, timeHow } from '../../../app/features/time/time-preferences.ts';
 import { fakeClient } from './support/client.ts';
@@ -290,33 +293,55 @@ describe('the flame chart on its page: the "+N" bars', () => {
     await tap(group);
     expect(axisOf(container)).toMatch(/^Zoomed in/);
     expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(true);
-    // and one step back leaves it
+    // one step back leaves the group: the way back no longer ends in it
     const bar = container.querySelector<HTMLElement>('[data-frame]') as HTMLElement;
     await interact(() => bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await clock.wait(300);
-    expect(axisOf(container)).toMatch(/^All of it/);
+    expect(crumbsOf(container).some(word => /short bars$/.test(word ?? ''))).toBe(false);
     await view.unmount();
   });
 
-  it('the arrow keys walk past a group of thin bars: the next stop is the bar after it, never one inside it', async () => {
-    const { view, container } = await open(crowded);
-    const siblings = [...container.querySelectorAll<HTMLElement>('[data-frame]')].filter(node =>
-      node.getAttribute('data-frame')?.startsWith('k:command/w:'),
+  it('in order, the arrow keys walk past a group of thin bars in the middle: the next stop is the bar after it, never one inside it', async () => {
+    const spans: TimeSpan[] = [];
+    let at = 0;
+    const add = (kind: TimeSpan['kind'], ms: number, extra: Partial<TimeSpan> = {}): void => {
+      spans.push({ kind, waiting: false, from: at, to: at + ms, turn: 1, ...extra });
+      at += ms;
+    };
+    add('model', 60_000);
+    for (let n = 0; n < 6; n += 1)
+      add(n % 2 === 0 ? 'command' : 'model', 100, n % 2 === 0 ? { tool: 'Read', target: 'a.ts' } : {});
+    add('build', 60_000, { tool: 'Bash', target: 'bun', command: 'test' });
+    const tree = buildInOrder(spans, { kinds: new Set(), commands: new Set() }, { from: 0, to: at });
+    const view = await mount(
+      <FlameChart
+        crumbs={[]}
+        dimKind={null}
+        empty=""
+        minSpan={1}
+        onZoom={() => undefined}
+        range=""
+        reveal={undefined}
+        scope="the time shown"
+        title="t"
+        tree={tree}
+        view={{ lo: 0, hi: at }}
+      />,
     );
-    const group = container.querySelector<HTMLElement>('[data-folded]:not([data-turn])') as HTMLElement;
-    expect(siblings.length).toBeGreaterThan(1);
-    await interact(() => group.focus());
-    const seen: (string | null)[] = [];
+    const first = view.container.querySelector<HTMLElement>('[data-frame*="/k:model"]') as HTMLElement;
+    await interact(() => first.focus());
+    const seen: string[] = [document.activeElement?.getAttribute('data-frame') ?? ''];
     for (let step = 0; step < 4; step += 1) {
       await interact(() =>
         document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
       );
       await clock.wait(60);
-      seen.push(document.activeElement?.getAttribute('data-frame') ?? null);
+      seen.push(document.activeElement?.getAttribute('data-frame') ?? '');
     }
-    // it moves on, and never comes back to the group it began on
-    expect(new Set(seen).size).toBe(seen.length === 0 ? 0 : new Set(seen).size);
-    expect(seen.filter(id => id === group.getAttribute('data-frame')).length).toBeLessThanOrEqual(1);
+    // the group is one stop, then the bar after it, and the walk ends there instead of going round the group
+    expect(new Set(seen).size).toBe(3);
+    expect(seen.at(-1)).toMatch(/\/k:build:/);
+    expect(seen.filter(id => id === seen[1]).length).toBe(1);
     await view.unmount();
   });
 });

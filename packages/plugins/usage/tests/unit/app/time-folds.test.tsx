@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
 import { forgetFoldStores } from '@ferretry/app/ui';
 import { TimePanel } from '../../../app/features/time/time-panel.tsx';
+import { timeHow } from '../../../app/features/time/time-preferences.ts';
 import { fakeClient } from './support/client.ts';
 import { openAllSections, openSection, startClosed } from './support/folds.ts';
 import { pageClock } from './support/page-clock.ts';
@@ -10,6 +11,8 @@ import { FERRET, timeAnalysis } from './support/time-analysis.ts';
 const ROUTE = 'GET /v1/ferrets/:ferretId/time';
 const clock = pageClock();
 startClosed();
+// these are tests of the chart in order (the cut marks, the ticks, the rows it lights); Added up is the first view of a new device
+beforeEach(() => timeHow.write('order'));
 
 const open = async (answer: () => unknown = () => timeAnalysis()) => {
   const client = fakeClient({ [ROUTE]: answer });

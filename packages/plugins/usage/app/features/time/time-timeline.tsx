@@ -13,6 +13,7 @@ import {
   type Filters,
   keepNames,
   kindsWithOther,
+  markClipped,
   crumbsOfWindow,
   crumbsOfZoom,
   zoomView,
@@ -102,7 +103,7 @@ export function TimeTimeline({
   );
   const isTime = unit === 'time';
   const part = useMemo(() => ({ from: window.from, to: window.to }), [window.from, window.to]);
-  const order = useMemo(
+  const drawnOrder = useMemo(
     () => (isTime ? buildInOrder(picture.main, left, part, { from: 0, to: analysis.wallMs }) : undefined),
     [isTime, picture.main, left, part, analysis.wallMs],
   );
@@ -130,6 +131,10 @@ export function TimeTimeline({
         ? buildInOrder(analysis.main, left, whole)
         : undefined,
     [isTime, mode, window, analysis.wallMs, analysis.main, left, whole],
+  );
+  const order = useMemo(
+    () => (drawnOrder === undefined ? undefined : markClipped(drawnOrder, wholeOrder)),
+    [drawnOrder, wholeOrder],
   );
   const orderCrumbs = useMemo(
     () => (wholeOrder === undefined ? [] : crumbsOfWindow(wholeOrder, { lo: window.from, hi: window.to })),

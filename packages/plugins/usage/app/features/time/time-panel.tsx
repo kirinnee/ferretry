@@ -168,6 +168,8 @@ export function TimePanel({
     clockText(startMs + offset, zone, clockStyle(startMs, startMs + wall, 60 * 60_000, zone));
   const show = (key: string, from: number, to: number, minimum: number): void => {
     revealFold(TIME_FOLD_PAGE, 'timeline');
+    // the bar a jump means is found in In order (Added up has no stretch of its own): the jump switches to it
+    if (unit === 'time') setMode('order');
     onWindow(windowOnBar({ from, to }, length, minimum));
     setReveal(previous => ({ key, n: (previous?.n ?? 0) + 1 }));
   };
@@ -196,6 +198,7 @@ export function TimePanel({
     const next = windowOnBar({ from: tapped.row.from, to: tapped.row.to }, fresh.wallMs, 1_000);
     setWindows(previous => ({ ...previous, time: isWhole(next, fresh.wallMs) ? null : next }));
     revealFold(TIME_FOLD_PAGE, 'timeline');
+    setMode('order');
     setReveal(previous => ({ key: `call:${String(tapped.row.offset)}`, n: (previous?.n ?? 0) + 1 }));
     setTapped(undefined);
   }, [tapped, read]);
