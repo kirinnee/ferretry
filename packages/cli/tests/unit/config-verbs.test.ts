@@ -415,10 +415,12 @@ describe('fy config confirm (V-0191)', () => {
       'turning on ElevenLabs to read a ferret’s spoken lines aloud. ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat';
     const { world: w, io } = world({
       'GET /v1/config/status': STATUS({ pending: [{ path: 'voice.yaml', etag: 'e1', changes: [sentence] }] }),
+      'GET /v1/config/file': FILE(),
       'POST /v1/config/confirm': { status: 200, body: { path: 'voice.yaml', confirmed: true } },
     });
-    should(await runFy(['config', 'confirm', 'voice.yaml'], w)).equal(0);
-    should(io.stdout()).equal(`Confirmed voice.yaml: ${sentence}. It is in effect now.\n`);
+    // No terminal in this fake world: the etag that was read is given, as a script would (docs/config-files.md).
+    should(await runFy(['config', 'confirm', 'voice.yaml', '--etag', 'e1'], w)).equal(0);
+    should(io.stdout()).endWith(`Confirmed voice.yaml: ${sentence}. It is in effect now.\n`);
     should(io.stdout()).not.containEql('..');
   });
 
