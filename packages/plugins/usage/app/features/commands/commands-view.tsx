@@ -47,21 +47,23 @@ function Notes({
   readonly share: number | null;
 }) {
   const parts = [
-    <span key="runs">
+    <span className="cmd-pair" key="runs">
       {line.runs} {line.runs === 1 ? 'run' : 'runs'}
     </span>,
-    <span key="output">output {outputText(line.outputTokens)}</span>,
+    <span className="cmd-pair" key="output">
+      output {outputText(line.outputTokens)}
+    </span>,
     ...(line.first.micros === null
       ? []
       : [
-          <span key="first">
+          <span className="cmd-pair" key="first">
             first <MoneyText money={line.first} places={places.first} />
           </span>,
         ]),
     ...(line.carried.micros === null
       ? []
       : [
-          <span key="carried">
+          <span className="cmd-pair" key="carried">
             carried <MoneyText money={line.carried} places={places.carried} />
           </span>,
         ]),

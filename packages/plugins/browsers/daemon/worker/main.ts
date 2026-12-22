@@ -646,7 +646,7 @@ function faviconOf(page: Page): FaviconReading {
   // The reading belongs to one committed document at one address: a navigation makes a new key, so it is never shown for another.
   return cache.of(
     `${loaderId}\n${address}`,
-    async () => await readFaviconVia(await cdpOf(page), within, seen, loaderId),
+    async () => await readFaviconVia(await cdpOf(page), within, seen, loaderId, page.context().browser()?.version()),
   );
 }
 

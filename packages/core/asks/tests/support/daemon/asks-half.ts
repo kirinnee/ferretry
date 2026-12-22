@@ -140,9 +140,19 @@ export async function asksHalf(
   const started: { terminate(): Promise<void> }[] = [];
   // Its database code runs in this thread (as the test host does): a thread costs ~100 ms to start; what a thread alone shows is proven in the kernel's integration tier.
   const threads = inThreadDatabases(bunWorkers());
+  // Ended workers are not started again: to the database client a terminated worker is a dead one, so it opens another at once, and
+  // that one would hold the file (and the removed home) after the half has stopped.
+  let stopping = false;
+  const nothing = {
+    post: () => undefined,
+    onMessage: () => () => undefined,
+    onExit: () => () => undefined,
+    terminate: async () => undefined,
+  };
   const workers = workersFor(
     {
       start: (url, startOptions) => {
+        if (stopping) return nothing;
         const handle = threads.start(url, startOptions);
         started.push(handle);
         return handle;
@@ -169,6 +179,13 @@ export async function asksHalf(
     readonly provides: { readonly asksV2: unknown };
   };
   type AsksV2 = import('../../../contract/v2/index.ts').AsksApiV2;
+  /** Stops the half as the host does (its index job is waited for, its worker is ended) and leaves the home on disk. */
+  const stop = async (): Promise<void> => {
+    for (const each of stops.splice(0)) await each();
+    stopping = true;
+    await Promise.allSettled(started.map(async handle => await handle.terminate()));
+    await drain();
+  };
   /** The v2 view the kernel hands the plugin with this id (`tell` only on the Vault's and Accounts'). */
   const asksV2For = (id: string): AsksV2 =>
     providedFor(half.provides.asksV2, {
@@ -184,10 +201,9 @@ export async function asksHalf(
     /** The one sqlite file the half's store opens, for a test that looks at it from outside. */
     databasePath: () => stored.sqliteGrant(AsksDbFile).path,
     asksV2For,
+    stop,
     restart: async () => {
-      for (const stop of stops) await stop();
-      await Promise.allSettled(started.map(async handle => await handle.terminate()));
-      await drain();
+      await stop();
       return asksHalf(providers, { home });
     },
     async call(
@@ -228,9 +244,7 @@ export async function asksHalf(
       return { status, body: text, json: <T>() => JSON.parse(text) as T };
     },
     close: async () => {
-      for (const stop of stops) await stop();
-      await Promise.allSettled(started.map(async handle => await handle.terminate()));
-      await drain();
+      await stop();
       closed = true;
       await rm(home, { recursive: true, force: true });
     },
