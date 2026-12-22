@@ -414,12 +414,16 @@ export const AccountDefaultSubjectSchema = stage('ad', 'account default');
  */
 export const ImportAccountsSubjectSchema = stage('imp', 'account import');
 /**
- * What a `copy-accounts` proof is bound to: `cpa_` and 24 hex digits of the SHA-256 of one exact copy of accounts to another machine
+ * What a `copy-accounts` proof is bound to: `cpa_` and the WHOLE SHA-256 (64 hex digits) of one exact copy of accounts to another machine
  * (the import id, the target daemon id, the offer's public key, the secret names, the account ids and whether seeds go). Nothing is
  * staged: the source daemon derives it from the VERIFIED offer and the exact request it then seals, and names it in the 403, so a proof
- * for one list, one machine or "no seeds" pays for that copy only.
+ * for one list, one machine or "no seeds" pays for that copy only. Never shortened: the other machine picks the offer's key, so with a
+ * short digest it could search for a small copy and a large one that share a subject.
  */
-export const CopyAccountsSubjectSchema = stage('cpa', 'accounts copy');
+export const CopyAccountsSubjectSchema = z.custom<`cpa_${string}`>(
+  value => typeof value === 'string' && /^cpa_[0-9a-f]{64}$/u.test(value),
+  'an accounts copy is cpa_ and 64 hex digits',
+);
 /**
  * What an `approve-plugin` proof is bound to: the plugin's id and the SHA-256 of the folder the owner read, `<id>@<hash>`.
  * Nothing is staged: the hash IS the thing approved, so a proof for one version approves that version of that plugin only.

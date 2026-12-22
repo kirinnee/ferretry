@@ -2131,7 +2131,7 @@ not proved** (the bundle is not signed by the source's identity).
 ### Two passkeys for a copy of accounts
 
 - **On the source: `copy-accounts`, asked of EVERY caller.** The proof is claimed before anything is sealed and is bound to
-  `cpa_` and 24 hex digits of the SHA-256 of **the import id, the target's whole daemon id, the offer's public key, the secret names,
+  `cpa_` and the whole SHA-256 (64 hex digits) of **the import id, the target's whole daemon id, the offer's public key, the secret names,
   the account handles and whether 2FA seeds go**, all read from the one offer that verified (its signature, that its key hashes to the
   id it names, its expiry, that it is not this machine and that it was opened for this machine and these names) and from the exact
   request the daemon then seals. A proof for another list, for "no seeds", for another machine or for another offer pays for nothing

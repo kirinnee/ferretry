@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DaemonId, SecretImportId } from '../../../contract/index.ts';
 
 /**
- * What a `copy-accounts` passkey proof is bound to (docs/grants.md): `cpa_` and 24 hex digits of the SHA-256 of ONE exact copy of
+ * What a `copy-accounts` passkey proof is bound to (docs/grants.md): `cpa_` and the whole SHA-256 of ONE exact copy of
  * accounts to another machine. Every part is taken from the VERIFIED offer and the request this daemon then seals — never from
  * what the caller says — so the machine the owner sees, the machine the digest names and the key the bundle is sealed to are
  * one fact. Names and handles are sorted: the same set in another order is the same copy, and a different set is another proof.
@@ -30,7 +30,8 @@ export function copyAccountsSubject(target: CopyAccountsTarget): `cpa_${string}`
     sorted(target.accounts),
     target.seeds,
   ]);
-  return `cpa_${createHash('sha256').update(text).digest('hex').slice(0, 24)}`;
+  // Whole, never shortened: the target picks the offer's key, so a short digest could be searched for two copies that share it.
+  return `cpa_${createHash('sha256').update(text).digest('hex')}`;
 }
 
 const plural = (count: number, one: string, many: string): string => `${String(count)} ${count === 1 ? one : many}`;

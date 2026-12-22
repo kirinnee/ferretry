@@ -1065,7 +1065,7 @@ the machine installs from a file, or moves a ferret, without one.
 **`copy-accounts`: copying accounts to another machine** (W4-4b, review of #4121) is asked of EVERY caller and is one of the acts that
 return a value, so **no build skips it** (`STEP_UP_ACTS_RETURN_VALUE`, beside reveal and export). The offer's "target" is whoever signed
 it and anyone can mint one, so a copy of accounts is, in effect, a reveal of those accounts to that target: the proof is bound to
-`cpa_<24 hex of the SHA-256 of the import id, the target's daemon id, the offer's public key, the secret names, the account handles and the
+`cpa_<the whole SHA-256, 64 hex, of the import id, the target's daemon id, the offer's public key, the secret names, the account handles and the
 seeds flag>`, derived from the one verified offer and the exact request, and the 403's summary shows the target's whole daemon id, the
 number of accounts and secrets, and "with" or "without 2FA seeds". The caller must be a governed paired device holding **both**
 `secrets.configure` and `fleet.configure` (the same check as reveal and export); the admin token and every ferret are refused. The target
