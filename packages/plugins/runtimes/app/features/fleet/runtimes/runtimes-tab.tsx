@@ -20,7 +20,7 @@ import {
   runtimeDisplayName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
-import { ChevronLeft, ChevronRight, Lock, Plus, TriangleAlert } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, PowerOff, Plus, TriangleAlert } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { cn } from '../../../ui.ts';
 import { Badge, Button } from '../../../ui.ts';
@@ -104,6 +104,19 @@ function CannotStartMark() {
     >
       <TriangleAlert size={14} aria-hidden="true" />
       <span className="sr-only">Can’t start</span>
+    </span>
+  );
+}
+
+/** The mark on a runtime the person switched off: a choice, not a fault, so it is quiet — muted, no warning. */
+function OffMark() {
+  return (
+    <span
+      data-status-shape="off"
+      className="inline-flex min-h-[calc(var(--control-h)-0.5rem)] w-4 shrink-0 items-start justify-center py-1 text-muted"
+    >
+      <PowerOff size={14} aria-hidden="true" />
+      <span className="sr-only">Off</span>
     </span>
   );
 }
@@ -489,7 +502,9 @@ function RuntimeRow({
                   data-runtime-row={runtime.name}
                 >
                   {/* A hollow ring alone says nothing: a runtime that needs sign-in says so in words, on the row. */}
-                  {cannotStart !== null && runtimeWord(runtime) !== 'needs_sign_in' ? (
+                  {runtime.disabled !== undefined ? (
+                    <OffMark />
+                  ) : cannotStart !== null && runtimeWord(runtime) !== 'needs_sign_in' ? (
                     <CannotStartMark />
                   ) : (
                     <AccountStatus

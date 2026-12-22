@@ -151,7 +151,7 @@ describe('Runtimes list: why a runtime cannot start', () => {
     await view.unmount();
   });
 
-  it('does not repeat what a switched-off runtime already says, but never marks it Ready', async () => {
+  it('marks a switched-off runtime with a quiet “Off”, never the warning or Ready, and does not repeat its note', async () => {
     const view = await open(
       scripted(
         reads([
@@ -162,7 +162,33 @@ describe('Runtimes list: why a runtime cannot start', () => {
     );
     expect(reasonOf(view.container, 'off')).toBeNull();
     expect(card(view.container, 'off').querySelector('[data-disable-note]')).not.toBeNull();
-    expect(markOf(view.container, 'off').textContent).not.toContain('Ready');
+    const mark = markOf(view.container, 'off');
+    expect(mark.getAttribute('data-status-shape')).toBe('off');
+    expect(mark.textContent).toBe('Off');
+    expect(mark.querySelector('.sr-only')?.textContent).toBe('Off');
+    expect(mark.className).toContain('text-muted');
+    expect(mark.className).not.toContain('text-warn');
+    await view.unmount();
+  });
+
+  it('keeps the quiet “Off” mark on a switched-off runtime that could not start for another reason too', async () => {
+    const view = await open(
+      scripted(
+        reads([
+          broken('off-old', 'Profile Old does not exist', { disabled: { source: 'runtime' } }),
+          broken('off-in', 'Login claude-personal needs sign-in', {
+            disabled: { source: 'runtime' },
+            credential: { id: 'claude-personal', store: 'host', status: 'needs_sign_in' },
+          }),
+        ]),
+      ),
+    );
+    for (const name of ['off-old', 'off-in']) {
+      const mark = markOf(view.container, name);
+      expect(mark.getAttribute('data-status-shape')).toBe('off');
+      expect(mark.textContent).toBe('Off');
+      expect(reasonOf(view.container, name)).toBeNull();
+    }
     await view.unmount();
   });
 
