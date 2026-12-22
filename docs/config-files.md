@@ -786,6 +786,8 @@ seven-day trash, and delete trash older than seven days. Core is handed the Ward
 it right after the queue admits the act, immediately before the rename and before every purge chunk: the setting turned
 off, the Warden disarmed, a provider gone or a blessing that cannot be read at that moment is no act. With the switch off
 (or a provider missing) trash that already exists is simply kept, never purged.
+The same switch also turns on the hourly scratch cleanup for Claude Code's `/tmp/claude-<uid>` folders
+([docs/scratch-cleanup.md](scratch-cleanup.md)); it has no Tidy, Projects or Pulls dependency.
 
 **A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
 life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses

@@ -361,6 +361,8 @@ export interface HostOptions {
   readonly pid?: number;
   /** `<home>-worktrees` unless given. */
   readonly worktrees?: string;
+  /** Claude Code's scratch base; `/tmp/claude-<uid>` on Linux unless given, none elsewhere (`scratch` root refuses every call). */
+  readonly claudeScratch?: string;
   /** `FYD_TEST_TIMINGS` as `fyd` parsed it (R247); absent is the shipped numbers exactly. */
   readonly timings?: DaemonTimings;
   readonly relayDirectory?: KernelPorts['relayDirectory']; // absent: FY_RELAY_DIRECTORY_ORIGIN, read once at boot
@@ -1014,10 +1016,15 @@ async function bootLocked(
     redaction,
     plugin => records.get(plugin)?.status === 'serving',
   );
+  // Claude Code's per-user scratch base. Linux only: the open-file proof the cleanup needs reads /proc.
+  const scratchBase =
+    options.claudeScratch ??
+    (process.platform === 'linux' && process.getuid ? `/tmp/claude-${process.getuid()}` : undefined);
+  const scratchLayout = scratchBase === undefined ? {} : { scratch: scratchBase };
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,
-      { home, plugin: manifest.id, worktrees: options.worktrees ?? `${home}-worktrees` },
+      { home, plugin: manifest.id, worktrees: options.worktrees ?? `${home}-worktrees`, ...scratchLayout },
       manifest.permissions?.roots ?? [],
       () => bound.workFolders,
       {

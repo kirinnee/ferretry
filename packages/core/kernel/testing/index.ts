@@ -84,6 +84,7 @@ export {
   diskPaths,
   diskFolders,
   diskRoot,
+  diskScratchRoot,
   diskSessionsRoot,
   diskSessionsRoots,
 } from './disk-root.ts';

@@ -1,0 +1,55 @@
+# Scratch cleanup (Warden disk guard)
+
+Claude Code keeps a scratch folder per conversation under `/tmp/claude-<uid>`. This is how Ferretry removes the ones that
+**provably belong to a finished ferret of this daemon**, and nothing else. It is **off by default**: it runs only when
+`mayActAlone.cleanUpWorktrees` is on ([config-files.md](config-files.md)), the same switch as the worktree cleanup, and
+only on Linux (it needs `/proc` to see open files).
+
+## What it touches
+
+Exactly two shapes, and the folder as a whole, never its parent:
+
+| Folder                                                 | Proved by                                                                                                                                                                                                                                  |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/tmp/claude-<uid>/<project slug>/<conversation uuid>` | the ferret record: `harnessConversation` is the uuid, and the slug is Claude's spelling of the ferret's work folder                                                                                                                        |
+| `/tmp/claude-<uid>/s/<12 digits>`                      | an id **recorded while the ferret lived**: Claude's own transcript names the folder (`environment` attachment, `snapshot.scratchpadDirectory`); Core stores `{ferret, conversation, path, device, inode}` and takes it only for one ferret |
+
+A copied `forkedFrom` line is never read; two ferrets naming one folder make it unprovable.
+
+## When
+
+1. **Ended**: one owner, stopped over seven days ago, archived (so a pinned ferret, or one on a task or open agenda item, is
+   out), `mode: auto`, born from an agent or the daemon, on this machine, conversation not adopted. The newest file inside is
+   also over seven days old.
+2. The folder stays at its real path for those seven days.
+3. Then it is moved to a hidden sibling (`.fy-remove-<sha256>`) and **held one day**, restorable.
+4. After that day it is removed.
+
+## How it reuses the worktree trash
+
+The act is the worktree trash's: a journal row written **before** the move (`state/ferrets/scratch.json`), phases
+`moving → held → purge-pending → purging`, the caller's `TrashAuthorization` asked afresh and again synchronously before
+every rename and unlink, identity-bound (`device:inode`) rename and removal with a receipt per delete. The kernel root is a
+**new, narrow `scratch` root** (Ferrets alone): it looks and removes; it reaches only the two shapes above and the held
+name, refuses every other name (`briefs`, `heavy`, the base itself, locks, loose files, a slug folder, `s`), refuses a link
+anywhere on the path, a folder not owned by the daemon's user and a base anyone may write.
+
+## What keeps a folder
+
+`.git` at any depth; a process whose working folder or open file is inside (checked before the move, after it and before the
+purge; a same-user process that cannot be read, or a host that cannot look, keeps it); anything written in the last seven
+days; a changed `device:inode`; a held name that is taken; a roster that could not be read in full; the switch turned off
+or Warden disarmed (a purge stops where it is and resumes later); a journal write that fails (nothing is moved or deleted).
+A purge whose owner is running again puts the folder back instead.
+
+## Declared gaps
+
+- Only ferrets of the **5.0 daemon** are provable; v4 ferrets are never touched.
+- A ferret that lived under an hour may not have had its `s/<id>` recorded (kept).
+- A revive does not restore a held folder on its own (`restoreScratch` does); if Claude has already made a new folder at the
+  name, the held one is kept.
+- A conversation id shared by an archived ferret outside the window being read is not seen by the uniqueness check.
+- A crash between the first permitted delete and its receipt leaves `purge-pending` with a folder that may be missing a file;
+  restoring it brings that back as it is.
+- A process that only memory-maps a file in the folder is not seen.
+- A mount of the same filesystem inside a folder has the same device and is not seen (as the worktree trash).
