@@ -6330,7 +6330,9 @@ int	0	packages/core/kernel/tests/integration/host/host-facts-reach.test.ts
 int	0	packages/core/kernel/tests/integration/host/host-facts.test.ts
 int	0	packages/core/kernel/tests/integration/host/identity.test.ts
 int	0	packages/core/kernel/tests/integration/host/imports-descriptor-errno.test.ts
-int	14.2	packages/core/kernel/tests/integration/host/imports-descriptor.test.ts
+int	4.8	packages/core/kernel/tests/integration/host/imports-descriptor-macos.test.ts
+int	3.4	packages/core/kernel/tests/integration/host/imports-descriptor-no-reach.test.ts
+int	6	packages/core/kernel/tests/integration/host/imports-descriptor.test.ts
 int	2.6	packages/core/kernel/tests/integration/host/jobs-real-process.test.ts
 int	0	packages/core/kernel/tests/integration/host/launch-guard.test.ts
 int	0.1	packages/core/kernel/tests/integration/host/launch-mode-runtimes.test.ts
