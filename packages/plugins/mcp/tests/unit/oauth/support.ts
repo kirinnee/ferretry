@@ -111,6 +111,8 @@ export function world(
   options: FakeProviderOptions = {},
   reach?: McpDiscoveryRecorder,
   onRefreshed?: (component: string) => void,
+  onNeedsSignIn?: (component: string) => void | Promise<void>,
+  onSignedIn?: (component: string) => void | Promise<void>,
 ): World {
   const provider = new FakeProvider(ORIGIN, options);
   const http = new InProcessHttp(provider.handle);
@@ -148,6 +150,8 @@ export function world(
     internal,
     ...(reach === undefined ? {} : { reach }),
     ...(onRefreshed === undefined ? {} : { onRefreshed }),
+    ...(onNeedsSignIn === undefined ? {} : { onNeedsSignIn }),
+    ...(onSignedIn === undefined ? {} : { onSignedIn }),
   });
   return Object.assign(built, { service });
 }

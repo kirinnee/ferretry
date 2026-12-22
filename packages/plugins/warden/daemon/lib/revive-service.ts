@@ -404,7 +404,10 @@ export class WardenReviveService {
     return none;
   }
 
-  private async tellDied(subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt'>, outcome: DiedOutcome): Promise<void> {
+  private async tellDied(
+    subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt' | 'unrecorded'>,
+    outcome: DiedOutcome,
+  ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
       causeKey: deathKey(subject),
@@ -416,6 +419,7 @@ export class WardenReviveService {
             : `died because ${causeText(subject.cause)}`,
         diedAt: subject.diedAt,
         outcome,
+        ...(subject.unrecorded === true ? { unrecorded: true as const } : {}),
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
       ...(outcome.status === 'left' && outcome.why.code === 'hourly_cap' ? { ownerFallback: false } : {}),
@@ -505,7 +509,9 @@ export class WardenReviveService {
         }
         continue;
       }
-      if (evidence.kind === 'ordinary') subjects.push(subject);
+      // A clean read of a ferret's cause record that ends in a start or revive, never a stop, is a death nobody asked for.
+      if (evidence.kind === 'ordinary')
+        subjects.push(this.ports.boot === undefined ? subject : { ...subject, unrecorded: true });
     }
     return { subjects, state: next, ended };
   }

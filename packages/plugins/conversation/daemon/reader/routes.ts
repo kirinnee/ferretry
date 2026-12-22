@@ -122,26 +122,6 @@ export function readerRoutes({ reads, images, exists }: ReaderRoutes) {
       }
     }),
 
-    logSearch: known(async (call, id) => {
-      const who = queryValue(call.request, 'who');
-      const tools = queryValue(call.request, 'tools');
-      if (tools !== undefined && tools !== '0' && tools !== '1')
-        throw new ApiError(400, 'query parameter "tools" must be 0 or 1', 'invalid_query');
-      const limit = numberQuery(call, 'limit');
-      try {
-        return jsonResponse(
-          await reads.logSearch(id, {
-            q: queryValue(call.request, 'q') ?? '',
-            tools: tools === '1',
-            ...(who === undefined || who === '' ? {} : { who }),
-            ...(limit === undefined ? {} : { limit }),
-          }),
-        );
-      } catch (error) {
-        return refuse(error);
-      }
-    }),
-
     /** G41: addressable rows. `?cursor` and `?through` are passed raw; the domain owns the refusal of a blank one. */
     messages: known(async (call, id) => {
       try {

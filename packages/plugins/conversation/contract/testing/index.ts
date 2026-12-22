@@ -151,8 +151,6 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
     },
     ownerWords: async ferret => ok({ v: 1, ferret, words: [...new Set(said.get(ferret) ?? [])] }),
 
-    logSearch: async (ferret, query) => ok({ v: 1, ferret, query, file: 'fake', matches: [], truncated: false }),
-
     question: async ferret => {
       const toolUseId = questions.get(ferret);
       return toolUseId === undefined
