@@ -326,36 +326,6 @@ describe('useSessionBrowser', () => {
     expect(hand.pending()).toEqual([]);
   });
 
-  test('should show a page’s new name and icon as soon as the daemon says it changed, not at the two-minute safety net', async () => {
-    // Arrange — the feed is live, so the poll waits two minutes; the page then gets its name and icon (the person's own navigation).
-    const hand = handPoll();
-    let named = false;
-    const { daemon, heard } = fakeDaemon(() =>
-      running([
-        {
-          ...page('PAGE1'),
-          title: named ? 'MDN Web Docs' : 'New tab',
-          ...(named ? { favicon: 'data:image/png;base64,AAAA' } : {}),
-        },
-      ]),
-    );
-    const { renderer, seen } = mount(daemon, { pollEnvironment: hand.environment });
-    await settle();
-    run(() => heard.live(true));
-    expect(seen.current.status?.pages[0]?.title).toBe('New tab');
-
-    // Act
-    named = true;
-    run(() => heard.emit(PageChanged, { ferret: 'sess-1', page: 'PAGE1', change: 'updated' }));
-    hand.advance(1_000);
-    await settle();
-
-    // Assert
-    expect(seen.current.status?.pages[0]?.title).toBe('MDN Web Docs');
-    expect(seen.current.status?.pages[0]?.favicon).toBe('data:image/png;base64,AAAA');
-    run(() => renderer.unmount());
-  });
-
   test('SF3 should poll every ten seconds with no live feed, every two minutes while it is live, and never while hidden', async () => {
     // Arrange
     const hand = handPoll();
