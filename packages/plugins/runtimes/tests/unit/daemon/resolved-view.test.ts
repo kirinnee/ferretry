@@ -1297,7 +1297,8 @@ describe('resolvedEntries — the #40 rule after review r4 (B1, B2)', () => {
     const actual = shownFlags([...words, refused]);
 
     // Assert
-    should(actual).deepEqual([...words.map(as), hid(WITHHELD_WORDS_TEXT)]);
+    // Round 3: one refused word withholds the whole list in the Resolved view, as it does in the detail.
+    should(actual).deepEqual([...words, refused].map(() => hid(WITHHELD_WORDS_TEXT)));
   });
 
   it('#40 B2 should still show a value with a pointer after it exactly as r4 did where nothing is padded (control)', () => {

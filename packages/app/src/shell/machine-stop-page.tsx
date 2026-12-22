@@ -51,6 +51,7 @@ export function MachineStopPage({ daemon, facts }: { readonly daemon: string | u
           {stop.headline}
         </h1>
         <p className="fy-stop__why">{stop.why}</p>
+        {stop.next === undefined ? null : <p className="fy-stop__why">{stop.next}</p>}
         {stop.command === undefined ? null : <code className="fy-stop__command">{stop.command}</code>}
         <button
           type="button"
