@@ -32,20 +32,21 @@ const IssueSchema = z.looseObject({
 });
 type Issue = z.infer<typeof IssueSchema>;
 
-const PendingSchema = z.looseObject({
-  path: NonEmpty,
-  etag: NonEmpty,
-  changes: z.array(NonEmpty).min(1),
+const PendingSchema = z.looseObject({ path: NonEmpty, etag: NonEmpty, changes: z.array(NonEmpty).min(1) });
+type Pending = z.infer<typeof PendingSchema>;
+
+/** One waiting change as the status lists it: with the key paths that differ when the daemon says them (never a value). */
+const WaitingSchema = PendingSchema.extend({
   keys: z.array(z.string()).optional(),
   keysMore: z.number().int().positive().optional(),
 });
-type Pending = z.infer<typeof PendingSchema>;
+type Waiting = z.infer<typeof WaitingSchema>;
 
 const StatusSchema = z.looseObject({
   directory: NonEmpty,
   files: z.array(z.looseObject({ path: NonEmpty, kind: NonEmpty, schema: z.string().optional(), state: z.string() })),
   issues: z.array(IssueSchema),
-  pending: z.array(PendingSchema),
+  pending: z.array(WaitingSchema),
 });
 type Status = z.infer<typeof StatusSchema>;
 
@@ -100,7 +101,7 @@ function renderIssue(issue: Issue): string {
  * One held edit, and the command that confirms it. Every word in it came from a file or a ferret, so each is made safe for
  * one terminal line first (`terminalLine`). `withEtag` also prints the FULL etag, as the list under `config confirm` does.
  */
-function renderPending(pending: Pending, bin: string, withEtag = false): string {
+function renderPending(pending: Waiting, bin: string, withEtag = false): string {
   const file = terminalLine(pending.path);
   return [
     `${file} waits for your confirmation: ${pending.changes.map(terminalLine).join('; ')}`,
@@ -110,7 +111,7 @@ function renderPending(pending: Pending, bin: string, withEtag = false): string 
 }
 
 /** What `config confirm <file>` shows BEFORE it asks: the file, every sentence, the key paths when known, and the etag it will confirm. */
-function renderToConfirm(pending: Pending): string {
+function renderToConfirm(pending: Waiting): string {
   const keys = (pending.keys ?? []).map(terminalLine);
   return [
     `${terminalLine(pending.path)} has a change waiting for you. This is all of it:`,
