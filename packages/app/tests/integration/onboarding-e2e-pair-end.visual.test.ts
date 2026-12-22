@@ -16,7 +16,7 @@ setDefaultTimeout(280_000);
 
 const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
 let origin = '';
-const sceneHost = visualScene({ entry: scene, server: true });
+const sceneHost = visualScene({ entry: scene });
 beforeAll(() => {
   origin = sceneHost.origin();
 }, 120_000);

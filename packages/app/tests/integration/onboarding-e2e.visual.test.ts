@@ -41,7 +41,7 @@ const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
 let origin = '';
 
 /** One scene server for the whole run (the shared helper starts it once and compiles the app before a case asks). */
-const sceneHost = visualScene({ entry: scene, server: true });
+const sceneHost = visualScene({ entry: scene });
 
 beforeAll(async () => {
   origin = sceneHost.origin();
