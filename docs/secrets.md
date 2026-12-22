@@ -3296,8 +3296,9 @@ unchecked, until setup.
 
 P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
 mode for linked projects. Until P7 is connected here, a linked account with an own key or no managed push key gets no
-SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing; another Git client that uses
-that socket directly can bypass the helper.
+SSH helper and keeps unchecked Git. The pane still receives `SSH_AUTH_SOCK` for signing, and that socket is the
+signing-only proxy: it lists identities and signs an SSH signature blob, and refuses SSH authentication, so a Git client that
+uses it directly cannot push. The way past the helper is the declared GAP above (the real `.sock` beside the proxy's `.sig`).
 
 **GAP — the folder is judged by its spelling.** The resolver compares paths as written; a folder reached through a link
 is not matched to a project registered under the link's target.

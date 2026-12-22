@@ -1,7 +1,6 @@
-import { ALLOW, type StateFileDef } from '@ferretry/kernel/contract';
+import type { ConfigFileDef, StateFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
 import { milliseconds, type Result } from '@ferretry/std';
-import type { ConfigFileDef } from '@ferretry/kernel/contract';
 import {
   type BoardApi,
   type BoardRefusal,
@@ -25,7 +24,7 @@ import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
-import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
+import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
@@ -141,6 +140,7 @@ export default implementDaemon(manifest, {
         return { cards: page.cards, nextCursor: page.nextCursor };
       },
       orphanedCards: world.orphanedCards,
+      cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
       focusOf: world.focusCard,
       create: async (by, request) => await settle(async () => (await service.create(request, callerOf(by))).card),
       act: async (by, id, request) => await settle(async () => (await acting.act(id, request, callerOf(by))).card),
@@ -150,7 +150,7 @@ export default implementDaemon(manifest, {
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.projectBoards.projectOf(ferret),
       mergeGate: async pr => await service.mergeGate(pr),
-      work: { windowEnded: async (watch, end) => await settle(async () => await world.prove.windowEnded(watch, end)) },
+      work: world.outcomes.port(settle),
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
@@ -307,7 +307,7 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'start.decide': () => ALLOW,
+        'start.decide': async input => await world.startDecide(input),
         'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,
@@ -326,8 +326,7 @@ export default implementDaemon(manifest, {
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);
         },
-        // A ferret started (Ferrets): its task, as today's SessionCards made it.
-        // A ferret was archived (Ferrets, once CORE-21 emits it): its steps are archived with it.
+        // Ferrets: a ferret was archived (its steps go with it), started (its task) or said done (noted on that task).
         'ferret.changed': async payload => {
           await world.ferretArchived(payload);
           kickPlanner();
@@ -336,6 +335,7 @@ export default implementDaemon(manifest, {
           await world.ferretStarted(payload);
           kickPlanner();
         },
+        'ferret.done': async payload => await world.ferretDone(payload),
       },
       subscribers: {
         // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
