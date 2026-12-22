@@ -5,7 +5,12 @@ import {
   TimeLeftAnswerSchema,
   type ToolTimeLeftRun,
 } from '@ferretry/plugin-logins/contract';
-import type { ToolCommand, ToolCommandResult, ToolListAnswer } from '../../contract/index.ts';
+import {
+  ToolPackageSchema,
+  type ToolCommand,
+  type ToolCommandResult,
+  type ToolListAnswer,
+} from '../../contract/index.ts';
 import { toolRenewalSource } from '../../daemon/lib/renewal-source.ts';
 import manifest from '../../manifest.ts';
 
@@ -106,6 +111,24 @@ describe('the list Tools hands Logins: plain data only', () => {
     });
     const installs = (await source.list()) as { installs: { expiry: unknown }[] };
     expect(installs.installs.map(install => install.expiry)).toEqual(['never', { every: 'soon' }]);
+  });
+
+  test('a command argument Tools accepts (a newline, a tab) is handed over as it is, and the Logins schema accepts the list', async () => {
+    const command = ['jq', '-r', '.exp - now\n| floor', 'a\tb', 'x.json'];
+    const parsed = ToolPackageSchema.safeParse({
+      name: 'aws',
+      flake: { ref: 'github:example/aws', lock: `sha256-${'A'.repeat(43)}=` },
+      skill: 'skill',
+      setup: { kind: 'token' },
+      secrets: [],
+      expiry: { every: '12h' },
+      timeLeft: { command },
+      selfMaintaining: false,
+    });
+    expect(parsed.success).toBe(true);
+    const { source } = build({ installs: [row({ timeLeft: { command } }), row({ tool: 'gcp', label: 'gcp · work' })] });
+    const installs = (await listed(source)).installs;
+    expect(installs.map(install => install.timeLeft)).toEqual([command, ['aws-time-left', '--seconds']]);
   });
 
   test('an install with no sign-in time, no revision and no command leaves those out', async () => {
