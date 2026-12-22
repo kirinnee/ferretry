@@ -285,6 +285,8 @@ export function configStatusView(sources: AgentConfigSources): {
     readonly path: string;
     readonly etag: string;
     readonly changes: readonly string[];
+    /** Whether the held edit is the file's removal (never read from the etag: a removal's etag is not a fixed word). */
+    readonly removal: boolean;
     /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
     readonly ask?: string;
     readonly madeByLine?: string;
@@ -308,6 +310,7 @@ export function configStatusView(sources: AgentConfigSources): {
     pending: status.held.map(held => ({
       path: held.path,
       etag: held.etag,
+      removal: held.removal,
       // The same filter the Request's text goes through: bounded lines, and nothing that looks like a credential.
       changes: held.sentences.map(heldSentence),
       ...sources.held?.about(held),

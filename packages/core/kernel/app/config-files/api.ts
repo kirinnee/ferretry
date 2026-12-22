@@ -27,6 +27,8 @@ const ConfigPendingSchema = z.looseObject({
   path: NonEmpty,
   etag: NonEmpty,
   changes: z.array(NonEmpty).min(1),
+  /** Whether it is the file's removal. Older daemons do not say: the card then words it "A change to". */
+  removal: z.boolean().optional(),
   /** The Request the daemon raised for it, and one sentence on who made the edit (the ferret by callsign), when it knows them. */
   ask: NonEmpty.optional(),
   madeByLine: NonEmpty.optional(),

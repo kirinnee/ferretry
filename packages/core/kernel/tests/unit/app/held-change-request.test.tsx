@@ -341,9 +341,9 @@ describe('the memory of what was shown', () => {
 });
 
 describe('a removal', () => {
-  const removal = { path: 'limits.yaml', etag: 'absent', changes: ['lifts the limit from 9 to 10'] };
+  const removal = { path: 'limits.yaml', etag: 'absent:d1', removal: true, changes: ['lifts the limit from 9 to 10'] };
 
-  it('draws "The removal of" and not "A change to"', async () => {
+  it('draws "The removal of" from the removal flag, not from the etag', async () => {
     const view = await mount(card(() => ({}), removal).element);
     const text = view.container.textContent ?? '';
     expect(text).toContain('The removal of limits.yaml loosens');
@@ -409,5 +409,13 @@ describe('the background source', () => {
     await drawn.unmount();
     await view.unmount();
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('a change whose etag looks like a removal', () => {
+  it('stays "A change to" without the removal flag (the etag is never read for it)', async () => {
+    const view = await mount(card(() => ({}), { path: 'limits.yaml', etag: 'absent', changes: ['lifts it'] }).element);
+    expect(view.container.textContent ?? '').toContain('A change to limits.yaml');
+    await view.unmount();
   });
 });

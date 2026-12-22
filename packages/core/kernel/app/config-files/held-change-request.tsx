@@ -52,9 +52,6 @@ export const EDITED_WORDS =
 export const REFUSE_ALSO_DROPS =
   'Refuse puts back the version in effect (or removes the file, if no version of it was in effect). This also drops everything else saved in this file since then.';
 
-/** The etag of a held REMOVAL (the daemon's `ABSENT_CONFIG_ETAG`): the card words it "The removal of". */
-const REMOVAL_ETAG = 'absent';
-
 /** One held edit: what it changes, who made it, and the two acts. */
 export function HeldChangeCard({
   client,
@@ -99,7 +96,7 @@ export function HeldChangeCard({
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
       <p className="m-0 break-words text-ui leading-base text-fg">
-        {pending.etag === REMOVAL_ETAG ? 'The removal of ' : 'A change to '}
+        {pending.removal === true ? 'The removal of ' : 'A change to '}
         <strong>{pending.path}</strong> loosens what this machine allows, so it is held. The earlier version stays in
         effect until you decide.
       </p>
@@ -190,7 +187,7 @@ export interface SeenEdit {
 const sameSentences = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((sentence, index) => sentence === b[index]);
 
-/** Whether an edit is not the one that was seen: another etag, or other words (a removal's etag is always the same). */
+/** Whether an edit is not the one that was seen: another etag, or other words (two removals of a file could share an etag). */
 export const movedSince = (seen: SeenEdit | undefined, now: SeenEdit): boolean =>
   seen !== undefined && (seen.etag !== now.etag || !sameSentences(seen.changes, now.changes));
 

@@ -377,7 +377,7 @@ describe('config_read / config_validate / config_write', () => {
       now: () => 'now',
     });
     expect(status.pending).toEqual([
-      { path: 'voice.yaml', etag: answer.etag as string, changes: ['raises the limit from 5 to 50'] },
+      { path: 'voice.yaml', etag: answer.etag as string, removal: false, changes: ['raises the limit from 5 to 50'] },
     ]);
   });
 
@@ -438,6 +438,7 @@ describe('config_read / config_validate / config_write', () => {
       {
         path: 'voice.yaml',
         etag: answer.etag as string,
+        removal: false,
         changes: ['raises the limit from 5 to 50'],
         ask: 'A7',
         madeByLine: 'Made by the ferret :wren.',
