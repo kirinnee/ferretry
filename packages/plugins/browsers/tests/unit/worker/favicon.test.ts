@@ -16,7 +16,11 @@ import {
   faviconUrlOf,
   iconLinksOf,
   isSvgIcon,
+  mayDrawIn,
+  metaPoliciesOf,
   pickIcon,
+  policiesAllowDataImages,
+  policiesOfHeaders,
   readingOfBytes,
 } from '../../../daemon/worker/favicon.ts';
 
@@ -490,11 +494,87 @@ describe('an SVG icon is drawn only when no raster passes', () => {
     });
   });
 
+  it('says too-large (not none) for a data: address over the limit, which the locate answer keeps one character past it', async () => {
+    const over = `data:image/svg+xml,${'a'.repeat(MAX_DATA_HREF_CHARS)}`.slice(0, MAX_DATA_HREF_CHARS + 1);
+    expect(iconLinksOf({ links: [over, `${over}a`] })).toEqual([over]);
+    expect(await pickIcon([over], seenOf({}), undefined, drawing().draw)).toEqual({ faviconWhy: 'too-large' });
+  });
+
   it('lets a page name an SVG of 32 KiB as a data: address, and no longer http address than before', () => {
     expect(MAX_DATA_HREF_CHARS).toBeGreaterThan(FAVICON_SVG_MAX_BYTES * 3);
     const long = `data:image/svg+xml,${'a'.repeat(30_000)}`;
     expect(iconLinksOf({ links: [long] })).toEqual([long]);
     expect(iconLinksOf({ links: [`data:,${'a'.repeat(MAX_DATA_HREF_CHARS)}`] })).toEqual([]);
+  });
+});
+
+describe('when a page’s own policy would turn the draw into an event or a report the page can read', () => {
+  const allowed = (...policies: string[]): boolean => policiesAllowDataImages(policies);
+
+  it('draws only where every policy lets a data: image through (img-src, else default-src; * and https: do not match data:)', () => {
+    expect(allowed()).toBe(true);
+    expect(allowed("script-src 'self'", 'frame-ancestors *')).toBe(true);
+    expect(allowed("img-src 'self' data:")).toBe(true);
+    expect(allowed("default-src 'self' DATA:")).toBe(true);
+    expect(allowed("default-src 'none'; img-src data:")).toBe(true);
+    for (const blocking of [
+      "img-src 'self'",
+      'img-src *',
+      'img-src https: http:',
+      "img-src 'none'",
+      "default-src 'self'",
+      'default-src *',
+      "default-src data:; img-src 'self'",
+      "img-src 'self'; img-src data:",
+      'img-src',
+    ])
+      expect(allowed(blocking)).toBe(false);
+  });
+
+  it('needs every policy, a report-only one included (it reports although the image loads)', () => {
+    expect(allowed('img-src data:', "img-src 'self'")).toBe(false);
+    expect(allowed('img-src data:', 'img-src data: https:')).toBe(true);
+  });
+
+  it('reads the policy headers of a response in any case, a repeat of a header, and report-only ones', () => {
+    expect(policiesOfHeaders({ 'Content-Security-Policy': "img-src 'self'", 'content-type': 'text/html' })).toEqual({
+      policies: ["img-src 'self'"],
+      unsure: false,
+    });
+    expect(
+      policiesOfHeaders({
+        'content-security-policy': "a 'self'\nimg-src data:",
+        'Content-Security-Policy-Report-Only': 'default-src *',
+      }),
+    ).toEqual({ policies: ["a 'self'", 'img-src data:', 'default-src *'], unsure: false });
+    expect(policiesOfHeaders({ server: 'x' })).toEqual({ policies: [], unsure: false });
+  });
+
+  it('is unsure of a header it cannot read whole, and never draws when unsure', () => {
+    expect(policiesOfHeaders({ 'content-security-policy': 7 }).unsure).toBe(true);
+    expect(policiesOfHeaders({ 'content-security-policy': 'a'.repeat(100_000) }).unsure).toBe(true);
+    expect(mayDrawIn(undefined, [])).toBe(false);
+    expect(mayDrawIn({ policies: [], unsure: true }, [])).toBe(false);
+    expect(mayDrawIn({ policies: [], unsure: false }, undefined)).toBe(false);
+    expect(mayDrawIn({ policies: [], unsure: false }, [])).toBe(true);
+    expect(mayDrawIn({ policies: ['img-src data:'], unsure: false }, ["img-src 'self'"])).toBe(false);
+    expect(mayDrawIn({ policies: [], unsure: false }, ["default-src 'self'"])).toBe(false);
+  });
+
+  it('takes <meta> policies from the locate answer only as a short list of short strings', () => {
+    expect(metaPoliciesOf({ policies: ["img-src 'self'"] })).toEqual(["img-src 'self'"]);
+    expect(metaPoliciesOf({ policies: [] })).toEqual([]);
+    for (const bad of [
+      undefined,
+      null,
+      {},
+      { policies: 'x' },
+      { policies: [1] },
+      { policies: [null] },
+      { policies: ['a'.repeat(9000)] },
+      { policies: new Array(9).fill('a') },
+    ])
+      expect(metaPoliciesOf(bad)).toBeUndefined();
   });
 });
 
@@ -658,7 +738,7 @@ describe('reading through DevTools', () => {
     'Page.getFrameTree': tree('L1'),
     'Page.createIsolatedWorld': { executionContextId: 1 },
   };
-  const nothing = { read: async (): Promise<undefined> => undefined };
+  const nothing = { read: async (): Promise<undefined> => undefined, policy: () => undefined };
   const links = (value: unknown) => ({ ...world, 'Runtime.evaluate': { result: { value } } });
 
   it('asks the main frame for an isolated world, runs the one fixed locate expression there, and asks the network for nothing', async () => {
@@ -682,6 +762,7 @@ describe('reading through DevTools', () => {
           asked.push([href, loaderId]);
           return { bytes: png(16, 16), tooLarge: false };
         },
+        policy: () => undefined,
       },
       'L1',
     );
@@ -728,6 +809,7 @@ describe('reading through DevTools', () => {
         reads.push(href);
         return { bytes: png(16, 16), tooLarge: false };
       },
+      policy: () => undefined,
     };
     // Another document is already in the main frame: the page is not even read.
     expect(

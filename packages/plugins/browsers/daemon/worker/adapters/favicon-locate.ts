@@ -15,13 +15,18 @@ export const FAVICON_LOCATE = `(() => {
     try {
       const address = new URL(value, base);
       address.hash = '';
-      const limit = address.protocol === 'data:' ? ${MAX_DATA_HREF_CHARS} : ${MAX_HREF_CHARS};
-      return address.href.length <= limit && /^(https?|data):/.test(address.href) ? address.href : undefined;
+      const data = address.protocol === 'data:';
+      const limit = data ? ${MAX_DATA_HREF_CHARS} : ${MAX_HREF_CHARS};
+      // Too long a data: address is kept one character past the limit, so the worker can say "too large" and not "names none".
+      if (address.href.length > limit) return data ? address.href.slice(0, limit + 1) : undefined;
+      return /^(https?|data):/.test(address.href) ? address.href : undefined;
     } catch { return undefined; }
   };
   const anchors = [...document.querySelectorAll('link[rel~="icon" i][href]')].slice(0, 8);
   return {
     links: anchors.map(anchor => clean(anchor.getAttribute('href'), document.baseURI)).filter(href => href !== undefined),
     implicit: clean('/favicon.ico', document.location.href),
+    // The document's own <meta> policies (a policy sent as a header is read from the response, ./favicon-seen.ts).
+    policies: [...document.querySelectorAll('meta[http-equiv="content-security-policy" i][content]')].slice(0, 8).map(meta => meta.getAttribute('content')),
   };
 })()`;

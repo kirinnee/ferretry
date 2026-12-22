@@ -13,8 +13,9 @@ import { type FaviconReading, FAVICON_DRAWN_EDGE, drawnReading } from '../favico
  * ARGUMENT (`Runtime.callFunctionOn`), never spliced into source text.
  *
  * Bounds: one hard time limit ({@link FAVICON_DRAW_LIMIT_MS}, inside the page and again here), at most one draw at a time per
- * page, and no retry: what a document's draw answered is kept for that document. A page policy that blocks `data:` images ends as
- * "unavailable" (its `securitypolicyviolation` event is the only trace and the page can read it).
+ * page, and no retry: what a document's draw answered is kept for that document (the memory is keyed by the page's port, which
+ * `cdpOf` keeps ONE of per page). The caller never asks where the page's own policy would refuse a `data:` image (`mayDrawIn`):
+ * a draw there would be a `securitypolicyviolation` event and a report the page can read.
  */
 
 /** The one time limit for a draw. */

@@ -63,20 +63,21 @@ const svgOf = (inner: string, attributes = ''): string =>
 const PLAIN_SVG = svgOf(
   '<circle cx="16" cy="16" r="12" fill="#c33"/><rect x="4" y="4" width="8" height="8" fill="#36c"/>',
 );
-/** Everything an SVG can try: script, an event handler, an external image, <use>, CSS url() in four places, an @import, a font, a frame. */
-const HOSTILE_SVG = svgOf(
-  `<script>fetch('/hit/script'); document.title = 'ran'; top.name = 'ran'</script>
-  <style>@import url(/hit/import.css); @font-face { font-family: f; src: url(/hit/font.woff) } .a { fill: url(/hit/fill.svg#x); background: url(/hit/bg.png); font-family: f }</style>
-  <defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><image href="/hit/pattern.png" width="4" height="4"/></pattern>
-  <filter id="fl"><feImage href="/hit/feimage.png"/></filter></defs>
-  <rect class="a" width="32" height="32" fill="url(#p)" style="cursor:url(/hit/cursor.png); list-style:url(/hit/list.png)" onload="fetch('/hit/onload')" onclick="fetch('/hit/click')"/>
-  <image href="/hit/image.png" width="8" height="8"/><image xlink:href="/hit/image2.png" width="8" height="8"/>
-  <use href="/hit/use.svg#a"/><use xlink:href="/hit/use2.svg#a"/>
-  <rect width="8" height="8" filter="url(#fl)" style="filter:url(/hit/filter.svg#f)"/>
-  <foreignObject width="8" height="8"><iframe xmlns="http://www.w3.org/1999/xhtml" src="/hit/frame.html"></iframe><img xmlns="http://www.w3.org/1999/xhtml" src="/hit/fo-img.png"/></foreignObject>
+/** Everything an SVG can try (every address ABSOLUTE: a relative one has no base inside a data: image and could never be asked for): script, an event handler, an external image, <use>, CSS url() in four places, an @import, a font, a frame. */
+const hostileSvg = (base: string): string =>
+  svgOf(
+    `<script>fetch('${base}/hit/script'); document.title = 'ran'; top.name = 'ran'</script>
+  <style>@import url(${base}/hit/import.css); @font-face { font-family: f; src: url(${base}/hit/font.woff) } .a { fill: url(${base}/hit/fill.svg#x); background: url(${base}/hit/bg.png); font-family: f }</style>
+  <defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><image href="${base}/hit/pattern.png" width="4" height="4"/></pattern>
+  <filter id="fl"><feImage href="${base}/hit/feimage.png"/></filter></defs>
+  <rect class="a" width="32" height="32" fill="url(#p)" style="cursor:url(${base}/hit/cursor.png); list-style:url(${base}/hit/list.png)" onload="fetch('${base}/hit/onload')" onclick="fetch('${base}/hit/click')"/>
+  <image href="${base}/hit/image.png" width="8" height="8"/><image xlink:href="${base}/hit/image2.png" width="8" height="8"/>
+  <use href="${base}/hit/use.svg#a"/><use xlink:href="${base}/hit/use2.svg#a"/>
+  <rect width="8" height="8" filter="url(#fl)" style="filter:url(${base}/hit/filter.svg#f)"/>
+  <foreignObject width="8" height="8"><iframe xmlns="http://www.w3.org/1999/xhtml" src="${base}/hit/frame.html"></iframe><img xmlns="http://www.w3.org/1999/xhtml" src="${base}/hit/fo-img.png"/></foreignObject>
   <circle cx="16" cy="16" r="10" fill="#393"/>`,
-  'onload="fetch(\'/hit/root-onload\')"',
-);
+    `onload="fetch('${base}/hit/root-onload')"`,
+  );
 /** A <use> chain that expands to a million shapes: tiny to send, long to draw. */
 const BOMB_SVG = svgOf(
   [
@@ -93,6 +94,24 @@ let origin = '';
 
 const svgResponse = (body: string): Response =>
   new Response(body, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
+
+/** A page that names the SVG icon under a policy, and records every violation event its own script can see. */
+const policyPage = (pathname: string): Response => {
+  const listener =
+    '<script>window.violations = []; document.addEventListener("securitypolicyviolation", event => window.violations.push(event.blockedURI + " " + event.effectiveDirective))</script>';
+  const icon = '<link rel="icon" href="/icons/s.svg">';
+  const strict = "img-src 'self'; report-uri /csp-report";
+  const meta =
+    pathname === '/svg-csp-meta' ? `<meta http-equiv="Content-Security-Policy" content="img-src 'self'">` : '';
+  const headers: Record<string, string> = { 'content-type': 'text/html' };
+  if (pathname === '/svg-csp') headers['content-security-policy'] = strict;
+  if (pathname === '/svg-csp-report-only') headers['content-security-policy-report-only'] = strict;
+  if (pathname === '/svg-csp-allowed')
+    headers['content-security-policy'] = "img-src 'self' data:; report-uri /csp-report";
+  return new Response(`<!doctype html><html><head>${meta}${icon}${listener}</head><body>page</body></html>`, {
+    headers,
+  });
+};
 
 const html = (head: string): Response =>
   new Response(`<!doctype html><html><head>${head}</head><body>page</body></html>`, {
@@ -131,7 +150,7 @@ beforeAll(async () => {
         case '/svg-hostile':
           return html('<link rel="icon" href="/icons/hostile.svg">');
         case '/icons/hostile.svg':
-          return svgResponse(HOSTILE_SVG);
+          return svgResponse(hostileSvg(origin));
         case '/svg-control':
           // The same addresses an SVG names, asked for by the page itself: the counter must see these.
           return html('<img src="/hit/control.png"><link rel="stylesheet" href="/hit/control.css">');
@@ -168,10 +187,12 @@ beforeAll(async () => {
         case '/icons/text.svg':
           return new Response(PLAIN_SVG, { headers: { 'content-type': 'text/plain' } });
         case '/svg-csp':
-          return new Response(
-            '<!doctype html><html><head><link rel="icon" href="/icons/s.svg"><script>window.violations = []; document.addEventListener("securitypolicyviolation", event => window.violations.push(event.blockedURI + " " + event.effectiveDirective))</script></head><body>page</body></html>',
-            { headers: { 'content-type': 'text/html', 'content-security-policy': "img-src 'self'" } },
-          );
+        case '/svg-csp-report-only':
+        case '/svg-csp-meta':
+        case '/svg-csp-allowed':
+          return policyPage(pathname);
+        case '/csp-report':
+          return new Response(null, { status: 204 });
         case '/svg-data':
           return html(
             `<link rel="icon" href="data:image/svg+xml;base64,${Buffer.from(PLAIN_SVG).toString('base64')}">`,
@@ -382,13 +403,16 @@ describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
     expect(await lastPage?.evaluate(() => document.documentElement.outerHTML.includes('<svg'))).toBe(false);
   });
 
-  it('counts what a page asks for itself (so the zero below means something)', async () => {
+  it('counts what the same SVG asks for when it is opened as a page (so the zero below means something)', async () => {
     requested.length = 0;
     const page = await context.newPage();
-    await page.goto(`${origin}/svg-control`);
-    await page.waitForTimeout(500);
+    await page.goto(`${origin}/icons/hostile.svg`);
+    await page.waitForTimeout(1_000);
     await page.close();
-    expect(hits().sort()).toEqual(['/hit/control.css', '/hit/control.png']);
+    // As a document its script runs and its references load: the counter sees them (and the draw below must make none).
+    expect(hits()).toContain('/hit/script');
+    expect(hits()).toContain('/hit/image.png');
+    expect(new Set(hits()).size).toBeGreaterThan(10);
   });
 
   it('makes ZERO requests for a hostile SVG (script, handlers, <image>, <use>, CSS url(), @import, a font, a filter, a frame) and runs nothing', async () => {
@@ -431,13 +455,24 @@ describe('an SVG icon, drawn to a small PNG by the page’s own Chrome', () => {
     expect(await readIn(context, `${origin}/data-empty`, 1_500)).toEqual({ faviconWhy: 'none' });
   });
 
-  it('ends a page policy that blocks data: images in the globe with a reason, not an error', async () => {
-    const found = await readIn(context, `${origin}/svg-csp`, 3_000);
-    expect(found).toEqual({ faviconWhy: 'unavailable' });
+  it('never provokes a page policy that would refuse a data: image: no draw, no violation event, no report, and the globe with its reason', async () => {
+    for (const path of ['/svg-csp', '/svg-csp-report-only', '/svg-csp-meta']) {
+      requested.length = 0;
+      expect(await readIn(context, `${origin}${path}`, 4_000)).toEqual({ faviconWhy: 'unsupported' });
+      await lastPage?.waitForTimeout(500);
+      expect(draws()).toBe(0);
+      expect(await lastPage?.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
+      expect(requested).not.toContain('/csp-report');
+    }
+  });
+
+  it('still draws where the policy lets a data: image through, and the page sees nothing then either', async () => {
+    requested.length = 0;
+    const found = await readIn(context, `${origin}/svg-csp-allowed`, 4_000);
+    expect(edgeOf(found.favicon)).toEqual([32, 32]);
     expect(draws()).toBe(1);
-    const violations = await lastPage?.evaluate(() => (window as unknown as { violations: string[] }).violations);
-    // Measured: whether the page's own script can see the blocked try.
-    console.log('CSP-MEASURE page saw', JSON.stringify(violations));
+    expect(await lastPage?.evaluate(() => (window as unknown as { violations: string[] }).violations)).toEqual([]);
+    expect(requested).not.toContain('/csp-report');
   });
 
   it('gives up on a page that cannot answer within its limit, asks for at most one draw, and ends in a reason (never an error that stops the look)', async () => {

@@ -19,7 +19,9 @@
  * only if BOTH its response type and its bytes say so) is drawn by Chrome in the page's own tab as an `<img>` onto a fixed
  * {@link FAVICON_DRAWN_EDGE} px canvas and read back as a PNG (`adapters/favicon-draw.ts`: an image is never scripted and loads
  * nothing). That PNG is a stranger's data like any other: it goes through the SAME {@link checkFavicon} and must be exactly
- * {@link FAVICON_DRAWN_EDGE} px square. Any failure (a page policy that blocks `data:` images included) is a reason, never an error.
+ * {@link FAVICON_DRAWN_EDGE} px square. Any failure is a reason, never an error. The page must not NOTICE the draw: where its own
+ * content security policy (response headers, report-only ones, `<meta>`) would refuse a `data:` image, or cannot be read whole, nothing
+ * is drawn ({@link mayDrawIn}), since a refused image is an event the page can read and a report it can receive.
  */
 
 import { BROWSER_MAX_FAVICON_BYTES, BROWSER_MAX_FAVICON_URL_CHARS } from '../../contract/wire/browser.ts';
@@ -164,7 +166,8 @@ export const MAX_DATA_HREF_CHARS = FAVICON_SVG_MAX_BYTES * 3 + 64;
 const MAX_LINKS = 8;
 
 const isAddress = (value: unknown): value is string => {
-  if (typeof value !== 'string' || value.length > MAX_DATA_HREF_CHARS) return false;
+  // One character past the data: limit is kept (not more): it is how a too-long data: address says it is too large.
+  if (typeof value !== 'string' || value.length > MAX_DATA_HREF_CHARS + 1) return false;
   try {
     const protocol = new URL(value).protocol;
     if (protocol === 'data:') return true;
@@ -184,6 +187,72 @@ export function iconLinksOf(value: unknown): readonly string[] | undefined {
   return Array.isArray(links) ? links.filter(isAddress).slice(0, MAX_LINKS) : undefined;
 }
 
+const MAX_POLICY_CHARS = 8192;
+const MAX_POLICIES = 8;
+
+/** The `<meta>` policies a locate answer names, or `undefined` when it is not exactly a short list of short strings (then the draw is skipped). */
+export function metaPoliciesOf(value: unknown): readonly string[] | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { policies } = value as { policies?: unknown };
+  if (!Array.isArray(policies) || policies.length > MAX_POLICIES) return undefined;
+  return policies.every((item): item is string => typeof item === 'string' && item.length <= MAX_POLICY_CHARS)
+    ? (policies as string[])
+    : undefined;
+}
+
+/** The content security policies the main document's response carried (enforced and report-only alike); `unsure` when one could not be read whole. */
+export interface DocumentPolicy {
+  readonly policies: readonly string[];
+  readonly unsure: boolean;
+}
+
+/** The policies in the header values of one response (a header may repeat; DevTools joins repeats with a newline). */
+export function policiesOfHeaders(headers: Readonly<Record<string, unknown>>): DocumentPolicy {
+  const found: string[] = [];
+  let unsure = false;
+  for (const [name, value] of Object.entries(headers)) {
+    const key = name.toLowerCase();
+    if (key !== 'content-security-policy' && key !== 'content-security-policy-report-only') continue;
+    if (typeof value !== 'string' || value.length > MAX_POLICY_CHARS * MAX_POLICIES) {
+      unsure = true;
+      continue;
+    }
+    for (const part of value.split('\n')) if (part.trim() !== '') found.push(part);
+  }
+  return { policies: found.slice(0, MAX_POLICIES * 2), unsure: unsure || found.length > MAX_POLICIES * 2 };
+}
+
+/**
+ * Whether EVERY policy lets the page load a `data:` image: its `img-src` (else `default-src`) names `data:` (`*` and `https:` do
+ * not match it), or it limits neither. A policy that does not is never provoked: a blocked image is a `securitypolicyviolation` event
+ * in the page and a report to its `report-uri`, and a report-only policy sends the report although the image loads.
+ */
+export function policiesAllowDataImages(policies: readonly string[]): boolean {
+  return policies.every(policy => {
+    const directives = new Map<string, readonly string[]>();
+    for (const part of policy.split(';')) {
+      const tokens = part.trim().split(/\s+/u);
+      const name = (tokens[0] ?? '').toLowerCase();
+      if (name !== '' && !directives.has(name))
+        directives.set(
+          name,
+          tokens.slice(1).map(token => token.toLowerCase()),
+        );
+    }
+    const images = directives.get('img-src') ?? directives.get('default-src');
+    return images === undefined || images.includes('data:');
+  });
+}
+
+/**
+ * Whether an SVG may be drawn in this document: only when its policies are all known (the response's, seen by the watcher, and the
+ * `<meta>` ones) and every one lets a `data:` image through. Unsure is no.
+ */
+export function mayDrawIn(response: DocumentPolicy | undefined, metas: readonly string[] | undefined): boolean {
+  if (response === undefined || response.unsure || metas === undefined) return false;
+  return policiesAllowDataImages([...response.policies, ...metas]);
+}
+
 /** The page's implicit `/favicon.ico` address the locate answer names: one `http(s):` address, else `undefined`. */
 export function implicitIconOf(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -199,6 +268,7 @@ const BASE64_PAYLOAD = /^[A-Za-z0-9+/]*={0,2}$/u;
  * {@link FAVICON_SVG_MAX_BYTES}; "unsupported" for one that is not a well-formed base64 or percent-encoded body).
  */
 function dataContent(href: string): { readonly bytes: Uint8Array; readonly mime: string } | FaviconReading {
+  if (href.length > MAX_DATA_HREF_CHARS) return { faviconWhy: 'too-large' };
   const comma = href.indexOf(',');
   if (comma < 0) return { faviconWhy: 'unsupported' };
   const params = href

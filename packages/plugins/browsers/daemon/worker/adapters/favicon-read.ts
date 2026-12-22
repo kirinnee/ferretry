@@ -1,4 +1,13 @@
-import { type FaviconReading, type SeenIcon, iconLinksOf, implicitIconOf, pickIcon } from '../favicon.ts';
+import {
+  type DocumentPolicy,
+  type FaviconReading,
+  type SeenIcon,
+  iconLinksOf,
+  implicitIconOf,
+  mayDrawIn,
+  metaPoliciesOf,
+  pickIcon,
+} from '../favicon.ts';
 import { drawSvgVia } from './favicon-draw.ts';
 import { FAVICON_LOCATE } from './favicon-locate.ts';
 
@@ -16,6 +25,8 @@ const BODY_WAIT_MS = 1500;
 /** What was fetched for the document `loaderId` at an icon address (`./favicon-seen.ts`). */
 export interface IconSource {
   read(href: string, loaderId: string): Promise<SeenIcon | undefined>;
+  /** The policies the document was served with (`./favicon-seen.ts`), or nothing when they were not seen. */
+  policy(loaderId: string): DocumentPolicy | undefined;
 }
 
 type Evaluated = { result?: { value?: unknown }; exceptionDetails?: unknown };
@@ -54,7 +65,10 @@ export async function readFaviconVia(
     links,
     async href => await wait(BODY_WAIT_MS, seen.read(href, loaderId)),
     implicitIconOf(located.result?.value),
-    async svg => await drawSvgVia(cdp, wait, contextId, loaderId, svg),
+    // An SVG is drawn only where the page's own policies let a data: image through: a blocked one would be an event and a report the page can read.
+    mayDrawIn(seen.policy(loaderId), metaPoliciesOf(located.result?.value))
+      ? async svg => await drawSvgVia(cdp, wait, contextId, loaderId, svg)
+      : undefined,
   );
   // Still the document that was read? Else this is another page's answer.
   return (await mainFrameOf(cdp, wait, loaderId)) === frameId ? reading : { faviconWhy: 'unavailable' };

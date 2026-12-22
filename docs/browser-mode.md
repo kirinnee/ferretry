@@ -391,8 +391,9 @@ itself fetched or from the page's own `data:image/svg+xml` link, and an SVG only
 drawn by that same Chrome as an `<img>` onto a fixed 32 px canvas in the DevTools isolated world the reader already uses, and only the
 resulting PNG goes on, through the same byte checks (exactly 32 x 32, 8 KiB). An SVG in an `<img>` runs no script and loads nothing
 (the tests count the requests: zero), the bytes are a call argument and never put into a document, there is one draw at a time per
-page with a 1 s limit and no retry, and a page whose policy blocks `data:` images ends on the globe with a reason (the page's own
-`securitypolicyviolation` event can see that try). **The worker sends no request to get it.** The page is only read, in a DevTools isolated world, for its
+page with a 1 s limit and no retry, and a page whose own content security policy (header, report-only header or `<meta>`) would refuse a `data:` image, or
+whose policy could not be read whole, is never asked to draw: a refused image is an event and a report the page could read, so the tab
+stays on the globe ("unsupported"; news.ycombinator.com is one). **The worker sends no request to get it.** The page is only read, in a DevTools isolated world, for its
 `link rel=icon` addresses; the picture is what **Chrome itself already fetched** for the page, taken from Chrome's own DevTools record of
 the page (never Playwright's body reader, which can fall back to a network request): only a request of type `Other` made by the
 **main frame for the page's current document** and named by that document as its icon is read; its decoded size is counted as it
