@@ -159,6 +159,11 @@ describe('a declared wait and a finish keep a ferret out of the overdue-report n
     should(ended.state.waiting).be.undefined();
   });
 
+  it('should not read the start line’s words on a ferret still starting as a wait it declared', () => {
+    const queued = ferret({ state: 'starting', waiting: { since: T0, condition: 'waiting for memory: you are next' } });
+    should(session(queued).state.waiting).be.undefined();
+  });
+
   it('should consider a sub-ferret at its prompt that declared nothing', () => {
     should(candidates(idle({}))).eql(['f1']);
   });

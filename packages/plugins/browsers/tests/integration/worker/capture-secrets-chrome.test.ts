@@ -394,7 +394,9 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     const reply = await (async () => {
       for (let attempt = 1; ; attempt += 1) {
         try {
-          return await client.location(pageId);
+          const status = await client.location(pageId);
+          // Met by the status's own inspection, the same report withholds what it shows instead.
+          if (attempt >= 5 || status.title !== '[capture withheld]') return status;
         } catch (error) {
           if (attempt >= 5 || !String(error).includes('related pages changed during sensitive field inspection'))
             throw error;

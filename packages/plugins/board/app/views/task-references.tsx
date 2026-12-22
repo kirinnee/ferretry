@@ -1,4 +1,4 @@
-import { ReferenceSurfaceProvider, useReferenceSurface, useViewPlace } from '@ferretry/app';
+import { ReferenceSurfaceProvider, useProjectReferences, useReferenceSurface, useViewPlace } from '@ferretry/app';
 import { type ReactNode, useMemo } from 'react';
 import { useTaskReferenceProof } from '../hooks/use-board.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -30,14 +30,17 @@ export function TaskReferences({
   const outer = useReferenceSurface();
   // The machine this view is drawn for: its address is the task's destination, so a new tab opens THAT machine's task.
   const daemon = useViewPlace()?.daemon;
+  // `+project` in a task's words: proved against THIS machine's project list, unless the shell already proves it.
+  const projects = useProjectReferences(daemon, undefined, onNavigate);
   const surface = useMemo(
     () => ({
+      ...(outer.projectReferenceResolver === undefined ? projects : {}),
       ...outer,
       taskReferenceResolver: proves,
       taskHref: (id: string) => boardTaskPath(undefined, id.toUpperCase(), daemon),
       onTaskOpen: (id: string) => onNavigate(boardTaskPath(undefined, id.toUpperCase(), daemon)),
     }),
-    [outer, proves, onNavigate, daemon],
+    [outer, proves, projects, onNavigate, daemon],
   );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }

@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  startsOnItsOwn,
   START_SLOW_MS,
   startCauseKey,
   WardenStartCheck,
@@ -38,6 +39,16 @@ function world(initial: readonly StartingFerret[] = []) {
   });
   return { w, look: async () => await check.look() };
 }
+
+describe("a ferret waiting in the machine's start line is not a slow start", () => {
+  it('should count only a starting ferret that is not waiting', () => {
+    should(startsOnItsOwn({ state: 'starting' })).be.true();
+    should(
+      startsOnItsOwn({ state: 'starting', waiting: { condition: 'waiting for memory: you are next' } }),
+    ).be.false();
+    should(startsOnItsOwn({ state: 'working' })).be.false();
+  });
+});
 
 describe('the started check: a ferret that never becomes ready', () => {
   it('should tell the lead once, with the minutes it has been starting, and act on nothing', async () => {
