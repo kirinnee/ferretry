@@ -168,6 +168,15 @@ export function PackView({
   const [zoomId, setZoomId] = useState<string | undefined>(undefined);
   // Each lane's exact sum is the biggest part of the answer: asked for only while "Added up" is chosen.
   const sankeyDrawn = useFoldDrawn(TIME_FOLD_PAGE, 'pack-sankey');
+  const packFilters = (
+    <FlameFilters
+      commandMs={commandMs}
+      commands={commandsPresent(cells)}
+      kindMs={kindMs}
+      left={left}
+      onChange={onLeft}
+    />
+  );
   const { read, reload } = usePackAnalysis(
     client,
     subject,
@@ -289,17 +298,11 @@ export function PackView({
         ) : null}
         {unit === 'time' && how === 'added' ? (
           <>
-            <FlameFilters
-              commandMs={commandMs}
-              commands={commandsPresent(cells)}
-              kindMs={kindMs}
-              left={left}
-              onChange={onLeft}
-            />
             {added !== undefined && addedView !== undefined ? (
               <FlameChart
                 dimKind={null}
-                empty="Everything is left out. Tick a kind above to see it."
+                empty="Everything is left out. Tick a kind to see it."
+                filters={packFilters}
                 minSpan={1}
                 range={zoomId === undefined ? 'All of it' : 'Zoomed in'}
                 onView={next => {
@@ -313,9 +316,12 @@ export function PackView({
                 view={addedView}
               />
             ) : (
-              <p className="tm-cap" role="status">
-                Adding it up…
-              </p>
+              <>
+                <div className="fy-fl-bar">{packFilters}</div>
+                <p className="tm-cap" role="status">
+                  Adding it up…
+                </p>
+              </>
             )}
           </>
         ) : (

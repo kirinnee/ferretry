@@ -40,7 +40,7 @@ import {
 } from './time-model.ts';
 import { covers, TimeTimeline } from './time-timeline.tsx';
 import { notCountedLine } from './left-out.ts';
-import { waitsLeftOutLine } from './waits-left-out.ts';
+import { allWaitsLeftOutLine, waitsLeftOutLine } from './waits-left-out.ts';
 import { SankeySection, TIME_FOLD_PAGE } from './sankey-section.tsx';
 import { timeHow } from './time-preferences.ts';
 import { type FlameMode, type Filters, startFilters } from './flame-model.ts';
@@ -202,6 +202,8 @@ export function TimePanel({
         ? durationHeadline(analysis, left.kinds)
         : costHeadline(analysis);
   const rows = analysis === undefined ? [] : unit === 'time' ? timeRows(analysis, left.kinds) : costRows(analysis);
+  const allWaitsLeftOut =
+    analysis === undefined || unit !== 'time' ? undefined : allWaitsLeftOutLine(analysis.longestWaits, left.kinds);
   const leftOutWaits =
     analysis === undefined || unit !== 'time' ? undefined : waitsLeftOutLine(analysis.longestWaits, left.kinds);
   const notCounted = analysis === undefined || unit !== 'time' ? undefined : notCountedLine(analysis, left.kinds);
@@ -362,12 +364,18 @@ export function TimePanel({
             <Section title={unit === 'time' ? 'Longest waits' : 'Dearest turns'}>
               {unit === 'time' ? (
                 <>
-                  <LongestWaits
-                    clock={offset => clockAt(offset)}
-                    onShow={showSpan}
-                    spans={analysis.longestWaits.filter(span => !left.kinds.has(span.kind))}
-                  />
-                  {leftOutWaits === undefined ? null : (
+                  {allWaitsLeftOut === undefined ? (
+                    <LongestWaits
+                      clock={offset => clockAt(offset)}
+                      onShow={showSpan}
+                      spans={analysis.longestWaits.filter(span => !left.kinds.has(span.kind))}
+                    />
+                  ) : (
+                    <p className="tm-cap" data-time-waits-all-left-out="">
+                      {allWaitsLeftOut}
+                    </p>
+                  )}
+                  {leftOutWaits === undefined || allWaitsLeftOut !== undefined ? null : (
                     <p className="tm-cap" data-time-waits-left-out="">
                       {leftOutWaits}
                     </p>

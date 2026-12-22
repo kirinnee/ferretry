@@ -132,6 +132,9 @@ export function TimeTimeline({
         if (row.command !== undefined) out.set(row.command, (out.get(row.command) ?? 0) + row.ms);
     return out;
   }, [mode, analysis.breakdown]);
+  const filters = (
+    <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
+  );
   // The strip is drawn from the last WHOLE read, never from a finer one, so it stays full while the chart is zoomed.
   const strip = useMemo(() => (isTime ? overviewOf(analysis) : undefined), [isTime, analysis]);
   if (isTime)
@@ -152,12 +155,12 @@ export function TimeTimeline({
             </span>
           ) : null}
         </div>
-        <FlameFilters commandMs={commandMs} commands={commands} kindMs={kindMs} left={left} onChange={onLeft} />
         {mode === 'order' && order !== undefined ? (
           <FlameChart
             beside={beside}
             dimKind={dimGroup}
-            empty="Everything is left out. Tick a kind above to see it."
+            empty="Everything is left out. Tick a kind to see it."
+            filters={filters}
             formatAxis={at => axis(at)}
             minSpan={MIN_SPAN_MS}
             range={isWhole(window, analysis.wallMs) ? (partial ? 'Read so far' : 'All of it') : 'Zoomed in'}
@@ -173,7 +176,8 @@ export function TimeTimeline({
         ) : added !== undefined && addedView !== undefined ? (
           <FlameChart
             dimKind={dimGroup}
-            empty="Everything is left out. Tick a kind above to see it."
+            empty="Everything is left out. Tick a kind to see it."
+            filters={filters}
             minSpan={1}
             range={zoomId === undefined ? 'All of it' : 'Zoomed in'}
             onView={next => {
@@ -188,9 +192,12 @@ export function TimeTimeline({
             view={addedView}
           />
         ) : (
-          <p className="tm-cap" role="status">
-            Adding it up…
-          </p>
+          <>
+            <div className="fy-fl-bar">{filters}</div>
+            <p className="tm-cap" role="status">
+              Adding it up…
+            </p>
+          </>
         )}
         {analysis.besideTotal > analysis.beside.length ? (
           <p className="tm-cap">

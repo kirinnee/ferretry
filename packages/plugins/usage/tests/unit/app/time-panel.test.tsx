@@ -58,8 +58,12 @@ describe('usage#0 Time page (ferret.side)', () => {
     const listed = (): string[] =>
       [...view.container.querySelectorAll('[data-time-waits] li')].map(li => li.textContent ?? '');
     const line = () => view.container.querySelector('[data-time-waits-left-out]')?.textContent;
-    const idle = timeAnalysis().longestWaits.filter(span => span.kind === 'idle').length;
-    if (idle > 0) {
+    const waits = timeAnalysis().longestWaits;
+    const out = waits.filter(span => span.kind === 'idle' || span.kind === 'none').length;
+    const all = view.container.querySelector('[data-time-waits-all-left-out]')?.textContent;
+    if (out === waits.length) expect(all).toContain('the filter leaves those out');
+    else if (out > 0) {
+      expect(all).toBeUndefined();
       expect(line()).toContain('left out in the filter');
       expect(listed().some(each => each.includes('Idle until you wrote'))).toBe(false);
     } else expect(line()).toBeUndefined();

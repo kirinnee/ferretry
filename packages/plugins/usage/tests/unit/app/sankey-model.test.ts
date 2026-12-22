@@ -57,7 +57,7 @@ describe('the sankey graph', () => {
   });
 
   it('names the nodes with words people use, and keeps a flow that ends early', () => {
-    const graph = one(ROWS);
+    const graph = one(ROWS, all, new Set([0, 1, 2, 3]));
     const names = (column: number): string[] => (graph.columns[column] ?? []).map(node => node.name);
     expect(names(2)).toContain('Tests');
     expect(names(2)).toContain('Commands');
@@ -89,6 +89,23 @@ describe('the sankey graph', () => {
     const noTests = one(ROWS, { ...startFilters(), commands: new Set(['test']) });
     expect(noTests.leftOutMs).toBe(5_700);
     expect(one([], startFilters()).total).toBe(0);
+  });
+
+  it('joins what is too thin for a label into "N more", and keeps a lone thin node', () => {
+    const graph = one(ROWS, all);
+    const names = (column: number): string[] => (graph.columns[column] ?? []).map(node => node.name);
+    // 2% of 6710 is 134: Tests (700), type check (200) and CI (400) stay; the rest (git, Read, Commands, Other names) join one
+    expect(names(2)).toEqual(['Tests', 'Waiting for CI', 'Type check', '4 more']);
+    const more = graph.columns[2]?.at(-1);
+    expect(more?.more).toBe(4);
+    expect(more?.ms).toBe(110);
+    // two thin nodes and one more that is not: a single thin node is not folded into "1 more"
+    const lone = one(
+      [row({ kind: 'build', command: 'test', ms: 1000 }), row({ kind: 'command', tool: 'Read', ms: 5 })],
+      all,
+    );
+    expect(lone.columns[2]?.map(node => node.name)).toEqual(['Tests', 'Read']);
+    expect(lone.columns[2]?.some(node => node.more !== undefined)).toBe(false);
   });
 
   it('folds a crowded column into "N more" that opens, and loses no time', () => {

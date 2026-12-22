@@ -8,7 +8,7 @@
  * What is folded or out of the view is not mounted and reads nothing. A frame is never told by colour alone: waiting is striped,
  * a failure has a cross and the word, and the same facts are in the table under the chart.
  */
-import { type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatDuration } from './format.ts';
 import {
   type Axis,
@@ -64,6 +64,8 @@ export interface FlameChartProps {
   readonly minSpan: number;
   /** What the table's time column says; `ms` everywhere here. */
   readonly empty: string;
+  /** The page's filter button: it sits in the chart's own row (Filter, the crumbs, Search), so it is drawn here and not above. */
+  readonly filters?: ReactNode;
 }
 
 /** The frame a jump from Calls or Longest waits means: `m:kind:from-to` (a bar) or `call:offset` (a call). */
@@ -96,7 +98,21 @@ export const labelFor = (frame: Frame, px: number, failed: boolean): string => {
 };
 
 export function FlameChart(props: FlameChartProps) {
-  const { tree, view, onView, scope, title, formatAxis, range, beside = [], dimKind, reveal, minSpan, empty } = props;
+  const {
+    tree,
+    view,
+    onView,
+    scope,
+    title,
+    formatAxis,
+    range,
+    beside = [],
+    dimKind,
+    reveal,
+    minSpan,
+    empty,
+    filters,
+  } = props;
   const host = useRef<HTMLDivElement | null>(null);
   const measured = useBoxWidth(host);
   // before it is measured (and where nothing can be) the chart is drawn at a desktop-ish width: it is made again once the box is known
@@ -222,9 +238,12 @@ export function FlameChart(props: FlameChartProps) {
 
   if (tree.frames.length === 0)
     return (
-      <p className="tm-cap" data-flame-empty="">
-        {empty}
-      </p>
+      <>
+        {filters === undefined ? null : <div className="fy-fl-bar">{filters}</div>}
+        <p className="tm-cap" data-flame-empty="">
+          {empty}
+        </p>
+      </>
     );
 
   const coordinates = (rect: Rect): { x: number; y: number; w: number; h: number } =>
@@ -235,27 +254,27 @@ export function FlameChart(props: FlameChartProps) {
   return (
     <div className="fy-fl" data-down={down ? '' : undefined} data-flame="" ref={host}>
       <div className="fy-fl-bar">
-        <nav aria-label="Zoomed to" className="fy-fl-crumbs" data-flame-crumbs="">
-          <button
-            aria-current={chain.length === 0 ? 'true' : undefined}
-            onClick={() => zoomTo(undefined)}
-            type="button"
-          >
-            All
-          </button>
-          {chain.map((frame, index) => (
-            <span className="fy-fl-crumb" key={frame.id}>
-              <span aria-hidden="true">›</span>
-              <button
-                aria-current={index === chain.length - 1 ? 'true' : undefined}
-                onClick={() => zoomTo(viewOf(frame))}
-                type="button"
-              >
-                {frame.name}
-              </button>
-            </span>
-          ))}
-        </nav>
+        {filters}
+        {/* the way back is shown only once there is somewhere to go back from */}
+        {chain.length === 0 ? null : (
+          <nav aria-label="Zoomed to" className="fy-fl-crumbs" data-flame-crumbs="">
+            <button onClick={() => zoomTo(undefined)} type="button">
+              All
+            </button>
+            {chain.map((frame, index) => (
+              <span className="fy-fl-crumb" key={frame.id}>
+                <span aria-hidden="true">›</span>
+                <button
+                  aria-current={index === chain.length - 1 ? 'true' : undefined}
+                  onClick={() => zoomTo(viewOf(frame))}
+                  type="button"
+                >
+                  {frame.name}
+                </button>
+              </span>
+            ))}
+          </nav>
+        )}
         <label className="fy-fl-search">
           <span className="fy-fl-sr">Search</span>
           <input

@@ -459,7 +459,7 @@ export function buildAddedUp(rows: readonly TimeBreakdownRow[], left: Filters): 
   const roots = addedLevels(rows, left, undefined, '', 0);
   const total = roots.reduce((sum, root) => sum + root.ms, 0);
   const leftOutMs = rows.filter(row => isLeftOut(left, row)).reduce((sum, row) => sum + row.ms, 0);
-  return treeOf('added', roots, [], { from: 0, to: total }, leftOutMs, ['Kind of work', 'Command', 'Name']);
+  return treeOf('added', roots, [], { from: 0, to: total }, leftOutMs, ['Kind of work', 'Command', 'Program']);
 }
 
 /** THE "ADDED UP" TREE of a pack: one level more on top, the ferret, then the same levels under each. */
@@ -490,7 +490,7 @@ export function buildPackAddedUp(lanes: TimePack['lanes'], left: Filters): Flame
     .flatMap(lane => lane.breakdown ?? [])
     .filter(row => isLeftOut(left, row))
     .reduce((sum, row) => sum + row.ms, 0);
-  return treeOf('added', roots, [], { from: 0, to: at }, leftOutMs, ['Ferret', 'Kind of work', 'Command', 'Name']);
+  return treeOf('added', roots, [], { from: 0, to: at }, leftOutMs, ['Ferret', 'Kind of work', 'Command', 'Program']);
 }
 
 /** The command words that appear in a set of cells or spans, in the order a person reads them, for the filter's second row. */

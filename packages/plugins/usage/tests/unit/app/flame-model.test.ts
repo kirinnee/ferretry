@@ -482,8 +482,8 @@ describe('the layout, the zoom and the search', () => {
 
   it('names the levels once, per tree', () => {
     expect(buildInOrder([], none, { from: 0, to: 10 }).levels).toEqual(['Turn', 'Kind of work', 'Command']);
-    expect(buildAddedUp([], none).levels).toEqual(['Kind of work', 'Command', 'Name']);
-    expect(buildPackAddedUp([], none).levels).toEqual(['Ferret', 'Kind of work', 'Command', 'Name']);
+    expect(buildAddedUp([], none).levels).toEqual(['Kind of work', 'Command', 'Program']);
+    expect(buildPackAddedUp([], none).levels).toEqual(['Ferret', 'Kind of work', 'Command', 'Program']);
   });
 
   it('gives a turn of only short stretches the colour of the longest kind under it when it is folded', () => {

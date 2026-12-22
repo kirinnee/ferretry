@@ -19,6 +19,9 @@ import { commandWord, KIND_TONE, KIND_WORD } from './time-model.ts';
 /** The most nodes one column draws before the rest fold into "N more". */
 export const MAX_NODES = 12;
 
+/** A node under this share of all the time is too thin to carry a label: it joins "N more" (a lone one stays, it is not worth a "1 more"). */
+export const MIN_SHARE = 0.02;
+
 export const COLUMN_WORDS = ['Ferrets', 'Kind of work', 'Command or tool', 'Program'] as const;
 
 export interface SankeyNode {
@@ -142,7 +145,10 @@ export function buildSankey(
   const folded = new Map<string, string>();
   const columns = byColumn.map((list, column) => {
     list.sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    const shown = open.has(column) || list.length <= MAX_NODES ? list : list.slice(0, MAX_NODES - 1);
+    const roomy = list.filter(draft => draft.ms >= total * MIN_SHARE);
+    let keep = roomy.length > MAX_NODES ? roomy.slice(0, MAX_NODES - 1) : roomy;
+    if (list.length - keep.length === 1 && keep.length < MAX_NODES) keep = list;
+    const shown = open.has(column) ? list : keep;
     const rest = list.slice(shown.length);
     const out: SankeyNode[] = shown.map(draft => ({
       id: draft.id,

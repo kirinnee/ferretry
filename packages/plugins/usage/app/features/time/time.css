@@ -427,9 +427,19 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--gap-sm) var(--gap-md);
   margin-bottom: var(--gap-sm);
+}
+/* Filter, the crumbs (after a zoom) and Search are one row, with a gap; the ticks open on a row of their own under it. */
+.fy-fl-filter {
+  display: contents;
+}
+.fy-fl-filter fieldset {
+  flex: 1 0 100%;
+  order: 5;
+}
+.fy-fl-search {
+  margin-left: auto;
 }
 .fy-fl-crumbs {
   display: flex;
