@@ -160,8 +160,14 @@ const gitFinder = (): Finder => {
 
 const main = async (): Promise<number> => {
   const base = process.env.FY_PREFLIGHT_BASE ?? 'origin/rebuild/5.0-after';
-  if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
-    sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
+  // The base is read fresh every time: a test server's shared clone keeps an OLD origin/rebuild/5.0-after, and a diff from it is the whole train
+  // (hundreds of files, every group). A named FY_PREFLIGHT_BASE is the caller's own and is used as given.
+  if (process.env.FY_PREFLIGHT_BASE === undefined) {
+    const fetched = sh(['git', 'fetch', '--quiet', 'origin', 'rebuild/5.0-after']);
+    if (!fetched.ok)
+      console.error(`⚠️  could not fetch rebuild/5.0-after; using the local ${base}: ${tail(fetched.text, 2)}`);
+  } else if (!sh(['git', 'rev-parse', '--verify', '--quiet', `${base}^{commit}`]).ok)
+    sh(['git', 'fetch', '--quiet', 'origin']);
   const mergeBase = sh(['git', 'merge-base', base, 'HEAD']).text.trim();
   if (mergeBase === '') {
     console.error(
