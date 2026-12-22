@@ -36,6 +36,8 @@ export interface WrappersFeatureDeps {
   readonly vault: Parameters<typeof mintedValueOf>[0];
   /** The daemon's own executable, which the fallback launcher starts a wrapper from. */
   readonly execPath: string;
+  /** Whether new launches use the gateway. Running grants keep their own authority. */
+  readonly enabled: () => boolean;
   /** Where wrappers run instead of the Tail host and the daemon's own spawn (a test's fake). Absent in the daemon. */
   readonly launcher?: WrapperLauncher;
   /** 32 random bytes, base64url. */
@@ -47,7 +49,7 @@ export interface WrappersKeep {
   /** The ferrets that are not stopped. A ferret with no `subject` (another machine's) is kept while it runs and never checked against a launch. */
   running(): Promise<readonly WrapperLaunch[]>;
   /** The servers (by wrapper name) a launch for this ferret would be given a wrapper address for now. */
-  wrappedBy(subject: McpLaunchSubject): Promise<ReadonlySet<string>>;
+  wrappedBy(subject: McpLaunchSubject): Promise<ReadonlySet<string> | undefined>;
   /** The server as it is configured now: its address and the name of its access secret. */
   resolve(server: string): Promise<{ readonly url: string; readonly access: string } | undefined>;
 }
@@ -178,6 +180,7 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
       wrappers.revokeGrant(ended.server, ended.ferret, ended.digest, ended);
     await ledger.settled();
     for (const server of affected) await announce(server, 'moved');
+    if (!deps.enabled()) await wrappers.stopIdle();
   };
   const promote = (current: WrapperLaunch): readonly string[] => {
     const committed = launches.commit(current);

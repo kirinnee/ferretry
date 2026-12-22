@@ -2,7 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { MCP_WRAPPER_CRASH_LIMIT, type McpWrapperCommand } from '../../contract/index.ts';
 import { credentialDigest, upstreamDigest } from '../../daemon/lib/wrapper/digest.ts';
 import { McpWrappers } from '../../daemon/lib/wrapper/directory.ts';
-import { WRAPPER_RESTART_DELAY_MS, WrapperLane, type WrapperProcess } from '../../daemon/lib/wrapper/lane.ts';
+import {
+  WRAPPER_END_WAIT_MS,
+  WRAPPER_RESTART_DELAY_MS,
+  WrapperLane,
+  type WrapperProcess,
+} from '../../daemon/lib/wrapper/lane.ts';
 import { WrapperProxy } from '../../daemon/lib/wrapper/proxy.ts';
 import { FakeClock, FakeLauncher, type FakeWrapperProcess, settle } from '../support/wrapper-fakes.ts';
 
@@ -168,6 +173,99 @@ describe('the servers a launch was given', () => {
     expect(wrappers.holders('nowhere').size).toBe(0);
     expect(wrappers.refused('linear')).toBe(false);
     expect(wrappers.refused('nowhere')).toBe(false);
+  });
+});
+
+describe('a wrapper nobody holds', () => {
+  test('is stopped and forgotten, one that holds a grant is left alone, and the daemon is told to save', async () => {
+    const clock = new FakeClock();
+    const launcher = new FakeLauncher();
+    let changes = 0;
+    const seen: string[] = [];
+    const wrappers = new McpWrappers({
+      launcher,
+      clock,
+      address: () => ({ host: '127.0.0.1', port: 0 }),
+      credential: () => credentialOf(1),
+      tokens: (access, server) => {
+        seen.push(`${server}:${access}`);
+        return { renew: async () => undefined, current: async () => ({ token: 't' }) };
+      },
+      onChange: () => {
+        changes += 1;
+      },
+    });
+    const ask = (server: string, ferret: string) =>
+      wrappers.endpoint({ server, url: `https://${server}.example.test/mcp`, access: `A_${server}`, ferret });
+    await ask('linear', 'f1');
+    await ask('slack', 'f2');
+    // The sign-in store is asked about each server by the name of its secret AND the server's own name.
+    expect(seen).toEqual(['linear:A_linear', 'slack:A_slack']);
+    wrappers.revokeFerret('f2');
+    const before = changes;
+    await wrappers.stopIdle();
+    expect(launcher.processes[0]!.killed).toBe(0);
+    expect(launcher.processes[1]!.killed).toBeGreaterThan(0);
+    expect(wrappers.status('slack')).toBeUndefined();
+    expect(wrappers.status('linear')?.state).toBe('running');
+    expect(changes).toBeGreaterThan(before);
+  });
+});
+
+describe('idle wrappers retain the confirmed-exit boundary', () => {
+  const rig = () => {
+    const clock = new FakeClock();
+    const launcher = new FakeLauncher();
+    let issued = 0;
+    const wrappers = new McpWrappers({
+      clock,
+      launcher,
+      address: () => ({ host: '127.0.0.1', port: 0 }),
+      credential: () => credentialOf(++issued),
+      tokens: () => ({ renew: async () => undefined, current: async () => ({ token: 'fake-token' }) }),
+    });
+    const ask = () => wrappers.endpoint({ server: 'linear', url: UPSTREAM, access: 'ACCESS', ferret: 'f1' });
+    return { wrappers, launcher, clock, ask };
+  };
+
+  test('switching on again cannot create a second wrapper while an idle one has not exited', async () => {
+    const t = rig();
+    await t.ask();
+    const old = t.launcher.processes[0];
+    if (old === undefined) throw new Error('no process');
+    old.holdKill = true;
+    t.wrappers.revokeFerret('f1');
+    const stopping = t.wrappers.stopIdle();
+    const next = t.ask();
+    await settle();
+    const beforeExit = t.launcher.processes.length;
+    old.crash(0);
+    await stopping;
+    await next;
+    expect(beforeExit).toBe(1);
+    expect(t.launcher.processes).toHaveLength(2);
+  });
+
+  test('a timed-out idle retirement refuses new launches until exit is confirmed, then recovers', async () => {
+    const t = rig();
+    await t.ask();
+    const old = t.launcher.processes[0];
+    if (old === undefined) throw new Error('no process');
+    old.holdKill = true;
+    t.wrappers.revokeFerret('f1');
+    const stopping = t.wrappers.stopIdle();
+    await settle();
+    await t.clock.advance(WRAPPER_END_WAIT_MS);
+    await stopping;
+    const retry = t.ask();
+    await settle();
+    await t.clock.advance(WRAPPER_END_WAIT_MS);
+    expect(await retry).toBeUndefined();
+    expect(t.launcher.processes).toHaveLength(1);
+    old.crash(0);
+    await settle();
+    expect(await t.ask()).toContain('/w/');
+    expect(t.launcher.processes).toHaveLength(2);
   });
 });
 

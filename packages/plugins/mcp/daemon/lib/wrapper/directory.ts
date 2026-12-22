@@ -22,8 +22,8 @@ export interface McpWrappersDeps {
   readonly address: () => McpWrapperAddress;
   /** 32 random bytes, base64url. */
   readonly credential: () => string;
-  /** The store's view of one sign-in, by the NAME of its access-token secret. */
-  readonly tokens: (access: string) => WrapperTokens;
+  /** The store's view of one sign-in, by the NAME of its access-token secret (and the server it is for). */
+  readonly tokens: (access: string, server: string) => WrapperTokens;
   /** The grants or a port changed: the daemon saves them. Never throws. */
   readonly onChange?: () => void;
   /** A server's running ferrets may be behind (a parked wrapper came back, or one moved port). Never throws. */
@@ -171,6 +171,17 @@ export class McpWrappers {
     return this.lanes.get(server)?.refused === true;
   }
 
+  /** Stops every wrapper that holds no grant (the gateway is off and its last ferret ended): nothing more is started for it. */
+  async stopIdle(): Promise<void> {
+    for (const [server, lane] of this.lanes)
+      if (lane.grantList().length === 0) {
+        if ((await lane.retire()) && this.lanes.get(server) === lane) {
+          this.lanes.delete(server);
+        }
+      }
+    this.deps.onChange?.();
+  }
+
   /** Gives every parked wrapper whose window has passed its one more start. */
   heal(): void {
     for (const lane of this.lanes.values()) lane.heal();
@@ -234,7 +245,7 @@ export class McpWrappers {
       address: this.deps.address,
       launcher: this.deps.launcher,
       clock: this.deps.clock,
-      tokens: this.deps.tokens(access),
+      tokens: this.deps.tokens(access, server),
       credential: this.deps.credential,
       ...(restored === undefined ? {} : { restored }),
       ...(this.deps.onChange === undefined ? {} : { onChange: this.deps.onChange }),
