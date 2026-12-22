@@ -816,6 +816,12 @@ Notable details:
   queue wait and a ~25-35 s artifact download for ~1-2 min of tests); folding it in removes all three. The cost is that
   `smoke` and `smoke-darwin` (needs `compile`) now start after SIT passes, not beside it. The scripts
   restore the executable bit the artifact download drops.
+- **The Codex SIT runs on the one pinned Codex, and a missing one fails.** The SIT tests of `packages/plugins/codex` launch the release named by
+  `CODEX_SIT_BINARY` and used to SKIP (exit 0) where it was unset, so a green SIT said nothing about Codex on the test servers or on GitHub.
+  `config/codex-pin.json` pins the release (version, npm platform tarball URL, SHA-256, the one member to unpack);
+  `scripts/ci/pin-codex.ts` downloads it once into `~/.cache/ferretry/codex`, checks the hash BEFORE it unpacks a byte, and prints the binary. `test.sh sit`
+  installs it when `CI=true` or `CODEX_SIT_REQUIRED=1` and exits 1 when it cannot; the test files skip only when nothing requires the binary
+  (`packages/plugins/codex/tests/support/sit-binary.ts`). The test servers' `fy-run` installs and exports it for every run.
 - **A download is held to a manifest.** `actions/download-artifact` can stop part-way and still exit
   0 (actions/download-artifact#454): its log ends at `Starting download of artifact` with no digest
   line. That left `Smoke linux-x64-baseline` on `main` with no daemon in `dist/bin` while the other
