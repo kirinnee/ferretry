@@ -45,6 +45,7 @@ export function RouterLink({
   children,
   button,
   className,
+  onFollow,
   ...marks
 }: {
   readonly href: string;
@@ -53,10 +54,13 @@ export function RouterLink({
   readonly button?: true;
   /** Replaces the link's own classes (a row that is itself the link). */
   readonly className?: string;
+  /** Called when the link is followed (any click on it, new tab included). */
+  readonly onFollow?: () => void;
   readonly [mark: `data-${string}` | `aria-${string}`]: string;
 }): ReactNode {
   const router = useOptionalRouter();
   const go = (event: MouseEvent<HTMLAnchorElement>): void => {
+    onFollow?.();
     if (router === null || event.defaultPrevented || event.button !== 0) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -91,6 +95,8 @@ export interface SummaryStep {
   readonly asked?: false;
   /** This run answered the step (any answer): what an earlier run did is not this. */
   readonly ranHere?: true;
+  /** This run applied the step's default itself and the write was answered as in effect: only then may its row say what the default is. */
+  readonly appliedHere?: true;
 }
 
 /** Where a machine's setup is: the flow, which resumes at the first page still to answer. */

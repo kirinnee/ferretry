@@ -7,6 +7,11 @@
  * only words and where to change them, never a value to write. Permissions comes FIRST: it is the one default with real authority.
  * A step the machine did not need (Shells when nix is present) is not listed; a step whose default could not be applied says
  * it was left for later and links to the same page as "Set up".
+ *
+ * WHAT A ROW MAY CLAIM (2d). The default's own words stand only when THIS run applied the default, the write was answered as in
+ * effect, and nobody pressed Change since. Anything else (found already set, set in an earlier run, taken over by the person) is the
+ * neutral "Already set up on this machine." ("on this device." for a device's own row): no reading, so it is always true. A default
+ * that could not be applied has no tick and says "Not set yet." with the same Change link.
  */
 import { daemonSettingsHref } from '@ferretry/app';
 import { Check, Minus } from 'lucide-react';
@@ -82,6 +87,10 @@ const FIRST = 'onboarding.permissions';
 const unanswered = (step: SummaryStep): boolean =>
   keyOf(step) === FIRST && (step.state === 'later' || step.state === 'pending');
 
+/** What is true of a default this run did not apply itself: it is set, and nothing more is claimed. */
+const alreadySet = (step: SummaryStep): string =>
+  step.phase === 'client' ? 'Already set up on this device.' : 'Already set up on this machine.';
+
 const keyOf = (step: SummaryStep): string => `${step.plugin}.${step.id}`;
 
 /** A step the machine passed over (not needed here) is not a thing that was set for anyone. */
@@ -117,11 +126,13 @@ function Row({
   daemon,
   step,
   note,
+  onTakeOver,
 }: {
   readonly daemon: string;
   readonly step: SummaryStep;
   /** What is really so, read now, in place of the row's fixed words. */
   readonly note?: string | undefined;
+  readonly onTakeOver?: ((key: string) => void) | undefined;
 }): ReactNode {
   const key = keyOf(step);
   const words = WORDS[key];
@@ -138,6 +149,7 @@ function Row({
         className="fy-end__rowlink"
         aria-labelledby={`${ids.name} ${ids.note} ${ids.go}`}
         data-defaults-change={key}
+        onFollow={() => onTakeOver?.(key)}
       >
         <span className="fy-end__mark" data-mark={set ? 'done' : 'none'} aria-hidden="true">
           <Mark size={14} strokeWidth={3} />
@@ -145,11 +157,11 @@ function Row({
         <span className="fy-end__name">
           <span id={ids.name}>{words.name}</span>
           <span className="fy-end__note" id={ids.note}>
-            {note ?? (set ? words.words : 'Left for later')}
+            {note ?? (set ? (step.appliedHere === true ? words.words : alreadySet(step)) : 'Not set yet.')}
           </span>
         </span>
         <span className="fy-end__go" id={ids.go}>
-          {set || note !== undefined ? 'Change' : 'Set up'}
+          Change
           <span aria-hidden="true"> ›</span>
         </span>
       </RouterLink>
@@ -161,11 +173,14 @@ export function DefaultsSummary({
   daemon,
   steps,
   standing,
+  onTakeOver,
 }: {
   readonly daemon: string;
   readonly steps: readonly SummaryStep[];
   /** What the permission files say now (the Permissions row's words), when it was read; the row is not listed without it. */
   readonly standing?: StandingRow | undefined;
+  /** A row's Change link was followed: the person has it from here. */
+  readonly onTakeOver?: ((key: string) => void) | undefined;
 }): ReactNode {
   const rows = defaultedRows(steps, standing);
   if (rows.length === 0) return null;
@@ -186,6 +201,7 @@ export function DefaultsSummary({
             daemon={daemon}
             step={step}
             note={keyOf(step) === FIRST ? standing?.words : undefined}
+            onTakeOver={onTakeOver}
           />
         ))}
       </ul>
