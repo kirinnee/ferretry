@@ -3998,7 +3998,7 @@ with a credential error. A connection the channel refused (a sibling process, a 
 nothing and is recorded by reason code only.
 
 **Audit.** One `agent.tool` record per run, as for npm, plus `deliveries` (a count) and, when any connection was refused, the
-comma-joined reason codes. Never a token, a username or an environment.
+`helperRefusals`: every distinct reason code (`uid`, `unreadable`, `early`, `parent`, `reused`, `executable`, `loader`, `request`, `server`, `deliveries`, `closed`), comma-joined in first-seen order, each once however often it happened. Never a token, a username or an environment.
 
 **Declared gaps.**
 
