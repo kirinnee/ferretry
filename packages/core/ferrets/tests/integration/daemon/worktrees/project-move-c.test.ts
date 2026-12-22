@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { T0 } from '../../../../contract/testing/index.ts';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ProjectRepository, RepoWorktreeListResponse } from '../../../../contract/index.ts';
@@ -184,4 +185,21 @@ describe('ask-first project worktree move through the daemon handlers and real G
       expect((await w.apply(move, extra)).status).not.toBe(200);
     expect(await Bun.file(path.join(w.root, '.git/HEAD')).exists()).toBe(true);
   });
+});
+
+test('a retained-trash row cannot be offered or confirmed as a linked-checkout move', async () => {
+  const w = await fixture('project-move-retained-trash');
+  const offer = await w.offer();
+  changeRecord(w, row => ({
+    ...row,
+    trash: {
+      phase: 'held',
+      trashedAt: T0,
+      head: row.initialHead,
+      identity: { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' },
+    },
+  }));
+  expect((await w.offer()).reason).toMatch(/trash/i);
+  expect((await w.apply(offer)).status).toBe(409);
+  expect(await w.io!.fileSystem.type(w.target)).toBe('directory');
 });
