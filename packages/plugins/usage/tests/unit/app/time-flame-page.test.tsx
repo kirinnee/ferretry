@@ -20,19 +20,25 @@ startClosed();
 const TIME = 'GET /v1/ferrets/:ferretId/time';
 const PACK = 'GET /v1/ferrets/:ferretId/time/pack';
 
+// Both prototypes: a file that ran before this one may have left its own on HTMLElement, which would hide the one on Element.
 let realRect: typeof Element.prototype.getBoundingClientRect;
+let realHtmlRect: typeof HTMLElement.prototype.getBoundingClientRect;
 const widthOf = (px: number): void => {
-  Element.prototype.getBoundingClientRect = function () {
+  const fake = function () {
     return { x: 0, y: 0, top: 0, left: 0, right: px, bottom: 100, width: px, height: 100, toJSON: () => ({}) };
   };
+  Element.prototype.getBoundingClientRect = fake;
+  HTMLElement.prototype.getBoundingClientRect = fake;
 };
 beforeEach(() => {
   realRect = Element.prototype.getBoundingClientRect;
+  realHtmlRect = HTMLElement.prototype.getBoundingClientRect;
   timeHow.write('added');
   packHow.write('added');
 });
 afterEach(() => {
   Element.prototype.getBoundingClientRect = realRect;
+  HTMLElement.prototype.getBoundingClientRect = realHtmlRect;
 });
 
 const answerOf = (base: ReturnType<typeof timeAnalysis>, call: { query?: Record<string, string> }) => {

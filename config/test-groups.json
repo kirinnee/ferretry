@@ -255,7 +255,6 @@
         "packages/plugins/runtimes/tests/integration/app/select-box.visual.test.ts",
         "packages/plugins/runtimes/tests/integration/app/setup-steps.visual.test.ts",
         "packages/plugins/terminals/tests/integration/app/terminal-instance-tabs.visual.test.ts",
-        "packages/plugins/usage/tests/integration/app/context-view.visual.test.ts",
         "packages/plugins/voice/tests/integration/app/voice-mode-inline.visual.test.ts",
         "packages/plugins/voice/tests/integration/app/voice-mode-setup.visual.test.ts",
         "packages/plugins/voice/tests/integration/app/voice-settings-shell.visual.test.ts"
