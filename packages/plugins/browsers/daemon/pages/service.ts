@@ -271,6 +271,7 @@ export interface BrowserSubsystem {
     onFrame: (frame: BrowserScreencastFrame) => void,
     onTerminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
+    onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment>;
   /** A person's input goes to the page the NAMED live display is showing, and nowhere else. */
   dispatchHumanInput(sessionId: string, input: BrowserInputEvent, viewer: ViewerRef, page?: string): Promise<void>;
@@ -749,6 +750,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     frame: (frame: BrowserScreencastFrame) => void,
     terminal: (signal: ViewerTerminalSignal) => void,
     caller: string,
+    pictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
@@ -761,7 +763,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         'capacity',
         `this ferret's browser already has ${MAX_VIEWERS_PER_SESSION} screens watching it; close one to open another`,
       );
-    const viewer: Viewer = { sessionId, id: crypto.randomUUID(), caller, pageId, frame, terminal };
+    const viewer: Viewer = { sessionId, id: crypto.randomUUID(), caller, pageId, frame, terminal, pictureStopped };
     run.viewers.add(viewer);
     try {
       await this.cast(run, viewer);
@@ -1064,10 +1066,9 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   private async cast(run: Running, viewer: Viewer): Promise<void> {
-    await run.driver.startScreencast(
-      viewer.pageId,
-      run.viewports.get(viewer.pageId) ?? DEFAULT_BROWSER_VIEWPORT,
-      viewer.frame,
+    const { pageId } = viewer;
+    await run.driver.startScreencast(pageId, run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT, viewer.frame, () =>
+      viewer.pictureStopped?.(pageId),
     );
   }
 

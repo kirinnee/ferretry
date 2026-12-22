@@ -109,11 +109,16 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
     pageId: string,
     request: BrowserPageLifecycleRequest,
   ): Promise<BrowserPageActed & { readonly lifecycle: BrowserPageLifecycleReply }>;
-  /** Streams ONE page. Each page has its own stream; listeners of one never see another's frames. */
+  /**
+   * Streams ONE page. Each page has its own stream; listeners of one never see another's frames. `stopped` is called when the page's
+   * picture could not be started again and nothing more is tried by itself: the last frame is old until another arrives. A `resize`, or
+   * another viewer joining, asks for it again.
+   */
   startScreencast(
     pageId: string,
     viewport: BrowserViewport,
     listener: (frame: BrowserScreencastFrame) => void,
+    stopped?: () => void,
   ): Promise<void>;
   stopScreencast(pageId: string, listener: (frame: BrowserScreencastFrame) => void): Promise<void>;
   dispatchInput(pageId: string, input: BrowserInputEvent): Promise<void>;

@@ -1,7 +1,12 @@
 import { FY_REQUEST_ID_HEADER } from '@ferretry/app';
 import { STEP_UP_REQUIRED_CODE, UNLOCK_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { SOCKET_CLOSES } from '@ferretry/kernel/contract';
-import { BROWSER_MAX_PAGE_ID_LENGTH, BROWSER_VIEWER_QUERY, BrowserStreamHelloSchema } from '../../contract/index.ts';
+import {
+  BROWSER_MAX_PAGE_ID_LENGTH,
+  BROWSER_VIEWER_QUERY,
+  BrowserStreamHelloSchema,
+  BrowserStreamPictureStoppedSchema,
+} from '../../contract/index.ts';
 import type {
   BrowserAction,
   BrowserActionResult,
@@ -112,6 +117,12 @@ const scaleRefused = new WeakSet<object>();
 const refusedScale = (caught: unknown): boolean => {
   const refused = caught as { readonly status?: unknown; readonly code?: unknown } | null;
   return refused?.status === 400 && refused.code === 'invalid_request';
+};
+
+/** The daemon asked the browser and the browser could not: the daemon itself was reached, and the caller was allowed. */
+export const refusedByBrowser = (caught: unknown): boolean => {
+  const refused = caught as { readonly status?: unknown; readonly code?: unknown } | null;
+  return refused?.status === 502 && refused.code === 'upstream_failed';
 };
 
 /** Executes one validated browser action through the daemon. */
@@ -249,10 +260,15 @@ class RemoteBrowserStreamSocket implements RemoteBrowserSocket {
 
   receive(frame: string | Uint8Array): void {
     if (this.readyState === SOCKET_CLOSED) return;
-    // The display is server-to-client bytes, but for one text frame: the daemon saying which screen this stream is.
-    // Anything else in text is a shape this stream does not have.
+    // The display is server-to-client bytes, but for two text frames: the daemon saying which screen this stream is, and that the page's
+    // picture stopped, which is the viewer's to show. Anything else in text is a shape this stream does not have.
     if (typeof frame === 'string') {
-      this.#hello(frame);
+      if (stoppedRemotePicture(frame) === undefined) {
+        this.#hello(frame);
+        return;
+      }
+      this.opened();
+      this.#emit('message', new MessageEvent('message', { data: frame }));
       return;
     }
     this.opened();
@@ -363,6 +379,16 @@ export const remoteBrowserSocketFactory: RemoteBrowserSocketFactory = (daemon, s
     socket.failed(caught instanceof Error ? caught.message : 'the display stream did not open');
   }
   return socket;
+};
+
+/** The page a text frame says has no live picture any more; `undefined` for any other text. */
+export const stoppedRemotePicture = (text: string): string | undefined => {
+  try {
+    const parsed = BrowserStreamPictureStoppedSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data.pictureStopped : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 /**
