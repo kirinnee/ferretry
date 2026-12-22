@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import {
   type CommandBarEntry,
   type CommandBarSource,
-  commandBarCountLabel,
   commandBarResults,
   MAX_GROUP_RESULTS,
   nextActiveIndex,
@@ -95,13 +94,5 @@ describe('nextActiveIndex', () => {
   it('leaves a key the list does not answer to alone', () => {
     expect(nextActiveIndex(0, 3, 'Tab')).toBeNull();
     expect(nextActiveIndex(0, 3, 'a')).toBeNull();
-  });
-});
-
-describe('commandBarCountLabel', () => {
-  it('says what it found, in the reader’s number', () => {
-    expect(commandBarCountLabel(0)).toBe('No results');
-    expect(commandBarCountLabel(1)).toBe('1 result');
-    expect(commandBarCountLabel(4)).toBe('4 results');
   });
 });

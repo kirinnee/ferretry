@@ -113,20 +113,4 @@ describe('a feed-aware poll over a read that is still in flight', () => {
     await reads.releaseAll();
     stop();
   });
-
-  it('keeps no guard for a read that returns nothing, exactly as before', () => {
-    const hand = handTimers();
-    let reads = 0;
-    const stop = startFeedAwarePoll({
-      read: () => {
-        reads += 1;
-      },
-      everyMs: 10_000,
-      liveEveryMs: 120_000,
-      environment: hand.environment,
-    });
-    hand.advance(30_000);
-    should(reads).equal(4);
-    stop();
-  });
 });

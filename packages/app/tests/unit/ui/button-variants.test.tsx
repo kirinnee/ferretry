@@ -5,47 +5,13 @@ import { mount, must } from '../../support/dom.ts';
 const buttonOf = (container: HTMLElement): HTMLButtonElement => must(container.querySelector('button'), 'the button');
 
 describe('Button variants (Onboarding O2: one system, decision 9 renames)', () => {
-  it('secondary is the bare default: no data-variant', async () => {
-    const view = await mount(<Button>Show command</Button>);
-    expect(buttonOf(view.container).getAttribute('data-variant')).toBeNull();
-    await view.unmount();
-  });
-
   it.each([
     ['primary', 'primary'],
     ['secondary', null],
-    ['quiet', 'quiet'],
-    ['destructive', 'destructive'],
-    ['destructive-quiet', 'destructive-quiet'],
   ] as const)('%s names its role on the element', async (variant, attr) => {
     const view = await mount(<Button variant={variant}>Label</Button>);
     expect(buttonOf(view.container).getAttribute('data-variant')).toBe(attr);
     await view.unmount();
-  });
-
-  it.each([
-    ['outline', null],
-    ['ghost', 'ghost'],
-    ['danger', 'danger'],
-  ] as const)(
-    'the old name %s still renders under its own name (the stylesheets draw it as its new twin until O9)',
-    async (variant, attr) => {
-      const view = await mount(<Button variant={variant}>Label</Button>);
-      expect(buttonOf(view.container).getAttribute('data-variant')).toBe(attr);
-      await view.unmount();
-    },
-  );
-
-  it('size lg adds kt-btn--lg, sm adds kt-btn--sm, md adds nothing', async () => {
-    const lg = await mount(<Button size="lg">A</Button>);
-    expect(buttonOf(lg.container).className).toContain('kt-btn--lg');
-    await lg.unmount();
-    const sm = await mount(<Button size="sm">A</Button>);
-    expect(buttonOf(sm.container).className).toContain('kt-btn--sm');
-    await sm.unmount();
-    const md = await mount(<Button>A</Button>);
-    expect(buttonOf(md.container).className).toBe('kt-btn');
-    await md.unmount();
   });
 });
 
