@@ -107,7 +107,7 @@ describe('the live view’s first frame', () => {
         // A title a script sets with no navigation (Chrome sends no target event for it): "first name", then "second name".
         if (path === '/retitle')
           return new Response(
-            '<!doctype html><title>first name</title><script>setTimeout(() => { document.title = "second name"; }, 300)</script>',
+            '<!doctype html><title>first name</title><script>setTimeout(() => { document.title = "second name"; }, 700)</script>',
             { headers: { 'content-type': 'text/html' } },
           );
         const field =
