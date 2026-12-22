@@ -8,13 +8,16 @@ import type { InterruptEpisode, WardenRuntimeState } from './state.ts';
 import { isoFromMs } from './time.ts';
 import { type WardenRemedyPort } from './remedy.ts';
 import { clampRetry, clampRestarts, recordTry, restartAllowed, withRestart, waitLeftMs } from './fix-ladder.ts';
-import { runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
+import { type PickupNudge, runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
 import { LadderClock } from './fix-ladder-clock.ts';
 import { type ActGate, OfflineRefusedError } from './offline-guard.ts';
 export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 export type LadderAct = 'nudge' | 'interrupt' | 'message' | 'restart' | 'stop';
 /** A gate also accepts a not-yet-persisted nudge proof. Recovery rows themselves are strict. */
-export type LadderProof = Pick<InterruptEpisode, 'at' | 'launch'> & Partial<Omit<InterruptEpisode, 'at' | 'launch'>>;
+export type LadderProof = Pick<InterruptEpisode, 'at' | 'launch'> &
+  Partial<Omit<InterruptEpisode, 'at' | 'launch'>> & {
+    readonly pickup?: { readonly sendId: string; readonly endedAt: number };
+  };
 export interface StuckLadderPorts {
   readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudgeReceipt' | 'nudgeStatus' | 'stop'>;
   gate(id: string, act: LadderAct, episode?: LadderProof): Promise<string | undefined>;
@@ -129,6 +132,7 @@ export class WardenStuckLadder {
     message?: string,
     cause?: 'loop',
     judgedLaunch?: string,
+    pickup?: PickupNudge,
   ) {
     write = this.writing(write);
     const timed = await this.clock(state, write);
@@ -142,6 +146,7 @@ export class WardenStuckLadder {
       write,
       message,
       cause,
+      pickup,
     );
   }
   private paused(id: string, state: WardenRuntimeState) {
