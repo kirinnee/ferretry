@@ -179,6 +179,31 @@ describe('structured questions: the runner’s form seam', () => {
     expect(world.acts.map(act => act.op)).toEqual(['keys']);
   });
 
+  it('formKey runs the caller’s last look after the pane is bound and sends nothing when it says no', async () => {
+    const world = subject();
+    let looks = 0;
+    await expect(
+      world.runner.formKey(world.handle, 'Enter', undefined, {
+        last: () => {
+          looks += 1;
+          return false;
+        },
+      }),
+    ).rejects.toThrow();
+    expect(looks).toBe(1);
+    expect(keys(world)).toEqual([]);
+    await world.runner.formKey(world.handle, 'Enter', undefined, { last: () => true });
+    expect(keys(world)).toEqual(['Enter']);
+  });
+
+  it('formKey refuses a last look beside the unattended stop, whose own final refusal it cannot join', async () => {
+    const world = subject();
+    await expect(
+      world.runner.formKey(world.handle, 'Escape', undefined, { refuseOverPrompt: true, last: () => true }),
+    ).rejects.toThrow();
+    expect(keys(world)).toEqual([]);
+  });
+
   it('formKey refuses a key outside the closed set before anything is typed', async () => {
     const world = subject();
     await expect(world.runner.formKey(world.handle, 'C-c' as never)).rejects.toThrow();

@@ -1,4 +1,3 @@
-import { OfflineCache } from '../lib/offline-cache.ts';
 import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
 import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
@@ -12,7 +11,7 @@ import { ferretScreenState } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
 import { apartFromHooksReview } from '../lib/hooks-trust.ts';
-import { DIALOG_CLEAR_REF, WardenDialogClear } from '../lib/dialog-clear.ts';
+import { DIALOG_CLEAR_REF, knownWords, WardenDialogClear } from '../lib/dialog-clear.ts';
 import { DIALOG_WATCH_REF, WardenDialogWatch } from '../lib/dialog-watch.ts';
 import { DialogLearnRefused } from '../lib/dialog-learn.ts';
 import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } from '../lib/command-prompt.ts';
@@ -61,12 +60,10 @@ function register({
   // ── dialog watch: a ferret parked on a harness screen nothing pre-answered is told to the owner ONCE per episode ───
   // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
   // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
-  const connectivity = new OfflineCache({
-    offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
-    nowMs,
-  });
-  const offlineCached = () => connectivity.offlineCached();
-  const offlineNow = async () => await connectivity.offlineNow();
+  // ONE verdict, the shared one: a key's last confirmation reads it synchronously (`offlineKnown`, never a probe), so a newer test by any other
+  // Warden caller is seen at once and its true age is kept. The provider probe stays OUTSIDE the key lane (`offlineNow`, asked before it).
+  const offlineKnown = (): boolean => late.outage?.offlineKnown() === true;
+  const offlineNow = async (): Promise<boolean> => (await late.outage?.offlineNow()) ?? false;
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
   const screenStateOf = ferretScreenState(ferrets, {
@@ -84,10 +81,10 @@ function register({
   const pane = ferretClearPane(ferrets, mayNudge);
   const mechanical = new MechanicalPrompts({
     offlineNow,
-    offlineCached,
+    offlineKnown,
     frame: pane.frame,
     key: pane.key,
-    read: async id => await pane.words?.(id),
+    read: async id => knownWords(await pane.words?.(id)),
     folder: trustedPromptFolder(ferrets, () => host.projects?.()),
     live: async () => (await ferrets.list({ live: true })).map(ferret => ferret.id),
     screenState: screenStateOf,
@@ -97,7 +94,7 @@ function register({
   const newDialogClear = (ref: string, armed?: () => boolean): WardenDialogClear =>
     new WardenDialogClear({
       offlineNow,
-      offlineCached,
+      offlineKnown,
       ...(armed === undefined ? {} : { armed }),
       rules: dialogRules.rules,
       builtIn: dialogRules.isBuiltIn,
@@ -126,7 +123,7 @@ function register({
   });
   const commandPrompts = new WardenCommandPrompts({
     offlineNow,
-    offlineCached,
+    offlineKnown,
     overrule: {
       matching: async (id, read) =>
         read.launch === undefined || read.command === undefined

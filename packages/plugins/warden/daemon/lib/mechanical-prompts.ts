@@ -48,8 +48,8 @@ export function mechanicalKeys(
 export interface MechanicalPromptPorts {
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
   offlineNow?(): Promise<boolean>;
-  /** The fresh verdict warmed before the key lane; never performs I/O inside its confirmation budget. */
-  offlineCached?(): boolean;
+  /** The shared connectivity verdict read synchronously, at its true age: no probe, no I/O inside the key's confirmation budget. Unknown is false. */
+  offlineKnown?(): boolean;
   readonly memory: MachineMembersStore;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
   read(sessionId: string): Promise<{ readonly id: string; readonly kind: string } | undefined>;
@@ -133,7 +133,7 @@ export class MechanicalPrompts {
           if (current?.id !== item.dialog.id || current.kind !== item.dialog.kind) return false;
           if ((await this.ports.folder(item.sessionId)) !== folder) return false;
           const fresh = await this.ports.frame(item.sessionId);
-          if (this.ports.offlineCached?.() === true) {
+          if (this.ports.offlineKnown?.() === true) {
             offline = true;
             return false;
           }

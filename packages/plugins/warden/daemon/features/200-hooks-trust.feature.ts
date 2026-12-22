@@ -1,7 +1,6 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
-import { StateListedNotices } from '../adapters/index.ts';
-import { ferretDialogs } from '../dialogs.ts';
+import { ferretInventory } from '../dialogs.ts';
 import { HOOKS_REVIEW_KIND, HooksTrust } from '../lib/hooks-trust.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -28,16 +27,18 @@ function register({
   const trust = new HooksTrust({
     armed: () => !isStopped(),
     notices: machineNotices,
-    listed: new StateListedNotices(kernel.state),
     journal: (type, data) => kernel.log.info(type, data),
     nowMs,
   });
 
   const look = async (): Promise<void> => {
     const enabled = (await currentConfig()).enabled;
-    const watched = enabled
-      ? (await ferretDialogs(ferrets, fleetNow)).filter(each => each.dialog.kind === HOOKS_REVIEW_KIND)
-      : [];
+    // The ferrets whose screen could NOT be read are named apart from the ones that showed none: only a successful read may end a receipt.
+    const inventory = enabled ? await ferretInventory(ferrets, fleetNow) : undefined;
+    const watched = (inventory?.dialogs ?? []).filter(each => each.dialog.kind === HOOKS_REVIEW_KIND);
+    const unreadable = inventory?.unreadable ?? [];
+    // Quiet when Warden is off: nothing was read, so nothing is forgotten either.
+    if (inventory === undefined) return;
     const screens = await Promise.all(
       watched.map(async each => ({
         ferret: each.sessionId,
@@ -48,13 +49,17 @@ function register({
     const declinable = new Set(await trust.look(screens));
     // A ferret you drive is never pressed on this screen. An autonomous one is declined only once its login's ask stands.
     const toDecline = watched.filter(each => declinable.has(each.sessionId));
+    // What was read, successfully, to show NO review screen on a ferret ends that ferret's receipt (a failed read ends nothing).
+    // This runs on every look, an empty one included, so a new episode of the same screen never inherits an old receipt.
+    if (isStopped()) return;
+    dialogClear ??= late.newDialogClear(HOOKS_CLEAR_REF, () => !isStopped());
+    await dialogClear.clear([], watched, unreadable);
     // One screen at a time. The feature is asked whether it is still armed right before EVERY key, inside the guarded key itself
     // (`armed`), so a clear already under way presses nothing once Warden disarms. Every screen that still stands is named, so the
     // receipt of one is never discarded by the clear of another: an unchanged screen is never keyed twice, across a restart too.
     for (const each of toDecline) {
       if (isStopped()) break;
-      dialogClear ??= late.newDialogClear(HOOKS_CLEAR_REF, () => !isStopped());
-      await dialogClear.clear([each], watched);
+      await dialogClear.clear([each], watched, unreadable);
     }
   };
 

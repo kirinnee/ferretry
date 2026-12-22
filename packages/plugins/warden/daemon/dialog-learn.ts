@@ -12,7 +12,7 @@ import { WardenConfigMoved, WardenConfigRefused } from './adapters/index.ts';
 import { ferretClearPane } from './dialog-clear.ts';
 import { ownerFacingDialog } from './login-ended-dialog.ts';
 import type { BuiltInDialogRules } from './dialog-rules-source.ts';
-import { type DialogLearnPorts, type MachineMembersStore, WardenDialogLearn } from './lib/index.ts';
+import { type DialogLearnPorts, knownWords, type MachineMembersStore, WardenDialogLearn } from './lib/index.ts';
 
 /** The state file name a ferret's frame is kept under: its id, as one plain name. */
 const frameName = (ferret: string): string => ferret.replaceAll(/[^\w-]/gu, '_');
@@ -33,7 +33,7 @@ export function dialogLearnService(deps: {
   const pane = ferretClearPane(deps.ferrets);
   return new WardenDialogLearn({
     // The login-ended screen is the login's fact, not a screen to teach a rule for: it reads as "no dialog".
-    dialogOf: async ferret => ownerFacingDialog(await pane.words(ferret)),
+    dialogOf: async ferret => ownerFacingDialog(knownWords(await pane.words(ferret))),
     frame: pane.frame,
     mask: deps.mask,
     saveFrame: async (ferret, masked) => {

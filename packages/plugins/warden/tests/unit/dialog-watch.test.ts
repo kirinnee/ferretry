@@ -695,6 +695,23 @@ describe('reading the ferrets that are parked on a dialog', () => {
     should(inventory.unreadable).not.containEql(quiet);
   });
 
+  it('should name a ferret whose state Ferrets could not read ({ unreadable: true }) apart from one that showed none', async () => {
+    // Arrange
+    const fleet = fleetOf({}, {});
+    const [flagged, quiet] = fleet.map(session => session.config.id);
+    const prompts = {
+      prompt: async (id: string) => (id === flagged ? { unreadable: true } : {}),
+    } as unknown as Pick<FerretsApi, 'prompt'>;
+
+    // Act
+    const inventory = await ferretInventory(prompts, async () => fleet);
+
+    // Assert
+    should(inventory.dialogs).eql([]);
+    should(inventory.unreadable).eql([flagged]);
+    should(inventory.unreadable).not.containEql(quiet);
+  });
+
   it('should read none from a Ferrets that offers no prompt read', async () => {
     // Act
     const found = await ferretDialogs({} as Pick<FerretsApi, 'prompt'>, async () => fleetOf({}));
@@ -1709,4 +1726,37 @@ it('holds notice closes and memory cleanup during an outage', async () => {
   await h.watch.look(false);
   should(h.log.cleared).eql([]);
   should(h.memory()).eql({ s1: ['old', '1'] });
+});
+
+it('records nothing and keeps no receipt if the final notice inventory read observes an outage', async () => {
+  let down = false;
+  const h = stand({}, undefined, undefined, async () => {
+    down = true;
+    return [];
+  });
+  h.state.dialogs = [{ ...watched('f1', { kind: 'permission' }), mode: 'auto' }];
+  Object.assign(h.ports, { offlineNow: async () => down });
+  await h.watch.look(true);
+  should(h.log.events).eql([]);
+  should(h.memory()).eql({});
+});
+
+it('keeps the receipt of a notice it raised when the link drops before the look ends', async () => {
+  let down = false;
+  const h = stand();
+  h.state.dialogs = [watched('f1'), watched('f2')];
+  Object.assign(h.ports, { offlineNow: async () => down });
+  const raise = h.ports.notices.raise.bind(h.ports.notices);
+  h.ports.notices.raise = async notice => {
+    const written = await raise(notice);
+    down = true;
+    return written;
+  };
+  await h.watch.look(true);
+  const kept = h.memory();
+  should(Object.keys(kept)).have.length(1);
+  down = false;
+  const events = h.log.events.length;
+  await h.watch.look(true);
+  should(h.log.events.slice(events).filter(each => each === 'fleet.warden_dialog_raised')).have.length(1);
 });

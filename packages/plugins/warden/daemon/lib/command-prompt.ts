@@ -153,8 +153,8 @@ export interface CommandPromptInput {
 export interface CommandPromptPorts {
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
   offlineNow?(): Promise<boolean>;
-  /** The fresh verdict warmed before the key lane; never performs I/O inside its confirmation budget. */
-  offlineCached?(): boolean;
+  /** The shared connectivity verdict read synchronously, at its true age: no probe, no I/O inside the key's confirmation budget. Unknown is false. */
+  offlineKnown?(): boolean;
   readonly overrule?: {
     matching(sessionId: string, read: CommandPromptRead): Promise<string | undefined>;
     take(id: string, sessionId: string, read: CommandPromptRead): Promise<boolean>;
@@ -788,7 +788,7 @@ export class WardenCommandPrompts {
               const checked = async (): Promise<CommandPromptRead | undefined> => {
                 const current = await this.ports.read(sessionId);
                 const held = stateAllows(await this.screenStateOf(sessionId)) !== 'press';
-                if (this.ports.offlineCached?.() === true) {
+                if (this.ports.offlineKnown?.() === true) {
                   guarded = true;
                   return undefined;
                 }
@@ -810,7 +810,7 @@ export class WardenCommandPrompts {
               // After the spend: a fresh capture must still be the recorded prompt with its cursor, then the final hold.
               const after = await this.ports.frame(sessionId);
               const final = after === undefined || !ownerCommandPrompt(after, current) ? undefined : await checked();
-              if (final === undefined && this.ports.offlineCached?.() === true) {
+              if (final === undefined && this.ports.offlineKnown?.() === true) {
                 guarded = true;
                 await this.ports.overrule?.restore?.(overrule);
               }

@@ -63,6 +63,8 @@ export class CommandOverrules {
   private readonly eligible = new Map<string, Eligible>();
   private readonly grants = new Map<string, Eligible>();
   private readonly unused = new Map<string, Eligible>();
+  /** Spent grants whose key is KNOWN not to have been sent, still to be written back to allowed: retried before any grant is matched or taken. */
+  private readonly releasing = new Map<string, Eligible>();
   /**
    * One counter for the whole process that only goes up. A ferret's entry is its CURRENT incarnation's id: taken on first sight and on
    * every launch announcement, deleted when it leaves the roster. An absent entry matches nothing.
@@ -127,7 +129,7 @@ export class CommandOverrules {
         return undefined;
       await this.ports.store.write(retained);
       // What the rows no longer hold leaves memory with them.
-      for (const map of [this.eligible, this.grants, this.unused])
+      for (const map of [this.eligible, this.grants, this.unused, this.releasing])
         for (const key of map.keys()) if (!(key in retained)) map.delete(key);
       // A launch announced while that write was pending leaves the refusal shown but never allowable.
       if (!hidden && current())
@@ -206,8 +208,37 @@ export class CommandOverrules {
     });
   }
 
+  /** Writes back every known-unsent grant, silently. One that cannot be written stays pending. Runs inside the queue. */
+  private async flush(): Promise<void> {
+    if (this.releasing.size === 0) return;
+    try {
+      let rows = await this.ports.store.read();
+      for (const id of [...this.releasing.keys()]) {
+        // Past its deadline, relaunched or dropped: it is not given back, exactly as before.
+        const grant = this.live(this.unused, id);
+        if (grant === undefined) {
+          this.releasing.delete(id);
+          continue;
+        }
+        const row = rows[id];
+        if (row?.state === 'used' && (await this.ports.launch(grant.ferret)) === grant.launch) {
+          const written = { ...rows, [id]: { ...row, state: 'allowed' as const } };
+          await this.ports.store.write(written);
+          rows = written;
+          // The exact deadline and launch it had: nothing is renewed.
+          this.grants.set(id, grant);
+        }
+        this.releasing.delete(id);
+        this.unused.delete(id);
+      }
+    } catch {
+      // Still pending; the row stays `used`, so nothing can spend it meanwhile.
+    }
+  }
+
   matching(ferret: string, launch: string, command: string): Promise<string | undefined> {
     return this.queue.run(async () => {
+      await this.flush();
       const digest = await this.ports.digest(command);
       const rows = await this.ports.store.read();
       return Object.entries(rows).find(([id, row]) => {
@@ -228,6 +259,7 @@ export class CommandOverrules {
   /** Spends the allowance, in memory first and then durably, before any key. False: nothing is spent. */
   take(id: string, ferret: string, launch: string, command: string): Promise<boolean> {
     return this.queue.run(async () => {
+      await this.flush();
       const rows = await this.ports.store.read();
       const row = rows[id];
       const digest = await this.ports.digest(command);
@@ -251,24 +283,24 @@ export class CommandOverrules {
     });
   }
 
-  /** An outage refused the conditional key before it sent anything. No deadline or launch is renewed. */
+  /**
+   * An outage refused the conditional key before it sent anything: the allowance is given back, silently. No deadline or launch is
+   * renewed. If the write cannot be made now it stays a pending release, retried before any grant is matched or taken; it is never
+   * thrown, and a key that may have been sent is never passed here.
+   */
   restore(id: string): Promise<void> {
     return this.queue.run(async () => {
-      const rows = await this.ports.store.read();
-      const row = rows[id];
       const grant = this.live(this.unused, id);
-      if (row?.state !== 'used' || grant === undefined || (await this.ports.launch(grant.ferret)) !== grant.launch)
-        return;
-      await this.ports.store.write({ ...rows, [id]: { ...row, state: 'allowed' } });
-      this.unused.delete(id);
-      if (this.ports.monotonicMs() < grant.until && grant.generation === this.launches.get(grant.ferret))
-        this.grants.set(id, grant);
+      if (grant === undefined) return;
+      this.releasing.set(id, grant);
+      await this.flush();
     });
   }
 
   /** The Yes was typed for a spent allowance. */
   pressed(id: string): Promise<void> {
     this.unused.delete(id);
+    this.releasing.delete(id);
     return this.queue.run(async () => {
       const rows = await this.ports.store.read();
       const row = rows[id];
@@ -279,7 +311,7 @@ export class CommandOverrules {
   /** A launch was announced for this ferret: no open refusal or grant of it is honoured any more. Synchronous: no write is awaited. */
   dropFerret(ferret: string): void {
     this.launches.set(ferret, ++this.counter);
-    for (const map of [this.eligible, this.grants, this.unused])
+    for (const map of [this.eligible, this.grants, this.unused, this.releasing])
       for (const [id, entry] of map) if (entry.ferret === ferret) map.delete(id);
   }
 

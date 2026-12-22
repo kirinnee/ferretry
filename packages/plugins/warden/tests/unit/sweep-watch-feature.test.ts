@@ -31,11 +31,11 @@ function world() {
     },
     pulse,
     machineNotices: {
-      raiseOrUpdate: async () => {
+      raiseOnce: async () => {
         writes.push('raise');
         await held.gate;
       },
-      resolve: async () => void writes.push('resolve'),
+      resolveEpisodes: async () => void writes.push('resolve'),
     },
     late: {},
   } as unknown as WardenContext;

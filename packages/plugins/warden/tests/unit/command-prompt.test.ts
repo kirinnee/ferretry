@@ -28,6 +28,7 @@ import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 import { state } from '@ferretry/kernel/host';
 import { episodeFingerprint } from '../../daemon/adapters/index.ts';
 import manifest from '../../manifest.ts';
+import { CommandOverrules, type CommandRefusals } from '../../daemon/lib/command-overrules.ts';
 
 /**
  * Warden answers a Claude shell prompt: Yes on a safe command, Esc and one hint on the rest. Every case runs over a FAKE
@@ -2222,7 +2223,7 @@ it('offline in the conditional key spends no command attempt or owner allowance'
     },
     {
       offlineNow: async () => down,
-      offlineCached: () => down,
+      offlineKnown: () => down,
       overrule: {
         generation: () => 0,
         matching: async () => 'once',
@@ -2285,7 +2286,7 @@ it('r1-2 preserves the owner grant when the durable take discovers an outage', a
     { launch: 'L1' },
     {
       offlineNow: async () => down,
-      offlineCached: () => down,
+      offlineKnown: () => down,
       overrule: {
         generation: () => 0,
         matching: async () => (grant ? 'once' : undefined),
@@ -2319,7 +2320,7 @@ it('r1-2 checks connectivity after the final local-rule hold read', async () => 
     },
     {
       offlineNow: async () => down,
-      offlineCached: () => down,
+      offlineKnown: () => down,
       screenState: async () => {
         if (inKey) down = true;
         return 'idle';
@@ -2352,4 +2353,53 @@ it('r1-3 never waits for provider probes inside command key confirmation', async
   await h.prompts.handle([watched()]);
   should(probes).equal(0);
   should(h.pressed).eql(['Enter']);
+});
+
+it('an unspent owner grant is released on the next match after one failed outage rollback write', async () => {
+  let offline = false;
+  let failedRollback = false;
+  let rows: CommandRefusals = {};
+  const grants = new CommandOverrules({
+    store: {
+      read: async () => rows,
+      write: async next => {
+        if (next.once?.state === 'allowed' && offline && !failedRollback) {
+          failedRollback = true;
+          throw Error('temporary state write failure');
+        }
+        rows = next;
+        if (next.once?.state === 'used') offline = true;
+      },
+    },
+    nowMs: () => 1000,
+    monotonicMs: () => 1,
+    id: () => 'once',
+    launch: async () => 'L1',
+    digest: async command => command,
+    mask: async command => command,
+    tell: async () => true,
+  });
+  const command = 'git push origin';
+  await grants.remember('s1', 'L1', command, false, grants.generation('s1'));
+  await grants.allow('once');
+  const h = stand(
+    { launch: 'L1', command },
+    {
+      offlineNow: async () => offline,
+      offlineKnown: () => offline,
+      key: async (_id, _key, _screen, only) => (await only!.confirm().catch(() => false)) === true,
+      overrule: {
+        generation: id => grants.generation(id),
+        matching: async (id, read) => await grants.matching(id, read.launch!, read.command!),
+        take: async (id, ferret, read) => await grants.take(id, ferret, read.launch!, read.command!),
+        restore: async id => await grants.restore(id),
+        pressed: async id => await grants.pressed(id),
+        remember: async () => undefined,
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(failedRollback).equal(true);
+  offline = false;
+  should(await grants.matching('s1', 'L1', command)).equal('once');
 });

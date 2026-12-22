@@ -72,11 +72,42 @@ const EMPTY: CoachLook = { coached: [], checked: [], failed: [] };
 export class WardenRequestCoach {
   /** Ferret → when a word to it was last taken back. Memory only: after a restart it is simply tried again. */
   private readonly withdrawnAt = new Map<string, number>();
+  /**
+   * Ferret → a claim whose word was KNOWN not to have been typed (the link was down) but whose give-back could not be written. It is
+   * released, silently, at the start of the next look, before that turn is judged again; nothing else can read it as spent.
+   */
+  private readonly unsent = new Map<
+    string,
+    { readonly turnKey: string; readonly earlier: readonly string[] | undefined }
+  >();
 
   constructor(private readonly ports: RequestCoachPorts) {}
 
+  /** Completes every pending give-back of a known-unsent claim. Silent; one that cannot be written stays pending for the next look. */
+  private async release(): Promise<void> {
+    if (this.unsent.size === 0) return;
+    try {
+      const held = { ...(await this.ports.memory.read()) };
+      let changed = false;
+      for (const [id, pending] of [...this.unsent]) {
+        const now = held[id];
+        // Only the very claim that was given back is undone: a turn judged since stands as it is.
+        if (now?.[0] === pending.turnKey && now[1] === 'claimed') {
+          if (pending.earlier === undefined) delete held[id];
+          else held[id] = pending.earlier;
+          changed = true;
+        }
+      }
+      if (changed) await this.ports.memory.write(held);
+      this.unsent.clear();
+    } catch {
+      // Still pending: the next look tries again, and until then the turn is not judged.
+    }
+  }
+
   async look(): Promise<CoachLook> {
     const ports = this.ports;
+    await this.release();
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return EMPTY;
     if (!(await ports.allowed())) return EMPTY;
     const fleet = await ports.fleet();
@@ -110,6 +141,7 @@ export class WardenRequestCoach {
       const verdict = coachCandidate(session, byId, memory as CoachMemory, ports.nowMs());
       if (verdict.kind === 'skip') continue;
       if (ports.nowMs() - (this.withdrawnAt.get(id) ?? Number.NEGATIVE_INFINITY) < COACH_WITHDRAWN_PAUSE_MS) continue;
+      if (this.unsent.has(id)) continue;
       // A look can take a while: an owner who switched it off, or a machine that filled up, ends it here.
       if (!(await ports.allowed())) break;
       const turnKey = verdict.turnKey;
@@ -154,7 +186,9 @@ export class WardenRequestCoach {
         if (earlier === undefined) delete memory[id];
         else memory[id] = earlier;
         changed = true;
-        await persist(reason === undefined);
+        // A give-back with no reason is the outage's: the word is known unsent, so a failed write stays pending as a release.
+        if (reason === undefined) this.unsent.set(id, { turnKey, earlier });
+        if (await persist(reason === undefined)) this.unsent.delete(id);
       };
       const now = await this.mayStill(id, turnKey);
       if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
