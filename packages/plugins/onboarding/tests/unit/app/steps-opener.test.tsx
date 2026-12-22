@@ -10,6 +10,7 @@ import {
   interact,
   type Mounted,
   mount,
+  must,
   noteClientDaemon,
 } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -36,27 +37,36 @@ const step = (state: 'pending' | 'found' | 'done') => ({
 /** One machine's Onboarding client: `GET /v1/onboarding` answers these step states (or fails). */
 function machineClient(
   daemon: string,
-  state: 'pending' | 'found' | 'done' | 'fails' | 'finished-with-new-ready',
+  state: 'pending' | 'found' | 'done' | 'fails' | 'bad-shape' | 'silent' | 'finished-with-new-ready',
   setUp = false,
 ) {
   const calls: string[] = [];
+  const now = { state };
   const client = {
     call: async (route: string) => {
       calls.push(route);
-      if (state === 'fails') throw new Error('unreachable');
+      if (now.state === 'fails') throw new Error('unreachable');
+      if (now.state === 'bad-shape') return { steps: 'not a list' };
+      if (now.state === 'silent') return await new Promise(() => undefined);
       // A finished setup an upgrade gave a tool's Ready step: it reads pending, and the daemon still says complete.
-      if (state === 'finished-with-new-ready')
+      if (now.state === 'finished-with-new-ready')
         return {
           steps: [step('done'), { ...step('pending'), plugin: 'claude-code', id: 'ready', order: 31 }],
           complete: true,
           setUp: true,
         };
-      return { steps: [step(state)], complete: state !== 'pending', setUp };
+      return { steps: [step(now.state as 'pending')], complete: now.state !== 'pending', setUp };
     },
     subscribe: () => () => {},
   } as unknown as PluginClient;
   noteClientDaemon(client as never, daemon);
-  return { client, calls };
+  return {
+    client,
+    calls,
+    answer: (next: typeof state) => {
+      now.state = next;
+    },
+  };
 }
 
 const settle = async (): Promise<void> => {
@@ -73,13 +83,13 @@ afterEach(async () => {
 });
 
 /** The view drawn with `already` paired at the start; returns the harness and every address it was sent to. */
-async function open(already: readonly string[], address = '/', recent = false) {
+async function open(already: readonly string[], address = '/', recent = false, readWaitMs?: number) {
   window.history.replaceState(null, '', address);
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
   harness.setPaired(already, undefined, { recent });
   const went: string[] = [];
   const replaced: (boolean | undefined)[] = [];
-  const View = createStepsOpener();
+  const View = createStepsOpener(readWaitMs === undefined ? {} : { readWaitMs });
   view = await mount(
     <RouterProvider screens={[FIRST_RUN]}>
       <harness.Harness>
@@ -193,6 +203,67 @@ describe('m2 a just-paired machine opens its steps page by itself', () => {
     const { harness, went } = await open([]);
     await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
     expect(went).toEqual([]);
+  });
+
+  // A machine whose steps cannot be read is SAID, never silently left: the notice claims nothing about whether it is set up.
+  const notice = (): HTMLElement | null => view?.container.querySelector('[data-setup-unread]') ?? null;
+
+  for (const [why, state] of [
+    ['an error', 'fails'],
+    ['an answer of the wrong shape', 'bad-shape'],
+    ['no answer in time', 'silent'],
+  ] as const)
+    it(`says so plainly, and offers Try again, when the steps cannot be read (${why}); it opens nothing and claims nothing`, async () => {
+      const b = machineClient(B, state);
+      const { harness, went } = await open([], '/', false, 30);
+      await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      expect(went).toEqual([]);
+      const said = must(notice(), 'the notice');
+      expect(said.textContent).toContain('Could not read the setup of');
+      expect(said.textContent).toContain('do not know whether');
+      // It never says the machine is set up, or that it is not.
+      expect(said.textContent).not.toMatch(/is set up|not set up|finished|complete/i);
+      expect(said.querySelector('[data-setup-unread-retry]')?.textContent).toBe('Try again');
+      // A status line, never a dialog: nothing is blocked, and it can be let go of.
+      expect(said.getAttribute('role')).toBe('status');
+      await interact(() => said.querySelector<HTMLButtonElement>('[data-setup-unread-dismiss]')?.click());
+      expect(notice()).toBeNull();
+    });
+
+  it('Try again reads the machine once more: a machine with steps waiting then opens its setup, and the notice goes', async () => {
+    const b = machineClient(B, 'fails');
+    const { harness, went } = await open([], '/', false, 30);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    expect(notice()).not.toBeNull();
+    b.answer('pending');
+    await interact(() =>
+      must(notice(), 'the notice').querySelector<HTMLButtonElement>('[data-setup-unread-retry]')?.click(),
+    );
+    await settle();
+    expect(went).toEqual([`/d/${B}/onboarding/setup?phase=daemon&journey=add-daemon`]);
+    expect(notice()).toBeNull();
+    expect(b.calls).toEqual(['GET /v1/onboarding', 'GET /v1/onboarding']);
+  });
+
+  it('Try again on a machine that turns out to be finished opens nothing and just lets the notice go: never trapped', async () => {
+    const b = machineClient(B, 'fails', true);
+    const { harness, went } = await open([], '/', false, 30);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    b.answer('done');
+    await interact(() =>
+      must(notice(), 'the notice').querySelector<HTMLButtonElement>('[data-setup-unread-retry]')?.click(),
+    );
+    await settle();
+    expect(went).toEqual([]);
+    expect(notice()).toBeNull();
+  });
+
+  it('a machine that reads fine says nothing', async () => {
+    const b = machineClient(B, 'done');
+    const { harness } = await open([]);
+    await pairNow(harness, [B], [fakeReachRow({ daemon: B, client: b.client })]);
+    expect(notice()).toBeNull();
   });
 
   it('reads no locked machine (nothing may prompt)', async () => {

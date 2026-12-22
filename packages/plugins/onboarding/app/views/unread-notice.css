@@ -1,0 +1,30 @@
+/* The steps opener's "could not read this machine's setup" line (unread-notice.tsx): at the top edge, over nothing it needs, never a
+   dialog. Theme tokens only. */
+.fy-ob-unread {
+  align-items: center;
+  background: var(--surface);
+  border: var(--stroke-panel) solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  color: var(--fg);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  inset-block-start: max(16px, env(safe-area-inset-top));
+  inset-inline: 16px;
+  margin-inline: auto;
+  max-width: 560px;
+  padding: 10px 14px;
+  position: fixed;
+  z-index: 60;
+}
+.fy-ob-unread__text {
+  flex: 1 1 14rem;
+  font-size: var(--font-size-base);
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-ob-unread__actions {
+  display: flex;
+  gap: 8px;
+}

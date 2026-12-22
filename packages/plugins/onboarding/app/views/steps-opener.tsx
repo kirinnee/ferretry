@@ -14,21 +14,34 @@
  *   the entry Access navigated to (v4 went to setup instead of home), so Back never lands on a second one.
  * - As v4 did, a machine that is already set up (the steps answer says `setUp`: it has a runtime) and has no recorded
  *   step answers is skipped. The daemon reads that fact from Runtimes; Runtimes off means `setUp: false`.
+ * - A machine whose steps cannot be READ (an error, an answer of the wrong shape, no answer in time) opens nothing too, but it is
+ *   said out loud: one quiet line, "could not read this machine's setup", with Try again. It never claims the machine is set up or
+ *   is not, because it does not know; nothing blocks, so a machine that is set up is still just open.
  */
 
 import { type DeviceViewProps, useDevicePaired, useEveryDaemon, useOptionalRouter } from '@ferretry/app';
-import { useEffect, useRef } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { endpointsClient } from '@ferretry/kernel/manifest';
 import { OnboardingEndpoints, sideOf } from '../../contract/index.ts';
 import { setupFlowHref } from '../features/setup-flow/flow-href.ts';
 import { unfinishedProjectSetup } from '../features/setup-flow/project-resume.ts';
 import { browserLedgerStorage } from '../features/setup-flow/use-setup-flow.ts';
+import { UnreadNotice } from './unread-notice.tsx';
 
 /** How long a machine counts as just paired after its pairing page handed over to a new document (the passkey offer can take minutes). */
 const JUST_PAIRED_MS = 10 * 60 * 1000;
 
-export function createStepsOpener() {
-  return function StepsOpener({ navigate }: DeviceViewProps): null {
+/** How long a machine may stay silent about its steps before the read counts as failed. */
+const READ_WAIT_MS = 15_000;
+
+/** What the opener may be handed (a test shortens the wait). */
+export interface StepsOpenerDeps {
+  readonly readWaitMs?: number;
+}
+
+export function createStepsOpener(deps: StepsOpenerDeps = {}) {
+  const readWaitMs = deps.readWaitMs ?? READ_WAIT_MS;
+  return function StepsOpener({ navigate }: DeviceViewProps): ReactNode {
     const paired = useDevicePaired().daemons;
     const rows = useEveryDaemon();
     // The machines paired before this view first drew, then the ones it has decided about.
@@ -69,6 +82,51 @@ export function createStepsOpener() {
     useEffect(() => {
       if (onFlow) resumed.current = true;
     }, [onFlow]);
+    // The machines whose steps could not be read (and the name to say), until a Try again reads them or the person lets go.
+    const [unread, setUnread] = useState<readonly { readonly daemon: string; readonly name: string }[]>([]);
+    const alive = useRef(true);
+    useEffect(() => {
+      alive.current = true;
+      return () => {
+        alive.current = false;
+      };
+    }, []);
+    /** Reads one machine's steps (an answer, a wrong shape and no answer in time are all a failed read) and opens its setup if something waits. */
+    const read = useCallback((daemon: string, name: string, client: Parameters<typeof endpointsClient>[1]): void => {
+      const answer = new Promise<
+        Awaited<ReturnType<ReturnType<typeof endpointsClient<typeof OnboardingEndpoints>>['view']>>
+      >((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('no answer')), readWaitMs);
+        endpointsClient(OnboardingEndpoints, client)
+          .view()
+          .then(
+            view => {
+              clearTimeout(timer);
+              resolve(view);
+            },
+            (error: unknown) => {
+              clearTimeout(timer);
+              reject(error);
+            },
+          );
+      });
+      answer.then(
+        view => {
+          if (!alive.current) return;
+          setUnread(now => now.filter(entry => entry.daemon !== daemon));
+          const waiting = view.steps.filter(step => sideOf(step) === 'daemon' && step.state === 'pending');
+          if (view.complete || waiting.length === 0) return;
+          // v4 skipped a set-up machine that has no step answers recorded (every step still `pending`).
+          if (view.setUp && waiting.length === view.steps.filter(step => sideOf(step) === 'daemon').length) return;
+          go.current(setupFlowHref(daemon, { phase: 'daemon', journey: 'add-daemon' }), { replace: true });
+        },
+        () => {
+          // A machine that cannot say what is left opens nothing, and says so: the person is never left guessing.
+          if (!alive.current) return;
+          setUnread(now => (now.some(entry => entry.daemon === daemon) ? now : [...now, { daemon, name }]));
+        },
+      );
+    }, []);
     useEffect(() => {
       for (const row of rows) {
         if (row.locked) seenLocked.current.add(row.daemon);
@@ -76,22 +134,22 @@ export function createStepsOpener() {
         if (!fresh || decided.current.has(row.daemon) || row.locked || !row.online) continue;
         if (!paired.some(machine => machine.daemon === row.daemon)) continue;
         decided.current.add(row.daemon);
-        endpointsClient(OnboardingEndpoints, row.client)
-          .view()
-          .then(
-            view => {
-              const waiting = view.steps.filter(step => sideOf(step) === 'daemon' && step.state === 'pending');
-              if (view.complete || waiting.length === 0) return;
-              // v4 skipped a set-up machine that has no step answers recorded (every step still `pending`).
-              if (view.setUp && waiting.length === view.steps.filter(step => sideOf(step) === 'daemon').length) return;
-              go.current(setupFlowHref(row.daemon, { phase: 'daemon', journey: 'add-daemon' }), { replace: true });
-            },
-            () => {
-              // A machine that cannot say what is left opens nothing: the Setup tab is still the way there.
-            },
-          );
+        read(row.daemon, paired.find(machine => machine.daemon === row.daemon)?.title ?? 'this machine', row.client);
       }
-    }, [paired, rows]);
-    return null;
+    }, [paired, rows, read]);
+    const first = unread[0];
+    if (first === undefined) return null;
+    const retry = (): void => {
+      const row = rows.find(candidate => candidate.daemon === first.daemon);
+      if (row === undefined || row.locked || !row.online) return;
+      read(first.daemon, first.name, row.client);
+    };
+    return (
+      <UnreadNotice
+        machine={first.name}
+        onRetry={retry}
+        onDismiss={() => setUnread(now => now.filter(entry => entry.daemon !== first.daemon))}
+      />
+    );
   };
 }
