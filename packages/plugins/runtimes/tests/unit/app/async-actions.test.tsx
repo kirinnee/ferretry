@@ -8,12 +8,17 @@ import { DisableSwitch } from '../../../app/features/fleet/shell/disable-switch.
 import { YourSetup } from '../../../app/features/import-kit/your-setup-page.tsx';
 import { ImportStep } from '../../../app/features/import-wizard/import-step.tsx';
 import { CLONE_REVIEW_STALE } from '../../../contract/index.ts';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, machine, scripted, stagedFrom } from './features/fleet/account-support.ts';
 import { scanOf, UPDATE_OK } from './features/import-wizard/scans.ts';
 
 const mounted: Mounted[] = [];
+/** The busy spinner is held back by a timer; this clock is what the test moves, so nothing waits for real. */
+let clock: ManualClock | null = null;
 afterEach(async () => {
+  clock?.restore();
+  clock = null;
   for (const view of mounted.splice(0)) await view.unmount();
   window.history.replaceState(null, '', '/');
 });
@@ -24,7 +29,7 @@ const open: typeof mount = async node => {
 };
 const settle = async (): Promise<void> => {
   await interact(async () => {
-    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve));
   });
 };
 const button = (root: ParentNode, selector: string): HTMLButtonElement =>
@@ -32,6 +37,7 @@ const button = (root: ParentNode, selector: string): HTMLButtonElement =>
 
 /** Same-turn double presses prove the ref lock, before React can commit `disabled`. */
 const press = async (target: HTMLButtonElement): Promise<void> => {
+  clock ??= installManualClock();
   await interact(() => {
     target.click();
     target.click();
@@ -39,7 +45,8 @@ const press = async (target: HTMLButtonElement): Promise<void> => {
   // The shared busy Button keeps focus (aria-disabled); a control of its own may still be natively disabled.
   expect(target.disabled || target.getAttribute('aria-disabled') === 'true').toBe(true);
   expect(target.getAttribute('aria-busy')).toBe('true');
-  await interact(() => new Promise(resolve => setTimeout(resolve, 175)));
+  const timers = clock;
+  await interact(() => timers.advance(175));
   expect(target.querySelector('[data-spinner]') !== null).toBe(true);
 };
 

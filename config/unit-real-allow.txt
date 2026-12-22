@@ -257,9 +257,6 @@ process	packages/plugins/relocate/tests/unit/source-lease.test.ts
 process	packages/plugins/relocate/tests/unit/verification-failures.test.ts
 process	packages/plugins/relocate/tests/unit/working-tree.test.ts
 process	packages/plugins/remotes/tests/unit/apple-driver.test.ts
-wait	packages/plugins/runtimes/tests/unit/app/async-actions.test.tsx
-process	packages/plugins/runtimes/tests/unit/daemon/import-fresh-home.test.ts
-process	packages/plugins/runtimes/tests/unit/lib/account-materialise-missing-kit.test.ts
 wait	packages/plugins/terminals/tests/unit/app/features/workspace/console-surface.test.tsx
 wait	packages/plugins/terminals/tests/unit/app/features/workspace/processes-surface.test.tsx
 wait	packages/plugins/terminals/tests/unit/app/terminal-snapshot.test.tsx
