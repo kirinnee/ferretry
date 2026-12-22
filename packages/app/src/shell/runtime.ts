@@ -108,8 +108,9 @@ export interface ShellRuntimeOptions {
   readonly homeStorage?: KeyValueStore | null;
   /**
    * The device's sealed store of unsaved file drafts, one per daemon (`storage/held-drafts.ts`). Wiped when the machine is
-   * unpaired, forgotten or paired again, when it refuses this device (`4403`) or is not the daemon paired; NOT when a plugin's
-   * standing changes or the device is locked. `null` (no IndexedDB): every draft lives in memory for the page alone.
+   * unpaired, forgotten or paired again, or when the daemon at its address is not the one paired; NOT on a `4403` (a relay can
+   * forge it), when a plugin's standing changes or when the device is locked. `null` (no IndexedDB): every draft lives in memory
+   * for the page alone.
    */
   readonly drafts?: DraftStores | null;
   readonly connect: TransportFactory;
@@ -946,7 +947,9 @@ export class ShellRuntime {
     if (connection?.kind !== 'connected') return undefined;
     const client = connection.client.forPackage(packageId, { origin });
     noteClientDaemon(client, daemon);
-    if (this.#drafts !== undefined)
+    // Only Ferrets keeps drafts (of its own files): no other plugin is handed the door (a guard against mistakes, not a wall: plugins
+    // share the page's origin, `docs/security/held-drafts.md`).
+    if (this.#drafts !== undefined && packageId === 'ferrets')
       noteClientDrafts(client, this.#drafts === null ? UNAVAILABLE_DRAFT_DOOR : this.#drafts.door(daemon));
     return client;
   }
@@ -959,8 +962,10 @@ export class ShellRuntime {
     this.#shape?.clear(daemon);
     // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
     void this.#held?.for(daemon).wipe();
-    // Drafts go with a refusal too (and not with a standing change or a lock): what this machine said is not drawn again.
-    void this.#drafts?.forget(daemon);
+    // Drafts go only when the daemon at the address is not the one paired. A `4403` is a cleartext word a relay can forge
+    // (`daemon-client.ts`), so it deletes nothing here: the rows stay sealed, nothing of them is shown (a restore asks the machine
+    // first), and an unpair or a new pairing deletes them. Same rule as the held answers (`docs/security/held-answers.md`).
+    if (why === 'replaced') void this.#drafts?.forget(daemon);
     void this.#syncs.get(daemon)?.stop();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);

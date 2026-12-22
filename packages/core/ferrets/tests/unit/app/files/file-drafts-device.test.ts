@@ -346,3 +346,228 @@ describe('restoring it', () => {
     expect(registry.snapshot().offers.size).toBe(0);
   });
 });
+
+const FILE_OK = { 'a.ts': { path: 'a.ts', content: 'one\n', version: V1 } };
+
+/** The review of PR 4243: each case is a way typed text was lost or shown without asking. */
+describe('Edit never starts over a draft the device holds', () => {
+  const failing = () => ({ 'a.ts': new DaemonCallError(503, 'plugin_unavailable', 'later') });
+
+  it('after a restore that failed once, Edit asks the machine again and continues the kept draft', async () => {
+    const { registry, door, fixture } = setup();
+    fixture.files = failing();
+    kept(door);
+    await registry.recover();
+    expect(registry.snapshot().offers.size).toBe(0);
+    fixture.files = FILE_OK;
+    expect(await registry.prepareEdit('a.ts')).toBe('offered');
+    registry.continueEditing('a.ts');
+    expect(registry.get('a.ts')?.text).toBe('one\ntwo\n');
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+  });
+
+  it('when the machine still does not answer, Edit begins nothing and the row stays', async () => {
+    const { registry, door, fixture } = setup();
+    fixture.files = failing();
+    kept(door);
+    await registry.recover();
+    expect(await registry.prepareEdit('a.ts')).toBe('unsure');
+    expect(registry.get('a.ts')).toBeUndefined();
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+  });
+
+  it('a draft begun anyway (Edit + Done, or one key) neither deletes nor overwrites the unanswered row, and says it is not kept', async () => {
+    const { registry, door, fixture, scope } = setup();
+    fixture.files = failing();
+    kept(door);
+    await registry.recover();
+    registry.begin(scope, 'a.ts', 'one\n', V1);
+    registry.drop('a.ts');
+    await later();
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+    registry.begin(scope, 'a.ts', 'one\n', V1);
+    registry.type('a.ts', 'one\nx');
+    await later();
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+    expect(registry.snapshot().unkept.has('a.ts')).toBe(true);
+  });
+
+  it('Edit pressed while the restore’s own read is still on its way is offered the draft', async () => {
+    const { registry, door, scope } = setup();
+    kept(door);
+    const call = scope.client.call.bind(scope.client);
+    let release = (): void => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let first = true;
+    (scope.client as { call: typeof call }).call = async (route, init) => {
+      if (first && route.endsWith('/fs/file')) {
+        first = false;
+        await gate;
+      }
+      return call(route, init);
+    };
+    const recovering = registry.recover();
+    await later(5);
+    expect(await registry.prepareEdit('a.ts')).toBe('offered');
+    release();
+    await recovering;
+    registry.continueEditing('a.ts');
+    registry.type('a.ts', 'one\ntwo\nmore');
+    await later();
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\nmore');
+  });
+
+  it('a second tab that opens and closes the same file without typing leaves the first tab’s copy alone', async () => {
+    const first = setup();
+    const secondRegistry = new DraftRegistry({ keepAfterMs: 5 });
+    made.push(secondRegistry);
+    const client = fsClient(() => first.fixture);
+    noteClientDrafts(client, first.door);
+    const scope = scopeOf(client, 'work');
+    secondRegistry.adopt(scope);
+    first.registry.begin(first.scope, 'a.ts', 'one\n', V1);
+    first.registry.type('a.ts', 'typed in A\n');
+    await later();
+    secondRegistry.begin(scope, 'a.ts', 'one\n', V1);
+    secondRegistry.drop('a.ts');
+    await later();
+    expect(first.door.row('a.ts')?.text).toBe('typed in A\n');
+  });
+});
+
+describe('a file the device may read but the editor cannot edit now', () => {
+  it.each([
+    ['mixed line endings', { path: 'a.ts', content: 'a\r\nb\n', version: V2 }],
+    ['over 1 MB', { path: 'a.ts', tooLarge: true, readOnly: 'too-large' as const }],
+    ['a hard link', { path: 'a.ts', content: 'one\n', readOnly: 'linked' as const }],
+    ['not text', { path: 'a.ts', binary: true, readOnly: 'not-text' as const }],
+  ])('%s keeps the text, as a refusal, and the row', async (_name, file) => {
+    const { registry, door, fixture } = setup();
+    fixture.files = { 'a.ts': file };
+    kept(door);
+    await registry.recover();
+    expect(registry.snapshot().removed).toEqual([]);
+    const state = registry.offer('a.ts')?.state;
+    expect(state).toMatchObject({ phase: 'refused', text: 'one\ntwo\n' });
+    expect(state?.note).toContain('Your text is kept');
+    expect(door.row('a.ts')?.text).toBe('one\ntwo\n');
+  });
+});
+
+describe('the device’s copy is deleted only when nothing is unsaved', () => {
+  it('typed back to the start while a save is on its way: the copy stays', async () => {
+    const { registry, door, fixture, scope } = setup();
+    let land: (answer: { version: string }) => void = () => undefined;
+    fixture.save = () =>
+      new Promise(resolve => {
+        land = resolve;
+      });
+    registry.begin(scope, 'a.ts', 'one\n', V1);
+    registry.type('a.ts', 'two\n');
+    await later();
+    const saving = registry.save('a.ts');
+    registry.type('a.ts', 'one\n');
+    await later();
+    expect(registry.unsavedPaths()).toEqual(['a.ts']);
+    expect(door.row('a.ts')?.text).toBe('one\n');
+    land({ version: V2 });
+    await saving;
+  });
+
+  it('the file deleted on the machine, typed back to its old text: the copy stays', async () => {
+    const { registry, door, fixture, scope } = setup();
+    fixture.save = () => new DaemonCallError(404, 'not_found', 'gone');
+    registry.begin(scope, 'a.ts', 'one\n', V1);
+    registry.type('a.ts', 'two\n');
+    await registry.save('a.ts');
+    registry.type('a.ts', 'one\n');
+    await later();
+    expect(registry.get('a.ts')?.phase).toBe('gone');
+    expect(door.row('a.ts')?.text).toBe('one\n');
+  });
+});
+
+describe('a new pairing', () => {
+  const pairedAgain = (registry: DraftRegistry, fixture: FsFixture, door: MapDoor) => {
+    const client = fsClient(() => fixture);
+    noteClientDrafts(client, door);
+    const scope = scopeOf(client, 'work');
+    registry.adopt(scope);
+    return scope;
+  };
+
+  it('does not keep showing an offer made under the old one: a refused file under the new pairing shows nothing', async () => {
+    const { registry, door } = setup();
+    kept(door);
+    await registry.recover();
+    expect(registry.offer('a.ts')).toBeDefined();
+    // The old pairing ended (its rows are wiped) and the device is paired again, now without access to the file.
+    door.rows.clear();
+    kept(door);
+    pairedAgain(registry, { files: { 'a.ts': new DaemonCallError(403, 'grant_device_not_granted', 'no') } }, door);
+    expect(registry.offer('a.ts')).toBeUndefined();
+    registry.continueEditing('a.ts');
+    expect(registry.get('a.ts')).toBeUndefined();
+    await registry.recover();
+    expect(registry.snapshot().offers.size).toBe(0);
+    expect(door.row('a.ts')).toBeUndefined();
+  });
+
+  it('asks the machine again about an offer already on screen: a grant taken away takes the offer away', async () => {
+    const { registry, door, fixture } = setup();
+    kept(door);
+    await registry.recover();
+    fixture.files = { 'a.ts': new DaemonCallError(403, 'grant_device_not_granted', 'no') };
+    await registry.recover();
+    expect(registry.offer('a.ts')).toBeUndefined();
+    expect(door.row('a.ts')).toBeUndefined();
+    expect(registry.snapshot().removed).toHaveLength(1);
+  });
+
+  it('takes an offer off the screen while the machine does not answer, and puts it back when it does', async () => {
+    const { registry, door, fixture } = setup();
+    kept(door);
+    await registry.recover();
+    fixture.files = { 'a.ts': new TypeError('Failed to fetch') };
+    await registry.recover();
+    expect(registry.offer('a.ts')).toBeUndefined();
+    expect(door.row('a.ts')).toBeDefined();
+    fixture.files = FILE_OK;
+    await registry.recover();
+    expect(registry.offer('a.ts')).toBeDefined();
+  });
+
+  it('writes a draft still open on screen again, to the new pairing’s store', async () => {
+    const { registry, door, scope } = setup();
+    registry.begin(scope, 'a.ts', 'one\n', V1);
+    registry.type('a.ts', 'typed\n');
+    await later();
+    expect(door.row('a.ts')?.text).toBe('typed\n');
+    const wiped = new MapDoor();
+    pairedAgain(registry, { files: FILE_OK }, wiped);
+    await later();
+    expect(wiped.row('a.ts')?.text).toBe('typed\n');
+  });
+
+  it('ignores an answer still on its way from the old pairing', async () => {
+    const { registry, door, scope } = setup();
+    kept(door);
+    const call = scope.client.call.bind(scope.client);
+    let release = (): void => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    (scope.client as { call: typeof call }).call = async (route, init) => {
+      await gate;
+      return call(route, init);
+    };
+    const recovering = registry.recover();
+    await later(5);
+    pairedAgain(registry, { files: FILE_OK }, new MapDoor());
+    release();
+    await recovering;
+    expect(registry.snapshot().offers.size).toBe(0);
+  });
+});

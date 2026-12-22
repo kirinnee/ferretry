@@ -75,3 +75,61 @@ describe.each([
     expect(keyed.calls).toHaveLength(1);
   });
 });
+
+/** A pressed block takes its buttons with it: the focus must not fall to the page. */
+describe('where the focus goes after a press', () => {
+  const editorOf = (blocks: number) => {
+    const editor = document.createElement('div');
+    editor.className = 'cm-editor';
+    const content = document.createElement('div');
+    content.className = 'cm-content';
+    content.tabIndex = 0;
+    editor.append(content);
+    const groups: HTMLElement[] = [];
+    for (let index = 0; index < blocks; index += 1) {
+      const group = document.createElement('div');
+      group.className = 'cm-chunkButtons';
+      // What the library does on a press: the block, and its buttons, are gone.
+      const remove = (event: Event): void => {
+        event.preventDefault();
+        group.remove();
+      };
+      group.append(blockButton('accept', remove), blockButton('reject', remove));
+      groups.push(group);
+      editor.append(group);
+    }
+    document.body.append(editor);
+    return { editor, content, groups };
+  };
+  const buttonOf = (group: HTMLElement, name: string) =>
+    group.querySelector<HTMLElement>(`button[name="${name}"]`) as HTMLElement;
+
+  it.each(['accept', 'reject'])('Enter on the first "%s" lands on the next block’s button of the same kind', name => {
+    const { groups } = editorOf(3);
+    const first = buttonOf(groups[0] as HTMLElement, name);
+    first.focus();
+    key(first, 'Enter');
+    expect(document.activeElement).toBe(buttonOf(groups[1] as HTMLElement, name));
+  });
+
+  it('Space on the last block lands in the editor', () => {
+    const { groups, content } = editorOf(2);
+    (groups[0] as HTMLElement).remove();
+    const last = buttonOf(groups[1] as HTMLElement, 'reject');
+    last.focus();
+    key(last, ' ');
+    expect(document.activeElement).toBe(content);
+  });
+
+  it('a mouse or finger press moves on to the next button, but never raises the keyboard by focusing the editor', () => {
+    const { groups, content } = editorOf(2);
+    buttonOf(groups[0] as HTMLElement, 'accept').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
+    );
+    expect(document.activeElement).toBe(buttonOf(groups[1] as HTMLElement, 'accept'));
+    buttonOf(groups[1] as HTMLElement, 'accept').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
+    );
+    expect(document.activeElement).not.toBe(content);
+  });
+});

@@ -9,7 +9,7 @@
  *   the file, holding exactly the typed text ───────→ already saved: the row goes, nothing is offered
  *   404 ────────────────────────────────────────────→ offer (the typed text, with the "deleted" words)
  *   masked, denied, 403 for this file or this device ─→ removed: the row is deleted, nothing of it is shown
- *   not editable any more (not text, too large, …) ──→ removed, for that reason
+ *   readable but not editable any more (not text, too large, …) ─→ offer, as a refusal: the text is KEPT, the row stays until Save or Discard
  *   offline, locked (401, a passkey step-up), 5xx, … ─→ wait: the row stays and nothing is shown
  */
 import { callFailure } from '../../lib/client.ts';
@@ -21,15 +21,13 @@ import type { FsFile } from './wire.ts';
 export type RestoreVerdict =
   | { readonly kind: 'offer'; readonly answer: RestoreAnswer }
   | { readonly kind: 'already-saved' }
-  /** `unreadable`: this device may no longer read the file. `uneditable`: it can be read but no longer edited here. */
-  | { readonly kind: 'removed'; readonly why: 'unreadable' | 'uneditable' }
+  /** This device may no longer read the file: its draft is deleted. */
+  | { readonly kind: 'removed' }
   | { readonly kind: 'wait' };
 
-/** The sentence that says a draft was taken away, and why. One line, no text of the draft. */
-export const removedWords = (path: string, why: 'unreadable' | 'uneditable'): string =>
-  why === 'unreadable'
-    ? `A saved draft of ${path} was removed because this device may no longer read that file.`
-    : `A saved draft of ${path} was removed because that file can no longer be edited here.`;
+/** The sentence that says a draft was taken away, and why. One line, no text of the draft (the file's name is not secret from this device: it asked for it). */
+export const removedWords = (path: string): string =>
+  `A saved draft of ${path} was removed because this device may no longer read that file.`;
 
 /** A failed read, sorted. Only a refusal that is about this file or this device ends the draft; anything that could pass waits. */
 const verdictOfFailure = (error: unknown): RestoreVerdict => {
@@ -40,7 +38,7 @@ const verdictOfFailure = (error: unknown): RestoreVerdict => {
   if (failure?.status === 401 || code === 'grant_step_up_required') return { kind: 'wait' };
   // The daemon could not read its own grant document: no answer about this file.
   if (failure?.status === 403 && code !== 'grants_undetermined' && code !== 'grant_undetermined')
-    return { kind: 'removed', why: 'unreadable' };
+    return { kind: 'removed' };
   return { kind: 'wait' };
 };
 
@@ -51,10 +49,17 @@ export const restoreVerdict = async (scope: FilesScope, path: string, stored: St
   } catch (error) {
     return verdictOfFailure(error);
   }
-  if (file.redacted === true || file.denied === true || file.ignored === true)
-    return { kind: 'removed', why: 'unreadable' };
+  if (file.redacted === true || file.denied === true || file.ignored === true) return { kind: 'removed' };
   const offer = editOffer(file);
-  if (offer.kind !== 'edit') return { kind: 'removed', why: 'uneditable' };
+  // The editor's own rule: typed text is dropped only by a choice. A file that can no longer be edited keeps the text, as a refusal.
+  if (offer.kind !== 'edit')
+    return {
+      kind: 'offer',
+      answer: {
+        kind: 'uneditable',
+        note: `${offer.kind === 'read-only' ? offer.why : 'This file can no longer be edited here.'} Your text is kept.`,
+      },
+    };
   if (offer.content === stored.text) return { kind: 'already-saved' };
   return { kind: 'offer', answer: { kind: 'file', content: offer.content, version: offer.version } };
 };

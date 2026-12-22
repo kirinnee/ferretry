@@ -12,6 +12,34 @@
  */
 const PRESS_SETTLES_MS = 500;
 
+/**
+ * A press removes the block's buttons, and the focus that was on one falls to the page. So the focus is put back: on the button of the
+ * same kind that took the pressed one's place (the next block's), or, when none is left, in the editor, where typing goes on. The editor
+ * is focused only for a key (or an assistive technology's click): a finger's press must not raise the phone's keyboard.
+ */
+const keepFocus = (
+  editor: Element | null,
+  type: string,
+  index: number,
+  pressed: HTMLElement,
+  toEditor: boolean,
+): void => {
+  if (editor === null) return;
+  const place = (): boolean => {
+    const buttons = editor.querySelectorAll<HTMLElement>(`.cm-chunkButtons button[name="${type}"]`);
+    const next = buttons[index];
+    // The pressed one still being there means the view has not drawn the result yet.
+    if (next === pressed && pressed.isConnected) return false;
+    if (next !== undefined) next.focus();
+    else if (toEditor) editor.querySelector<HTMLElement>('.cm-content')?.focus();
+    return true;
+  };
+  if (place()) return;
+  const later =
+    typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (run: () => void) => setTimeout(run, 0);
+  later(() => void place());
+};
+
 export const blockButton = (type: 'accept' | 'reject', action: (event: MouseEvent) => void): HTMLElement => {
   const button = document.createElement('button');
   button.type = 'button';
@@ -20,15 +48,19 @@ export const blockButton = (type: 'accept' | 'reject', action: (event: MouseEven
   button.textContent = type === 'accept' ? 'Keep mine' : 'Use theirs';
   let lastRun = Number.NEGATIVE_INFINITY;
   // The library's action only ever calls `preventDefault` on what it is handed, so a key's event serves.
-  const run = (event: Event): void => {
+  const run = (event: Event, byKey: boolean): void => {
     lastRun = event.timeStamp;
+    const editor = button.closest('.cm-editor');
+    const index =
+      editor === null ? -1 : [...editor.querySelectorAll(`.cm-chunkButtons button[name="${type}"]`)].indexOf(button);
     action(event as MouseEvent);
+    keepFocus(editor, type, index, button, byKey);
   };
-  button.onmousedown = run;
+  button.onmousedown = event => run(event, false);
   button.onkeydown = event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    if (!event.repeat) run(event);
+    if (!event.repeat) run(event, true);
   };
   // Space clicks on release in some browsers: its release does nothing of its own either.
   button.onkeyup = event => {
@@ -36,7 +68,7 @@ export const blockButton = (type: 'accept' | 'reject', action: (event: MouseEven
   };
   button.onclick = event => {
     event.preventDefault();
-    if (event.detail === 0 && event.timeStamp - lastRun > PRESS_SETTLES_MS) run(event);
+    if (event.detail === 0 && event.timeStamp - lastRun > PRESS_SETTLES_MS) run(event, true);
   };
   return button;
 };

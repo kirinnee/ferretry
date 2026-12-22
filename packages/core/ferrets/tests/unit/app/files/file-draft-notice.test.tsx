@@ -119,3 +119,85 @@ describe('a draft the device kept', () => {
     }
   });
 });
+
+describe('Edit before the restore has answered', () => {
+  const run = async (mode: 'slow' | 'fail') => {
+    const client = fsClient(() => fixture);
+    noteClientDrafts(client, door);
+    const call = client.call.bind(client);
+    let release = (): void => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let first = true;
+    (client as { call: typeof call }).call = async (route, init) => {
+      if (first && route.endsWith('/fs/file')) {
+        first = false;
+        if (mode === 'fail') throw new TypeError('Failed to fetch');
+        await gate;
+      }
+      return call(route, init);
+    };
+    const scope = scopeOf(client, 'work');
+    scopes.push(scope);
+    const mounted = await mount(<FilesTab scope={scope} />);
+    return { mounted, scope, release, restoreRead: () => !first };
+  };
+
+  it.each(['slow', 'fail'] as const)(
+    'the restore’s read is %s: Edit continues the kept draft instead of starting over it',
+    async mode => {
+      const { mounted, scope, release, restoreRead } = await run(mode);
+      try {
+        await settle(restoreRead);
+        await settle(() => mounted.container.querySelector('[aria-label^="Open file a.ts"]') !== null);
+        await interact(() =>
+          must(mounted.container.querySelector<HTMLElement>('[aria-label^="Open file a.ts"]'), 'the file').click(),
+        );
+        await settle(() => mounted.container.querySelector('[data-fs-edit]') !== null);
+        expect(mounted.container.textContent).not.toContain('Unsaved changes');
+        await interact(() => must(mounted.container.querySelector<HTMLElement>('[data-fs-edit]'), 'edit').click());
+        await settle(() => draftsFor(scope).get('a.ts') !== undefined);
+        // The kept draft's own text, not the file's; nothing the person did can have deleted the row.
+        expect(draftsFor(scope).get('a.ts')?.text).toBe('one\ntwo\n');
+        expect(rows.get('work\na.ts')?.text).toBe('one\ntwo\n');
+        release();
+      } finally {
+        release();
+        await mounted.unmount();
+      }
+    },
+  );
+
+  it('when the machine still does not answer, Edit says why and begins nothing', async () => {
+    const client = fsClient(() => fixture);
+    noteClientDrafts(client, door);
+    const call = client.call.bind(client);
+    let reads = 0;
+    // Reads of the file: the restore's (1st) fails, the file view's (2nd) answers, Edit's own look at the kept draft (3rd) fails.
+    (client as { call: typeof call }).call = async (route, init) => {
+      if (route.endsWith('/fs/file')) {
+        reads += 1;
+        if (reads === 1 || reads === 3) throw new TypeError('Failed to fetch');
+      }
+      return call(route, init);
+    };
+    const scope = scopeOf(client, 'work');
+    scopes.push(scope);
+    const mounted = await mount(<FilesTab scope={scope} />);
+    try {
+      await settle(() => reads >= 1);
+      await settle(() => mounted.container.querySelector('[aria-label^="Open file a.ts"]') !== null);
+      await interact(() =>
+        must(mounted.container.querySelector<HTMLElement>('[aria-label^="Open file a.ts"]'), 'the file').click(),
+      );
+      await settle(() => mounted.container.querySelector('[data-fs-edit]') !== null);
+      await interact(() => must(mounted.container.querySelector<HTMLElement>('[data-fs-edit]'), 'edit').click());
+      await settle(() => mounted.container.textContent?.includes('could not be checked with the machine') === true);
+      expect(draftsFor(scope).get('a.ts')).toBeUndefined();
+      expect(rows.get('work\na.ts')?.text).toBe('one\ntwo\n');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
