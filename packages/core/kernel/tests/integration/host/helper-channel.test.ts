@@ -1044,4 +1044,33 @@ describe('ROUND 3', () => {
       process.off('unhandledRejection', note);
     }
   });
+
+  /** A reader that holds the n-th FULL look at the helper (a child of docker) for `holdMs`, or for ever when `holdMs` is `undefined`. */
+  const holding = (nth: number, holdMs: number | undefined, docker: () => number): ProcessFactsReader => {
+    let fulls = 0;
+    return {
+      read: async (pid, depth) => {
+        const found = await facts.read(pid, depth);
+        if (found !== undefined && found.parent === docker() && (depth ?? 'full') === 'full') {
+          fulls += 1;
+          if (fulls === nth) {
+            if (holdMs === undefined) return await new Promise<never>(() => undefined);
+            await Bun.sleep(holdMs);
+          }
+        }
+        return found;
+      },
+    };
+  };
+
+  test('a connection that timed out during its second look uses up no delivery, and answer() is not called', async () => {
+    let docker = -1;
+    const r = await rig({ reader: holding(2, 900, () => docker), connectionMs: 400 });
+    const run = dockerWith(r);
+    docker = run.docker;
+    expect(await run.got).toBe('');
+    await Bun.sleep(1200);
+    expect(r.answered).toEqual([]);
+    expect(r.refused).toEqual(['timeout']);
+  });
 });
