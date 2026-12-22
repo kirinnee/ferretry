@@ -34,8 +34,8 @@ export interface ReadFile {
   readonly pending: boolean;
 }
 
-/** A held save: the shared words, then what this page does about it (a held change keeps the file's old, tighter mode in effect). */
-const HELD_WORDS = `${HELD_SAVE_WORDS} Next goes on; until then your ferrets keep the limits they had.`;
+/** A held save: the shared words, then what this page does about it (the held change is not in effect: the file's old setting stays, so nothing changes for the ferrets). */
+const HELD_WORDS = `${HELD_SAVE_WORDS} Next goes on; until then nothing changes for your ferrets.`;
 
 /** What a save that did not finish says: why, then what was and was not changed, and what to do. */
 const failedWords = (reason: string, written: readonly string[], all: readonly string[]): string => {

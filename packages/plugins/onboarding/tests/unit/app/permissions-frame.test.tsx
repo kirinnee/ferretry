@@ -119,7 +119,7 @@ describe('Permissions under the real frame', () => {
     expect(went).toBe(0);
     expect(q('[data-flow-commit-error]'), 'a held save is no error').toBeNull();
     expect(q('[data-flow-held]')?.textContent).toBe(
-      `${HELD_SAVE_WORDS} Next goes on; until then your ferrets keep the limits they had.`,
+      `${HELD_SAVE_WORDS} Next goes on; until then nothing changes for your ferrets.`,
     );
     expect(q<HTMLInputElement>('input[value="auto"]')?.checked).toBe(true);
     expect(next().disabled).toBe(false);
