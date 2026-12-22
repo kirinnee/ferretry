@@ -1499,7 +1499,7 @@ export async function startBrowserWorker(): Promise<void> {
       },
       () => pagesByTarget.size > 0,
     );
-    setInterval(() => void tabs.poll(), TARGET_POLL_MS).unref();
+    void tabs; void TARGET_POLL_MS;
     context.on('page', page => registerPage(page));
     livePages();
     send({ type: 'ready' });
