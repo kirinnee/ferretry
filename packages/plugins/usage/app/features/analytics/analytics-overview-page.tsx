@@ -155,7 +155,7 @@ const splitProps = (rows: readonly OverviewRow[], split: OverviewSplit, metric: 
 });
 
 /** The folding memory of the overview page, on this device. */
-export const INSIGHTS_FOLD_PAGE = 'usage-insights';
+const INSIGHTS_FOLD_PAGE = 'usage-insights';
 
 /** Reads one machine's running ferrets and what they cost so far. */
 export type CostRequest = (daemon: DaemonConnection) => Promise<LiveCost>;

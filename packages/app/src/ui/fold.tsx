@@ -4,7 +4,7 @@
  * `<FoldPage page="usage-time">` holds the memory of one page on THIS device (not per ferret); every `<Fold id title summary>`
  * inside starts CLOSED and is remembered by its id. Closed, a section shows its title and one short line with its answer, and
  * its children are not mounted at all: nothing is drawn or read for them. `<FoldControls />` is the page's one "Open all /
- * Close all" and its "Show" menu, where a section can be taken off the page and put back. A live refresh of the data never
+ * Close all" and its "Show or hide" menu, where a section can be taken off the page and put back. A live refresh of the data never
  * opens or closes anything: the memory is not in the data.
  *
  * Something that jumps into a section (a tapped call, a longest wait) calls `useFoldPage().reveal(id)` first: it is shown and
@@ -211,7 +211,7 @@ const controlClass =
   'min-h-[44px] rounded-control border border-border bg-surface-2 px-3 text-ui font-medium text-fg hover:border-border-strong focus-visible:outline-focus focus-visible:outline-offset-focus';
 
 /**
- * The page's own controls: "Open all" / "Close all" and the "Show" menu, with a tick for every section. Put one per page. A page
+ * The page's own controls: "Open all" / "Close all" and the "Show or hide" menu, with a tick for every section. Put one per page. A page
  * whose sections are all hidden says so here and offers to show them all again.
  */
 export function FoldControls({ className }: { readonly className?: string }) {

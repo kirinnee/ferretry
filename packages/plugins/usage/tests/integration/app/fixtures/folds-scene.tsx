@@ -13,6 +13,7 @@ import { TimePanel } from '../../../../app/features/time/time-panel.tsx';
 import type { UsageClient } from '../../../../app/shell.ts';
 import { daemonConnection } from '../../../unit/app/support/shell.ts';
 import { rawResponse, rawRow } from '../../../unit/app/support/analytics-rows.ts';
+import { commandCost, SEVEN_KINDS } from '../../../unit/app/support/command-cost.ts';
 import { contextAnalysis, IDS } from '../../../unit/app/support/context-analysis.ts';
 import { FERRET, timeAnalysis } from '../../../unit/app/support/time-analysis.ts';
 import { timeCalls } from '../../../unit/app/support/time-calls.ts';
@@ -27,14 +28,13 @@ if (params.has('style')) {
 } else html.dataset.theme = params.get('theme') ?? 'studio-light';
 const page = params.get('page') ?? 'time';
 const NOW = Date.UTC(2026, 11, 20, 9, 0, 0) + 192 * 60_000;
-const HOUR = 3_600_000;
 
-const base = timeAnalysis();
-// A ferret that sat idle for a day and a half, so the left-out line and the dimmed bars are on the page.
-const sleepy = timeAnalysis({
-  totals: [{ kind: 'idle', waiting: true, ms: 36 * HOUR }, { kind: 'none', waiting: true, ms: HOUR }, ...base.totals],
-  main: [{ kind: 'idle', waiting: true, from: 0, to: 120_000 }, ...base.main.slice(1)],
-});
+// A ferret that sat idle for a day and a half, then had nothing recorded for an hour: both are in the totals AND in the timeline,
+// so the left-out line and the dimmed bars are on the page and the picture adds up.
+const sleepy = timeAnalysis({}, [
+  { kind: 'idle', waiting: true, minutes: 36 * 60 },
+  { kind: 'none', waiting: true, minutes: 60 },
+]);
 
 const client = {
   call: async (route: string, init?: { query?: Record<string, string> }) => {
@@ -68,6 +68,13 @@ const view = (() => {
         machines={[machine]}
         now={() => new Date('2026-12-22T12:00:00Z')}
         requestAnalytics={async (_daemon, query) => rawResponse(insightsRows, query)}
+        requestCommands={async (_daemon, from, to) => ({
+          v: 1,
+          from,
+          to,
+          cost: commandCost(SEVEN_KINDS, { other: 5_000_000 }),
+          sessions: { counted: 12, notCounted: 2 },
+        })}
         requestCost={async () =>
           ({
             sessions: [
@@ -87,5 +94,16 @@ const view = (() => {
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    <main style={{ maxWidth: 1_056, margin: '0 auto', background: 'var(--bg)', color: 'var(--fg)' }}>{view}</main>,
+    // The Insights frame's own gutter (16 px on a phone, 20 px from `sm`) and top space: the page itself has none, its frame does.
+    <main
+      style={{
+        maxWidth: 1_056,
+        margin: '0 auto',
+        background: 'var(--bg)',
+        color: 'var(--fg)',
+        ...(page === 'insights' ? { padding: '12px clamp(16px, 2vw, 20px) 32px' } : {}),
+      }}
+    >
+      {view}
+    </main>,
   );

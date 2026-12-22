@@ -13,6 +13,8 @@ import {
 import {
   backgroundFailures,
   durationHeadline,
+  HOLLOW_KINDS,
+  leftOutRows,
   timeLanes,
   timeRows,
   timelineSummary,
@@ -126,9 +128,13 @@ describe('the closed line of each section', () => {
     expect(whereSummary([], false)).toBe('Nothing to split yet.');
   });
 
-  it('says how long the timeline is or what it cost', () => {
+  it('says how long the timeline is or what it cost, and speaks of what is counted when a kind is left out', () => {
     const analysis = timeAnalysis();
     expect(timelineSummary(analysis, 'time')).toBe('2 h 5 min in all, 14 stretches');
+    const sleepy = timeAnalysis({}, [{ kind: 'idle', waiting: true, minutes: 600 }]);
+    expect(timelineSummary(sleepy, 'time')).toBe('12 h 5 min in all, 15 stretches');
+    expect(timelineSummary(sleepy, 'time', START_LEFT_OUT)).toBe('2 h 5 min counted, 14 stretches');
+    expect(timelineSummary(timeAnalysis(), 'time', START_LEFT_OUT)).toBe('2 h 5 min in all, 14 stretches');
     expect(timelineSummary(analysis, 'cost')).toBe('$3.35 over 4 turns');
     expect(timelineSummary({ ...analysis, main: analysis.main.slice(0, 1) }, 'time')).toContain('1 stretch');
     expect(timelineSummary({ ...analysis, turnsTotal: 1 }, 'cost')).toContain('1 turn');
@@ -140,5 +146,18 @@ describe('the closed line of each section', () => {
     expect(waitsSummary({ ...analysis, longestWaits: [] })).toBe('Nothing waited long enough to list.');
     expect(turnsSummary(analysis)).toBe('Dearest: Turn 4, $1.08');
     expect(turnsSummary({ ...analysis, turns: [] })).toBe('No turn has a price to list.');
+  });
+});
+
+describe('the kinds left out as rows', () => {
+  it('lists the left-out kinds that have time, largest first, with no share, and draws idle and nothing recorded hollow', () => {
+    const analysis = idleOvernight();
+    const rows = leftOutRows(analysis, START_LEFT_OUT);
+    expect(rows.map(row => row.key)).toEqual(['idle', 'none']);
+    expect(rows.every(row => row.share === 0 && row.hollow === true)).toBe(true);
+    expect(leftOutRows(analysis, NOTHING_LEFT_OUT)).toEqual([]);
+    expect([...HOLLOW_KINDS].sort()).toEqual(['idle', 'none']);
+    expect(timeRows(analysis, NOTHING_LEFT_OUT).find(row => row.key === 'idle')?.hollow).toBe(true);
+    expect(timeRows(analysis, START_LEFT_OUT).every(row => row.hollow === false)).toBe(true);
   });
 });

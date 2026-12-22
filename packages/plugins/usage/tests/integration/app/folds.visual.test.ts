@@ -31,6 +31,15 @@ for (const width of WIDTHS)
             }
             await page.waitForSelector('[data-fold-controls]');
             await settled(page);
+            // The window is as tall as the page can get; the picture is cropped to the content by shrinking it to fit.
+            const crop = async () => {
+              await page.setViewportSize({ width, height: TALL[width] });
+              const bottom = await page.evaluate(
+                () => document.querySelector('main')?.getBoundingClientRect().bottom ?? 0,
+              );
+              await page.setViewportSize({ width, height: Math.max(200, Math.ceil(bottom) + 8) });
+              await settled(page);
+            };
             const sideways = () =>
               page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
             expect(await sideways()).toBe(0);
@@ -46,10 +55,12 @@ for (const width of WIDTHS)
               expect(toggle.open).toBe('false');
               expect(toggle.height).toBeGreaterThanOrEqual(44);
             }
+            await crop();
             await run.shot(page, `${name}-${String(width)}-${look.name}-closed`);
             await page.locator('[data-fold-open-all]').click();
             await settled(page);
             expect(await sideways()).toBe(0);
+            await crop();
             await run.shot(page, `${name}-${String(width)}-${look.name}-open`);
             expect(run.errors).toEqual([]);
           }));

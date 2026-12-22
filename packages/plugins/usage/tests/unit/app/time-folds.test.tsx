@@ -24,13 +24,12 @@ const click = (view: { container: HTMLElement }, selector: string) =>
   interact(() => (q(view, selector) as HTMLElement).click());
 const isOpen = (view: { container: HTMLElement }, id: string): boolean | undefined =>
   q(view, `[data-fold="${id}"]`)?.hasAttribute('data-open');
-/** A ferret that sat idle for a day and a half, with nothing recorded for another hour. */
-const sleepy = () => {
-  const base = timeAnalysis();
-  return timeAnalysis({
-    totals: [{ kind: 'idle', waiting: true, ms: 36 * HOUR }, { kind: 'none', waiting: true, ms: HOUR }, ...base.totals],
-  });
-};
+/** A ferret that sat idle for a day and a half, with nothing recorded for another hour: both are in the timeline too. */
+const sleepy = () =>
+  timeAnalysis({}, [
+    { kind: 'idle', waiting: true, minutes: 36 * 60 },
+    { kind: 'none', waiting: true, minutes: 60 },
+  ]);
 
 describe('usage#0 Time: sections that fold', () => {
   it('starts every section closed with one line that answers it, the sentence over the page stays, and nothing below is drawn', async () => {
@@ -82,11 +81,11 @@ describe('usage#0 Time: sections that fold', () => {
 
   it('takes a section off the page from the Show menu, keeps it off through a refresh, and brings it back', async () => {
     const { view } = await open();
-    expect(q(view, '[data-fold-show]')?.textContent).toBe('Show');
+    expect(q(view, '[data-fold-show]')?.textContent).toBe('Show or hide');
     await click(view, '[data-fold-show]');
     await click(view, '[data-fold-tick="timeline"]');
     expect(q(view, '[data-fold="timeline"]')).toBeNull();
-    expect(q(view, '[data-fold-show]')?.textContent).toBe('Show, 1 hidden');
+    expect(q(view, '[data-fold-show]')?.textContent).toBe('Show or hide, 1 hidden');
     await clock.wait(2_500);
     expect(q(view, '[data-fold="timeline"]')).toBeNull();
     await click(view, '[data-fold-tick="timeline"]');
@@ -125,19 +124,50 @@ describe('usage#0 Time: kinds of time left out', () => {
     await openAllSections(view.container);
     expect(q(view, '[data-time-row="idle"]')).toBeNull();
     expect(q(view, '[data-time-row="none"]')).toBeNull();
-    const shares = [...view.container.querySelectorAll('.tm-p')].map(each =>
+    const shares = [...view.container.querySelectorAll('[data-time-row] .tm-p')].map(each =>
       Number.parseInt(each.textContent ?? '', 10),
     );
     expect(shares.reduce((sum, share) => sum + share, 0)).toBe(100);
     await view.unmount();
   });
 
+  it('is ONE list: the tick is in the row, and a kind left out sits at the end, dimmed, with its time and no share', async () => {
+    const { view } = await open(sleepy);
+    await openAllSections(view.container);
+    expect(q(view, '[data-time-kinds]')).toBeNull();
+    const ticks = [...view.container.querySelectorAll('[data-time-where] [data-time-kind]')] as HTMLInputElement[];
+    expect(ticks.map(each => each.checked)).toEqual([true, true, true, true, true, false, false]);
+    const items = [...view.container.querySelectorAll('[data-time-where] > li')];
+    expect(items.at(-2)?.getAttribute('data-left-out')).toBe('idle');
+    expect(items.at(-1)?.getAttribute('data-left-out')).toBe('none');
+    const idle = q(view, '[data-left-out="idle"]') as HTMLElement;
+    expect(idle.textContent).toContain('36 h');
+    expect(idle.querySelector('.tm-p')?.textContent).toBe('');
+    expect(idle.querySelector('.tm-track')).toBeNull();
+    await view.unmount();
+  });
+
+  it('draws idle and nothing recorded hollow (an outline), and the others filled', async () => {
+    const { view } = await open(sleepy);
+    await openAllSections(view.container);
+    expect(q(view, '[data-left-out="idle"] .tm-sw')?.hasAttribute('data-hollow')).toBe(true);
+    expect(q(view, '[data-left-out="none"] .tm-sw')?.hasAttribute('data-hollow')).toBe(true);
+    expect(q(view, '[data-time-row="model"] .tm-sw')?.hasAttribute('data-hollow')).toBe(false);
+    await click(view, '[data-time-kind="idle"]');
+    expect(q(view, '[data-time-row="idle"] .tm-fill')?.hasAttribute('data-hollow')).toBe(true);
+    await view.unmount();
+  });
+
+  it('says what is counted on the closed Timeline, in the same words as the sentence over the page', async () => {
+    const { view } = await open(sleepy);
+    expect(q(view, '[data-fold="timeline"] [data-fold-summary]')?.textContent).toMatch(
+      /^2 h 5 min counted, 14 stretches$/u,
+    );
+    await view.unmount();
+  });
+
   it('draws a left-out kind dimmed on the timeline', async () => {
-    const analysis = sleepy();
-    const { view } = await open(() => ({
-      ...analysis,
-      main: [{ kind: 'idle', waiting: true, from: 0, to: 60_000 }, ...analysis.main.slice(1)],
-    }));
+    const { view } = await open(sleepy);
     await openAllSections(view.container);
     const bars = [...view.container.querySelectorAll('[data-tl-bar]')];
     expect(bars.some(bar => bar.hasAttribute('data-dim'))).toBe(true);
@@ -158,12 +188,12 @@ describe('usage#0 Time: kinds of time left out', () => {
     await view.unmount();
   });
 
-  it('says a failed command in words on the closed line, in the problem colour', async () => {
+  it('says a failed command at the end of the plain closed line: a failed command is a normal day, not a problem', async () => {
     const { view } = await open();
     const line = q(view, '[data-fold="where"] [data-fold-summary]');
-    expect(line?.getAttribute('data-tone')).toBe('problem');
-    expect(line?.textContent).toContain('Problem:');
-    expect(line?.textContent).toContain('1 failed');
+    expect(line?.getAttribute('data-tone')).toBeNull();
+    expect(line?.textContent).not.toContain('Problem');
+    expect(line?.textContent).toMatch(/, 1 failed$/u);
     await view.unmount();
   });
 });

@@ -113,19 +113,19 @@ describe('FoldControls', () => {
 
   it('hides a section through its tick, says how many are hidden, and remembers it', async () => {
     view = await mount(<Page />);
-    expect(q('[data-fold-show]')?.textContent).toBe('Show');
+    expect(q('[data-fold-show]')?.textContent).toBe('Show or hide');
     await click('[data-fold-show]');
     expect(q('[data-fold-show]')?.getAttribute('aria-expanded')).toBe('true');
     await click('[data-fold-tick="second"]');
     expect(q('[data-fold="second"]')).toBeNull();
-    expect(q('[data-fold-show]')?.textContent).toBe('Show, 1 hidden');
+    expect(q('[data-fold-show]')?.textContent).toBe('Show or hide, 1 hidden');
     // A hidden section is still in the menu, unticked, so it can come back.
     expect((q('[data-fold-tick="second"]') as HTMLInputElement).checked).toBe(false);
     await view.unmount();
     forgetFoldStores();
     view = await mount(<Page />);
     expect(q('[data-fold="second"]')).toBeNull();
-    expect(q('[data-fold-show]')?.textContent).toBe('Show, 1 hidden');
+    expect(q('[data-fold-show]')?.textContent).toBe('Show or hide, 1 hidden');
   });
 
   it('says so when everything is hidden and offers to show all', async () => {

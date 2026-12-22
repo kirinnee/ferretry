@@ -77,8 +77,8 @@ describe('fold memory', () => {
   });
 
   it('words the Show button with how many are hidden', () => {
-    expect(showButtonWords(0)).toBe('Show');
-    expect(showButtonWords(2)).toBe('Show, 2 hidden');
+    expect(showButtonWords(0)).toBe('Show or hide');
+    expect(showButtonWords(2)).toBe('Show or hide, 2 hidden');
   });
 
   it('knows a page whose every section is hidden, and that an empty page is not', () => {

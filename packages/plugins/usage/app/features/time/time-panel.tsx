@@ -20,7 +20,7 @@ import {
 } from '@ferretry/app/ui';
 import { useFerretWorkspace } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CallRow, TimeAnalysis, TimeSpan, TimeTurn } from '../../../contract/index.ts';
+import type { CallRow, TimeAnalysis, TimeKind, TimeSpan, TimeTurn } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
 import { useContextPanelVisible } from '../context/use-context.ts';
@@ -28,8 +28,14 @@ import { usdText } from '../context/format.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { CallsView } from './calls-view.tsx';
 import { PackView } from './pack-view.tsx';
-import { KindFilter } from './kind-filter.tsx';
-import { countedMs, type LeftOut, NOTHING_LEFT_OUT, notCountedLine, START_LEFT_OUT } from './left-out.ts';
+import {
+  countedMs,
+  type LeftOut,
+  NOTHING_LEFT_OUT,
+  notCountedLine,
+  START_LEFT_OUT,
+  withKindLeftOut,
+} from './left-out.ts';
 import { DearestTurns, LongestWaits } from './time-lists.tsx';
 import {
   costAxisLength,
@@ -38,6 +44,7 @@ import {
   dearestTurns,
   backgroundFailures,
   durationHeadline,
+  leftOutRows,
   spanKey,
   timeRows,
   timelineSummary,
@@ -51,7 +58,7 @@ import { useTimeAnalysis, useWindowRead } from './use-time.ts';
 import { WhereItWent } from './where-it-went.tsx';
 
 /** The page's folding memory: one per view of Time, on this device (never per ferret). */
-export const TIME_FOLD_PAGE = 'usage-time';
+const TIME_FOLD_PAGE = 'usage-time';
 
 const UNITS = [
   { value: 'time', label: 'Duration' },
@@ -322,23 +329,30 @@ export function TimePanel({
             className="mt-4 border-t border-border"
             id="where"
             summary={`${whereSummary(rows, notCounted !== undefined)}${failed > 0 ? `, ${String(failed)} failed` : ''}`}
-            summaryTone={failed > 0 ? 'problem' : undefined}
             title="Where it went"
           >
-            {unit === 'time' ? <KindFilter analysis={analysis} leftOut={leftOut} onChange={setLeftOut} /> : null}
             <WhereItWent
               elsewhere={elsewhere}
               chosen={chosen}
               onChoose={setChosen}
               rows={rows}
               spell={unit === 'time' ? formatDuration : usdText}
+              {...(unit === 'time'
+                ? {
+                    ticks: {
+                      left: leftOutRows(analysis, leftOut),
+                      onKind: (key: string, counted: boolean) =>
+                        setLeftOut(withKindLeftOut(leftOut, key as TimeKind, !counted)),
+                    },
+                  }
+                : {})}
               total={unit === 'time' ? countedMs(analysis, leftOutNow) : analysis.cost.usdMicros}
             />
           </Fold>
           <Fold
             className="mt-2 border-t border-border"
             id="timeline"
-            summary={timelineSummary(analysis, unit)}
+            summary={timelineSummary(analysis, unit, leftOutNow)}
             title="Timeline"
           >
             <div ref={chart}>

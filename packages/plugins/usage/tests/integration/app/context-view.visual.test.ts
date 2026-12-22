@@ -9,6 +9,8 @@ describe('Context view (phone)', () => {
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
       await run.goto('/?scene=pack&theme=studio-light');
       await page.waitForSelector('[data-context-panel] .ctx-kpis, [data-context-panel] .ctx-cap');
+      // Every section starts closed: a person opens them with the page's one "Open all".
+      await page.locator('[data-fold-open-all]').click();
       await settled(page);
       const outside = () =>
         page.evaluate(() => {

@@ -204,7 +204,7 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     expect(q(page, '[data-fold="split-model"]')).toBeNull();
     await page.wait(OVERVIEW_REFRESH_MS + 500);
     expect(q(page, '[data-fold="split-model"]')).toBeNull();
-    expect(q(page, '[data-fold-show]')?.textContent).toBe('Show, 1 hidden');
+    expect(q(page, '[data-fold-show]')?.textContent).toBe('Show or hide, 1 hidden');
     await page.view.unmount();
   });
 });
