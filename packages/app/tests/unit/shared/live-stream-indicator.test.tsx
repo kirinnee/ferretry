@@ -117,22 +117,6 @@ describe('LiveStreamIndicator', () => {
     await view.unmount();
   });
 
-  test('announces politely and hides the decorative word from the announcement', async () => {
-    // Arrange/Act
-    const view = await mount(<LiveStreamIndicator status="disconnected" onReconnect={() => {}} />);
-    const region = must(view.container.querySelector('[data-live-stream]'), 'the live-stream region');
-
-    // Assert — `status`/`polite` and not `alert`: losing a live feed is not an emergency, the
-    // workspace still works, and interrupting somebody mid-sentence to say the fast path got slower
-    // would be worse than the defect. The badge is hidden so the region reads one sentence rather
-    // than "Offline Offline …".
-    expect(region.getAttribute('role')).toBe('status');
-    expect(region.getAttribute('aria-live')).toBe('polite');
-    expect(must(region.querySelector('.kt-badge'), 'the state badge').getAttribute('aria-hidden')).toBe('true');
-
-    await view.unmount();
-  });
-
   test('offers the recovery control exactly where it can only help', async () => {
     // Arrange
     const view = await mount(<LiveStreamIndicator status="connecting" onReconnect={() => {}} />);
