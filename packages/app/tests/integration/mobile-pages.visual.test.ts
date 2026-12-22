@@ -20,7 +20,8 @@ import type { Browser } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene } from '../support/browser/index.ts';
 
-setDefaultTimeout(60_000);
+// The twelve cases overlap, so each spans the whole load (17-21 s on a server): a slow runner needs room.
+setDefaultTimeout(120_000);
 
 const scene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 
@@ -63,6 +64,7 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
   });
   const tab = await context.newPage();
   tab.setDefaultTimeout(20_000);
+  tab.setDefaultNavigationTimeout(45_000);
   const problems = watchPageProblems(tab);
   const joiner = path.includes('?') ? '&' : '?';
   await tab.goto(`${origin}${path}${joiner}theme=studio-${theme}`);
@@ -72,7 +74,7 @@ const open = async (width: number, theme: 'light' | 'dark', path: string, ready:
     throw new Error(`${path} did not draw ${ready}: ${String(error)}\n${problems.join('\n')}`);
   }
   // Lazily loaded views and the first reads settle.
-  await settled(tab);
+  await settled(tab, { within: 30_000 });
   return { tab, problems, close: async () => await context.close() };
 };
 

@@ -180,40 +180,55 @@ it.concurrent('a frozen frame is withheld when the field becomes a password exac
 
 // Blocking: a few random rounds (the deterministic test above is the proof). FY_TEST_FULL=1: the full 50 (nightly).
 const ROUNDS = process.env.FY_TEST_FULL === '1' ? 50 : 3;
+// The two random-round tests share the worker's ONE Chrome context, and the capture withholds frames for the WHOLE context (a page opened, closed or
+// resized by one case moves the other's frames), so one case could hide the very frame that would leak in the other. They run one after the other
+// (the first holds the turn); both still overlap the deterministic test above, which has its own browser context.
+let roundsTurn: Promise<unknown> = Promise.resolve();
+const oneAtATime = async <T>(run: () => Promise<T>): Promise<T> => {
+  const turn = roundsTurn.then(run, run);
+  roundsTurn = turn.catch(() => undefined);
+  return await turn;
+};
 for (const trigger of ['resize', 'join'] as const) {
-  it.concurrent(`a field that becomes a password during ${trigger} is never streamed unmasked (${ROUNDS} rounds)`, async () => {
-    let leaks = 0;
-    let observed = 0;
-    for (let round = 0; round < ROUNDS && leaks === 0; round++) {
-      // A query of its own: the two tests run at once, and `open` brings the page whose address ends this way to the front.
-      const id = await open(`/flip?${trigger}`);
-      const frames: string[] = [];
-      const viewer = (v: { dataBase64: string }) => frames.push(v.dataBase64);
-      await client.startScreencast(id, { width: 800, height: 600 }, viewer);
-      await Bun.sleep(550 + (round % 5) * 60);
-      // One resize and one more viewer, around the flip (700 ms after load): each restarts the cast, so Chrome emits a
-      // frame inside the frozen branch's scan->screenshot window. (Base: only the resize restarts; PR: both do.)
-      const second = (v: { dataBase64: string }) => frames.push(v.dataBase64);
-      if (trigger === 'join') await client.startScreencast(id, { width: 800, height: 600 }, second);
-      else await client.resize(id, { width: 790 - (round % 5), height: 590 });
-      // Wait for what must be judged: a frame drawn after the flip (white page), then everything the worker may still send of it.
-      await waitFor(async () => {
-        for (const f of frames) if ((await readFlip(f)).white) return true;
-        return false;
-      }, 'a frame drawn after the flip');
-      // A real wait on purpose: the worker confirms a sharp frame 1 s later and reconciles after 2 s (sharp-settle.ts), so a cast
-      // that is quiet for a moment is not done, and a late unmasked frame is the leak this test is for.
-      await Bun.sleep(2_500);
-      await client.stopScreencast(id, second);
-      for (const f of frames) if (await unmaskedAfterFlip(f)) leaks++;
-      await client.stopScreencast(id, viewer);
-      await client.closePage(id);
-      expect(frames.length).toBeGreaterThan(0);
-      observed++;
-      frames.length = 0;
-      if (observed % 10 === 0 || leaks > 0) console.info(`${trigger}: ${observed} rounds, ${leaks} unsafe frames`);
-    }
-    expect(leaks).toBe(0);
-    expect(observed).toBe(ROUNDS);
-  }, 300_000);
+  // 600 s: the nightly 50 rounds of the case that waits for its turn need about 340 s.
+  it.concurrent(
+    `a field that becomes a password during ${trigger} is never streamed unmasked (${ROUNDS} rounds)`,
+    async () =>
+      await oneAtATime(async () => {
+        let leaks = 0;
+        let observed = 0;
+        for (let round = 0; round < ROUNDS && leaks === 0; round++) {
+          // A query of its own: the two tests run at once, and `open` brings the page whose address ends this way to the front.
+          const id = await open(`/flip?${trigger}`);
+          const frames: string[] = [];
+          const viewer = (v: { dataBase64: string }) => frames.push(v.dataBase64);
+          await client.startScreencast(id, { width: 800, height: 600 }, viewer);
+          await Bun.sleep(550 + (round % 5) * 60);
+          // One resize and one more viewer, around the flip (700 ms after load): each restarts the cast, so Chrome emits a
+          // frame inside the frozen branch's scan->screenshot window. (Base: only the resize restarts; PR: both do.)
+          const second = (v: { dataBase64: string }) => frames.push(v.dataBase64);
+          if (trigger === 'join') await client.startScreencast(id, { width: 800, height: 600 }, second);
+          else await client.resize(id, { width: 790 - (round % 5), height: 590 });
+          // Wait for what must be judged: a frame drawn after the flip (white page), then everything the worker may still send of it.
+          await waitFor(async () => {
+            for (const f of frames) if ((await readFlip(f)).white) return true;
+            return false;
+          }, 'a frame drawn after the flip');
+          // A real wait on purpose: the worker confirms a sharp frame 1 s later and reconciles after 2 s (sharp-settle.ts), so a cast
+          // that is quiet for a moment is not done, and a late unmasked frame is the leak this test is for.
+          await Bun.sleep(2_500);
+          await client.stopScreencast(id, second);
+          for (const f of frames) if (await unmaskedAfterFlip(f)) leaks++;
+          await client.stopScreencast(id, viewer);
+          await client.closePage(id);
+          expect(frames.length).toBeGreaterThan(0);
+          observed++;
+          frames.length = 0;
+          if (observed % 10 === 0 || leaks > 0) console.info(`${trigger}: ${observed} rounds, ${leaks} unsafe frames`);
+        }
+        expect(leaks).toBe(0);
+        expect(observed).toBe(ROUNDS);
+      }),
+    600_000,
+  );
 }
