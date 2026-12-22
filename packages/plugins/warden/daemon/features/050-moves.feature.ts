@@ -130,22 +130,19 @@ function register({
     blockingJobs: async () => [],
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
-      if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
-      const move = ferrets.move.bind(ferrets);
-      const moved = await gated(
-        late.outage,
-        async () =>
-          await move(sessionId as FerretId, request.agent, {
-            origin: WARDEN_SWEEP_ORIGIN,
-            actor: 'warden',
-            movedBy: 'warden',
-            note: request.note,
-            expectedAgent: request.from,
-            // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
-            model: request.keep.model,
-            keep: request.keep,
-          }),
-      );
+      const moved = await gated(late.outage, async () => {
+        if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
+        return await ferrets.move(sessionId as FerretId, request.agent, {
+          origin: WARDEN_SWEEP_ORIGIN,
+          actor: 'warden',
+          movedBy: 'warden',
+          note: request.note,
+          expectedAgent: request.from,
+          // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
+          model: request.keep.model,
+          keep: request.keep,
+        });
+      });
       if (!moved.ok) throw new MovePreflightRefusal(moved.error);
     },
     // The same guarded resume every Warden act makes (`remedies.resume`: it refuses where today's authorizeResume does).
