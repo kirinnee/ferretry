@@ -76,7 +76,6 @@ wait	packages/plugins/accounts/tests/unit/app/waiting-actions-spinner.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/agenda-screens.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/features/places-page.test.tsx
 wait	packages/plugins/agenda/tests/unit/app/topic/topic-live.test.tsx
-wait	packages/plugins/board/tests/unit/app/project-hooks.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/browser-panel-instance-tabs.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/unified-browser-surface.test.tsx
 wait	packages/plugins/browsers/tests/unit/app/browser/use-settled-busy.test.tsx
@@ -196,8 +195,6 @@ wait	packages/plugins/mcp/tests/unit/app/servers-settings.test.tsx
 wait	packages/plugins/mcp/tests/unit/app/sign-in-section.test.tsx
 wait	packages/plugins/mcp/tests/unit/app/sign-in-sheet.test.tsx
 process	packages/plugins/mcp/tests/unit/catalog/repo.test.ts
-wait	packages/plugins/onboarding/tests/unit/app/agents-page.test.tsx
-wait	packages/plugins/onboarding/tests/unit/app/setup-flow.test.tsx
 server	packages/plugins/proxies/tests/unit/daemon/forwarder-host.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/forwarder.test.ts
 server	packages/plugins/proxies/tests/unit/daemon/upstream.test.ts
