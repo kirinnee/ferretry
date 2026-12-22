@@ -51,7 +51,7 @@ const needAnswer: { current: unknown } = { current: { ask: 'A1', repeat: false }
 
 /** A client that answers each route from the daemon's real service, so the verbs are checked against real answers. */
 function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = '/work/ferretry') {
-  const { service, installs } = world();
+  const { service, installs, packages } = world();
   const out: string[] = [];
   const err: string[] = [];
   const calls: { route: string; init: unknown }[] = [];
@@ -99,7 +99,7 @@ function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = 
   const verbs = buildToolVerbs(client, io, folder, () => pwd ?? undefined);
   const run = async (verb: keyof typeof verbs, args: string[], options: VerbInvocation['options'] = {}) =>
     await verbs[verb]({ args, options } as VerbInvocation);
-  return { run, out, err, calls, installs };
+  return { run, out, err, calls, installs, packages };
 }
 
 describe('fy tool add', () => {
@@ -188,6 +188,25 @@ describe('the package folder', () => {
 });
 
 describe('the other verbs', () => {
+  test('rm keeps the package until its last install, then removes the package and skill', async () => {
+    const { run, out, installs, packages } = harness();
+    await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal' });
+    await run('tool add', ['aws'], { project: 'ferretry', as: 'work' });
+    out.length = 0;
+
+    expect(await run('tool rm', ['aws', 'work'], { json: true })).toBe(0);
+    expect(JSON.parse(out.join(''))).toMatchObject({ install: 'work', packageRemoved: false });
+    expect(Object.keys(installs.files.get(ID_A)?.tools.aws?.installs ?? {})).toEqual(['personal']);
+    expect(await packages.read('aws')).toBeDefined();
+    expect(await packages.skill('aws')).toEqual(skill());
+    out.length = 0;
+
+    expect(await run('tool rm', ['aws', 'personal'])).toBe(0);
+    expect(out.join('')).toContain('so aws and its skill were removed');
+    expect(await packages.read('aws')).toBeUndefined();
+    expect(await packages.skill('aws')).toEqual([]);
+  });
+
   test('a change the writer held for the owner is said as it is, exit 0, never as done', async () => {
     const { run, out, installs } = harness();
     installs.holdNext.add(ID_A);
@@ -351,6 +370,16 @@ describe('fy tool run', () => {
 });
 
 describe('fy tool need', () => {
+  test('an ordinary need sends its exact tool and reason and prints the fresh ask id', async () => {
+    const { run, out, calls } = harness();
+    needAnswer.current = { ask: 'A7', repeat: false };
+
+    expect(await run('tool need', ['jq'], { why: 'parse JSON' })).toBe(0);
+    expect(calls).toEqual([{ route: 'POST /v1/tools/need', init: { body: { tool: 'jq', why: 'parse JSON' } } }]);
+    expect(out.join('')).toContain('Asked the owner (^A7)');
+    expect(out.join('')).toContain('fy tool run');
+  });
+
   test('a repeat says the owner is already asked, an installed tool says how to use it, --json prints the answer', async () => {
     const { run, out } = harness();
     needAnswer.current = { ask: 'A7', repeat: true };
