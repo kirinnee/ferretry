@@ -32,6 +32,8 @@ function machine(start: Provider) {
     failFile: 0,
     failStatus: 0,
     holdStatus: false,
+    /** Every status read waits until `release`: a status that never answers. */
+    hangStatus: false,
     held_: [] as (() => void)[],
     listeners: new Set<(frame: unknown) => void>(),
     /** Both change with no frame: the page is out of date. */
@@ -76,7 +78,7 @@ function machine(start: Provider) {
           throw new Error('status network down');
         }
         const provider = m.inEffect;
-        if (m.holdStatus) {
+        if (m.holdStatus || m.hangStatus) {
           m.holdStatus = false;
           await new Promise<void>(resolve => m.held_.push(resolve));
         }
@@ -201,16 +203,48 @@ describe('the row names the voice the machine said at the press, also after a fr
     expect(readProblem()).toBe('');
   });
 
-  test('while the status read of a press is out nothing is named: "Checking…"', async () => {
+  test('while the status read of a press is out nothing is named: "Checking…" (a press that finds the file already right shows it best)', async () => {
     const world = machine('elevenlabs');
     await open(world);
+    // The machine went back to the free voice and the page was not told: the press finds the file already right and writes nothing.
+    world.m.silently('kokoro');
     world.m.holdStatus = true;
     await click(radio('On this machine'));
+    expect(world.m.writes).toEqual([]);
     expect(shown()).toBe('unknown');
     expect(mounted?.container.querySelector('[data-voice-reply-checking]')).not.toBeNull();
     await interact(() => release(world));
     await settle();
     expect(shown()).toBe('kokoro');
+  });
+});
+
+describe('a status that never answers holds no press', () => {
+  test('the press on "On this machine" that LEAVES the paid voice writes at once, whatever the status read does', async () => {
+    const world = machine('elevenlabs');
+    await open(world);
+    world.m.hangStatus = true;
+    await click(radio('On this machine'));
+    expect(world.m.writes).toHaveLength(1);
+    expect(world.m.writes[0]).not.toContain('provider: elevenlabs');
+    expect(shown()).toBe('unknown');
+    world.m.hangStatus = false;
+    await interact(() => release(world));
+    await settle();
+    expect(shown()).toBe('kokoro');
+  });
+
+  test('the yes of the cost question writes at once too', async () => {
+    const world = machine('kokoro');
+    await open(world);
+    world.m.hangStatus = true;
+    await click(radio('ElevenLabs'));
+    await click(mounted?.container.querySelector('[data-voice-eleven-yes]'));
+    expect(world.m.writes).toHaveLength(1);
+    expect(world.m.writes[0]).toContain('provider: elevenlabs');
+    world.m.hangStatus = false;
+    await interact(() => release(world));
+    await settle();
   });
 });
 

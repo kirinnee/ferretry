@@ -155,7 +155,6 @@ const cleanupState = {
   loaded: true,
   waiting: null,
   readProblem: null,
-  statusProblem: null,
   save: async () => ({ kind: 'applied' as const }),
 };
 

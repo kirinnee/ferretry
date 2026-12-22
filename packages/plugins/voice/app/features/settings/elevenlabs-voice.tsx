@@ -190,10 +190,11 @@ export function useReplyVoiceSource(client: VoiceEngineClient | null): ReplyVoic
     }
   }, [client]);
 
-  // A press reads the file, then which voice is in effect: nothing is named as in use until that read has answered.
+  // A press reads the file and, beside it, which voice is in effect: nothing is named as in use until that read has answered, and a
+  // press NEVER waits for it (a status that does not answer must not hold the press that leaves the paid voice).
   const refresh = useCallback(async (): Promise<FreshRead> => {
     const read = await readAgain(READ_WORDS);
-    await readStatus();
+    void readStatus();
     return read;
   }, [readAgain, readStatus]);
 
