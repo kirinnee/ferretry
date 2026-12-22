@@ -76,21 +76,32 @@ test('a name replaced by a named pipe is looked at and listed at once, never ope
   expect(outcome).toMatchObject([{ kind: 'other' }, 'refused']);
 });
 
-test('close() during a read: the read finishes on the right folder, the folder goes only after it, and a new read refuses', async () => {
+test('close() during a read: close() ends only after every running read has ended, the read finishes on the right folder, and a new read refuses', async () => {
   const f = await folder();
-  await f.makeDirectory('d');
-  await f.writeFile('d/x', 'x');
-  // Several reads are started and close() is called in the same tick: close() must wait for them, because a number it closed
-  // meanwhile could already belong to another file.
-  const reads = Promise.all([f.identify('d/x'), f.list('d'), f.identify(''), f.list('')]);
-  const closing = f.close();
-  await expect(f.identify('d/x')).rejects.toThrow(/closed/u);
-  const [file, names, folderItself, top] = await reads;
+  const deep = Array.from({ length: 12 }, (_, i) => `d${i}`).join('/');
+  await f.makeDirectory(deep);
+  await f.writeFile(`${deep}/x`, 'x');
+  // Several slow reads (twelve steps each) are started and close() is called in the same tick. A number closed while a read
+  // still uses it could already belong to another file, so close() must wait for every one of them.
+  const order: string[] = [];
+  const track = <T>(promise: Promise<T>): Promise<T> => promise.finally(() => order.push('read'));
+  const reads = Promise.all([
+    track(f.identify(`${deep}/x`)),
+    track(f.list(deep)),
+    track(f.identify(deep)),
+    track(f.identify('')),
+    track(f.list('')),
+  ]);
+  const closing = f.close().then(() => order.push('closed'));
+  await expect(f.identify(`${deep}/x`)).rejects.toThrow(/closed/u);
+  const [file, names, directory, folderItself, top] = await reads;
   expect(file.kind).toBe('file');
   expect(names).toEqual(['x']);
+  expect(directory.kind).toBe('directory');
   expect(folderItself.kind).toBe('directory');
-  expect(top).toEqual(['d']);
+  expect(top).toEqual(['d0']);
   await closing;
+  expect(order).toEqual(['read', 'read', 'read', 'read', 'read', 'closed']);
   expect(existsSync(f.path)).toBe(false);
 });
 
