@@ -73,6 +73,7 @@ export const timeAnalysis = (patch: Partial<TimeAnalysis> = {}): TimeAnalysis =>
     ferret: FERRET,
     computedAt: new Date(START + wallMs + 60_000).toISOString(),
     status: 'read',
+    cut: [],
     startedAt: new Date(START).toISOString(),
     wallMs,
     live: false,

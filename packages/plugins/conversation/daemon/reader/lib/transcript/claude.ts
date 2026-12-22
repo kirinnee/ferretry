@@ -190,7 +190,6 @@ function claudeUsage(
   };
 }
 
-/** Pure Claude Code JSONL parser implementing the shared transcript contract. */
 export interface ClaudeParserOptions {
   /**
    * Read the end of a background command that Claude Code queues as an attachment while it is busy (`commandMode:
@@ -199,6 +198,7 @@ export interface ClaudeParserOptions {
   readonly endReports?: boolean;
 }
 
+/** Pure Claude Code JSONL parser implementing the shared transcript contract. */
 export class ClaudeTranscriptParser implements TranscriptParser {
   readonly harness = 'claude' as const;
 

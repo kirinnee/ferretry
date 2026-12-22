@@ -140,6 +140,11 @@ export function assembleTime(input: {
   const costStatus = input.cost?.status ?? 'unreadable';
   // Context keeps only its newest turns; the totals still count the rest, and the answer says so.
   const turnsCut = costFold !== undefined && costFold.totals.turns > costFold.turns.length;
+  const cut = [
+    ...(input.status === 'read' ? [] : (['time'] as const)),
+    ...(costStatus === 'read' ? [] : (['cost'] as const)),
+    ...(turnsCut ? (['turns'] as const) : []),
+  ];
   const notes = [
     input.note,
     input.cost?.note,
@@ -157,12 +162,8 @@ export function assembleTime(input: {
     v: 1,
     ferret: input.ferret,
     computedAt: input.computedAt,
-    status:
-      input.status === 'unreadable'
-        ? 'unreadable'
-        : input.status === 'read' && costStatus === 'read' && !turnsCut
-          ? 'read'
-          : 'partial',
+    status: input.status === 'unreadable' ? 'unreadable' : cut.length === 0 ? 'read' : 'partial',
+    cut,
     ...(notes.length === 0 ? {} : { note: notes.join(' ') }),
     startedAt: startedAt === undefined ? null : (new Date(startedAt).toISOString() as TimeAnalysis['startedAt']),
     wallMs: wall,

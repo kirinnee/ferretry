@@ -42,6 +42,8 @@ conversation file each time, so it works for old Claude Code and Codex ferrets t
   resume), ends at the last event before that, its end not known; a Codex command still running then moves beside.
 - **A read the limit stopped** ends at the last event it read; time it did not read is counted as no kind, and the answer says so.
 - **Turns.** Only the newest 300 turns are kept; when some were cut the answer is `partial` and says so (the totals count all).
+- **What was cut.** `cut` lists it when the answer is `partial`: `time` (the end of the timeline was not read), `cost` (Context's read stopped
+  or doubts its accounting) and `turns` (the turn list only). It is empty when the answer is `read`.
 
 ## Gaps, said out loud
 

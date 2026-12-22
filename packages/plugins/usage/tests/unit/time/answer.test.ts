@@ -149,7 +149,46 @@ describe('the answer for one ferret', () => {
     const events = new Scenario().person(0).reply(2).events;
     const answer = await rigStopped(events, 'working', T0 + 60_000).analyze(lead, {});
     expect(answer).toMatchObject({ status: 'partial', live: false, wallMs: 2_000 });
+    expect(answer.cut).toContain('time');
     expect(answer.totals.reduce((sum, row) => sum + row.ms, 0)).toBe(2_000);
+  });
+
+  test('says which part was cut: nothing when whole, only the cost when only Context’s read stopped', async () => {
+    const events = new Scenario().person(0).reply(2).events;
+    const whole = await rig(events).analyzer.analyze(lead, {});
+    expect(whole).toMatchObject({ status: 'read', cut: [] });
+    const { costs } = rig(events);
+    const real = costs.read.bind(costs);
+    const costCut = new TimeAnalyzer({
+      events: async (_ferret: string, options: { from?: number } = {}) => {
+        const from = options.from ?? 0;
+        return ok({
+          v: 1,
+          spendFromOffset: 0,
+          file: 'file-1',
+          checkpoint: 'c',
+          from,
+          end: events.length * 100,
+          size: events.length * 100,
+          events: from === 0 ? events : [],
+        } as ContextEventPage);
+      },
+      costs: {
+        read: async (...args: Parameters<typeof real>) => ({
+          ...(await real(...args)),
+          status: 'partial' as const,
+          note: 'Context stopped early.',
+        }),
+      } as never,
+      cache: new TimeFoldCache(),
+      get: async () => summary('stopped'),
+      rates: async () => CATALOG,
+      nowMs: () => T0 + 10_000_000,
+      yieldToLoop: async () => undefined,
+    });
+    const answer = await costCut.analyze(lead, {});
+    expect(answer).toMatchObject({ status: 'partial', cut: ['cost'] });
+    expect(answer.cost.why).toContain('Context stopped early.');
   });
 
   test('an unknown cost always says why: a cost read that stopped is never a bare $0.00', async () => {
@@ -171,6 +210,7 @@ describe('the answer for one ferret', () => {
     const answer = await rig(s.events).analyzer.analyze(lead, {});
     expect(answer.turnsTotal).toBeGreaterThan(answer.turns.length);
     expect(answer.status).toBe('partial');
+    expect(answer.cut).toEqual(['turns']);
     expect(answer.note).toContain('newest');
   });
 

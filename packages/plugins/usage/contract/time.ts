@@ -117,6 +117,12 @@ export const TimeAnalysisSchema = z.strictObject({
   /** `read`: every byte was read. `partial` and `unreadable` say why in `note`. */
   status: z.enum(['read', 'partial', 'unreadable']),
   note: z.string().optional(),
+  /**
+   * WHAT was cut short, when `status` is not `read` (empty when it is): `time` is the timeline (its end was not read, so the
+   * last stretch is missing), `cost` is the price (Context's read stopped or doubts its own accounting, so `cost` is a floor or
+   * unknown) and `turns` is the turn list (only the newest are listed; the time and the totals are whole).
+   */
+  cut: z.array(z.enum(['time', 'cost', 'turns'])).readonly(),
   startedAt: InstantSchema.nullable(),
   wallMs: Ms,
   /** The last span is still running: its end is `computedAt`. */
