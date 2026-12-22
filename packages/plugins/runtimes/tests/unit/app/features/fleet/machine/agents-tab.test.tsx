@@ -27,7 +27,6 @@ const FILE = 'GET /v1/config/file';
 const WRITE = 'PUT /v1/config/file';
 const LIMITS = 'limits.yaml';
 const SAVE = 'PATCH /v1/ferrets/agent-control';
-const ALL_ON = { terminals: true, browsers: true, files: true, ferretrySettings: true, pageScripts: true };
 /** The daemon's answer to one switch saved: what is in effect afterwards, and what still waits. */
 const saved = (over: Record<string, unknown> = {}, control: Record<string, boolean> = {}) => ({
   outcome: 'applied',
