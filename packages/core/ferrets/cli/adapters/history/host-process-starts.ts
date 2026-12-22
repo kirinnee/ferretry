@@ -26,15 +26,15 @@ export function psStart(text: string): number | undefined {
   return Number.isFinite(millis) && millis > 0 ? Math.floor(millis / 1000) : undefined;
 }
 
+/** The errors a read of `/proc/<pid>/stat` answers when there is no such process. Only the Linux read may mean that. */
+const NO_SUCH_PROCESS = new Set(['ENOENT', 'ESRCH']);
+
 /**
  * The host's own record of when a process started: `/proc` on Linux, `ps` elsewhere.
  *
  * The value is only ever compared with another read on the same host, so each platform's own unit is fine. `ps` is
  * named by absolute path so a minimal `PATH` can neither miss it nor be handed another.
  */
-/** The errors a read of `/proc/<pid>/stat` answers when there is no such process. Only the Linux read may mean that. */
-const NO_SUCH_PROCESS = new Set(['ENOENT', 'ESRCH']);
-
 export class HostProcessStarts implements ProcessStartSource {
   constructor(
     private readonly platform: string,

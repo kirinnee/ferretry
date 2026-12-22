@@ -462,7 +462,7 @@ describe('HostProcessStarts', () => {
       state: 'unknown',
     });
     should(await (await script('printed', 'echo something; exit 1')).probe(4242)).eql({ state: 'unknown' });
-    should(await (await script('killed', 'kill -9 $')).probe(4242)).eql({ state: 'unknown' });
+    should(await (await script('killed', 'kill -9 $$')).probe(4242)).eql({ state: 'unknown' });
     should(await (await script('other', 'exit 2')).probe(4242)).eql({ state: 'unknown' });
     should(await (await script('lstart', 'echo "Sat Sep  6 18:48:09 2026"')).probe(4242)).eql({
       state: 'running',
