@@ -13,6 +13,7 @@ import {
   SECURITY_WIDEN_REFUSED_CODE,
   SecuritySettingsPatchSchema,
   SecuritySettingsViewSchema,
+  CAPABILITIES,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type CapabilityPresentation,
@@ -65,6 +66,8 @@ const securityCallerOf = (call: CallContext): SecurityCaller => {
     hostLocal: arrivedOnHost(call.request, call.credential?.tokenClass === 'admin'),
     actor: call.actor ?? 'unknown',
     ...(claim === undefined ? {} : { claimFreshPasskey: () => claim(STEP_UP_ACTS.loosenSecurity) === true }),
+    // The right to change the security settings, asked as the caller stands NOW (the device, its grants, the daemon-wide grant).
+    mayStill: () => call.governance?.decide({ capability: CAPABILITIES.pairing, axis: 'configure' }).allowed !== false,
   };
 };
 

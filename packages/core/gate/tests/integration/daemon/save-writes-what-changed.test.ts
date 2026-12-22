@@ -34,7 +34,12 @@ const phone: CapabilityPresentation = {
   deviceGrants: DEFAULT_CAPABILITY_GRANTS,
 };
 const atMachine = { hostLocal: true, actor: 'admin-cli' };
-const remote = (claim = false) => ({ hostLocal: false, actor: 'device:phone', claimFreshPasskey: () => claim });
+const remote = (claim = false, mayStill: () => boolean = () => true) => ({
+  hostLocal: false,
+  actor: 'device:phone',
+  claimFreshPasskey: () => claim,
+  mayStill,
+});
 
 /** A held edit: a hand-written line that loosens, so it waits for the owner. */
 const WAITING_WARDEN = 'warden:\n  remote: true\n';
@@ -69,9 +74,9 @@ async function machine(text?: string) {
           ? { kind: 'damaged' }
           : { kind: 'document', settings: securitySettingsOf(current.security) };
       },
-      write: async (changed, widening) => {
+      write: async (changed, widening, mayStill) => {
         await beforeSecurityWrite?.();
-        await writer.writeSecurityChanges(changed, widening);
+        await writer.writeSecurityChanges(changed, widening, mayStill);
       },
     },
     history: historyPort,
@@ -334,6 +339,23 @@ describe('a security save writes only the fields that changed', () => {
     expect(failure).toBeInstanceOf(GateSettingMovedMeanwhile);
     expect(m.policy()?.security.idleExpiryDays).toBe(10);
     expect(m.policy()?.security.unlockValidityHours).toBe(DEFAULT_SECURITY_SETTINGS.unlockValidityHours);
+  });
+
+  test('a raise whose right is gone when the kernel judges it is refused, nothing is written', async () => {
+    const m = await machine();
+    let still = true;
+    m.onSecurityWrite(async () => {
+      still = false;
+    });
+    const failure = await m.security
+      .patch(
+        { unlockValidityHours: 12 },
+        remote(true, () => still),
+      )
+      .catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(GateSettingMovedMeanwhile);
+    expect(m.policy()?.security.unlockValidityHours).toBe(DEFAULT_SECURITY_SETTINGS.unlockValidityHours);
+    expect(m.history).toEqual([]);
   });
 
   test('the machine itself, and a fresh passkey for the unlock hours, may widen as before', async () => {

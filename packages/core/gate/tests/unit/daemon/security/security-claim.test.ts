@@ -100,6 +100,22 @@ describe('G114 G115 PATCH /v1/security takes the proof it widens on, in the queu
     expect(taken()).toBe(1);
   });
 
+  test('a raise whose right is gone by its turn is refused FIRST, and the proof is not spent', async () => {
+    const { taken, writes, routes, callAs } = setup();
+    const raise = callAs({ unlockValidityHours: 12 });
+    // The device lost the right between admission and its turn: the route's own governance now says no.
+    const call = {
+      ...raise.call,
+      governance: { governed: true, decide: () => ({ allowed: false, refusal: 'device-not-granted' }) },
+    } as unknown as CallContext;
+    expect(await refusedWith(routes['PATCH /v1/security'](call))).toBe(403);
+    expect(taken()).toBe(0);
+    expect(writes).toHaveLength(0);
+    // the same caller, right intact, still raises with its proof
+    expect(await answered(routes['PATCH /v1/security'](raise.call))).toBe(200);
+    expect(taken()).toBe(1);
+  });
+
   test('G114 G115 G131 a loosen-security proof never confirms a config loosening, judged first or not: the raise still takes it', async () => {
     const { taken, writes, routes, callAs, standingOf } = setup();
     const widen = callAs({ unlockValidityHours: 12 });

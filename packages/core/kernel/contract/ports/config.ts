@@ -365,12 +365,6 @@ export interface HeldConfig {
 }
 
 /**
- * The writer over EVERY declared config file, given to Gate alone (`kernel.configFiles`; `undefined` for every other
- * plugin). Gate's config route decides who may write and whether this act may confirm a loosening
- * (`confirmedLoosening`, after its step-up); the mechanism — atomic write, `ifMatch` conflict, last good, held
- * loosening, comment-keeping patches, raw-secret refusal — is the kernel's (today's `ConfigFilesService`).
- */
-/**
  * What {@link ConfigFilesWriter.write} takes: a ConfigEdit, whose patch may also name sections to MERGE rather than replace.
  * A top-level key named in `within` whose new value is a mapping merges into the mapping already there one level deep, in
  * the version in effect and in a waiting edit alike; with `deep: true` (only together with `within`) one level further.
@@ -384,6 +378,12 @@ export type ConfigFilesEdit =
       readonly deep?: true;
     };
 
+/**
+ * The writer over EVERY declared config file, given to Gate alone (`kernel.configFiles`; `undefined` for every other
+ * plugin). Gate's config route decides who may write and whether this act may confirm a loosening
+ * (`confirmedLoosening`, after its step-up); the mechanism — atomic write, `ifMatch` conflict, last good, held
+ * loosening, comment-keeping patches, raw-secret refusal — is the kernel's (today's `ConfigFilesService`).
+ */
 export interface ConfigFilesWriter {
   declarations(): readonly { readonly plugin: string; readonly def: ConfigFileDef<any> | ConfigCollectionDef<any> }[];
   read(target: ConfigTarget): Promise<ConfigFileRead | undefined>;

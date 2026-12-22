@@ -46,16 +46,6 @@ function applyGrantPatch(current: CapabilityGrants, patch: GrantsPatch): Capabil
   return next;
 }
 
-/** Which axes a change turns ON (today's `widenedBy`). */
-function widenedBy(current: CapabilityGrants, next: CapabilityGrants): readonly string[] {
-  const widened: string[] = [];
-  for (const name of CAPABILITY_NAMES) {
-    if (!current[name].use && next[name].use) widened.push(`${name}.use`);
-    if (!current[name].configure && next[name].configure) widened.push(`${name}.configure`);
-  }
-  return widened;
-}
-
 /** One axis a save really moves: what is written, and what the history says. */
 export interface GrantAxisChange {
   readonly capability: CapabilityName;
@@ -165,12 +155,8 @@ export class GrantService {
       );
     const evaluation = this.#evaluate(presentation);
     const next = applyGrantPatch(current, patch);
-    const widened = widenedBy(current, next);
-    if (widened.length > 0 && !evaluation.hostLocal)
-      throw new GrantError(
-        'forbidden',
-        `${widened.join(', ')} can only be turned on from the machine itself — no remote caller may. Run \`${this.deps.clientName} daemon config set ${widened[0]?.split('.')[0] ?? 'fleet'} --${widened[0]?.split('.')[1] ?? 'use'}\` on the host.`,
-      );
+    const changes = axisChanges(current, next);
+    this.#refuseRemoteTurnOn(changes, evaluation.hostLocal);
     if (evaluation.governed) {
       if (evaluation.device === null)
         throw new GrantError('forbidden', 'this device is no longer paired, so it cannot change the grants');
@@ -195,17 +181,14 @@ export class GrantService {
           'changing these grants needs a passkey confirmation from this device.',
         );
     }
-    const changes = axisChanges(current, next);
-    // THE RULE, right before the write: a caller that is not at the machine writes nothing that turns an axis on.
-    const turnsOn = changes.filter(change => change.on);
-    if (turnsOn.length > 0 && !evaluation.hostLocal)
-      throw new GrantError(
-        'forbidden',
-        `${turnsOn.map(wordOf).join(', ')} can only be turned on from the machine itself — no remote caller may.`,
-      );
+    // THE RULE again, right before the write: a caller that is not at the machine writes nothing that turns an axis on.
+    this.#refuseRemoteTurnOn(changes, evaluation.hostLocal);
     if (changes.length > 0) {
       // The yes covers ONLY the axes this save turns on, which only the machine itself reaches (the rule above).
-      await this.deps.document.write(changes, turnsOn);
+      await this.deps.document.write(
+        changes,
+        changes.filter(change => change.on),
+      );
       // AFTER the write, so a record can never claim a change that did not reach the document; it names what was really written.
       await this.deps.history.record({
         at: this.deps.clock.now() as GrantAuditEntryView['at'],
@@ -214,6 +197,16 @@ export class GrantService {
       });
     }
     return this.view({ ...presentation });
+  }
+
+  /** No caller that is not at the machine turns an axis on, with or without a step-up. */
+  #refuseRemoteTurnOn(changes: readonly GrantAxisChange[], hostLocal: boolean): void {
+    const widened = changes.filter(change => change.on).map(change => `${change.capability}.${change.axis}`);
+    if (widened.length === 0 || hostLocal) return;
+    throw new GrantError(
+      'forbidden',
+      `${widened.join(', ')} can only be turned on from the machine itself — no remote caller may. Run \`${this.deps.clientName} daemon config set ${widened[0]?.split('.')[0] ?? 'fleet'} --${widened[0]?.split('.')[1] ?? 'use'}\` on the host.`,
+    );
   }
 
   async history(limit: number): Promise<GrantAuditView> {

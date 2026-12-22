@@ -65,8 +65,9 @@ export class GateConfigWriter {
   async writeSecurityChanges(
     changed: Partial<SecuritySettings>,
     widening: readonly SecuritySettingField[],
+    mayStill?: () => boolean,
   ): Promise<void> {
-    await this.write({ security: changed }, ['security'], false, widening.map(securityLoosenedPrefix));
+    await this.write({ security: changed }, ['security'], false, widening.map(securityLoosenedPrefix), mayStill);
   }
 
   private async write(
@@ -74,6 +75,7 @@ export class GateConfigWriter {
     within: readonly string[],
     deep: boolean,
     allowed: readonly string[],
+    mayStill: () => boolean = () => true,
   ): Promise<void> {
     const writer = this.writer();
     if (writer === undefined)
@@ -89,7 +91,7 @@ export class GateConfigWriter {
           ? {}
           : {
               judge: (sentences: readonly string[]) =>
-                sentences.every(s => allowed.some(prefix => s.startsWith(prefix))),
+                mayStill() && sentences.every(s => allowed.some(prefix => s.startsWith(prefix))),
             }),
       },
     );

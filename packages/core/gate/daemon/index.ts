@@ -203,8 +203,12 @@ export default implementDaemon(manifest, {
             ? { kind: 'damaged' }
             : { kind: 'document', settings: securitySettingsOf(current.security) };
         },
-        // The member unlock is not a `/v1/security` setting: the block is written back with it unchanged.
-        write: async (changed, widening) => await writer.writeSecurityChanges(changed, widening),
+        // Only the settings a save names are written; the member unlock is never one of them.
+        write: async (changed, widening, mayStill) => {
+          // A file that has not been read is no base to change: nothing is written.
+          if (policy() === undefined) throw new GateConfigNotSaved('gate.yaml could not be read, so nothing was saved');
+          await writer.writeSecurityChanges(changed, widening, mayStill);
+        },
       },
       history: grantHistory,
       clock: { now: () => kernel.clock.now() },

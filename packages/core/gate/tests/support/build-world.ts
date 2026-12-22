@@ -3,7 +3,7 @@ import type {
   ApiRequest,
   ApiResponse,
   CallContext,
-  ConfigEdit,
+  ConfigFilesEdit,
   ConfigFileStatus,
   ConfigFilesWriter,
   ConfigTarget,
@@ -73,7 +73,7 @@ export function boot(options: FakeKernelOptions = {}) {
   const folder = new MemoryStateFolder();
   const journals = folder.port(manifest.data?.state ?? []);
   for (const [path, text] of Object.entries(options.jsonl ?? {})) folder.files.set(path, text);
-  const configWrites: { target: ConfigTarget; edit: ConfigEdit; options: unknown }[] = [];
+  const configWrites: { target: ConfigTarget; edit: ConfigFilesEdit; options: unknown }[] = [];
   const reads: string[] = [];
   const writes: string[] = [];
   const jobs = new Map<string, () => Promise<void>>();
@@ -124,7 +124,11 @@ export function boot(options: FakeKernelOptions = {}) {
         status: options.fileState ?? absent,
         ...(options.rawConfig === undefined ? {} : { written: writtenOf(options.rawConfig) }),
       }),
-      write: async (target: ConfigTarget, edit: ConfigEdit, writeOptions: unknown): Promise<ConfigWriteOutcome> => {
+      write: async (
+        target: ConfigTarget,
+        edit: ConfigFilesEdit,
+        writeOptions: unknown,
+      ): Promise<ConfigWriteOutcome> => {
         configWrites.push({ target, edit, options: writeOptions });
         if (options.applyWrites === true && typeof edit !== 'string' && live !== undefined && live !== 'throws') {
           const merged: Record<string, unknown> = { ...live };

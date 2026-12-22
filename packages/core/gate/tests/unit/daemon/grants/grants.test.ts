@@ -82,6 +82,47 @@ describe('the grants surface', () => {
     expect(svc.view(owner).capabilities.every(c => c.mayGrant)).toBe(true);
   });
 
+  test('one save at a time: the second is judged on what the first wrote, and the history names what each really changed', async () => {
+    let grants: CapabilityGrants = DEFAULT_CAPABILITY_GRANTS;
+    const history: GrantAuditEntry[] = [];
+    let release: (() => void) | undefined;
+    let writes = 0;
+    const svc = new GrantService({
+      document: {
+        read: () => grants,
+        written: () => [],
+        write: async changes => {
+          writes += 1;
+          if (writes === 1) await new Promise<void>(resolve => (release = resolve));
+          const next: Record<string, { use: boolean; configure: boolean }> = { ...grants };
+          for (const change of changes)
+            next[change.capability] = {
+              ...(next[change.capability] as { use: boolean; configure: boolean }),
+              [change.axis]: change.on,
+            };
+          grants = next as CapabilityGrants;
+        },
+      },
+      history: {
+        record: async entry => {
+          history.push(entry);
+        },
+        recent: async limit => ({ entries: history.slice(0, limit), unreadable: 0, truncated: false }),
+      },
+      clock: { now: () => '2026-11-07T12:00:00.000Z' },
+      clientName: 'fy',
+    });
+    const first = svc.patch({ terminal: { use: false } }, owner);
+    const second = svc.patch({ terminal: { use: false }, browser: { use: false } }, owner);
+    await Promise.resolve();
+    await Promise.resolve();
+    release?.();
+    await Promise.all([first, second]);
+    expect(history.map(entry => entry.changes)).toEqual([['terminal.use=off'], ['browser.use=off']]);
+    expect(grants.terminal.use).toBe(false);
+    expect(grants.browser.use).toBe(false);
+  });
+
   test('G46 G121 a remote caller can never turn a capability on, step-up or not, and the refusal names the host command', async () => {
     const off = { ...DEFAULT_CAPABILITY_GRANTS, fleet: { use: false, configure: false } };
     const { svc } = service(off);
