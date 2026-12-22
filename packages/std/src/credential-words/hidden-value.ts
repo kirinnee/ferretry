@@ -47,11 +47,24 @@ const gluedCredentialName = (name: string): boolean =>
  */
 const shownNamedSecret = (name: string, value: string): boolean =>
   looksSecretShown(name, value) ||
+  // A name that ends in a separator (`OPENAI_KEY_`) is read by its last non-empty part.
+  looksSecretShown(name.replace(/[^A-Za-z0-9]+$/u, ''), value) ||
   sealed(name, value) ||
   (value.length >= MIN_SECRET_VALUE_LENGTH && !pointsElsewhere(value) && gluedCredentialName(name));
 
-/** A reference named like a token (`$sk_live_ab`): a short token pasted behind a dollar sign is a credential, not a pointer. */
-const namesAToken = (text: string): boolean => startsLikeToken(/^\$\{?([^}\s]*)\}?$/u.exec(text)?.[1] ?? '');
+/**
+ * A reference named like a token (`$sk_live_ab`, `$Bearerghp_…`): a token pasted behind a dollar sign, with letters or
+ * not between them, is a credential, not a pointer.
+ */
+const namesAToken = (text: string): boolean => {
+  const named = /^\$\{?([^}\s]*)\}?$/u.exec(text)?.[1];
+  if (named === undefined) return false;
+  for (let at = 0; at <= named.length; at += 1) {
+    if (startsLikeToken(named.slice(at))) return true;
+    if (!/[A-Za-z]/u.test(named.charAt(at))) return false;
+  }
+  return false;
+};
 
 /** Whether the write rule refuses `value` as the value of a field called `name`; the PARSED value is judged, never its JSON text. */
 export const refusedUnder = (name: string, value: unknown): boolean =>
