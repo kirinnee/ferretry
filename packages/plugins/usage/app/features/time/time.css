@@ -363,3 +363,83 @@
     display: block;
   }
 }
+
+/* THE CALLS VIEW: a row is the group, its time and, when the meter answers, CPU and memory (labelled under it on a phone). */
+.tm-check {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-height: 44px;
+}
+.tm-call {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  gap: 0 var(--gap-md);
+  padding: var(--gap-xs) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tm-call:hover {
+  background: var(--surface-2);
+}
+.tm-call .tm-n[data-label] {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  min-height: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.tm-call .tm-n[data-label]:empty {
+  display: none;
+}
+.tm-call .tm-n[data-label]::before {
+  content: attr(data-label);
+}
+@container (min-width: 560px) {
+  .tm-call {
+    grid-template-columns: minmax(0, 1fr) 6rem 10rem 10rem;
+  }
+  [data-meter='off'] .tm-call {
+    grid-template-columns: minmax(0, 1fr) 6rem;
+  }
+  .tm-call .tm-n[data-label] {
+    grid-column: auto;
+    display: block;
+    color: inherit;
+    font-size: inherit;
+    text-align: right;
+  }
+  .tm-call .tm-n[data-label]::before {
+    content: none;
+  }
+}
+.tm-call-head {
+  display: none;
+}
+@container (min-width: 560px) {
+  .tm-call-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 6rem 10rem 10rem;
+    gap: 0 var(--gap-md);
+    padding: var(--gap-xs) 0;
+    font-size: var(--label-size);
+    font-weight: var(--label-weight);
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+    color: var(--chrome-fg);
+  }
+  .tm-call-head span:not(:first-child) {
+    text-align: right;
+  }
+}
+.tm-failed-in {
+  color: var(--err);
+}

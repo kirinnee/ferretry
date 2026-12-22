@@ -7,13 +7,15 @@
  * Every state has a sentence: reading, partial, unreadable, no events yet, refused. Nothing is drawn for a number that is not known.
  */
 import { DataViewSwitch, isWhole, SegmentedChoice, type TimelineWindow, windowOnBar } from '@ferretry/app/ui';
+import { useFerretWorkspace } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TimeAnalysis, TimeSpan, TimeTurn } from '../../../contract/index.ts';
+import type { CallRow, TimeAnalysis, TimeSpan, TimeTurn } from '../../../contract/index.ts';
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import type { UsageClient } from '../../shell.ts';
 import { useContextPanelVisible } from '../context/use-context.ts';
 import { usdText } from '../context/format.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
+import { CallsView } from './calls-view.tsx';
 import { PackView } from './pack-view.tsx';
 import { Section } from './time-section.tsx';
 import { DearestTurns, LongestWaits } from './time-lists.tsx';
@@ -40,7 +42,10 @@ const UNITS = [
 const SCOPES = [
   { value: 'self', label: 'This ferret' },
   { value: 'pack', label: 'Pack' },
+  { value: 'calls', label: 'Calls' },
 ] as const;
+
+type Scope = (typeof SCOPES)[number]['value'];
 
 /** The sentence a state that has no picture says. */
 function stateSentence(analysis: TimeAnalysis): string | undefined {
@@ -61,7 +66,7 @@ export function TimePanel({
   /** How often a ferret is read again; a suite shortens it. */
   readonly pollMs?: number;
 }) {
-  const [scope, setScope] = useState<'self' | 'pack'>('self');
+  const [scope, setScope] = useState<Scope>('self');
   // A ferret of the pack whose own Time was opened from a lane's name; the pack stays the subject's.
   const [focus, setFocus] = useState<{ readonly ferret: string; readonly name: string } | undefined>(undefined);
   const [helpers, setHelpers] = useState(0);
@@ -82,7 +87,7 @@ export function TimePanel({
   useEffect(() => {
     if (subjectHelpers !== undefined) setHelpers(subjectHelpers);
   }, [subjectHelpers]);
-  const choosePack = (next: 'self' | 'pack'): void => {
+  const choosePack = (next: Scope): void => {
     setFocus(undefined);
     setScope(next);
   };
@@ -131,6 +136,17 @@ export function TimePanel({
     chart.current?.scrollIntoView?.({ block: 'center' });
   };
   const showSpan = (span: TimeSpan): void => show(spanKey(span), span.from, span.to, 1_000);
+  // A call tapped in Calls: back to "This ferret", in Duration, zoomed to it.
+  const showCall = (row: CallRow): void => {
+    setScope('self');
+    setUnit('time');
+    setChosen(null);
+    const next = windowOnBar({ from: row.from, to: row.to }, wall, 1_000);
+    setWindows(previous => ({ ...previous, time: isWhole(next, wall) ? null : next }));
+    setReveal(previous => ({ key: `call:${String(row.offset)}`, n: (previous?.n ?? 0) + 1 }));
+  };
+  const workspace = useFerretWorkspace();
+  const openContext = workspace?.shows('context') === true ? () => workspace.showPanel('context') : undefined;
   const showTurn = (turn: TimeTurn): void => {
     const dearest = analysis?.turns.filter(t => (t.usdMicros ?? 0) > 0) ?? [];
     const before = dearest.slice(0, dearest.indexOf(turn)).reduce((sum, t) => sum + (t.usdMicros ?? 0), 0);
@@ -147,9 +163,16 @@ export function TimePanel({
 
   return (
     <div className="tm" data-time-panel="" ref={ref}>
-      {helpers > 0 ? (
+      {subject !== undefined ? (
         <div className="tm-vt">
-          <SegmentedChoice label="Scope" layout="fit" onChange={choosePack} options={SCOPES} size="sm" value={scope} />
+          <SegmentedChoice
+            label="Scope"
+            layout="fit"
+            onChange={choosePack}
+            options={helpers > 0 ? SCOPES : SCOPES.filter(option => option.value !== 'pack')}
+            size="sm"
+            value={scope}
+          />
           {focus === undefined ? null : (
             <span className="tm-mut" data-time-focus="">
               Time of {focus.name}.{' '}
@@ -160,29 +183,40 @@ export function TimePanel({
           )}
         </div>
       ) : null}
-      <div className="tm-vt">
-        {/* Token cost of a pack is one picture: Cool changes nothing there, so the choice is not offered. */}
-        {scope === 'pack' && unit === 'cost' ? null : (
-          <span className="tm-view">
-            <DataViewSwitch />
-          </span>
-        )}
-        <SegmentedChoice
-          label="What to show"
-          layout="fit"
-          onChange={changeUnit}
-          options={UNITS}
-          size="sm"
-          value={unit}
+      {scope === 'calls' ? null : (
+        <div className="tm-vt">
+          {/* Token cost of a pack is one picture: Cool changes nothing there, so the choice is not offered. */}
+          {scope === 'pack' && unit === 'cost' ? null : (
+            <span className="tm-view">
+              <DataViewSwitch />
+            </span>
+          )}
+          <SegmentedChoice
+            label="What to show"
+            layout="fit"
+            onChange={changeUnit}
+            options={UNITS}
+            size="sm"
+            value={unit}
+          />
+          {scope === 'self' && busy && analysis !== undefined ? <span className="tm-mut">reading…</span> : null}
+          {scope === 'self' && read.kind === 'ready' && read.since !== undefined ? (
+            <span className="tm-mut" data-time-stale="">
+              Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
+            </span>
+          ) : null}
+        </div>
+      )}
+      {scope === 'calls' && subject !== undefined ? (
+        <CallsView
+          client={client}
+          onShow={showCall}
+          shown={shown}
+          subject={subject}
+          {...(openContext === undefined ? {} : { openContext })}
+          {...(pollMs === undefined ? {} : { pollMs })}
         />
-        {scope === 'self' && busy && analysis !== undefined ? <span className="tm-mut">reading…</span> : null}
-        {scope === 'self' && read.kind === 'ready' && read.since !== undefined ? (
-          <span className="tm-mut" data-time-stale="">
-            Not updated since {clockText(read.since, zone, { seconds: false, day: false })}
-          </span>
-        ) : null}
-      </div>
-      {scope === 'pack' && subject !== undefined ? (
+      ) : scope === 'pack' && subject !== undefined ? (
         <PackView
           client={client}
           open={openFerret}

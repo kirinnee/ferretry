@@ -95,3 +95,30 @@ of them.
   with a sentence when it is a floor.
 - **Handoffs** are only what Ferrets knows: a helper was started by its parent at its creation, and reported back when it said
   `signal done` (`finishedAt`). No message text, and no guess at what was in a message.
+
+## Calls
+
+`GET /v1/ferrets/:ferretId/time/calls` (contract `usage/contract/time-calls.ts`): which single calls and which tools of one
+ferret were slow or heavy. The row, the reach (a ferret reads its own lineage only) and the read limits are Time's. **The
+caller's reach is checked before the call meter is asked**: the meter's port does not check who asks.
+
+- **A call is a run**, by the rule Command cost uses (`command-agree.test.ts` holds the two folds to it): a command left running is
+  ONE run however many handles it holds, from its call to the first report that it ended (its whole run, never only the call that
+  started it); asking it for more output is no run; a call that only asks a person is none. A run whose end nobody recorded is
+  counted (`endUnknown`) and never timed. A tool's group word is Command cost's.
+- **One pass, bounded, in Time's own fold.** It keeps the 50 slowest runs that worked and the 50 slowest that only waited (a sleep,
+  watching CI, waiting for a ferret: `waiting`, Time's own kinds), the 1,000 longest SHELL runs, and per tool (at most 120) a time
+  histogram. About 117 bytes a kept record: ~170 KB a ferret at the most; counted in the fold cache's own estimate.
+- **Typical (median) time** comes from fixed buckets, each 1.2 times as wide as the one below, answered by the bucket's middle: the
+  error is under 10% (9.1% at most), and never above the slowest.
+- **CPU and memory** come from the call meter (`docs/call-meter.md`), joined by (ferret, transcript file, byte offset), and mean
+  **at least**. They exist only for shell commands, so the heaviest list and a tool's numbers read the 1,000 longest shell runs: the
+  top 25 by CPU and the top 25 by memory (not taken from the slowest, so a short heavy build is not lost behind long sleeps); a
+  tool's CPU is added up and its peak is the largest over those runs; `runsLeftOut` says how many of its timed runs were not among
+  them. A call with no reading says why (`why`); a missing number is `null`, never 0. On a daemon without the meter (macOS) or
+  while it fails, `meter.state` is `off` with the sentence and every reading is null. Codex's commands have no rows
+  (`docs/call-meter.md`).
+- **Never carried**: a command line, an argument, a path, tokens or dollars (Context's tool table has those). A call is its tool's
+  name as Time's spans already carry it, a group word, offsets, a failed flag and the meter's numbers.
+- **Gaps**: runs still open are not listed; a fold cut by a limit says `partial`; a call that began before the meter followed the
+  ferret has no row; the meter's rows are written every 10 s, so a call that just ended has no number yet.
