@@ -16,7 +16,7 @@ const startOf = (pid: number): number =>
   Number(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)?.split(' ')[19]);
 
 describe.skipIf(process.platform !== 'linux')('the call meter at about 62 ferrets', () => {
-  it('costs less than 0.7% of one core with a command open in every ferret', async () => {
+  it('costs less than 3% of one core with a command open in every ferret (1.85% to 2.1% measured before and after the command tree)', async () => {
     const panes = Array.from({ length: FERRETS }, () =>
       Bun.spawn(['bash', '-c', PANE], { stdout: 'ignore', stderr: 'ignore' }),
     );

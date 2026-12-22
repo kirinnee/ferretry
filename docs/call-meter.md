@@ -113,14 +113,19 @@ an edge can be about a second late. The pane's root process is the agent (`proce
   (`ssh`, `aws`): their CPU cannot be seen here. A command that ran one of these words has `away: true`, and a page must say "built
   elsewhere, not measured" beside it and never show its small CPU as the whole truth. Matching such a build to its caller by time alone is
   NOT done.
-- **Size.** The tree is one text column per row (`direnv>bash>bun,<cpu ms>,<seen ms>,<bytes or ->`, stacks joined by `;`): about 40 bytes a stack.
+- **Size.** The tree is one text column per row (`direnv>bash>bun,<cpu ms>,<seen ms>,<bytes or ->`, stacks joined by `;`): about 40 bytes a stack, at most 20 stacks (about 900 bytes) a row.
+- **Cost.** Measured on a test server with 62 panes of 20 processes and a command open in every one (`tests/realworld/daemon/call-meter-cost.test.ts`): about 670 µs of CPU a look before and after the tree (2.03% and 2.07% of one core, three alternating runs each, spread about ±10%); a real day looks at a fraction of those ferrets.
 
 ## Never read
 
 A command line, a path, an environment, a file descriptor or the call's text, and no process name is KEPT: the look opens `stat`,
 `statm`, `task/*/children` and `/proc/uptime` and nothing else. The name inside `stat` is read in `parseStat` only to be turned into one
 word of the closed list (or `other`) and dropped there: it is not stored, logged, thrown, sent to the main thread or shown, and no test
-reads a real one. What leaves the reader is a word of that list, never the name. The main thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one word: how its command is found (`stamped`, `codex`, `script`), chosen from the tool's name, which is compared with a closed list and dropped, and, from Claude, the one time `startedAt`. The call's text is never read. A row is numbers and one word; the file is owner-only (`0600`).
+reads a real one. What leaves the reader is a word of that list, never the name.
+
+**To check it:** the name is touched in one function, `parseStat` in `daemon/lib/call-meter/proc.ts`, and one lookup, `wordOf` beside it; `Stat`
+has no field that could hold it (a unit test pins the key list); `CALL_WORDS` in `contract/call-meter.ts` is the whole list. `proc-reads.ts` opens
+the same four files as before (`rg -n "read\(" daemon/adapters/call-meter/proc-reads.ts`). Nothing else under `call-meter/` receives a string from `/proc`. The main thread copies **only** the ferret, the call's id, its place in the transcript, two instants and one word: how its command is found (`stamped`, `codex`, `script`), chosen from the tool's name, which is compared with a closed list and dropped, and, from Claude, the one time `startedAt`. The call's text is never read. A row is numbers and one word; the file is owner-only (`0600`).
 
 ## Limits
 
