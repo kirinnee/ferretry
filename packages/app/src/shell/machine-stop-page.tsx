@@ -15,7 +15,7 @@ import './machine-stop-page.css';
  * reads it once, from the focus: the page adds no live region of its own), and a reference line is for a person helping.
  */
 /** The stops that are nobody's trouble (a first visit, a reload or an update away): a calm ferret, not a worried one. */
-const RESTS: ReadonlySet<StopFacts['kind']> = new Set(['not-paired', 'needs-reload', 'needs-update']);
+const RESTS: ReadonlySet<StopFacts['kind']> = new Set(['not-paired', 'needs-reload', 'needs-update', 'ferretry-4']);
 
 export function MachineStopPage({ daemon, facts }: { readonly daemon: string | undefined; readonly facts: StopFacts }) {
   const { runtime, views, routes } = useShell();

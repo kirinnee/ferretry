@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 describe('the app half', () => {
-  it('names its three panels and draws the first, lazily, from the client it was built with', async () => {
+  it('names its four panels and draws the first, lazily, from the client it was built with', async () => {
     const client = {
       call: async () => ({
         topic: { id: 'A7', title: 'A', state: 'open' },
@@ -30,7 +30,7 @@ describe('the app half', () => {
     } as never;
     const half = app.build?.({ manifest, client });
     expect(Object.keys(half?.screens ?? {})).toEqual([]);
-    expect(Object.keys(half?.panels ?? {})).toEqual(['topic-watches', 'topic-checks', 'rounds']);
+    expect(Object.keys(half?.panels ?? {})).toEqual(['topic-watches', 'topic-checks', 'rounds', 'ask-to-merged']);
     const Panel = half?.panels['topic-watches'] as AppComponent<PanelProps>;
     view = await mount(
       createElement(
