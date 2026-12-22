@@ -66,6 +66,7 @@ const GRID = [{ viewport: VIEWPORTS[1], scheme: 'light' as const }];
 
 const STATES = [
   { state: 'refused', headline: "This browser isn't connected to pebox any more", main: 'Pair again', other: true },
+  { state: 'ferretry-4', headline: 'pebox runs Ferretry 4', main: 'See how to install 5.0', other: false },
 ] as const;
 
 const open = async (
