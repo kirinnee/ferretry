@@ -134,7 +134,14 @@ export function ContextPanel({
           </button>
         </div>
       ) : analysis === undefined ? (
-        <Loading kind="panel" label="Reading the context…" />
+        // A panel nobody is looking at has not begun to read, so it is not waiting: a loader there would be a wait that never ends.
+        shown ? (
+          <Loading kind="panel" label="Reading the context…" />
+        ) : (
+          <p className="ctx-cap" role="status">
+            Reading the context…
+          </p>
+        )
       ) : (
         <>
           <Header analysis={analysis} now={now()} busy={read.kind === 'loading'} onReload={() => reload(true)} />

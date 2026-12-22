@@ -287,6 +287,24 @@ describe('usage#0 Context panel (ferret.side)', () => {
     }
   });
 
+  it('a panel nobody is looking at has not begun to read, so it draws no loader (a wait that never ends)', async () => {
+    const hidden = await mount(
+      <div hidden>
+        <ContextPanel
+          client={fakeClient({ [ROUTE]: () => new Promise(() => undefined) })}
+          subject={IDS.mara}
+          now={() => NOW}
+        />
+      </div>,
+    );
+    try {
+      expect(hidden.container.querySelector('[data-loading]')).toBeNull();
+      expect(text(hidden.container)).toContain('Reading the context…');
+    } finally {
+      hidden.unmount();
+    }
+  });
+
   it('draws nothing but a sentence without a ferret', async () => {
     const view = await mount(<ContextPanel client={refusingClient(500, 'x', 'x')} subject={undefined} />);
     try {
