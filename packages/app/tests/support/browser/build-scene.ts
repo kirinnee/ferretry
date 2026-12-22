@@ -41,6 +41,15 @@ import { legacyThemeBanner } from './legacy-theme-shim.ts';
 import { sceneTailwindConfig } from './scene-tailwind.ts';
 
 const packageRoot = resolve(import.meta.dir, '../../..');
+
+/** SCRATCH (never merged): Bun hoists @lezer/markdown's `class Element` over the DOM global, so any earlier `Element` use dies in its TDZ. The pictured file is .ts: no markdown grammar needed. */
+const stubMarkdown: Bun.BunPlugin = {
+  name: 'stub-markdown',
+  setup(build) {
+    build.onResolve({ filter: /^@codemirror\/lang-(?:markdown|html|yaml|json|css|python|rust|go)$/u }, args => ({ path: args.path, namespace: 'stub-markdown' }));
+    build.onLoad({ filter: /.*/u, namespace: 'stub-markdown' }, () => ({ contents: "export const markdown = () => [], html = () => [], yaml = () => [], json = () => [], css = () => [], python = () => [], rust = () => [], go = () => [];", loader: 'js' }));
+  },
+};
 const workspace = resolve(packageRoot, '../..');
 
 /**
@@ -183,7 +192,7 @@ const bundleOf = async (entry: string, label: string): Promise<{ readonly js: st
     entrypoints: [entry],
     target: 'browser',
     throw: false,
-    plugins: [viteAssetUrls, viteDynamicImports, durianSource, durianWorkerForScenes(workerCode), ...privateThemePacks],
+    plugins: [stubMarkdown, viteAssetUrls, viteDynamicImports, durianSource, durianWorkerForScenes(workerCode), ...privateThemePacks],
     banner: legacyThemeBanner,
   });
   if (!result.success) throw new Error(`❌ ${label} did not build:\n${result.logs.join('\n')}`);
