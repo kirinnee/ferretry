@@ -1,5 +1,6 @@
 {
   "baseline": {
+    "mcpOutdated": [],
     "config": {
       "enabled": true,
       "revive": {
@@ -169,6 +170,7 @@
     }
   },
   "populated": {
+    "mcpOutdated": [],
     "config": {
       "enabled": true,
       "revive": {
