@@ -21,9 +21,22 @@ describe('usage#0 Time: the pack', () => {
     expect(durationHeadline(timePack()).say.replaceAll('\u00a0', ' ')).toBe(
       '6 ferrets. Three waited 2 h 10 min for other ferrets.',
     );
-    expect(durationHeadline(timePack({ cut: ['time'] })).say.replaceAll('\u00a0', ' ')).toContain(
-      'waited at least 2 h 10 min',
+    // a pack read in part says what was read and claims nothing about the rest
+    const pack = timePack();
+    const unread = { ...pack.lanes[5], status: 'unread', from: null, to: null, spans: [], totals: [] } as never;
+    const partial = durationHeadline(timePack({ cut: ['time', 'cost'], lanes: [...pack.lanes.slice(0, 5), unread] }));
+    expect(partial.say).toBe('Read so far: 5 of 6 ferrets.');
+    expect(partial.sub.replaceAll('\u00a0', ' ')).toContain('Three waited at least 2 h 10 min for other ferrets.');
+    // none waited: a true sentence about the ferrets shown, and what the lead did
+    const calm = durationHeadline(
+      timePack({
+        cut: ['lanes'],
+        lanesTotal: 63,
+        lanes: pack.lanes.map(lane => ({ ...lane, totals: lane.totals.filter(total => total.kind !== 'ferret') })),
+      }),
     );
+    expect(calm.say).toBe('63 ferrets. No wait for another ferret in the 6 shown.');
+    expect(calm.sub.replaceAll('\u00a0', ' ')).toContain('The lead worked 40 min of 2 h.');
     expect(countWord(2)).toBe('Two');
     expect(countWord(12)).toBe('12');
   });
@@ -33,6 +46,8 @@ describe('usage#0 Time: the pack', () => {
     expect(costHeadline(pack).say).toBe('At least $17.56 for the pack: $8.16 the lead, $9.40 its helpers.');
     expect(costHeadline(pack).sub).toContain('1 ferret has no known cost');
     const { lanes, length } = costLanes(pack);
+    expect(lanes[0]?.bars[0]?.label).toBe('milo and helpers $17.56');
+    expect(lanes[0]?.bars[0]?.tone).toBe('var(--fg)');
     expect(lanes.map(lane => lane.label)).toEqual(['Lead', 'Helpers', 'Their helpers']);
     expect(length).toBe(17_560_000);
     const helpers = lanes[1]?.bars.map(bar => [bar.short, bar.from, bar.to]);
@@ -50,12 +65,10 @@ describe('usage#0 Time: the pack', () => {
   it('draws at most 8 ferrets and 40 arrows, and says how many are left out', () => {
     const pack = timePack({ lanesTotal: 6 });
     const diagram = handoffDiagram(pack, offset => `@${String(offset)}`);
-    expect(diagram.arrows.map(arrow => [arrow.word, arrow.from, arrow.to])).toEqual([
-      ['started', 0, 1],
-      ['started', 1, 2],
-      ['finished', 2, 1],
-    ]);
-    expect([diagram.hiddenFerrets, diagram.hiddenArrows]).toEqual([0, 0]);
+    expect(diagram.arrows.map(arrow => arrow.word[0]).join('')).toBe('ssfsssff');
+    expect([diagram.hiddenFerrets, diagram.hiddenArrows, diagram.notDone]).toEqual([0, 0, 2]);
+    // more ferrets than columns: the count of what is left out comes from the pack's whole size
+    expect(handoffDiagram(timePack({ lanesTotal: 63 }), offset => String(offset)).hiddenFerrets).toBe(57);
   });
 
   it('offers the Pack choice only for a ferret with helpers, and opens a ferret’s own Time from its name', async () => {

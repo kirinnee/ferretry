@@ -348,3 +348,16 @@
   display: block;
   color: var(--muted);
 }
+
+/* A narrow pane shows the first rows of a long table until "Show all" is pressed; a wide one always shows every row. */
+.tm-more-narrow {
+  display: none;
+}
+@container (max-width: 559px) {
+  .tm-pt:not([data-all]) tr[data-late] {
+    display: none;
+  }
+  .tm-more-narrow {
+    display: block;
+  }
+}

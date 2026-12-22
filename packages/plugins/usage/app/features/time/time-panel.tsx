@@ -15,6 +15,7 @@ import { useContextPanelVisible } from '../context/use-context.ts';
 import { usdText } from '../context/format.ts';
 import { clockStyle, clockText, formatDuration } from './format.ts';
 import { PackView } from './pack-view.tsx';
+import { Section } from './time-section.tsx';
 import { DearestTurns, LongestWaits } from './time-lists.tsx';
 import {
   costAxisLength,
@@ -40,15 +41,6 @@ const SCOPES = [
   { value: 'self', label: 'This ferret' },
   { value: 'pack', label: 'Pack' },
 ] as const;
-
-function Section({ title, children }: { readonly title: string; readonly children: React.ReactNode }) {
-  return (
-    <section className="tm-sec">
-      <h2>{title}</h2>
-      {children}
-    </section>
-  );
-}
 
 /** The sentence a state that has no picture says. */
 function stateSentence(analysis: TimeAnalysis): string | undefined {
@@ -169,9 +161,12 @@ export function TimePanel({
         </div>
       ) : null}
       <div className="tm-vt">
-        <span className="tm-view">
-          <DataViewSwitch />
-        </span>
+        {/* Token cost of a pack is one picture: Cool changes nothing there, so the choice is not offered. */}
+        {scope === 'pack' && unit === 'cost' ? null : (
+          <span className="tm-view">
+            <DataViewSwitch />
+          </span>
+        )}
         <SegmentedChoice
           label="What to show"
           layout="fit"

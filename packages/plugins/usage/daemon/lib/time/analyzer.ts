@@ -116,6 +116,21 @@ export class TimeAnalyzer {
     }
   }
 
+  /** Where the transcript ends now, by a probe that folds nothing: its file and size, or undefined when that cannot be proved. */
+  async fileState(
+    ferret: FerretId,
+    at: { readonly from: number; readonly file: string; readonly checkpoint: string | undefined },
+  ): Promise<{ readonly file: string; readonly size: number } | undefined> {
+    const page = await this.deps.events(ferret, {
+      from: at.from,
+      maxBytes: 1,
+      validateOnly: true,
+      file: at.file,
+      ...(at.checkpoint === undefined ? {} : { checkpoint: at.checkpoint }),
+    });
+    return page.ok ? { file: page.value.file, size: page.value.size } : undefined;
+  }
+
   /** One read per ferret at a time: a second request (Time or Pack) joins the one in flight. */
   async advance(ferret: FerretId, budget: Budget): Promise<Advanced> {
     const joined = this.#inflight.get(ferret);

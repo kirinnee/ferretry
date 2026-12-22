@@ -97,6 +97,8 @@ describe('timeline chart maths', () => {
     expect(barText(wide, 20)).toBe('');
     expect(barText({ ...wide, failed: true }, 60)).toBe('✕ Tests');
     expect(barText({ ...wide, failed: true }, 14)).toBe('✕');
+    // A bar that carries a letter shows it from 12 px, and nothing under that.
+    expect([barText({ ...wide, tiny: 't' }, 20), barText({ ...wide, tiny: 't' }, 11)]).toEqual(['t', '']);
   });
 
   it('says when most bars on screen are too thin to read', () => {

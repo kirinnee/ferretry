@@ -60,10 +60,16 @@ export const timePack = (patch: Partial<TimePack> = {}): TimePack =>
     wallMs: min(120),
     lanes: PARTS.map(laneOf),
     lanesTotal: PARTS.length,
+    // every helper was started; otto and pax never said they were done
     handoffs: [
       { kind: 'started', from: id('milo'), to: id('nora'), at: min(20) },
       { kind: 'started', from: id('nora'), to: id('tess'), at: min(30) },
       { kind: 'finished', from: id('tess'), to: id('nora'), at: min(60) },
+      { kind: 'started', from: id('milo'), to: id('juno'), at: min(70) },
+      { kind: 'started', from: id('milo'), to: id('pax'), at: min(70) },
+      { kind: 'started', from: id('juno'), to: id('otto'), at: min(75) },
+      { kind: 'finished', from: id('nora'), to: id('milo'), at: min(80) },
+      { kind: 'finished', from: id('juno'), to: id('milo'), at: min(110) },
     ],
     cut: ['cost'],
     ...patch,

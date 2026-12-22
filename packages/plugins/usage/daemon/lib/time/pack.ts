@@ -31,6 +31,10 @@ interface Lane {
   readonly totals: PackLane['totals'];
   readonly usdMicros: number | null;
   readonly costWhy: string | undefined;
+  /** Where its transcript ended when it was read: a lane is used only while the file still ends there. */
+  readonly file: string;
+  readonly size: number;
+  readonly checkpoint: string | undefined;
 }
 
 const LANE_CACHE_LIMITS = { lanes: 400, bytes: 8 * 1024 * 1024 } as const;
@@ -63,13 +67,21 @@ export class LaneCache {
     this.#bytes += bytes;
   }
 
+  delete(ferret: string): void {
+    const entry = this.#entries.get(ferret);
+    if (entry !== undefined) this.#bytes -= entry.bytes;
+    this.#entries.delete(ferret);
+  }
+
   get size(): number {
     return this.#entries.size;
   }
 }
 
 export interface TimePackDeps {
-  readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance' | 'cost'>;
+  readonly analyzer: Pick<TimeAnalyzer, 'gated' | 'advance' | 'cost' | 'fileState'>;
+  /** Called with a listener that hears of a ferret whose Context fold was thrown away (its price may differ now). */
+  readonly onInvalidated?: (listener: (ferret: string) => void) => void;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
@@ -82,6 +94,19 @@ interface LaneRead {
   readonly status: PackLane['status'];
   readonly live: boolean;
   readonly lane: Lane | undefined;
+}
+
+/** Folds strictly first (waiting is never joined with working); what is still over its share is folded as Time folds: the longest kind wins, failures are kept. */
+function foldLane(spans: readonly Span[], cap: number): Span[] {
+  const strict = foldSpans(spans, 0, cap, false, true);
+  return strict.length <= cap ? strict : foldSpans(strict, 0, cap, false);
+}
+
+/** What the price catalog says, as one short string: a lane is kept only for the catalog it was priced with. */
+function stampOf(rates: readonly AnalyticsPricingRate[]): string {
+  let hash = 2166136261;
+  for (const char of JSON.stringify(rates)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+  return `${String(rates.length)}:${String(hash)}`;
 }
 
 const UNREAD_COST = 'Not read yet, so its cost is not known.';
@@ -154,6 +179,7 @@ export class TimePackAnalyzer {
   readonly #cache: LaneCache;
   constructor(private readonly deps: TimePackDeps) {
     this.#cache = deps.cache ?? new LaneCache();
+    deps.onInvalidated?.(ferret => this.#cache.delete(ferret));
   }
 
   /** One answer for ONE caller: `mayRead` is that caller's reach, so a ferret never gets its lead, a sibling or a count of them. */
@@ -175,7 +201,7 @@ export class TimePackAnalyzer {
     const reads = new Map<string, LaneRead>();
     // The root is read first, alone; the rest three at a time, so a limit that cuts the answer short cuts the helpers, not the lead.
     const readOne = async (member: FerretSummary): Promise<void> => {
-      reads.set(member.id, await this.#read(member, rates.length, budget, now));
+      reads.set(member.id, await this.#read(member, stampOf(rates), budget, now));
     };
     await readOne(summary);
     const rest = members.filter(member => member.id !== summary.id);
@@ -209,7 +235,7 @@ export class TimePackAnalyzer {
         ? `Showing ${String(members.length)} of ${String(order.length)} ferrets: the lead, the ones still running and the longest alive.`
         : undefined,
       lanes.some(lane => lane.status === 'partial' || lane.status === 'unread')
-        ? `Read so far: ${String(read)} of ${String(lanes.length)} ferrets. Open Time again to read on.`
+        ? `Read so far: ${String(read)} of ${String(lanes.length)} ferrets.`
         : undefined,
     ].filter((note): note is string => note !== undefined);
     return {
@@ -227,12 +253,19 @@ export class TimePackAnalyzer {
   }
 
   /** One ferret: its finished lane from memory when nothing of it can have changed, else the shared read. */
-  async #read(member: FerretSummary, catalog: number, budget: Budget, now: number): Promise<LaneRead> {
+  async #read(member: FerretSummary, catalog: string, budget: Budget, now: number): Promise<LaneRead> {
     const { analyzer } = this.deps;
     const stopped = member.state === 'stopped';
-    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${String(catalog)}`;
+    const key = `${member.createdAt}|${member.stateAt}|${member.finishedAt ?? ''}|${catalog}`;
     const kept = stopped ? this.#cache.get(member.id, key) : undefined;
-    if (kept !== undefined) return { status: 'read', live: false, lane: kept };
+    // A kept lane is used only while its file still ends where it did (a probe folds nothing): one that grew after the stop is read again.
+    if (kept !== undefined) {
+      const now = await analyzer
+        .fileState(member.id, { from: kept.size, file: kept.file, checkpoint: kept.checkpoint })
+        .catch(() => undefined);
+      if (now?.file === kept.file && now.size === kept.size) return { status: 'read', live: false, lane: kept };
+      this.#cache.delete(member.id);
+    }
     if (budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline)
       return { status: 'unread', live: false, lane: undefined };
     try {
@@ -251,13 +284,16 @@ export class TimePackAnalyzer {
       const lane: Lane = {
         startedAt: fold.startedAt,
         clock: fold.clock,
-        spans: foldSpans(fold.spans, 0, TIME_PACK_LIMITS.lanePieces, false, true),
+        spans: foldLane(fold.spans, TIME_PACK_LIMITS.lanePieces),
         totals: Object.entries(fold.totals)
           .map(([totalKey, ms]) => ({ ...splitTotalKey(totalKey), ms }))
           .filter(row => row.ms > 0)
           .sort((a, b) => b.ms - a.ms || a.kind.localeCompare(b.kind)),
         usdMicros: price.usdMicros,
         costWhy: price.why,
+        file: fold.file,
+        size: fold.size,
+        checkpoint: fold.checkpoint,
       };
       const whole = advanced.status === 'read';
       // A finished lane is kept unless its price was cut by a limit a later request lifts: a permanent doubt is part of the lane.
@@ -284,7 +320,7 @@ function laneOf(
   const spans =
     lane === undefined
       ? []
-      : foldSpans(lane.spans, 0, pieces, false, true).map(span => ({
+      : foldLane(lane.spans, pieces).map(span => ({
           kind: span.kind as TimeKind,
           waiting: span.waiting,
           from: span.from - base,

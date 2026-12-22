@@ -54,8 +54,8 @@ export interface TimelineChartProps {
   readonly minSpan?: number;
   /** Bars of every other group are dimmed. */
   readonly dimGroup?: string | null;
-  /** What the strip over the whole length is drawn from, when that is not the first lane (a chart that draws a finer picture of part of it). */
-  readonly overview?: readonly OverviewBar[];
+  /** What the strip over the whole length is drawn from, when that is not the first lane (a chart that draws a finer picture of part of it); `false`: no strip. */
+  readonly overview?: readonly OverviewBar[] | false;
   /** What the range line calls the whole length when all of it is in view (default "All of it"). */
   readonly wholeWord?: string;
   /** Say what solid, striped and ✕ mean under the chart (default); a chart that draws none of them leaves it off. */
@@ -95,7 +95,7 @@ export function TimelineChart(props: TimelineChartProps) {
 
   const byKey = useMemo(() => new Map(lanes.flatMap(lane => lane.bars.map(bar => [bar.key, bar] as const))), [lanes]);
   const blocks = useMemo(
-    () => overviewBlocks(props.overview ?? lanes[0]?.bars ?? [], length),
+    () => overviewBlocks(props.overview === false ? [] : (props.overview ?? lanes[0]?.bars ?? []), length),
     [props.overview, lanes, length],
   );
 
@@ -254,52 +254,54 @@ export function TimelineChart(props: TimelineChartProps) {
           </button>
         </span>
       </div>
-      <div
-        aria-label="The part of the timeline on screen. Arrow keys move it, up and down zoom."
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={Math.round(((window.from + window.to) / 2 / Math.max(length, 1)) * 100)}
-        aria-valuetext={`${formatAxis(window.from)} to ${formatAxis(window.to)}`}
-        className="fy-tl-overview"
-        onKeyDown={overviewKey}
-        onPointerDown={event => {
-          const at = overviewAt(event);
-          grab.current = grabOffset(window, length, at);
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          onWindow(dragOverview(window, length, at, grab.current));
-        }}
-        onPointerMove={event => {
-          if (event.buttons === 0 && event.pointerType === 'mouse') return;
-          if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
-          onWindow(dragOverview(window, length, overviewAt(event), grab.current));
-        }}
-        ref={strip}
-        role="slider"
-        tabIndex={0}
-      >
-        {blocks.map(block => (
-          <i
+      {props.overview === false ? null : (
+        <div
+          aria-label="The part of the timeline on screen. Arrow keys move it, up and down zoom."
+          aria-valuemax={100}
+          aria-valuemin={0}
+          aria-valuenow={Math.round(((window.from + window.to) / 2 / Math.max(length, 1)) * 100)}
+          aria-valuetext={`${formatAxis(window.from)} to ${formatAxis(window.to)}`}
+          className="fy-tl-overview"
+          onKeyDown={overviewKey}
+          onPointerDown={event => {
+            const at = overviewAt(event);
+            grab.current = grabOffset(window, length, at);
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            onWindow(dragOverview(window, length, at, grab.current));
+          }}
+          onPointerMove={event => {
+            if (event.buttons === 0 && event.pointerType === 'mouse') return;
+            if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
+            onWindow(dragOverview(window, length, overviewAt(event), grab.current));
+          }}
+          ref={strip}
+          role="slider"
+          tabIndex={0}
+        >
+          {blocks.map(block => (
+            <i
+              aria-hidden="true"
+              className="fy-tl-block"
+              data-alt={block.alt ? '' : undefined}
+              data-striped={block.striped ? '' : undefined}
+              key={`${String(block.x)}:${block.tone}`}
+              style={{
+                left: `${String(block.x / 10)}%`,
+                width: `${String(block.width / 10)}%`,
+                ['--c' as string]: block.tone,
+              }}
+            />
+          ))}
+          <span
             aria-hidden="true"
-            className="fy-tl-block"
-            data-alt={block.alt ? '' : undefined}
-            data-striped={block.striped ? '' : undefined}
-            key={`${String(block.x)}:${block.tone}`}
+            className="fy-tl-window"
             style={{
-              left: `${String(block.x / 10)}%`,
-              width: `${String(block.width / 10)}%`,
-              ['--c' as string]: block.tone,
+              left: `${String((window.from / Math.max(length, 1)) * 100)}%`,
+              width: `${String((span / Math.max(length, 1)) * 100)}%`,
             }}
           />
-        ))}
-        <span
-          aria-hidden="true"
-          className="fy-tl-window"
-          style={{
-            left: `${String((window.from / Math.max(length, 1)) * 100)}%`,
-            width: `${String((span / Math.max(length, 1)) * 100)}%`,
-          }}
-        />
-      </div>
+        </div>
+      )}
       {tooMany ? (
         <p className="fy-tl-hint" data-timeline-crowded="">
           {props.crowded ?? 'Too many to read. Zoom in.'}

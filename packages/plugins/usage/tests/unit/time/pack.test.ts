@@ -25,6 +25,10 @@ interface Member {
   done?: number;
   model?: string;
   size?: number;
+  /** Bytes its file has grown by since it was first read. */
+  grown?: number;
+  /** Its transcript, when it is not the short default. */
+  script?: ContextEvent[];
 }
 
 const summaryOf = (member: Member, stateAt = member.born + (member.length ?? 100)): FerretSummary =>
@@ -41,16 +45,31 @@ const summaryOf = (member: Member, stateAt = member.born + (member.length ?? 100
 
 /** A pack of invented ferrets whose transcripts are one page each; every byte the reader hands out is counted. */
 function rig(members: Member[], now = T0 + 10_000_000) {
-  const stats = { calls: new Map<string, number>(), bytes: 0 };
+  const stats = { calls: new Map<string, number>(), bytes: 0, probes: 0 };
   const listed = members.map(member => summaryOf(member));
-  const read = async (ferret: string, options: { from?: number } = {}) => {
+  const read = async (ferret: string, options: { from?: number; validateOnly?: boolean } = {}) => {
     const member = members.find(each => each.id === ferret) as Member;
-    const events: ContextEvent[] = new Scenario()
-      .person(member.born)
-      .reply(member.born + 2, member.model === undefined ? {} : { model: member.model })
-      .person(member.born + (member.length ?? 100)).events;
-    const end = member.size ?? events.length * 100;
+    const events: ContextEvent[] =
+      member.script ??
+      new Scenario()
+        .person(member.born)
+        .reply(member.born + 2, member.model === undefined ? {} : { model: member.model })
+        .person(member.born + (member.length ?? 100)).events;
+    const end = (member.size ?? events.length * 100) + (member.grown ?? 0);
     const from = options.from ?? 0;
+    if (options.validateOnly === true) {
+      stats.probes += 1;
+      return ok({
+        v: 1,
+        spendFromOffset: 0,
+        file: 'f',
+        checkpoint: 'c',
+        from,
+        end: from,
+        size: end,
+        events: [],
+      } as ContextEventPage);
+    }
     stats.calls.set(ferret, (stats.calls.get(ferret) ?? 0) + 1);
     const moved = from >= end ? 0 : Math.min(end - from, member.size === undefined ? end : 1 << 20);
     stats.bytes += moved;
@@ -67,10 +86,11 @@ function rig(members: Member[], now = T0 + 10_000_000) {
   };
   const clock = { nowMs: () => now, yieldToLoop: async () => undefined };
   const costs = new FoldReads({ events: read, store: new MemoryFoldCache(), ...clock, pageBytes: 1 << 20 });
+  const timeCache = new TimeFoldCache();
   const analyzer = new TimeAnalyzer({
     events: read,
     costs,
-    cache: new TimeFoldCache(),
+    cache: timeCache,
     get: async id => listed.find(each => each.id === id),
     rates: async () => CATALOG,
     ...clock,
@@ -78,12 +98,13 @@ function rig(members: Member[], now = T0 + 10_000_000) {
   });
   const pack = new TimePackAnalyzer({
     analyzer,
+    onInvalidated: listener => costs.onInvalidated(listener),
     get: async id => listed.find(each => each.id === id),
     list: async () => listed,
     rates: async () => CATALOG,
     nowMs: clock.nowMs,
   });
-  return { pack, analyzer, stats, listed };
+  return { pack, analyzer, stats, listed, costs, timeCache };
 }
 
 const all = (): boolean => true;
@@ -177,7 +198,7 @@ describe('the pack timeline', () => {
         done: 300 + index,
       })),
     ];
-    const { pack, stats, listed } = rig(members);
+    const { pack, stats, listed, costs } = rig(members);
     const first = await pack.analyze('lead' as FerretId, all);
     expect(first.lanes.length).toBe(40);
     expect(stats.bytes).toBeGreaterThan(0);
@@ -185,11 +206,55 @@ describe('the pack timeline', () => {
     stats.calls.clear();
     expect(await pack.analyze('lead' as FerretId, all)).toEqual({ ...first, computedAt: expect.any(String) });
     expect([stats.bytes, stats.calls.size]).toEqual([0, 0]);
+    // a probe folds nothing, and a Context recompute or a file that grew after the stop reads that one ferret again
+    expect(stats.probes).toBe(40);
+    members[3]!.grown = 100;
+    costs.forget('h9');
+    stats.calls.clear();
+    await pack.analyze('lead' as FerretId, all);
+    expect([...stats.calls.keys()].sort()).toEqual(['h2', 'h9']);
     // helper 7 runs again: its state moved, so only it is read once more
+    stats.calls.clear();
     const at = listed.findIndex(each => each.id === 'h7');
     listed[at] = { ...(listed[at] as FerretSummary), state: 'working', stateAt: iso(9_000) } as FerretSummary;
     await pack.analyze('lead' as FerretId, all);
     expect([...stats.calls.keys()]).toEqual(['h7']);
+  });
+
+  test('THE TRAP for live ferrets: 40 idle ones are not read again, and one Time page keeps its fold while the pack is polled', async () => {
+    const members: Member[] = [
+      { id: 'lead', born: 0, length: 5_000, state: 'idle' },
+      ...Array.from({ length: 39 }, (_, index) => ({
+        id: `h${String(index)}`,
+        parent: 'lead',
+        born: 10 + index,
+        length: 200,
+        state: 'idle' as const,
+      })),
+    ];
+    const { pack, analyzer, stats } = rig(members);
+    await analyzer.analyze('h3' as FerretId, {});
+    await pack.analyze('lead' as FerretId, all);
+    stats.bytes = 0;
+    await pack.analyze('lead' as FerretId, all);
+    await analyzer.analyze('h3' as FerretId, {});
+    expect(stats.bytes).toBe(0);
+  });
+
+  test('a lane is never more spans than its share, even when thousands alternate work and wait, and its totals stay exact', async () => {
+    const script = new Scenario().person(0);
+    for (let n = 0; n < 1_500; n += 1)
+      script
+        .call(n * 20 + 1, `c${String(n)}`, 'Bash', { command: 'sleep' })
+        .result(n * 20 + 9, `c${String(n)}`)
+        .person(n * 20 + 19);
+    const answer = await rig([{ id: 'lead', born: 0, length: 30_000, script: script.events }]).pack.analyze(
+      'lead' as FerretId,
+      all,
+    );
+    const lane = answer.lanes[0];
+    expect(lane?.spans.length).toBeLessThanOrEqual(300);
+    expect(lane?.totals.reduce((sum, row) => sum + row.ms, 0)).toBe((lane?.to ?? 0) - (lane?.from ?? 0));
   });
 
   test('one limit for the whole answer: the lead is read first, what the limit left out is unread, and the next request reads on', async () => {

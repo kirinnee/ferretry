@@ -22,6 +22,8 @@ export interface TimelineBar {
   readonly label: string;
   /** The words when only a few letters fit; `label` is cut with an ellipsis when this is absent. */
   readonly short?: string;
+  /** What a bar too narrow for a name says on itself (a letter); nothing under 12 px. */
+  readonly tiny?: string;
   /** A CSS colour, from the theme's tokens. */
   readonly tone: string;
   /** Drawn with stripes: the bar stands for waiting, not working. */
@@ -199,10 +201,12 @@ export const axisTicks = (window: TimelineWindow, count: number): readonly numbe
 /** Below this many pixels a bar carries no words (it keeps its ✕ when it failed and there is room for one). */
 const MIN_LABEL_PX = 44;
 const MIN_MARK_PX = 14;
+const MIN_TINY_PX = 12;
 
 /** What a bar of `px` pixels says on itself: its words, a ✕ alone, or nothing. `0` means "not measured yet": the words. */
-export function barText(bar: Pick<TimelineBar, 'label' | 'short' | 'failed'>, px: number): string {
+export function barText(bar: Pick<TimelineBar, 'label' | 'short' | 'tiny' | 'failed'>, px: number): string {
   const mark = bar.failed === true ? '✕ ' : '';
+  if (bar.tiny !== undefined && px >= MIN_TINY_PX && px < MIN_LABEL_PX) return `${mark.trim()}${bar.tiny}`;
   if (px <= 0 || px >= 110) return `${mark}${bar.label}`;
   if (px >= MIN_LABEL_PX) return `${mark}${bar.short ?? bar.label}`;
   return bar.failed === true && px >= MIN_MARK_PX ? '✕' : '';

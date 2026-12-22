@@ -21,13 +21,20 @@ export interface PackCost {
   readonly withHelpers: number;
   /** Something in it is not known or is a floor, so the figure is "at least". */
   readonly atLeast: boolean;
+  /** Its own figure is a floor (it has one, with a doubt). */
+  readonly ownFloor: boolean;
 }
 
-/** Every ferret's cost with its helpers: the tree is in order (a helper after its parent), so walking back sees children first. */
-function costsOf(pack: TimePack): ReadonlyMap<string, PackCost> {
+const childrenOf = (pack: TimePack): ReadonlyMap<string, readonly PackLane[]> => {
   const children = new Map<string, PackLane[]>();
   for (const lane of pack.lanes)
     if (lane.parent !== undefined) children.set(lane.parent, [...(children.get(lane.parent) ?? []), lane]);
+  return children;
+};
+
+/** Every ferret's cost with its helpers: the tree is in order (a helper after its parent), so walking back sees children first. */
+function costsOf(pack: TimePack): ReadonlyMap<string, PackCost> {
+  const children = childrenOf(pack);
   const out = new Map<string, PackCost>();
   for (const lane of [...pack.lanes].reverse()) {
     let withHelpers = lane.usdMicros ?? 0;
@@ -37,7 +44,12 @@ function costsOf(pack: TimePack): ReadonlyMap<string, PackCost> {
       withHelpers += under.withHelpers;
       atLeast ||= under.atLeast;
     }
-    out.set(lane.ferret, { own: lane.usdMicros, withHelpers, atLeast: atLeast || pack.cut.includes('lanes') });
+    out.set(lane.ferret, {
+      own: lane.usdMicros,
+      withHelpers,
+      atLeast: atLeast || pack.cut.includes('lanes'),
+      ownFloor: lane.usdMicros !== null && lane.costWhy !== undefined,
+    });
   }
   return out;
 }
@@ -45,19 +57,34 @@ function costsOf(pack: TimePack): ReadonlyMap<string, PackCost> {
 const waitedForFerrets = (lane: PackLane): number =>
   lane.totals.filter(total => total.kind === 'ferret').reduce((sum, total) => sum + total.ms, 0);
 
-/** "6 ferrets. Two waited 65 min for other ferrets." Only what the numbers say: kind `ferret` waits, never which helper. */
+const nb = (ms: number): string => formatDuration(ms).replaceAll(' ', NBSP);
+const ofLane = (lane: PackLane, waiting: boolean): number =>
+  lane.totals.filter(total => total.waiting === waiting).reduce((sum, total) => sum + total.ms, 0);
+
+/**
+ * "6 ferrets. Two waited 65 min for other ferrets." Only what the numbers say, and only about the ferrets that were read: kind
+ * `ferret` waits, never which helper; a pack read in part says how much was read and claims nothing about the rest, and one cut to
+ * its first 40 says "at least" and "in the 40 shown".
+ */
 export function durationHeadline(pack: TimePack): Headline {
-  const waits = pack.lanes.map(waitedForFerrets).filter(ms => ms > 0);
-  const total = waits.reduce((sum, ms) => sum + ms, 0);
-  const some = pack.cut.includes('time') ? 'at least ' : '';
+  const read = pack.lanes.filter(lane => lane.status === 'read');
+  const partial = pack.cut.includes('time') || read.length < pack.lanes.length;
+  const shown = pack.cut.includes('lanes');
+  const waits = read.map(waitedForFerrets).filter(ms => ms > 0);
+  const where = partial ? `the ${String(read.length)} read so far` : `the ${String(pack.lanes.length)} shown`;
   const waited =
-    waits.length === 0
-      ? 'Nobody waited for another ferret.'
-      : `${countWord(waits.length)} waited ${some}${formatDuration(total).replaceAll(' ', NBSP)} for other ferrets.`;
-  return {
-    say: `${String(pack.lanesTotal)} ferrets. ${waited}`,
-    sub: 'Each row is one ferret; a helper sits under the ferret that started it.',
-  };
+    waits.length > 0
+      ? `${countWord(waits.length)} waited ${partial || shown ? 'at least ' : ''}${nb(waits.reduce((sum, ms) => sum + ms, 0))} for other ferrets.`
+      : `No wait for another ferret${partial || shown ? ` in ${where}` : ''}.`;
+  const lead = pack.lanes[0];
+  const leadSentence =
+    waits.length === 0 && lead?.status === 'read' && lead.from !== null && lead.to !== null
+      ? `The lead worked ${nb(ofLane(lead, false))} of ${nb(lead.to - lead.from)}. `
+      : '';
+  const rows = 'Each row is one ferret; a helper sits under the ferret that started it.';
+  return partial
+    ? { say: `Read so far: ${String(read.length)} of ${String(pack.lanes.length)} ferrets.`, sub: `${waited} ${rows}` }
+    : { say: `${String(pack.lanesTotal)} ferrets. ${waited}`, sub: `${leadSentence}${rows}` };
 }
 
 /** "$18.96 for the pack: $8.16 the lead, $10.80 its helpers." With a ferret of unknown cost it says "At least". */
@@ -81,7 +108,7 @@ const notRead = (lane: PackLane): boolean => lane.status === 'unread' || lane.st
 
 /** The lane's name as the picture sets it: under its parent with └, and said when nothing of it was read. */
 const laneName = (lane: PackLane): string =>
-  `${lane.depth > 0 ? '└ ' : ''}${lane.name}${notRead(lane) ? ' (not read)' : ''}`;
+  `${lane.depth > 0 ? '└ ' : ''}${lane.name}${notRead(lane) ? `${NBSP}(not${NBSP}read)` : ''}`;
 
 /** The duration chart: one lane per ferret; tapping a name opens that ferret's own Time. */
 export function durationLanes(
@@ -92,7 +119,6 @@ export function durationLanes(
   return pack.lanes.map(lane => ({
     key: lane.ferret,
     label: laneName(lane),
-    short: laneName(lane),
     indent: lane.depth,
     onOpen: () => open(lane.ferret, lane.name),
     bars: lane.spans.map((span, at): TimelineBar => {
@@ -113,14 +139,14 @@ export function durationLanes(
   }));
 }
 
+/** Neutral steps by depth, so a ferret never borrows the colour that means "builds" or "waiting" in Duration. */
+const DEPTH_TONE = ['var(--fg)', 'var(--fg-soft)', 'var(--muted)', 'var(--pend)'] as const;
 const LEVELS = ['Lead', 'Helpers', 'Their helpers', 'Deeper', 'Deeper still'] as const;
 
 /** The cost chart on its side: a bar as wide as the ferret and everything under it, a row per level, a helper under its lead's start. */
 export function costLanes(pack: TimePack): { readonly lanes: readonly TimelineLane[]; readonly length: number } {
   const costs = costsOf(pack);
-  const children = new Map<string, PackLane[]>();
-  for (const lane of pack.lanes)
-    if (lane.parent !== undefined) children.set(lane.parent, [...(children.get(lane.parent) ?? []), lane]);
+  const children = childrenOf(pack);
   const root = pack.lanes[0];
   const length = Math.max(1, root === undefined ? 0 : (costs.get(root.ferret)?.withHelpers ?? 0));
   const levels: TimelineBar[][] = [];
@@ -134,9 +160,10 @@ export function costLanes(pack: TimePack): { readonly lanes: readonly TimelineLa
         key: lane.ferret,
         from,
         to: from + cost.withHelpers,
-        label: `${lane.name} ${usdText(cost.withHelpers)}`,
+        label: `${lane.name}${children.has(lane.ferret) ? ' and helpers' : ''} ${usdText(cost.withHelpers)}`,
         short: lane.name,
-        tone: `var(--viz-${String((pack.lanes.indexOf(lane) % 7) + 1)})`,
+        tiny: lane.name.slice(0, 1),
+        tone: DEPTH_TONE[Math.min(lane.depth, DEPTH_TONE.length - 1)] as string,
         readout: `${lane.name} · ${cost.atLeast ? 'at least ' : ''}${usdText(cost.withHelpers)} with its helpers\n${own} · ${String(Math.max(1, Math.round((cost.withHelpers / length) * 100)))}% of the pack`,
         group: lane.ferret,
       });
@@ -187,6 +214,7 @@ const HANDOFF_LIMITS = { ferrets: 8, arrows: 40 } as const;
 
 export function handoffDiagram(pack: TimePack, clock: (offset: number) => string) {
   const ferrets = pack.lanes.slice(0, HANDOFF_LIMITS.ferrets);
+  const finished = new Set(pack.handoffs.filter(handoff => handoff.kind === 'finished').map(handoff => handoff.from));
   const column = new Map(ferrets.map((lane, index) => [lane.ferret, index] as const));
   const drawable = pack.handoffs.filter(handoff => column.has(handoff.from) && column.has(handoff.to));
   const arrows = drawable.slice(0, HANDOFF_LIMITS.arrows).map(handoff => {
@@ -205,7 +233,9 @@ export function handoffDiagram(pack: TimePack, clock: (offset: number) => string
   return {
     ferrets: ferrets.map(lane => lane.name),
     arrows,
-    hiddenFerrets: pack.lanes.length - ferrets.length,
+    hiddenFerrets: pack.lanesTotal - ferrets.length,
     hiddenArrows: pack.handoffs.length - arrows.length,
+    /** Helpers shown that never said they were done and are not still running. */
+    notDone: pack.lanes.filter(lane => lane.parent !== undefined && !lane.live && !finished.has(lane.ferret)).length,
   };
 }

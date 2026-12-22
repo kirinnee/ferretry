@@ -26,6 +26,19 @@ const edge = (value: string | undefined, name: string): number | undefined => {
   return parsed;
 };
 
+/** The ferret the path names and what the caller may read: the standing Gate admitted it, never a header or a query value. */
+function askedFor(
+  call: Parameters<RouteHandler>[0],
+  ferrets: Pick<FerretsApi, 'mayTouch'>,
+): { readonly id: FerretId; readonly mayRead: (ferret: string) => boolean } {
+  const id = decodeParameter(call.params.get('ferretId') ?? '');
+  if (id === undefined || id === '')
+    throw new ApiError(400, 'the ferret id in the path is not usable', 'invalid_ferret_id');
+  const mayRead = ferretReach(ferretOf(call), (from, ferret) => ferrets.mayTouch(from as FerretId, ferret as FerretId));
+  if (!mayRead(id)) throw new ApiError(403, 'a ferret reads the time of its own lineage only', 'forbidden');
+  return { id: id as FerretId, mayRead };
+}
+
 /**
  * `GET /v1/ferrets/:ferretId/time?from=&to=`: one ferret's timeline (`contract/time.ts`). `from` and `to` are millisecond offsets
  * from its first event and cut the part drawn; the totals, the longest waits and the cost always cover all of it.
@@ -38,20 +51,14 @@ export function timeHandler(
   ferrets: Pick<FerretsApi, 'mayTouch'>,
 ): RouteHandler {
   return async call => {
-    const id = decodeParameter(call.params.get('ferretId') ?? '');
-    if (id === undefined || id === '')
-      throw new ApiError(400, 'the ferret id in the path is not usable', 'invalid_ferret_id');
+    const { id } = askedFor(call, ferrets);
     const window: TimeWindow = {
       from: edge(queryValue(call.request, 'from'), 'from'),
       to: edge(queryValue(call.request, 'to'), 'to'),
     };
     if (window.from !== undefined && window.to !== undefined && window.from >= window.to)
       throw new ApiError(400, 'from must be before to', 'invalid_query');
-    const mayRead = ferretReach(ferretOf(call), (from, ferret) =>
-      ferrets.mayTouch(from as FerretId, ferret as FerretId),
-    );
-    if (!mayRead(id)) throw new ApiError(403, 'a ferret reads the time of its own lineage only', 'forbidden');
-    return jsonResponse(await analyzer.analyze(id as FerretId, window));
+    return jsonResponse(await analyzer.analyze(id, window));
   };
 }
 
@@ -64,14 +71,8 @@ export function timePackHandler(
   ferrets: Pick<FerretsApi, 'mayTouch'>,
 ): RouteHandler {
   return async call => {
-    const id = decodeParameter(call.params.get('ferretId') ?? '');
-    if (id === undefined || id === '')
-      throw new ApiError(400, 'the ferret id in the path is not usable', 'invalid_ferret_id');
-    const mayRead = ferretReach(ferretOf(call), (from, ferret) =>
-      ferrets.mayTouch(from as FerretId, ferret as FerretId),
-    );
-    if (!mayRead(id)) throw new ApiError(403, 'a ferret reads the time of its own lineage only', 'forbidden');
-    return jsonResponse(await analyzer.analyze(id as FerretId, mayRead));
+    const { id, mayRead } = askedFor(call, ferrets);
+    return jsonResponse(await analyzer.analyze(id, mayRead));
   };
 }
 
@@ -81,7 +82,7 @@ export function buildTime(deps: {
   readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
-  readonly costs: Pick<FoldReads, 'read'>;
+  readonly costs: Pick<FoldReads, 'read' | 'onInvalidated'>;
 }): { readonly time: RouteHandler; readonly pack: RouteHandler } {
   const { kernel, ferrets, conversation } = deps;
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
@@ -101,6 +102,7 @@ export function buildTime(deps: {
   });
   const pack = new TimePackAnalyzer({
     analyzer,
+    onInvalidated: listener => deps.costs.onInvalidated(listener),
     get: async ferret => await ferrets.get(ferret),
     list: async () => await ferrets.list(),
     rates: deps.rates,

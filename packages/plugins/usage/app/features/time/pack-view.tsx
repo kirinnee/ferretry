@@ -19,60 +19,66 @@ import {
   type PackCost,
   packRows,
 } from './pack-model.ts';
+import { Section } from './time-section.tsx';
 import type { TimeUnit } from './time-model.ts';
 import { usePackAnalysis } from './use-time.ts';
 
 const MIN_SPAN_MS = 1_000;
 
-function Section({ title, children }: { readonly title: string; readonly children: React.ReactNode }) {
-  return (
-    <section className="tm-sec">
-      <h2>{title}</h2>
-      {children}
-    </section>
-  );
-}
-
 const costText = (cost: PackCost, own: boolean): string => {
-  if (own) return cost.own === null ? 'not known' : usdText(cost.own);
+  if (own) return cost.own === null ? 'not known' : `${cost.ownFloor ? 'at least ' : ''}${usdText(cost.own)}`;
   if (cost.own === null && cost.withHelpers === 0) return 'not known';
   return `${cost.atLeast ? 'at least ' : ''}${usdText(cost.withHelpers)}`;
 };
 
+/** On a narrow pane only this many rows show until "Show all" is pressed (a pack of 40 is a page of 20,000 px as rows). */
+const ROWS_NARROW = 12;
+
 function PackTable({ pack, open }: { readonly pack: TimePack; readonly open: (ferret: string, name: string) => void }) {
+  const [all, setAll] = useState(false);
+  const rows = packRows(pack);
   return (
-    <table className="tm-pt" data-pack-table="">
-      <thead>
-        <tr>
-          <th scope="col">Ferret</th>
-          <th scope="col">Alive</th>
-          <th scope="col">Working</th>
-          <th scope="col">Waiting</th>
-          <th scope="col">Own cost</th>
-          <th scope="col">With helpers</th>
-        </tr>
-      </thead>
-      <tbody>
-        {packRows(pack).map(({ lane, alive, working, waiting, cost }) => (
-          <tr key={lane.ferret}>
-            <td style={{ ['--indent' as string]: lane.depth }}>
-              <button className="tm-link" onClick={() => open(lane.ferret, lane.name)} type="button">
-                {lane.name}
-              </button>
-              {lane.title === undefined ? null : <small>{lane.title}</small>}
-              {lane.status === 'read' ? null : <small>{lane.status === 'partial' ? 'read in part' : 'not read'}</small>}
-            </td>
-            <td data-label="Alive">{lane.from === null ? '–' : formatDuration(alive)}</td>
-            <td data-label="Working">{lane.from === null ? '–' : formatDuration(working)}</td>
-            <td data-label="Waiting">{lane.from === null ? '–' : formatDuration(waiting)}</td>
-            <td data-label="Own cost" title={lane.costWhy}>
-              {costText(cost, true)}
-            </td>
-            <td data-label="With helpers">{costText(cost, false)}</td>
+    <>
+      <table className="tm-pt" data-all={all ? '' : undefined} data-pack-table="">
+        <thead>
+          <tr>
+            <th scope="col">Ferret</th>
+            <th scope="col">Alive</th>
+            <th scope="col">Working</th>
+            <th scope="col">Waiting</th>
+            <th scope="col">Own cost</th>
+            <th scope="col">With helpers</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.map(({ lane, alive, working, waiting, cost }, index) => (
+            <tr data-late={index >= ROWS_NARROW ? '' : undefined} key={lane.ferret}>
+              <td style={{ ['--indent' as string]: lane.depth }}>
+                <button className="tm-link" onClick={() => open(lane.ferret, lane.name)} type="button">
+                  {lane.name}
+                </button>
+                {lane.title === undefined ? null : <small>{lane.title}</small>}
+                {lane.status === 'read' ? null : (
+                  <small>{lane.status === 'partial' ? 'read in part' : 'not read'}</small>
+                )}
+              </td>
+              <td data-label="Alive">{lane.from === null ? '–' : formatDuration(alive)}</td>
+              <td data-label="Working">{lane.from === null ? '–' : formatDuration(working)}</td>
+              <td data-label="Waiting">{lane.from === null ? '–' : formatDuration(waiting)}</td>
+              <td data-label="Own cost" title={lane.costWhy}>
+                {costText(cost, true)}
+              </td>
+              <td data-label="With helpers">{costText(cost, false)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.length > ROWS_NARROW && !all ? (
+        <button className="tm-more tm-more-narrow" onClick={() => setAll(true)} type="button">
+          Show all {rows.length}
+        </button>
+      ) : null}
+    </>
   );
 }
 
@@ -114,6 +120,7 @@ function Handoffs({ pack, clock }: { readonly pack: TimePack; readonly clock: (o
       <p className="tm-cap">
         Blue: work handed down. Green: a result handed back.
         {left.length === 0 ? '' : ` Not drawn: ${left.join(' and ')}.`}
+        {diagram.notDone === 0 ? '' : ` ${String(diagram.notDone)} did not say they were done.`}
       </p>
     </div>
   );
@@ -223,6 +230,7 @@ export function PackView({
           title={unit === 'time' ? 'Timeline of the lead and its helpers' : 'What the lead and its helpers cost'}
           window={window}
           {...(pack.cut.includes('time') ? { wholeWord: 'Read so far' } : {})}
+          {...(unit === 'cost' ? { overview: false as const } : {})}
         />
       </Section>
       {cool && unit === 'time' ? (
