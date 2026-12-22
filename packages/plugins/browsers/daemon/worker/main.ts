@@ -96,6 +96,7 @@ import { type PointerPage, performPointerAct, pointerActParam } from '../pages/p
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { readFaviconVia } from './adapters/favicon-read.ts';
 import type { SeenIcons } from './adapters/favicon-seen.ts';
+import { ChromeIconStore, iconSourceFor } from './adapters/favicon-store.ts';
 import { openIconWatch } from './adapters/favicon-watch.ts';
 import { FaviconCache, type FaviconReading, iconOfPage } from './favicon.ts';
 import { PageChangeAnnouncer } from './page-change.ts';
@@ -110,6 +111,8 @@ const endpoint = process.argv[2];
 const STEALTH = process.env.FY_BROWSER_WORKER_STEALTH === '1';
 /** Before every page id this worker mints: empty for the default identity (its ids are what they always were), `<identity>-` for another's. */
 const PAGE_PREFIX = process.env.FY_BROWSER_PAGE_PREFIX ?? '';
+/** Chrome's own icon store, in this identity's profile (the worker serves one Chrome, so one profile): absent without the variable. */
+const chromeIcons = new ChromeIconStore(process.env.FY_BROWSER_PROFILE);
 /** What a stealth page's console log says first: the page's console cannot be read without the DevTools domain a page can detect. */
 export const STEALTH_CONSOLE_NOTE =
   'the page console is not captured in a stealth browser: reading it needs the DevTools Runtime domain, which sites detect';
@@ -682,7 +685,15 @@ function faviconOf(page: Page): FaviconReading {
   // The reading belongs to one committed document at one address: a navigation makes a new key, so it is never shown for another.
   return cache.of(
     `${loaderId}\n${address}`,
-    async () => await readFaviconVia(await cdpOf(page), within, seen, loaderId, page.context().browser()?.version()),
+    async () =>
+      await readFaviconVia(
+        await cdpOf(page),
+        within,
+        // Incognito and a secure ferret's pages are watched too, but only a page of the profile's own context may read the profile's icon store.
+        iconSourceFor(page.context() === context, seen, chromeIcons),
+        loaderId,
+        page.context().browser()?.version(),
+      ),
   );
 }
 

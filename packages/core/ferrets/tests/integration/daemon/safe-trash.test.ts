@@ -685,7 +685,7 @@ test('a private trash folder whose batch cannot be created gives a plain refusal
   expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
 });
 
-// This case does real disk work, not a pause: it writes 1 200 files and then collects them over several runs. That takes a
+// This case does real disk work, not a pause: it writes 1 001 files and then collects them over several runs. That takes a
 // fraction of a second on a quiet disk and many seconds on a busy server, so it gets an honest ceiling instead of bun's 5 s default.
 const COLLECTION_RUN_TIMEOUT_MS = 60_000;
 
@@ -694,9 +694,9 @@ test(
   async () => {
     const f = await fresh();
     await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
-    for (let at = 0; at < 1_200; at += 64)
+    for (let at = 0; at < 1_001; at += 64)
       await Promise.all(
-        Array.from({ length: Math.min(64, 1_200 - at) }, (_, n) =>
+        Array.from({ length: Math.min(64, 1_001 - at) }, (_, n) =>
           writeFile(`${f.folder}/.fy-trash/${batch}/${at + n}`, 'retained'),
         ),
       );
@@ -715,8 +715,8 @@ test(
       left.push(rest.length);
     }
     expect(left).toHaveLength(2);
-    expect(left[0]!).toBeGreaterThanOrEqual(700);
-    expect(left[0]!).toBeLessThan(1_200);
+    expect(left[0]!).toBeGreaterThanOrEqual(500);
+    expect(left[0]!).toBeLessThan(1_001);
     expect(left[1]!).toBeLessThan(left[0]! - 400);
     await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
   },

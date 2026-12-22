@@ -20,7 +20,11 @@ function service(start: SecurityDocument = { kind: 'defaults' }) {
   const svc = new SecuritySettingsService({
     document: {
       read: () => document,
-      write: async settings => {
+      write: async changed => {
+        const settings = {
+          ...(document.kind === 'document' ? document.settings : DEFAULT_SECURITY_SETTINGS),
+          ...changed,
+        };
         writes.push(settings);
         document = { kind: 'document', settings };
       },
@@ -37,8 +41,8 @@ function service(start: SecurityDocument = { kind: 'defaults' }) {
   return { svc, writes, audits };
 }
 
-const host = { hostLocal: true, actor: 'admin-cli' };
-const phone = { hostLocal: false, actor: 'device:phone' };
+const host = { hostLocal: true, actor: 'admin-cli', mayStill: () => true };
+const phone = { hostLocal: false, actor: 'device:phone', mayStill: () => true };
 
 /** A device holding ONE fresh proof, claimed atomically as Access claims it: of any number of claims exactly one is `true`. */
 function oneProof() {

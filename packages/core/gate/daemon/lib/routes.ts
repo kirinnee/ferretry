@@ -13,6 +13,7 @@ import {
   SECURITY_WIDEN_REFUSED_CODE,
   SecuritySettingsPatchSchema,
   SecuritySettingsViewSchema,
+  CAPABILITIES,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type CapabilityPresentation,
@@ -61,10 +62,15 @@ async function parseBody<S extends z.ZodType>(call: CallContext, schema: S): Pro
  */
 const securityCallerOf = (call: CallContext): SecurityCaller => {
   const claim = call.claimFreshStepUp;
+  const hostLocal = arrivedOnHost(call.request, call.credential?.tokenClass === 'admin');
   return {
-    hostLocal: arrivedOnHost(call.request, call.credential?.tokenClass === 'admin'),
+    hostLocal,
     actor: call.actor ?? 'unknown',
     ...(claim === undefined ? {} : { claimFreshPasskey: () => claim(STEP_UP_ACTS.loosenSecurity) === true }),
+    // The right to change the security settings, asked as the caller stands NOW (the device, its grants, the daemon-wide
+    // grant). The machine itself holds it; anybody else only with an answer that says yes.
+    mayStill: () =>
+      hostLocal || call.governance?.decide({ capability: CAPABILITIES.pairing, axis: 'configure' }).allowed === true,
   };
 };
 

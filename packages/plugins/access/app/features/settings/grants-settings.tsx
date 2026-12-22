@@ -24,13 +24,19 @@
  * Nothing about a step-up is held here: the daemon remembers it, and the view says whether it does.
  */
 
-import { CAPABILITY_AXES, CAPABILITY_NAMES, type CapabilityName } from '@ferretry/core-gate/contract';
+import {
+  CAPABILITY_AXES,
+  CAPABILITY_NAMES,
+  type CapabilityName,
+  SETTING_MOVED_CODE,
+  SETTING_MOVED_SENTENCE,
+} from '@ferretry/core-gate/contract';
 import type { CapabilityAxis } from '@ferretry/kernel/contract';
 import { SettingGroup, SettingRow } from '@ferretry/app';
 import { CircleAlert, Fingerprint } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { CapabilityGrantView, GrantsView } from '../../../contract/index.ts';
-import { type DaemonConnection, useDaemonClient, useStepUpRequest } from '../../shell-grants.ts';
+import { type DaemonConnection, FyHttpError, useDaemonClient, useStepUpRequest } from '../../shell-grants.ts';
 import {
   axisGuidance,
   axisLabel,
@@ -417,7 +423,14 @@ export function GrantsSurface({
         const updated = await changeGrants(client, grantPatch(capability, axis, next));
         setLoaded({ daemonId: connection.daemonId, view: updated });
       } catch (cause) {
-        setChangeFailure(message(cause));
+        // The setting changed: say so in the one sentence, and read it again so the page shows what holds.
+        if (cause instanceof FyHttpError && cause.code === SETTING_MOVED_CODE) {
+          setChangeFailure(SETTING_MOVED_SENTENCE);
+          await readGrants(client).then(
+            fresh => setLoaded({ daemonId: connection.daemonId, view: fresh }),
+            () => undefined,
+          );
+        } else setChangeFailure(message(cause));
       } finally {
         setBusy(false);
       }
