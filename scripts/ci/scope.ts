@@ -38,6 +38,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { changedFiles, git } from './changed-files.ts';
 import { importsAndOpaqueOf, resolveSpecifier } from '../gen/lib/imports.ts';
 import type { Workspace } from '../gen/lib/workspace.ts';
+import { warmReads, warmRecords } from './scope-pool.ts';
 import { declarationOf, readersOf, repoFiles, resolveDeclaration } from './scope-readers.ts';
 
 // The PR's own diff is read by `changed-files.ts` (the one-folder check reads it too); kept exported from here.
@@ -303,6 +304,23 @@ export async function readGraph(
       for (const dep of Object.keys(group ?? {})) edge(pkg.name, dep);
   }
 
+  // Which files are read, in walk order. The pool (scope-pool.ts) parses the code files on workers while this thread loads the
+  // manifests: the two share nothing, and neither changes what the other finds.
+  const read: { file: string; kind: 'code' | 'css'; abs: string; from: PackageNode }[] = [];
+  for (const file of walk(root, 'packages')) {
+    const kind = sourceKind(file);
+    if (kind === undefined) continue;
+    if (/(^|\/)generated\//.test(file)) continue; // generator output names every plugin; a change to it is FULL anyway
+    const abs = join(root, file);
+    const owner = ws.ownerOf(abs);
+    if (owner === undefined) continue; // under no workspace package: a change there is FULL before any graph is read
+    const from = packages.find(pkg => pkg.name === owner.name) as PackageNode;
+    // A platform package's tests always run, so what they import decides nothing; its own code decides who is a hub.
+    if (/(^|\/)tests\/|\.test\.tsx?$/.test(file) && (!includeTests || !isPlugin(from))) continue;
+    read.push({ file, kind, abs, from });
+  }
+  const warm = warmRecords(read.filter(item => item.kind === 'code').map(item => item.abs));
+
   // 2. The manifests: a consumer of a port depends on its provider, a taker of a hook on its offerer.
   const { loaded, failures } = await loadManifests(ws);
   if (failures.length > 0) throw new Error(`manifests did not load: ${failures.join('; ')}`);
@@ -345,16 +363,8 @@ export async function readGraph(
   //     the package that owns it. It cannot name a `..` through its hole, which no source here does.
   const fatal: string[] = [];
   const opaque = new Map<string, string>();
-  for (const file of walk(root, 'packages')) {
-    const kind = sourceKind(file);
-    if (kind === undefined) continue;
-    if (/(^|\/)generated\//.test(file)) continue; // generator output names every plugin; a change to it is FULL anyway
-    const abs = join(root, file);
-    const owner = ws.ownerOf(abs);
-    if (owner === undefined) continue; // under no workspace package: a change there is FULL before any graph is read
-    const from = packages.find(pkg => pkg.name === owner.name) as PackageNode;
-    // A platform package's tests always run, so what they import decides nothing; its own code decides who is a hub.
-    if (/(^|\/)tests\/|\.test\.tsx?$/.test(file) && (!includeTests || !isPlugin(from))) continue;
+  await warm;
+  for (const { file, kind, abs, from } of read) {
     const found = kind === 'css' ? cssImports(ws, abs) : sourceImports(ws, abs);
     for (const problem of found.fatal) fatal.push(`${file}: ${problem}`);
     for (const target of found.targets) edge(from.name, target);
@@ -374,6 +384,16 @@ export async function readGraph(
   const problems: string[] = [];
   const files = repoFiles(root);
   const cache = new Map();
+  // The unit tests that may be skipped with their plugin are analysed on the pool, together; a test that carries a declaration
+  // or sits in another tier is settled below as before (its pooled answer, if any, is simply not asked for).
+  const candidates = includeTests
+    ? files.filter(
+        file =>
+          /^packages\/plugins\/[^/]+\/.*\.test\.tsx?$/.test(file) &&
+          !/\/tests\/(integration|sit|realworld)\//.test(file),
+      )
+    : [];
+  const early = await warmReads(candidates.map(file => join(root, file)));
   for (const file of includeTests ? files : []) {
     if (!/^packages\/plugins\/[^/]+\/.*\.test\.tsx?$/.test(file)) continue;
     const owner = ws.ownerOf(join(root, file));
@@ -382,7 +402,7 @@ export async function readGraph(
     if (declaration === undefined) {
       // Only the unit tier is ever narrowed (group-files.sh), so only unit files can be silently skipped.
       if (/\/tests\/(integration|sit|realworld)\//.test(file)) continue;
-      const why = readersOf(ws, join(root, file), cache);
+      const why = readersOf(ws, join(root, file), cache, early);
       if (why.length > 0) readers.set(file, `reads the source tree: ${why[0]}`);
       continue;
     }
