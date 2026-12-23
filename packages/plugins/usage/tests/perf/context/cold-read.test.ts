@@ -76,7 +76,7 @@ async function fixture(bytes: number, members: number) {
     });
   }
   const ferrets = Object.assign(fake, {
-    harness: async (id: string) => ({ transcriptBytes: async () => handles.get(id) }) as never,
+    reading: async (id: string) => ({ transcriptBytes: async () => handles.get(id) }) as never,
   });
   const clock = fixedClock(instant);
   const h = await testHost({

@@ -149,7 +149,7 @@ async function boot(
   };
   add(id, records, birth, undefined, spendFromOffset);
   const ferrets = Object.assign(fake, {
-    harness: async (id: FerretId) => ({ transcriptBytes: async () => handles.get(id) }) as never,
+    reading: async (id: FerretId) => ({ transcriptBytes: async () => handles.get(id) }) as never,
   });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);
