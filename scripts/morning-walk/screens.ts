@@ -252,7 +252,9 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
     lead,
     `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on'`,
   );
-  await sleep(8000);
+  // the lead really works: a few real tool calls (a nested command tree), so Time and Last reported show something true
+  await rig.sayAs(m, lead, 'NEST: 4 60 || RUN: ls | head -3 || RUN: fy send ' + w.helperA + " 'status please'");
+  await sleep(14_000);
   return true;
 }
 
@@ -518,6 +520,33 @@ async function s5(rig: Rig, w: World): Promise<void> {
           await wide.click().catch(() => undefined);
           await sleep(2000);
         }
+        const graphState = async (what: 'graph' | 'messages'): Promise<void> => {
+          await go(p, w.m, chatPath(lead), 3000);
+          await openSide(p, /^pack/i);
+          await sleep(5000);
+          const g = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+          if (await g.isVisible().catch(() => false)) await g.click().catch(() => undefined);
+          await sleep(1500);
+          const open = p.page.locator('[data-pack-open-all]').first();
+          if (
+            what === 'graph' &&
+            (await open.isVisible().catch(() => false)) &&
+            /open all/i.test(await open.innerText().catch(() => ''))
+          )
+            await open.click().catch(() => undefined);
+          if (what === 'messages')
+            await p.page
+              .locator('[data-pack-messages-board]')
+              .first()
+              .scrollIntoViewIfNeeded({ timeout: 3000 })
+              .catch(() => undefined);
+          await sleep(1200);
+        };
+        for (const what of ['graph', 'messages'] as const) {
+          await graphState(what);
+          api.picture(await rig.shot(p, `S5-${what}`));
+          await inDark(rig, api, p, `S5-${what}`, () => graphState(what));
+        }
         const folds = p.page.locator('[data-pack-fold]');
         const foldedAtFirst = await folds.evaluateAll(
           els => els.filter(e => e.getAttribute('aria-expanded') === 'false').length,
@@ -729,8 +758,12 @@ async function s6(rig: Rig, w: World): Promise<void> {
           `[${p.tag}] the tree has processor and memory numbers`,
         );
         // remembers what is open: reload
+        const urlBefore = p.page.url().replace(/^https?:\/\/[^/]+/u, '');
         await p.page.reload({ waitUntil: 'domcontentloaded' });
         await sleep(5000);
+        api.seen(
+          `[${p.tag}] RELOAD with the Time tab open: address before ${urlBefore}, after ${p.page.url().replace(/^https?:\/\/[^/]+/u, '')}; the Time tab is ${(await visible(p, panel)) ? 'still open' : 'CLOSED'}`,
+        );
         if (!(await visible(p, panel))) {
           api.seen(
             `[${p.tag}] after a reload the Time tab was not open any more (the chosen tab is not remembered): opened it again from "+"`,
@@ -774,16 +807,61 @@ async function s6(rig: Rig, w: World): Promise<void> {
           api.check((await count(p, `${panel} [data-fold-hidden]`)) > 0, `[${p.tag}] a chart can be hidden`);
         } else api.notSeen(`[${p.tag}] no Show or hide control`);
         await both(rig, api, [p], 'S6-after');
-        await inDark(rig, api, p, 'S6-time', async () => {
+        // the states the judge asked for, each once in Paint light and in each dark look
+        const timeState = async (step: 'flame' | 'sankey' | 'calls'): Promise<void> => {
           await go(p, m, chatPath(worker), 3000);
           await openSide(p, /^time/i);
           await sleep(5000);
           for (const id of ['where', 'timeline', 'sankey']) {
             const t = p.page.locator(`[data-panel$=".time"] [data-fold="${id}"] [data-fold-toggle]`).first();
-            if (await t.isVisible().catch(() => false)) await t.click();
+            if (await t.isVisible().catch(() => false)) await t.click().catch(() => undefined);
             await sleep(900);
           }
-        });
+          if (step === 'sankey') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .getByRole('button', { name: /^diagram$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(1200);
+          }
+          if (step === 'calls') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .locator('button, [role="tab"], [role="radio"]')
+              .filter({ hasText: /^calls$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(2000);
+            for (let k = 0; k < 6; k += 1) {
+              const closed = p.page.locator('[data-panel$=".time"] [data-tree-row]:not([data-open])').first();
+              if (!(await closed.isVisible().catch(() => false))) break;
+              await closed.click().catch(() => undefined);
+              await sleep(400);
+            }
+          }
+          await p.page
+            .locator('[data-panel$=".time"] [data-sankey], [data-panel$=".time"] [data-command-tree]')
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: 2000 })
+            .catch(() => undefined);
+          await sleep(800);
+        };
+        for (const step of ['flame', 'sankey', 'calls'] as const) {
+          await timeState(step);
+          api.picture(await rig.shot(p, `S6-${step}`));
+          await inDark(rig, api, p, `S6-${step}`, () => timeState(step));
+        }
+        const insights = async (): Promise<void> => {
+          await go(p, m, chatPath(worker), 3000);
+          await openSide(p, /^insights/i);
+          await sleep(5000);
+        };
+        await insights();
+        api.picture(await rig.shot(p, 'S6-insights-start'));
+        await inDark(rig, api, p, 'S6-insights-start', insights);
         const problems = rig.takeProblems(p);
         if (problems.length > 0)
           api.broken(`[${p.tag}] problems on the Time page: ${problems.slice(0, 4).join(' // ')}`);

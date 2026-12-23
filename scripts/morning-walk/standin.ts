@@ -130,7 +130,7 @@ const paint = (): void => {
   const height = process.stdout.rows ?? 30;
   const rule = '─'.repeat(columns());
   const foot = ['  ⏵⏵ auto mode on (shift+tab to cycle)'];
-  const box = wrapped('❯ ', typed.replaceAll('\n', ' '));
+  const box = wrapped('❯ ', typed);
   const queueRows =
     queued.length === 0 ? [] : [...queued.flatMap(q => wrapped('❯ ', q)), '  ctrl+x ctrl+s to send now', ''];
   const bottom = [...queueRows, status, rule, ...box, rule, ...foot];
@@ -561,7 +561,7 @@ if (process.stdin.isTTY) {
       }
       const ch = text[i] as string;
       if (ch === '\r' || ch === '\n') {
-        if (pasting) typed += ' ';
+        if (pasting) typed += '\n';
         else {
           const line = typed;
           typed = '';
