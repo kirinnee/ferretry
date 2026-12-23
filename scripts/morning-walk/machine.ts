@@ -1205,16 +1205,7 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         await sleep(15_000);
         const list2 = await rig.ferrets(m);
         for (const o of ownerRows) {
-          const ferret = list2.find(
-            f =>
-              f.id !== el &&
-              f.state !== undefined &&
-              transcriptOf(m, f.id).includes(o.first.slice(0, 20)) &&
-              /Owner/u.test(f.name ?? '') &&
-              f.name?.includes(`${o.d}-${o.r}`),
-          );
-          const byText = list2.find(f => allTextOf(m, f.id).includes(o.first));
-          const row = ferret ?? byText;
+          const row = list2.find(f => allTextOf(m, f.id).includes(o.first));
           let ledger = 'no ferret found';
           let times = 0;
           let order = '';
