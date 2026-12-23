@@ -46,7 +46,7 @@ const server = Bun.serve({
     if (body.stream !== true) return Response.json({ ...message, content: [{ type: 'text', text: REPLY }], stop_reason: 'end_turn' });
     const ev: [string, unknown][] = [['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }]];
     if (wantsHelper) {
-      const command = `echo "WHEN $(date +%T)"; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "FY_PORT=\${FY_PORT:-not-set}"; echo "COMMAND_V_FY=$(command -v fy || echo none)"; echo "DAEMON_PORT_OF_THIS_RIG=${process.env.UT_PORT ?? '?'}"; echo "RUN_RECORD=$(grep -o '"[A-Za-z]*\\(ddress\\|rl\\|ort\\)": *"\\?[^,"}]*' "$FY_HOME/run/daemon.json" 2>/dev/null | head -3 | tr '\\n' ' ')"; ${helperFy} new --mode auto --runtime ${currentRuntime} --name helper-${currentRuntime} 'helper-hi'; echo "FY_NEW_EXIT=$?"; echo "-- again, address spelled out (FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'}):"; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} new --mode auto --runtime ${currentRuntime} --name helper2-${currentRuntime} 'helper-hi2'; echo "FY_NEW2_EXIT=$?"; echo "WHEN $(date +%T)"`;
+      const command = `echo "WHEN $(date +%T)"; echo "FY_HOME=$FY_HOME"; if [ -n "\${FY_URL:-}" ]; then echo "FY_URL=$FY_URL"; else echo FY_URL=not-set; fi; if [ -n "\${FY_SESSION_TOKEN:-}" ]; then echo FY_SESSION_TOKEN=set; else echo FY_SESSION_TOKEN=not-set; fi; echo "FY_PORT=\${FY_PORT:-not-set}"; echo "COMMAND_V_FY=$(command -v fy || echo none)"; echo "DAEMON_PORT_OF_THIS_RIG=${process.env.UT_PORT ?? '?'}"; echo '-- 1. FY_URL FIRST:'; FY_URL=http://127.0.0.1:${process.env.UT_PORT ?? '?'} ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperU-${currentRuntime} 'helper-hi'; echo "FY_NEW_URL_EXIT=$?"; echo "WHEN $(date +%T)"; PF=/tmp/ut-plain-$(date +%s%N).txt; ( timeout 85 ${helperFy} new --mode auto --runtime ${currentRuntime} --name helperP-${currentRuntime} 'helper-hi-plain' > $PF 2>&1; echo "PLAIN_EXIT=$?" >> $PF ) & sleep 60; echo '-- 2. PLAIN fy new (default address, token set), words after 60 s:'; cat $PF; echo "WHEN $(date +%T)"`;
       helperCommand = command;
       helperAt = Date.now();
       ev.push(
@@ -134,7 +134,7 @@ for (const [preset, secret] of Object.entries(PRESETS)) {
     fy(OLD, ['send', String(hb.json?.id ?? ''), 'RUN-HELPER please']);
     console.log(`[helper BEFORE swap, OLD fy ${helperFy}] ${preset}: lead start ${hb.status}`);
     await waitFor(() => helperAt > 0, 40_000);
-    await sleep(16000);
+    await sleep(Number(process.env.UT_HELPERWAIT ?? 16000));
     const st = await call('GET', `/v1/ferrets/${String(hb.json?.id ?? '')}`);
     console.log(`[helper BEFORE swap] ${preset}: lead state now: ${JSON.stringify({ state: st.json?.state, status: st.json?.status, phase: st.json?.phase }).slice(0, 200)}`);
   }
@@ -189,7 +189,7 @@ for (const preset of Object.keys(PRESETS)) {
   const leadFrom = Date.now();
   const hs = first ? { code: -1 } : fy(NEW, ['send', leadId, 'RUN-HELPER please']);
   await waitFor(() => helperAt > 0, 40_000);
-  await sleep(12000);
+  await sleep(Number(process.env.UT_HELPERWAIT ?? 12000));
   { const st = await call('GET', `/v1/ferrets/${leadId}`); console.log(`[helper AFTER swap] ${preset}: lead state now: ${JSON.stringify({ state: st.json?.state, status: st.json?.status, phase: st.json?.phase }).slice(0, 200)}`); }
   const helperReq = seen.filter(x => helperAt > 0 && x.at > helperAt && !x.marks.includes('tool-result'));
   const hm = new Map<string, number>();
