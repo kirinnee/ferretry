@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { ConversationRowEntry } from '@ferretry/plugin-conversation/contract';
 import { createPanel } from '../../../app/views/pack-call-panel.tsx';
 import { type Mounted, mount } from '../support/dom.ts';
+import { ferretSummary, printedNew } from '../support/printed-new.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -22,6 +23,9 @@ const scripted = () => {
   };
 };
 
+// What the real `fy new` printed for it, never a sentence typed from memory.
+const STARTED = (await printedNew({ ferret: ferretSummary({ id: 'mvnadia-1' }) }, ['go'])).stdout;
+
 const entry = (command: string, text = ''): ConversationRowEntry => ({
   id: 'tools:k1',
   kind: 'tool',
@@ -33,15 +37,7 @@ describe('the Pack card as a conversation.row panel', () => {
   test('a row with a Pack start draws its card, reading the lead’s pack table once', async () => {
     const api = scripted();
     const Panel = createPanel(api.client);
-    view = await mount(
-      <Panel
-        entry={entry(
-          'fy new --runtime claude-auto-work "go"',
-          'Started nadia (mvnadia-1) on claude-auto-work — decided by you.',
-        )}
-        subject="lead"
-      />,
-    );
+    view = await mount(<Panel entry={entry('fy new --runtime claude-auto-work "go"', STARTED)} subject="lead" />);
     const task = view.container.querySelector('.fy-message-pack');
     expect(task?.getAttribute('data-pack-kind')).toBe('start');
     expect(task?.getAttribute('data-transcript-density')).toBe('message');

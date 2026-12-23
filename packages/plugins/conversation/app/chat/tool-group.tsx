@@ -143,7 +143,11 @@ export const ToolGroup = memo(function ToolGroup({ calls, live, isLast, schedule
             scheduler={scheduler}
           />
         ) : (
-          <QuestionCard key={segment.calls[0]?.key} questions={segment.questions} />
+          <QuestionCard
+            key={segment.calls[0]?.key}
+            questions={segment.questions}
+            {...(segment.calls[0]?.callId === undefined ? {} : { toolUseId: segment.calls[0].callId })}
+          />
         ),
       )}
     </>
