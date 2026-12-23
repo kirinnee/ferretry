@@ -165,7 +165,8 @@ continues refusing fenced reads, and retries their union when storage recovers.
 Removal proofs and path-only updates to an already held identity do not arm the marker. Normal daemon shutdown
 waits for in-flight private looks and saves before releasing the home lock, also when it is asked for while the daemon is still starting; after that no save begins. A marker lookup error is treated as a
 damaged marker until the next start: new sightings still go into bounded side files; exclusive marker creation never
-replaces an existing marker, and successful side writes cannot clear the startup refusal.
+replaces an existing marker, and successful side writes cannot clear the startup refusal. Before it keeps anything, that
+start writes its limit to `state/kernel/fence-departed.limit.txt`, and a marker it creates says that entries may be missing.
 
 **A marker present at startup is a save that a crash, a hard stop or a power loss cut off, and that start finishes it.**
 The entries it names join what the first look finds; the marker goes only once all of them are durable, so a crash

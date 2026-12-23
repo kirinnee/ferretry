@@ -22,6 +22,9 @@ const REPLAYED =
 /** The same for a marker that names no entry (an older build wrote it): what it cannot know is said, never hidden. */
 const REBUILT =
   'A save of the private-file list was cut off, and the marker state/kernel/fence-departed.dirty does not name every entry it held (an older build wrote it, or an entry could not be written). The list is being rebuilt from the private files on disk now. The limit: a private file first seen in that save AND moved out of its place before this start is not known to be private; if you moved one, delete it or move it back. This note is kept in state/kernel/fence-departed.limit.txt. See docs/grants.md.';
+/** On disk before a process that could not read its marker saves anything: a crash then must not look like nothing was lost. */
+const UNSURE =
+  'The marker state/kernel/fence-departed.dirty could not be read at a start, so what that start saw could only be kept beside it. The limit: a private file first seen then AND moved out of its place before a later start is not known to be private if that save was cut off too; if you moved one, delete it or move it back. See docs/grants.md.';
 /** The marker of an older build, byte for byte: it says that a save was under way and nothing else. This build never writes it. */
 const OLDER_MARKER = '{"format":1}';
 /** Far above any save (about 1,500,000 entries). Past it the save is refused, and the marker already there keeps its entries. */
@@ -45,7 +48,7 @@ const RELEASE = new FinalizationRegistry<Map<string, OpenedFile>>(held => {
 export type PrivateRecoveryLog = (sentence: string, limited: boolean) => void;
 
 /** Exact identity history: unlink proofs compact churn; moves persist, without a device-wide overflow refusal. */
-export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog = () => undefined) {
+export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog = () => undefined, open = true) {
   const folderPath = join(home, 'state/kernel');
   const path = join(folderPath, 'fence-departed.json');
   const shards = join(folderPath, 'fence-departed');
@@ -65,7 +68,7 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
   const sideSaved = new Map<string, string>();
   const epoch = crypto.randomUUID().replaceAll('-', '');
   /** After {@link settle}: the process is about to exit, so a look that comes now is refused before it can begin a save. */
-  let stopped = false;
+  let stopped = !open;
   let started = false;
   let dirtyStart = false;
   let marked = false;
@@ -89,6 +92,13 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
     const row = [String(place.device), String(place.inode), String(place.birthNs ?? 0n), relative(home, place.path)];
     if (Buffer.byteLength(JSON.stringify(row)) > ROW_BYTES) throw new Error();
     return row;
+  };
+  const writable = (place: IndexedPlace): boolean => {
+    try {
+      return rowOf(place).length > 0;
+    } catch {
+      return false;
+    }
   };
   const checksum = (places: unknown, closed: unknown): string =>
     createHash('sha256').update(JSON.stringify({ places, closed })).digest('hex');
@@ -134,11 +144,8 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
     let some = unnamed;
     for (const place of changes.values()) {
       if (place === undefined) continue;
-      try {
-        rows.push(rowOf(place));
-      } catch {
-        some = true; // The save itself refuses this entry; the marker keeps every other one and says that one is missing.
-      }
+      if (writable(place)) rows.push(rowOf(place));
+      else some = true; // The save itself refuses this entry; the marker keeps every other one and says that one is missing.
     }
     const text = JSON.stringify({ unnamed: some, places: rows, checksum: checksum(rows, some) });
     if (Buffer.byteLength(text) > MARKER_BYTES) throw new Error();
@@ -356,10 +363,14 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
           const text = markerOf(changes);
           if (!marked || (!dirtyStart && text !== markerText)) {
             if (dirtyStart) {
+              // This marker is never written again in this process, so it says itself that entries may be missing from it.
+              await fs.writeAtomic(limitPath, `${UNSURE}\n`, 0o600);
+              await parent.sync();
               // Whole or not at all, and exclusive: an epoch already there stays even when its startup lookup failed.
               const temp = `${dirtyPath}.${epoch}.tmp`;
               await fs.unlink(temp).catch(() => undefined);
-              await fs.writeNew(temp, text, 0o600);
+              unnamed = true;
+              await fs.writeNew(temp, markerOf(changes), 0o600);
               await fs.link(temp, dirtyPath).catch((error: unknown) => {
                 if ((error as { code?: string }).code !== 'EEXIST') throw error;
               });
@@ -528,6 +539,9 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
         last = tail;
         await last;
       }
+      store.stop();
+    },
+    stop(): void {
       stopped = true;
     },
     /** The next start on the same disk object (a test, a restart inside one process) saves again. */
@@ -628,8 +642,9 @@ export function departedStore(fs: HostFs, home: string, tell: PrivateRecoveryLog
             if (previous !== undefined && sameBirth(previous, place)) {
               if (!witnesses.has(place.key) && witnesses.size < witnessCeiling && witnessBudget-- > 0)
                 await witness(place);
-              if (previous.path !== place.path && sameCollection(previous.path, place.path)) {
-                const moved = { ...previous, path: place.path };
+              const moved = { ...previous, path: place.path };
+              // A new path that cannot be written waits: the entry held keeps the file private, and stays named in the marker.
+              if (previous.path !== place.path && sameCollection(previous.path, place.path) && writable(moved)) {
                 known.set(place.key, moved);
                 changes.set(place.key, moved);
               }

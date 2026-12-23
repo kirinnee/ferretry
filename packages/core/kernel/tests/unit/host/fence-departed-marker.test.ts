@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { nodeFs, type HostFs } from '../../../host/adapters/node-fs.ts';
 import { departedStore } from '../../../host/fence-departed.ts';
+import { forgetPrivateRemoved, openPrivateSaves, settlePrivateSaves } from '../../../host/fence-guard.ts';
 import { identityKey, type IndexedPlace } from '../../../host/fence-index.ts';
 import { bootHost } from '../../../host/host.ts';
 import { realAdapters } from '../../../host/wiring.ts';
@@ -303,4 +304,70 @@ test('a stop waits for saves queued while it waits, then none begins: a late loo
   expect(await w.fs.identity(w.marker)).toBeUndefined();
   store.reopen();
   expect((await store.hold([w.row], declarations)).departed.has('1:7')).toBe(true);
+});
+
+for (const existing of [false, true])
+  test(`a start that could not read its marker leaves the limit on disk before it keeps anything, existing=${existing}`, async () => {
+    const w = await world();
+    const older = departedStore(failingLedger(w.fs, { failing: true }), w.home);
+    if (existing) {
+      await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], declarations);
+      await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:2', device: 1n, inode: 2n }], declarations);
+      await expect(older.hold([w.row], declarations)).rejects.toThrow();
+    }
+    const limit = `${w.home}/state/kernel/fence-departed.limit.txt`;
+    const sides: boolean[] = [];
+    const disk: HostFs = {
+      ...w.fs,
+      identity: async path => {
+        if (path === w.marker) throw Object.assign(new Error('FAKE-lookup'), { code: 'EACCES' });
+        return await w.fs.identity(path);
+      },
+      writeAtomic: async (path, text, mode) => {
+        if (path.includes('.seen-')) sides.push((await w.fs.identity(limit)) !== undefined);
+        await w.fs.writeAtomic(path, text, mode);
+      },
+    };
+    await expect(
+      departedStore(disk, w.home).hold([{ ...w.row, key: '1:9', device: 1n, inode: 9n }], declarations),
+    ).rejects.toThrow();
+    expect(sides).toEqual([true]);
+    expect(await readFile(limit, 'utf8')).toContain('The limit:');
+    // The marker it had to create says by itself that entries may be missing; one that was there is not touched.
+    const limits: boolean[] = [];
+    const after = await departedStore(w.fs, w.home, (_sentence, limited) => void limits.push(limited)).hold(
+      [],
+      declarations,
+    );
+    expect(limits).toEqual([!existing]);
+    expect(after.departed.has('1:9')).toBe(true);
+    expect(after.departed.has(w.row.key)).toBe(existing);
+  });
+
+test('a new path that cannot be written never costs the entry the marker already named', async () => {
+  const w = await world();
+  const all = ['state/holder/*'];
+  await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:1', device: 1n, inode: 1n }], all);
+  await departedStore(w.fs, w.home).hold([{ ...w.row, key: '1:2', device: 1n, inode: 2n }], all);
+  await expect(departedStore(failingLedger(w.fs, { failing: true }), w.home).hold([w.row], all)).rejects.toThrow();
+  const longer = { ...w.row, path: `${w.home}/state/holder/${'z'.repeat(20_000)}` };
+  const failingData: HostFs = {
+    ...w.fs,
+    writeAtomic: async (path, text, mode) => {
+      if (path !== w.marker) throw Object.assign(new Error('FAKE'), { code: 'EIO' });
+      await w.fs.writeAtomic(path, text, mode);
+    },
+  };
+  await expect(departedStore(failingData, w.home).hold([longer], all)).rejects.toThrow();
+  expect(await readFile(w.marker, 'utf8')).toContain('"unnamed":false');
+  expect((await departedStore(w.fs, w.home).hold([], all)).departed.has(w.row.key)).toBe(true);
+});
+
+test('a look that first asks for its store during the shutdown gets one that saves nothing, until the next start', async () => {
+  const w = await world();
+  const real = await w.fs.realpath(w.home);
+  await settlePrivateSaves(w.fs);
+  await expect(forgetPrivateRemoved(w.fs, real, w.id)).rejects.toThrow('stopping');
+  openPrivateSaves(w.fs, () => undefined);
+  await forgetPrivateRemoved(w.fs, real, w.id);
 });

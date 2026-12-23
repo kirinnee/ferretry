@@ -122,14 +122,17 @@ const RECOVERY_LOG = new WeakMap<HostFs, PrivateRecoveryLog>();
 /** A start names its log before the first look of this disk, and lets the saves a stop had ended ({@link settlePrivateSaves}) begin again. */
 export function openPrivateSaves(fs: HostFs, tell: PrivateRecoveryLog): void {
   RECOVERY_LOG.set(fs, tell);
+  STOPPED.delete(fs);
   for (const store of DEPARTED.get(fs)?.values() ?? []) store.reopen();
 }
+/** The disks whose daemon is stopping: a look that first asks for its store now gets one that saves nothing. */
+const STOPPED = new WeakSet<HostFs>();
 function departedOf(fs: HostFs, real: string): ReturnType<typeof departedStore> {
   const homes = DEPARTED.get(fs) ?? new Map();
   DEPARTED.set(fs, homes);
   let store = homes.get(real);
   if (store === undefined) {
-    store = departedStore(fs, real, (sentence, limited) => RECOVERY_LOG.get(fs)?.(sentence, limited));
+    store = departedStore(fs, real, (sentence, limited) => RECOVERY_LOG.get(fs)?.(sentence, limited), !STOPPED.has(fs));
     homes.set(real, store);
   }
   return store;
@@ -137,6 +140,7 @@ function departedOf(fs: HostFs, real: string): ReturnType<typeof departedStore> 
 
 /** Drain looks before stores: an in-flight look may not have queued its save yet. Called after host producers stop; no save begins after it. */
 export async function settlePrivateSaves(fs: HostFs): Promise<void> {
+  STOPPED.add(fs);
   await Promise.all([...(INDEXES.get(fs)?.values() ?? [])].map(index => index.forget()));
   await Promise.all([...(DEPARTED.get(fs)?.values() ?? [])].map(store => store.settle()));
 }
