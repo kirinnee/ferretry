@@ -49,13 +49,13 @@ const ready = async (tab: Page): Promise<void> => {
   await settled(tab, { within: 30_000 });
 };
 
-/** Where the list stands: its offset, and the first row that is in its window. */
+/** Where the list stands: its offset, and the first row that is WHOLLY in its window (a half-cut row is scrolled into view by a tap). */
 const place = (tab: Page) =>
   tab.evaluate(() => {
     const list = document.querySelector('.fy-sbar__list');
     const box = list?.getBoundingClientRect();
     const rows = [...document.querySelectorAll('[data-sbar-session]')];
-    const first = rows.find(row => box !== undefined && row.getBoundingClientRect().bottom > box.top + 1);
+    const first = rows.find(row => box !== undefined && row.getBoundingClientRect().top >= box.top - 0.5);
     return { top: Math.round(list?.scrollTop ?? -1), first: first?.getAttribute('data-sbar-session') ?? null };
   });
 
@@ -85,12 +85,16 @@ const inSight = (tab: Page, ferret: string) =>
     return list !== undefined && row !== undefined && row.bottom > list.top && row.top < list.bottom;
   }, ferret);
 
-/** The wheel over the list, down to the foot, and the list at rest. */
+/**
+ * The wheel over the list, down into the MIDDLE (offset 900 of a list that ends at 1320), and the list at rest. Not to the foot: a line under
+ * the list ("Older or other ferrets may be missing.", "Can't reach this machine", "saved at") is 34 px high and makes the foot 34 px lower
+ * while it stands, so the foot is not one place; in the middle a line below moves nothing.
+ */
 const scrollDown = async (tab: Page): Promise<void> => {
   const row = await tab.locator('[data-sbar-session]').first().boundingBox();
   if (row === null) throw new Error('no ferret row on screen');
   await tab.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
-  for (let step = 0; step < 7; step += 1) await tab.mouse.wheel(0, 300);
+  for (let step = 0; step < 3; step += 1) await tab.mouse.wheel(0, 300);
   await rest(tab);
 };
 
@@ -104,7 +108,7 @@ const toChat = async (tab: Page, ferret: string): Promise<{ top: number; first: 
     const list = document.querySelector('.fy-sbar__list');
     const box = list?.getBoundingClientRect();
     const rows = [...document.querySelectorAll('[data-sbar-session]')];
-    const first = rows.find(row => box !== undefined && row.getBoundingClientRect().bottom > box.top + 1);
+    const first = rows.find(row => box !== undefined && row.getBoundingClientRect().top >= box.top - 0.5);
     const row = document.querySelector(`[data-sbar-session="${id}"]`);
     const link = row?.querySelector('a') ?? row;
     if (!(link instanceof HTMLElement)) throw new Error(`no row for ${id}`);
