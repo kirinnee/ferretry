@@ -179,6 +179,27 @@ describe('the composer under an open ask', () => {
     expect(root.textContent).toContain('forty two');
   });
 
+  it('an opened NOTICE asks nothing: no "What I need from you", only Got it; "…" keeps Copy link and has no Skip', async () => {
+    const { root } = await open({ type: 'notice' });
+    expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('Got it');
+    expect(root.textContent).not.toContain('What I need from you');
+    expect(root.querySelector('[data-ask-about="need"]')).toBeNull();
+    expect(root.querySelector('[data-answer="got-it"]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
+    expect(items).toContain('Copy link');
+    expect(items).not.toContain('Skip');
+  });
+
+  it('a choice keeps its "What I need from you" heading and its Skip', async () => {
+    const { root } = await open(CHOICE);
+    expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
+    expect(root.querySelector('[data-ask-about="need"]')).not.toBeNull();
+    await click(root, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
+    expect(items).toContain('Skip');
+  });
+
   it('quotes a part into the composer after what is already typed, and sends nothing', async () => {
     const { root, box, posts } = await open(CHOICE);
     box.draft = 'Hello';

@@ -298,6 +298,20 @@ describe('the deck', () => {
     }
   });
 
+  it('a NOTICE in a deck in menu mode can still be skipped from its "…" (only its own page has no Skip)', async () => {
+    const restore = wide();
+    try {
+      sortPreferencesStore().set({ show: 'menu' });
+      const table = worldOf(full(1, { type: 'notice' }), choice(2));
+      const root = await open(table);
+      await skipFrom(root);
+      expect(count(root)).toBe('2 of 2');
+      expect(posts(table)).toHaveLength(0);
+    } finally {
+      restore();
+    }
+  });
+
   it('show = swipe with a mouse: arrows work, and Skip and Later are both in the header (a card cannot be swiped there)', async () => {
     const restore = wide();
     try {
