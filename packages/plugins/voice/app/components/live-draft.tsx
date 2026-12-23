@@ -28,7 +28,7 @@ type DraftRow = Pick<ConversationRowEntry, 'send'> &
 export const NOT_IN_CHAT_LABEL = 'Not in the chat yet';
 
 /** How long a sent line may wait for its message before it says so. */
-export const NOT_IN_CHAT_AFTER_MS = 60_000;
+const NOT_IN_CHAT_AFTER_MS = 60_000;
 
 /** The clock of the machine and of this device can differ: a message this much before the line began still counts as after it. */
 const CLOCK_SLACK_MS = 30_000;
@@ -48,7 +48,7 @@ const wordsOf = (text: string): string => squash(readVoiceMessage(text)?.words ?
  * moved or reloaded page), a harness whose row the chat cannot tie to the send, or a send the ledger does not list.
  * One message takes ONE line (the same sentence said twice is two lines and two messages), taken in the order the lines began.
  */
-export const landedTurns = (
+const landedTurns = (
   drafts: readonly LiveDraft[],
   rows: readonly DraftRow[],
   sends: readonly { readonly sendId: string }[],
