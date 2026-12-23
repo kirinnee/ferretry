@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import {
   type AskRow,
@@ -99,7 +100,7 @@ export interface OpenMachineNotice {
 /** One of the Warden's own open notices about one ferret, as the status says it. */
 export interface OpenFerretNotice {
   readonly id: string;
-  readonly ferret: string;
+  readonly ferret: FerretId;
   readonly title: string;
   readonly why: string;
   readonly since: Instant;
@@ -591,7 +592,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       .flat()
       // One he snoozed is quiet because he said so, until it comes back; any other open one is said.
       .filter(row => row.type === 'notice' && row.waiting !== 'snoozed')
-      .filter(row => row.about.kind === 'ferret' && row.about.ref !== undefined)
+      .flatMap(row => (row.about.kind === 'ferret' ? [{ ...row, ferret: row.about.ref }] : []))
       .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
       .slice(0, FERRET_NOTICES_MAX);
     return await Promise.all(
@@ -600,7 +601,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         if (full === undefined) throw new Error('an open notice could not be read back');
         return {
           id: row.id,
-          ferret: row.about.ref ?? '',
+          ferret: FerretIdSchema.parse(row.ferret),
           title: row.title,
           why: full.why,
           since: InstantSchema.parse(row.at),

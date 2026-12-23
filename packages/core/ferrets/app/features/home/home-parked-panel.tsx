@@ -28,7 +28,7 @@ import { useNeedsYou } from '../list/use-needs-you.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { parkedLines } from './home-parked.ts';
 
-export const HOME_PARKED_ID = 'ferrets.home-parked';
+const HOME_PARKED_ID = 'ferrets.home-parked';
 
 /** Where Asks says its own answer (Agenda off). */
 const ASKS_ID = 'asks.home-needs';

@@ -12,7 +12,7 @@
  */
 import type { AnalyticsAggregateResult, AnalyticsIndexStatus, AnalyticsResponse } from '../../contract/index.ts';
 
-export type DayCost =
+type DayCost =
   /** The day's cost, exact; `0` when the day had no session. */
   | { readonly kind: 'exact'; readonly usd: number }
   /** Some sessions had no price: the priced ones cost at least this. */
@@ -22,7 +22,7 @@ export type DayCost =
   /** The index is on its first pass and holds nothing for this day yet. */
   | { readonly kind: 'unknown' };
 
-export interface SpentDay {
+interface SpentDay {
   readonly key: string;
   /** One letter of the weekday: "M". */
   readonly letter: string;
@@ -43,7 +43,7 @@ export interface SpentWeek {
   readonly weekWords: string | null;
 }
 
-export const usdWordsCents = (usd: number): string => `$${usd.toFixed(2)}`;
+const usdWordsCents = (usd: number): string => `$${usd.toFixed(2)}`;
 /** A true zero is "$0", every other amount has its cents. */
 const figureWords = (usd: number): string => (usd === 0 ? '$0' : usdWordsCents(usd));
 
@@ -61,7 +61,7 @@ export const dayWords = (day: string): string => {
 };
 
 /** The daemon's index is on its very first pass: it has stored nothing yet, so an empty day is not a quiet day. */
-export const indexFilling = (index: AnalyticsIndexStatus): boolean =>
+const indexFilling = (index: AnalyticsIndexStatus): boolean =>
   index.refreshing === true && index.lastTokenRefreshAt === undefined;
 
 const costOf = (row: AnalyticsAggregateResult | undefined, filling: boolean): DayCost => {

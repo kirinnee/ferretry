@@ -33,7 +33,7 @@ export type HomeLoginsRead =
   | { readonly kind: 'failed' };
 
 /** The shortest gap between two reads: events that arrive together are one read. */
-export const HOME_LOGINS_MIN_MS = 750;
+const HOME_LOGINS_MIN_MS = 750;
 
 /** The document seam `whenBackOnScreen` reads: its own type, so the two cannot drift apart. */
 export type HomeLoginsDocument = Parameters<typeof whenBackOnScreen>[0];
@@ -141,7 +141,7 @@ export class HomeLogins {
 const SHARED = new WeakMap<object, HomeLogins>();
 
 /** One machine's logins read, made once per client: both panels share it. */
-export const homeLoginsOf = (client: HomeLoginsClient): HomeLogins => {
+const homeLoginsOf = (client: HomeLoginsClient): HomeLogins => {
   const known = SHARED.get(client);
   if (known !== undefined) return known;
   const made = new HomeLogins(client);

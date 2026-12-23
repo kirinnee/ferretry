@@ -15,7 +15,7 @@ import { type DeviceSync, type ObjectView, useDeviceSync } from '@ferretry/app';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { OWNER_QUESTION_KINDS } from '../../../contract/v2/index.ts';
 
-export const AGENDA_SUMMARY = 'agenda:summary';
+const AGENDA_SUMMARY = 'agenda:summary';
 
 export type QuestionCount =
   | { readonly status: 'reading' }
@@ -57,7 +57,7 @@ export function countsOf(document: unknown): { readonly questions: number; reado
  * word of now: with something in it the counts are said as stale (drawn, never final); with nothing in it it is still being read while
  * the link is coming up or up (the machine confirms with its first frame), and failed while the link is down.
  */
-export function countOf(
+function countOf(
   view: ObjectView | undefined,
   linked: boolean,
   connection: 'connecting' | 'live' | 'offline' = 'live',

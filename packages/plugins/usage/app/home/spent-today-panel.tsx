@@ -15,10 +15,10 @@ import { browserClock, daemonInsightsPath, type UsageClient, useDaemonConnection
 import { type SpentWeek, spentWeek } from './spent-model.ts';
 
 /** How often the figure is read again while the page stays on screen. */
-export const SPENT_REFRESH_MS = 5 * 60 * 1000;
+const SPENT_REFRESH_MS = 5 * 60 * 1000;
 const WEEK = 7;
 /** The insights index holds only ferrets that have ended (docs/insights-query.md): what still runs is not in the figure, and the card says so. */
-export const FINISHED_ONLY = 'Finished ferrets only';
+const FINISHED_ONLY = 'Finished ferrets only';
 
 type Read =
   | { readonly kind: 'reading' }

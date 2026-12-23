@@ -11,7 +11,7 @@ import { ferretTitles } from '../../lib/ferret-title.ts';
 import { parkedOnPerson, waitsWords } from './home-ferrets-model.ts';
 
 /** The most lines before one says how many more ferrets wait. */
-export const HOME_PARKED_CAP = 4;
+const HOME_PARKED_CAP = 4;
 
 export interface ParkedLine {
   readonly key: string;

@@ -14,7 +14,7 @@ import {
 } from './warden-status-model.ts';
 
 /** At most this many ferrets and notices are drawn; the rest are one line that says how many. */
-export const WARDEN_HOME_MAX_LINES = 4;
+const WARDEN_HOME_MAX_LINES = 4;
 
 export type WardenHomeNeed =
   | {

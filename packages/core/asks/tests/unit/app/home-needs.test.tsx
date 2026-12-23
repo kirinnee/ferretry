@@ -70,23 +70,23 @@ const settle = async (): Promise<void> => {
 /** The summary the machine says: no question waits (so the cards are what is drawn) unless a test says otherwise. */
 const NO_QUESTIONS = summaryOf({});
 
+/** The copy this device kept from last time, not confirmed by the machine, and where the link stands. */
+interface KeptSummary {
+  readonly stale: ReturnType<typeof summaryOf>;
+  readonly connection?: 'connecting' | 'live' | 'offline';
+}
+const isKept = (value: ReturnType<typeof summaryOf> | KeptSummary): value is KeptSummary =>
+  typeof value === 'object' && value !== null && 'stale' in value;
+
 const draw = async (
   kind: RequestKind | readonly RequestKind[] | undefined,
   provided: Record<string, unknown> = {},
-  summary:
-    | ReturnType<typeof summaryOf>
-    | 'none'
-    | 'polled'
-    /** The copy this device kept from last time, not confirmed by the machine, and where the link stands. */
-    | {
-        readonly stale: ReturnType<typeof summaryOf>;
-        readonly connection?: 'connecting' | 'live' | 'offline';
-      } = NO_QUESTIONS,
+  summary: ReturnType<typeof summaryOf> | 'none' | 'polled' | KeptSummary = NO_QUESTIONS,
   /** Other places on the page, saying what they say. */
   extra: ReactNode = null,
 ) => {
   const sync = scriptedSync();
-  if (typeof summary === 'object' && 'stale' in summary) {
+  if (isKept(summary)) {
     sync.put('agenda:summary', { status: 'stale', value: summary.stale, asOf: 1 });
     sync.setConnection(summary.connection ?? 'live');
   } else if (summary !== 'none' && summary !== 'polled') sync.put('agenda:summary', { value: summary });

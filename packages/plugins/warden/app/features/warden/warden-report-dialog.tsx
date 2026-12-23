@@ -7,7 +7,7 @@ import { Markdown } from '@ferretry/app';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDialogFocus } from '../../ui.ts';
 /** The verdict a report belongs to: when, on whom, what it came to, and where its text is. */
-export interface WardenVerdictView {
+interface WardenVerdictView {
   readonly at: string;
   readonly target?: string;
   readonly name?: string;

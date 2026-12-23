@@ -69,7 +69,8 @@ export function doingOfRows(rows: Rows): string | undefined {
       if (said !== undefined) return said;
     } else if (entry.kind === 'tool' && entry.tools !== undefined && entry.tools.length > 0) {
       const last = entry.tools.at(-1);
-      if (last !== undefined && last.orphanResult !== true) tools ??= WORK.get(last.use.name.toLowerCase());
+      const name = last?.orphanResult === true ? undefined : last?.use.name;
+      if (name !== undefined) tools ??= WORK.get(name.toLowerCase());
     }
   }
   return tools;

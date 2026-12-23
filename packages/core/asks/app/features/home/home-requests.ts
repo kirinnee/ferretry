@@ -25,7 +25,7 @@ export interface HomeRequestLine {
 const plural = (count: number, one: string, many: string): string => `${String(count)} ${count === 1 ? one : many}`;
 
 /** The cards that still wait and can be opened by name, in the modal's order: lowest rank first, then newest first. */
-export const waitingCards = (cards: readonly RequestCard[]): readonly (RequestCard & { readonly ask: string })[] =>
+const waitingCards = (cards: readonly RequestCard[]): readonly (RequestCard & { readonly ask: string })[] =>
   cards
     .filter((card): card is RequestCard & { readonly ask: string } => card.pending && card.ask !== undefined)
     .sort((a, b) => a.rank - b.rank || b.raisedAt.localeCompare(a.raisedAt) || a.key.localeCompare(b.key));

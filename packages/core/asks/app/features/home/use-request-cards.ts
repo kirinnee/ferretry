@@ -29,7 +29,7 @@ export type RequestCardsRead =
  * What the kinds, as they stand, say. With a card it is "ready" at once; with none it is reading while any kind is still being read,
  * failed when one could not be read, and an empty "ready" only when EVERY kind answered with none.
  */
-export function readOf(states: readonly KindState[]): RequestCardsRead {
+function readOf(states: readonly KindState[]): RequestCardsRead {
   if (states.length === 0) return { status: 'ready', cards: [], unchecked: 0, reading: 0 };
   const cards = states.flatMap(state => state.cards ?? []);
   const unchecked = states.filter(state => state.failed).length;
@@ -39,7 +39,7 @@ export function readOf(states: readonly KindState[]): RequestCardsRead {
   return unchecked > 0 ? { status: 'failed' } : { status: 'ready', cards: [], unchecked: 0, reading: 0 };
 }
 
-export interface KindState {
+interface KindState {
   cards: readonly RequestCard[] | undefined;
   failed: boolean;
   /** When the kind last answered (epoch ms); `undefined` if it never has. */

@@ -17,8 +17,9 @@ afterEach(async () => {
 const Probe = ({ plugin, id }: { readonly plugin?: string; readonly id?: string }) => (
   <output data-usable={String(useSlotPanelUsable('d', 'home.needs', plugin, id))} />
 );
-const placed = { 'home.needs': [{ plugin: 'logins', id: 'signed-out', view: () => null }] };
-const usable = async (blocked: Record<string, string>, plugin?: string, id?: string, slots = placed) => {
+type Slots = Parameters<typeof WithSlotPanels>[0]['slots'];
+const placed: Slots = { 'home.needs': [{ plugin: 'logins', id: 'signed-out', view: () => null }] };
+const usable = async (blocked: Record<string, string>, plugin?: string, id?: string, slots: Slots = placed) => {
   mounted = await mount(
     <WithSlotPanels blocked={blocked} slots={slots}>
       <Probe {...(plugin === undefined ? {} : { plugin })} {...(id === undefined ? {} : { id })} />

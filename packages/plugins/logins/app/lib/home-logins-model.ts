@@ -17,7 +17,7 @@ import { formatQuotaMoney } from './quota-text.ts';
 /** The most logins "What is left" draws before "Show all N". */
 export const LEFT_VISIBLE = 6;
 /** The most lines "Signed out" draws before it folds the rest into one. */
-export const SIGNED_OUT_LINES = 4;
+const SIGNED_OUT_LINES = 4;
 
 const DAY_MS = 86_400_000;
 
@@ -40,7 +40,7 @@ export function fullAgain(at: string | undefined, now: number): string | undefin
   return `refills in ${String(hours)} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
 }
 
-export interface LeftWindow {
+interface LeftWindow {
   readonly left: number;
   readonly resets?: string;
 }

@@ -345,6 +345,14 @@ describe('what Warden draws and what it does not (round 4)', () => {
     ]);
   });
 
+  it('opens the agenda for an approval that is not about a ferret: a card is no ferret', () => {
+    const lines = homeNeedLines(
+      [warden(1, { title: 'Close this card?', type: 'permission', about: { kind: 'task', ref: 'F12' } })],
+      name,
+    );
+    expect(lines.map(line => [line.title, line.to])).toEqual([['Close this card?', { kind: 'agenda' }]]);
+  });
+
   it('cuts the approvals at four and says how many more wait', () => {
     const lines = homeNeedLines(
       Array.from({ length: 6 }, (_, at) =>

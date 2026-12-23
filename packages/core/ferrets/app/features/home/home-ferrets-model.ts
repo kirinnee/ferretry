@@ -25,7 +25,7 @@ export interface HomeCounts {
   readonly stopped: number;
 }
 
-export interface HomeFerretRow {
+interface HomeFerretRow {
   readonly ferret: ListedFerret;
   readonly title: string;
   readonly line: string;
@@ -54,7 +54,7 @@ export const parkedOnPerson = (ferret: ListedFerret): boolean =>
   PERSON.test(ferret.waiting.condition);
 
 /** Whether the ferret needs the person: it is in Needs you, or parked on a person. */
-export const needsPerson = (ferret: ListedFerret, needing: ReadonlyMap<string, FerretNeedsYou>): boolean =>
+const needsPerson = (ferret: ListedFerret, needing: ReadonlyMap<string, FerretNeedsYou>): boolean =>
   needing.has(ferret.id) || parkedOnPerson(ferret);
 
 const baseName = (path: string | undefined): string =>

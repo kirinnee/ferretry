@@ -15,7 +15,7 @@ import type { LiveFerretsClient } from '../../lib/client.ts';
 export const DOING_OPENING_MAX = 4;
 
 /** The fewest milliseconds between two reads of one ferret. */
-export const DOING_MIN_MS = 20_000;
+const DOING_MIN_MS = 20_000;
 
 export interface DoingCandidate {
   readonly id: string;

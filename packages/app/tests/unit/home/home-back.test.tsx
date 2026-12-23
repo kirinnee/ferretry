@@ -1,54 +1,74 @@
 /**
- * THE COMPUTER COMES BACK, THE PAGE DOES TOO (the whole shell, the real Logins half): after a failed FIRST read of the logins, when
- * the link is up again ("Try again" dials the feed), the first page reads once more and stops saying "Could not …", without the tab
- * being hidden and shown.
+ * THE COMPUTER COMES BACK, THE PAGE DOES TOO (the whole shell): after a failed FIRST read of a place, when the link is up again
+ * ("Try again" dials the feed), the place reads once more and stops saying "Could not …", without the tab being hidden and shown.
+ * The place is a stand-in: each plugin's own suite proves its panels (`home-back.test.tsx` there).
  */
+import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
 import { expect, test } from 'bun:test';
-import logins from '../../../../plugins/logins/app/index.ts';
-import manifestLogins from '../../../../plugins/logins/manifest.ts';
-import { login, loginList } from '../../../../plugins/logins/tests/unit/cli/fakes.ts';
+import { useEffect, useState } from 'react';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { staleAfterGap, useComputerBack } from '../../../src/home/computer-back.ts';
+import { HomeCard } from '../../../src/home/home-parts.tsx';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
+import type { ShellWindow } from '../../../src/shell/context.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
+import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
-test('a computer that did not answer and comes back: the logins are read again, once', async () => {
+let up = false;
+let reads = 0;
+function Reader() {
+  const [answer, setAnswer] = useState<string | undefined>(undefined);
+  const read = (): void => {
+    reads += 1;
+    setAnswer(up ? '85% left' : undefined);
+  };
+  useEffect(read, []);
+  useComputerBack(before => {
+    if (staleAfterGap(answer === undefined ? undefined : 0, before)) read();
+  });
+  return <HomeCard title="What is left">{answer ?? 'Could not check'}</HomeCard>;
+}
+const manifest = {
+  id: 'guest',
+  title: 'Guest',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['view'],
+  ui: { panels: [{ id: 'left', slot: 'home.left', order: 1 }] },
+} as unknown as Manifest;
+const guest: SurfaceEntry = {
+  id: 'guest',
+  title: 'Guest',
+  core: false,
+  contract: 'h-guest',
+  consumes: [],
+  manifest,
+  app: implementApp(manifest, { build: () => ({ screens: {}, panels: { left: Reader } }) }),
+};
+const surfaces: SurfaceEntry[] = [...CORE, guest];
+const browser: ShellWindow = {
+  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+  document: { documentElement: document.documentElement },
+};
+
+test('a computer that did not answer and comes back: a place that failed reads again, once', async () => {
   window.history.replaceState({}, '', '/d/d1');
-  const surfaces = [
-    ...CORE,
-    {
-      id: 'logins',
-      title: 'Logins',
-      core: false,
-      contract: 'h',
-      consumes: [],
-      manifest: manifestLogins,
-      app: logins,
-    } as never,
-  ];
-  let up = false;
   const transport = new FakeTransport(request => {
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, {}));
     if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
-    if (request.path === '/v1/logins') {
-      if (!up) throw new Error('link lost');
-      return json(loginList(login({ id: 'a' })));
-    }
     return json({ error: 'none', code: 'not_found' }, 404);
   });
   const memory = memoryStore();
   const daemons = new DaemonList({ storage: memory, now: () => 1 });
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
   const runtime = new ShellRuntime({ appVersion: '5.1.0', surfaces, daemons, connect: async () => transport });
-  const browser = {
-    matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
-    document: { documentElement: document.documentElement },
-  } as never;
   const view = await mount(
     <App
       runtime={runtime}
@@ -58,20 +78,23 @@ test('a computer that did not answer and comes back: the logins are read again, 
       scroll={new ScrollMemory(null)}
     />,
   );
-  const wait = (ms: number) => interact(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const reads = () => transport.requests.filter(request => request.path === '/v1/logins').length;
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  };
   const text = () => view.container.querySelector('.fy-home')?.textContent ?? '';
-  await wait(300);
-  expect(reads()).toBe(1);
-  expect(text()).toContain('Could not');
+  await settle();
+  expect(reads).toBe(1);
+  expect(text()).toContain('Could not check');
   up = true;
   await interact(async () => {
     runtime.retryReads();
     transport.openFeed();
   });
-  await wait(3000);
-  expect(text()).not.toContain('Could not');
-  // One read for the three panels that share it: the computer coming back is one more request, not one per panel.
-  expect(reads()).toBe(2);
+  await settle();
+  expect(text()).toContain('85% left');
+  expect(text()).not.toContain('Could not check');
+  // The computer coming back is one more read, not one per signal.
+  expect(reads).toBe(2);
   await view.unmount();
+  window.history.replaceState({}, '', '/');
 });

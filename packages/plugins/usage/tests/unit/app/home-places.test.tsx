@@ -209,12 +209,13 @@ describe('Spent today (home.today)', () => {
 
   it('reads again on its own timer while on screen', async () => {
     const client = fakeClient({ 'GET /v1/usage/insights': WEEK });
-    const view = await mount(<SpentTodayPanel client={client} now={() => NOW} refreshMs={20} />);
-    await interact(() => new Promise(resolve => setTimeout(resolve, 90)));
+    const view = await mount(<SpentTodayPanel client={client} now={() => NOW} refreshMs={5} />);
+    for (let round = 0; round < 40 && client.calls.length < 3; round += 1)
+      await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
     expect(client.calls.length).toBeGreaterThanOrEqual(3);
     await view.unmount();
     const after = client.calls.length;
-    await interact(() => new Promise(resolve => setTimeout(resolve, 60)));
+    await interact(() => new Promise(resolve => setTimeout(resolve, 40)));
     expect(client.calls).toHaveLength(after);
   });
 

@@ -33,7 +33,7 @@ interface DrawnLine {
 }
 
 /** The lines that wait behind the button: none until more than one would. */
-export function foldedLines(lines: readonly DrawnLine[], visible = NEEDS_VISIBLE): ReadonlySet<Element> {
+function foldedLines(lines: readonly DrawnLine[], visible = NEEDS_VISIBLE): ReadonlySet<Element> {
   if (lines.length <= visible + 1) return new Set();
   const loudest = [...lines]
     .sort((a, b) => (a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))

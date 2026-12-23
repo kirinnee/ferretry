@@ -37,7 +37,7 @@ A plugin that is off leaves its place empty and the page closes over it.
 ## Widths
 
 The page measures itself (a container query), never the window, so a drawer, a side pane or a half-open fold changes the layout:
-one column under 480 px, two cards side by side under the rest from 480, two columns from 620, three from 1240: needs you, ferrets,
+one column under 480 px, two boxes side by side under the rest from 480, two columns from 620, three from 1240: needs you, ferrets,
 and the rest (with nothing waiting: ferrets, what is left, today). It stops growing at 1480 px and stands in the middle of a wider
 window.
 
@@ -60,15 +60,15 @@ or if it fails.
 ## Questions with Agenda off
 
 With Agenda off Asks says what waits on the owner from the Device Sync object `agenda:summary` (counts of the owner's open asks by
-kind; no request, no timer, no names), beside the request cards (codes, passwords, sign-in approvals, held changes), in three kinds of
+kind; no request, no timer, no names), beside the requests (codes, passwords, sign-in approvals, held changes), in three kinds of
 line, none of them said twice:
 
 - "N questions wait for you": the kinds a question is raised under (`OWNER_QUESTION_KINDS`: choice, yesno, reply, form, review).
 - "N more things wait for you": every OTHER ask on the owner that is not a notice (a prompt or dialog a ferret stopped at is `task` or
-  `permission`, a code is `input`, a Request is `agenda`) **minus the asks the cards drawn on this page stand for** (a card
+  `permission`, a code is `input`, a Request is `agenda`) **minus the asks the requests drawn on this page stand for** (one
   already answered, or raised as a notice, stands for none of them). The summary holds only counts,
-  so it cannot say which are ferrets: the words stay general. Never 0 while something is above what the cards explain. Notices ask nothing and are not counted.
-- "Some requests could not be checked": a kind of card that failed while others showed cards. With no card at all, a kind still being read is
+  so it cannot say which are ferrets: the words stay general. Never 0 while something is above what the requests explain. Notices ask nothing and are not counted.
+- "Some requests could not be checked": a kind of request that failed while others showed some. With none at all, a kind still being read is
   "reading" and one that failed is `{ failed: 'requests' }`; "nothing" is only every kind answering with none.
 
 No object yet is "reading"; no Device Sync, or a refused object, is `{ failed: 'questions' }`, never an all-clear. "Ask you" in
@@ -88,7 +88,7 @@ off: its status carries the newest 20 (`ferretNotices`), a flag or not, because 
 closes one. A ferret has one line of Warden's, never two. Agenda draws Warden's notices only where Warden's panel cannot run.
 
 With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
-and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, a card of the
+and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, one of the
 Requests modal when it is off.
 
 Known limit with Agenda off: a notice nobody above draws (a token or a subscription about to end, a budget told once) is not on this page.
@@ -98,8 +98,8 @@ the machine's count of what waits leaves out, and both run out within minutes.
 
 ## Requests on opening
 
-The page must open in fewer than 38 requests. Panels of one plugin share reads: one `GET /v1/ferrets` per client (the list and the
-card; a reader that was told of a change never joins a read that began before it), one read per request kind (the Requests modal and the
+The page opens in at most 39 requests, and that is a very busy computer on a wide window. Panels of one plugin share reads: one `GET /v1/ferrets` per client (the list and
+"Ferrets now"; a reader that was told of a change never joins a read that began before it), one read per request kind (the Requests modal and the
 Asks panel), and the Agenda panel adds no read of the asks list it shares with the nav (it reads only when nobody has).
 
 ## Known NOW, not just known

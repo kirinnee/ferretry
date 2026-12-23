@@ -179,7 +179,7 @@ export {
   setDeviceOverride,
   type Viewport,
 } from './layout/layout.ts';
-/** @public The parts and the count a plugin draws its place on a computer's first page with (`home/home-page.tsx`). */
+/** @public docs/home-page.md: the parts and the count a plugin draws its place on a computer's first page with (`home/home-page.tsx`). */
 export {
   FactRow,
   HomeCard,
@@ -196,7 +196,7 @@ export {
   useNeedsAnswers,
   useNeedsTotal,
 } from './home/needs-board.tsx';
-/** @public A place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
+/** @public docs/home-page.md: a place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
 export { answeredNow, staleAfterGap, useComputerBack } from './home/computer-back.ts';
 export { useReturnedAt } from './home/returned-at.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';

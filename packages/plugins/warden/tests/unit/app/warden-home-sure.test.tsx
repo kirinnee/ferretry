@@ -111,7 +111,7 @@ describe('what the Warden says to Needs you', () => {
   };
 
   it('W1: a status without notices is unknown, never none', async () => {
-    const { notices: _notices, ...without } = wardenStatus({ lastSweepAt: SWEPT }) as Record<string, unknown>;
+    const { notices: _notices, ...without } = wardenStatus({ lastSweepAt: SWEPT });
     expect(await answer(without)).toBe('0|ferret checks|-');
   });
 

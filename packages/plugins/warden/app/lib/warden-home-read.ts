@@ -41,7 +41,7 @@ export interface WardenHomeOptions {
 }
 
 /** A sweep changes on the warden's own schedule, minutes apart: a minute between reads keeps an idle page quiet. */
-export const WARDEN_HOME_POLL_MS = 60_000;
+const WARDEN_HOME_POLL_MS = 60_000;
 
 /** Failed polls in a row before the page says it could not check: two, so 2 × 60 s = two minutes (one is a blip, not a flicker). */
 export const WARDEN_HOME_FAILED_AFTER = 2;

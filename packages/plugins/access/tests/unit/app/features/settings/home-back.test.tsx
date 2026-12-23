@@ -5,7 +5,6 @@
  */
 import { BannerQueue, BannerQueueProvider, NeedsBoard, useNeedsTotal, type ViewPlace } from '@ferretry/app';
 import { noteClientDaemon, WithViewPlace } from '@ferretry/app/testing';
-import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
 import { useState } from 'react';
 import { PasskeyNudge } from '../../../../../app/features/settings/passkey-nudge.tsx';

@@ -17,20 +17,20 @@ import { needsYouFerrets } from './needs-you-rows.ts';
 export const HOME_NEEDS_CAP = 4;
 
 /** The raiser whose machine-own notices and tasks Warden itself draws. */
-export const WARDEN_RAISER = 'warden';
+const WARDEN_RAISER = 'warden';
 
 /** Warden's approval about a ferret (it proposes to move it to another login): no panel but this draws it. */
 const isWardenApproval = (row: AskRow): boolean =>
   row.raiser === WARDEN_RAISER && row.type === 'permission' && row.about.kind !== 'machine';
 
 /** The raiser of a login's notices. Logins draws ONE of them itself, a login that ended ({@link isEndedLogin}). */
-export const LOGINS_RAISER = 'logins';
+const LOGINS_RAISER = 'logins';
 /** A login that ended is raised at this urgency; the reminders (a token or a subscription about to end) stay below it, and nobody else says them here. */
 const ENDED_LOGIN_URGENCY = 2;
 const isEndedLogin = (row: AskRow): boolean => row.raiser === LOGINS_RAISER && row.urgency >= ENDED_LOGIN_URGENCY;
 
 /** What a ferret's line is called until the list has said its name: never the raw id. */
-export const UNNAMED_FERRET = 'A ferret asks you';
+const UNNAMED_FERRET = 'A ferret asks you';
 
 /** What the page already says elsewhere, so this half leaves it out. */
 export interface HomeNeedOptions {
@@ -90,7 +90,7 @@ const ferretLines = (
 };
 
 /** The raiser of a ferret's sign-in that waits for the person: its two notices (approve on your phone, a sign-in code) run out in minutes. */
-export const ACCOUNTS_RAISER = 'accounts';
+const ACCOUNTS_RAISER = 'accounts';
 
 /** Every sign-in that waits, newest first. They are notices a FERRET's work raised, so neither the ferrets' lines nor the machine's hold them. */
 const signInLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] =>
@@ -120,7 +120,7 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
     title: row.title,
     why: row.summary ?? 'Warden asks for your approval.',
     act: 'Answer',
-    to: row.about.ref === undefined ? { kind: 'agenda' } : { kind: 'ask', ferret: row.about.ref, ask: row.id },
+    to: row.about.kind === 'ferret' ? { kind: 'ask', ferret: row.about.ref, ask: row.id } : { kind: 'agenda' },
   }));
   const rest = own.length - shown.length;
   return rest <= 0

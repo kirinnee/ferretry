@@ -28,7 +28,7 @@ import { type GitAccount, GitAccountListSchema } from '../../../contract/wire.ts
 const AGENDA = { hook: 'ferrets.needs-you', plugin: 'agenda' } as const;
 
 /** The shortest time between two reads the machine's changes ask for. */
-export const SIGNED_OUT_MIN_MS = 60_000;
+const SIGNED_OUT_MIN_MS = 60_000;
 
 const refused = (reason: unknown): boolean =>
   reason instanceof DaemonCallError &&

@@ -22,7 +22,7 @@ import { homeRequestLines, unexplainedBy } from './home-requests.ts';
 import { useQuestionCount } from './use-question-count.ts';
 import { useRequestCards } from './use-request-cards.ts';
 
-export const HOME_NEEDS_ID = 'asks.home-needs';
+const HOME_NEEDS_ID = 'asks.home-needs';
 
 /** Places that wait for what THIS one says (they draw only on a sure 0 of it), so it must not wait for them. */
 const WAITING_FOR_ASKS: readonly string[] = ['ferrets.home-parked'];
