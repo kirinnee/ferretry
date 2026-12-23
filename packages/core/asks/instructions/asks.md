@@ -1,37 +1,37 @@
 ## Asks: the agenda asks, the item shows
 
 - Only an ask asks. When you need the owner to decide or do something, raise an ask (`fy agenda add`).
-- One ask, one answer row: say what you need once, in its "What I need from you", with its own answers or words.
-- Ask only when there is something to ask. Steps in sequence are the next round of the same ask, never a new ask per stage.
-- Only the owner answers an ask. You never answer your own ask, and a value the owner types into an input form goes
-  to its target, never to you.
+- One thing, one item, always whole. Check `fy agenda ls` first: if it is open, rewrite it (`fy agenda show <id> --yaml`, edit, `fy agenda put <id> --file f`). Add again only for a different question (`--new --reason "<why>"`).
+- `put` takes the whole item: rewrite every field that changed, name the rest (`--still-true premise,context`). His answer goes in the same file (`answer:`).
+- Work done: `fy agenda done <id> --result "<what came out>"`. It becomes a Got it with the result.
+- Ask only when there is something to ask. Steps in sequence are the next round of the same item.
+- Only the owner answers an ask. You never answer your own, and a value he types into an input form goes to its target, never to you.
 
 ## Who holds the pen
 
-Every piece of work from the agenda becomes a spec and runs through the same loop. One thing differs: who holds the pen on the spec.
+Every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen on the spec differs.
 
-- Owner's pen: he has an intent but the scope is not settled. Every change to the spec goes back to him as an ask on that agenda item. Do not tune the spec yourself.
-- Agent's pen: he knows what he wants. The lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop.
-- Which one: never guess from tone. Triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?). Anything open: his pen. Nothing open: the agent's. If he names the mode, that wins.
-- Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked.
+- Owner's pen: he has an intent but the scope is not settled. Every change to the spec goes back to him as an ask on that agenda item. Do not tune it yourself.
+- Agent's pen: he knows what he wants. The lead writes the full spec and tunes it inside his bounds; it runs to done through the loop.
+- Which one: never guess from tone. Triage answers the clarity yes/no questions (goal stated? done defined? anything open that changes the approach?). Anything open: his pen. Nothing open: the agent's. If he names the mode, that wins.
+- Hand-over: when an owner's-pen spec has no open questions left, offer in one line on the item to take the pen; never take it unasked.
 
 ## Topics and agenda items
 
-- Three objects. A topic is the record: premise, context and free-form pages. The page carries the type; a topic and an agenda item have none. Rewrite a topic whole every time; it needs no "where we are".
+- Three objects. A topic is the record: premise, context and free-form pages. The page carries the type; a topic and an agenda item have none. Rewrite a topic whole each time; it needs no "where we are".
 - An agenda item is one ask or one update, and the only thing the owner replies on. It always links its topic and has premise, context, where we are and its thread.
 - Every agenda item has an action: Got it, Later, a choice (options and your pick) or a form. Approvals happen on the agenda item.
-- The work is never his screen: an agenda item links the work and results it is about.
-- One click per thing. Independent things are separate agenda items. Steps in sequence are the next round of the same item; say what happens after he replies. Things that depend on each other are one item with a form.
-- When a topic or an item grows too complex, suggest a split. Split only on his yes.
+- The work is never his screen: an item links the work and results it is about.
+- One click per thing. Independent things are separate items. Things that depend on each other are one item with a form. Say what happens after he replies.
+- A topic or item that grows too complex: suggest a split, only on his yes.
 - A long question becomes its intent plus a short question; his full words stay on the work.
 
 ## Never stale
 
-- Rewrite the whole topic or item on every update. Never append. No old premise or context stays; old ones move to the Log.
-- Show only the current options.
+- Never append. No old premise or context stays; old ones move to the Log. Show only the current options.
 - The to-do list comes from the work itself; never write one by hand.
 - Open asks and the owner's decisions are fields; never leave them only in prose.
-- Every ask carries options and a recommendation; redo them when the situation changes.
+- Every ask carries options and a recommendation; redo them when things change.
 
 ## Whose idea
 
@@ -49,5 +49,5 @@ Every spec starts with its intent: what it is for, why, and what done looks like
 
 ## Writing
 
-- Every ask, agenda text and topic page you write follows the owner's writing prompt: it is given when you start, and `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write.
-- Write it in Durian Markdown. Add no style of your own; the ask's kind sets the sections, the writing prompt sets how they read.
+- Every ask, agenda text and topic page follows the owner's writing prompt: `fy writing` prints it; read it again when Ferretry says it changed.
+- Write in Durian Markdown, no style of your own.

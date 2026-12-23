@@ -4,6 +4,11 @@ import {
   AgendaCreateSchema,
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
+  ItemCreateSchema,
+  ItemReplaceSchema,
+  type ItemPage,
+  NOT_NEEDED,
+  itemOfRead,
   MAX_OBJECT_FILE_BYTES,
   TopicCreateSchema,
   TopicBodySchema,
@@ -61,9 +66,14 @@ export class TopicsController {
     private readonly owner = true,
   ) {}
 
-  async newTopic(file: string | undefined): Promise<void> {
+  async newTopic(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic new --file <path | ->');
-    const wrapped = wrap(document, 'topic');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different topic>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const wrapped: unknown = distinct
+      ? { ...(wrap(document, 'topic') as object), newItem: { reason: (reason as string).trim() } }
+      : wrap(document, 'topic');
     this.#made('topic', await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
 
@@ -136,9 +146,14 @@ export class TopicsController {
     this.io.success(page.rows.length === 0 ? 'no topics' : page.rows.map(row => `${row.id}  ${row.title}`).join('\n'));
   }
 
-  async newAgenda(file: string | undefined): Promise<void> {
+  async newAgenda(file: string | undefined, distinct = false, reason?: string): Promise<void> {
     const document = await this.#document(file, 'topic agenda new --file <path | ->');
-    const wrapped = wrap(document, 'agenda');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different agenda>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    const wrapped: unknown = distinct
+      ? { ...(wrap(document, 'agenda') as object), newItem: { reason: (reason as string).trim() } }
+      : wrap(document, 'agenda');
     this.#made('agenda', await this.#send('POST /v1/agendas', this.#parse(AgendaCreateSchema, wrapped, file)));
   }
 
@@ -158,9 +173,11 @@ export class TopicsController {
     );
   }
 
-  async putAgenda(id: string, file: string | undefined): Promise<void> {
+  async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `topic agenda put ${id} --file <path | ->`);
-    const body = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
+    const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
+    const body =
+      stillTrue.length === 0 ? written : { ...written, stillTrue: [...(written.stillTrue ?? []), ...stillTrue] };
     this.#put(id, await this.#send('PUT /v1/agendas/:id', body, { id }));
   }
 
@@ -233,6 +250,73 @@ export class TopicsController {
     this.io.success(`${id} answered${sent.until === undefined ? '' : `, back on ${sent.until}`}`);
   }
 
+  // ─── items (plan number 4): `fy agenda add --file`, `fy agenda put --file`, `fy agenda show --yaml` of an item ──────────────────────────────
+
+  /** `fy agenda add --file f`: a ferret writes an item (a file with `type:` and `topic:` or `newTopic:`); the daemon projects it. */
+  async addItem(file: string | undefined, distinct = false, reason?: string): Promise<void> {
+    const document = await this.#document(file, 'agenda add --file <path | ->');
+    if (distinct && (reason === undefined || reason.trim() === ''))
+      throw new Error('--new needs --reason "<why this is a different question>"');
+    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    if (document === null || typeof document !== 'object' || !('type' in document))
+      throw new Error(
+        `${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it) and \`topic: A12\` or \`newTopic: "<title>"\`: ${ITEM_HELP}`,
+      );
+    const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
+    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
+    this.io.success(`item ${made.id ?? ''} created on ${made.topic ?? 'its topic'} (${made.etag ?? ''})`);
+  }
+
+  /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
+  async putItem(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
+    const document = await this.#document(file, `agenda put ${id} --file <path | ->`);
+    const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
+    const written = this.#parse(
+      ItemReplaceSchema,
+      { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) },
+      file,
+    );
+    this.#put(id, await this.#sendItem('PUT /v1/agendas/:id', written, { id }));
+  }
+
+  /**
+   * `fy agenda show <id> --yaml` for an item that has a page: the item as the one file to edit, with the etag, and his ticks as a comment (never
+   * a key: a file never carries ticks). Returns false for any other agenda, which the caller shows as it always did.
+   */
+  async showItemYaml(id: string): Promise<boolean> {
+    const read = (await this.client.call('GET /v1/agendas/:id', { params: { id } }).catch(() => undefined)) as
+      | {
+          etag: string;
+          topic: string;
+          agenda: Parameters<typeof itemOfRead>[0]['agenda'];
+          page?: ItemPage;
+        }
+      | undefined;
+    if (read?.page === undefined) return false;
+    const item = itemOfRead({ topic: read.topic, agenda: read.agenda, page: read.page });
+    this.io.success(
+      documentYaml({ etag: read.etag, ...(item as Record<string, unknown>) }, [
+        `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
+        `Say every part every time. A part that is not useful this time: write ${NOT_NEEDED}. The first sentence of need is always in view: keep it under 45 characters.`,
+        ...ticksComment(read.page),
+        'Never write ticks: they are his.',
+      ]),
+    );
+    return true;
+  }
+
+  async #sendItem(
+    route: string,
+    body: unknown,
+    params?: Record<string, string>,
+  ): Promise<{ readonly id?: string; readonly etag?: string; readonly topic?: string; readonly changed?: boolean }> {
+    try {
+      return (await this.#send(route, body, params)) as never;
+    } catch (error) {
+      throw olderDaemon(error);
+    }
+  }
+
   // ─── private ────────────────────────────────────────────────────────────────────────────────────────────────
 
   async #document(path: string | undefined, usage: string): Promise<unknown> {
@@ -300,4 +384,34 @@ function withoutReplies(document: unknown): unknown {
       }),
     },
   };
+}
+
+/** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
+const ITEM_HELP =
+  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters.';
+
+/** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
+export function ticksComment(page: ItemPage): readonly string[] {
+  const steps = page.steps ?? [];
+  if (steps.length === 0) return [];
+  const done = steps.filter(step => page.ticks.done[step.id] !== undefined).map(step => step.id);
+  const open = steps.filter(step => page.ticks.done[step.id] === undefined).map(step => step.id);
+  return [
+    `His ticks, round ${page.ticks.round}: done ${done.length === 0 ? 'none' : done.join(', ')}; open ${open.length === 0 ? 'none' : open.join(', ')}.`,
+  ];
+}
+
+/**
+ * A daemon from before items takes none of this: its strict body refuses the key. Said plainly, so a new `fy` never shows a raw schema error
+ * for what is only an old daemon.
+ */
+function olderDaemon(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/unrecognized key/iu.test(message) && /\bitem\b/u.test(message))
+    return new Error(
+      'this daemon is older than this fy and does not take items yet: update the daemon (`fy daemon update`), then write the item again',
+    );
+  if (/not found|404/iu.test(message) && /ticks/u.test(message))
+    return new Error('this daemon is older than this fy and has no ticks yet: update the daemon (`fy daemon update`)');
+  return error;
 }

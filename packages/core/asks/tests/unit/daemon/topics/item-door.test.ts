@@ -1,0 +1,390 @@
+/**
+ * The one door (plan number 4): an item is written through `POST /v1/agendas {item}` and `PUT /v1/agendas/:id {item, etag}`, projected to
+ * the plain agenda the build before this one reads, and carries its `page` beside it. His ticks are his: owner only, no version, no turn.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { AgendaBodySchema } from '../../../../contract/v2/index.ts';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { itemTopicRequestId } from '../../../../daemon/lib/topics/item.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { FrozenAgendaBodySchema } from '../../../support/frozen/agenda-body-0cea98bb65.ts';
+import { agentIn, device, human, jsonBody, routeDispatcher } from '../routes/support.ts';
+
+const LEAD = 'f-lead';
+let rig: AsksRig;
+let topics: TopicsService;
+let call: ReturnType<typeof routeDispatcher>;
+let checked: ReturnType<typeof routeDispatcher>;
+const announced: string[] = [];
+
+beforeAll(async () => {
+  rig = await asksRig({ now: () => new Date().toISOString() });
+  topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => new Date().toISOString() },
+    publish: { changed: payload => void announced.push(payload.ask) },
+    activity: ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never,
+  });
+  call = routeDispatcher(topicRoutes(topics, undefined, false));
+  checked = routeDispatcher(topicRoutes(topics, undefined, true));
+});
+afterAll(async () => await rig.dispose());
+
+type Who = Parameters<typeof call>[0] extends infer R ? (R extends { headers?: infer H } ? H : never) : never;
+const send = async (
+  method: string,
+  path: string,
+  who: Who,
+  body?: unknown,
+  over: { id?: string; strict?: boolean } = {},
+) =>
+  await (over.strict === true ? checked : call)({
+    method,
+    path: path.split('?')[0] as string,
+    query: [...new URLSearchParams(path.split('?')[1] ?? '')],
+    headers: over.id === undefined ? (who as never) : ({ ...(who as object), 'x-fy-request-id': over.id } as never),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+// biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
+const read = async (id: string) => jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as any;
+
+const TOPIC = {
+  title: 'Garden shed',
+  premise: 'Build the shed.',
+  context: '',
+  tabs: [{ id: 'plan', title: 'Plan', type: 'status', body: 'Frame first.' }],
+};
+const makeTopic = async (title = 'Garden shed') =>
+  jsonBody(
+    await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, title }, newItem: { reason: 'fixture' } }),
+  ) as { id: string };
+
+const todo = (topic: string, over: Record<string, unknown> = {}) => ({
+  topic,
+  title: 'Three jobs on the frame',
+  type: 'todo',
+  about: 'The frame needs three jobs.',
+  where: 'The base is level.',
+  need: 'Tick them as you finish.',
+  tabs: 'not-needed',
+  steps: [
+    { id: 'level', text: 'Check the base' },
+    { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' },
+    { id: 'paint', text: 'Paint the boards' },
+  ],
+  after: 'Then the roof is ordered.',
+  ...over,
+});
+const makeItem = async (topic: string, item: object = todo(topic), who: Who = agentIn(LEAD)) => {
+  const made = await send('POST', '/v1/agendas', who, { item });
+  expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
+  return jsonBody(made) as { id: string; etag: string; topic: string };
+};
+const tick = (id: string, body: object, who: Who = human, requestId?: string) =>
+  send('PUT', `/v1/agendas/${id}/ticks`, who, body, requestId === undefined ? {} : { id: requestId });
+
+describe('an item is written whole and read in both versions', () => {
+  test('the plain version is what the build before this one reads; the page is beside it', async () => {
+    const topic = await makeTopic();
+    const made = await makeItem(topic.id);
+    const got = await read(made.id);
+    expect(got.page).toMatchObject({ type: 'todo', leftOut: ['tabs'], need: 'Tick them as you finish.' });
+    expect(got.page.steps.map((step: { id: string }) => step.id)).toEqual(['level', 'brace', 'paint']);
+    expect(got.page.ticks).toEqual({ round: 1, done: {} });
+    expect(got.agenda.premise).toBe('The frame needs three jobs.');
+    expect(got.agenda.context).toContain('Corner ones first.');
+    expect(got.agenda.context).toContain('Tick them as you finish.');
+    expect(got.action.type).toBe('form');
+    expect(got.action.fields[0]).toMatchObject({ type: 'many', required: false });
+    // the build before this one would accept that very document
+    expect(
+      FrozenAgendaBodySchema.safeParse({
+        ...got.agenda,
+        rounds: got.agenda.rounds.map(({ reply: _r, ...round }: { reply?: unknown }) => round),
+      }).success,
+    ).toBe(true);
+    expect(AgendaBodySchema.safeParse({ ...got.agenda, rounds: got.agenda.rounds }).success).toBe(true);
+  });
+
+  test('a list row carries nothing new: a todo is a form there', async () => {
+    const topic = await makeTopic('List shed');
+    await makeItem(topic.id);
+    const list = jsonBody(await send('GET', `/v1/agendas?topic=${topic.id}`, human)) as { agendas: object[] };
+    expect(Object.keys(list.agendas[0] as object).sort()).toEqual(
+      ['action', 'at', 'id', 'state', 'title', 'urgency', 'waiting'].sort(),
+    );
+  });
+
+  test("today's body and an item together are refused", async () => {
+    const topic = await makeTopic('Both shed');
+    const both = await send('POST', '/v1/agendas', agentIn(LEAD), {
+      item: todo(topic.id),
+      agenda: {
+        title: 'x',
+        topic: topic.id,
+        premise: 'p',
+        whereWeAre: 'w',
+        rounds: [{ action: { type: 'got-it' }, after: 'a' }],
+      },
+    });
+    expect(both.status).toBe(400);
+    expect(both.body).toContain('not both');
+  });
+
+  test('one request with newTopic makes the topic and the item, and a repeat makes no second topic', async () => {
+    const item = todo('A1', { topic: undefined, newTopic: 'Fresh shed topic' });
+    const first = await send('POST', '/v1/agendas', agentIn(LEAD), { item }, { id: 'req-new-topic-1' });
+    expect(first.status).toBe(200);
+    const made = jsonBody(first) as { id: string; topic: string };
+    const again = await send('POST', '/v1/agendas', agentIn(LEAD), { item }, { id: 'req-new-topic-1' });
+    expect(jsonBody(again)).toMatchObject({ id: made.id, topic: made.topic });
+    const topic = jsonBody(await send('GET', `/v1/topics/${made.topic}`, human)) as {
+      topic: { premise: string };
+      agendas: object[];
+    };
+    expect(topic.topic.premise).toBe('The frame needs three jobs.');
+    expect(topic.agendas).toHaveLength(1);
+  });
+
+  test('a stop between the topic and the item: the same request finishes it, a new request is told which topic to use', async () => {
+    const item = todo('A1', { topic: undefined, newTopic: 'Half made shed' });
+    // the first write of the request happened (the topic), the second did not
+    const half = await topics.createTopic(
+      'asks',
+      { topic: { title: 'Half made shed', premise: item.about, context: '', tabs: [] }, urgency: 1 },
+      { requestId: itemTopicRequestId('req-half'), by: LEAD },
+    );
+    const finished = await send('POST', '/v1/agendas', agentIn(LEAD), { item }, { id: 'req-half' });
+    expect(finished.status).toBe(200);
+    expect(jsonBody(finished)).toMatchObject({ topic: half.id });
+    // a different half-made topic, then a NEW request id (the CLI makes one each run): the refusal names the topic
+    const second = await topics.createTopic(
+      'asks',
+      { topic: { title: 'Lonely shed topic', premise: 'Lonely.', context: '', tabs: [] }, urgency: 1 },
+      { requestId: 'something-else', by: LEAD },
+    );
+    const repeat = await send(
+      'POST',
+      '/v1/agendas',
+      agentIn(LEAD),
+      { item: todo('A1', { topic: undefined, newTopic: 'Lonely shed topic' }) },
+      { id: 'a-new-request', strict: true },
+    );
+    expect(repeat.status).toBe(400);
+    expect(repeat.body).toContain(`topic: ${second.id}`);
+    expect(repeat.body).toContain('no item on it');
+  });
+});
+
+describe('his ticks', () => {
+  test('the owner ticks: no version moves, the item is announced, nothing is an answer', async () => {
+    const topic = await makeTopic('Tick shed');
+    const made = await makeItem(topic.id);
+    const before = await read(made.id);
+    announced.length = 0;
+    const ticked = await tick(made.id, { round: 1, step: 'brace', done: true });
+    expect(ticked.status).toBe(200);
+    expect(jsonBody(ticked)).toMatchObject({ round: 1, step: 'brace', done: true, changed: true });
+    const after = await read(made.id);
+    expect(Object.keys(after.page.ticks.done)).toEqual(['brace']);
+    expect(after.etag).toBe(before.etag);
+    expect(after.previous).toBeUndefined();
+    expect(after.state).toBe('open');
+    expect(after.waiting).toBe(before.waiting);
+    expect(after.closedAs).toBeUndefined();
+    expect(announced).toContain(made.id);
+    // the same tick again is no change and no announcement
+    announced.length = 0;
+    expect(jsonBody(await tick(made.id, { round: 1, step: 'brace', done: true }))).toMatchObject({ changed: false });
+    expect(announced).toEqual([]);
+    // and he can take it back
+    expect(jsonBody(await tick(made.id, { round: 1, step: 'brace', done: false }))).toMatchObject({ changed: true });
+    expect((await read(made.id)).page.ticks.done).toEqual({});
+  });
+
+  test('a ferret, its lead included, cannot tick; a paired device can', async () => {
+    const topic = await makeTopic('Who shed');
+    const made = await makeItem(topic.id);
+    expect((await tick(made.id, { round: 1, step: 'level', done: true }, agentIn(LEAD))).status).toBe(403);
+    expect((await tick(made.id, { round: 1, step: 'level', done: true }, agentIn('f-other'))).status).toBe(403);
+    expect((await tick(made.id, { round: 1, step: 'level', done: true }, device())).status).toBe(200);
+  });
+
+  test('another round, an unknown step and an item without steps are refused by name', async () => {
+    const topic = await makeTopic('Refuse shed');
+    const made = await makeItem(topic.id);
+    const stale = await tick(made.id, { round: 2, step: 'level', done: true });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toContain('not the current round');
+    const unknown = await tick(made.id, { round: 1, step: 'nope', done: true });
+    expect(unknown.status).toBe(400);
+    expect(jsonBody(unknown).error).toContain('no step "nope"');
+    const plain = await makeItem(topic.id, todo(topic.id, { title: 'Just know', type: 'got-it', steps: undefined }));
+    expect((await tick(plain.id, { round: 1, step: 'level', done: true })).body).toContain('no steps');
+  });
+
+  test('two devices ticking two steps at once: both are kept', async () => {
+    const topic = await makeTopic('Two shed');
+    const made = await makeItem(topic.id);
+    const results = await Promise.all([
+      tick(made.id, { round: 1, step: 'level', done: true }, device('phone')),
+      tick(made.id, { round: 1, step: 'paint', done: true }, device('laptop')),
+    ]);
+    expect(results.map(result => result.status)).toEqual([200, 200]);
+    expect(Object.keys((await read(made.id)).page.ticks.done).sort()).toEqual(['level', 'paint']);
+  });
+
+  test('a rewrite keeps his ticks for steps that are still there, in either order with a tick at the same moment', async () => {
+    const topic = await makeTopic('Merge shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    const current = await read(made.id);
+    const rewrite = todo(topic.id, {
+      steps: [
+        { id: 'level', text: 'Check the base' },
+        { id: 'brace', text: 'Fit the braces' },
+        { id: 'roof', text: 'Order the roof' },
+      ],
+      where: 'The braces are next.',
+    });
+    const [put, late] = await Promise.all([
+      send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, item: rewrite }),
+      tick(made.id, { round: 1, step: 'brace', done: true }),
+    ]);
+    expect(put.status).toBe(200);
+    expect([200, 400]).toContain(late.status);
+    const after = await read(made.id);
+    expect(after.page.ticks.done.level).toBeDefined();
+    expect(after.page.steps.map((step: { id: string }) => step.id)).toEqual(['level', 'brace', 'roof']);
+    // a tick for the step the rewrite removed is refused
+    const gone = await tick(made.id, { round: 1, step: 'paint', done: true });
+    expect(gone.status).toBe(400);
+    expect(after.etag).not.toBe(current.etag);
+  });
+
+  test('a file that carries ticks is refused', async () => {
+    const topic = await makeTopic('Ticks file shed');
+    const made = await makeItem(topic.id);
+    const current = await read(made.id);
+    const refused = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), {
+      etag: current.etag,
+      item: { ...todo(topic.id), ticks: { round: 1, done: {} } },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toContain('ticks are his');
+  });
+
+  test('saying what the item already says is no change, whatever he has ticked since', async () => {
+    const topic = await makeTopic('Same shed');
+    const made = await makeItem(topic.id);
+    const first = await read(made.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    const same = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: first.etag, item: todo(topic.id) });
+    expect(same.status).toBe(200);
+    expect(jsonBody(same)).toMatchObject({ changed: false });
+  });
+
+  test('the type may change; ticks go when there are no steps any more', async () => {
+    const topic = await makeTopic('Type shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    const current = await read(made.id);
+    const done = todo(topic.id, {
+      type: 'got-it',
+      steps: undefined,
+      title: 'Three jobs on the frame',
+      after: 'All finished.',
+    });
+    expect(
+      (await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, item: done })).status,
+    ).toBe(200);
+    const after = await read(made.id);
+    expect(after.page.type).toBe('got-it');
+    expect(after.page.steps).toBeUndefined();
+    expect(after.page.ticks.done).toEqual({});
+    expect(after.action.type).toBe('got-it');
+  });
+});
+
+describe('after an answer', () => {
+  test('a tick is refused once he answered; a rewrite then adds the next round with no ticks', async () => {
+    const topic = await makeTopic('Answer shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    const current = await read(made.id);
+    const answered = await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+      etag: current.etag,
+      reply: { type: 'form', values: { steps: ['Check the base'] } },
+    });
+    expect(answered.status).toBe(200);
+    expect((await tick(made.id, { round: 1, step: 'brace', done: true })).status).toBe(409);
+    const next = todo(topic.id, {
+      title: 'Three jobs on the frame',
+      after: 'Then the roof.',
+      steps: [
+        { id: 'roof', text: 'Order the roof' },
+        { id: 'tiles', text: 'Order the tiles' },
+      ],
+    });
+    const after = await read(made.id);
+    expect((await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: after.etag, item: next })).status).toBe(
+      200,
+    );
+    const moved = await read(made.id);
+    expect(moved.agenda.rounds).toHaveLength(2);
+    expect(moved.page.ticks).toEqual({ round: 2, done: {} });
+    // a late tick for the first round is refused
+    expect((await tick(made.id, { round: 1, step: 'level', done: false })).status).toBe(409);
+    expect((await tick(made.id, { round: 2, step: 'roof', done: true })).status).toBe(200);
+  });
+});
+
+describe("an item that carries request fields stays on today's body", () => {
+  test('item and request together are refused at the door', async () => {
+    const topic = await makeTopic('Request shed');
+    const refused = await send('POST', '/v1/agendas', agentIn(LEAD), {
+      item: todo(topic.id),
+      request: { place: 'request' },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toContain('request fields');
+  });
+});
+
+describe('what the build before this one does to an item it opens', () => {
+  test('its put of the document it read, unchanged, is "no change": the page and his ticks stay', async () => {
+    const topic = await makeTopic('Old put shed');
+    const made = await makeItem(topic.id);
+    await tick(made.id, { round: 1, step: 'level', done: true });
+    const current = await read(made.id);
+    // the old build sends back exactly the agenda it read (no page, no replies)
+    const plain = {
+      ...current.agenda,
+      rounds: current.agenda.rounds.map(({ reply: _reply, ...round }: { reply?: unknown }) => round),
+    };
+    const put = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, agenda: plain });
+    expect(put.status).toBe(200);
+    expect(jsonBody(put)).toMatchObject({ changed: false });
+    const after = await read(made.id);
+    expect(after.etag).toBe(current.etag);
+    expect(Object.keys(after.page.ticks.done)).toEqual(['level']);
+  });
+
+  test('a rewrite that changes only the page (a step id) is a change, not a no-op', async () => {
+    const topic = await makeTopic('Page only shed');
+    const made = await makeItem(topic.id);
+    const current = await read(made.id);
+    const renamed = todo(topic.id, {
+      steps: [
+        { id: 'base', text: 'Check the base' },
+        { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' },
+        { id: 'paint', text: 'Paint the boards' },
+      ],
+    });
+    const put = await send('PUT', `/v1/agendas/${made.id}`, agentIn(LEAD), { etag: current.etag, item: renamed });
+    expect(jsonBody(put)).toMatchObject({ changed: true });
+    expect((await read(made.id)).page.steps[0].id).toBe('base');
+  });
+});

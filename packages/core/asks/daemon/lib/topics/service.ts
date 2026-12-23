@@ -9,6 +9,23 @@ import {
   type AgendaReplyInput,
   AgendaReplyInputSchema,
   type AgendaRound,
+  type AgendaRoundWrite,
+  type ItemCreate,
+  ItemCreateSchema,
+  type ItemDocument,
+  type ItemPage,
+  type ItemReplace,
+  ItemReplaceSchema,
+  type Projection,
+  type TickInput,
+  TickInputSchema,
+  type TickResult,
+  MAX_CONTEXT,
+  NOT_NEEDED,
+  mergeTicks,
+  pageOf,
+  projectItem,
+  requireOwner,
   type AgendaPreviousRead,
   type AgendaSummary,
   type AgendaAction,
@@ -75,6 +92,9 @@ import { readDocument } from '../document.ts';
 import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
+import type { NearCandidate } from '../near.ts';
+import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { comparedOfItem, comparedOfStored, inItemWords, itemTopicRequestId, optionsOf, toCompared } from './item.ts';
 import { type AskDb, idNumber, idText, waitingOf } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
 import {
@@ -103,6 +123,7 @@ import {
   projectionOf,
   rewriteObject,
   sizeProblem,
+  tickPage,
   wakeTopic,
   wordingOfObject,
 } from './statements.ts';
@@ -185,6 +206,8 @@ interface StoredAgenda {
   readonly whereWeAre: string;
   readonly rounds: readonly AgendaRound[];
   readonly links: AgendaRead['agenda']['links'];
+  /** Present only on an agenda written as an item: the new shape beside the plain one above. */
+  readonly page?: ItemPage;
 }
 
 /**
@@ -223,6 +246,28 @@ export class TopicsService {
     };
     this.#fits(write);
     return await this.#created(by, requestId, digestOf('topic.create', parsed), write, who, { raiseKey });
+  }
+
+  /** The open topics `by` raised (index `asks_raiser`), newest first, at most 50: what a near check compares a new topic with. */
+  async nearTopics(by: string): Promise<readonly NearCandidate[]> {
+    return await this.nearOpen(by, 'topic', undefined);
+  }
+
+  /** The open topics or agendas `by` raised (agendas: only on the topic named), newest first, at most 50. */
+  async nearOpen(by: string, kind: 'topic' | 'agenda', topic: string | undefined): Promise<readonly NearCandidate[]> {
+    const rows = await this.deps.store.rows<{
+      id: number;
+      title: string;
+      why: string;
+      raiser: string;
+      topic_id: number | null;
+    }>({
+      sql: "SELECT a.id, a.title, a.why, a.raiser, o.topic_id FROM asks a LEFT JOIN ask_objects o ON o.ask_id = a.id WHERE a.raiser = ? AND a.state = 'open' AND a.kind = ? ORDER BY a.id DESC LIMIT 50",
+      params: [by, kind],
+    });
+    return rows
+      .filter(row => topic === undefined || (row.topic_id !== null && idText(row.topic_id) === topic))
+      .map(row => ({ id: idText(row.id), title: row.title, ask: row.why, from: row.raiser, card: topic }));
   }
 
   /** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
@@ -442,6 +487,7 @@ export class TopicsService {
     ref: AskRef,
     input: AgendaReplace,
     meta: RequestMeta,
+    options: { readonly ferret?: boolean } = {},
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const parsed = AgendaReplaceSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -465,6 +511,25 @@ export class TopicsService {
           throw new AskRefusedError('the topic of an agenda cannot change', 'invalid');
         const stored = JSON.parse(object.body_json) as StoredAgenda;
         const answered = row.state === 'answered';
+        if (options.ferret === true) {
+          // A ferret's whole write names what it left as it was: an empty part is "left out" (never compared, never named).
+          const was = { premise: row.why, context: row.context ?? '', whereWeAre: stored.whereWeAre };
+          const now = {
+            premise: parsed.agenda.premise,
+            context: parsed.agenda.context,
+            whereWeAre: parsed.agenda.whereWeAre,
+          };
+          const unchanged = unchangedFields(was, now);
+          const changed =
+            changedAnything(was, now) ||
+            row.title !== parsed.agenda.title ||
+            JSON.stringify(stored.rounds) !== JSON.stringify(parsed.agenda.rounds) ||
+            JSON.stringify(stored.links) !== JSON.stringify(parsed.agenda.links);
+          const claimed = parsed.stillTrue ?? [];
+          const unsaid = stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
+          if (unsaid !== undefined)
+            throw new AskRefusedError(unsaid.replace(' agenda put ', ' topic agenda put '), 'invalid');
+        }
         const problem = threadProblem(stored.rounds, answered, parsed.agenda.rounds);
         if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
         // A Request's expiry, default, yes and match are checked against EVERY round written, not only the first.
@@ -516,6 +581,287 @@ export class TopicsService {
         return { write, reopen: movesOn, wake: parent?.kind === 'topic' ? parent.id : undefined };
       },
     );
+  }
+
+  // ─── the item door (plan number 4): an item is projected to today's plain agenda and carries its page beside ───────────────────────────
+
+  /** Whether this request id already made a topic (a `newTopic` item that stopped between its two writes): a repeat finishes it, never meets its own topic. */
+  async madeItsTopic(by: string, requestId: string): Promise<boolean> {
+    return (await this.deps.store.seen(by, itemTopicRequestId(requestId))) !== undefined;
+  }
+
+  /** Whether the topic holds any agenda at all, open or closed: a topic with none is one a stopped `newTopic` left behind. */
+  async hasAgendas(topic: string): Promise<boolean> {
+    const rows = await this.deps.store.rows<{ ask_id: number }>({
+      sql: 'SELECT ask_id FROM ask_objects INDEXED BY ask_objects_topic WHERE topic_id = ? LIMIT 1',
+      params: [numberOf(topic)],
+    });
+    return rows.length > 0;
+  }
+
+  /** The titles of a topic's pages by id (a topic's tabs, or what an old item's tabs were written with): what a `from-topic` line names. */
+  async #pageTitles(topic: number): Promise<Readonly<Record<string, string>>> {
+    const object = await this.deps.store.one<ObjectDb>(planObject(topic));
+    if (object === undefined) return {};
+    const tabs = (JSON.parse(object.body_json) as { tabs?: readonly { id: string; title: string }[] }).tabs ?? [];
+    return Object.fromEntries(tabs.map(tab => [tab.id, tab.title]));
+  }
+
+  /** The projection of an item on a topic, or the sentence that refuses it: every page it shows must be one the topic has, and the plain version must fit. */
+  async #projected(item: ItemDocument, topic: AskId, topicNumber: number): Promise<Projection> {
+    const titles = await this.#pageTitles(topicNumber);
+    for (const tab of item.tabs === NOT_NEEDED ? [] : item.tabs)
+      if ('from-topic' in tab && titles[tab['from-topic']] === undefined)
+        throw new AskRefusedError(
+          `${topic} has no page "${tab['from-topic']}" to show: name one of its pages`,
+          'invalid',
+        );
+    const projection = projectItem(item, { topic, tabTitles: titles });
+    if (projection.context.length > MAX_CONTEXT)
+      throw new AskRefusedError(
+        `the plain version of this item is ${projection.context.length} characters and holds at most ${MAX_CONTEXT}: shorten it`,
+        'too_large',
+      );
+    return projection;
+  }
+
+  /**
+   * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
+   * after a stop between the two finds the topic and makes only the item), then an agenda on it whose plain version is the projection and
+   * whose `page` carries the rest. The writer is the owner, the topic's lead or its own raiser, as for any agenda.
+   */
+  async createItem(
+    caller: string,
+    input: ItemCreate,
+    meta: RequestMeta,
+  ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
+    const parsed = ItemCreateSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'raise');
+    const who = whoOf(by, caller);
+    checkRaiseAuthority(who, by, caller);
+    const { item } = parsed;
+    const writer = meta.by === undefined ? {} : { by: meta.by };
+    const topic: AskId =
+      item.newTopic === undefined
+        ? (item.topic as AskId)
+        : (
+            await this.createTopic(
+              caller,
+              {
+                topic: {
+                  title: item.newTopic,
+                  // A topic's premise may not be empty: the item's own words, else the title.
+                  premise: item.about !== NOT_NEEDED ? item.about : item.need !== NOT_NEEDED ? item.need : item.title,
+                  context: '',
+                  tabs: [],
+                },
+                urgency: item.urgency ?? 1,
+              },
+              { requestId: itemTopicRequestId(requestId), ...writer },
+            )
+          ).id;
+    const topicRow = await this.#topicRow(topic);
+    if (!(isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by))
+      throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${topic}`);
+    const projection = await this.#projected(item, topic, topicRow.id);
+    const write: ObjectWrite = {
+      kind: 'agenda',
+      title: item.title,
+      premise: projection.premise,
+      context: projection.context,
+      document: {
+        whereWeAre: projection.whereWeAre,
+        rounds: projection.rounds,
+        links: projection.links,
+        page: pageOf(projection, { round: 1, done: {} }),
+      },
+      topicId: topicRow.id,
+      urgency: item.urgency ?? 1,
+    };
+    this.#fits(write);
+    const made = await this.#created(by, requestId, digestOf('item.create', parsed), write, who, {
+      wake: topicRow.kind === 'topic' ? topicRow.id : undefined,
+    });
+    return { ...made, topic };
+  }
+
+  /**
+   * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
+   * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
+   * so a rewrite never drops them, and a rewrite after a reply adds the next round with none. The type may change; ticks go with the steps.
+   */
+  async replaceItem(
+    caller: string,
+    ref: AskRef,
+    input: ItemReplace,
+    meta: RequestMeta,
+    options: { readonly ferret?: boolean } = {},
+  ): Promise<{ readonly etag: string; readonly changed: boolean }> {
+    const parsed = ItemReplaceSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'patch');
+    const { item } = parsed;
+    if (item.newTopic !== undefined || item.topic === undefined)
+      throw new AskRefusedError(
+        'a rewrite names the topic it is on (`topic: A12`); an item never moves to another',
+        'invalid',
+      );
+    const topic = item.topic;
+    return await this.#replaced(
+      by,
+      requestId,
+      digestOf('item.replace', [ref, parsed]),
+      ref,
+      'agenda',
+      parsed.etag,
+      async row => {
+        requireOwnerOrRaiser(by, row.raiser);
+        if (row.state !== 'open' && row.state !== 'answered')
+          throw new AskRefusedError(`${ref} is ${row.state}: it takes no further rounds`, 'closed');
+        const object = await this.#object(row.id);
+        if (object.answering !== null)
+          throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
+        if (object.request_json !== null)
+          throw new AskRefusedError(
+            `${ref} carries request fields (expiry, yes, match): it is written with today's body, not as an item`,
+            'invalid',
+          );
+        if (object.topic_id === null || idText(object.topic_id) !== topic)
+          throw new AskRefusedError('the topic of an item cannot change', 'invalid');
+        const stored = JSON.parse(object.body_json) as StoredAgenda;
+        const answered = row.state === 'answered';
+        const projection = await this.#projected(item, topic, object.topic_id);
+        const current = projection.rounds[0];
+        const last = stored.rounds.at(-1) as AgendaRound;
+        if (
+          answered &&
+          askedAgain(
+            { type: last.action.type, options: optionsOf(last.action) },
+            { type: current.action.type, options: optionsOf(current.action) },
+          )
+        )
+          throw new AskRefusedError(
+            'the owner already answered this: write the next question, or close the item',
+            'invalid',
+          );
+        const written: readonly AgendaRoundWrite[] = [
+          ...stored.rounds
+            .slice(0, answered ? stored.rounds.length : -1)
+            .map(round => ({ action: round.action, after: round.after })),
+          current,
+        ];
+        const problem = threadProblem(stored.rounds, answered, written);
+        if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+        const reply =
+          answered && row.answer_json !== null
+            ? {
+                at: row.closed_at as never,
+                by: row.answered_by ?? 'owner',
+                answer: JSON.parse(row.answer_json) as never,
+              }
+            : undefined;
+        const rounds = nextThread(stored.rounds, reply, written);
+        const page = pageOf(projection, mergeTicks(stored.page?.ticks, rounds.length, projection.page.steps));
+        const bare = (value: unknown): string => {
+          const { ticks: _ticks, ...rest } = (value ?? {}) as { ticks?: unknown };
+          return JSON.stringify(rest);
+        };
+        const pageChanged = stored.page === undefined || bare(stored.page) !== bare(page);
+        const write: ObjectWrite = {
+          kind: 'agenda',
+          title: item.title,
+          premise: projection.premise,
+          context: projection.context,
+          document: { whereWeAre: projection.whereWeAre, rounds, links: projection.links, page },
+          topicId: object.topic_id,
+          urgency: item.urgency ?? row.urgency,
+        };
+        if (options.ferret === true) {
+          const was = comparedOfStored(topic, row, stored);
+          const now = comparedOfItem(item);
+          const changed = wordingOfObject(write) !== row.wording || pageChanged;
+          const claimed = (parsed.stillTrue ?? []).map(toCompared);
+          const unsaid = stillTrueProblem(unchangedFields(was, now), claimed, changed, 'fy', ref);
+          if (unsaid !== undefined) throw new AskRefusedError(inItemWords(unsaid), 'invalid');
+        }
+        const parent = answered ? await this.deps.store.ask(object.topic_id) : undefined;
+        return { write, reopen: answered, wake: parent?.kind === 'topic' ? parent.id : undefined, pageChanged };
+      },
+    );
+  }
+
+  /**
+   * HIS tick: one step of the current round, done or not. Only the owner ticks (a ferret, its lead included, cannot), inside the item's own
+   * queue, and it is an ordinary answer to nothing: no version moves, no version row is written, no turn starts, nothing is recorded as an
+   * answer. It has its own time in the page and is announced, so a second device redraws.
+   */
+  async tickItem(caller: string, ref: AskRef, input: TickInput, meta: RequestMeta): Promise<TickResult> {
+    const parsed = TickInputSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'patch');
+    requireOwner(by, 'Ticking a step');
+    const digest = digestOf('item.tick', [ref, parsed]);
+    return (await this.#receipts.once(by, requestId, digest, async () => {
+      return await this.deps.asks.exclusive(ref, async () => {
+        const { store, clock } = this.deps;
+        const seen = await store.seen(by, requestId);
+        if (seen !== undefined) {
+          if (seen.digest !== digest) throw reused(requestId);
+          return JSON.parse(seen.result) as TickResult;
+        }
+        const row = await store.ask(numberOf(ref));
+        if (row === undefined || row.kind !== 'agenda') throw new AskNotFoundError(ref);
+        if (row.state !== 'open')
+          throw new AskRefusedError(`${ref} is ${row.state}: its steps are not ticked any more`, 'closed');
+        const object = await this.#object(row.id);
+        if (object.answering !== null)
+          throw new AskRefusedError('an answer is being applied; tick again shortly', 'busy');
+        const stored = JSON.parse(object.body_json) as StoredAgenda;
+        const page = stored.page;
+        if (page?.steps === undefined) throw new AskRefusedError(`${ref} has no steps to tick`, 'invalid');
+        if (parsed.round !== stored.rounds.length)
+          throw new AskRefusedError(
+            `round ${parsed.round} is not the current round (${stored.rounds.length}): read ${ref} again`,
+            'stale',
+          );
+        if (!page.steps.some(step => step.id === parsed.step))
+          throw new AskRefusedError(`${ref} has no step "${parsed.step}" in this round`, 'invalid');
+        const have = page.ticks.done[parsed.step] !== undefined;
+        if (have === parsed.done) {
+          const same: TickResult = {
+            round: parsed.round,
+            step: parsed.step,
+            done: parsed.done,
+            changed: false,
+            ...(page.ticks.at === undefined ? {} : { at: page.ticks.at }),
+          };
+          return same;
+        }
+        const at = clock.now();
+        const done = { ...page.ticks.done };
+        if (parsed.done) done[parsed.step] = at as never;
+        else delete done[parsed.step];
+        const result: TickResult = { round: parsed.round, step: parsed.step, done: parsed.done, changed: true, at };
+        const committed = await store.commit({
+          request: { caller: by, requestId, digest, result: JSON.stringify(result) },
+          statements: [
+            tickPage({
+              id: row.id,
+              version: row.version,
+              round: parsed.round,
+              ticks: { round: parsed.round, at, done },
+            }),
+          ],
+          changes: [mark(row.id)],
+        });
+        if (!committed.ok && committed.error.kind === 'stale')
+          throw new AskRefusedError(`${ref} changed while you ticked it: read it again`, 'stale');
+        const answer = unwrap(committed);
+        if (!answer.replayed) this.deps.publish.changed({ ask: idText(row.id) });
+        return JSON.parse(answer.result) as TickResult;
+      });
+    })) as TickResult;
   }
 
   /**
@@ -716,6 +1062,8 @@ export class TopicsService {
         rounds,
         links: stored.links,
       },
+      // Beside `agenda`, never inside it: a reader that knows no page drops the neighbour, and the plain `agenda` above is all it reads.
+      ...(stored.page === undefined ? {} : { page: stored.page }),
       action: (rounds.at(-1) as AgendaRound).action,
       ...(object.request_json === null
         ? {}
@@ -1158,9 +1506,13 @@ export class TopicsService {
     ref: AskRef,
     kind: 'topic' | 'agenda',
     etag: string,
-    decide: (
-      row: AskDb,
-    ) => Promise<{ readonly write: ObjectWrite; readonly reopen: boolean; readonly wake?: number | undefined }>,
+    decide: (row: AskDb) => Promise<{
+      readonly write: ObjectWrite;
+      readonly reopen: boolean;
+      readonly wake?: number | undefined;
+      /** The page (without his ticks) differs from the stored one while the words may not: not a no-op. */
+      readonly pageChanged?: boolean;
+    }>,
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     return (await this.#receipts.once(by, requestId, digest, async () => {
       return await this.deps.asks.exclusive(ref, async () => {
@@ -1172,9 +1524,10 @@ export class TopicsService {
         }
         const row = await store.ask(numberOf(ref));
         if (row === undefined || row.kind !== kind) throw new AskNotFoundError(ref);
-        const { write, reopen, wake } = await decide(row);
+        const { write, reopen, wake, pageChanged } = await decide(row);
         const current = etagOf(idText(row.id), row.version);
-        if (wordingOfObject(write) === row.wording && !reopen) return { etag: current, changed: false };
+        if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true)
+          return { etag: current, changed: false };
         if (etag !== current)
           throw new AskRefusedError(
             `${ref} changed since you read it: read it again, then write the whole of it`,

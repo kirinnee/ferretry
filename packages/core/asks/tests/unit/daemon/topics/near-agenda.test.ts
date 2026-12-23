@@ -1,0 +1,98 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
+
+const NOW = () => new Date().toISOString();
+let rig: AsksRig;
+let call: ReturnType<typeof routeDispatcher>;
+const idle = ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never;
+
+beforeAll(async () => {
+  rig = await asksRig({ now: NOW });
+  call = routeDispatcher(
+    topicRoutes(
+      new TopicsService({
+        store: rig.store(),
+        asks: rig.service(),
+        clock: { now: NOW },
+        publish: { changed: () => undefined },
+        activity: idle,
+      }),
+    ),
+  );
+});
+afterAll(async () => await rig.dispose());
+
+const send = async (method: string, path: string, who: object, body?: unknown) =>
+  await call({ method, path, headers: who as never, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const GOT_IT = { action: { type: 'got-it' }, after: 'Nothing else.' };
+const agenda = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
+  title,
+  topic,
+  premise: 'Why it matters.',
+  context: 'Some context.',
+  whereWeAre: 'Where we are.',
+  rounds: [GOT_IT],
+  links: { tasks: [], artifacts: [] },
+  ...over,
+});
+const topicOf = async (who: object, title: string) =>
+  (
+    jsonBody(
+      await send('POST', '/v1/topics', who, { topic: { title, premise: 'P', tabs: [] }, newItem: { reason: 'x' } }),
+    ) as { id: string }
+  ).id;
+
+describe('topic agenda new and put carry the same checks as add and put', () => {
+  test('a ferret’s agenda that repeats its own open one on the topic is refused; --new --reason passes', async () => {
+    const lead = agentIn('f-ag-1');
+    const topic = await topicOf(lead, 'Relay work');
+    const first = await send('POST', '/v1/agendas', lead, { agenda: agenda(topic, 'Pick the relay plan') });
+    expect(first.status).toBe(200);
+    const id = (jsonBody(first) as { id: string }).id;
+    const again = await send('POST', '/v1/agendas', lead, {
+      agenda: agenda(topic, 'Which relay plan should we pick?'),
+    });
+    expect(again.status).toBe(400);
+    expect(JSON.stringify(again.body)).toContain(`fy topic agenda put ${id} --file f`);
+    const other = await send('POST', '/v1/agendas', lead, {
+      agenda: agenda(topic, 'Pick the relay plan, again'),
+      newItem: { reason: 'this one is for Asia' },
+    });
+    expect(other.status).toBe(200);
+    expect((await send('POST', '/v1/agendas', human, { agenda: agenda(topic, 'Pick the relay plan') })).status).toBe(
+      200,
+    );
+  });
+
+  test('a ferret’s put names what it left as it was; an empty part is never named; the owner is not checked', async () => {
+    const lead = agentIn('f-ag-2');
+    const topic = await topicOf(lead, 'Key work');
+    const made = jsonBody(await send('POST', '/v1/agendas', lead, { agenda: agenda(topic, 'Rotate the key') })) as {
+      id: string;
+      etag: string;
+    };
+    const read = async () =>
+      jsonBody(await send('GET', `/v1/agendas/${made.id}`, human)) as { etag: string; agenda: Record<string, unknown> };
+    const put = async (who: object, agendaBody: Record<string, unknown>, etag: string, stillTrue?: string[]) =>
+      await send('PUT', `/v1/agendas/${made.id}`, who, {
+        etag,
+        agenda: agendaBody,
+        ...(stillTrue === undefined ? {} : { stillTrue }),
+      });
+    const now = await read();
+    const body = { ...(now.agenda as object), premise: 'A new reason.' } as Record<string, unknown>;
+    delete body.state;
+    const half = await put(lead, body, now.etag);
+    expect(half.status).toBe(400);
+    expect(JSON.stringify(half.body)).toContain('--still-true context,whereWeAre');
+    expect(JSON.stringify(half.body)).toContain('topic agenda put');
+    const claimsChanged = await put(lead, body, now.etag, ['premise', 'context', 'whereWeAre']);
+    expect(claimsChanged.status).toBe(400);
+    expect((await put(lead, body, now.etag, ['context', 'whereWeAre'])).status).toBe(200);
+    const after = await read();
+    expect((await put(human, { ...body, premise: 'Owner words.' }, after.etag)).status).toBe(200);
+  });
+});
