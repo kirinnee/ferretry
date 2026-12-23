@@ -597,10 +597,7 @@ export interface WardenSweepPorts {
   readonly config: WardenConfigStore;
   readonly agents: WardenAgentInventory;
   readonly usage: WardenUsageReader;
-  /**
-   * The zone an owner's device really reported (Usage's `reportedTimeZone`: memory only), for the times a message names. None: the
-   * times are said in UTC, named.
-   */
+  /** The zone a device really reported (Usage's `reportedTimeZone`, memory only) for the times a message names; none: UTC, named. */
   readonly reportedZone: () => string | undefined;
   /** Read AFTER detection, for the escalation reconciliation only. */
   readonly verdicts: WardenVerdictReader;
