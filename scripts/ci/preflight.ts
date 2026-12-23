@@ -19,7 +19,7 @@
  *   - when anything under `packages/app/src/ui/` changed (the kit every scene imports): EVERY `*.visual.test.ts` runs, through the int groups that own them (a lazy
  *     import in the kit's barrel once broke the scenes of four plugins: Bun drops the set-up behind `export *`);
  *   - when a manifest (a `manifest.ts` under packages) changed: the scripts/gen tests and the unit groups of packages/app and the usage plugin.
- * The static branch, the int tier and the unit tier run ONE AFTER THE OTHER, as they always did; FY_PREFLIGHT_SIDE_BY_SIDE=1 runs them BESIDE one another (about 40 % faster on a quiet server, but a test with a tight time limit can turn red on a full one); gaps are listed static, int, unit either way.
+ * The static branch, the int tier and the unit tier run BESIDE one another (FY_PREFLIGHT_SIDE_BY_SIDE=0 runs them one after the other); a red test group is then run once more, alone, after every branch has ended (rerun-alone.ts), and BOTH results are printed; gaps are listed static, int, unit either way.
  * It copies no rule: the gates, the group runner and the ledger are the CI scripts (the ledger takes FY_LEDGER_ONLY to name the files).
  * NOT judged here: tsc and both knip runs (the READY job runs them beside this), Static's `build` part, the commit-message and push
  * hooks (each has its own moment; the list with the reasons is LEFT_OUT in `gate-hooks.ts`), the Folder Checks (one-folder, composition
@@ -45,6 +45,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { readHooks, scriptOf } from './gate-hooks.ts';
+import { rerunAlone } from './rerun-alone.ts';
 import { type TestGroup, type Tier, ownersOf } from './test-group-owners.ts';
 
 export type Kind = 'adapter' | 'lib';
@@ -512,13 +513,18 @@ const gitFinder = (): Finder => {
 const NOT_JUDGED =
   "Not judged here: tsc and both knip runs (the READY job runs them beside this), Static's build part (scripts/ci/build-checks.sh), the commit-message and push hooks (the list, with a reason each: LEFT_OUT in scripts/ci/gate-hooks.ts), the Folder Checks (one-folder, composition guard, size-churn: a tolerated report, never blocking), the strict guarantee proof from test results, the whole-repo ledgers, SIT, the browser tier. The caps and budgets are whole-tree sums: judged here on THIS tree, so run it again on the train tip after a late join. The 30 s file gate reads THIS machine's times, and GitHub is slower: a file near 20 s here can still be red there.";
 
-/** The preflight's static pool, int tier and unit tier run beside one another only when FY_PREFLIGHT_SIDE_BY_SIDE is exactly `1`; unset or anything else, one after the other. */
+/**
+ * The preflight's static pool, int tier and unit tier run beside one another, except when FY_PREFLIGHT_SIDE_BY_SIDE is exactly `0` (one after the
+ * other). A red group is then run once more alone (scripts/ci/rerun-alone.ts), so a false red under load is judged as the old way would have.
+ */
 export const sideBySide = (env: Readonly<Record<string, string | undefined>>): boolean =>
-  env.FY_PREFLIGHT_SIDE_BY_SIDE === '1';
+  env.FY_PREFLIGHT_SIDE_BY_SIDE !== '0';
 
 /** The one line that says which, printed at the start of the preflight and again in the READY check's load line. */
 export const groupsWords = (env: Readonly<Record<string, string | undefined>>): string =>
-  sideBySide(env) ? 'groups: side by side (FY_PREFLIGHT_SIDE_BY_SIDE=1)' : 'groups: one after the other';
+  sideBySide(env)
+    ? 'groups: side by side (a red group is run once more alone; FY_PREFLIGHT_SIDE_BY_SIDE=0 runs them one after the other)'
+    : 'groups: one after the other (FY_PREFLIGHT_SIDE_BY_SIDE=0)';
 
 const main = async (): Promise<number> => {
   console.log(groupsWords(process.env));
@@ -567,8 +573,8 @@ const main = async (): Promise<number> => {
   const gaps = [...p.gaps];
   // Always, whatever the diff: the gates read the whole tree (docs included), and a hook that needs no change to judge is a second or two.
   // THE STATIC BRANCH and the TWO TIERS are independent: each judges its own files and writes its own logs and coverage folders. They run beside
-  // one another when FY_PREFLIGHT_SIDE_BY_SIDE=1 (the READY check's longest part was int, THEN unit, THEN the static pool); by default they run one after the
-  // other, as they always did, because a time limit of 5 s in one test turned a green change red once under that load (t23s, 2026-12-23). One variable switches it.
+  // one another (the READY check's longest part was int, THEN unit, THEN the static pool); FY_PREFLIGHT_SIDE_BY_SIDE=0 runs them one after the other, as before.
+  // A test with a 5 s limit turned a green change red once under that load (t23s, 2026-12-23): a red group is therefore run again alone, below.
   const staticBranch = async (): Promise<{ gaps: string[]; hooks: number }> => {
     const gaps: string[] = [];
     console.log('▶️  static gates (every hook of gate-hooks.ts quick, as CI runs them)');
@@ -640,6 +646,17 @@ const main = async (): Promise<number> => {
     console.error(
       `⚠️  FY_PREFLIGHT_PARALLEL=${process.env.FY_PREFLIGHT_PARALLEL ?? ''} is not a count of at least 1; running ${String(width)} groups at once`,
     );
+  // RED FILES ARE RUN AGAIN ALONE: the three branches count themselves off when their own work has ended, and a red group is run again only
+  // then, so nothing else of this run is on the machine. One after the other, each branch is alone anyway (nothing to wait for).
+  let branchesLeft = 3;
+  let allEnded!: () => void;
+  const quiet = new Promise<void>(resolve => (allEnded = resolve));
+  const ended = (): void => {
+    branchesLeft -= 1;
+    if (branchesLeft === 0) allEnded();
+  };
+  /** What load alone made red: `green alone, red beside others: ...`, printed again at the end of the run. */
+  const greenAlone: string[] = [];
   const tierBranch = async (tier: Tier): Promise<string[]> => {
     const gaps: string[] = [];
     const ran = new Map<Tier, string[]>();
@@ -674,11 +691,25 @@ const main = async (): Promise<number> => {
         }
       }),
     );
+    ended();
+    if (failed.length > 0 && !sequential) await quiet;
+    // A red group is run once more, alone, with the same bunfig and flags; BOTH results are printed (rules and refusals: rerun-alone.ts).
+    const again = new Map<string, string>();
+    for (const g of [...failed]) {
+      const out = rerunAlone({ tier, group: g, consoleLog: `coverage/preflight/${tier}-${g}.log` });
+      console.log(
+        `${out.verdict.kind === 'green-alone' ? '🔁' : '❌'} ${tier} group ${g}, run again alone:\n   ${out.verdict.words}`,
+      );
+      if (out.verdict.kind === 'green-alone') {
+        failed.splice(failed.indexOf(g), 1);
+        greenAlone.push(`${tier} group ${g}: ${out.verdict.words}`);
+      } else again.set(g, out.verdict.words);
+    }
     // A group counts as run only when it ran to its end: none that never started can pass for green.
     for (const g of names.filter(name => !finished.has(name))) gaps.push(`${tier} group ${g} never ran`);
     for (const g of failed)
       gaps.push(
-        `${tier} group ${g} FAILED (${logWords(`coverage/preflight/${tier}-${g}.log`, keptGroups.get(`${tier}:${g}`))}):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}`,
+        `${tier} group ${g} FAILED (${logWords(`coverage/preflight/${tier}-${g}.log`, keptGroups.get(`${tier}:${g}`))}):\n${trouble(readFileSync(`coverage/preflight/${tier}-${g}.log`, 'utf8'))}${again.has(g) ? `\n   run again alone: ${again.get(g) ?? ''}` : ''}`,
       );
     ran.set(
       tier,
@@ -710,7 +741,12 @@ const main = async (): Promise<number> => {
     staticOut = await staticBranch();
     intGaps = await tierBranch('int');
     unitGaps = await tierBranch('unit');
-  } else [staticOut, intGaps, unitGaps] = await Promise.all([staticBranch(), tierBranch('int'), tierBranch('unit')]);
+  } else
+    [staticOut, intGaps, unitGaps] = await Promise.all([
+      staticBranch().finally(ended),
+      tierBranch('int'),
+      tierBranch('unit'),
+    ]);
   gaps.push(...staticOut.gaps, ...intGaps, ...unitGaps);
   const gates = staticOut;
 
@@ -745,6 +781,10 @@ const main = async (): Promise<number> => {
         ? `\n✅ READY: every gate this diff touches passed (${judged}). ${NOT_JUDGED}`
         : `\n✅ READY for what it judges (${judged}). ⚠️  NOT everything in this diff is judged:\n${open.map(line => `   - ${line}`).join('\n')}\n${NOT_JUDGED}`,
     );
+    if (greenAlone.length > 0)
+      console.log(
+        `⚠️  ${String(greenAlone.length)} group(s) were red beside others and GREEN alone (load, not the change):\n${greenAlone.map(line => `   - ${line}`).join('\n')}`,
+      );
     return 0;
   }
   console.log(`\n❌ NOT READY: ${String(gaps.length)} gap(s)`);
