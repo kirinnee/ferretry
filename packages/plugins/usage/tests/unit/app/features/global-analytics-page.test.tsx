@@ -387,9 +387,15 @@ describe('overviewChartPoints', () => {
     };
     const points = overviewChartPoints(
       [
-        { key: '2026-10-12', totals, partial: true, countedSessions: 3 },
-        { key: '2026-10-13', totals: { ...totals, sessions: 1, unpriced: 1 }, partial: false, countedSessions: 1 },
-        { key: '2026-10-14', totals, partial: false, countedSessions: 0 },
+        { key: '2026-10-12', totals, live: totals, partial: true, countedSessions: 3 },
+        {
+          key: '2026-10-13',
+          totals: { ...totals, sessions: 1, unpriced: 1 },
+          live: totals,
+          partial: false,
+          countedSessions: 1,
+        },
+        { key: '2026-10-14', totals, live: totals, partial: false, countedSessions: 0 },
       ],
       'cost',
       'day',

@@ -73,12 +73,47 @@ describe('queryAnalyticsRecords', () => {
     should(actual).have.property('kind', 'aggregate');
     if (actual.kind !== 'aggregate') throw new Error('expected aggregate result');
     should(actual.query).equal('sum by (day) {label=batch-*}');
-    should(actual.scope).deepEqual({ allSessions: true, indexed: 3, matched: 3, keepsOldPrice: 0 });
+    should(actual.scope).deepEqual({
+      allSessions: true,
+      indexed: 3,
+      matched: 3,
+      countedOldWay: 0,
+      atLeast: 0,
+      keepsOldPrice: 0,
+    });
     should(actual.results).have.length(2);
     should(actual.results[0]).match({ labels: { day: '2026-07-30' }, sessions: 2 });
     should(actual.results[0]!.rates).deepEqual({ stall: 50, failure: 50, completion: 50 });
     should(actual.results[0]!.tokens).deepEqual({ value: null, known: 1, total: 2, knownSum: 100 });
     should(actual.results[1]!.tokens).deepEqual({ value: 100, known: 1, total: 1 });
+  });
+
+  it('leaves running ferrets out of every rate, and gives a group of only running ferrets no rate, never 0', () => {
+    // Arrange: one day with two ended (one failed) and one running; another day with only a running ferret
+    const records = [
+      record('a'),
+      record('b', { status: 'failed', failed: true, completed: false }),
+      record('c', { status: 'running', completed: false, state: 'running' }),
+      record('d', { day: '2026-07-31', status: 'running', completed: false, state: 'running' }),
+    ];
+
+    // Act
+    const actual = queryAnalyticsRecords(records, 'sum by (day)', { index });
+
+    // Assert
+    if (actual.kind !== 'aggregate') throw new Error('expected aggregate result');
+    // 1 of the 2 ENDED completed: 50%, not 1 of 3
+    should(actual.results[0]!.rates).deepEqual({ stall: 0, failure: 50, completion: 50 });
+    should(actual.results[0]).match({ sessions: 3, runningSessions: 1 });
+    should(actual.results[1]!.rates).deepEqual({ stall: null, failure: null, completion: null });
+    should(actual.results[1]).match({ sessions: 1, runningSessions: 1 });
+  });
+
+  it('names no running count when none of the group is running', () => {
+    const actual = queryAnalyticsRecords([record('a')], 'count by (day)', { index });
+    if (actual.kind !== 'aggregate') throw new Error('expected aggregate result');
+    should(actual.results[0]).not.have.property('runningSessions');
+    should(actual.results[0]!.rates).deepEqual({ stall: 0, failure: 0, completion: 100 });
   });
 
   it('should support all aggregate operations and reject excessive groups', () => {
@@ -222,6 +257,8 @@ describe('queryAnalyticsRecords v2', () => {
       allSessions: true,
       indexed: index.sessions,
       matched: 2,
+      countedOldWay: 0,
+      atLeast: 0,
       keepsOldPrice: 0,
       window: { from: '2026-10-13T00:00:00.000Z', to: now },
     });

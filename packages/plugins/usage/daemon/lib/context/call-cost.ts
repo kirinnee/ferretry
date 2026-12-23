@@ -25,6 +25,20 @@ interface PricedParts {
 
 export type CallPrice = { readonly micros: number; readonly parts: PricedParts } | { readonly why: string };
 
+/**
+ * Whether a call is unpriced because the PRICE LIST lacks its model (or a rate of it), as against a transcript that could not be
+ * priced for its own reasons (a cache write with no split by lifetime, no timestamp). Only the first is mended by a price edit.
+ */
+export const isMissingPriceReason = (why: string | undefined): boolean =>
+  why !== undefined && (why.startsWith('no price for ') || why.startsWith('the catalog has no '));
+
+/**
+ * The reason to name when calls are unpriced for several: the first that a price edit can mend (a model or a rate missing from the
+ * list), else the first one. The ORDER of a transcript's calls must not decide whether a kept price is kept.
+ */
+export const mostMendableWhy = (reasons: readonly (string | undefined)[]): string | undefined =>
+  reasons.find(isMissingPriceReason) ?? reasons.find(reason => reason !== undefined);
+
 const MILLION = 1_000_000n;
 
 /**

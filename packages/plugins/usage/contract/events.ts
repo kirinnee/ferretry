@@ -12,8 +12,16 @@ export const LoginPaused = defineEvent(
   }),
 );
 export const LoginResumed = defineEvent('usage.login-resumed', z.strictObject({ login: LoginIdSchema }));
+/**
+ * The figures of something a usage page is showing moved. Carries NO ferret id and nothing else: a page that hears it asks its own
+ * tagged read ("has it changed?"), which is cheap when it is not its ferret that moved. Sent at most once per 2.5 s for the whole
+ * machine, and only while some usage page read in the last 90 s.
+ */
+export const FiguresChanged = defineEvent('usage.figures-changed', z.strictObject({}));
 /** The insights index took a finished ferret's row, or was rebuilt. */
 export const InsightsChanged = defineEvent('usage.insights-changed', z.strictObject({}));
+/** What the Insights and figures pages hear about: the events the manifest publishes for them. */
+export const INSIGHTS_EVENTS = [InsightsChanged, FiguresChanged] as const;
 
 /**
  * A login passed its hard limit: its ferrets were stopped (or none was running) and the owner is to be told once per

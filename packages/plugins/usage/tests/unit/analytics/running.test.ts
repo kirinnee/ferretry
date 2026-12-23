@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import type { AnalyticsRawSession, SessionSpend } from '../../../contract/index.ts';
 import type { AnalyticsIngestCandidate } from '../../../daemon/lib/analytics/ingestion.ts';
+import { costGapOf } from '../../../daemon/lib/analytics/cost-evidence.ts';
 import { type JoinRunningInput, joinRunning, type LiveFerret } from '../../../daemon/lib/analytics/running.ts';
+import { deriveAnalyticsSessionRecord } from '../../../daemon/lib/analytics/session-record.ts';
+import { foldFromSpend, type WholeSpend } from '../../../daemon/lib/analytics/spend-fold.ts';
 
 const NOW = '2026-12-22T12:00:00.000Z';
 const CREATED = '2026-12-22T10:00:00.000Z';
@@ -78,13 +81,28 @@ const read = (extra: Partial<Counted> = {}): SessionSpend => ({
   ...extra,
 });
 
-const join = (input: Partial<JoinRunningInput>) =>
-  joinRunning({ rows: [], ferrets: [], spend: new Map(), now: NOW, catalog: [], ...input });
+type JoinInput = Omit<Partial<JoinRunningInput>, 'spend'> & {
+  /** A figure as the reader last read it, or with what a read to its end also states. */
+  readonly spend?: ReadonlyMap<string, SessionSpend | WholeSpend>;
+};
+
+const whole = (value: SessionSpend | WholeSpend): WholeSpend =>
+  'spend' in value ? value : { spend: value, model: undefined };
+
+const join = ({ spend, ...input }: JoinInput) =>
+  joinRunning({
+    rows: [],
+    ferrets: [],
+    spend: new Map([...(spend ?? new Map())].map(([id, value]): [string, WholeSpend] => [id, whole(value)])),
+    now: NOW,
+    catalog: [],
+    ...input,
+  });
 
 const idsOf = (rows: readonly AnalyticsRawSession[]): string[] => rows.map(row => row.id).sort();
 
 describe('a running ferret in an Insights answer', () => {
-  it('has one row made from its cached figures, marked running and priced at today’s list', () => {
+  it('has one row made from its cached figures, marked running (its cost today is unknown without a price list, never the cost then)', () => {
     const { rows, running: counts } = join({ ferrets: [running('r1')], spend: new Map([['r1', read()]]) });
 
     expect(rows).toHaveLength(1);
@@ -100,7 +118,7 @@ describe('a running ferret in an Insights answer', () => {
       cacheWrite5mInputTokens: null,
       reasoningTokens: null,
       equivalentApiCostUsdMicros: 40_000,
-      equivalentApiCostCurrentUsdMicros: 40_000,
+      equivalentApiCostCurrentUsdMicros: null,
       turns: 3,
       durationMs: 2 * 3_600_000,
       activeDurationMs: null,
@@ -112,30 +130,46 @@ describe('a running ferret in an Insights answer', () => {
     expect(counts).toEqual({ running: 1, counted: 1, partlyRead: 0, notCounted: 0, ending: 0 });
   });
 
-  it('says the split of its input is unknown when the fold cannot make it, never a guess', () => {
+  it('is unknown, never a guess, when the fold cannot split the cache writes from the input (as an ended row is)', () => {
     const { cacheWriteInputTokens: _write, ...withoutWrite } = read() as Counted;
-    const { rows } = join({ ferrets: [running('r1')], spend: new Map([['r1', withoutWrite as SessionSpend]]) });
+    const { rows, running: counts } = join({
+      ferrets: [running('r1')],
+      spend: new Map([['r1', withoutWrite as SessionSpend]]),
+    });
 
     expect(rows[0]).toMatchObject({
-      tokens: 1_200,
+      tokens: null,
       inputTokens: null,
       cacheWriteInputTokens: null,
-      cachedInputTokens: 600,
+      equivalentApiCostUsdMicros: null,
+      costGap: 'ambiguous_token_accounting',
     });
+    expect(counts).toEqual({ running: 1, counted: 0, partlyRead: 1, notCounted: 0, ending: 0 });
   });
 
-  it('has no cost, with the reason, when a call had no price', () => {
+  it('has no cost, with the reason, when NO call had a price', () => {
     const { rows } = join({
       ferrets: [running('r1')],
-      spend: new Map([['r1', read({ cost: { usdMicros: 9, unpricedCalls: 2 } })]]),
+      spend: new Map([['r1', read({ cost: { usdMicros: 0, unpricedCalls: 7 } })]]),
     });
 
     expect(rows[0]).toMatchObject({
       equivalentApiCostUsdMicros: null,
       equivalentApiCostCurrentUsdMicros: null,
-      costGap: 'unknown_pricing_model',
       tokens: 1_200,
     });
+    // the reason is the one an ended row gets (the parity cases below hold the two equal)
+    expect(rows[0]?.costGap).toEqual(expect.any(String));
+    expect(rows[0]?.atLeast).toBeUndefined();
+  });
+
+  it('keeps the known dollars and says "at least" when SOME calls had no price, as an ended row does', () => {
+    const { rows } = join({
+      ferrets: [running('r1')],
+      spend: new Map([['r1', read({ cost: { usdMicros: 9, unpricedCalls: 2 } })]]),
+    });
+
+    expect(rows[0]).toMatchObject({ equivalentApiCostUsdMicros: 9, atLeast: true, tokens: 1_200 });
   });
 
   it('has a row with every figure unknown when it was read only so far (a floor is not a total)', () => {
@@ -296,5 +330,117 @@ describe('one ferret is running or ended in an answer, never both and never neit
     join({ rows, ferrets: [ended('e1')] });
 
     expect(JSON.stringify(rows)).toBe(before);
+  });
+});
+
+describe('a running row follows the rule of an ended one (one rule: foldFromSpend)', () => {
+  /** The figures the index would state for the same ferret one moment after its end, made with the very pieces ingestion uses. */
+  const afterItsEnd = (value: WholeSpend) => {
+    const { usage, activity } = foldFromSpend(value);
+    const derived = deriveAnalyticsSessionRecord(
+      {
+        ...candidate('f', { finishedAt: NOW, status: 'completed' }),
+        createdAt: CREATED,
+        finishedAt: NOW,
+        status: 'completed',
+        stalled: false,
+        failed: false,
+        completed: true,
+        usage: usage.kind === 'usage' ? usage.usage : null,
+        activity,
+      },
+      [],
+    );
+    const costGap = costGapOf({
+      raw: derived.raw,
+      finishedAt: NOW,
+      usageRefusal: usage.kind === 'refused' ? usage.reason : null,
+      pricing: derived.pricing,
+      signature: '',
+      ingestedAt: NOW,
+    });
+    return { ...derived.raw, costGap, ...(usage.kind === 'usage' && usage.floor === true ? { atLeast: true } : {}) };
+  };
+  const FIGURES = [
+    'tokens',
+    'inputTokens',
+    'outputTokens',
+    'cachedInputTokens',
+    'cacheWriteInputTokens',
+    'equivalentApiCostUsdMicros',
+    'turns',
+    'costGap',
+    'atLeast',
+  ] as const;
+  const figuresOf = (row: AnalyticsRawSession | undefined): Record<string, unknown> =>
+    Object.fromEntries(FIGURES.map(key => [key, (row as Record<string, unknown> | undefined)?.[key]]));
+
+  const CASES: readonly [string, WholeSpend, Partial<AnalyticsRawSession>][] = [
+    ['priced', { spend: read(), model: undefined }, { tokens: 1_200, equivalentApiCostUsdMicros: 40_000 }],
+    [
+      'half priced (2 of 7 requests without a price)',
+      { spend: read({ cost: { usdMicros: 9, unpricedCalls: 2 } }), model: undefined },
+      { tokens: 1_200, equivalentApiCostUsdMicros: 9, atLeast: true },
+    ],
+    [
+      'no call with a price',
+      { spend: read({ cost: { usdMicros: 0, unpricedCalls: 7 } }), model: undefined },
+      { tokens: 1_200, equivalentApiCostUsdMicros: null },
+    ],
+    [
+      'a second conversation (read to its end, a floor)',
+      { spend: { ...read(), status: 'partial', note: 'floor' } as SessionSpend, model: undefined, toEnd: true },
+      { tokens: 1_200, equivalentApiCostUsdMicros: 40_000, atLeast: true },
+    ],
+    [
+      'no usage record in it',
+      {
+        spend: read({
+          calls: 0,
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          cacheWriteInputTokens: 0,
+          outputTokens: 0,
+          cost: { usdMicros: 0, unpricedCalls: 0 },
+        }),
+        model: undefined,
+      },
+      { tokens: null, equivalentApiCostUsdMicros: null, costGap: 'no_usage_evidence' },
+    ],
+    [
+      "a tool's usage report (no prompt count)",
+      { spend: read(), model: undefined, toolReport: true },
+      { tokens: 1_200, equivalentApiCostUsdMicros: 40_000, turns: null },
+    ],
+  ];
+
+  it.each(CASES)('shows the same figures while running and one moment after its end: %s', (_name, value, expected) => {
+    const { rows } = join({ ferrets: [running('f')], spend: new Map([['f', value]]) });
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject(expected);
+    expect(figuresOf(rows[0])).toEqual(figuresOf(afterItsEnd(value) as AnalyticsRawSession));
+  });
+
+  it('counts a row whose figures are known as counted, and one that states nothing as partly read, never as 0', () => {
+    const { running: counts } = join({
+      ferrets: [running('a'), running('b')],
+      spend: new Map<string, SessionSpend | WholeSpend>([
+        ['a', read()],
+        [
+          'b',
+          read({
+            calls: 0,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            cacheWriteInputTokens: 0,
+            outputTokens: 0,
+            cost: { usdMicros: 0, unpricedCalls: 0 },
+          }),
+        ],
+      ]),
+    });
+
+    expect(counts).toEqual({ running: 2, counted: 1, partlyRead: 1, notCounted: 0, ending: 0 });
   });
 });

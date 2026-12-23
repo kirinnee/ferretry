@@ -1,0 +1,281 @@
+import { Database } from 'bun:sqlite';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { SqliteHandle } from '@ferretry/kernel/contract';
+import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
+import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from '../../../daemon/lib/analytics/ingestion.ts';
+import type { AnalyticsPricingRate } from '../../../daemon/lib/analytics/pricing.ts';
+import { queryAnalyticsRecords } from '../../../daemon/lib/analytics/results.ts';
+import { foldFromSpend, type WholeSpend } from '../../../daemon/lib/analytics/spend-fold.ts';
+
+/**
+ * Rows counted by the OLD rules (no `r2:` stamp on the signature: every row a build before 2026-12-23 wrote) are never
+ * dropped or emptied. They are read again through Context's fold, newest first; until they are, the status says how many
+ * are not counted again; a transcript that is gone leaves the old row as it was, marked, never deleted, never 0.
+ */
+
+const RATES: readonly AnalyticsPricingRate[] = [];
+const candidate = (id: string, finished: string): AnalyticsIngestCandidate => ({
+  id,
+  agent: 'claude',
+  selectedModel: 'claude-opus-5',
+  contextWindow: null,
+  harness: 'claude',
+  mode: 'auto',
+  label: null,
+  cwd: '/work',
+  parent: null,
+  createdAt: '2026-12-20T00:00:00.000Z',
+  startedAt: '2026-12-20T00:00:00.000Z',
+  finishedAt: finished,
+  status: 'completed',
+  firstOutputAt: null,
+  turns: 1,
+  contextEndPercent: 40,
+});
+
+// The right figures of the made-up session: 2 requests of 2 lines each, one prompt.
+const RIGHT: WholeSpend = {
+  model: 'claude-opus-5',
+  spend: {
+    status: 'read',
+    turns: 1,
+    calls: 2,
+    inputTokens: 4_300,
+    cachedInputTokens: 1_000,
+    cacheWriteInputTokens: 3_000,
+    outputTokens: 500,
+    cost: { usdMicros: 41_250, unpricedCalls: 0 },
+  },
+};
+
+const databases = new Set<Database>();
+const handleOver = (database: Database): SqliteHandle => ({
+  query: <Row>(sql: string, params: readonly unknown[] = []) =>
+    database.query(sql).all(...(params as never[])) as Row[],
+  run: (sql, params = []) => ({ changes: database.query(sql).run(...(params as never[])).changes }),
+  transaction: fn => database.transaction(fn)(),
+  close: () => database.close(),
+});
+const directories = new Set<string>();
+afterEach(async () => {
+  for (const database of databases) database.close();
+  databases.clear();
+  for (const directory of directories) await rm(directory, { recursive: true, force: true });
+  directories.clear();
+});
+
+const world = (
+  database: Database,
+  parts: {
+    listed: readonly AnalyticsIngestCandidate[];
+    archived?: readonly string[];
+    /** The archived ferrets cannot be read back (their folders are there, the read answers nothing). */
+    archiveUnread?: true;
+    spend: () => WholeSpend | undefined;
+  },
+) => {
+  const opened = openAnalyticsIndexStore(handleOver(database));
+  const read: string[] = [];
+  const service = new AnalyticsIngestionService({
+    candidates: {
+      listCandidates: async () => parts.listed,
+      archived: () => parts.archived ?? [],
+      candidate: async id => {
+        read.push(id);
+        return parts.archiveUnread === true ? undefined : candidate(id, '2026-12-20T01:00:00.000Z');
+      },
+    },
+    folds: { foldFor: async (_id, aliasGroups) => foldFromSpend(parts.spend(), aliasGroups) },
+    store: opened.store,
+    pricing: async () => RATES,
+    clock: { now: () => '2026-12-23T00:00:00.000Z' },
+    concurrency: 1,
+    rebuildRequired: opened.rebuildRequired,
+  });
+  return { ...opened, service, read };
+};
+
+/** What a build before the stamp wrote: the same rows with the bare-hash signature (the `r2:` stamp taken off). */
+const asOldBuildWrote = (database: Database): void => {
+  database.exec("UPDATE analytics_sessions SET signature = substr(signature, 4) WHERE signature LIKE 'r2:%'");
+};
+
+const seeded = async (): Promise<Database> => {
+  const database = new Database(':memory:', { create: true, strict: true });
+  databases.add(database);
+  const first = world(database, {
+    listed: [candidate('old-1', '2026-12-20T01:00:00.000Z'), candidate('old-2', '2026-12-20T02:00:00.000Z')],
+    spend: () => ({ ...RIGHT, spend: { ...RIGHT.spend, outputTokens: 1 } as WholeSpend['spend'] }),
+  });
+  await first.service.ingest();
+  asOldBuildWrote(database);
+  return database;
+};
+
+describe('rows counted by the old rules', () => {
+  it('keep every row when the index is opened, and the status says how many are not counted again', async () => {
+    const database = await seeded();
+    const reopened = world(database, { listed: [], archived: ['old-1', 'old-2'], spend: () => undefined });
+    expect(reopened.rebuildRequired).toBe(false);
+    expect(
+      reopened.store
+        .rows()
+        .map(row => row.raw.id)
+        .toSorted(),
+    ).toEqual(['old-1', 'old-2']);
+    expect(reopened.service.read().status.notCountedAgain).toBe(2);
+  });
+
+  it('are counted again from the fold, replacing the old figures, until none is left', async () => {
+    const database = await seeded();
+    const again = world(database, {
+      listed: [candidate('old-1', '2026-12-20T01:00:00.000Z'), candidate('old-2', '2026-12-20T02:00:00.000Z')],
+      spend: () => RIGHT,
+    });
+    await again.service.ingest();
+    const rows = again.store.rows();
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.raw).toMatchObject({
+        inputTokens: 300,
+        cachedInputTokens: 1_000,
+        cacheWriteInputTokens: 3_000,
+        outputTokens: 500,
+        tokens: 4_800,
+        turns: 1,
+        equivalentApiCostUsdMicros: 41_250,
+      });
+      expect(row.signature.startsWith('r2:')).toBe(true);
+    }
+    expect(again.service.read().status.notCountedAgain).toBe(0);
+  });
+
+  it('stay as they were, marked and never 0, when the transcript is gone', async () => {
+    const database = await seeded();
+    const before = world(database, { listed: [], archived: ['old-1', 'old-2'], spend: () => undefined }).store.rows();
+    const gone = world(database, {
+      listed: [candidate('old-1', '2026-12-20T01:00:00.000Z'), candidate('old-2', '2026-12-20T02:00:00.000Z')],
+      spend: () => ({ spend: { status: 'unreadable', note: 'the transcript is gone' }, model: undefined }),
+    });
+    await gone.service.ingest();
+    const after = gone.store.rows();
+    expect(after.map(row => row.raw)).toEqual(before.map(row => row.raw));
+    expect(after.every(row => row.usageRefusal === null && row.raw.tokens !== null && row.raw.tokens > 0)).toBe(true);
+    expect(gone.service.read().status.notCountedAgain).toBe(2);
+  });
+
+  it('of an archived ferret are counted again through the archive read, and the ferret is not listed', async () => {
+    const database = await seeded();
+    const archived = world(database, { listed: [], archived: ['old-1', 'old-2'], spend: () => RIGHT });
+    await archived.service.ingest();
+    expect(archived.read.toSorted()).toEqual(['old-1', 'old-2']);
+    expect(archived.store.rows().every(row => row.signature.startsWith('r2:') && row.raw.outputTokens === 500)).toBe(
+      true,
+    );
+    expect(archived.service.read().status.notCountedAgain).toBe(0);
+  });
+});
+
+describe('an answer over rows counted the old way', () => {
+  it('says how many of the asked period’s sessions are in it, not how many the whole index holds', async () => {
+    const database = await seeded();
+    // A third session, counted by this build, in an earlier period.
+    const early = { ...candidate('new-1', '2026-12-10T01:00:00.000Z'), createdAt: '2026-12-10T00:00:00.000Z' };
+    // Only the early session is counted by this build here: the old two wait (their archived ferrets cannot be read back).
+    const mixed = world(database, {
+      listed: [early],
+      archived: ['old-1', 'old-2'],
+      archiveUnread: true,
+      spend: () => RIGHT,
+    });
+    await mixed.service.ingest();
+    expect(mixed.service.read().status.notCountedAgain).toBe(2);
+    const { rows, now } = mixed.service.read();
+    expect(
+      rows
+        .filter(row => row.countedOldWay === true)
+        .map(row => row.id)
+        .toSorted(),
+    ).toEqual(['old-1', 'old-2']);
+    const index = mixed.service.read().status;
+    const period = queryAnalyticsRecords(rows, '{} [2026-12-20..2026-12-20]', { index, now, timeZone: 'UTC' });
+    const earlier = queryAnalyticsRecords(rows, '{} [2026-12-10..2026-12-10]', { index, now, timeZone: 'UTC' });
+    expect(period.scope).toMatchObject({ matched: 2, countedOldWay: 2 });
+    expect(earlier.scope).toMatchObject({ matched: 1, countedOldWay: 0 });
+  });
+});
+
+describe('the real index file written by ba34ccabd5 (the build before)', () => {
+  // Written by that build's own code: old-a and old-b proven (no price: the old reader gave the cache writes no split), old-c a
+  // refusal. Opened by this build, every row is still there and the two proven ones are counted again, never dropped or zeroed.
+  const FIXTURE = join(import.meta.dir, '../../fixtures/analytics/index-ba34ccabd5.sqlite');
+  const openCopy = async (): Promise<Database> => {
+    const directory = await mkdtemp(join(tmpdir(), 'ferretry-index-before-'));
+    directories.add(directory);
+    const file = join(directory, 'analytics.sqlite');
+    await copyFile(FIXTURE, file);
+    const database = new Database(file, { create: true, strict: true });
+    databases.add(database);
+    return database;
+  };
+  const all = [
+    candidate('old-a', '2026-12-20T01:00:00.000Z'),
+    candidate('old-b', '2026-12-20T02:00:00.000Z'),
+    candidate('old-c', '2026-12-20T03:00:00.000Z'),
+  ];
+
+  it('is kept with every row, and the two proven rows are marked as not counted again', async () => {
+    const reopened = world(await openCopy(), {
+      listed: [],
+      archived: ['old-a', 'old-b', 'old-c'],
+      spend: () => undefined,
+    });
+    expect(reopened.rebuildRequired).toBe(false);
+    const rows = reopened.store.rows();
+    expect(rows.map(row => [row.raw.id, row.raw.tokens, row.usageRefusal]).toSorted()).toEqual([
+      ['old-a', 3_600, null],
+      ['old-b', 7_200, null],
+      ['old-c', null, 'transcript_unresolved'],
+    ]);
+    expect(rows.every(row => !row.signature.startsWith('r2:'))).toBe(true);
+    const read = reopened.service.read();
+    expect(read.status.notCountedAgain).toBe(2);
+    expect(
+      read.rows
+        .filter(row => row.countedOldWay === true)
+        .map(row => row.id)
+        .toSorted(),
+    ).toEqual(['old-a', 'old-b']);
+  });
+
+  it('keeps the old figures of a ferret whose transcript is gone, and counts the others again with a price', async () => {
+    const database = await openCopy();
+    const before = world(database, {
+      listed: [],
+      archived: ['old-a', 'old-b', 'old-c'],
+      spend: () => undefined,
+    }).store.rows();
+    const gone = world(database, {
+      listed: all,
+      spend: () => ({ spend: { status: 'unreadable', note: 'the transcript is gone' }, model: undefined }),
+    });
+    await gone.service.ingest();
+    // The two proven rows stay exactly as they were; the refusal row (nothing was ever counted) is refused again, still no figure, never 0.
+    const proven = (rows: typeof before) =>
+      rows.filter(row => row.usageRefusal === null).map(row => [row.raw, row.signature]);
+    expect(proven(gone.store.rows())).toEqual(proven(before));
+    expect(gone.store.rows().find(row => row.raw.id === 'old-c')?.raw.tokens).toBeNull();
+    expect(gone.service.read().status.notCountedAgain).toBe(2);
+
+    const again = world(database, { listed: all, spend: () => RIGHT });
+    await again.service.ingest();
+    for (const row of again.store.rows()) {
+      expect(row.signature.startsWith('r2:')).toBe(true);
+      expect(row.raw).toMatchObject({ tokens: 4_800, outputTokens: 500, equivalentApiCostUsdMicros: 41_250 });
+    }
+    expect(again.service.read().status.notCountedAgain).toBe(0);
+  });
+});

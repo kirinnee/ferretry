@@ -60,6 +60,8 @@ const turn = (n: number, model: string | null = 'claude-sonnet-5-5'): TurnUsage 
 
 interface Spec {
   readonly id: string;
+  /** The login it ran on (default `work`, the budgeted one). */
+  readonly login?: string;
   readonly harness?: string;
   /** The model the ferret was selected with (its own document), which stands in where a tool names none. */
   readonly selected?: string;
@@ -78,7 +80,7 @@ async function boot(specs: readonly Spec[]) {
       name: spec.id,
       harness: spec.harness ?? 'opencode',
       state: spec.state,
-      login: 'work',
+      login: spec.login ?? 'work',
       createdAt: stamp(0),
       stateAt: stamp(50),
     });
@@ -381,6 +383,79 @@ test('a stopped ferret read while its login history is unreadable is not settled
     expect(await tick(w, 20)).toBeCloseTo(0.03, 2);
     // Counted as ten requests: the amount alone is shown to the cent.
     expect((await w.standing())?.budget.requests).toBe(10);
+  } finally {
+    await w.h.stop();
+  }
+}, 120_000);
+
+// The Insights index re-counts finished ferrets in the background, through a reader and a cache of its OWN: a recount of hundreds must
+// never hold back the figure or the stop of a running ferret.
+test('a recount of 200 finished ferrets does not hold back the hard stop of a running one', async () => {
+  const finished: Spec[] = Array.from({ length: 200 }, (_unused, k) => ({
+    id: `old-${String(k)}`,
+    state: 'stopped' as const,
+    login: 'elsewhere',
+    turns: [turn(1), turn(2)],
+  }));
+  const w = await boot([...finished, { id: 'running', state: 'working', turns: [turn(1), turn(2)] }]);
+  try {
+    // The recount starts and is NOT awaited; the budget ticks meanwhile, twice.
+    let done = false;
+    const recount = w.h.runJob('usage-ingest').finally(() => {
+      done = true;
+    });
+    for (let round = 0; round < 2; round += 1) {
+      await w.h.clock.advance(60_000);
+      await w.h.runJob('usage-budget');
+      await new Promise<void>(resolve => setTimeout(resolve, 80));
+    }
+    // Two checks: the running ferret ($30, past the $20 hard limit) is stopped though the recount is still going or has only just ended.
+    expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
+    for (let turnNo = 0; turnNo < 3_000 && !done; turnNo += 1) {
+      await w.h.clock.advance(0);
+      await Bun.sleep(1);
+    }
+    await recount;
+    // The recount really counted them: the 200 finished ferrets are in the index (so the test did not pass for want of work).
+    const insights = await w.h.request('GET', '/v1/usage/insights');
+    const indexed = /"indexedTranscriptSources":(\d+)/u.exec(JSON.stringify(insights.json()))?.[1];
+    expect(Number(indexed)).toBeGreaterThanOrEqual(200);
+  } finally {
+    await w.h.stop();
+  }
+}, 180_000);
+
+// A FINISHED ferret of a tool whose report has a cache write with no split is a floor: the index keeps its tokens and its known dollars,
+// stamps the row (no new column) and says "at least"; a second pass leaves it as it is.
+test('the index keeps a floor row: the scope counts it as at least, and a second pass does not read it again', async () => {
+  const w = await boot([{ id: 'done', state: 'stopped', turns: [{ ...turn(1), cacheWriteTokens: 1_000_000 }] }]);
+  try {
+    let reads = 0;
+    const real = w.fake.turnUsage.bind(w.fake);
+    Object.assign(w.fake, {
+      turnUsage: async (ferret: FerretId, since?: TurnUsage['at']) => {
+        reads += 1;
+        return await real(ferret, since);
+      },
+    });
+    const pass = async (): Promise<void> => {
+      let finished = false;
+      const running = w.h.runJob('usage-ingest').finally(() => {
+        finished = true;
+      });
+      for (let round = 0; round < 3_000 && !finished; round += 1) {
+        await w.h.clock.advance(0);
+        await Bun.sleep(1);
+      }
+      await running;
+    };
+    await pass();
+    const answer = JSON.stringify((await w.h.request('GET', '/v1/usage/insights')).json());
+    // The asked period holds one session whose figures are a floor (the scope counts it; the page shows "~at least").
+    expect(answer).toMatch(/"atLeast":1[,}]/u);
+    reads = 0;
+    await pass();
+    expect(reads).toBe(0);
   } finally {
     await w.h.stop();
   }
