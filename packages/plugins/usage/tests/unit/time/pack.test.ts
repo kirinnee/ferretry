@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { ContextEvent, ContextEventPage } from '@ferretry/plugin-conversation/contract';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import { TimePackSchema } from '../../../contract/index.ts';
 import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
@@ -29,6 +29,8 @@ interface Member {
   grown?: number;
   /** Reading it fails (a file that cannot be read). */
   broken?: boolean;
+  /** Its transcript does not exist yet (a new helper): the reader answers "not found". */
+  absent?: boolean;
   /** Its transcript, when it is not the short default. */
   script?: ContextEvent[];
 }
@@ -52,6 +54,7 @@ function rig(members: Member[], now = T0 + 10_000_000) {
   const read = async (ferret: string, options: { from?: number; validateOnly?: boolean } = {}) => {
     const member = members.find(each => each.id === ferret) as Member;
     if (member.broken === true) throw new Error('unreadable transcript');
+    if (member.absent === true) return err({ code: 'not_found', message: 'no transcript' } as never);
     const events: ContextEvent[] =
       member.script ??
       new Scenario()
@@ -240,7 +243,7 @@ describe('the pack timeline', () => {
         const answer = await pack.analyze('lead' as FerretId, all);
         return answer.lanes.filter(lane => typeof lane.usdMicros === 'number').map(lane => String(lane.ferret));
       };
-      return { mode, tries, look };
+      return { mode, tries, look, members };
     }
 
     test('once is not kept: a running and a stopped ferret show the number at the next look', async () => {
@@ -249,6 +252,15 @@ describe('the pack timeline', () => {
       expect(await look(0)).toEqual([]);
       mode.is = 'ok';
       expect((await look(5)).sort()).toEqual(['h0', 'lead', 'run']);
+    });
+
+    test('a new helper with no transcript yet is not paused: its cost shows at the next look once the file is there', async () => {
+      const { look, members } = costRig(1);
+      const helper = members.find(each => each.id === 'h0') as Member;
+      helper.absent = true;
+      for (const seconds of [0, 5, 5]) expect(await look(seconds)).not.toContain('h0');
+      helper.absent = false;
+      expect(await look(2)).toContain('h0');
     });
 
     test('never readable: tried at once, at the next look, then once a minute', async () => {

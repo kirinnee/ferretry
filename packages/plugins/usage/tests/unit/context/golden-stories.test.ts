@@ -310,14 +310,16 @@ async function story(seed: number, digest: (line: string) => void, moves = 15): 
       }
       for (const breakdown of [false, true]) {
         const tag = await impl.pack.tag?.('lead' as FerretId, reach, { breakdown });
-        const before = await settled(async () => await impl.pack.analyze('lead' as FerretId, reach, { breakdown }));
+        // A tag rides only an answer the pack itself calls whole (the route asks pack.whole, not the lanes' status).
+        let whole = false;
+        const before = await settled(async () => {
+          const answer = await impl.pack.analyze('lead' as FerretId, reach, { breakdown });
+          whole = impl.pack.whole(answer);
+          return answer;
+        });
         const after = before;
         digest(before);
-        if (
-          tag !== undefined &&
-          !String(after).startsWith('refused') &&
-          (JSON.parse(String(after)) as { lanes: { status: string }[] }).lanes.every(lane => lane.status === 'read')
-        ) {
+        if (tag !== undefined && whole) {
           const key = `pack|${String(breakdown)}|${tag}`;
           const said = atRest(JSON.parse(String(after)));
           holds(log, rest, key, said);

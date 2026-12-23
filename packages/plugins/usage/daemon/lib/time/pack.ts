@@ -370,7 +370,8 @@ export class TimePackAnalyzer {
       const paused = failed !== undefined && failed.streak >= 2 && this.deps.nowMs() - failed.at < COST_RETRY_MS;
       const cost = paused ? undefined : await analyzer.cost(member.id, budget);
       const priced = cost !== undefined && cost.status !== 'unreadable';
-      if (!paused) {
+      // A ferret whose timeline cannot be read yet (a new helper, no transcript) says nothing of its cost: nothing is counted.
+      if (!paused && advanced.status !== 'unreadable') {
         this.#costFailed.delete(member.id);
         if (cost?.status === 'unreadable') {
           this.#costFailed.set(member.id, { at: this.deps.nowMs(), streak: (failed?.streak ?? 0) + 1 });
