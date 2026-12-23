@@ -120,6 +120,17 @@ const stepUpCases: SchemaCase[] = [
     },
   },
   {
+    name: 'passkeys view of a machine that says its app address',
+    schema: stepUp.PasskeysViewSchema,
+    value: { passkeys: [], registration: 'closed', appOrigin: ORIGIN },
+  },
+  {
+    // An app address this app cannot read is one nobody said: the passkeys are still shown.
+    name: 'passkeys view read with an app address of another shape',
+    schema: stepUp.PasskeysViewReadSchema,
+    value: { passkeys: [], registration: 'closed', appOrigin: { url: ORIGIN } },
+  },
+  {
     // A newer daemon may say more than this app knows: the read drops the extra field, it never refuses the view.
     name: 'passkeys view read with a field a newer daemon added',
     schema: stepUp.PasskeysViewReadSchema,

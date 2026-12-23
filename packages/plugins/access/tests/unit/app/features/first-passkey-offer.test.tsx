@@ -161,6 +161,17 @@ describe('the first-passkey offer on the pairing-success screen', () => {
     }
   });
 
+  it('P-F2 should offer nothing on a page at another address than the machine takes passkeys at', async () => {
+    const { client, paths } = machine({ ...OPEN, appOrigin: 'https://app.example.test' });
+    const screen = await pairedScreen(client);
+    try {
+      expect(screen.container.querySelector('[data-first-passkey-offer]')).toBeNull();
+      expect(paths).toEqual(['/v1/passkeys']);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it('P-F3 should offer nothing to a device that already holds a passkey, or a browser that cannot run one', async () => {
     const held = machine({
       passkeys: [{ id: toBase64Url(Uint8Array.of(1)), createdAt: CREATED, origin: ORIGIN }],

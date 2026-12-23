@@ -19,6 +19,7 @@ import { ActionRow, Button } from '@ferretry/app/ui';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { passkeyFailureSentence, registrationMinutes, webAuthnSupported } from '../../lib/passkey-panel.ts';
 import { holdInlinePasskeyOffer } from '../../lib/inline-passkey-offer.ts';
+import { otherAppAddress } from '../../lib/machine-address.ts';
 import { addPasskeyCeremony, browserCredentials } from '../../lib/step-up-ceremony.ts';
 import { fetchPasskeys, type StepUpClient } from '../../lib/step-up-client.ts';
 import type { DaemonConnection } from '../../shell-grants.ts';
@@ -59,9 +60,14 @@ type State =
   | { readonly kind: 'offered'; readonly client: StepUpClient; readonly view: PasskeysView }
   | { readonly kind: 'added' };
 
-/** Whether this view is the one situation the offer is for: no passkey held, and a window to add the first one open. */
-export const firstWindowOpen = (view: PasskeysView): boolean =>
-  view.passkeys.length === 0 && (view.registration === 'first-window' || view.registration === 'reopened');
+/**
+ * Whether this view is the one situation the offer is for: no passkey held, a window to add the first one open, and the
+ * page (`here`) at the address this machine takes passkeys at. Anywhere else the button could only fail.
+ */
+export const firstWindowOpen = (view: PasskeysView, here: string): boolean =>
+  view.passkeys.length === 0 &&
+  (view.registration === 'first-window' || view.registration === 'reopened') &&
+  otherAppAddress(view, here) === undefined;
 
 export function FirstPasskeyOffer({
   connection,
@@ -86,8 +92,9 @@ export function FirstPasskeyOffer({
   const pendingListener = useRef(onUnlockPending);
   pendingListener.current = onUnlockPending;
 
-  // Read as a value, so the effect depends on the answer and not on the seam's identity.
+  // Read as values, so the effect depends on the answers and not on the seams' identity.
   const canRun = supported();
+  const page = origin();
   useEffect(() => {
     let current = true;
     setState({ kind: 'hidden' });
@@ -103,7 +110,7 @@ export function FirstPasskeyOffer({
     )
       .then(({ client, view }) => {
         if (!current) return;
-        if (firstWindowOpen(view)) {
+        if (firstWindowOpen(view, page)) {
           setState({ kind: 'offered', client, view });
           settled.current?.('offered');
         } else settled.current?.('none');
@@ -115,7 +122,7 @@ export function FirstPasskeyOffer({
     return () => {
       current = false;
     };
-  }, [canRun, connection, createClient, deadlineMs, schedule]);
+  }, [canRun, connection, createClient, deadlineMs, page, schedule]);
 
   // While the button shows, this machine's prompts hold back: the same offer must not pop up over it, unasked.
   const unlockNext = state.kind === 'added' && unlockPending;

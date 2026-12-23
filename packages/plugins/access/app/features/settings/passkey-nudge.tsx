@@ -20,6 +20,7 @@ import {
   passkeyNudgeDismissed,
   registrationMinutesLeft,
 } from '../../lib/passkey-panel.ts';
+import { otherAppAddress } from '../../lib/machine-address.ts';
 import { usePasskeysSkipped } from '../../lib/passkey-skipped.ts';
 import { fetchPasskeys } from '../../lib/step-up-client.ts';
 import { type DaemonConnection, useDaemonClient } from '../../shell-grants.ts';
@@ -35,6 +36,8 @@ export interface PasskeyNudgeProps {
   readonly storage?: () => NudgeStorage | undefined;
   /** Test seam: the clock the minutes left are counted against. */
   readonly now?: () => number;
+  /** Test seam; production reads the page's own origin. */
+  readonly origin?: () => string;
 }
 
 export function PasskeyNudge(props: PasskeyNudgeProps) {
@@ -49,6 +52,7 @@ function PasskeyNudgeLine({
   createClient: injectedClient,
   storage = browserNudgeStorage,
   now = Date.now,
+  origin = () => window.location.origin,
 }: PasskeyNudgeProps) {
   const routedClient = useDaemonClient();
   const createClient = injectedClient ?? routedClient;
@@ -57,6 +61,7 @@ function PasskeyNudgeLine({
   // When the open window closes, as the machine said it; the minutes left are counted when the line is drawn.
   const [closesAt, setClosesAt] = useState<string | undefined>(undefined);
 
+  const page = origin();
   useEffect(() => {
     let current = true;
     setWanted(false);
@@ -68,7 +73,10 @@ function PasskeyNudgeLine({
       .then(async client => await fetchPasskeys(client, 'quiet'))
       .then(view => {
         if (!current) return;
-        setWanted(view.passkeys.length === 0 && view.registration !== 'closed');
+        // At another address than the machine's the press could not work, so there is nothing to nudge toward here.
+        setWanted(
+          view.passkeys.length === 0 && view.registration !== 'closed' && otherAppAddress(view, page) === undefined,
+        );
         setClosesAt(view.registration === 'closed' ? undefined : view.registrationClosesAt);
       })
       // A machine that cannot answer, or answers something else, is a nudge that stays quiet.
@@ -76,7 +84,7 @@ function PasskeyNudgeLine({
     return () => {
       current = false;
     };
-  }, [connection, createClient, storage]);
+  }, [connection, createClient, page, storage]);
 
   // One banner at a time (`@ferretry/app` banner queue): the nudge waits while a more important one is up.
   const { turn } = useBanner(String(connection.daemonId), 'passkey', wanted && !dismissed);
