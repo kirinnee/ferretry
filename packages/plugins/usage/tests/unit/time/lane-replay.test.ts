@@ -119,8 +119,8 @@ describe('the pack folds a running ferret that did not move zero times', () => {
 
   test('a pack of many running ferrets, each lane shown in fewer pieces than it keeps, folds none of them again when the clock moves', async () => {
     const random = seeded(9);
-    const members: Member[] = Array.from({ length: 12 }, (_, n) => {
-      const events = script(random, 0, 1_500);
+    const members: Member[] = Array.from({ length: 20 }, (_, n) => {
+      const events = script(random, 0, 4_000);
       return {
         id: n === 0 ? 'lead' : `child${String(n)}`,
         ...(n === 0 ? {} : { parent: 'lead' }),
@@ -141,7 +141,7 @@ describe('the pack folds a running ferret that did not move zero times', () => {
     };
     const first = await look();
     expect(first).toBeGreaterThan(0);
-    for (const move of [1, 1_000, 600_000, 1_000, -2_000]) {
+    for (const move of [1, 1_000, 600_000, 86_400_000, -2_000]) {
       clock.now += move;
       expect(await look()).toBe(first);
     }
