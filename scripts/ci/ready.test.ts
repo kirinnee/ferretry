@@ -111,7 +111,8 @@ describe('what can make a part vanish', () => {
     const parts = planParts({ ...base, changed: ['packages/cli/x.ts'], alone: ['t'], full: ['k'] });
     for (const id of ['tsc', 'knip', 'sit']) {
       const p = parts.find(x => x.id === id);
-      expect(p?.dropEnv).toEqual(['CI', 'PRE_COMMIT_COLOR']);
+      // The two hook parts also never see PRE_COMMIT_COLOR (a hook's own words must not carry colour codes into the log); SIT is not a hook part.
+      expect(p?.dropEnv).toEqual(id === 'sit' ? ['CI'] : ['CI', 'PRE_COMMIT_COLOR']);
       expect(p?.env?.SKIP).toBe('');
     }
     expect(parts.find(x => x.id === 'sit')?.env?.CODEX_SIT_REQUIRED).toBe('1');
