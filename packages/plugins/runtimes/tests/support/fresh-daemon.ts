@@ -37,6 +37,8 @@ export interface FreshDaemon {
   readonly url: string;
   /** A folder with one commit: somewhere a ferret may be started. */
   readonly project: string;
+  /** The first folder of the daemon's own PATH: the `claude`, `git` and `tmux` it finds. */
+  readonly bin: string;
   /** What the daemon has printed so far. */
   readonly logs: () => string;
   /** Asks as the owner at this machine (its loopback admin token). */
@@ -58,6 +60,14 @@ export interface FreshDaemonOptions {
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /** Runs once the folders exist and BEFORE the daemon starts: files a machine already had (a built shell, say). */
+  readonly seed?: (where: {
+    readonly root: string;
+    readonly home: string;
+    readonly userHome: string;
+    readonly bin: string;
+    readonly project: string;
+  }) => Promise<void>;
 }
 
 async function run(program: string, args: readonly string[], cwd: string): Promise<void> {
@@ -115,6 +125,8 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
       { mode: 0o600 },
     );
   }
+
+  await options.seed?.({ root, home, userHome, bin, project });
 
   const port = await claimPort();
   const url = `http://127.0.0.1:${port}`;
@@ -189,6 +201,7 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
     userHome,
     url,
     project,
+    bin,
     logs: () => logs,
     stop,
     call: async (method, route, body) => {
