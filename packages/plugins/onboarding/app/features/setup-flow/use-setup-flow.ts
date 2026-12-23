@@ -60,6 +60,7 @@ import {
   isAnsweredBefore,
   isOffer,
   doneNoLongerHeld,
+  finishRun,
   mergedMemory,
   markNotNeeded,
   passedOver,
@@ -154,6 +155,8 @@ export interface SetupFlow {
   /** A page was truly drawn (it said ready or put up a busy label): project setup is then marked as shown on the device ledger. */
   readonly shown: (step: FlowStep) => void;
   readonly retry: () => void;
+  /** Express did it all: every page still open is passed over (recorded `skipped` like any page not needed), and the run ends. */
+  readonly finish: () => void;
   /** The machine's own steps and where each ended: what the closing summary lists (a page that skipped itself is not in it). */
   readonly summary: readonly SummaryStep[];
   /** Whether the machine's runtime check has answered (the closing heading waits for it). */
@@ -486,6 +489,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     later,
     shown,
     retry: () => setAttempt(count => count + 1),
+    finish: () => setRun(state => finishRun(state, pages, new Set([...answered, ...answeredKeys()]))),
     summary: withRuntimesRead(
       withUnfinished(
         ready === undefined ? [] : summaryOf(ready.flow, { hidden, outcomes, answered, unaskedAnswered, applied }),

@@ -1,0 +1,246 @@
+/**
+ * EXPRESS, AS PLAIN VALUES (no React, no calls, no storage): the first run that asks ONE thing, "What do you have?", and does the rest.
+ *
+ *   - What a person can have: a Claude or ChatGPT plan, or one key. Each names the provider preset its key is filed under, the page where a
+ *     key is made, and the tools that can run on it, the one Ferretry takes first. The first tool is said in one line, with Change: no tool
+ *     is ever on screen that the person was not told about.
+ *   - The words follow the login word list: LOGIN (the account or key that pays), TOOL (the program a ferret runs in), what is LEFT.
+ *   - RECOGNITION IS ONLY A HELP. The person already said whose key it is; a pasted key is compared with the prefixes the presets declare
+ *     (`detect.keyPrefixes`), and only a key that plainly is another company's changes the page. A key with no known prefix is never tried at
+ *     several companies: that would hand it to strangers.
+ */
+
+/** The tools Express can choose, by registry key. */
+export type ExpressTool = 'claude-code' | 'codex';
+
+export const TOOL_NAME: Readonly<Record<ExpressTool, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+
+/** Something a person can have. `plan`: a sign-in (Claude and ChatGPT only); every one of them takes a key. */
+export interface Have {
+  readonly id: string;
+  /** The name of the login: the company or the product, never with a tool in it. */
+  readonly name: string;
+  /** The provider preset a key of it is filed under (`GET /v1/logins/presets`). */
+  readonly preset: string;
+  /** What to call the key in a sentence: "your OpenAI key". */
+  readonly keyOf: string;
+  /** The company sells two kinds of key and only this one works here. */
+  readonly keyKind?: string;
+  /** The page where a key is made. */
+  readonly keyPage: string;
+  /** The tools that can run on it, the one Ferretry takes first. */
+  readonly tools: readonly [ExpressTool, ...ExpressTool[]];
+  readonly plan?: { readonly tool: ExpressTool; readonly line: string };
+}
+
+export const HAVES: readonly Have[] = [
+  {
+    id: 'claude',
+    name: 'Claude',
+    preset: 'anthropic-api-key',
+    keyOf: 'Claude',
+    keyPage: 'https://platform.claude.com/settings/keys',
+    tools: ['claude-code'],
+    plan: { tool: 'claude-code', line: 'Pro or Max plan, or an API key' },
+  },
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT',
+    preset: 'openai-api-key',
+    keyOf: 'OpenAI',
+    keyPage: 'https://platform.openai.com/api-keys',
+    tools: ['codex'],
+    plan: { tool: 'codex', line: 'Plus or Pro plan, or an API key' },
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    preset: 'deepseek',
+    keyOf: 'DeepSeek',
+    keyPage: 'https://platform.deepseek.com/api_keys',
+    tools: ['claude-code', 'codex'],
+  },
+  {
+    id: 'glm',
+    name: 'GLM / Z.ai',
+    preset: 'zai-glm',
+    keyOf: 'Z.ai',
+    keyKind: 'Coding Plan',
+    keyPage: 'https://z.ai/manage-apikey/apikey-list',
+    tools: ['claude-code'],
+  },
+  {
+    id: 'minimax',
+    name: 'MiniMax',
+    preset: 'minimax',
+    keyOf: 'MiniMax',
+    keyKind: 'Token Plan',
+    keyPage: 'https://platform.minimax.io/user-center/payment/token-plan',
+    tools: ['claude-code', 'codex'],
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi',
+    preset: 'kimi',
+    keyOf: 'Kimi',
+    keyPage: 'https://platform.kimi.ai/console/api-keys',
+    tools: ['claude-code', 'codex'],
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    preset: 'openrouter',
+    keyOf: 'OpenRouter',
+    keyPage: 'https://openrouter.ai/settings/keys',
+    tools: ['claude-code', 'codex'],
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral',
+    preset: 'mistral',
+    keyOf: 'Mistral',
+    keyPage: 'https://console.mistral.ai/api-keys',
+    tools: ['codex'],
+  },
+];
+
+export const haveOf = (id: string): Have | undefined => HAVES.find(have => have.id === id);
+
+/** The two that can also be a plan, drawn large; the rest are "Or a key from". */
+export const PLANS = HAVES.filter(have => have.plan !== undefined);
+export const KEYS = HAVES.filter(have => have.plan === undefined);
+
+/** Where Express stands. Kept for this tab so a reload comes back to the same page; it never holds a key. */
+export type Place =
+  | { readonly at: 'start' }
+  | { readonly at: 'have' }
+  | { readonly at: 'plan'; readonly have: string }
+  | { readonly at: 'key'; readonly have: string; readonly tool: ExpressTool }
+  | { readonly at: 'ready'; readonly have: string; readonly tool: ExpressTool; readonly login: string };
+
+export const START: Place = { at: 'start' };
+
+/** The page a choice opens: a plan's sign-in, or the key page that already knows whose key it is. */
+export const placeFor = (have: Have): Place =>
+  have.plan === undefined ? { at: 'key', have: have.id, tool: have.tools[0] } : { at: 'plan', have: have.id };
+
+/** Back, always one page. The working page goes back to where its login came from. */
+export function backFrom(place: Place): Place | undefined {
+  switch (place.at) {
+    case 'start':
+      return undefined;
+    case 'have':
+      return START;
+    case 'plan':
+      return { at: 'have' };
+    case 'key':
+      return haveOf(place.have)?.plan === undefined ? { at: 'have' } : { at: 'plan', have: place.have };
+    case 'ready':
+      return { at: 'have' };
+  }
+}
+
+/** The three stages the bar counts. The first question is before them, so it draws no bar. */
+export const STAGES = ['What you have', 'Connect', 'First answer'] as const;
+export const stageOf = (place: Place): number | undefined =>
+  place.at === 'start' ? undefined : place.at === 'have' ? 1 : place.at === 'ready' ? 3 : 2;
+
+const TOOLS: ReadonlySet<string> = new Set(Object.keys(TOOL_NAME));
+
+/** A stored place, read back: anything damaged, or about something Express no longer knows, starts over. */
+export function readPlace(raw: string | null): Place {
+  if (raw === null) return START;
+  try {
+    const value = JSON.parse(raw) as Partial<Record<'at' | 'have' | 'tool' | 'login', unknown>> | null;
+    if (value === null || typeof value !== 'object') return START;
+    if (value.at === 'have') return { at: 'have' };
+    const have = typeof value.have === 'string' ? haveOf(value.have) : undefined;
+    if (have === undefined) return START;
+    if (value.at === 'plan') return have.plan === undefined ? START : { at: 'plan', have: have.id };
+    const tool = typeof value.tool === 'string' && TOOLS.has(value.tool) ? (value.tool as ExpressTool) : undefined;
+    if (tool === undefined || !have.tools.includes(tool)) return START;
+    if (value.at === 'key') return { at: 'key', have: have.id, tool };
+    if (value.at === 'ready' && typeof value.login === 'string' && value.login !== '')
+      return { at: 'ready', have: have.id, tool, login: value.login };
+    return START;
+  } catch {
+    return START;
+  }
+}
+
+/** A pasted key without what a copy brings along: spaces, line breaks, quotes, and `NAME=` or `Bearer ` in front. */
+export const cleanKey = (pasted: string): string =>
+  pasted
+    .trim()
+    .replace(/^(?:export\s+)?[A-Z][A-Z0-9_]*\s*=\s*/u, '')
+    .replace(/^bearer\s+/iu, '')
+    .replace(/^(["'`])(.*)\1$/su, '$2')
+    .replace(/\s+/gu, '');
+
+/** What a preset says a key of it starts with. */
+export interface KeyPrefixes {
+  readonly id: string;
+  readonly keyPrefixes: readonly string[];
+}
+
+/** Whose key it plainly is, by the longest declared prefix; `undefined` when no company Express knows declares one. */
+export function whoseKey(key: string, presets: readonly KeyPrefixes[]): Have | undefined {
+  const [best] = presets
+    .flatMap(preset => preset.keyPrefixes.map(prefix => ({ preset: preset.id, prefix })))
+    .filter(({ prefix }) => key.startsWith(prefix))
+    .sort((a, b) => b.prefix.length - a.prefix.length);
+  return best === undefined ? undefined : HAVES.find(have => have.preset === best.preset);
+}
+
+/** The one line that says which tool runs it, before anything is installed. */
+export const toolLine = (have: Have, tool: ExpressTool, installed: boolean | undefined): string =>
+  installed === true
+    ? `${have.name} will run in ${TOOL_NAME[tool]}, which is on this computer.`
+    : `${have.name} will run in ${TOOL_NAME[tool]}. We install it for you.`;
+
+/** What a provider answered about a key. */
+export type KeyAnswer =
+  /** It works; `left` says what is left when the provider tells ("$12.40 left"). */
+  | { readonly kind: 'works'; readonly login: string; readonly left?: string }
+  /** The provider was asked and refused it. */
+  | { readonly kind: 'refused' }
+  /** Nobody could be asked, or the machine would not take it: the sentence to show. */
+  | { readonly kind: 'failed'; readonly words: string };
+
+export const refusedWords = (have: Have): string =>
+  have.keyKind === undefined
+    ? `${have.keyOf} does not accept this key. Check that you copied all of it, or make a new one.`
+    : `${have.keyOf} does not accept this key. It must be a ${have.keyKind} key. Check that you copied all of it.`;
+
+/** One line of the getting-ready list. */
+export interface Task {
+  readonly id: 'login' | 'tool' | 'answer';
+  readonly words: string;
+  readonly state: 'waiting' | 'now' | 'done' | 'failed';
+}
+
+/** The getting-ready list as it stands: what is done, what runs now, what is still to come. */
+export function tasksOf(
+  have: Have,
+  tool: ExpressTool,
+  step: 'tool' | 'answer' | 'done',
+  failed: boolean,
+): readonly Task[] {
+  const order = ['tool', 'answer', 'done'] as const;
+  const here = order.indexOf(step);
+  const stateOf = (index: number): Task['state'] =>
+    index < here ? 'done' : index > here ? 'waiting' : failed ? 'failed' : 'now';
+  return [
+    {
+      id: 'login',
+      words: have.plan === undefined ? `${have.name} key works` : `${have.name} is connected`,
+      state: 'done',
+    },
+    {
+      id: 'tool',
+      words: stateOf(0) === 'done' ? `${TOOL_NAME[tool]} is ready` : `Getting ${TOOL_NAME[tool]} ready`,
+      state: stateOf(0),
+    },
+    { id: 'answer', words: 'Asking it to say hello', state: stateOf(1) },
+  ];
+}
