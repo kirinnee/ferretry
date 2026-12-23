@@ -6,6 +6,8 @@ import type { QueuedStart } from '../../../../contract/state/start-queue.state.t
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
 import {
+  CPU_ONLY_AFTER_MS,
+  CPU_ONLY_EVERY_MS,
   cancelledNotice,
   failedNotice,
   type LeadState,
@@ -304,5 +306,87 @@ describe('the notice to the asker', () => {
     expect(startedNotice('nova', { ...left, waitingFor: 'disk' }, Date.parse('2026-12-22T10:00:20.000Z'))).toBe(
       'nova started after waiting under a minute for disk space.',
     );
+  });
+});
+
+/**
+ * A start that has waited while ONLY the CPU holds (`cpuOnly`) goes after five minutes, then one every two; every other
+ * hold still holds for ever. Counted from the queue file's `since`, so a restart does not reset it and is no burst.
+ */
+const CPU_ONLY: MachineHold = { reason: 'load', holdStarts: true, shedOptional: true, cpuOnly: true };
+const MIN = 60_000;
+
+describe('a start that waited while only the CPU is busy', () => {
+  test('goes once it has waited five minutes, and the next one only two minutes after', async () => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.hold = CPU_ONLY;
+    f.state.now = Date.parse('2026-12-22T10:04:00.000Z'); // a waited 4 min
+    await f.tick.run(signal);
+    expect(f.released).toEqual([]);
+    f.state.now = Date.parse('2026-12-22T10:05:00.000Z'); // a waited 5 min (the line is CPU_ONLY_AFTER_MS)
+    expect(CPU_ONLY_AFTER_MS).toBe(5 * MIN);
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a']);
+    f.state.now += MIN; // b has waited 5 min too, but the last one went one minute ago
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a']);
+    f.state.now += CPU_ONLY_EVERY_MS - MIN;
+    await f.tick.run(signal);
+    expect(f.released).toEqual(['a', 'b']);
+  });
+
+  test('counts from the queue file, so a restart resets nothing and starts no burst', async () => {
+    const files = FILES();
+    const first = fixture(files);
+    await first.tick.run(signal);
+    first.state.hold = CPU_ONLY;
+    first.state.now = Date.parse('2026-12-22T11:00:00.000Z'); // both have waited about an hour
+    await first.tick.run(signal);
+    expect(first.released).toEqual(['a']);
+    files.delete('a'); // the release removes its queue file, as the service does
+    // The daemon restarts: a new tick over the files that are still there. Its first look rebuilds and releases nothing.
+    const second = fixture(files);
+    second.state.hold = CPU_ONLY;
+    second.state.now = Date.parse('2026-12-22T11:01:00.000Z');
+    await second.tick.run(signal);
+    expect(second.released).toEqual([]);
+    await second.tick.run(signal);
+    expect(second.released).toEqual(['b']);
+    // and then no second one inside two minutes
+    files.set('c', doc('2026-12-22T10:00:00.000Z', 'lead'));
+    await second.tick.run(signal);
+    expect(second.released).toEqual(['b']);
+  });
+
+  test.each([
+    ['the load is high but memory is low', { reason: 'memory', holdStarts: true, shedOptional: true } as MachineHold],
+    ['the disk is nearly full', { reason: 'disk', holdStarts: true, shedOptional: true } as MachineHold],
+    [
+      'the daemon holds too much memory',
+      { reason: 'daemon-memory', holdStarts: true, shedOptional: true } as MachineHold,
+    ],
+    ['the daemon loop is slow', { reason: 'delay', holdStarts: true, shedOptional: true } as MachineHold],
+    ['a load hold that is not the CPU alone', { reason: 'load', holdStarts: true, shedOptional: true } as MachineHold],
+    ['no reading', undefined],
+  ])('never goes, however long it waited, while %s', async (_name, hold) => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.hold = hold;
+    f.state.now = Date.parse('2026-12-23T10:00:00.000Z'); // a day later
+    await f.tick.run(signal);
+    await f.tick.run(signal);
+    expect(f.released).toEqual([]);
+    expect(f.line.size()).toBe(2);
+  });
+
+  test('does not start a helper whose lead is not up, and never lets the exception skip the order', async () => {
+    const f = fixture(FILES());
+    await f.tick.run(signal);
+    f.state.hold = CPU_ONLY;
+    f.state.now = Date.parse('2026-12-22T11:00:00.000Z');
+    f.state.leads.set('lead', 'down');
+    await f.tick.run(signal);
+    expect(f.released).toEqual([]);
   });
 });
