@@ -10,7 +10,6 @@ mkdir -p "$UT_ROOT"
 exec > >(tee "$UT_ROOT/report.txt") 2>&1
 SHA=$(git -C "$UT_TREES/wt-$KEY" rev-parse HEAD)
 export UT_CB_TEST=$UT_TREES/cbin/$SHA-test UT_CB_VAR=$UT_TREES/cbin/$SHA-$VAR
-if ss -ltn 2>/dev/null | grep -q ':7457 '; then echo "PORT 7457 IS BUSY"; exit 4; fi
 echo "##### F5 PAGE $NAME base=$SHA variant=$VAR"
-cd "$UT_TREES/wt-$KEY" && flock /tmp/ut-7457.lock direnv exec . bun "$HERE/f5page.ts" "$KEY" 2>&1 | grep -a --line-buffered -v '^direnv'
+cd "$UT_TREES/wt-$KEY" && flock /tmp/ut-7457.lock bash -c 'if ss -ltn 2>/dev/null | grep -q ":7457 "; then echo "PORT 7457 IS BUSY"; exit 4; fi; exec direnv exec . bun "$0" "$1"'  "$HERE/f5page.ts" "$KEY" 2>&1 | grep -a --line-buffered -v '^direnv'
 echo "exit ${PIPESTATUS[0]}"
