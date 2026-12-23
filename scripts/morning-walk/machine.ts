@@ -402,6 +402,11 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
         }
         // they send each other a message
         if (helpers[0] !== undefined) {
+          for (const h of helpers) api.check(await waitReady(rig, m, h), `helper ${h} is up before it is spoken to`);
+          await sleep(6000);
+          rig.log(
+            `helper states before the messages: ${JSON.stringify((await rig.ferrets(m)).filter(x => helpers.includes(x.id)).map(x => [x.id, x.state]))}`,
+          );
           await rig.sayAs(m, lead, `RUN: fy send ${helpers[0]} "hello helper from your lead"`);
           await rig.sayAs(m, helpers[0], `RUN: fy send ${lead} "hello lead from your helper"`);
           await sleep(15_000);
@@ -475,6 +480,18 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
           .click({ timeout: 10_000 })
           .catch(e => rig.log(`answer click: ${String(e).slice(0, 140)}`));
         await sleep(5000);
+        // a click on an option may only choose it: the answer bar below the card then sends it (what a person does next)
+        await dump(rig, desk, 'after choosing Yes');
+        api.picture(await rig.shot(desk, 'S4-chosen'));
+        for (const label of ['Answer', 'Send', 'Submit', 'Send answer']) {
+          const b = desk.page.getByRole('button', { name: label, exact: true }).first();
+          if (await b.isVisible().catch(() => false)) {
+            rig.log(`pressing ${label}`);
+            await b.click({ timeout: 5000 }).catch(e => rig.log(`${label} click: ${String(e).slice(0, 100)}`));
+            await sleep(2000);
+            await dump(rig, desk, `after ${label}`);
+          }
+        }
         api.picture(await rig.shot(desk, 'S4-answered'));
         const got = await rig.waitFor(
           'the ferret to receive the answer',

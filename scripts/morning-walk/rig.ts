@@ -698,7 +698,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
         deviceScaleFactor: 1,
         isMobile: v.phone,
         hasTouch: v.phone,
-        colorScheme: 'light',
+        colorScheme: process.env.MW_SCHEME === 'dark' ? 'dark' : 'light',
         reducedMotion: 'no-preference',
         ignoreHTTPSErrors: true,
         serviceWorkers: 'allow',
