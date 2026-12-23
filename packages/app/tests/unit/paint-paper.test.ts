@@ -65,12 +65,47 @@ describe('Paint, the paper', () => {
 
   it('under reduced transparency, more contrast and forced colours there are no tiles and the edges are plain', () => {
     const block =
-      /@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\), \(forced-colors: active\) \{([\s\S]*)\n\}\n?$/u.exec(
+      /@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\), \(forced-colors: active\) \{([\s\S]*?)\n\}\n/u.exec(
         css,
       )?.[1];
     expect(block).toBeDefined();
     expect(block).toMatch(/body\s*\{\s*background-image: none,/u);
     expect(block).toMatch(/\.pp-edge[^{]*\{\s*border: 1px solid var\(--border-strong\)/u);
     expect(block).not.toContain('--pp-grain');
+  });
+  it('the first run: edges inside the box, calm fill under words, grain at the rim, plain where asked, disabled left alone', () => {
+    const rules = (head: RegExp): string[] =>
+      [...css.replace(/\/\*[\s\S]*?\*\//gu, '').matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+        .filter(m => head.test(m[1] ?? ''))
+        .map(m => m[2] ?? '');
+    const cards = rules(/fy-cc__card, \.fy-cl__list/u)[0] ?? '';
+    // the card's edge is its own border, made transparent: the width is never written, so nothing moves
+    expect(cards).toContain('border-color: transparent');
+    expect(cards).not.toMatch(/border(-width)?:\s*\S*px/u);
+    // the plain control edge is the floor under the brush; no tile is in the edge (at 1px it read as a broken dashed line)
+    expect(cards).toContain('linear-gradient(var(--border-strong), var(--border-strong)) border-box');
+    expect(cards).not.toContain('--pp-grain');
+    expect(cards).not.toMatch(/var\(--pp-(?:grain|mottle)\)[^,]*padding-box/u);
+    // a disabled card and a disabled or busy button get no paint, and the pills are not in this block at all
+    expect(css).toMatch(/\.fy-cc__card, \.fy-cl__list\):not\(\[aria-disabled='true'\]\)/u);
+    expect(css).toMatch(/\.kt-btn\[data-variant='primary'\]:not\(:disabled\):not\(\[aria-disabled='true'\]\)/u);
+    expect(css).not.toMatch(/fy-cl__pill[^{]*\{[^}]*pp-/u);
+    // the button is the parts slice's one filled brush-stroke button: the stroke corners, no tile under the words
+    const button = rules(/\.kt-btn\[data-variant='primary'\]/u).find(body => body.includes('--pp-stroke')) ?? '';
+    expect(button).toContain('border-radius: var(--pp-stroke)');
+    expect(button).not.toContain('--pp-grain');
+    // the keyboard ring's surface band and the pressed shadow are the button's own box-shadow: the brush shade never overrides them
+    const flat = css.replace(/\s+/gu, ' ').replace(/\( /gu, '(').replace(/ \)/gu, ')');
+    expect(flat).toMatch(
+      /\.kt-btn\[data-variant='primary'\][^{]*:not\(:focus-visible\):not\(:active\)[^{]*\{ box-shadow: inset/u,
+    );
+    expect(flat).not.toMatch(/\.fy-spf__footer \.kt-btn[^{]*\{[^}]*box-shadow: none/u);
+    expect(flat).toMatch(
+      /\.kt-btn\[data-variant='primary'\]:not\(:disabled\):not\(\[aria-disabled='true'\]\):not\(\[aria-busy='true'\]\)/u,
+    );
+    // plain under reduced transparency / more contrast / forced colours, written last in the file
+    const tail = css.slice(css.lastIndexOf('PLAIN WHERE ASKED'));
+    expect(tail).toMatch(/fy-cc__card, \.fy-cl__list[\s\S]*border-color: var\(--border-strong\)/u);
+    expect(tail).toMatch(/fy-sp-progress__segment[\s\S]*background-image: none/u);
   });
 });
