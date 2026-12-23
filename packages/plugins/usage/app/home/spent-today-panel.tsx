@@ -3,10 +3,11 @@
  *
  * ONE read of the window: the daemon's own `sum by (day)` (one request per calendar month the week touches, almost always one),
  * counted in the viewer's own zone. Read again every five minutes, only while the page is on screen; a hidden page asks not at all.
+ * When the computer comes back after a gap it reads at once if the read failed or is older than the gap, not at the next tick.
  */
-import { HomeCard, WeekBars } from '@ferretry/app';
+import { HomeCard, staleAfterGap, useComputerBack, WeekBars } from '@ferretry/app';
 import { useDocumentVisible } from '@ferretry/app/ui';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AnalyticsResponse } from '../../contract/index.ts';
 import { fetchAnalytics } from '../features/analytics/analytics-api.ts';
 import { analyticsMonthGlobs, analyticsRangeDays } from '../features/analytics/analytics-overview.ts';
@@ -48,23 +49,32 @@ export function SpentTodayPanel({
   const connection = useDaemonConnection();
   const visible = useDocumentVisible();
   const [read, setRead] = useState<Read>({ kind: 'reading' });
+  /** When the last read that answered did, and how to read again: the computer coming back asks for it. */
+  const lastOkAt = useRef<number | undefined>(undefined);
+  const readAgain = useRef<() => void>(() => undefined);
+  useComputerBack(downSince => {
+    if (staleAfterGap(lastOkAt.current, downSince)) readAgain.current();
+  });
   useEffect(() => {
     if (!visible) return undefined;
     let cancelled = false;
     const load = async (): Promise<void> => {
       try {
         const week = await readSpentWeek(client, now(), viewerZone());
+        lastOkAt.current = Date.now();
         if (!cancelled) setRead({ kind: 'ready', week });
       } catch {
         // A failed read keeps the last good figure; with none, it says "not available" and never $0.
         if (!cancelled) setRead(held => (held.kind === 'ready' ? held : { kind: 'failed' }));
       }
     };
+    readAgain.current = () => void load();
     void load();
     // biome-ignore lint/suspicious/useIterableCallbackReturn: `browserClock.every` is a repeating timer, not `Array.prototype.every`
     const stop = browserClock.every(() => void load(), refreshMs);
     return () => {
       cancelled = true;
+      readAgain.current = () => undefined;
       stop();
     };
   }, [client, now, refreshMs, visible]);

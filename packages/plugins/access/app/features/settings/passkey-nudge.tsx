@@ -3,17 +3,18 @@
  * Settings → Security is where to add one (`docs/design/zero-trust.md` B2). "Add" goes there; "Not now" puts it away on
  * this device. It is a line, not a banner: it claims no turn in the shell's banner queue.
  *
- * Read ONCE per machine load, with no timer: a nudge that polled would re-ask the machine for a fact
+ * Read ONCE per machine load, and once more when the computer comes back after a gap if the read failed or is older than the
+ * gap (`useComputerBack`), with no timer: a nudge that polled would re-ask the machine for a fact
  * that only changes when somebody acts. It is shown only where the press would work — a machine whose
  * registration window is `closed` offers nothing to do, and a line pointing at a dead end is worse than
  * silence. A failed read shows nothing for the same reason. A dismissal is remembered per machine, in
  * storage that is allowed to throw.
  */
 
-import { NeedLine, useNeeds } from '@ferretry/app';
+import { NeedLine, staleAfterGap, useComputerBack, useNeeds } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { Fingerprint } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   browserNudgeStorage,
@@ -67,6 +68,12 @@ function PasskeyNudgeLine({
   const [checked, setChecked] = useState<'pending' | 'answered' | 'refused' | 'failed'>('pending');
   // When the open window closes, as the machine said it; the minutes left are counted when the line is drawn.
   const [closesAt, setClosesAt] = useState<string | undefined>(undefined);
+  /** When the last read that answered did, and how to read again: the computer coming back asks for it (never a timer). */
+  const lastOkAt = useRef<number | undefined>(undefined);
+  const readAgain = useRef<() => void>(() => undefined);
+  useComputerBack(downSince => {
+    if (staleAfterGap(lastOkAt.current, downSince)) readAgain.current();
+  });
 
   useEffect(() => {
     let current = true;
@@ -75,19 +82,28 @@ function PasskeyNudgeLine({
     setClosesAt(undefined);
     const already = passkeyNudgeDismissed(storage(), connection.daemonId);
     setDismissed(already);
+    lastOkAt.current = undefined;
+    readAgain.current = () => undefined;
     if (already) return;
-    void createClient(connection)
-      .then(async client => await fetchPasskeys(client, 'quiet'))
-      .then(view => {
-        if (!current) return;
-        setWanted(view.passkeys.length === 0 && view.registration !== 'closed');
-        setClosesAt(view.registration === 'closed' ? undefined : view.registrationClosesAt);
-        setChecked('answered');
-      })
-      // A machine that refuses this device is a nudge that stays quiet; one that cannot answer is "could not check".
-      .catch(cause => {
-        if (current) setChecked(isRefusedRead(cause) ? 'refused' : 'failed');
-      });
+    const run = (): void => {
+      void createClient(connection)
+        .then(async client => await fetchPasskeys(client, 'quiet'))
+        .then(view => {
+          if (!current) return;
+          lastOkAt.current = Date.now();
+          setWanted(view.passkeys.length === 0 && view.registration !== 'closed');
+          setClosesAt(view.registration === 'closed' ? undefined : view.registrationClosesAt);
+          setChecked('answered');
+        })
+        // A machine that refuses this device is a nudge that stays quiet; one that cannot answer is "could not check".
+        .catch(cause => {
+          if (!current) return;
+          if (isRefusedRead(cause)) lastOkAt.current = Date.now();
+          setChecked(isRefusedRead(cause) ? 'refused' : 'failed');
+        });
+    };
+    readAgain.current = run;
+    run();
     return () => {
       current = false;
     };

@@ -7,6 +7,7 @@
  * "Machine offline" after a deadline and holds nothing else up. Nothing here reads, logs or renders a push endpoint or
  * a subscription key: the screens see device names and ids only.
  */
+import { staleAfterGap, useComputerBack } from '@ferretry/app';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PushDeviceView } from '../../contract/index.ts';
 import {
@@ -81,6 +82,8 @@ export const useMachineNotification = ({
   const [failure, setFailure] = useState<string | undefined>(undefined);
   const [, remember] = useState(0);
   const live = useRef(true);
+  /** When the last read that listed the devices answered (epoch ms). */
+  const lastOkAt = useRef<number | undefined>(undefined);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -104,8 +107,16 @@ export const useMachineNotification = ({
       (devices): MachinePushReading => ({ kind: 'devices', devices }),
       readingFromFailure,
     );
-    if (live.current) setReading(next);
+    if (!live.current) return;
+    // The machine ANSWERED (devices, a refusal, "too old"): only a machine that could not be reached is read again when it comes back.
+    if (next.kind !== 'offline' || next.refused === true) lastOkAt.current = Date.now();
+    setReading(next);
   }, [service, id, deadlineMs]);
+
+  // The computer comes back after a gap: read again if the read failed or is older than the gap (no timer, nothing on a normal opening).
+  useComputerBack(downSince => {
+    if (staleAfterGap(lastOkAt.current, downSince)) void read();
+  });
 
   useEffect(() => {
     setReading(null);

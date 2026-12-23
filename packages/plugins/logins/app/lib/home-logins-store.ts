@@ -6,7 +6,13 @@
  * shown again after being hidden. There is no timer. A burst of events is one read (`ListRefresh`'s trailing read), and the last
  * panel to leave stops the subscriptions. A failed read keeps the last good list: it is only "failed" while nothing was ever read.
  */
-import { browserListRefreshEnvironment, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
+import {
+  browserListRefreshEnvironment,
+  ListRefresh,
+  type ListRefreshEnvironment,
+  staleAfterGap,
+  useComputerBack,
+} from '@ferretry/app';
 import { whenBackOnScreen } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useEffect, useState } from 'react';
@@ -33,6 +39,8 @@ export class HomeLogins {
   #read: HomeLoginsRead = { kind: 'reading' };
   #watching = 0;
   #stops: (() => void)[] = [];
+  /** When the last read that answered did (epoch ms); `undefined` while none has, or after the first one failed. */
+  #lastOkAt: number | undefined;
   /** Requests made, for the measure of what opening the page costs. */
   requests = 0;
 
@@ -64,6 +72,15 @@ export class HomeLogins {
     };
   }
 
+  /**
+   * The computer came back after being down since `downSince`: read again, but only what failed or is older than the gap. A
+   * list that answered after the feed dropped is as new as anything the feed would have said, and costs no request.
+   */
+  back(downSince: number): void {
+    if (this.#watching === 0 || !staleAfterGap(this.#lastOkAt, downSince)) return;
+    void this.#refresh.invalidate().catch(() => undefined);
+  }
+
   #start(): void {
     const again = (): void => void this.#refresh.invalidate().catch(() => undefined);
     void this.#refresh.request().catch(() => undefined);
@@ -84,6 +101,7 @@ export class HomeLogins {
     this.requests += 1;
     try {
       const list = await readLogins(this.client);
+      this.#lastOkAt = Date.now();
       this.#set({ kind: 'ready', list });
     } catch {
       if (this.#read.kind !== 'ready') this.#set({ kind: 'failed' });
@@ -110,6 +128,8 @@ export const homeLoginsOf = (client: HomeLoginsClient): HomeLogins => {
 /** The logins as the first page knows them; mounting this is what starts (and unmounting stops) the reading. */
 export function useHomeLogins(client: HomeLoginsClient, store: HomeLogins = homeLoginsOf(client)): HomeLoginsRead {
   const [read, setRead] = useState<HomeLoginsRead>(store.snapshot());
+  // The computer comes back: what failed, or is older than the gap, is read again (no timer, nothing on a normal opening).
+  useComputerBack(downSince => store.back(downSince));
   useEffect(() => {
     const stopListening = store.subscribe(() => setRead(store.snapshot()));
     const release = store.watch();
