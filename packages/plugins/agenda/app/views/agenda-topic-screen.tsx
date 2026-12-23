@@ -14,6 +14,8 @@ import { useRouter } from '../shell.ts';
 
 /** The history entry the list of pages added, so "All pages" can go BACK to it instead of adding a second. */
 const FROM_LIST = 'fyTopicFromList';
+/** Said on the window after each write of the address: a write fires no event of its own, and the screen reads the address through one. */
+const WRITTEN = 'fy-topic-tab-written';
 
 const stateOf = (): Record<string, unknown> => {
   const state: unknown = globalThis.history.state;
@@ -35,15 +37,16 @@ const writeTab = (tab: string): void => {
     if (before === 'pages' && toPage) {
       url.searchParams.set('tab', tab);
       globalThis.history.pushState({ ...state, [FROM_LIST]: true }, '', url);
+      globalThis.dispatchEvent(new Event(WRITTEN));
       return;
     }
     if (tab === 'pages' && state[FROM_LIST] === true) {
       globalThis.history.back();
       return;
     }
-    if (!toPage) delete state[FROM_LIST];
     url.searchParams.set('tab', tab);
     globalThis.history.replaceState(state, '', url);
+    globalThis.dispatchEvent(new Event(WRITTEN));
   } catch {
     // no address to write to (a harness): the page keeps the tab itself
   }
@@ -52,7 +55,11 @@ const writeTab = (tab: string): void => {
 /** The address's query: read again when Back or Forward moves it, so the page follows `?tab=` on the same mount. */
 const subscribeSearch = (listener: () => void): (() => void) => {
   globalThis.addEventListener?.('popstate', listener);
-  return () => globalThis.removeEventListener?.('popstate', listener);
+  globalThis.addEventListener?.(WRITTEN, listener);
+  return () => {
+    globalThis.removeEventListener?.('popstate', listener);
+    globalThis.removeEventListener?.(WRITTEN, listener);
+  };
 };
 const readSearch = (): string => globalThis.location?.search ?? '';
 

@@ -206,7 +206,7 @@ const splitTop = (text: string, separator: string): string[] => {
     if (quote !== '') {
       if (char === quote) quote = '';
       current += char;
-    } else if ((char === '"' || char === "'") && current.trim() === '') {
+    } else if ((char === '"' || char === "'") && (current.trim() === '' || current.trimEnd().endsWith(':'))) {
       quote = char;
       current += char;
     } else if (char === '[' || char === '{') {
@@ -450,9 +450,13 @@ const resolveViews = (raws: readonly RawView[], table: DataTable): readonly View
         const label = column('label', 0) as number;
         const listed =
           columnList('columns') ??
-          table.columns.flatMap((each, at) =>
-            at !== label && (each.kind === 'number' || (table.rows.length === 0 && each.kind === 'empty')) ? [at] : [],
-          );
+          table.columns
+            .flatMap((each, at) =>
+              at !== label && (each.kind === 'number' || (table.rows.length === 0 && each.kind === 'empty'))
+                ? [at]
+                : [],
+            )
+            .slice(0, MAX_SERIES);
         const line = raw.values.get('columns')?.line ?? raw.line;
         if (listed.length === 0)
           return bad(line, `the chart "${id}" has no column of numbers to draw (name them:  columns: [A, B]).`);

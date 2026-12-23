@@ -238,3 +238,9 @@
   border: 0;
   padding: 0 0 var(--gap-xs);
 }
+
+.fy-data__unit {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

@@ -156,6 +156,9 @@ export const niceTop = (value: number): number => {
 /** A number as a short label: six significant digits at most, so a sum such as 0.8500000000000005 reads 0.85. */
 const tickText = (value: number): string => String(Number(value.toPrecision(6)));
 
+/** A value as it stands in the table (never rounded: only a CALCULATED axis number is). */
+const exact = (value: number): string => String(value);
+
 export const chartOf = (table: DataTable, view: Of<'chart'>): ChartModel => {
   const labelKind = (table.columns[view.label] as { kind: string }).kind;
   const shape = labelKind === 'date' || labelKind === 'number' ? 'line' : 'bars';
@@ -213,4 +216,4 @@ export const chartOf = (table: DataTable, view: Of<'chart'>): ChartModel => {
 
 /** A value with its unit, as every label of a chart says it: `9.4 ms`, `3`. */
 export const withUnit = (value: number, unit: string): string =>
-  unit === '' ? tickText(value) : `${tickText(value)} ${unit}`;
+  unit === '' ? exact(value) : `${exact(value)} ${unit}`;
