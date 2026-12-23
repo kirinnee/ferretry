@@ -362,7 +362,7 @@ function PagesPanel({
         All pages
       </Button>
       <h2 className="fy-topic__page-title">{page.title}</h2>
-      <TopicTabBody docKey={docKey} tab={page} tabs={pages} />
+      <TopicTabBody docKey={docKey} key={page.id} tab={page} tabs={pages} />
     </div>
   );
 }

@@ -191,9 +191,9 @@
 }
 .fy-data__svg {
   width: 100%;
-  max-width: 34rem;
+  max-width: 26rem;
   height: auto;
-  font-size: var(--text-xs);
+  /* the text is sized in the drawing's own units (the `fontSize` of the svg) so a label always fits its room */
 }
 .fy-data__svg text {
   fill: var(--fg);
@@ -237,4 +237,14 @@
 .fy-data__board {
   border: 0;
   padding: 0 0 var(--gap-xs);
+}
+
+.fy-data__unit {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.fy-data__card-name {
+  color: var(--muted);
 }

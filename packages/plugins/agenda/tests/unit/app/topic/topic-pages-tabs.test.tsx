@@ -172,7 +172,7 @@ describe('a data page', () => {
   it('puts the value on every mark so a chart reads without colour, and the series name from two series on', async () => {
     const root = await open();
     await click(root, { text: 'Speed' });
-    const text = root.querySelector('svg')?.textContent ?? '';
+    const text = root.querySelector('.fy-data__svg')?.textContent ?? '';
     expect(text).toContain('Go 9.4 ms');
     expect(text).toContain('Rust 7 ms');
     expect(text).toContain('Rust no value');
@@ -190,9 +190,9 @@ describe('a data page', () => {
     await click(root, { text: 'Speed' });
     await click(root, { text: 'Show as a table' });
     expect(root.querySelector('.fy-data__table')).not.toBeNull();
-    expect(root.querySelector('svg')).toBeNull();
+    expect(root.querySelector('.fy-data__svg')).toBeNull();
     await click(root, { text: 'Back to the chart' });
-    expect(root.querySelector('svg')).not.toBeNull();
+    expect(root.querySelector('.fy-data__svg')).not.toBeNull();
   });
 
   it('draws only the table when there are no views, and "No rows yet" for none', async () => {
@@ -232,7 +232,8 @@ describe('a data page', () => {
     const big = `| A |\n| --- |\n${Array.from({ length: 501 }, () => '| 1 |').join('\n')}\n`;
     const root = await open(big);
     expect(root.querySelector('.fy-data__note')?.textContent).toContain('500 rows');
-    expect(panel(root).textContent).toContain('| 1 |');
+    expect(panel(root).querySelector('.fy-data__table')).toBeNull();
+    expect(panel(root).textContent).toContain('1111');
   });
 
   it('keeps the page open and the chosen view when the topic is rewritten, and draws the new data', async () => {
@@ -252,8 +253,8 @@ describe('a data page', () => {
     await spin();
     expect(panel(root).getAttribute('data-page')).toBe('speed-data');
     expect(pressed(root)).toBe('Speed');
-    expect(root.querySelector('svg')?.textContent).toContain('Go 1.5 ms');
-    expect(root.querySelector('svg')?.textContent).toContain('delta');
+    expect(root.querySelector('.fy-data__svg')?.textContent).toContain('Go 1.5 ms');
+    expect(root.querySelector('.fy-data__svg')?.textContent).toContain('delta');
   });
 
   it('falls back to Now when the open page is removed by a rewrite', async () => {
@@ -291,5 +292,68 @@ describe(':::view in a page', () => {
     const note = root.querySelector('[data-view-missing="speed"]') as HTMLElement;
     expect(note.textContent).toContain('Speed data and Speed two');
     expect(root.querySelector('[data-view-from]')).toBeNull();
+  });
+});
+
+describe('read 1: keys, a broken page, the choice that stays on its own page', () => {
+  const BOARD =
+    '| Task | Stage | X | Y |\n| --- | --- | --: | --: |\n| a | todo | 2 | 2 |\n\n```views\n- id: b\n  as: board\n  by: Stage\n  columns: [X, Y]\n```\n';
+
+  it('a board card shows the new number after a rewrite, even when two columns held the same', async () => {
+    const world = worldWith([{ id: 'flow', title: 'Flow', type: 'data', body: BOARD }]);
+    const root = await draw(world, { tab: 'page:flow' });
+    const cells = () => [...root.querySelectorAll('.fy-data__card small')].map(each => each.textContent);
+    expect(cells()).toEqual(['X: 2', 'Y: 2']);
+    world.topic = topicRead({
+      etag: 'e2',
+      topic: {
+        ...topicRead().topic,
+        tabs: [{ id: 'flow', title: 'Flow', type: 'data', body: BOARD.replace('| 2 | 2 |', '| 3 | 2 |') }],
+      },
+    });
+    await interact(() => world.changed());
+    await spin();
+    expect(cells()).toEqual(['X: 3', 'Y: 2']);
+  });
+
+  it('shows the table and one sentence when the numbers are too long for the chart', async () => {
+    const long =
+      '| Day | A | B |\n| --- | --: | --: |\n| 2026-12-01 | 244444444444 | 1 |\n| 2026-12-02 | 244444444445 | 2 |\n\n```views\n- id: c\n  as: chart\n  columns: [A, B]\n```\n';
+    const root = await draw(worldWith([{ id: 'big', title: 'Big', type: 'data', body: long }]), { tab: 'page:big' });
+    expect(root.textContent).toContain('The numbers are too long for a chart.');
+    expect(root.querySelector('.fy-data__svg')).toBeNull();
+    expect(root.textContent).toContain('244444444445');
+  });
+
+  it('says when only the first four columns of numbers are drawn', async () => {
+    const wide =
+      '| W | A | B | C | D | E |\n| --- | --: | --: | --: | --: | --: |\n| x | 1 | 2 | 3 | 4 | 5 |\n| y | 2 | 3 | 4 | 5 | 6 |\n\n```views\n- id: c\n  as: chart\n```\n';
+    const root = await draw(worldWith([{ id: 'wide', title: 'Wide', type: 'data', body: wide }]), { tab: 'page:wide' });
+    expect(root.textContent).toContain('Only the first 4 of 5 columns of numbers are drawn');
+  });
+
+  it('says that a page cannot be read when the view asked for may be in it', async () => {
+    const broken = '| A | B |\n| --- |\n';
+    const world = worldWith([
+      { id: 'cost', title: 'Cost data', type: 'data', body: broken },
+      { id: 'words', title: 'Words', type: 'summary', body: ':::view cost' },
+    ]);
+    const root = await draw(world, { tab: 'page:words' });
+    const note = root.querySelector('[data-view-missing="cost"]') as HTMLElement;
+    expect(note.textContent).toContain('There is no view called "cost"');
+    expect(note.textContent).toContain('"Cost data" cannot be read as data');
+    expect(note.textContent).toContain('Line 2');
+  });
+
+  it('the view chosen on one page is not carried to the next', async () => {
+    const world = worldWith([
+      { id: 'one', title: 'One', type: 'data', body: DATA_BODY },
+      { id: 'two', title: 'Two', type: 'data', body: DATA_BODY },
+    ]);
+    const root = await draw(world, { tab: 'page:one' });
+    await click(root, { text: 'Table' });
+    expect(root.querySelector('.fy-data__switch button[aria-pressed="true"]')?.textContent).toBe('Table');
+    await click(root, '[data-page-tab="two"]');
+    expect(root.querySelector('.fy-data__switch button[aria-pressed="true"]')?.textContent).toBe('By stage');
   });
 });

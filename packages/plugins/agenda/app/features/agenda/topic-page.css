@@ -27,12 +27,12 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* The strip WRAPS: with many pages nothing is hidden and nothing scrolls sideways (Decisions, with its count, is always in sight). */
 .fy-topic__tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--gap-xs);
-  overflow-x: auto;
   padding-bottom: var(--gap-xs);
-  scrollbar-width: none;
 }
 .fy-topic__tabs .kt-tab {
   flex: none;
@@ -138,22 +138,20 @@
 
 /* THE TOPIC'S PAGES. A wide screen: each page is a tab of its own and the one "Pages" tab is hidden. A phone (640 px and under): the pages
    are ONE tab, "Pages", that opens a list; "All pages" goes back to it. The same breakpoint the rest of this page uses. */
-.fy-topic__pages-tab {
-  display: none;
-}
-.fy-topic__all-pages {
+.fy-topic__tabs .fy-topic__pages-tab,
+.fy-topic .fy-topic__all-pages {
   display: none;
 }
 @media (max-width: 640px) {
-  .fy-topic__page-tab {
+  .fy-topic__tabs .fy-topic__page-tab {
     display: none;
   }
-  .fy-topic__pages-tab {
+  .fy-topic__tabs .fy-topic__pages-tab {
     display: inline-flex;
     align-items: center;
     gap: var(--gap-xs);
   }
-  .fy-topic__all-pages {
+  .fy-topic .fy-topic__all-pages {
     display: inline-flex;
     align-self: flex-start;
   }
