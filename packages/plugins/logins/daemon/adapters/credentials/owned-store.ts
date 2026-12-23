@@ -429,6 +429,7 @@ export class OwnedLoginStore {
         options.activeUsage ??
         (async resolution => await activeUsageRead(resolution.harness, await this.#material(resolution, []), options)),
       refresh: {
+        prepare: async () => await options.refresh.prepare?.(),
         refresh: async (target, settled) => {
           // Check now may launch a harness only inside this owned root, never on a host home.
           const home = this.#path(target.home);

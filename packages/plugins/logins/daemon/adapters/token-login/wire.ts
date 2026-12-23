@@ -3,6 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { LOGINS_CONFIG } from '../../../contract/index.ts';
 import { spawnSetupToken } from './pty-child.ts';
 import { loginFiles } from '../../lib/config.ts';
+import type { LocatedProgram } from '../../lib/shared/located-program.ts';
 import type { LoginsDaemonContext } from '../../lib/health/index.ts';
 import { tokenRoutes } from '../../lib/token-login/routes.ts';
 import { TokenLoginService } from '../../lib/token-login/service.ts';
@@ -12,11 +13,12 @@ import { TokenLoginService } from '../../lib/token-login/service.ts';
  * is built once here over the kernel's own ports: its spawn, the Vault's `put` (the token's only destination), the
  * config writer and the clock. One flow at a time; every flow ends with the daemon.
  */
-export function tokenLoginRoutes(context: LoginsDaemonContext) {
+export function tokenLoginRoutes(context: LoginsDaemonContext, locate: () => Promise<LocatedProgram>) {
   const { needs, kernel } = context;
   const { clock, config, lifecycle, log } = kernel;
   const service = new TokenLoginService({
     spawn: spawnSetupToken(kernel.spawn, kernel.roots.root('credentials')),
+    locate,
     putSecret: async (name, value) => {
       await needs.vault.put(name as SecretName, value);
     },

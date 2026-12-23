@@ -440,6 +440,22 @@ describe('the status line, resuming and the notes', () => {
     expect(sent.map(content)).toEqual([expect.stringContaining('<context>'), 'carry on']);
   });
 
+  test('a restart after a first turn of ONE call keeps the answer and the person’s new message', async () => {
+    const root = rig().root;
+    const first = new Loop(rig({ root }));
+    first.prompt('task');
+    // The loop journals what the mode handed back, the <context> block included.
+    const journal: ModelMessage[] = [
+      ...(await first.prepare()),
+      { role: 'assistant', parts: [{ type: 'text', text: 'done' }] },
+      { role: 'user', content: 'carry on' },
+    ];
+    const again = new Loop(rig({ root }));
+    again.messages = journal;
+    again.turn = 2;
+    expect(await again.prepare()).toEqual(journal);
+  });
+
   test('a file that cannot be read is not resumed: the loop’s history is used', async () => {
     const r = rig();
     mkdirSync(r.sessionDir, { recursive: true });

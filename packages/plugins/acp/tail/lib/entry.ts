@@ -82,13 +82,9 @@ function meaning(record: AcpRecord, own: boolean, at: Instant): Omit<Interpreted
           }
         : {};
     case 'permission':
-      return record.chose === undefined
-        ? { row: note(`Asked to allow: ${record.tool}`), turn: 'waiting_approval' }
-        : {
-            row: note(`${record.auto === true ? 'Allowed once' : 'Chose'} “${record.chose}” for: ${record.tool}`),
-            // A one-time allow the launch gave was never a question: the turn did not wait for it.
-            ...(record.auto === true ? {} : { turn: 'working' as const }),
-          };
+      if (record.chose === undefined) return { row: note(`Asked to allow: ${record.tool}`), turn: 'waiting_approval' };
+      // A one-time allow the launch gave was never a question: nobody was asked and the turn did not wait. The tool's own row says it ran.
+      return record.auto === true ? {} : { row: note(`Chose “${record.chose}” for: ${record.tool}`), turn: 'working' };
     case 'error':
       return { row: { kind: 'error', text: record.message } };
     case 'turn':

@@ -377,6 +377,22 @@
   --hm-node-fill-alpha: 0.85;
   --hm-edge: curve;
   --hm-header: band;
+  /* ---- the painted paper (only the Paint style draws with these; every other style leaves them inert) ----
+     --pp-grain / --pp-mottle: the two paper tiles (an image or none); --pp-ink: the brush's pigment; --pp-cut, --pp-cut-lg and --pp-stroke:
+     hand-cut corners; --pp-ew: the brush edge's width; --pp-bt/-br/-bb/-bl: the four sides of its stroke; --pp-fill: the paper inside a painted box. */
+  --pp-grain: none;
+  --pp-grain-size: 256px;
+  --pp-mottle: none;
+  --pp-ink: var(--accent);
+  --pp-cut: var(--radius-md);
+  --pp-cut-lg: var(--radius-panel);
+  --pp-stroke: var(--radius-control);
+  --pp-ew: 0px;
+  --pp-bt: none;
+  --pp-br: none;
+  --pp-bb: none;
+  --pp-bl: none;
+  --pp-fill: linear-gradient(var(--surface), var(--surface));
 }
 
 :root[data-mode='dark'],
