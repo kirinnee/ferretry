@@ -21,7 +21,13 @@
             "label": "Opus 5.6",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -40,7 +46,13 @@
             "label": "Fable 5.2",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -59,7 +71,13 @@
             "label": "Opus 5.5",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -78,7 +96,13 @@
             "label": "Sonnet 5.5",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -97,7 +121,13 @@
             "label": "Sonnet 5.6",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -116,7 +146,13 @@
             "label": "Haiku 5.5",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -150,7 +186,14 @@
             "label": "GPT-6 Astra",
             "tier": "best",
             "context": 1050000,
-            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -175,7 +218,14 @@
             "label": "GPT-6.3 Astra",
             "tier": "best",
             "context": 1050000,
-            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -200,7 +250,14 @@
             "label": "GPT-6.2 Sol",
             "tier": "balanced",
             "context": 500000,
-            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -225,7 +282,14 @@
             "label": "GPT-6.1 Sol",
             "tier": "balanced",
             "context": 500000,
-            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -250,7 +314,13 @@
             "label": "GPT-6 Luna",
             "tier": "fast",
             "context": 1050000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -299,7 +369,13 @@
             "label": "Opus 5.6",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -318,7 +394,13 @@
             "label": "Opus 5.5",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -337,7 +419,13 @@
             "label": "Sonnet 5.5",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -356,7 +444,13 @@
             "label": "Sonnet 5.6",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -375,7 +469,13 @@
             "label": "Haiku 5.5",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -417,7 +517,13 @@
             "label": "Opus 5.5",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -436,7 +542,13 @@
             "label": "Sonnet 5.5",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -455,7 +567,13 @@
             "label": "Haiku 5.5",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -497,7 +615,13 @@
             "label": "Opus 5.6",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -516,7 +640,13 @@
             "label": "Opus 5.5",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -535,7 +665,13 @@
             "label": "Sonnet 5.5",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -554,7 +690,13 @@
             "label": "Sonnet 5.6",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -573,7 +715,13 @@
             "label": "Haiku 5.5",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -608,7 +756,13 @@
             "label": "Opus (your Opus deployment)",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -627,7 +781,13 @@
             "label": "Sonnet 5.5 (your Sonnet deployment)",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -646,7 +806,13 @@
             "label": "Haiku 5.5 (your Haiku deployment)",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -686,7 +852,11 @@
             "label": "GLM-5.4",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "high", "max"],
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ],
             "defaultEffort": "max",
             "default": true,
             "price": {
@@ -704,7 +874,11 @@
             "label": "GLM-5.3",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "high", "max"],
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ],
             "defaultEffort": "max",
             "default": false,
             "price": {
@@ -1034,7 +1208,11 @@
             "tier": "best",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "high", "max"],
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -1053,7 +1231,11 @@
             "tier": "fast",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "high", "max"],
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ],
             "defaultEffort": "max",
             "default": true,
             "price": {
@@ -1076,7 +1258,11 @@
             "label": "DeepSeek V4 Pro",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "high", "max"],
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -1094,7 +1280,11 @@
             "label": "DeepSeek Flash",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "high", "max"],
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": true,
             "price": {
@@ -1211,7 +1401,13 @@
             "tier": "best",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1231,7 +1427,13 @@
             "tier": "balanced",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": true,
             "price": {
@@ -1250,7 +1452,13 @@
             "label": "Claude Haiku (latest)",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1274,7 +1482,13 @@
             "label": "GPT Sol (latest)",
             "tier": "balanced",
             "context": 1050000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -1316,7 +1530,13 @@
             "tier": "best",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -1336,7 +1556,13 @@
             "tier": "best",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1356,7 +1582,13 @@
             "tier": "balanced",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": false,
             "price": {
@@ -1376,7 +1608,13 @@
             "tier": "balanced",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1396,7 +1634,13 @@
             "tier": "fast",
             "suffix": "[1m]",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1432,7 +1676,13 @@
             "label": "Opus 5.6",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1451,7 +1701,13 @@
             "label": "Opus 5.5",
             "tier": "best",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1470,7 +1726,13 @@
             "label": "Sonnet 5.5",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "high",
             "default": true,
             "price": {
@@ -1489,7 +1751,13 @@
             "label": "Sonnet 5.6",
             "tier": "balanced",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1508,7 +1776,13 @@
             "label": "Haiku 5.5",
             "tier": "fast",
             "context": 1000000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1544,7 +1818,14 @@
             "label": "GPT-6 Astra",
             "tier": "best",
             "context": 1050000,
-            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1562,7 +1843,14 @@
             "label": "GPT-6.1 Sol",
             "tier": "balanced",
             "context": 1050000,
-            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "ultra"
+            ],
             "defaultEffort": "medium",
             "default": true,
             "price": {
@@ -1580,7 +1868,13 @@
             "label": "GPT-6 Luna",
             "tier": "fast",
             "context": 1050000,
-            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
             "defaultEffort": "medium",
             "default": false,
             "price": {
@@ -1614,7 +1908,11 @@
             "label": "gpt-oss 20B",
             "tier": "fast",
             "context": 128000,
-            "efforts": ["low", "medium", "high"],
+            "efforts": [
+              "low",
+              "medium",
+              "high"
+            ],
             "defaultEffort": "medium",
             "default": true
           },
@@ -1623,7 +1921,11 @@
             "label": "gpt-oss 120B",
             "tier": "best",
             "context": 128000,
-            "efforts": ["low", "medium", "high"],
+            "efforts": [
+              "low",
+              "medium",
+              "high"
+            ],
             "defaultEffort": "medium",
             "default": false
           }
@@ -1650,7 +1952,11 @@
             "label": "Mistral Large 4",
             "tier": "best",
             "context": 1048576,
-            "efforts": ["low", "medium", "high"],
+            "efforts": [
+              "low",
+              "medium",
+              "high"
+            ],
             "defaultEffort": "high",
             "default": true
           },
@@ -2071,9 +2377,13 @@
       "catalog": "anthropic",
       "pricing": "anthropic",
       "detect": {
-        "hosts": ["api.anthropic.com"],
+        "hosts": [
+          "api.anthropic.com"
+        ],
         "variables": [],
-        "keyPrefixes": ["sk-ant-api"]
+        "keyPrefixes": [
+          "sk-ant-api"
+        ]
       }
     },
     {
@@ -2121,7 +2431,9 @@
       },
       "models": [],
       "cloudCredential": {
-        "kinds": ["aws-profile"],
+        "kinds": [
+          "aws-profile"
+        ],
         "suggested": "aws-profile:default"
       },
       "test": {
@@ -2136,7 +2448,10 @@
       "pricing": "anthropic",
       "detect": {
         "hosts": [],
-        "variables": ["CLAUDE_CODE_USE_BEDROCK", "AWS_PROFILE"],
+        "variables": [
+          "CLAUDE_CODE_USE_BEDROCK",
+          "AWS_PROFILE"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2208,7 +2523,10 @@
       "pricing": "anthropic",
       "detect": {
         "hosts": [],
-        "variables": ["CLAUDE_CODE_USE_BEDROCK", "AWS_BEARER_TOKEN_BEDROCK"],
+        "variables": [
+          "CLAUDE_CODE_USE_BEDROCK",
+          "AWS_BEARER_TOKEN_BEDROCK"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2253,7 +2571,9 @@
       },
       "models": [],
       "cloudCredential": {
-        "kinds": ["aws-profile"],
+        "kinds": [
+          "aws-profile"
+        ],
         "suggested": "aws-profile:default"
       },
       "test": {
@@ -2268,7 +2588,9 @@
       "pricing": "anthropic",
       "detect": {
         "hosts": [],
-        "variables": ["CLAUDE_CODE_USE_MANTLE"],
+        "variables": [
+          "CLAUDE_CODE_USE_MANTLE"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2329,7 +2651,9 @@
       },
       "models": [],
       "cloudCredential": {
-        "kinds": ["gcloud-adc"],
+        "kinds": [
+          "gcloud-adc"
+        ],
         "suggested": "gcloud-adc"
       },
       "test": {
@@ -2344,7 +2668,11 @@
       "pricing": "anthropic",
       "detect": {
         "hosts": [],
-        "variables": ["CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_VERTEX_PROJECT_ID", "CLOUD_ML_REGION"],
+        "variables": [
+          "CLAUDE_CODE_USE_VERTEX",
+          "ANTHROPIC_VERTEX_PROJECT_ID",
+          "CLOUD_ML_REGION"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2356,7 +2684,9 @@
       "group": "cloud",
       "docs": "https://code.claude.com/docs/en/microsoft-foundry",
       "verified": "2026-10-16",
-      "unverified": ["Foundry documents no free read, so the Test is one message capped at one token."],
+      "unverified": [
+        "Foundry documents no free read, so the Test is one message capped at one token."
+      ],
       "halves": {
         "claude": {
           "env": {
@@ -2457,7 +2787,10 @@
       "pricing": "anthropic",
       "detect": {
         "hosts": [],
-        "variables": ["CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_FOUNDRY_API_KEY"],
+        "variables": [
+          "CLAUDE_CODE_USE_FOUNDRY",
+          "ANTHROPIC_FOUNDRY_API_KEY"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2540,7 +2873,9 @@
       },
       "models": [],
       "cloudCredential": {
-        "kinds": ["azure-cli"],
+        "kinds": [
+          "azure-cli"
+        ],
         "suggested": "azure-cli"
       },
       "test": {
@@ -2555,7 +2890,10 @@
       "pricing": "anthropic",
       "detect": {
         "hosts": [],
-        "variables": ["CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_FOUNDRY_RESOURCE"],
+        "variables": [
+          "CLAUDE_CODE_USE_FOUNDRY",
+          "ANTHROPIC_FOUNDRY_RESOURCE"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2685,8 +3023,14 @@
       "catalog": "zai",
       "pricing": "zai",
       "detect": {
-        "hosts": ["api.z.ai", "open.bigmodel.cn"],
-        "variables": ["ZAI_*", "ZHIPUAI_*"],
+        "hosts": [
+          "api.z.ai",
+          "open.bigmodel.cn"
+        ],
+        "variables": [
+          "ZAI_*",
+          "ZHIPUAI_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2786,8 +3130,14 @@
       "catalog": "kimi",
       "pricing": "moonshot",
       "detect": {
-        "hosts": ["api.moonshot.ai", "api.moonshot.cn"],
-        "variables": ["MOONSHOT_*", "KIMI_*"],
+        "hosts": [
+          "api.moonshot.ai",
+          "api.moonshot.cn"
+        ],
+        "variables": [
+          "MOONSHOT_*",
+          "KIMI_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2879,8 +3229,13 @@
       "catalog": "minimax",
       "pricing": "minimax",
       "detect": {
-        "hosts": ["api.minimax.io", "api.minimaxi.com"],
-        "variables": ["MINIMAX_*"],
+        "hosts": [
+          "api.minimax.io",
+          "api.minimaxi.com"
+        ],
+        "variables": [
+          "MINIMAX_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -2897,7 +3252,7 @@
         "claude": {
           "env": {
             "ANTHROPIC_BASE_URL": {
-              "value": "https://api.deepseek.com/anthropic",
+              "value": "http://127.0.0.1:58417/anthropic",
               "required": true,
               "allowEmpty": false
             },
@@ -2921,7 +3276,7 @@
           "codexProvider": {
             "id": "deepseek",
             "name": "DeepSeek",
-            "baseUrl": "https://api.deepseek.com/",
+            "baseUrl": "http://127.0.0.1:58417/",
             "keyVariable": "DEEPSEEK_API_KEY",
             "model": "deepseek-flash"
           },
@@ -2931,7 +3286,7 @@
       "harness": "claude",
       "env": {
         "ANTHROPIC_BASE_URL": {
-          "value": "https://api.deepseek.com/anthropic",
+          "value": "http://127.0.0.1:58417/anthropic",
           "required": true,
           "allowEmpty": false
         },
@@ -2949,14 +3304,14 @@
       "codexProvider": {
         "id": "deepseek",
         "name": "DeepSeek",
-        "baseUrl": "https://api.deepseek.com/",
+        "baseUrl": "http://127.0.0.1:58417/",
         "keyVariable": "DEEPSEEK_API_KEY",
         "model": "deepseek-flash"
       },
       "models": [],
       "test": {
         "kind": "request",
-        "url": "https://api.deepseek.com/models",
+        "url": "http://127.0.0.1:58417/models",
         "keyVariable": "ANTHROPIC_AUTH_TOKEN",
         "header": "authorization",
         "scheme": "Bearer",
@@ -2970,8 +3325,12 @@
       "catalog": "deepseek",
       "pricing": "deepseek",
       "detect": {
-        "hosts": ["api.deepseek.com"],
-        "variables": ["DEEPSEEK_*"],
+        "hosts": [
+          "127.0.0.1"
+        ],
+        "variables": [
+          "DEEPSEEK_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -3044,8 +3403,13 @@
       "catalog": "qwen",
       "pricing": "qwen",
       "detect": {
-        "hosts": ["dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"],
-        "variables": ["DASHSCOPE_*"],
+        "hosts": [
+          "dashscope.aliyuncs.com",
+          "dashscope-intl.aliyuncs.com"
+        ],
+        "variables": [
+          "DASHSCOPE_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -3147,9 +3511,15 @@
       "catalog": "openrouter",
       "pricing": "openrouter",
       "detect": {
-        "hosts": ["openrouter.ai"],
-        "variables": ["OPENROUTER_*"],
-        "keyPrefixes": ["sk-or-"]
+        "hosts": [
+          "openrouter.ai"
+        ],
+        "variables": [
+          "OPENROUTER_*"
+        ],
+        "keyPrefixes": [
+          "sk-or-"
+        ]
       }
     },
     {
@@ -3230,8 +3600,12 @@
       },
       "catalog": "vercel-ai-gateway",
       "detect": {
-        "hosts": ["ai-gateway.vercel.sh"],
-        "variables": ["AI_GATEWAY_*"],
+        "hosts": [
+          "ai-gateway.vercel.sh"
+        ],
+        "variables": [
+          "AI_GATEWAY_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -3306,7 +3680,9 @@
       "catalog": "gateway",
       "detect": {
         "hosts": [],
-        "variables": ["LITELLM_*"],
+        "variables": [
+          "LITELLM_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -3452,9 +3828,16 @@
       "catalog": "openai",
       "pricing": "openai",
       "detect": {
-        "hosts": ["api.openai.com"],
-        "variables": ["OPENAI_API_KEY"],
-        "keyPrefixes": ["sk-proj-", "sk-svcacct-"]
+        "hosts": [
+          "api.openai.com"
+        ],
+        "variables": [
+          "OPENAI_API_KEY"
+        ],
+        "keyPrefixes": [
+          "sk-proj-",
+          "sk-svcacct-"
+        ]
       }
     },
     {
@@ -3529,8 +3912,12 @@
       "catalog": "azure-openai",
       "pricing": "openai",
       "detect": {
-        "hosts": ["openai.azure.com"],
-        "variables": ["AZURE_OPENAI_*"],
+        "hosts": [
+          "openai.azure.com"
+        ],
+        "variables": [
+          "AZURE_OPENAI_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -3596,8 +3983,12 @@
       },
       "catalog": "mistral-codex",
       "detect": {
-        "hosts": ["api.mistral.ai"],
-        "variables": ["MISTRAL_*"],
+        "hosts": [
+          "api.mistral.ai"
+        ],
+        "variables": [
+          "MISTRAL_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -3641,7 +4032,9 @@
       "catalog": "ollama",
       "detect": {
         "hosts": [],
-        "variables": ["OLLAMA_*"],
+        "variables": [
+          "OLLAMA_*"
+        ],
         "keyPrefixes": []
       }
     },
@@ -3695,9 +4088,16 @@
       },
       "catalog": "github-copilot",
       "detect": {
-        "hosts": ["api.github.com", "api.githubcopilot.com"],
-        "variables": ["COPILOT_GITHUB_TOKEN"],
-        "keyPrefixes": ["github_pat_"]
+        "hosts": [
+          "api.github.com",
+          "api.githubcopilot.com"
+        ],
+        "variables": [
+          "COPILOT_GITHUB_TOKEN"
+        ],
+        "keyPrefixes": [
+          "github_pat_"
+        ]
       }
     },
     {
@@ -3746,7 +4146,9 @@
       "catalog": "kiro",
       "detect": {
         "hosts": [],
-        "variables": ["KIRO_API_KEY"],
+        "variables": [
+          "KIRO_API_KEY"
+        ],
         "keyPrefixes": []
       }
     }
