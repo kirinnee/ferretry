@@ -143,6 +143,14 @@ describe('runtime.put with a model through the composed daemon', () => {
       (await host.request('GET', '/v1/runtimes')).json<{ runtimes: { name: string; profile: string }[] }>().runtimes;
     const generated = (await rows()).find(entry => entry.name === 'claude-you')?.profile;
     should(generated).match(/^ferretry-claude-pinned-/);
+    // A profile of the person's own is not built on it either: it would dangle once that runtime is gone.
+    const own = await change(host, {
+      kind: 'profile.put',
+      name: 'mine',
+      layers: [`profile/${generated}`],
+      create: true,
+    });
+    should(outcome(own)[1]).match(/goes away with it/);
     const add = (name: string, extra: object) =>
       change(host, {
         kind: 'runtime.put',

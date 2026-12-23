@@ -93,4 +93,19 @@ describe('removed stays removed', () => {
     const machine = (await host.request('GET', '/v1/runtimes/machine')).json<{ defaultRuntime: string }>();
     expect(machine.defaultRuntime).toBe('claude-you');
   });
+
+  it('one nobody chose (another tool was set up on the login) does not come up when a Claude one is added', async () => {
+    const { host, kernel } = await compose({
+      runtimes: { open: { harness: 'opencode', login: 'claude-you', profile: 'default' } },
+    });
+    const added = await change(host, {
+      kind: 'runtime.put',
+      name: 'work',
+      credential: 'claude-you',
+      profile: 'default',
+      create: true,
+    });
+    expect([added.status, added.status === 200 ? '' : JSON.stringify(added.json())]).toEqual([200, '']);
+    expect([...kernel.config.collection(RUNTIME_ITEMS as never).keys()].sort()).toEqual(['open', 'work']);
+  });
 });

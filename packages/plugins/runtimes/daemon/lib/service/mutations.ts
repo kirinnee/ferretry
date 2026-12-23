@@ -29,7 +29,8 @@ import {
 } from '../account/scope.ts';
 import { resolveProfile } from '../account/layering.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { displayNameOf, isSupportedKind, unsupportedHarnessSentence } from '../harness-kind.ts';
+import { displayNameOf, isSupportedKind, supportedKinds, unsupportedHarnessSentence } from '../harness-kind.ts';
+import { builtinProfileName } from '../account/builtin-autonomous.ts';
 import {
   parseSettings,
   type SettingsFormat,
@@ -971,6 +972,16 @@ function putProfile(
   if (!change.create && !exists) refuse(`no profile ${change.name} exists on this machine`);
   const layers = layersRefusal(model, change.name, change.layers);
   if (layers !== undefined) refuse(layers);
+  // A profile that is there only for a runtime Ferretry made goes away with it, and would take every read of the runtimes down.
+  const stays = new Set(supportedKinds().map(builtinProfileName));
+  const passing = change.layers.find(layer => {
+    const named = layer.startsWith('profile/') ? layer.slice('profile/'.length) : undefined;
+    return named !== undefined && !stays.has(named) && facts.derivedProfiles?.has(named) === true;
+  });
+  if (passing !== undefined)
+    refuse(
+      `${passing.slice('profile/'.length)} belongs to a runtime Ferretry made and goes away with it. Pick another profile.`,
+    );
   const before = model.profiles[change.name];
   draft.profiles[change.name] = {
     layers: [...change.layers],

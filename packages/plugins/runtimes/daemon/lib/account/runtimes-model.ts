@@ -154,6 +154,8 @@ export interface RuntimesModel {
    */
   readonly derived: {
     readonly runtimes: ReadonlySet<string>;
+    /** Those of them nobody chose: the person set up another tool on the login, and it is not the saved default (no list shows it). */
+    readonly notChosen: ReadonlySet<string>;
     readonly profiles: ReadonlySet<string>;
     /** The model a runtime of this login and harness is pinned to (or would be pinned to now). */
     readonly pinnedModelOf: (login: string, harness: HarnessKind) => string | undefined;
@@ -470,6 +472,11 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
     firstSeen: derived.firstSeen,
     derived: {
       runtimes: new Set(derived.runtimes.keys()),
+      notChosen: new Set(
+        [...derived.runtimes].flatMap(([name, file]) =>
+          name !== saved && [...explicit.runtimes.values()].some(own => own.login === file.login) ? [name] : [],
+        ),
+      ),
       profiles: new Set(derived.profiles.keys()),
       pinnedModelOf: (login, harness) => {
         const view = loginOf.get(login);
