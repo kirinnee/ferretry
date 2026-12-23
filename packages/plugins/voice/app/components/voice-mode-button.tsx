@@ -51,17 +51,21 @@ export interface VoiceModeButtonProps {
 }
 
 /** What a screen reader is told when the state changes (nothing visible says it: the waveform and the toggles are the picture). */
-export type TalkPhase = 'idle' | 'listening' | 'speaking' | 'muted';
+export type TalkPhase = 'idle' | 'starting' | 'listening' | 'speaking' | 'muted';
 
 function talkPhaseOf(active: boolean, status: VoiceModeStatus, micMuted: boolean): TalkPhase {
   if (!active) return 'idle';
   if (micMuted || status.state === 'muted') return 'muted';
-  return status.voice === 'none' ? 'listening' : 'speaking';
+  if (status.voice !== 'none') return 'speaking';
+  // Nobody is heard before the microphone's first sound has left the page and the machine is ready for it.
+  if (status.micStarting === true || status.reconnecting === true || status.state === 'loading') return 'starting';
+  return 'listening';
 }
 
 /** The short word a screen reader hears when the state changes (the tooltip carries the whole sentence). */
 const PHASE_WORD: Record<TalkPhase, string> = {
   idle: '',
+  starting: 'Starting.',
   listening: 'Listening.',
   speaking: 'Speaking.',
   muted: 'Microphone is off.',
