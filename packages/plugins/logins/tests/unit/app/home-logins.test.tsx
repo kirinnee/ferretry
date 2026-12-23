@@ -83,6 +83,20 @@ describe('the words', () => {
   it('names a login by its harness or label and never by its email', () => {
     const names = chipNames([login({ email: 'someone@example.com' }), login({ label: 'studio' })]);
     expect(names).toEqual(['Claude', 'Claude · studio']);
+    // A Codex sign-in is its account; an environment login is still its preset or its own label.
+    const codex = chipNames([
+      login({ harness: 'codex', harnesses: ['codex'], store: 'host', label: 'kirin', email: 'k@example.com' }),
+      login({ harness: 'codex', harnesses: ['codex'], store: 'host', email: 'k@example.com' }),
+      login({ harness: 'codex', harnesses: ['codex'], store: 'host' }),
+      login({
+        harness: 'codex',
+        harnesses: ['codex'],
+        store: 'environment',
+        environment: { preset: { label: 'OpenRouter' } },
+      }),
+    ]);
+    expect(codex).toEqual(['ChatGPT · kirin', 'ChatGPT', 'ChatGPT 2', 'OpenRouter']);
+    expect(codex.join(' ')).not.toContain('@');
     expect(quotaOf(used('x', undefined))).toBeNull();
     expect(quotaOf(out('x'))).toEqual({ authOk: false });
   });
