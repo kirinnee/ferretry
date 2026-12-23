@@ -12,6 +12,7 @@ import {
   REFUSAL_RETRY_MS,
 } from '../../../daemon/lib/analytics/ingestion.ts';
 import type { AnalyticsPricingRate } from '../../../daemon/lib/analytics/pricing.ts';
+import { queryAnalyticsRecords } from '../../../daemon/lib/analytics/results.ts';
 import type {
   AnalyticsIndexStore,
   AnalyticsIngestedMarker,
@@ -1447,6 +1448,12 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(refused.ingested).equal(0);
     should(refused.usageRefused).equal(0);
     should(refused.keptProven).equal(1);
+    // The answer says so: the row is flagged, and the asked period counts it (a different count from the P9 old-rules one).
+    const flagged = test.service.read();
+    should(flagged.rows[0]?.keepsOldPrice).equal(true);
+    should(
+      queryAnalyticsRecords(flagged.rows, '{}', { index: flagged.status, now: flagged.now }).scope.keepsOldPrice,
+    ).equal(1);
     should(waiting.deferred).equal(1);
     should(waiting.keptProven).equal(0);
     should(again.keptProven).equal(1);
@@ -1481,6 +1488,8 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
     should(test.store.saved.get('s1')?.raw.equivalentApiCostUsdMicros).not.equal(proven.raw.equivalentApiCostUsdMicros);
     should(test.store.saved.get('s1')?.signature).not.equal(proven.signature);
+    // Counted again: nothing is kept any more, so the line goes to zero.
+    should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
   });
 
   for (const catalog of ['unchanged', 'changed', 'missing'] as const) {

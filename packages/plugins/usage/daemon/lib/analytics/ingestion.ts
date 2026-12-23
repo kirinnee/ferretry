@@ -270,6 +270,11 @@ const READ_REFUSALS: ReadonlySet<string> = new Set([
 export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   private pass: AnalyticsIngestSummary | undefined;
   /**
+   * The sessions whose stored figures were kept the last time they were read again, because the read was refused (their conversation
+   * is gone or cannot be read now). Memory only: a daemon that restarts finds them again on its first pass, which is refused again.
+   */
+  private readonly keptOld = new Set<string>();
+  /**
    * An ingest pass asked for and not yet started. A second ask while one is waiting joins it instead
    * of queueing another: the waiting pass will read everything the second would have, and a timer that
    * outpaced a slow pass used to grow this queue without bound.
@@ -405,7 +410,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const now = this.parts.clock.now();
     return {
       now,
-      rows: this.parts.store.rows().map(row => withCostEvidence(row, this.catalog, now)),
+      rows: this.parts.store
+        .rows()
+        .map(row => withCostEvidence(row, this.catalog, now))
+        // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
+        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row)),
       status: {
         schemaVersion: status.schemaVersion,
         sessions: status.sessions,
@@ -535,11 +544,15 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     for (const id of kept) live.add(id);
     this.admitted = live;
     if (forgotten.length > 0) this.parts.store.forget(forgotten);
+    for (const id of forgotten) this.keptOld.delete(id);
 
     const stale = admitted.filter(entry => {
       const marker = stored.get(entry.session.id);
       return !(marker?.signature === entry.signature && marker.hasUsage);
     });
+    // A row that is no longer stale (its price went back, its session ran again) keeps nothing.
+    const staleIds = new Set(stale.map(entry => entry.session.id));
+    for (const id of this.keptOld) if (!staleIds.has(id)) this.keptOld.delete(id);
     // Read only when something could be deferred, so a pass with nothing stale reads the clock once.
     const nowMs = stale.length === 0 ? 0 : passNowMs();
     const pending = stale.filter(entry => {
@@ -575,6 +588,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         const kept =
           entry !== undefined && result.row.usageRefusal !== null && stored.get(entry.session.id)?.hasUsage === true;
         if (kept) keptProven += 1;
+        if (entry !== undefined) {
+          if (kept) this.keptOld.add(entry.session.id);
+          else this.keptOld.delete(entry.session.id);
+        }
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
         if (!kept) {
           const historical =

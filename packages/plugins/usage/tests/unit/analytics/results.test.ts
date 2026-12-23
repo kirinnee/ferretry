@@ -73,7 +73,7 @@ describe('queryAnalyticsRecords', () => {
     should(actual).have.property('kind', 'aggregate');
     if (actual.kind !== 'aggregate') throw new Error('expected aggregate result');
     should(actual.query).equal('sum by (day) {label=batch-*}');
-    should(actual.scope).deepEqual({ allSessions: true, indexed: 3, matched: 3 });
+    should(actual.scope).deepEqual({ allSessions: true, indexed: 3, matched: 3, keepsOldPrice: 0 });
     should(actual.results).have.length(2);
     should(actual.results[0]).match({ labels: { day: '2026-07-30' }, sessions: 2 });
     should(actual.results[0]!.rates).deepEqual({ stall: 50, failure: 50, completion: 50 });
@@ -222,6 +222,7 @@ describe('queryAnalyticsRecords v2', () => {
       allSessions: true,
       indexed: index.sessions,
       matched: 2,
+      keepsOldPrice: 0,
       window: { from: '2026-10-13T00:00:00.000Z', to: now },
     });
   });
