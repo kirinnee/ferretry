@@ -143,7 +143,8 @@ const record = async (id: string): Promise<{ state: string; fields: string }> =>
   walk(j, '', 0);
   return { state: String(j.state ?? `HTTP ${r.status}`), fields: flat.join(' ') };
 };
-const viewOf = async (id: string): Promise<string> => { const r = await call('GET', '/v1/ferrets'); const arr = (Array.isArray(r.json) ? r.json : (r.json?.ferrets ?? r.json?.sessions ?? [])) as Record<string, unknown>[]; const v = arr.find(x => x.id === id); if (v === undefined) return `view: not in the list (HTTP ${r.status}, ${arr.length} rows)`; return `turnState=${String(v.turnState ?? '-')} permissionPrompt=${JSON.stringify(v.permissionPrompt ?? null).slice(0, 120)} screen=${JSON.stringify(v.screenAsk ?? v.asking ?? null).slice(0, 60)}`; };
+const viewOf = async (id: string): Promise<string> => { const r = await call('GET', '/v1/ferrets'); const arr = (Array.isArray(r.json) ? r.json : (r.json?.ferrets ?? r.json?.sessions ?? [])) as Record<string, unknown>[]; const v = arr.find(x => x.id === id); if (v === undefined) return `view: not in the list (HTTP ${r.status}, ${arr.length} rows)`; const sj = (() => { try { const d = JSON.parse(readFileSync(join(HOME, 'state/ferrets/sessions', id, 'state.json'), 'utf8')) as Record<string, unknown>; return Object.entries(d).filter(([k, x]) => /turn|permission|prompt|needs/i.test(k) && x !== undefined).map(([k, x]) => `${k}=${JSON.stringify(x).slice(0, 90)}`).join(','); } catch { return 'no state.json'; } })();
+  return `state.json[${sj}] list: turnState=${String(v.turnState ?? '-')} permissionPrompt=${JSON.stringify(v.permissionPrompt ?? null).slice(0, 120)} screen=${JSON.stringify(v.screenAsk ?? v.asking ?? null).slice(0, 60)}`; };
 const jsonls = (): { path: string; short: string; lines: number; text: string }[] => {
   const files = Bun.spawnSync(['find', U, '-maxdepth', '12', '-name', '*.jsonl', '-path', '*projects*'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
   return files.map(path => { const text = readFileSync(path, 'utf8'); return { path, short: (path.split('/').pop() ?? '').slice(0, 8), lines: text.split('\n').filter(l => l !== '').length, text, m: statSync(path).mtimeMs }; }).sort((a, b) => a.m - b.m).map(({ path, short, lines, text }) => ({ path, short, lines, text }));
@@ -282,6 +283,9 @@ if (ROWS.includes('r2')) {
   out(`  --- B: a permission mode that asks (permissionMode auto); ferret mode ${mode}; Warden ${wardenOn ? 'ON' : 'OFF'}`);
   await setWarden(wardenOn);
   await setHarness('auto');
+  mkdirSync(join(PROJ, '.claude'), { recursive: true });
+  writeFileSync(join(PROJ, '.claude', 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(echo *)'] } }));
+  out('  made-up project rule permissions.ask = [Bash(echo *)] so the program asks a person (Claude auto mode alone asks nothing here)');
   const DECLINE = /Warden|declin|denied|not allowed/i;
   const scenario = async (tag: string, answer: 'yes' | 'no' | 'none', holdS: number): Promise<void> => {
     const marker = join(process.env.UT_ROOT ?? '.', `marker-${tag}`);
