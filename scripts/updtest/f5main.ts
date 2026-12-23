@@ -59,7 +59,7 @@ const text = async (page: Page): Promise<string> => (await Promise.race([page.ev
 const buttons = async (page: Page): Promise<string> => page.evaluate(() => [...document.querySelectorAll('button, [role=button], a[href]')].filter(e => (e as HTMLElement).offsetParent !== null).map(e => `${e.tagName.toLowerCase()}:"${(e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`).slice(0, 16).join(' ')).catch(() => '');
 const look = async (page: Page, label: string, name: string): Promise<void> => { await page.screenshot({ path: join(shots, `${name}.png`) }).catch(() => undefined); out(`  [${label}] the page says: ${await text(page)}\n      buttons: ${await buttons(page)}`); };
 const hostLink = (): { hash: string; words: string } => {
-  const r = fy(TREE, ['pair']);
+  const r = fy(TREE, ['pair', '--phone']);
   const all = r.out + r.err;
   const m = all.match(/https?:\/\/\S+#v1[^\s]*/);
   return { hash: m === undefined || m === null ? '' : m[0].slice(m[0].indexOf('#') + 1), words: all.replace(/\s+/g, ' ').replace(/#v1\S*/g, '#<link>').slice(0, 420) };
@@ -106,6 +106,8 @@ try { await p1.locator('[data-first-passkey-offer]').waitFor({ timeout: 6000 });
 await sleep(3000);
 await look(p1, 'A P1 home', 'A3-p1-home');
 await devicesNow('A');
+const p1Dev = (await devList())[0];
+const p1At = Date.now();
 if (process.env.UT_SMOKE === '1') { out('SMOKE: stopping after A'); out('console: ' + logs.join(' | ')); await browser.close(); await stopDaemon('SIGTERM'); site.stop(); throw new Error('SMOKE DONE'); }
 
 // ===== B: the move
@@ -119,6 +121,7 @@ await p1.reload().catch(() => undefined);
 await sleep(8000);
 await look(p1, '1  OLD address after the move (P1 reloaded)', 'B1-old-address-after-move');
 await press(p1, /unlock|passkey|confirm|continue|add|retry/i, '1b OLD address: pressed the main button', 'B1b-old-address-pressed');
+await press(p1, /add a passkey/i, '1c OLD address: pressed Add a passkey (inside the 10 minutes)', 'B1c-old-address-add-passkey');
 
 // ===== C: the NEW address
 out(`\n######## C: the NEW address ${NEW}`);
@@ -149,6 +152,29 @@ await look(p2, '2g P2 after the passkey', 'C6-p2-home');
 await devicesNow('after P2');
 out(`  passkey list (what the machine says to P2's device is not read by the host); host sees devices only`);
 
+if (process.env.UT_ONLY === 'pair') {
+  const w1 = Math.max(0, p1At + WAIT_MIN * 60_000 - Date.now());
+  out(`
+######## UT_ONLY=pair: waiting ${Math.round(w1 / 1000)} s so P1 (old address) is back after its window is over …`);
+  await sleep(w1);
+  await p1.reload().catch(() => undefined);
+  await sleep(8000);
+  await look(p1, `7a OLD address, ${Math.round((Date.now() - p1At) / 60000)} min after P1 paired`, 'G1-old-address-late');
+  await press(p1, /unlock/i, '7b OLD address late: pressed Unlock', 'G2-old-address-late-unlock');
+  await press(p1, /add a passkey/i, '7c OLD address late: pressed Add a passkey', 'G3-old-address-late-add');
+  const w7 = fy(TREE, ['passkey', 'window', p1Dev?.id ?? '']);
+  out(`  [7d] `fy passkey window <P1>` -> ${w7.code}: ${(w7.out + w7.err).replace(/s+/g, ' ').slice(0, 300)}`);
+  await p1.reload().catch(() => undefined);
+  await sleep(8000);
+  await press(p1, /unlock/i, '7e OLD address after the window was reopened: pressed Unlock', 'G4-old-address-reopened-unlock');
+  await press(p1, /add a passkey/i, '7f OLD address after the window was reopened: pressed Add a passkey', 'G5-old-address-reopened-add');
+  out(`
+page console problems (${logs.length}): ${logs.slice(0, 24).join(' | ')}`);
+  await browser.close();
+  await stopDaemon('SIGTERM').catch(() => undefined);
+  site.stop();
+  throw new Error('ONLY-PAIR DONE');
+}
 // P3: pairs, says not now, will come back late
 const before3 = new Set((await devList()).map(d => d.id));
 const p3 = await newDevice(NEW, 'phone', 'P3');
