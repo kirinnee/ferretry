@@ -291,6 +291,13 @@ export const FilesTab = ({
     [activePath],
   );
 
+  const settleActiveHeading = useCallback(() => {
+    if (!activePath) return;
+    setTabs(current =>
+      current.map(tab => (tab.path === activePath && tab.heading !== undefined ? { ...tab, heading: undefined } : tab)),
+    );
+  }, [activePath]);
+
   const clearActiveSelection = useCallback(() => {
     if (!activePath) return;
     setTabs(current => current.map(tab => (tab.path === activePath ? { path: tab.path, view: tab.view } : tab)));
@@ -339,6 +346,7 @@ export const FilesTab = ({
     discardAsk,
     onViewChange: setActiveView,
     onClearSelection: clearActiveSelection,
+    onHeadingSettled: settleActiveHeading,
     focusRequest,
     focusedRequest,
   });

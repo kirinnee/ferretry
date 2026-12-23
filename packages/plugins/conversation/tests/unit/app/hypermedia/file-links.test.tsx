@@ -88,6 +88,11 @@ describe('fileLinkCandidates, the forms a link is written in', () => {
     ]);
   });
 
+  it('reads a link that stands right after an escaped, literal opener', () => {
+    expect(fileLinkCandidates('a.md', String.raw`See \]([docs](docs.md))`)).toContain('docs.md');
+    expect(fileLinkCandidates('a.md', String.raw`two \\](x.md)`)).toContain('x.md');
+  });
+
   it('looks for the next opener after the target it just read, never inside it', () => {
     // Each opener is scanned once: what a target already covered is not walked again (a crafted file of openers froze the page).
     expect(fileLinkCandidates('a.md', '[a](b](c.md)')).not.toContain('c.md');

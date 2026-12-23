@@ -96,6 +96,13 @@ function inlineTargets(text: string): string[] {
   for (;;) {
     const opener = text.indexOf('](', from);
     if (opener === -1) return found;
+    // An opener written with an odd run of backslashes before it (`\](`) is the words `](`, not a link: what follows it is read afresh.
+    let slashes = 0;
+    while (slashes < 8 && text[opener - 1 - slashes] === '\\') slashes += 1;
+    if (slashes % 2 === 1) {
+      from = opener + 2;
+      continue;
+    }
     let start = opener + 2;
     from = start;
     while (text[start] === ' ' || text[start] === '\t') start += 1;
