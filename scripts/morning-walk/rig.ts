@@ -31,6 +31,7 @@ import {
   renameSync,
   rmSync,
   unlinkSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -252,6 +253,10 @@ export async function startRig(options: RigOptions): Promise<Rig> {
   const shimDir = join(work, 'shim');
   mkdirSync(shimDir, { recursive: true });
   const shim = join(shimDir, 'claude');
+  const namedDir = join(work, 'named');
+  mkdirSync(namedDir, { recursive: true });
+  const named = join(namedDir, 'claude');
+  symlinkSync(process.execPath, named);
   const startDelay =
     Number(
       process.argv.includes('--start-delay')
@@ -271,7 +276,8 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       'esac',
       // a real Claude Code needs seconds to show its prompt: --start-delay N (or MW_START_DELAY) makes the stand-in as slow to start
       ...(startDelay > 0 ? [`sleep ${startDelay}`] : []),
-      `exec '${process.execPath}' '${join(HERE, 'standin.ts')}' "$@"`,
+      // exec a link NAMED claude: the pane's program is then called `claude` as a real one is (not `bun`); not in shimDir, where the shim itself is claude
+      `exec '${named}' '${join(HERE, 'standin.ts')}' "$@"`,
       '',
     ].join('\n'),
   );
