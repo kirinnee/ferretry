@@ -156,8 +156,11 @@ describe('the ferret on the ledge', () => {
         <p>body</p>
       </StepPageFrame>,
     );
-    await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
-    expect(mounted.container.querySelector('.fy-spf__ferret')?.getAttribute('data-pose')).toBe('think');
+    // The ferret's drawing loads by itself; how long that takes is the machine's, so wait for the pose, not for 50 ms.
+    const pose = () => mounted?.container.querySelector('.fy-spf__ferret')?.getAttribute('data-pose');
+    for (let turns = 0; pose() !== 'think' && turns < 2_000; turns += 1)
+      await interact(() => new Promise(resolve => setTimeout(resolve, 5)));
+    expect(pose()).toBe('think');
   });
 });
 
