@@ -9,9 +9,18 @@
 /** How many normalized characters of the front of a reply decide that a draft and a landed message are the same one. */
 export const DRAFT_COVER_CHARS = 60;
 
+/** A Markdown link or picture: a TUI draws its words and not its address. */
+const LINK = /!?\[([^\]\n]{0,400})\]\([^)\n]{0,2000}\)/gu;
+/** A fence row: a TUI draws neither the marks nor the language after them. */
+const FENCE_ROW = /^[ \t]*(?:```|~~~).*$/gmu;
+
 /** `text` reduced to its lowercase letters and digits: what survives a TUI turning markdown into drawn text. */
 export function normalizeForCover(text: string): string {
-  return text.toLowerCase().replaceAll(/[^a-z0-9]/gu, '');
+  return text
+    .replaceAll(FENCE_ROW, '')
+    .replaceAll(LINK, '$1')
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]/gu, '');
 }
 
 /**

@@ -13,6 +13,15 @@ describe('normalizeForCover and draftIsCovered', () => {
     expect(normalizeForCover('<voice>Hello, World 42!</voice>')).toBe('voicehelloworld42voice');
   });
 
+  it('leaves out what a terminal does not draw: the address of a link, the marks and the language of a fence', () => {
+    expect(normalizeForCover('See [the guide](https://example.com/a) and ![a map](map.png).')).toBe(
+      'seetheguideandamap',
+    );
+    expect(normalizeForCover('```sh\nls -la\n```\nDone')).toBe('lsladone');
+    expect(normalizeForCover('an [open bracket (and words)')).toBe('anopenbracketandwords');
+    expect(draftIsCovered('See the guide.', 'See [the guide](https://example.com/a).')).toBe(true);
+  });
+
   it('covers a draft whose first 60 characters open the landed message, whatever the marks between them', () => {
     const landed =
       '**Here** is the `first` paragraph of a reply that is quite long, long enough to pass sixty characters.\n\nMore.';
