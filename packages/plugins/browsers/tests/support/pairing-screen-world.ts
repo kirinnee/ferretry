@@ -134,7 +134,7 @@ export function pairingScreenWorld(): PairingScreenWorld {
     site = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
-      fetch: request => {
+      fetch: async request => {
         const url = new URL(request.url);
         const html = (head: string, body: string) =>
           new Response(`<html><head>${head}</head><body>${body}</body></html>`, {
@@ -161,6 +161,30 @@ export function pairingScreenWorld(): PairingScreenWorld {
           }, 200);
         </script>`,
           );
+        // A document that comes AND goes between two looks: its frame swaps between a plain page and the pair screen every 60 ms.
+        if (url.pathname === '/swap')
+          return html(
+            '',
+            `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
+          let shown = false;
+          setInterval(() => { shown = !shown; document.getElementById('f').src = shown ? '/pair' : '/plain'; }, 60);
+        </script>`,
+          );
+        // The same page on FOREIGN documents only: nothing of the app is ever in it. Opened under `localhost`, which is not the app's origin here.
+        if (url.pathname === '/foreign-swap')
+          return html(
+            '',
+            `<p id="o">outer</p><iframe id="f" src="/plain"></iframe><script>
+          let other = false;
+          setInterval(() => { other = !other; document.getElementById('f').src = other ? '/d/m1?x=' + Date.now() : '/plain?x=' + Date.now(); }, 60);
+        </script>`,
+          );
+        // A frame that answers 4 s late: the page's own load waits for it; `browser.open` does not (domcontentloaded).
+        if (url.pathname === '/late-frame') return html('', '<p id="o">outer</p><iframe id="f" src="/slow-pair"></iframe>');
+        if (url.pathname === '/slow-pair') {
+          await new Promise(resolve => setTimeout(resolve, 4_000));
+          return html(MARKED_HEAD, CODE_BODY);
+        }
         if (url.pathname === '/dyn') return html('', `<p id="o">idle</p>${SHOW_HIDE}`);
         if (url.pathname === '/framed') return html('', '<p id="o">outer</p><iframe id="f" src="/pair"></iframe>');
         // A page with a button that opens the pair screen as a popup, keeping its handle: a click is the user gesture.

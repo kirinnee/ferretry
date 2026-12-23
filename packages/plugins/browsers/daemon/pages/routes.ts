@@ -382,6 +382,9 @@ function pageTouchedBy(action: BrowserAction, status: BrowserStatus): string | u
 /** The toolbar actions whose answer carries the page itself: its text, its markup, its picture. */
 const PAGE_CONTENT_ACTIONS: ReadonlySet<string> = new Set(['read', 'screenshot', 'highlight', 'fill-form']);
 
+/** The actions that hand the page's content BACK (a click or a form fill only finds its element: nothing of the page returns). */
+const PAGE_HANDS_BACK: ReadonlySet<string> = new Set(['read', 'screenshot', 'highlight']);
+
 /** The members of an action that find an element by what it is or says (the same rule as the agent tools': `../tools/pairing-screen.ts`). */
 const ELEMENT_MEMBERS = ['selector', 'ref', 'fromSelector', 'fromRef', 'toSelector', 'toRef'] as const;
 
@@ -420,7 +423,14 @@ async function browserAction(
   // toolbar is untouched.
   const contentGuard =
     caller !== undefined && readsPageAction(action as Readonly<Record<string, unknown>>)
-      ? pairingScreenGuard(pairingScreenRefusal, protection)
+      ? pairingScreenGuard(
+          pairingScreenRefusal,
+          protection,
+          'content',
+          pairingScreenRefusal,
+          typeof action.action === 'string' &&
+            (PAGE_HANDS_BACK.has(action.action) || (action.action === 'scroll' && action.text !== undefined)),
+        )
       : undefined;
   const viewer = viewerOf(call);
   const before = await browser.status(sessionId, viewer).catch(browserFailure);

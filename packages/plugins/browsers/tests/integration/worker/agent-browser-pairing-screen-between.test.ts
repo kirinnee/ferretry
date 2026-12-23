@@ -1,0 +1,73 @@
+import { describe, it } from 'bun:test';
+import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
+import should from 'should';
+import type { BrowserToolCall } from '../../../contract/wire/tool-call.ts';
+import { base, FAKE_CODE, pairingScreenWorld, site } from '../../support/pairing-screen-world.ts';
+
+/**
+ * A PAGE SHOWING A LIVE PAIRING CODE, IN A REAL HEADLESS CHROME (docs/pairing.md, "Never show it to an agent"), PART THREE:
+ * what happens BETWEEN the two looks of a call — a frame that has not answered yet, and a document that comes and goes. The
+ * world is `support/pairing-screen-world.ts`. No code of this daemon is ever live here: the case is a code that ANOTHER
+ * machine minted and the app shows, which the daemon's own record cannot say.
+ */
+const { call, open } = pairingScreenWorld();
+
+describe('the agent browser, in a real Chrome, between the two looks of a call', () => {
+  it('should answer a read before a slow frame has a document without the code, and refuse all four once it has', async () => {
+    // Arrange — `browser.open` returns at domcontentloaded, before the frame's document is there
+    await call({ tool: 'browser.open', name: 'late', url: `${base}/late-frame` });
+
+    // Act — the frame answers 4 s late
+    const early = await call({ tool: 'browser.read', name: 'late' });
+    await call({ tool: 'browser.wait_for', name: 'late', load: 'load' });
+
+    // Assert — whatever the early read was (answered or refused), it did not hold the code
+    should(early.text ?? '').not.containEql(FAKE_CODE);
+    for (const request of [
+      { tool: 'browser.read', name: 'late' },
+      { tool: 'browser.read', name: 'late', mode: 'snapshot' },
+      { tool: 'browser.screenshot', name: 'late' },
+      { tool: 'browser.pdf', name: 'late' },
+    ] satisfies BrowserToolCall[]) {
+      const answer = await call(request);
+      should(answer.error).equal(PAIRING_SCREEN_REFUSAL);
+      should(answer.picture).be.undefined();
+    }
+  }, 60_000);
+
+  it('should hand over no answer that holds the code when a frame swaps between a plain page and the pair screen every 60 ms', async () => {
+    // Arrange
+    await open('swap', `${base}/swap`);
+    const held: string[] = [];
+    let refused = 0;
+    let answered = 0;
+
+    // Act — a code that comes and goes between a read's two looks takes its marker and its count with it
+    for (let index = 0; index < 200; index++) {
+      const answer = await call({ tool: 'browser.read', name: 'swap', mode: 'snapshot' });
+      if (answer.error === PAIRING_SCREEN_REFUSAL) refused += 1;
+      else if (answer.error === undefined) answered += 1;
+      if ((answer.text ?? '').includes(FAKE_CODE)) held.push(answer.text ?? '');
+    }
+
+    // Assert
+    should(held).eql([]);
+    should(refused + answered).equal(200);
+    should(refused).be.above(0);
+  }, 120_000);
+
+  it('should read a page that swaps FOREIGN frames every 60 ms, fifty times, and refuse none of them', async () => {
+    // Arrange — opened under localhost: not the app's origin, so no app origin is ever in the group
+    await open('foreign', `http://localhost:${String(site.port)}/foreign-swap`);
+    const refusals: (string | undefined)[] = [];
+
+    // Act
+    for (let index = 0; index < 50; index++) {
+      const answer = await call({ tool: 'browser.read', name: 'foreign', mode: 'snapshot' });
+      if (answer.error !== undefined) refusals.push(answer.error);
+    }
+
+    // Assert
+    should(refusals).eql([]);
+  }, 120_000);
+});

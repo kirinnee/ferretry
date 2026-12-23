@@ -22,6 +22,23 @@ const PAIRING_SCREEN_GUARDED: ReadonlySet<BrowserToolCall['tool']> = new Set([
   'browser.fill_form',
 ]);
 
+/**
+ * The calls that HAND CONTENT BACK to the agent: a read, a picture, a pdf, a script's result, a log, and the waits and the
+ * scroll that answer about the page's words. A click, a hover, a form fill and the other acts that only find their element
+ * are not: nothing of the page comes back from them, and one that loads a new page would be refused though it happened.
+ */
+const HANDS_BACK: ReadonlySet<BrowserToolCall['tool']> = new Set([
+  'browser.read',
+  'browser.eval',
+  'browser.screenshot',
+  'browser.highlight',
+  'browser.pdf',
+  'browser.console',
+  'browser.network',
+  'browser.wait_for',
+  'browser.scroll',
+]);
+
 /** The members of a call that name an element of the page by what it IS or SAYS, rather than where it is. */
 const ELEMENT_MEMBERS = ['selector', 'ref', 'fromSelector', 'fromRef', 'toSelector', 'toRef'] as const;
 
@@ -58,5 +75,6 @@ export function pairingScreenGuard(
         ? 'history'
         : 'content',
     () => new BrowserToolError('forbidden', APP_EVAL_REFUSAL),
+    HANDS_BACK.has(call.tool),
   );
 }
