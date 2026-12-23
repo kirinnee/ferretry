@@ -1209,7 +1209,12 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
             const zone = process.argv.includes('--tz')
               ? process.argv[process.argv.indexOf('--tz') + 1]
               : 'America/Los_Angeles';
-            for (const p of both) await openChat(rig, p, m, 'Own Agent');
+            for (const p2 of both) {
+              await p2.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${id}/chat`, {
+                waitUntil: 'domcontentloaded',
+              });
+              await sleep(2500);
+            }
             await sleep(6000);
             const text = await bodyText(desk);
             const chip = /Stopped by [^.·]{0,60}/u.exec(text)?.[0] ?? '(no "Stopped by" chip)';
@@ -1249,7 +1254,9 @@ await runWalk({ out, machines: ['Walk'], build }, async rig => {
               await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
             rig.log(`budget cleared: exit ${raise.code}`);
             await sleep(8000);
-            await openChat(rig, desk, m, 'Own Agent');
+            await desk.page.goto(`${rig.app}/d/${encodeURIComponent(m.daemonId)}/ferrets/${id}/chat`, {
+              waitUntil: 'domcontentloaded',
+            });
             await sleep(5000);
             const after = await bodyText(desk);
             const held = /Held until|Held by|held/u.test(after);
