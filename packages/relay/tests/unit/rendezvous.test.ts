@@ -352,6 +352,68 @@ describe('rendezvous: claiming the slot', () => {
     should(messagesTo(laterDaemon.effects, 'late')[0]).match({ t: 'challenge' });
   });
 
+  it('should let devices that keep asking back in once the window has passed, whatever they were refused meanwhile', () => {
+    // Two apps ask twice a second each and never stop. The stored window is over-full, as an earlier version left it.
+    const full = Array.from({ length: 3 * CONNECTION_RATE_LIMIT }, (_, index) => 1_000 + index);
+    let state: RendezvousState = { ...withDaemon(), arrivals: full };
+    let admittedAt: number | undefined;
+    for (let at = 1_250; at < 120_000 && admittedAt === undefined; at += 250) {
+      const step = reduceRendezvous(state, {
+        kind: 'client-arrived',
+        socketId: `asking-${at}`,
+        sessionId: sessionId(1),
+        at,
+      });
+      const [refusal] = closures(step.effects);
+      if (refusal === undefined) admittedAt = at;
+      else {
+        should(refusal).match({ code: RELAY_CLOSE_CODES.rendezvousBusy, reason: 'too many connections' });
+        // Nothing to store for it: the very same state comes back.
+        should(step.state).equal(state);
+      }
+      state = step.state;
+    }
+    should(admittedAt).equal(1_250 + CONNECTION_RATE_WINDOW_SECONDS * 1_000);
+  });
+
+  it('should give a stranger who knocks 200 times a minute no more than the limit, and the owner a share of it', () => {
+    // Deterministic jitter: strangers do not knock on the exact millisecond a place frees.
+    let seed = 7;
+    const jitter = (): number => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed / 2_147_483_647;
+    };
+    const minute = CONNECTION_RATE_WINDOW_SECONDS * 1_000;
+    const dials = (perMinute: number, from: number, who: 'stranger' | 'owner') => {
+      const every = minute / perMinute;
+      return Array.from({ length: Math.floor((6 * minute - from) / every) }, (_, index) => ({
+        at: Math.round(from + (index + jitter()) * every),
+        who,
+      }));
+    };
+    // The owner opens the app in the second minute, when the stranger has long filled the window.
+    const knocks = [...dials(200, 0, 'stranger'), ...dials(40, minute, 'owner')].sort((a, b) => a.at - b.at);
+    let state = withDaemon(0);
+    const admitted: { at: number; who: 'stranger' | 'owner' }[] = [];
+    for (const [index, { at, who }] of knocks.entries()) {
+      const socketId = `${who}-${index}`;
+      const step = reduceRendezvous(state, { kind: 'client-arrived', socketId, sessionId: sessionId(1), at });
+      if (closures(step.effects).length === 0) admitted.push({ at, who });
+      // Every session ends at once, so the window is the only thing that refuses here.
+      state = { ...step.state, sessions: [] };
+    }
+    for (const { at } of admitted)
+      should(admitted.filter(other => other.at > at - minute && other.at <= at).length).be.belowOrEqual(
+        CONNECTION_RATE_LIMIT,
+      );
+    // Before, both got nothing after the first thirty: refused knocks kept the window full.
+    const perMinute = [2, 3, 4, 5].map(
+      start =>
+        admitted.filter(({ at, who }) => who === 'owner' && at >= start * minute && at < (start + 1) * minute).length,
+    );
+    should(perMinute.every(count => count >= 1)).be.true();
+  });
+
   it('should bound daemon arrivals in a window of their own, and read stored state that has none', () => {
     // State an earlier deploy stored has no daemon window; it reads as empty.
     let state: RendezvousState = { daemonId, daemon: null, pending: [], sessions: [], arrivals: [] };
