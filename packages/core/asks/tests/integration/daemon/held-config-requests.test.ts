@@ -10,6 +10,7 @@ import type { Needer } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { AsksPortV2, RequestRaiseSchema } from '../../../contract/v2/index.ts';
 import asks from '../../../daemon/index.ts';
+import { HELD_CHANGE_KEY_PREFIX } from '../../../daemon/lib/topics/held-change.ts';
 import { ownerAdmission } from '../../support/daemon/owner-admission.ts';
 
 const kernel: Needer = { id: 'kernel', permissions: {}, ownedSecretReferences: () => new Set() };
@@ -119,4 +120,8 @@ test('an edit that was decided and is made again is a NEW Request: the one the d
     state: 'open',
     raiseKey: expect.stringMatching(/^config-held:[0-9a-f]{24}\.1$/u),
   });
+});
+
+test('the machine refuses an answer to a held change under the very prefix the kernel raises it with', () => {
+  expect(HELD_CHANGE_KEY_PREFIX).toBe(config.HELD_KEY_PREFIX);
 });
