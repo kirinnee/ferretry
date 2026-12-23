@@ -236,7 +236,7 @@ describe('fy agenda all', () => {
     expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
     expect(page).toContain('200 open topics, 200 open items');
     const shown = (page.match(/^A1\d{3} {2}/gmu) ?? []).length;
-    const hidden = Number(/Not shown: (\d+) topics with/u.exec(page)?.[1]);
+    const hidden = Number(/Not shown: (\d+) topics/u.exec(page)?.[1]);
     expect(shown).toBeGreaterThan(10);
     expect(shown + hidden).toBe(200);
     expect(page).toContain('`fy topic ls`');
@@ -452,24 +452,49 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('older closed items are not listed: fy topic agenda ls --topic A400 --state closed');
   });
 
-  test('at the deadline the page prints what it has and names what it has not: one slow topic', async () => {
+  /** A client that answers like the daemon but leaves the reads `hangs` names without an answer, and ends the deadline soon after. */
+  const hanging = (hangs: (route: string, id: string | undefined) => boolean) => {
     const { client } = world(SIX);
     const reads = new AbortController();
-    // The deadline comes when every other item has been read: the topic A103 never answers.
-    let itemsRead = 0;
+    setTimeout(() => reads.abort(), 20);
     const slow: AllClient = {
-      call: async (route, request) => {
-        if (route === 'GET /v1/topics/:id' && request?.params?.id === 'A103') return await new Promise(() => undefined);
-        const answer = await client.call(route, request);
-        if (route === 'GET /v1/agendas/:id' && ++itemsRead === 7) reads.abort();
-        return answer;
-      },
+      call: async (route, request) =>
+        hangs(route, request?.params?.id) ? await new Promise(() => undefined) : await client.call(route, request),
     };
-    const page = await agendaAll(slow, options({ signal: reads.signal }));
-    expect(page).toContain('The time allowed for reading ran out');
-    expect(page).toContain('Not read in time: 1 topic');
+    return { slow, signal: reads.signal };
+  };
+
+  test('at the deadline one slow topic is named and the rest stands: "5 of 6 open topics read"', async () => {
+    const { slow, signal } = hanging((route, id) => route === 'GET /v1/topics/:id' && id === 'A103');
+    const page = await agendaAll(slow, options({ signal }));
+    expect(page).toContain('5 of 6 open topics read');
+    expect(page).toContain('Not read in time: 1 topic: A103.');
     expect(page).toContain('A107');
-    expect(page).toContain('5 open topics');
+    expect(page).not.toContain('A112');
+    // The time sentence stands right under the record sentence, not at the bottom.
+    expect(page.indexOf('The time allowed for reading ran out')).toBeLessThan(page.indexOf('5 of 6'));
+  });
+
+  test('at the deadline one hanging item does not take its topic, or the answered item beside it, with it', async () => {
+    const { slow, signal } = hanging((route, id) => route === 'GET /v1/agendas/:id' && id === 'A111');
+    const page = await agendaAll(slow, options({ signal }));
+    expect(page).toContain('6 open topics');
+    expect(page).not.toContain('open topics read');
+    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    expect(page).toContain('his answer: choose "keep" "but only for a week"');
+    expect(page).toContain('A111');
+    expect(page).toContain('1 item shown by title only');
+  });
+
+  test('at the deadline with every item hanging all six topics stay, the answered item too, and the count matches the page', async () => {
+    const { slow, signal } = hanging(route => route === 'GET /v1/agendas/:id');
+    const page = await agendaAll(slow, options({ signal }));
+    expect(page).toContain('6 open topics');
+    expect(page).toMatch(/A107 {2}\[choice\] {2}ANSWERED by him, your turn/u);
+    const listed = (page.match(/^ {4}A\d+ {2}\[/gmu) ?? []).length;
+    expect(listed).toBe(9);
+    expect(page).toContain('9 items shown by title only');
+    expect(page).not.toContain('his answer:');
   });
 
   test('a daemon that gave nothing before the deadline is an error, so the hook prints today’s sentence', async () => {

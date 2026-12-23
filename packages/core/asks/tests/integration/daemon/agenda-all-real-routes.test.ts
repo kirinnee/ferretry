@@ -173,7 +173,7 @@ describe('fy agenda all over the real routes', () => {
           raisedBy: 'agent',
           from: LEAD,
         } as never,
-        { requestId: `raise-${name}`, by: LEAD } as never,
+        { requestId: `raise-${name.replaceAll(' ', '-')}`, by: LEAD } as never,
       )) as string;
     const form = await raise('Pick the region', {
       kind: 'form',

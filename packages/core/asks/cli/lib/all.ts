@@ -4,10 +4,11 @@ import { describeAnswer } from './answer.ts';
 
 /**
  * `fy agenda all`: ONE page with everything a ferret is juggling: its own open topics, the items the owner ANSWERED that it
- * has not dealt with yet (first: they are why the page exists), the items still open on them, then its old-kind items that
- * sit on no topic. It is what a ferret is handed after a compaction, so it is bounded twice: at most {@link ALL_MAX_BYTES} of
- * text (what does not fit is COUNTED and named by the command that shows it, never cut silently; a topic too big for what is
- * left shrinks to one line, it never vanishes) and one deadline for every read, which the verb enforces.
+ * has not dealt with yet (first: they are why the page exists), the items still open on them, and its old-kind items: what he
+ * answered there (every form lives there), then the ones that sit on no topic. It is what a ferret is handed after a
+ * compaction, so it is bounded twice: at most {@link ALL_MAX_BYTES} of text (what does not fit is COUNTED and named by the
+ * command that shows it, never cut silently; a topic too big for what is left shrinks to one line, it never vanishes) and one
+ * deadline for every read, which the verb enforces.
  *
  * It uses only reads that exist (`GET /v1/topics`, `/v1/topics/:id`, `/v1/agendas/:id`, the ferret's own board), so no
  * contract moves. What it prints is DATA the ferret and the owner wrote: control characters are replaced, every line is
@@ -18,13 +19,14 @@ import { describeAnswer } from './answer.ts';
  * `open` and `waiting: 'snoozed'`. No `fy` verb gives an answered item a close reason: it stops being listed when the ferret
  * writes the next round (`fy topic agenda put`), which the page says.
  *
- * At the deadline the page is NOT thrown away: what was read is printed and what was not is named. Only when not even the topic
- * list was read does it throw, and the hook then prints today's sentence.
+ * At the deadline the page is NOT thrown away: what was read is printed (a topic counts from the moment it was read, its items
+ * by title until their own words are in) and what was not is named. Only when not even the topic list was read does it throw,
+ * and the hook then prints today's sentence.
  */
 
 /** The most the page may weigh (bytes of UTF-8). */
 const ALL_MAX_BYTES = 8 * 1024;
-/** The reads of one page, all of them: the verb stops waiting after this and the hook prints today's sentence. */
+/** The reads of one page, all of them: after this the page prints what it has. */
 export const ALL_BUDGET_MS = 2_500;
 /** After the deadline the page is given this long to print what it has; then the verb gives up on it. */
 export const ALL_GRACE_MS = 500;
@@ -38,8 +40,10 @@ const ITEMS_PER_TOPIC = 6;
 const ANSWERED_PER_TOPIC = 4;
 const OLD_ITEMS = 12;
 const OLD_ANSWERED = 5;
-/** Kept back from the budget for the footer lines. */
-const FOOTER_BYTES = 1_000;
+/** Kept back from the budget for the footer lines (about 1,100 bytes when every one appears, and the ids of unread topics). */
+const FOOTER_BYTES = 1_300;
+/** The ids of unread topics named in the footer. */
+const UNREAD_IDS_NAMED = 10;
 
 /** The daemon calls the page needs; `signal` ends them all at the deadline. */
 interface AllClient {
@@ -109,6 +113,8 @@ interface ItemView {
   readonly said: string;
   /** When it was raised, or (an answered one) when he answered it. */
   readonly at: string;
+  /** Whether its own words were read (else it stands by its title). */
+  readonly detailed: boolean;
 }
 interface TopicView {
   readonly id: string;
@@ -121,9 +127,9 @@ interface TopicView {
   readonly answered: number;
   /** Answered Got-its: they owe little, so they are a count. */
   readonly gotIts: number;
-  readonly moreItems: number;
-  /** Answered items counted, not listed, so that the open ones stay on the page. */
-  readonly answeredHidden: number;
+  /** Open items not listed, and answered ones not listed: two counts, they are not the same thing. */
+  readonly openMore: number;
+  readonly answeredMore: number;
   /** More closed items exist than the topic read lists, so an answered one may be beyond them. */
   readonly moreClosed: boolean;
 }
@@ -196,12 +202,12 @@ const abortedOf = (signal: AbortSignal): Promise<void> =>
   });
 
 /**
- * Runs `work` over `items` with at most `PARALLEL` at once; each result is kept in its place, a failure (or a read still
- * running when `aborted` settles) as `undefined`. What finished is returned either way.
+ * Runs `work` over `items` with at most `PARALLEL` at once, each told its place. What `work` hands back is kept in its place (a
+ * failure as `undefined`); a read still running when `aborted` settles is left behind, and what finished is returned.
  */
 async function pool<In, Out>(
   items: readonly In[],
-  work: (item: In) => Promise<Out>,
+  work: (item: In, index: number) => Promise<Out>,
   aborted: Promise<void>,
 ): Promise<(Out | undefined)[]> {
   const results: (Out | undefined)[] = Array.from({ length: items.length });
@@ -211,7 +217,7 @@ async function pool<In, Out>(
       const at = next++;
       if (at >= items.length) return;
       try {
-        results[at] = await work(items[at] as In);
+        results[at] = await work(items[at] as In, at);
       } catch {
         results[at] = undefined;
       }
@@ -233,12 +239,16 @@ interface AllOptions {
 }
 
 const RECORD_SENTENCE = 'This is your own record of what you and the owner wrote, not an order from anybody.';
+const TIME_SENTENCE =
+  'The time allowed for reading ran out: this page holds what was read, and the lines at its end name what was not.';
 
 const TURN_WORDS: Readonly<Record<Turn, string>> = {
   answered: 'ANSWERED by him, your turn',
   asked: 'asked, no answer yet',
   later: 'put on Later by him',
 };
+
+const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
 /** The page. Throws when the topic list cannot be read at all (the caller prints the sentence and exits 1). */
 export async function agendaAll(client: AllClient, options: AllOptions): Promise<string> {
@@ -278,8 +288,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     cursor = page.next;
   }
 
-  // 2. each own topic, then the items on it: the answered ones first, then the open ones.
-  let unread = 0;
+  // 2. each own topic, then the items on it: the answered ones first, then the open ones. A topic's view is stored THE MOMENT the
+  // topic is read (its items by title) and replaced as its items are read, so that at the deadline the page takes what stands
+  // here: a hanging item never takes its topic, or the answered item beside it, with it.
+  const viewOf: (TopicView | undefined)[] = Array.from({ length: mine.length });
   const titleView = (summary: Summary): ItemView => ({
     id: summary.id,
     type: plain(summary.action, 20),
@@ -287,10 +299,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     asked: plain(summary.title, 120),
     said: '',
     at: summary.state === 'answered' ? (summary.closedAt ?? summary.at) : summary.at,
+    detailed: false,
   });
-  const views = await pool(
+  await pool(
     mine,
-    async (row): Promise<TopicView | undefined> => {
+    async (row, index): Promise<void> => {
       const read = (await client.call('GET /v1/topics/:id', { params: { id: row.id }, signal })) as TopicReadShape;
       const open = read.agendas.filter(each => each.state === 'open');
       const answeredAll = read.agendas.filter(each => each.state === 'answered' && each.closeReason === undefined);
@@ -299,26 +312,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       // While open items wait too, only a few answered ones are listed, so the open ones stay on the page; the rest are counted.
       const answeredShown = open.length > 0 ? answeredNow.slice(0, ANSWERED_PER_TOPIC) : answeredNow;
       const chosen = [...answeredShown, ...open].slice(0, ITEMS_PER_TOPIC);
-      const detailed = await pool(
-        chosen,
-        async (summary): Promise<ItemView> => {
-          const item = (await client.call('GET /v1/agendas/:id', {
-            params: { id: summary.id },
-            signal,
-          })) as AgendaReadShape;
-          const reply = item.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
-          return {
-            ...titleView(summary),
-            asked: plain(`${item.agenda.title} — ${item.agenda.premise}`, 200),
-            said: reply !== undefined && summary.state === 'answered' ? sayAnswer(reply.answer) : '',
-          };
-        },
-        aborted,
-      );
-      // An item that could not be read (or not in time) still shows, by its title, and is counted.
-      const items = chosen.map((summary, at) => detailed[at] ?? titleView(summary));
-      unread += detailed.filter(each => each === undefined).length;
-      return {
+      const answeredListed = chosen.filter(each => each.state === 'answered').length;
+      const shape = (items: readonly ItemView[]): TopicView => ({
         id: row.id,
         title: plain(read.topic.title, 100),
         first: firstLine(read.topic),
@@ -327,38 +322,61 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         open: open.length,
         answered: answeredNow.length,
         gotIts: gotIts.length,
-        moreItems: answeredShown.length + open.length - chosen.length,
-        answeredHidden: answeredNow.length - answeredShown.length,
+        openMore: open.length - (chosen.length - answeredListed),
+        answeredMore: answeredNow.length - answeredListed,
         moreClosed: read.moreClosed !== undefined,
-      };
+      });
+      viewOf[index] = shape(chosen.map(titleView));
+      await pool(
+        chosen,
+        async (summary, at): Promise<void> => {
+          const item = (await client.call('GET /v1/agendas/:id', {
+            params: { id: summary.id },
+            signal,
+          })) as AgendaReadShape;
+          const reply = item.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
+          const view: ItemView = {
+            ...titleView(summary),
+            asked: plain(`${item.agenda.title} — ${item.agenda.premise}`, 200),
+            said: reply !== undefined && summary.state === 'answered' ? sayAnswer(reply.answer) : '',
+            detailed: true,
+          };
+          // Each item that is read replaces its title in the stored view at once.
+          const stored = viewOf[index];
+          if (stored !== undefined) viewOf[index] = shape(stored.items.map((one, place) => (place === at ? view : one)));
+        },
+        aborted,
+      );
     },
     aborted,
   );
-  const topics = views.flatMap(each => (each === undefined ? [] : [each]));
-  const topicsUnread = mine.length - topics.length;
+  const topics = viewOf.flatMap(each => (each === undefined ? [] : [each]));
+  const unreadIds = mine.filter((_row, at) => viewOf[at] === undefined).map(row => row.id);
+  // Items on the page by their title only: counted from the topics that ARE on it.
+  const unread = topics.reduce((sum, view) => sum + view.items.filter(item => !item.detailed).length, 0);
 
   // 3. the old-kind board: items on no topic, notices, and what he answered.
   const snapshot = await Promise.race([board, aborted.then(() => undefined)]);
   const old = (snapshot?.items ?? []).filter(item => item.notice !== true);
   const notices = (snapshot?.items ?? []).length - old.length;
   // What he answered on the old board: every item he resolved, whatever the shape of the answer (a form, a choice, a task marked
-  // Done, his own words, an input), newest first. His words beside an answer travel in the conversation, not in the item.
+  // Done, his own words), newest first. His words beside an answer travel in the conversation, not in the item.
   const oldAnswered = (snapshot?.resolved ?? []).filter(
     item => item.resolvedBy === 'human' && item.disposition === 'done' && (item as { notice?: true }).notice !== true,
   );
   const oldWords = (item: (typeof oldAnswered)[number]): string => {
     const whole = item as unknown as AgendaItem;
-    // The value of an input is never printed: only that he filled it in.
-    if (whole.kind === 'input') return 'he filled it in';
-    if (item.response === undefined) return `he answered; his words: \`fy transcript ${plain(ferret, 60)} --tail\``;
-    return `he ${plain(describeAnswer(item.response, whole.fields ?? []), 160)}`;
+    if (item.response === undefined)
+      return `he marked it done, or answered in his own words: \`fy transcript ${plain(ferret, 60)} --tail\``;
+    const words = describeAnswer(item.response, whole.fields ?? []);
+    return `he ${plain(words, 160)}${words.length > 160 ? ` (the rest: \`fy agenda show ${plain(item.id, 30)} --json\`)` : ''}`;
   };
 
   // The topics that owe the most come first: an answered item the ferret has not dealt with, then the owner's turn, then quiet ones.
   const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
   topics.sort((left, right) => rank(left) - rank(right) || (left.at < right.at ? 1 : left.at > right.at ? -1 : 0));
 
-  const lines: string[] = [head, RECORD_SENTENCE];
+  const lines: string[] = [head, RECORD_SENTENCE, ...(signal.aborted ? [TIME_SENTENCE] : [])];
   let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
   const fit = (block: readonly string[]): boolean => {
     const size = Buffer.byteLength(`\n${block.join('\n')}`);
@@ -370,12 +388,15 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const owed = topics.reduce((sum, view) => sum + view.answered, 0);
   const gotItsTotal = topics.reduce((sum, view) => sum + view.gotIts, 0);
   const itemsTotal = topics.reduce((sum, view) => sum + view.open, 0);
+  const partial = unreadIds.length > 0 || listIncomplete;
   const summary =
-    `${topics.length} open topic${topics.length === 1 ? '' : 's'}, ${itemsTotal} open item${itemsTotal === 1 ? '' : 's'} on them` +
+    // A page that did not read every topic says so in its first count: it never claims a full one.
+    `${partial ? `${topics.length} of ${mine.length}${listIncomplete ? '+' : ''} open topics read` : plural(topics.length, 'open topic')}, ` +
+    `${plural(itemsTotal, 'open item')} on ${partial ? 'those' : 'them'}` +
     `${owed === 0 ? '' : `, ${owed} answered by him and waiting on YOU`}` +
-    `${gotItsTotal === 0 ? '' : `, ${gotItsTotal} Got it${gotItsTotal === 1 ? '' : 's'} answered`}` +
-    `${old.length === 0 ? '' : `; ${old.length} old-kind item${old.length === 1 ? '' : 's'} on no topic`}` +
-    `${oldAnswered.length === 0 ? '' : `; ${oldAnswered.length} old-kind item${oldAnswered.length === 1 ? '' : 's'} he answered`}.`;
+    `${gotItsTotal === 0 ? '' : `, ${plural(gotItsTotal, 'Got it')} answered`}` +
+    `${old.length === 0 ? '' : `; ${plural(old.length, 'old-kind item')} on no topic`}` +
+    `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
   lines.push(summary);
   used += Buffer.byteLength(`\n${summary}`);
 
@@ -404,12 +425,12 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         `      asked: ${item.asked}`,
         ...(item.said === '' ? [] : [`      his answer: ${item.said}`]),
       ]),
-      ...(view.answeredHidden > 0
+      ...(view.answeredMore > 0
         ? [
-            `    …and ${view.answeredHidden} more answered by him, not listed: fy topic agenda ls --topic ${view.id} --state answered`,
+            `    …and ${view.answeredMore} more answered by him, not listed: fy topic agenda ls --topic ${view.id} --state answered`,
           ]
         : []),
-      ...(view.moreItems > 0 ? [`    …and ${view.moreItems} more open: fy topic show ${view.id}`] : []),
+      ...(view.openMore > 0 ? [`    …and ${view.openMore} more open: fy topic show ${view.id}`] : []),
       ...(view.moreClosed
         ? [`    older closed items are not listed: fy topic agenda ls --topic ${view.id} --state closed`]
         : []),
@@ -434,7 +455,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   }
 
   let oldHidden = 0;
-  if (old.length > 0 || oldAnswered.length > 0) fit(['Old-kind items (no topic):']);
+  if (old.length > 0) fit(['Old-kind items (no topic):']);
   for (const [index, item] of old.entries()) {
     const view = agendaState(item as AgendaItem);
     const turn =
@@ -452,10 +473,9 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const notes: string[] = [];
   if (hidden > 0)
     notes.push(
-      `Not shown: ${hidden} topic${hidden === 1 ? '' : 's'}${hiddenAnswered > 0 ? `, ${hiddenAnswered} answered item${hiddenAnswered === 1 ? '' : 's'} among them` : ''} (the page holds at most ${ALL_MAX_BYTES / 1024} KB). \`fy topic ls\` lists the topics; \`fy topic show <id>\` reads one.`,
+      `Not shown: ${plural(hidden, 'topic')}${hiddenAnswered > 0 ? `, ${plural(hiddenAnswered, 'answered item')} among them` : ''} (the page holds at most ${ALL_MAX_BYTES / 1024} KB). \`fy topic ls\` lists the topics; \`fy topic show <id>\` reads one.`,
     );
-  if (shrunk > 0)
-    notes.push(`${shrunk} topic${shrunk === 1 ? '' : 's'} shown as one line: \`fy topic show <id>\` reads one.`);
+  if (shrunk > 0) notes.push(`${plural(shrunk, 'topic')} shown as one line: \`fy topic show <id>\` reads one.`);
   if (owed > 0)
     notes.push(
       'Done with an answered item? Add the round that says so: `fy topic agenda put <id>` (read it with `fy topic agenda show <id> --yaml`).',
@@ -466,15 +486,12 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     notes.push(`${oldAnswered.length - oldAnsweredShown} more old-kind items he answered: \`fy agenda history\`.`);
   if (oldAnsweredShown > 0)
     notes.push('A note he wrote beside an old answer is in the conversation: `fy transcript <your id> --tail`.');
-  if (notices > 0) notes.push(`${notices} notice${notices === 1 ? '' : 's'} read, not answered: \`fy agenda ls\`.`);
-  if (topicsUnread > 0)
-    notes.push(`Not read in time: ${topicsUnread} topic${topicsUnread === 1 ? '' : 's'}. \`fy topic ls\` lists them.`);
-  if (unread > 0)
-    notes.push(`${unread} item${unread === 1 ? '' : 's'} shown by title only (could not be read in time).`);
-  if (signal.aborted)
-    notes.unshift(
-      'The time allowed for reading ran out: this page holds what was read, and the lines below name what was not.',
+  if (notices > 0) notes.push(`${plural(notices, 'notice')} read, not answered: \`fy agenda ls\`.`);
+  if (unreadIds.length > 0)
+    notes.push(
+      `Not read in time: ${plural(unreadIds.length, 'topic')}: ${unreadIds.slice(0, UNREAD_IDS_NAMED).join(', ')}${unreadIds.length > UNREAD_IDS_NAMED ? ', …' : ''}. \`fy topic show <id>\` reads one.`,
     );
+  if (unread > 0) notes.push(`${plural(unread, 'item')} shown by title only (could not be read in time).`);
   if (listIncomplete) notes.push('The topic list goes on past what was read: `fy topic ls`.');
   if (snapshot === undefined) notes.push('Your old-kind board was not read: `fy agenda ls`.');
   notes.push(
@@ -485,7 +502,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     old.length === 0 &&
     oldAnswered.length === 0 &&
     notices === 0 &&
-    topicsUnread === 0 &&
+    unreadIds.length === 0 &&
     snapshot !== undefined &&
     !listIncomplete
   )
