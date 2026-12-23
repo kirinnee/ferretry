@@ -27,7 +27,7 @@
  * Anything else is just talked to: a thinking part, one small Bash call, and an answer that quotes the message.
  */
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -223,6 +223,20 @@ const thinking = (messageId: string, text: string): void => {
   );
 };
 
+/**
+ * The daemon hands a ferret a brief or a long message as "Read the file <path>.md now, then follow every instruction inside it":
+ * a real agent reads that file with a tool. The stand-in does the same: the directives are read from the file's own lines.
+ */
+const expand = (message: string): string => {
+  const found = /Read the (?:queued message )?file (?:at )?(\/\S+?\.md)\b/u.exec(message);
+  if (found?.[1] === undefined) return message;
+  try {
+    return readFileSync(found[1], 'utf8');
+  } catch {
+    return message;
+  }
+};
+
 let askTool = '';
 let askText = '';
 const turn = async (message: string): Promise<void> => {
@@ -241,7 +255,7 @@ const turn = async (message: string): Promise<void> => {
   }
   write({ type: 'user', message: { role: 'user', content: message }, origin: { kind: 'human' } });
   const messageId = `msg_${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`;
-  const lines = message
+  const lines = expand(message)
     .split(/\n| \|\| | ## /u)
     .map(line => line.trim())
     .filter(Boolean);

@@ -173,7 +173,8 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
   await rig.waitFor('the lead to be listed', async () => (await rig.ferrets(m)).some(f => f.id === w.lead), 60_000);
   await sleep(6000);
   const lead = w.lead;
-  const make = async (name: string): Promise<void> => {
+  const make = async (name: string): Promise<string | undefined> => {
+    const known = new Set((await rig.ferrets(m)).map(x => x.id));
     // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
     const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}' ## `;
     const sent = await rig.sayAs(
@@ -182,13 +183,22 @@ async function pack(rig: Rig, w: World): Promise<boolean> {
       `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}" || `,
     );
     rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
-    await rig.waitFor(`${name} listed`, async () => (await rig.ferrets(m)).some(f => f.name === name), 90_000, 2000);
+    // the ferret list names a ferret by its callsign, not by `--name`: the new one is the id that was not there before
+    let fresh: string | undefined;
+    await rig.waitFor(
+      `${name} listed`,
+      async () => {
+        fresh = (await rig.ferrets(m)).find(x => !known.has(x.id))?.id;
+        return fresh !== undefined;
+      },
+      90_000,
+      2000,
+    );
+    return fresh;
   };
-  await make('helper-a');
-  await make('helper-b');
+  w.helperA = await make('helper-a');
+  w.helperB = await make('helper-b');
   const all = await rig.ferrets(m);
-  w.helperA = all.find(f => f.name === 'helper-a')?.id;
-  w.helperB = all.find(f => f.name === 'helper-b')?.id;
   rig.log(`ferrets: ${JSON.stringify(all.map(f => ({ id: f.id, name: f.name, state: f.state, parent: f.parent })))}`);
   if (w.helperA === undefined || w.helperB === undefined) return false;
   // the lead answers both helpers, the same real way
