@@ -36,7 +36,7 @@ class ArchivingFerrets extends FakeFerrets {
   listFails = false;
   /** How many times the live list was asked for. */
   listCalls = 0;
-  archive(...ids: string[]): void {
+  unlist(...ids: string[]): void {
     for (const id of ids) this.#archived.add(id);
   }
   override async list(filter?: Parameters<FakeFerrets['list']>[0]): ReturnType<FakeFerrets['list']> {
@@ -73,12 +73,12 @@ async function boot() {
   add('lead2');
   add('l2a', 'lead2');
   add('l2b', 'lead2');
-  ferrets.archive('lead2');
+  ferrets.unlist('lead2');
   // A ferret missing in the MIDDLE of a chain: lead3 > gone > kid, "gone" in no row and not listed.
   add('lead3');
   add('gone', 'lead3');
   add('kid', 'gone');
-  ferrets.archive('gone');
+  ferrets.unlist('gone');
   const conversation = {
     ...fakeConversation(),
     events: async (_ferret: string, options?: { from?: number }) =>
@@ -214,7 +214,7 @@ describe('GET /v1/usage/insights, tree, over a real registry with parents and ch
     const before = sorted(lines(await w.ask('sum(tokens) by (tree)')));
     const beforeMiddle = idsOf(await w.ask('tokens {tree=="mid"}'));
 
-    w.ferrets.archive('lead', 'mid', 'leaf', 'sib');
+    w.ferrets.unlist('lead', 'mid', 'leaf', 'sib');
     const after = sorted(lines(await w.ask('sum(tokens) by (tree)')));
     const afterMiddle = idsOf(await w.ask('tokens {tree=="mid"}'));
 
@@ -230,17 +230,20 @@ describe('GET /v1/usage/insights, tree, over a real registry with parents and ch
     const plain = await w.ask('sum(tokens)');
     const byTree = await w.ask('sum(tokens) by (tree)');
 
-    const sessions = (a: AnalyticsResponse): number =>
-      a.kind === 'aggregate' ? a.results.reduce((s, r) => s + r.sessions, 0) : -1;
-    const tokens = (a: AnalyticsResponse): string =>
-      a.kind === 'aggregate' ? JSON.stringify(a.results.map(r => r.tokens)) : '';
-    expect(sessions(byTree)).toBe(sessions(plain));
-    expect(sessions(plain)).toBeGreaterThan(0);
-    // The tokens of the groups are the same figures as the one line's: the sum of the parts is the whole.
-    expect(byTree.kind === 'aggregate' ? byTree.results.reduce((s, r) => s + (r.tokens.value ?? 0), 0) : -1).toBe(
-      plain.kind === 'aggregate' ? plain.results.reduce((s, r) => s + (r.tokens.value ?? 0), 0) : -2,
-    );
-    expect(tokens(plain)).not.toBe('');
+    const parts = (a: AnalyticsResponse): { sessions: number; known: number; total: number } =>
+      a.kind === 'aggregate'
+        ? a.results.reduce(
+            (sum, r) => ({
+              sessions: sum.sessions + r.sessions,
+              known: sum.known + r.tokens.known,
+              total: sum.total + r.tokens.total,
+            }),
+            { sessions: 0, known: 0, total: 0 },
+          )
+        : { sessions: -1, known: -1, total: -1 };
+    // The sessions, and how many of them state their tokens, are the same whether the answer is one line or one line per pack.
+    expect(parts(byTree)).toEqual(parts(plain));
+    expect(parts(plain).sessions).toBeGreaterThan(0);
     expect(plain.scope.matched).toBe(byTree.scope.matched);
     await w.h.stop();
   });
