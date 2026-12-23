@@ -203,3 +203,23 @@ describe('a folder that cannot be read is its own state', () => {
     expect(r.ran).toEqual(['F1']);
   });
 });
+
+describe('what is SHOWN of an approved watch whose folder cannot be read (through the service, no made-up row)', () => {
+  test('he approves it, the folder becomes unreadable: the shown row is still approved, the facts for the items too, nothing runs', async () => {
+    const r = await rig();
+    await r.service.start(LIMITED, 'req-1', 'F1', { spec: spec() });
+    const { digest } = await r.service.show('F1');
+    expect((await r.service.approve(OWNER, 'req-2', 'F1', { digest })).approval).toBe('approved');
+    r.folder.current = undefined;
+    const shown = await r.service.show('F1');
+    expect(shown.folder).toBeUndefined();
+    expect(shown.approval).toBe('approved');
+    expect((await r.service.facts('F1'))?.approval).toBe('approved');
+    // a new start clears the stored approval: it is shown waiting again
+    await r.service.stop({ kind: 'owner' }, 'F1');
+    r.folder.current = '/lead-folder';
+    await r.service.start(LIMITED, 'req-3', 'F1', { spec: spec() });
+    r.folder.current = undefined;
+    expect((await r.service.show('F1')).approval).toBe('pending');
+  });
+});
