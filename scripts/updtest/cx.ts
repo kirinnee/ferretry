@@ -165,6 +165,8 @@ const attempt = async (how: string, perm: string, start: () => Promise<{ id: str
 const peekFile = join(process.env.UT_ROOT ?? '.', 'peek.log');
 let peeking = true;
 const seen = new Set<string>();
+/** Per pane: when it was first seen, when its Codex first drew a prompt, when it died or took the typed text (the clock of this process, ms) */
+const paneTimes = new Map<string, { first: number; ready?: number; typed?: number; dead?: number }>();
 const peek = (async (): Promise<void> => {
   while (peeking) {
     const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== '');
@@ -173,6 +175,12 @@ const peek = (async (): Promise<void> => {
       for (const p of panes) {
         const target = p.split(' ')[0] ?? '';
         const shot = Bun.spawnSync(['tmux', '-S', sock, 'capture-pane', '-p', '-t', target], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().replace(/\n+$/u, '');
+        const now = Date.now();
+        const pt = paneTimes.get(target) ?? { first: now };
+        paneTimes.set(target, pt);
+        if (pt.ready === undefined && /Ask Codex to do anything|Working \(/u.test(shot)) pt.ready = now;
+        if (pt.typed === undefined && /Read the file .*turn-\d+\.md/su.test(shot)) pt.typed = now;
+        if (pt.dead === undefined && /Pane is dead/u.test(shot)) pt.dead = now;
         const key = target + shot;
         if (!seen.has(key)) {
           seen.add(key);
@@ -183,9 +191,60 @@ const peek = (async (): Promise<void> => {
     await sleep(150);
   }
 })();
+const loopN = Number(process.env.UT_LOOP ?? '0');
+if (loopN > 0) {
+  // First-turn starts alone, one after the other: how many miss, and how long each pane took to its prompt
+  const fresh = process.env.UT_FRESH === '1';
+  const starts: { n: number; reqAt: number; ms: number; status: string; ok: boolean }[] = [];
+  for (let k = 1; k <= loopN; k++) {
+    if (fresh && k > 1) {
+      await stopDaemon('SIGTERM');
+      const again = await startDaemon(`cx-fresh${k}`, tree);
+      if (!again.ready) {
+        say('DAEMON DID NOT RESTART');
+        process.exit(2);
+      }
+      await sleep(1500);
+    }
+    const t0 = Date.now();
+    const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness: 'codex', mode: 'auto', runtime, name: `CxLoop${k}`, prompt: 'hi' });
+    const ms = Date.now() - t0;
+    const id = String(r.json?.id ?? '');
+    let ok = false;
+    if (r.status < 300 && id !== '') {
+      for (let i = 0; i < 40 && !ok; i++) {
+        ok = transcriptText(id).includes(REPLY);
+        if (!ok) await sleep(500);
+      }
+      await call('POST', `/v1/ferrets/${id}/stop`, {});
+    }
+    starts.push({ n: k, reqAt: t0, ms, status: r.status < 300 ? `HTTP ${r.status}` : `HTTP ${r.status} ${r.text.slice(0, 90)}`, ok });
+    say(`loop ${k}/${loopN}: ${ok ? 'SEEN' : 'MISS'} start answered in ${ms} ms (${r.status})`);
+    if (!fresh) await sleep(300);
+  }
+  peeking = false;
+  await peek;
+  const panes = [...paneTimes.entries()].map(([name, t]) => ({ name, ...t })).sort((a, b) => a.first - b.first);
+  console.log(`\nFIRST-TURN LOOP (${fresh ? 'a fresh daemon for every start' : 'one daemon, starts one after the other'}): ${loopN} starts, ${starts.filter(x => !x.ok).length} MISSED`);
+  console.log('start | result | request->answer ms | pane first seen -> prompt drawn ms | prompt drawn -> text in composer ms | pane ->  dead ms');
+  const pick = (i: number): string => {
+    const p = panes[i];
+    const st = starts[i];
+    if (p === undefined || st === undefined) return '- | - | -';
+    return `${p.ready === undefined ? 'never' : p.ready - p.first} | ${p.ready !== undefined && p.typed !== undefined ? p.typed - p.ready : '-'} | ${p.dead === undefined ? '-' : p.dead - p.first}`;
+  };
+  starts.forEach((st, i) => console.log(`${st.n} | ${st.ok ? 'SEEN' : 'MISS ' + st.status} | ${st.ms} | ${pick(i)}`));
+  const slow = panes.map(p => (p.ready === undefined ? Number.POSITIVE_INFINITY : p.ready - p.first)).sort((a, b) => b - a).slice(0, 5);
+  console.log(`SLOWEST FIVE panes to prompt (ms): ${slow.join(', ')}  | the code waits up to 30 attempts of 100,200,400,800 then 1000 ms = 27500 ms of sleeping (pane-delivery.ts waitReady)`);
+  const logFile = join(HOME, 'logs', 'fyd.log');
+  const hits = (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '').split('\n').filter(l => /did not get into its pane/iu.test(l));
+  console.log(`DAEMON LOG: ${hits.length} 'did not get into its pane' line(s)`);
+  for (const l of hits.slice(0, 6)) console.log(l.slice(0, 500));
+  await stopDaemon('SIGTERM');
+  model.stop(true);
+  process.exit(starts.some(x => !x.ok) ? 1 : 0);
+}
 let n = 0;
-
-
 for (const perm of ['skip', 'auto'] as const) {
   await setPermission(perm);
   const folder = PROJ;
