@@ -53,6 +53,8 @@ export interface FreshDaemonOptions {
   readonly signedInToClaude?: boolean;
   /** No Claude Code on the machine at all (no `claude` on PATH, none named to the daemon): a machine whose only AI tool is the built-in agent. */
   readonly withoutClaude?: boolean;
+  /** Codex is on the machine and signed in: a stand-in `codex` that prints the home it was given and that home's sign-in, and a synthetic `~/.codex/auth.json`. */
+  readonly signedInToCodex?: boolean;
   /**
    * The daemon runs from an installed layout: its executable is named `fyd` and the `fy` client (this script's text) sits BESIDE it, the one
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
@@ -80,6 +82,17 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
   if (options.withoutClaude !== true) {
     await copyFile(FAKE_CLAUDE, path.join(bin, 'claude'));
     await chmod(path.join(bin, 'claude'), 0o755);
+  }
+  if (options.signedInToCodex === true) {
+    await writeFile(
+      path.join(bin, 'codex'),
+      '#!/bin/sh\n[ "$1" = --version ] && { echo "codex-cli 0.170.0"; exit 0; }\necho "home=$CODEX_HOME"\ncat "$CODEX_HOME/auth.json"\n',
+      { mode: 0o755 },
+    );
+    await mkdir(path.join(userHome, '.codex'), { recursive: true });
+    await writeFile(path.join(userHome, '.codex', 'auth.json'), '{"tokens":{"account_id":"made-up-account"}}\n', {
+      mode: 0o600,
+    });
   }
   for (const tool of ['git', 'tmux']) {
     const found = Bun.which(tool);

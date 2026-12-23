@@ -55,6 +55,7 @@ import { loginsLaunchStores, loginsModelCatalogs } from './adapters/model-source
 import { fileFleetSetupDeps } from './adapters/setup-files.ts';
 import { unavailableSharedHistory } from './adapters/shared-history-unavailable.ts';
 import { hostFolderOf, supportedKinds } from './lib/harness-kind.ts';
+import { hostCodexHome } from './lib/account/credentials.ts';
 import type { AccountModel } from './lib/account/schema.ts';
 import { type FleetManifest, type HarnessKind, harnessKindOfKey } from './lib/manifest.ts';
 import { claudeStatuslineFor } from './lib/account/statusline.ts';
@@ -481,6 +482,9 @@ export function fileAssembly(
     host,
     paths: { home, fleet: directory, fleetManifest: `${directory}/${MANIFEST_FILE}` },
     userHome: ctx.kernel.paths.home(),
+    // The one Codex home Runtimes can name: `~/.codex`, the same its first-run scan reads. GAP(kernel): a `CODEX_HOME` of the daemon's
+    // own is the kernel's to read and no port hands it on, so on such a machine a wrapper run by hand is signed in from `~/.codex`.
+    hostCodexHome: hostCodexHome(undefined, ctx.kernel.paths.home()),
     sessionStatuses: async () => (await ctx.needs.ferrets.list()).map(ferret => SESSION_STATUS_OF[ferret.state]),
     // The session records a runtime removal reads and a rename re-points: Ferrets owns them, so both go through its port.
     // A Ferrets that does not offer them leaves the confirm card saying only what it knows.
