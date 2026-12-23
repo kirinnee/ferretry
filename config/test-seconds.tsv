@@ -1,4 +1,5 @@
 # Measured test seconds per file: tier <TAB> seconds <TAB> file. scripts/ci/test-seconds.ts reads it.
+# The two rows of hypermedia-csp.visual.test.ts and hypermedia-csp-mermaid.visual.test.ts (one file before, 27.5) are the old row shared in half, pending ONE server run of the split sha: the next refresh replaces them.
 # A group's wall time is the sum of its files' test seconds (one bun process runs them one after another), so the groups of
 # config/test-groups.json are balanced on these numbers and group-files.sh FAILS a group over 780 s, naming it.
 # A file with no row weighs its tier's median row. Refresh a tier from real reports (JUnit of a run, a server run or the
@@ -7400,7 +7401,8 @@ int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.s
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
 int	6.9	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	27.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	13.8	packages/plugins/conversation/tests/integration/app/hypermedia-csp-mermaid.visual.test.ts
+int	13.7	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	3.8	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.1	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
