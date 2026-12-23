@@ -28,6 +28,7 @@ import {
   withTicked,
   withTickedRows,
 } from '../../../app/features/agents/agents-model.ts';
+import { signsInHere } from '../../../app/features/sign-in/sign-in-model.ts';
 import { EMPTY_LEDGER, flattenFlow, type PairedDaemon } from '../../../app/lib/index.ts';
 import { ProviderPresetCatalogSchema } from '@ferretry/plugin-logins/contract';
 import { REAL_PROVIDER_PRESET_CATALOG as realCatalog } from '@ferretry/plugin-logins/contract/testing';
@@ -481,11 +482,24 @@ describe('what each row says: one fact, never a package manager', () => {
       'claude-code': { stage: 'ready', install: null },
       codex: { stage: 'needs-sign-in', install: null },
     } as never);
-    expect(statusLine({ ticked: ['claude-code', 'codex'], others: {} }, [], tools, hosts)).toBe(
+    expect(statusLine({ ticked: ['claude-code', 'codex'], others: {} }, [], tools, hosts, signsInHere)).toBe(
       '2 selected · Codex signs in next',
     );
-    expect(statusLine({ ticked: ['claude-code'], others: {} }, [], tools, hosts)).toBe('1 selected');
-    expect(statusLine({ ticked: [], others: {} }, [], tools, hosts)).toBe('Nothing selected');
+    expect(statusLine({ ticked: ['claude-code'], others: {} }, [], tools, hosts, signsInHere)).toBe('1 selected');
+    expect(statusLine({ ticked: [], others: {} }, [], tools, hosts, signsInHere)).toBe('Nothing selected');
+  });
+  test('it promises a sign-in only for a tool the next page has a row for', () => {
+    const tools = ['codex', 'agy', 'copilot'].map(key => ({
+      key,
+      label: key,
+      install: { found: false, reason: 'not here' },
+      ...(key === 'agy' ? { signIn: 'machine' } : {}),
+    })) as unknown as readonly Harness[];
+    const needs = { stage: 'needs-sign-in', install: null };
+    const hosts = hostToolsOf({ codex: needs, agy: needs, copilot: needs } as never);
+    expect(statusLine({ ticked: ['codex', 'agy', 'copilot'], others: {} }, [], tools, hosts, signsInHere)).toBe(
+      '3 selected · codex and agy sign in next',
+    );
   });
 });
 
