@@ -12,6 +12,7 @@ import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
+import { leadStandingOf } from '../lead-standing.ts';
 import type { ApprovedWatch } from './approval.ts';
 import { WatchFilters } from './filters.ts';
 import { ProbeRunner } from './probes.ts';
@@ -36,7 +37,7 @@ export interface WatchWiring {
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as `loops.v1.watch-started`). */
@@ -88,7 +89,7 @@ export function buildWatches(input: {
     wake,
     ends,
     folderOf,
-    leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
+    leadStanding: lead => leadStandingOf(ferrets, lead),
     settings,
     filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),

@@ -78,6 +78,8 @@ export const itemsRig = () => {
     holds: new Map<string, HoldFacts>(),
     leads: new Map<string, string>(),
     alive: new Set<string>(['fy-lead', 'fy-maker']),
+    /** The Ferrets records are not all loaded: a lead not found then is NOT known to be gone. */
+    rosterComplete: true,
     tellOk: true,
     asksOff: false,
   };
@@ -99,7 +101,8 @@ export const itemsRig = () => {
       if (!told.some(each => each.ferret === ferret && each.sendId === sendId)) told.push({ ferret, sendId, message });
       return true;
     },
-    leadExists: async ferret => world.alive.has(ferret),
+    leadStanding: async ferret =>
+      world.alive.has(ferret) ? ('live' as const) : world.rosterComplete ? ('gone' as const) : ('unknown' as const),
     warn: what => warnings.push(what),
   });
   return { ...asks, itemsList: () => asks.items, world, told, warnings, items };
