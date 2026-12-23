@@ -21,7 +21,7 @@ const text = (value: string | boolean | readonly string[] | undefined): string |
 export default implementCli(manifest, {
   build(ctx) {
     const { client, io } = ctx;
-    const { item } = itemVerbs(ctx, (...deps) => new AsksController(...deps));
+    const { item, refused } = itemVerbs(ctx, (...deps) => new AsksController(...deps));
     // The two objects (`fy topic …`, `fy topic agenda …`) and the Requests (`fy request …`). A failure is its sentence with exit 1.
     const terminal = {
       success: (message: string) => io.out(`${message}\n`),
@@ -79,12 +79,14 @@ export default implementCli(manifest, {
         'request ls': requests(c => c.list()),
         'request end <id>': requests((c, v) => c.end(id(v), word(v, 'reason'))),
         'agenda add [ask...]': item('add', async (c, args, f) => void (await c.add(args, f))),
-        'agenda answer <id> <text...>': item(
-          'answer',
-          async (c, [id, ...words], f) => void (await c.answer(id as string, words, f)),
-        ),
+        'agenda answer <id> <text...>': async () =>
+          refused(
+            '`fy agenda answer` is gone: answer the owner by rewriting the item. Put `answer: "<text>"` in the file: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f',
+          ),
         'agenda show <id>': item('show', async (c, [id], f) => void (await c.show(id as string, f))),
-        'agenda patch <id>': item('patch', async (c, [id], f) => void (await c.patch(id as string, f))),
+        'agenda patch <id>': async () =>
+          refused('`fy agenda patch` is now `fy agenda put <id> --file f` (fy agenda show <id> --yaml > f first)'),
+        'agenda put <id>': item('put', async (c, [id], f) => void (await c.put(id as string, f))),
         'agenda ls': item('ls', async (c, _args, f) => void (await c.list(f))),
         'agenda history': item('history', async (c, _args, f) => void (await c.history(f))),
         'agenda snooze <id>': item('snooze', async (c, [id], f) => void (await c.snooze(id as string, f))),
