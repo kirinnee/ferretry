@@ -130,7 +130,7 @@ export function HavePage({
       back={{ onClick: onBack }}
       next={NO_NEXT}
     >
-      <div className="fy-ex-stack">
+      <div className="fy-ex-stack fy-ex-choices">
         {PLANS.map(have => (
           <Go key={have.id} id={have.id} title={have.name} line={have.plan?.line ?? ''} onPress={() => onPick(have)} />
         ))}
