@@ -346,6 +346,7 @@ if (ROWS.includes('p')) {
       Bun.spawnSync(['tmux', '-S', pane.sock, 'send-keys', '-t', pane.target, 'Enter']);
       await sleep(9000);
       const st = await call('GET', `/v1/ferrets/${id}`);
+      out(`  [${label}] proxy: ${proxyStats.conns} connections, ${proxyStats.unparsedFirst} unparsed, ${proxyStats.nonHook} other`);
       out(`  [${label}] after answering ${answer.toUpperCase()}: marker (command ran) = ${existsSync(marker)}; state=${String(st.json?.state)}; reports=[${minePerm(id)}]; pane tail: ${shot(pane).split('\n').slice(-8).join(' / ').replace(/\s+/g, ' ').slice(0, 360)}`);
     }
   };
